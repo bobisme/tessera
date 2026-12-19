@@ -7,6 +7,7 @@ struct Kernel {
     shape: Shape,
     sum: bool,
     grad: bool,
+    collapse: bool,
     matrix: bool,
 }
 
@@ -60,6 +61,7 @@ fn reduce(code: &mut String, ty: &str, size: usize) {
         writeln!(code," bar.sync 0;\n setp.lt.u32 p,lane,{delta};\n add.u32 b,a,{};\n @p ld.shared.{ty} tmp,[b];\n @p add.rn.{ty} val,val,tmp;\n @p st.shared.{ty} [a],val;",delta*size).unwrap();
     }
     code.push_str(" setp.ne.u32 p,lane,0;\n @p ret;\n");
+    check(code, ty, "val");
     store(code, ty, size, "val", "y", "block");
     code.push_str(" ret;\n}\n");
 }
@@ -123,11 +125,28 @@ impl Plan {
             return Err("GPU requires a non-scalar map domain".into());
         }
         let matrix = end > 0 && matches!(self.steps[end - 1].op, Matmul(_));
+        let collapse = grad.is_some_and(|id| self.inputs[id].shape != shape);
+        if let Some(id) = grad
+            && collapse
+        {
+            // With one use the per-element contributions can be accumulated
+            // in logical row order, matching the CPU broadcast pullback.
+            let edges = self.steps[..end]
+                .iter()
+                .filter(|s| matches!(s.op,Binary(_,b) if b==id || s.src==id))
+                .count();
+            if !shape.ends_with(&self.inputs[id].shape) || edges != 1 {
+                return Err(
+                    "GPU broadcast grad needs a single use of a trailing parameter shape".into(),
+                );
+            }
+        }
         let kernel = |ptx| Kernel {
             ptx,
             shape: shape.clone(),
             sum,
             grad: grad.is_some(),
+            collapse,
             matrix,
         };
         if tree {
@@ -168,9 +187,6 @@ impl Plan {
         for (id, input) in self.inputs.iter().enumerate() {
             if !transpose && broadcast(&input.shape, &shape)? != shape {
                 return Err("GPU input does not broadcast to result".into());
-            }
-            if grad.is_some() && input.shape != shape {
-                return Err("GPU grad requires matching input shapes".into());
             }
             let base = (rank + id * (rank + 1)) * 4;
             writeln!(code, " ld.global.u32 a,[info+{base}];").unwrap();
@@ -273,8 +289,37 @@ impl Plan {
                 )
                 .unwrap();
                 load(&mut code, ty, size, "tmp", "i");
-                writeln!(code," add.rn.{ty} acc,acc,tmp;\n add.u32 i,i,1;\n bra LOOP;\nDONE:\n st.global.{ty} [y],acc;\n ret;\n}}").unwrap();
+                writeln!(
+                    code,
+                    " add.rn.{ty} acc,acc,tmp;\n add.u32 i,i,1;\n bra LOOP;\nDONE:"
+                )
+                .unwrap();
+                check(&mut code, ty, "acc");
+                writeln!(code, " st.global.{ty} [y],acc;\n ret;\n}}").unwrap();
             }
+        }
+        if collapse {
+            // One lane per parameter, reading consecutive rows at a fixed
+            // column. z carries the number of parameter elements.
+            code += &entry("collapse", "f64", 2);
+            code.push_str(" cvt.u32.u64 width,z;\n setp.ge.u32 p,i,width;\n @p ret;\n mov.u32 j,i;\n mov.f64 acc,0d0000000000000000;\nROWS:\n setp.ge.u32 p,j,n;\n @p bra FINISHED;\n");
+            load(&mut code, "f64", 8, "tmp", "j");
+            code.push_str(" add.rn.f64 acc,acc,tmp;\n add.u32 j,j,width;\n bra ROWS;\nFINISHED:\n");
+            check(&mut code, "f64", "acc");
+            store(&mut code, "f64", 8, "acc", "y", "i");
+            code.push_str(" ret;\n}\n");
+        }
+        if grad.is_some() {
+            // The host passes the parameter slice, gradient buffer, length,
+            // sticky error flag, unused metadata and learning-rate bits.
+            // Grad currently accepts only binary64 programs.
+            code += &entry("sgd", "f64", 2);
+            code.push_str(" setp.ge.u32 p,i,n;\n @p ret;\n mov.b64 tmp,z;\n");
+            load(&mut code, "f64", 8, "val", "i");
+            code.push_str(" mul.wide.u32 ptr,i,8;\n add.u64 ptr,y,ptr;\n ld.global.f64 acc,[ptr];\n mul.rn.f64 acc,tmp,acc;\n sub.rn.f64 val,val,acc;\n");
+            check(&mut code, "f64", "val");
+            store(&mut code, "f64", 8, "val", "x", "i");
+            code.push_str(" ret;\n}\n");
         }
         Ok(kernel(code))
     }
@@ -301,6 +346,7 @@ impl Program {
             .collect::<Vec<_>>()
             .join(",");
         let transpose = p.steps.first().is_some_and(|s| matches!(s.op, Swap(..)));
+        let target_id = p.steps.last().filter(|_| k.grad).map_or(0, |s| s.src);
         Ok(format!(
             r#"#![allow(dead_code,non_snake_case)]
 {}
@@ -311,9 +357,12 @@ const PTX:&str={:?};
 const TREE:bool={tree};
 const SUM:bool={};
 const GRAD:bool={};
+const COLLAPSE:bool={};
+const TARGET:usize={target_id};
 const MATRIX:bool={};
 const TRANSPOSE:bool={transpose};
 const BLAS:bool={blas};
+{}
 {}
 "#,
             include_str!("runtime.rs"),
@@ -322,8 +371,10 @@ const BLAS:bool={blas};
             k.ptx,
             k.sum,
             k.grad,
+            k.collapse,
             k.matrix,
-            include_str!("driver.rs")
+            include_str!("driver.rs"),
+            include_str!("session.rs")
         ))
     }
 }

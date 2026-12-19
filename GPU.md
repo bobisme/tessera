@@ -84,9 +84,10 @@ broadcast axes. Supported cases include:
   `sum`. Arithmetic intermediates must have the final map shape.
 - A standalone rank-two transpose or a direct rank-two `A @ B` of two
   inputs, including the equivalent recognized `einsum`.
-- `grad(sum (expression), input)` on matching `Real` input shapes for
-  pointwise addition, subtraction and multiplication. The GPU computes
-  gradients and still evaluates the objective to check for failures.
+- `grad(sum (expression), input)` for pointwise `Real` addition, subtraction
+  and multiplication. The parameter can match the map shape or occur once
+  with a trailing shape shared across leading axes. Each parameter lane
+  sums its contributions in row order, even with `cuda-tree`.
 
 The CPU F32 subset additionally supports reshape, swaps, axis sums,
 `sign`, general contractions and batched products. AD, `exp`, normalization
@@ -94,7 +95,56 @@ and attention still require `Real`. General reverse graphs and the
 multi-head training example currently execute on CPU. Only device zero
 is used. The CLI creates a context per invocation; `--bench` reuses
 buffers and the loaded module for warm measurements within that process.
-There is no automatic offload decision or persistent GPU training session.
+There is no automatic offload decision.
+
+## Persistent sessions
+
+Use `--session` to keep a fixed graph, shapes and buffers on device until
+`quit` or EOF. The [fit example](examples/gpu-fit.tes) learns one scale
+per column shared by two rows. Its loss is `sum ((features × weights - targets)²)`.
+
+```sh
+target/debug/tessera build examples/gpu-fit.tes --target cuda-tree -o target/fit
+target/fit --session --dims cols=2 <<'EOF'
+load 1 2 2 1 0 0 3 4 6 2
+loss
+step 1 0.05
+get 1
+loss
+quit
+EOF
+```
+
+```text
+ready
+65
+ok 1
+[1.5, 1]
+16.25
+bye
+```
+
+Send one command per line. Start with `load VALUES...` containing all
+inputs in signature order. After `ready`, each nonempty line gets one reply.
+
+| Command | Effect |
+|---|---|
+| `run` | Return the normal program result (the gradient for `grad`). |
+| `get INDEX` | Read one input, indexed from zero. |
+| `set INDEX VALUES...` | Replace one input of the same size and invalidate cached results. |
+| `loss` | Return the scalar objective of a gradient program. |
+| `step COUNT RATE` | Update the `grad` target 1–10,000 times using a positive finite learning rate. |
+| `quit` | Reply `bye` and release the context. |
+
+Each step computes `weights − rate × gradient` on the current batch.
+Use `set 0 ...` and `set 2 ...` to change features and targets while
+retaining the learned weights. The host submits launches; parameters,
+the backup, intermediate arrays and gradients stay on the GPU. Only a
+four-byte status flag comes back per `step` command. The final loss and
+gradient are checked and cached for reuse. A non-finite calculation rolls
+back the whole command and returns `error: ...`; device failures can
+require restarting. State lasts only for the process lifetime. Use `get`
+before quitting to save learned values. `--bench` and `--session` are exclusive.
 
 ## Verification
 

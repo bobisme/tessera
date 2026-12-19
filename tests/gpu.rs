@@ -8,6 +8,7 @@ use tessera::composite::Program;
 
 const ENERGY: &str = include_str!("../examples/energy.tes");
 const GRAD: &str = include_str!("../examples/gpu-gradient.tes");
+const FIT: &str = include_str!("../examples/gpu-fit.tes");
 const DOT: &str = "f : Matrix F32 m k × Matrix F32 k n → Matrix F32 m n\nf(x,y) ← x @ y";
 const BIAS: &str = "f : Matrix F32 m n × Vec F32 n → Matrix F32 m n\nf(x,y) ← (x + y) × 2.5";
 const SWAP: &str = "f : Matrix Real m n → Matrix Real n m\nf(x) ← x → transpose";
@@ -75,7 +76,7 @@ fn precision_and_export_without_driver() {
     assert!(energy.run_f32(&[f32::NAN], "").is_err());
     assert!(energy.ptx(true).unwrap().contains("bar.sync"));
     assert!(!energy.ptx(false).unwrap().contains("bar.sync"));
-    for src in [DOT, BIAS, SWAP, MAP, GRAD] {
+    for src in [DOT, BIAS, SWAP, MAP, GRAD, FIT] {
         assert!(Program::parse(src).unwrap().ptx(false).is_ok())
     }
     assert!(
@@ -87,6 +88,14 @@ fn precision_and_export_without_driver() {
     assert!(Program::parse(&SUM.replacen("F32", "F64", 1)).is_err());
     assert!(Program::parse(&SUM.replace("sum x", "sum (x × 1e80)")).is_err());
     assert!(energy.gpu_rust("cublas").is_err());
+    let fit = Program::parse(FIT).unwrap();
+    let code = fit.ptx(true).unwrap();
+    assert!(code.contains(".entry collapse(") && code.contains(".entry sgd("));
+    assert_eq!(
+        fit.run_real(&[1., 2., 2., 1., 0., 0., 3., 4., 6., 2.], "cols=2")
+            .unwrap(),
+        "⟨result: [-30, -20]⟩"
+    );
 }
 #[test]
 #[cfg(target_os = "linux")]
@@ -175,4 +184,92 @@ fn blas() {
     for src in [DOT, include_str!("../examples/real-product.tes")] {
         compare(src, "cublas", "m=2,n=3", "1 2 3 4 5 6 7 8 9 10");
     }
+}
+
+struct Session {
+    child: std::process::Child,
+    lines: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+}
+impl Session {
+    fn new(exe: &Path, dims: &str, load: &str) -> Self {
+        use std::io::BufRead;
+        let mut child = Command::new(exe)
+            .args(["--session", "--dims", dims])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut s = Self { child, lines };
+        assert_eq!(s.send(&format!("load {load}")), "ready");
+        s
+    }
+    fn send(&mut self, cmd: &str) -> String {
+        writeln!(self.child.stdin.as_mut().unwrap(), "{cmd}").unwrap();
+        self.lines.next().unwrap().unwrap()
+    }
+    fn finish(mut self) {
+        assert_eq!(self.send("quit"), "bye");
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+#[test]
+#[ignore = "requires NVIDIA driver and sm_70 or later"]
+fn persistent() {
+    let dir = tempfile::tempdir().unwrap();
+    let load = "1 2 2 1 0 0 3 4 6 2";
+    for target in ["cuda", "cuda-tree"] {
+        let exe = compile(dir.path(), FIT, target);
+        assert_eq!(
+            execute(&exe, "cols=2", load).unwrap(),
+            "⟨result: [-30, -20]⟩"
+        );
+        let mut s = Session::new(&exe, "cols=2", load);
+        assert_eq!(s.send("loss"), "65");
+        assert_eq!(s.send("run"), "⟨result: [-30, -20]⟩");
+        for invalid in [
+            "set 1 1",
+            "set 0 1 2 3 NaN",
+            "get 3",
+            "step 0 1",
+            "step 1 NaN",
+            "step 10001 0.1",
+            "step 1 -1",
+            "step 1 0.1 extra",
+        ] {
+            assert!(s.send(invalid).starts_with("error:"), "{invalid}");
+        }
+        assert_eq!(s.send("step 1 0.05"), "ok 1");
+        assert_eq!(s.send("get 1"), "[1.5, 1]");
+        assert_eq!(s.send("loss"), "16.25");
+        // First update is finite, second produces a finite parameter but
+        // a non-finite loss. Neither update should be visible.
+        assert!(s.send("step 2 1e100").contains("rolled back"));
+        assert_eq!(s.send("get 1"), "[1.5, 1]");
+        assert_eq!(s.send("loss"), "16.25");
+        assert_eq!(s.send("set 2 1 2 2 1"), "ok");
+        assert_eq!(s.send("loss"), "1.25");
+        assert_eq!(s.send("step 2 0.05"), "ok 2");
+        assert_eq!(s.send("get 1"), "[1.125, 1]");
+        assert_eq!(s.send("get 0"), "[[1, 2], [2, 1]]");
+        s.finish();
+        let mut empty = Session::new(&exe, "cols=2,rows=0", "1 2");
+        assert_eq!(empty.send("step 2 1"), "ok 2");
+        assert_eq!(empty.send("get 1"), "[1, 2]");
+        empty.finish();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let energy = compile(dir.path(), ENERGY, "cuda-tree");
+    let mut s = Session::new(&energy, "", "1 2 3");
+    assert_eq!(s.send("run"), "⟨result: 14⟩");
+    assert!(s.send("step 1 1").starts_with("error:"));
+    assert_eq!(s.send("set 0 3 4 5"), "ok");
+    assert_eq!(s.send("run"), "⟨result: 50⟩");
+    s.finish();
+    let grad = compile(dir.path(), GRAD, "cuda");
+    let mut s = Session::new(&grad, "", "0 0 4 6");
+    assert_eq!(s.send("step 1 0.125"), "ok 1");
+    assert_eq!(s.send("get 0"), "[2, 3]");
+    assert_eq!(s.send("loss"), "0");
+    s.finish();
 }

@@ -26,6 +26,14 @@ theorem output_bounds (i n : Nat) (live : i < n) :
 theorem progress (n : Nat) (more : 1 < n) :
     (n + 255) / 256 < n := by omega
 
+-- Each broadcast-gradient lane reads one column in flattened row order.
+theorem column_bounds (r rows c width : Nat) (hr : r < rows) (hc : c < width) :
+    r * width + c < rows * width := by
+  calc
+    _ < r * width + width := Nat.add_lt_add_left hc _
+    _ = (r + 1) * width := (Nat.succ_mul r width).symm
+    _ ≤ rows * width := Nat.mul_le_mul_right width hr
+
 #print axioms pair_sum
 #print axioms scratch_bounds
 end TesseraGPU

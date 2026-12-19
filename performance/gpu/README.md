@@ -79,10 +79,33 @@ downloaded matrix for finite values.
 The separate [frozen CPU regression](gpu-frozen.tsv) retained all 50
 within 2×, with 30 wins and a median ratio of 0.9025.
 
+## Persistent training, spikes 89–91
+
+[Session benchmark](session.py) on the same RTX 3090, `cuda-tree`, binary64.
+Each column has one shared weight, fitted to targets of two with unit features.
+At rate `0.25 / rows` the residual halves each step. The harness checks the
+initial gradient and the expected loss after each command.
+
+| Rows × columns | Fresh gradient (ms) | Warm step (µs) | 16 steps (µs per step) |
+|---|---:|---:|---:|
+| 2 × 2 | 162.814 | 23.946 | 7.360 |
+| 64 × 256 | 153.531 | 33.691 | 20.399 |
+| 256 × 1024 | 158.202 | 81.573 | 67.096 |
+| 1024 × 1024 | 180.258 | 402.066 | 429.525 |
+
+Fresh times include startup, text I/O and returning a gradient (median of
+three). Warm times measure a Python pipe round trip with a cached starting
+gradient, a parameter backup, updates, recomputed losses and gradients, and
+one status check (median of nine). Loading, resetting weights and requesting
+the scalar loss are outside the warm interval. These measure different tasks.
+Batching reduced per-step time on the three smaller shapes and cost about
+7% on the largest in this run. [Raw results](session.tsv).
+
 ## Reproduction
 
 ```sh
 cargo build
+taskset -c 8 python3 performance/gpu/session.py
 # Driver and optional cuBLAS for the matrix comparison:
 taskset -c 8 python3 performance/gpu/bench.py
 # Optional comparisons only, using NVCC 13.5 and an existing PyTorch environment:

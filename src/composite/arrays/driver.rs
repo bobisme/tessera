@@ -44,6 +44,7 @@ api!(Driver{
     cuCtxCreate_v2(*mut Handle,u32,i32),cuCtxDestroy_v2(Handle),
     cuModuleLoadData(*mut Handle,*const c_void),cuModuleGetFunction(*mut Handle,Handle,*const i8),
     cuMemAlloc_v2(*mut u64,usize),cuMemcpyHtoD_v2(u64,*const c_void,usize),
+    cuMemcpyDtoD_v2(u64,u64,usize),
     cuMemcpyDtoH_v2(*mut c_void,u64,usize),cuMemsetD32_v2(u64,u32,usize),
     cuLaunchKernel(Handle,u32,u32,u32,u32,u32,u32,u32,Handle,*mut Handle,*mut Handle),
     cuEventCreate(*mut Handle,u32),cuEventRecord(Handle,Handle),cuEventSynchronize(Handle),
@@ -114,15 +115,17 @@ impl Driver {
         Ok(())
     }
 }
-fn execute(xs: &[Scalar], dims: &str, bench: bool) -> ResultOf<String> {
+fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<()> {
     let env = bind(INPUTS, xs.len(), dims)?;
     let shape = resolve(SHAPE, &env)?;
     let n = volume(&shape)?;
-    Scalar::validate(xs, None)?;
+    Scalar::validate(&xs, None)?;
     let mut meta = shape.iter().map(|&d| d as u32).collect::<Vec<_>>();
     let mut offset = 0usize;
+    let mut inputs = Vec::new();
     for input in INPUTS {
         let mut d = resolve(input, &env)?;
+        inputs.push((offset, d.clone()));
         let mut steps = strides(&d);
         meta.push(offset as u32);
         offset += volume(&d)?;
@@ -173,7 +176,7 @@ fn execute(xs: &[Scalar], dims: &str, bench: bool) -> ResultOf<String> {
         null_mut()
     };
     let size = size_of::<Scalar>();
-    let bytes = size_of_val(xs);
+    let bytes = size_of_val(xs.as_slice());
     let input = driver.alloc(bytes)?;
     let metadata = driver.alloc(meta.len() * 4)?;
     call!(driver.cuMemcpyHtoD_v2(metadata, meta.as_ptr().cast(), meta.len() * 4));
@@ -184,16 +187,36 @@ fn execute(xs: &[Scalar], dims: &str, bench: bool) -> ResultOf<String> {
     } else {
         size
     })?;
-    let grad = if GRAD { driver.alloc(n * size)? } else { 0 };
+    let result_shape = if GRAD {
+        inputs[TARGET].1.clone()
+    } else if SUM {
+        vec![]
+    } else {
+        shape.clone()
+    };
+    let count = volume(&result_shape)?;
+    let grad = if GRAD { driver.alloc(count * size)? } else { 0 };
+    let contributions = if COLLAPSE {
+        driver.alloc(n * size)?
+    } else {
+        grad
+    };
+    let collapse = if COLLAPSE {
+        driver.function(module, c"collapse")?
+    } else {
+        null_mut()
+    };
     let flag = driver.alloc(4)?;
-    let upload = || -> ResultOf<()> {
+    let upload = |xs: &[Scalar]| -> ResultOf<()> {
         if bytes > 0 {
             call!(driver.cuMemcpyHtoD_v2(input, xs.as_ptr().cast(), bytes));
         }
         Ok(())
     };
-    let launch = || -> ResultOf<u64> {
-        call!(driver.cuMemsetD32_v2(flag, 0, 1));
+    let launch = |reset: bool| -> ResultOf<u64> {
+        if reset {
+            call!(driver.cuMemsetD32_v2(flag, 0, 1));
+        }
         if let Some(Gemm(lib, handle)) = &blas
             && n > 0
             && meta[1] > 0
@@ -215,7 +238,15 @@ fn execute(xs: &[Scalar], dims: &str, bench: bool) -> ResultOf<String> {
                 map,
                 blocks as u32,
                 256,
-                [input, out, n as u64, flag, metadata, grad],
+                [input, out, n as u64, flag, metadata, contributions],
+            )?;
+        }
+        if COLLAPSE {
+            driver.launch(
+                collapse,
+                count.div_ceil(256).max(1) as u32,
+                256,
+                [contributions, grad, n as u64, flag, 0, count as u64],
             )?;
         }
         if !SUM {
@@ -239,15 +270,14 @@ fn execute(xs: &[Scalar], dims: &str, bench: bool) -> ResultOf<String> {
         }
         Ok(from)
     };
-    let mut result = vec![Scalar::default(); if SUM && !GRAD { 1 } else { n }];
-    let mut download = |ptr: u64| -> ResultOf<()> {
+    let download = |ptr: u64, result: &mut [Scalar]| -> ResultOf<Scalar> {
         let mut bad = 0u32;
         call!(driver.cuMemcpyDtoH_v2((&raw mut bad).cast(), flag, 4));
         if bad != 0 {
             return Err("non-finite GPU intermediate".into());
         }
+        let mut loss = Scalar::default();
         if GRAD {
-            let mut loss = Scalar::default();
             call!(driver.cuMemcpyDtoH_v2((&raw mut loss).cast(), ptr, size));
             Scalar::validate(&[loss], None)?;
         }
@@ -258,10 +288,27 @@ fn execute(xs: &[Scalar], dims: &str, bench: bool) -> ResultOf<String> {
                 result.len() * size
             ));
         }
-        Scalar::validate(&result, None)
+        Scalar::validate(result, None)?;
+        Ok(loss)
     };
-    upload()?;
-    download(launch()?)?;
+    upload(&xs)?;
+    if session {
+        drop(xs);
+        let mut state = Session {
+            driver: &driver,
+            module,
+            input,
+            inputs,
+            flag,
+            grad,
+            backup: None,
+            cached: None,
+            result_shape,
+        };
+        return state.serve(launch, download);
+    }
+    let mut result = vec![Scalar::default(); volume(&result_shape)?];
+    download(launch(true)?, &mut result)?;
     if bench {
         let (mut start, mut stop) = (null_mut(), null_mut());
         call!(driver.cuEventCreate(&mut start, 0));
@@ -270,13 +317,13 @@ fn execute(xs: &[Scalar], dims: &str, bench: bool) -> ResultOf<String> {
         let mut transfers = [0.; 9];
         for i in 0..9 {
             call!(driver.cuEventRecord(start, null_mut()));
-            launch()?;
+            launch(true)?;
             call!(driver.cuEventRecord(stop, null_mut()));
             call!(driver.cuEventSynchronize(stop));
             call!(driver.cuEventElapsedTime(&mut gpu[i], start, stop));
             let now = Instant::now();
-            upload()?;
-            download(launch()?)?;
+            upload(&xs)?;
+            download(launch(true)?, &mut result)?;
             transfers[i] = now.elapsed().as_secs_f64() * 1e6;
         }
         gpu.sort_by(f32::total_cmp);
@@ -288,26 +335,40 @@ fn execute(xs: &[Scalar], dims: &str, bench: bool) -> ResultOf<String> {
             transfers[4]
         );
     }
-    let tensor = Tensor::new(if SUM && !GRAD { vec![] } else { shape }, result)?;
-    Ok(format!("⟨result: {tensor}⟩"))
+    let tensor = Tensor::new(result_shape, result)?;
+    println!("⟨result: {tensor}⟩");
+    Ok(())
 }
 fn main() -> ResultOf<()> {
     let mut args = std::env::args().skip(1);
     let mut dims = String::new();
     let mut bench = false;
+    let mut session = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dims" => dims = args.next().ok_or("missing dimensions")?,
             "--bench" => bench = true,
-            _ => return Err("expected [--dims m=2,n=3] [--bench]".into()),
+            "--session" => session = true,
+            _ => return Err("expected [--dims m=2,n=3] [--bench|--session]".into()),
         }
     }
-    let text = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
-    let xs = text
-        .split_whitespace()
-        .map(|s| s.parse::<Scalar>())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    println!("{}", execute(&xs, &dims, bench)?);
-    Ok(())
+    if session && bench {
+        return Err("choose --session or --bench".into());
+    }
+    let text = if session {
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        line
+    } else {
+        std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?
+    };
+    let mut words = text.split_whitespace();
+    if session && words.next() != Some("load") {
+        return Err("first session command must be load VALUES...".into());
+    }
+    let xs = parse_values(words)?;
+    drop(text);
+    execute(xs, &dims, bench, session)
 }
