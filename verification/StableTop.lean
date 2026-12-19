@@ -849,6 +849,140 @@ theorem certified {gs : Goals} {ys : List Node}
 
 end Selection
 
+namespace Pair
+
+-- Symbolic values remove slot numbering. Every executed node also leaves a
+-- success obligation, even if no output ultimately depends on its value.
+inductive Term where
+  | read (i : Nat)
+  | make (cap : Option Nat) (p : Producer) (x : Term)
+  | take (k : Nat) (x : Term)
+  | call (t : Nat) (x y : Term)
+  deriving DecidableEq
+
+abbrev Symbols := Nat → Term
+abbrev Summary := List Term × List (List Nat × Term)
+
+def eval (o : Ops) (s : Store) : Term → Option Value
+  | .read i => some (s i)
+  | .make c p x => (eval o s x).map (produce c p)
+  | .take k x => (eval o s x).bind (observe k)
+  | .call t x y => do o t (← eval o s x) (← eval o s y)
+
+def project (k : Nat) (x : Term) : Term :=
+  match x with
+  | .take m y => if k ≤ m then .take k y else .take k x
+  | _ => .take k x
+
+def expr (a : Symbols) : Node → Term
+  | .full p i => .make none p (a i)
+  | .limit p i k => .make (some k) p (a i)
+  | .take i k => project k (a i)
+  | .op t i j => .call t (a i) (a j)
+
+def trace (out : Fields) (n : Nat) (a : Symbols) : List Node → Summary
+  | [] => ([], out.map fun f => (f.1, a f.2))
+  | x :: rest =>
+    let e := expr a x
+    let r := trace out (n+1) (put a n e) rest
+    (e :: r.1, r.2)
+
+variable (o : Ops) (s : Store)
+
+theorem projection {x : Term} {v : Value} (h : eval o s x = some v) (k : Nat) :
+    eval o s (project k x) = observe k v := by
+  cases x <;> try exact (congrArg (fun z => z.bind (observe k)) h)
+  case take m y =>
+    simp only [project]
+    split
+    · rename_i fit
+      simp only [eval] at h ⊢
+      cases e : eval o s y with
+      | none => simp [e] at h
+      | some w =>
+        cases w <;> simp [e, observe, strict] at h
+        case vec xs =>
+          rcases h with ⟨enough, rfl⟩
+          simp [observe, strict, enough, fit, Nat.le_trans fit enough, List.take_take,
+            Nat.min_eq_left fit]
+    · exact (congrArg (fun z => z.bind (observe k)) h)
+
+theorem step_eq {a : Symbols} {b : Store} (h : ∀ i, eval o s (a i) = some (b i))
+    (x : Node) : eval o s (expr a x) = step o b x := by
+  cases x with
+  | take i k => exact projection o s (h i) k
+  | _ => simp [expr, eval, h, step]
+
+def result (r : Summary) : Option (List (List Nat × Value)) :=
+  if r.1.all (fun e => (eval o s e).isSome) then
+    some (r.2.map fun f => (f.1, (eval o s f.2).getD (.other 0)))
+  else none
+
+theorem correct (out : Fields) (xs : List Node) (n : Nat) (a : Symbols) (b : Store)
+    (h : ∀ i, eval o s (a i) = some (b i)) :
+    run o out n b xs = result o s (trace out n a xs) := by
+  induction xs generalizing n a b with
+  | nil => simp [run, result, trace, List.map_map, Function.comp_def, h]
+  | cons x xs ih =>
+    simp only [run, result, trace, List.all_cons, step_eq o s h]
+    cases he : step o b x with
+    | none => simp
+    | some v =>
+      have next : ∀ i, eval o s (put a n (expr a x) i) = some (put b n v i) := by
+        intro i
+        by_cases hi : i = n <;> simp [put, hi, step_eq o s h, he, h]
+      simpa [result] using ih (n+1) _ _ next
+
+-- A larger strict take entails every smaller one from the same source.
+def covers (a b : Term) : Bool :=
+  match a, b with
+  | .take m x, .take k y => decide (x = y ∧ k ≤ m)
+  | _, _ => decide (a = b)
+
+theorem weaker {a b : Term} (c : covers a b = true) (ok : (eval o s a).isSome = true) :
+    (eval o s b).isSome = true := by
+  unfold covers at c
+  split at c
+  · rename_i m x k y
+    obtain ⟨rfl, fit⟩ := of_decide_eq_true c
+    simp only [eval] at ok ⊢
+    cases e : eval o s x with
+    | none => simp [e] at ok
+    | some v =>
+      cases v <;> simp [e, observe, strict] at ok
+      simp [observe, strict, Nat.le_trans fit ok]
+  · exact of_decide_eq_true c ▸ ok
+
+def implies (xs ys : List Term) := ys.all fun y => xs.any fun x => covers x y
+
+theorem transfer {xs ys : List Term} (h : implies xs ys = true)
+    (ok : xs.all (fun e => (eval o s e).isSome) = true) :
+    ys.all (fun e => (eval o s e).isSome) = true := by
+  apply List.all_eq_true.mpr
+  intro y hy
+  obtain ⟨x, hx, c⟩ := List.any_eq_true.mp (List.all_eq_true.mp h y hy)
+  exact weaker o s c (List.all_eq_true.mp ok x hx)
+
+def agree (a b : Summary) :=
+  decide (a.2 = b.2) && implies a.1 b.1 && implies b.1 a.1
+
+theorem same {a b : Summary} (h : agree a b = true) : result o s a = result o s b := by
+  simp only [agree, Bool.and_eq_true, decide_eq_true_eq] at h
+  have iff := Iff.intro (transfer o s h.1.2) (transfer o s h.2)
+  unfold result
+  simp only [h.1.1, iff]
+
+theorem checked {left right : Fields} {l l' r r' : List Node} (o : Ops) (s : Store)
+    (hl : check left 1 (fun _ => none) l l' = true)
+    (hr : check right 1 (fun _ => none) r r' = true)
+    (h : agree (trace left 1 Term.read l) (trace right 1 Term.read r) = true) :
+    run o left 1 s l' = run o right 1 s r' := by
+  rw [← Graph.checked o s hl, ← Graph.checked o s hr,
+    correct o s left l 1 Term.read s (fun _ => rfl),
+    correct o s right r 1 Term.read s (fun _ => rfl)]
+  exact same o s h
+
+end Pair
 end Graph
 
 end StableTop

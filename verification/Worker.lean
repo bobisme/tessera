@@ -56,7 +56,8 @@ def addProof (env : Environment) (name : Name) (type value : Expr) : Except Stri
 -- The expected proposition and proof are constructed separately. rfl has
 -- type true = true, forcing kernel reduction of each concrete checker.
 def replay (env : Environment) (data : Array Json) : Except String Environment := do
-  unless data.size == 3 || data.size == 5 do throw "invalid graph request"
+  let pair := data.size == 7 && data[6]! == .str "pair"
+  unless data.size == 3 || data.size == 5 || pair do throw "invalid graph request"
   let out ← quoteList field data[0]!
   let xs ← quoteList node data[1]!
   let ys ← quoteList node data[2]!
@@ -68,6 +69,15 @@ def replay (env : Environment) (data : Array Json) : Except String Environment :
   let bind (ctor : Name → BinderInfo → Expr → Expr → Expr) (body : Expr) :=
     ctor `ops .default (mkConst ``Ops) (ctor `store .default (mkConst ``Store) body)
   let refl := mkApp2 (mkConst ``Eq.refl [.one]) (mkConst ``Bool) (toExpr true)
+  if pair then
+    let other ← quoteList field data[3]!
+    let us ← quoteList node data[4]!
+    let vs ← quoteList node data[5]!
+    let rhs := mkApp5 (mkConst ``StableTop.Graph.run) ops other (toExpr 1) store vs
+    let target := mkApp3 (mkConst ``Eq [.one]) (toTypeExpr (Option Record)) (mkApp runOn ys) rhs
+    let proof := mkAppN (mkConst ``StableTop.Graph.Pair.checked)
+      #[out, other, xs, ys, us, vs, ops, store, refl, refl, refl]
+    return ← addProof env `tesseraProof0 (bind mkForall target) (bind mkLambda proof)
   let proof := mkApp6 (mkConst ``StableTop.Graph.checked) xs ys out ops store refl
   let checked ← addProof env `tesseraProof0 (bind mkForall eq) (bind mkLambda proof)
   if data.size == 3 then return checked
@@ -161,7 +171,9 @@ def main : IO Unit := do
         rules := (name.toString, toJson (axioms.map (·.toString))) :: rules
         i := i + 1
     let diagnostics ← messages.toList.mapM (·.toString)
+    let pair := match request with | .ok (.arr a) => a.size == 7 | _ => false
     output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
+      ("pair", toJson pair),
       ("rules", Json.mkObj rules), ("direct", toJson direct),
       ("reused", toJson hits), ("branches", toJson total),
       ("diagnostics", toJson diagnostics)]).compress
