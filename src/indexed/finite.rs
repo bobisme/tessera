@@ -57,6 +57,38 @@ impl Program {
     pub fn infer_windows(&self, xs: &[i64], width: usize) -> Option<DomainPlan<'_>> {
         self.observed_windows(xs, width, 2_000_000)
     }
+    /// Evaluate one ordered pair sum without domain hints. Limit search
+    /// to work proportional to the input when the plan is used only once.
+    pub fn windows(&self, xs: &[i64], width: usize) -> Result<Vec<i64>, String> {
+        if width == 0 {
+            return Err("window width must be positive".into());
+        }
+        if self.fields.len() != 1 || self.fields[0].1.axes.len() != 2 {
+            return Err("expected a single ordered pair sum".into());
+        }
+        if xs.len() < width {
+            return Ok(vec![]);
+        }
+        let fuel = xs.len().min(2_000_000);
+        if let Some(plan) = self.observed_windows(xs, width, fuel) {
+            return plan.windows(xs);
+        }
+        if let Some(state) = self.discover_windows(0) {
+            return state.windows(xs, width);
+        }
+        self.ordered_windows(xs, width)
+    }
+
+    fn ordered_windows(&self, xs: &[i64], width: usize) -> Result<Vec<i64>, String> {
+        xs.windows(width)
+            .enumerate()
+            .map(|(i, x)| {
+                self.reference(x)
+                    .map(|v| v[0])
+                    .map_err(|e| format!("window {i}: {e}"))
+            })
+            .collect()
+    }
     pub(super) fn observed_windows(
         &self,
         xs: &[i64],
@@ -353,16 +385,7 @@ impl DomainPlan<'_> {
             return Ok(vec![]);
         }
         if xs.iter().any(|&x| self.index(x).is_none()) {
-            return xs
-                .windows(w)
-                .enumerate()
-                .map(|(i, x)| {
-                    self.program
-                        .reference(x)
-                        .map(|v| v[0])
-                        .map_err(|e| format!("window {i}: {e}"))
-                })
-                .collect();
+            return self.program.ordered_windows(xs, w);
         }
         let class = |x: i64| self.classes[self.index(x).unwrap()];
         let mut out = Vec::with_capacity(xs.len() - w + 1);

@@ -1,5 +1,12 @@
-//! cargo run --example domain -- [FILE LO HI WIDTH] [--run | --lean | --rust]
+//! cargo run --example domain -- [FILE [LO HI] WIDTH] [--run | --lean | --rust]
 use tessera::indexed::Program;
+fn readings() -> Result<Vec<i64>, String> {
+    std::io::read_to_string(std::io::stdin())
+        .map_err(|e| e.to_string())?
+        .split_whitespace()
+        .map(|s| s.parse().map_err(|_| format!("invalid integer: {s}")))
+        .collect()
+}
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
     let mode = if args.last().is_some_and(|s| s.starts_with("--")) {
@@ -7,33 +14,37 @@ fn main() -> Result<(), String> {
     } else {
         None
     };
-    let (source, lo, hi, width) = match args.as_slice() {
-        [] => ("f(x) ← ∑i,j x[i]²*x[j]²".into(), -3, 3, 23),
-        [file, lo, hi, w] => (
+    let (source, width) = match args.as_slice() {
+        [] => ("f(x) ← ∑i,j x[i]²*x[j]²".into(), 23),
+        [file, w] | [file, _, _, w] => (
             std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?,
-            lo.parse().map_err(|_| "invalid lower bound")?,
-            hi.parse().map_err(|_| "invalid upper bound")?,
             w.parse().map_err(|_| "invalid width")?,
         ),
-        _ => return Err("expected FILE LO HI WIDTH".into()),
+        _ => return Err("expected FILE [LO HI] WIDTH".into()),
     };
     let p = Program::parse(&source)?;
-    let plan = p
-        .domain_windows(lo, hi, width)
-        .ok_or("unsupported or unsafe domain")?;
+    let plan = match args.as_slice() {
+        [_, _] => {
+            let xs = readings()?;
+            if mode.as_deref() == Some("--run") {
+                println!("{:?}", p.windows(&xs, width)?);
+                return Ok(());
+            }
+            p.infer_windows(&xs, width)
+        }
+        [_, lo, hi, _] => p.domain_windows(
+            lo.parse().map_err(|_| "invalid lower bound")?,
+            hi.parse().map_err(|_| "invalid upper bound")?,
+            width,
+        ),
+        _ => p.domain_windows(-3, 3, width),
+    }
+    .ok_or("no finite specialization; use FILE WIDTH --run for automatic fallback")?;
     match mode.as_deref() {
         Some("--lean") => print!("{}", plan.lean()?),
         Some("--rust") => print!("{}", plan.rust()),
         Some("--run") => {
-            let input = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
-            let xs = input
-                .split_whitespace()
-                .map(|s| {
-                    s.parse::<i64>()
-                        .map_err(|_| format!("invalid integer: {s}"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            println!("{:?}", plan.windows(&xs)?);
+            println!("{:?}", plan.windows(&readings()?)?);
         }
         None if args.is_empty() => {
             println!("{}", plan.explain());

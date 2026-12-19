@@ -29,6 +29,32 @@ fn check_tables_and_corruptions() {
 const ENERGY: &str = "f(x) ← ∑i,j x[i]²*x[j]²";
 const SPREAD: &str = "f(x) ← ∑i,j (x[i]-x[j])²";
 #[test]
+fn automatic_windows_preserve_source_order() {
+    for src in [SPREAD, ENERGY, EIGHTH, "f(x) ← ∑i,j x[i]*x[j]-x[i]*x[j]"] {
+        let p = Program::parse(src).unwrap();
+        assert!(p.windows(&[], 0).is_err());
+        for xs in [
+            vec![],
+            vec![0, 0, 1, i64::MAX, i64::MIN],
+            (0..70).collect(),
+            (0..256).map(|i| [-3, 0, 2][i % 3]).collect(),
+        ] {
+            for w in [1, 2, 7, 23, 4097] {
+                let want = xs
+                    .windows(w)
+                    .enumerate()
+                    .map(|(i, x)| {
+                        p.reference(x)
+                            .map(|v| v[0])
+                            .map_err(|e| format!("window {i}: {e}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>();
+                assert_eq!(p.windows(&xs, w), want);
+            }
+        }
+    }
+}
+#[test]
 fn compiled_finite_kernels_preserve_guards() {
     let p = Program::parse(ENERGY).unwrap();
     let plan = p.domain_windows(-3, 3, 23).unwrap();
@@ -256,5 +282,13 @@ fn finite_search_works_beyond_the_moment_degree_limit() {
     assert!(!plan.candidates().contains(&Moments));
     let xs = [-1, 0, 1, 1, 0, -1];
     assert_eq!(plan.windows(&xs).unwrap(), vec![9, 4, 9]);
+    assert_eq!(p.windows(&xs, 4), plan.windows(&xs));
+    assert_eq!(
+        p.windows(&[0, 0, 0, 0, i64::MAX], 4).unwrap_err(),
+        format!(
+            "window 1: {}",
+            p.reference(&[0, 0, 0, i64::MAX]).unwrap_err()
+        )
+    );
     assert_eq!(plan.run(Histogram, &xs), plan.windows(&xs));
 }
