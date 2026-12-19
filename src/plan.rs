@@ -52,7 +52,7 @@ impl Claim {
 }
 
 impl Graph {
-    pub fn obligations(&self) -> Vec<Site> {
+    pub(crate) fn use_counts(&self) -> Vec<usize> {
         let mut uses = vec![0usize; self.nodes.len() + 1];
         for node in &self.nodes {
             uses[node.source] += 1;
@@ -63,6 +63,11 @@ impl Graph {
         for (_, id) in &self.outputs {
             uses[*id] += 1;
         }
+        uses
+    }
+
+    pub fn obligations(&self) -> Vec<Site> {
+        let uses = self.use_counts();
         let mut sites = Vec::new();
         for (i, node) in self.nodes.iter().enumerate() {
             let Op::Take(k) = node.op else { continue };

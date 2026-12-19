@@ -245,3 +245,14 @@
 1797660098382356	tessera-dni	itc:AQ		item.assign	bn-4qg	{"action":"assign","agent":"tessera-dni"}	blake3:-PWemlHXiZTHpflAtNRQOc-Pt6AhNbyabMe9JjfIt38
 1797660189885005	tessera-dni	itc:AQ		item.move	bn-4qg	{"reason":"All 28 positive quotas used both helpers. 29,956 admitted and 19,900 excluded cases agreed with direct synthesis. Nine plans shared three Lean claims with six reuses. 69 release tests including Lean, Clippy, formatting and diff checks passed.","state":"done"}	blake3:7q95ate-ge65C1-qI8pRfHM0CMj2nqff5REIOzv5Bd0
 1797660189897429	tessera-dni	itc:AQ		item.move	bn-32a	{"reason":"auto-completed: all children of bn-32a are done","state":"done"}	blake3:_NKi29VwqetfBGEZZstGAsplQCFltDobG1N-Vu9oo18
+1797660363336781	tessera-dni	itc:AQ		item.create	bn-2kq	{"kind":"goal","labels":["spike13"],"size":"l","title":"Learn checked vector helpers from recurring corpus pipelines using description length"}	blake3:0ztz3fCqg8pV7l5jjM4f9MU6uYRzYh3sZO2tWp03uJg
+1797660375274290	tessera-dni	itc:AQ		item.create	bn-sgs	{"kind":"task","labels":["spike13"],"parent":"bn-2kq","size":"m","title":"Mine recurring typed chains, infer contracts and score safe nonoverlapping uses"}	blake3:9CkjELNNHPXLYR7Ns8fByw_Ez1ZqX7_BfIW0b6h9Uro
+1797660375297122	tessera-dni	itc:AQ		item.move	bn-2kq	{"state":"doing"}	blake3:h4XYhruoK15kmMj5zEKBQuIl5kIk9vJJUehpLhtiIso
+1797660375300247	tessera-dni	itc:AQ		item.assign	bn-2kq	{"action":"assign","agent":"tessera-dni"}	blake3:5dwlEL-GYZtSsA83P2Sk0t5u-dNai8BbVGVzJrlS41g
+1797660375300938	tessera-dni	itc:AQ		item.move	bn-sgs	{"state":"doing"}	blake3:yuA3cGFIdGZpINjDer54o5WTptEG0ySZG0InKecBW_M
+1797660375301523	tessera-dni	itc:AQ		item.assign	bn-sgs	{"action":"assign","agent":"tessera-dni"}	blake3:sWmYyW3eheFFnOALWMxZbgA3EavO85l9Ow8-TOGkXfY
+1797660375392108	tessera-dni	itc:AQ		item.create	bn-1mx	{"kind":"task","labels":["spike13"],"parent":"bn-2kq","size":"m","title":"Expose learn and reuse discovered helpers in synthesis"}	blake3:vc4a_LBMFYu-8k3qvhODp-mmHwhtBQRJT2QE0ZzWXsA
+1797660375414136	tessera-dni	itc:AQ		item.link	bn-1mx	{"link_type":"blocks","target":"bn-sgs"}	blake3:GvigG-80zG42b3nIh7U3qAnASs8UWwRPmCFIOP4iqK8
+1797660375507987	tessera-dni	itc:AQ		item.create	bn-26l	{"kind":"task","labels":["spike13"],"parent":"bn-2kq","size":"m","title":"Replay learned components on held-out targets and document costs"}	blake3:9Jc-MliXtJ84bWsa6m04BZd_OPbmXeYpatOf00pohgQ
+1797660375530624	tessera-dni	itc:AQ		item.link	bn-26l	{"link_type":"blocks","target":"bn-1mx"}	blake3:zutU1GrH2kUsnGiQuXOjsssIcZ3asLdFbxTjjJJYZcU
+1797660464071690	tessera-dni	itc:AQ		item.move	bn-sgs	{"reason":"Mine typed single-use windows, infer and validate fresh contracts, check domain before each occurrence and greedily score disjoint replacements. Tests cover unsafe and shared cases, thresholds and overlaps.","state":"done"}	blake3:1qSiWE_YVihWAL6rEgNWMrmrbH4KJ-tGE0uJ_DcI_Ac

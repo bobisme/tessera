@@ -3,6 +3,8 @@
 use super::{Graph, Predicate, Specification, State, classify, interface};
 use crate::contract::Clause;
 use crate::{Op, Safety, parse};
+mod learning;
+pub use learning::{Discovery, Learned, learn};
 
 pub struct Synthesis {
     pub source: String,
@@ -13,6 +15,8 @@ pub struct Synthesis {
 }
 
 const MAX_STAGES: usize = 4;
+const MAX_HELPERS: usize = 8;
+const MAX_OPS: usize = 16;
 
 pub fn synthesize(header: &str) -> Result<Synthesis, String> {
     Library::default().synthesize(header)
@@ -46,7 +50,7 @@ impl Library {
                 "invalid, reserved or duplicate helper name: {name}"
             ));
         }
-        if self.stages.len() >= 8 {
+        if self.stages.len() >= MAX_HELPERS {
             return Err("synthesis supports up to eight helpers".into());
         }
         let g = if source.contains('←') {
@@ -58,7 +62,7 @@ impl Library {
             return Err(format!("helper {name} needs at least one output promise"));
         }
         let ops = g.pipeline_ops(0, g.outputs[0].1, 0, g.nodes.len())?;
-        if ops.len() > 16 {
+        if ops.len() > MAX_OPS {
             return Err(format!("helper {name} exceeds 16 primitive stages"));
         }
         g.validate_component()?;

@@ -113,7 +113,7 @@ const LIMIT: usize = 64;
 mod repair;
 pub use repair::{Kept, Repair, repair};
 mod program;
-pub use program::{Library, Synthesis, synthesize};
+pub use program::{Discovery, Learned, Library, Synthesis, learn, synthesize};
 
 #[cfg(test)]
 mod trial;

@@ -4,7 +4,8 @@ mod check;
 mod contract;
 mod inference;
 pub use inference::spec::{
-    Kept, Library, Repair, Specification, Synthesis, repair, specification, synthesize,
+    Discovery, Kept, Learned, Library, Repair, Specification, Synthesis, learn, repair,
+    specification, synthesize,
 };
 pub use inference::{Analysis, Safety, Suggestions};
 mod numeric;
