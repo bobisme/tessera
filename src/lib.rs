@@ -18,6 +18,10 @@ pub mod types;
 pub mod verification;
 use numeric::Binary;
 pub fn parse(source: &str) -> Result<Graph, String> {
+    // General indexed programs still belong to the composite frontend.
+    if source.contains('∑') && !report_header(source) {
+        return Err("indexed operations require a composite plan or scalar report".into());
+    }
     if let Some(normalized) = inference::spec::equations(source)? {
         let mut graph = parser::parse(&normalized)?;
         graph.report_goals()?;
