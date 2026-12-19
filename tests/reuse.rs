@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use tessera::{
     parse,
-    verification::{Backend, Claim, Evidence, Session},
+    verification::{Backend, Batch, Claim, Evidence, Session},
 };
 
 #[derive(Default)]
@@ -11,21 +11,69 @@ struct Recorder {
 }
 
 impl Backend for &Recorder {
-    fn check(&mut self, claims: &[Claim]) -> Result<Evidence, String> {
+    fn check(&mut self, claims: &[Claim]) -> Result<Batch, String> {
         let mut calls = self.calls.borrow_mut();
         calls.push(claims.to_vec());
         if self.reject_first && calls.len() == 1 {
             return Err("inconclusive".into());
         }
-        Ok(Evidence {
-            checker: "test".into(),
-            rule: "rank",
-            axioms: Vec::new(),
-        })
+        Ok(claims
+            .iter()
+            .map(|&claim| {
+                (
+                    claim,
+                    Evidence {
+                        checker: "test".into(),
+                        rule: "rank",
+                        axioms: Vec::new(),
+                    },
+                )
+            })
+            .collect())
     }
 }
 
 const DAY: &str = include_str!("../examples/day1.tes");
+
+#[test]
+fn mixed_rules_with_one_cutoff_are_distinct() {
+    let source = include_str!("../examples/prefixes.tes");
+    let graph = parse(source).unwrap();
+    let xs = vec![5, -1, 0, 3, 5, -2, 3, 7];
+    let expected =
+        "⟨frequent: [5, 3, -1], smallest: [-2, -1, 0], latest: [7, 3, -2], gains: [5, 3, 5]⟩";
+    assert_eq!(graph.run(xs.clone(), false).unwrap(), expected);
+    assert!(graph.run(xs, true).unwrap().ends_with(expected));
+    let recorder = Recorder::default();
+    let mut session = Session::new(&recorder);
+    assert_eq!(session.check(&graph).unwrap().checked, 4);
+    let change = parse(&source.replace("positive → take 3", "positive → take 4")).unwrap();
+    let report = session.check(&change).unwrap();
+    assert_eq!(
+        (report.retained, report.checked, report.inactive.len()),
+        (3, 1, 1)
+    );
+    assert_eq!(session.check(&graph).unwrap().restored, 1);
+    assert_eq!(recorder.calls.borrow().len(), 2);
+}
+
+#[test]
+fn partial_evidence_cannot_seed_the_cache() {
+    struct Partial;
+    impl Backend for Partial {
+        fn check(&mut self, claims: &[Claim]) -> Result<Batch, String> {
+            assert_eq!(claims.len(), 4);
+            let mut batch = (&Recorder::default()).check(claims)?;
+            batch.pop_last();
+            Ok(batch)
+        }
+    }
+    let mut session = Session::new(Partial);
+    let g = parse(include_str!("../examples/prefixes.tes")).unwrap();
+    for _ in 0..2 {
+        assert!(session.check(&g).unwrap_err().contains("different set"));
+    }
+}
 
 #[test]
 fn receipts_survive_notation_renumbering_and_restoration() {

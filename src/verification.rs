@@ -13,6 +13,13 @@ pub struct Ranking {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum VectorOp {
+    Sort,
+    Reverse,
+    Positive,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Claim {
     /// For all first-seen (integer key, natural count) rows, compare the
     /// ordered keys or short failure. The reference k sets the strict take;
@@ -21,11 +28,17 @@ pub enum Claim {
         reference: Ranking,
         candidate: Ranking,
     },
+    /// `k` belongs to strict take. `limit` is the optimized producer's quota.
+    VectorPrefix {
+        op: VectorOp,
+        k: usize,
+        limit: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Site {
-    pub rank: usize,
+    pub producer: usize,
     pub take: usize,
     pub claim: Claim,
 }
@@ -39,8 +52,10 @@ pub struct Evidence {
 
 /// One fixed prover environment per session. Only return success if *all*
 /// claims passed. A failed batch issues no receipts.
+pub type Batch = BTreeMap<Claim, Evidence>;
+
 pub trait Backend {
-    fn check(&mut self, claims: &[Claim]) -> Result<Evidence, String>;
+    fn check(&mut self, claims: &[Claim]) -> Result<Batch, String>;
 }
 
 #[derive(Clone, Debug)]
@@ -97,12 +112,15 @@ impl<B: Backend> Session<B> {
         let revision = self.revision + 1;
         if !pending.is_empty() {
             let evidence = self.backend.check(&pending)?;
-            for &claim in &pending {
+            if !evidence.keys().copied().eq(pending.iter().copied()) {
+                return Err("checker returned evidence for a different set of claims".into());
+            }
+            for (claim, evidence) in evidence {
                 self.receipts.insert(
                     claim,
                     Receipt {
                         claim,
-                        evidence: evidence.clone(),
+                        evidence,
                         issued_on: revision,
                     },
                 );
@@ -149,10 +167,24 @@ impl<B: Backend> Session<B> {
 
 impl fmt::Display for Claim {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self::StablePrefix {
-            reference,
-            candidate,
-        } = self;
+        let (reference, candidate) = match self {
+            Self::VectorPrefix { op, k, limit } => {
+                let operation = match op {
+                    VectorOp::Sort => "bounded smallest",
+                    VectorOp::Reverse => "reversed suffix",
+                    VectorOp::Positive => "early positive scan",
+                };
+                write!(f, "{operation} k={k}")?;
+                if limit != k {
+                    write!(f, " (limit {limit})")?;
+                }
+                return Ok(());
+            }
+            Self::StablePrefix {
+                reference,
+                candidate,
+            } => (reference, candidate),
+        };
         let direction = |r: &Ranking| if r.descending { "desc" } else { "asc" };
         write!(f, "stable {} k={}", direction(reference), reference.k)?;
         if reference != candidate {
@@ -166,7 +198,7 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             f,
-            "Revision {}: {} operations, {} new or affected; {} ranking sites",
+            "Revision {}: {} operations, {} new or affected; {} prefix sites",
             self.revision,
             self.operations,
             self.changed,
@@ -200,19 +232,42 @@ impl fmt::Display for Report {
 }
 
 pub mod lean {
-    use super::{Claim, Ranking};
+    use super::{Claim, Ranking, VectorOp};
+
+    pub fn theorem(claim: Claim) -> &'static str {
+        match claim {
+            Claim::StablePrefix { .. } => "StableTop.correct",
+            Claim::VectorPrefix { op, .. } => match op {
+                VectorOp::Sort => "StableTop.smallest_correct",
+                VectorOp::Reverse => "StableTop.reverse_correct",
+                VectorOp::Positive => "StableTop.positive_correct",
+            },
+        }
+    }
 
     pub fn example(claim: Claim) -> String {
-        let Claim::StablePrefix {
-            reference:
-                Ranking {
-                    descending: reference,
-                    k: required,
-                },
-            candidate: Ranking { descending, k },
-        } = claim;
-        format!(
-            "example (rows : List Row) :\n    strictKeys {required} (bounded (rank {descending}) {k} rows) =\n    strictKeys {required} (rows.mergeSort (rank {reference})) :=\n  correct {reference} {required} rows"
-        )
+        match claim {
+            Claim::StablePrefix {
+                reference:
+                    Ranking {
+                        descending: reference,
+                        k: required,
+                    },
+                candidate: Ranking { descending, k },
+            } => format!(
+                "example (rows : List Row) :\n    strictKeys {required} (bounded (rank {descending}) {k} rows) =\n    strictKeys {required} (rows.mergeSort (rank {reference})) :=\n  correct {reference} {required} rows"
+            ),
+            Claim::VectorPrefix { op, k, limit } => {
+                let (producer, reference) = match op {
+                    VectorOp::Sort => ("bounded ascending", "xs.mergeSort ascending"),
+                    VectorOp::Reverse => ("reversedSuffix", "xs.reverse"),
+                    VectorOp::Positive => ("matchesUpTo", "xs.filter positive"),
+                };
+                format!(
+                    "example (xs : List Int) :\n    strict {k} ({producer} {limit} xs) = strict {k} ({reference}) :=\n  {} {k} xs",
+                    theorem(claim)
+                )
+            }
+        }
     }
 }

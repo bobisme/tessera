@@ -85,10 +85,6 @@ impl Graph {
         report
     }
 
-    pub fn has_ranking_claims(&self) -> bool {
-        self.ranking_choices().iter().any(Option::is_some)
-    }
-
     // Compare typed fields, including their order. A failure is observable, but
     // two failures have no output; source line numbers are not semantic results.
     fn observe(&self, xs: &[i64]) -> Result<Vec<(&str, Value)>, String> {

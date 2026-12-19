@@ -1,0 +1,5 @@
+summary(xs) ←
+  ⟨ frequent: xs → frequencies → keysByCount(desc) → take 3
+    smallest: xs → sort → take 3
+    latest: xs → reverse → take 3
+    gains: xs → positive → take 3 ⟩

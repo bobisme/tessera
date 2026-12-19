@@ -1,42 +1,58 @@
 use super::{Graph, Op, Value};
-use crate::verification::{Claim, Ranking, Site, lean};
+use crate::verification::{Claim, Ranking, Site, VectorOp, lean};
 use std::fmt::Write;
 
 // Linear insertion per row; keep large cutoffs on the full sort path.
 const MAX_PREFIX: usize = 16;
 
-#[derive(Clone, Copy)]
-pub(super) struct Bounded {
-    descending: bool,
-    k: usize,
-    consumer: usize,
+fn smallest<T: Copy>(rows: &[T], k: usize, before: impl Fn(T, T) -> bool) -> Vec<T> {
+    let mut best = Vec::with_capacity(k);
+    if k == 0 {
+        return best;
+    }
+    // Scan from the right and insert before ties, preserving input order.
+    for &row in rows.iter().rev() {
+        let at = best.partition_point(|&other| before(other, row));
+        if at < k {
+            if best.len() == k {
+                best.pop();
+            }
+            best.insert(at, row);
+        }
+    }
+    best
 }
 
-impl Bounded {
-    pub(super) fn apply(self, rows: &[(i64, usize)]) -> Value {
-        let mut best: Vec<(i64, usize)> = Vec::with_capacity(self.k);
-        // StableTop.place: earlier input rows go before equal counts.
-        for &(key, count) in rows.iter().rev() {
-            let at = best.partition_point(|&(_, other)| {
-                if self.descending {
-                    other > count
-                } else {
-                    other < count
-                }
-            });
-            if at < self.k {
-                if best.len() == self.k {
-                    best.pop();
-                }
-                best.insert(at, (key, count));
-            }
-        }
-        Value::Vector(best.into_iter().map(|row| row.0).collect())
+impl Claim {
+    pub(super) fn apply(self, input: &Value) -> Value {
+        let output = match (self, input) {
+            (
+                Claim::StablePrefix {
+                    candidate: Ranking { descending, k },
+                    ..
+                },
+                Value::Counts(rows),
+            ) => smallest(
+                rows,
+                k,
+                |a, b| if descending { a.1 > b.1 } else { a.1 < b.1 },
+            )
+            .into_iter()
+            .map(|row| row.0)
+            .collect(),
+            (Claim::VectorPrefix { op, limit, .. }, Value::Vector(xs)) => match op {
+                VectorOp::Sort => smallest(xs, limit, |a, b| a < b),
+                VectorOp::Reverse => xs.iter().rev().take(limit).copied().collect(),
+                VectorOp::Positive => xs.iter().copied().filter(|x| *x > 0).take(limit).collect(),
+            },
+            _ => unreachable!("typed prefix producer"),
+        };
+        Value::Vector(output)
     }
 }
 
 impl Graph {
-    pub(super) fn ranking_choices(&self) -> Vec<Option<Bounded>> {
+    pub fn obligations(&self) -> Vec<Site> {
         let mut uses = vec![0usize; self.nodes.len() + 1];
         for node in &self.nodes {
             uses[node.source] += 1;
@@ -47,51 +63,32 @@ impl Graph {
         for (_, id) in &self.outputs {
             uses[*id] += 1;
         }
-        let mut choices = vec![None; self.nodes.len()];
+        let mut sites = Vec::new();
         for (i, node) in self.nodes.iter().enumerate() {
             let Op::Take(k) = node.op else { continue };
-            if node.source == 0 || uses[node.source] != 1 || k > MAX_PREFIX {
+            if node.source == 0 || uses[node.source] != 1 {
                 continue;
             }
-            let rank = node.source - 1;
-            if let Op::KeysByCount { descending } = self.nodes[rank].op {
-                choices[rank] = Some(Bounded {
-                    descending,
-                    k,
-                    consumer: i + 1,
-                });
-            }
-        }
-        choices
-    }
-
-    pub fn obligations(&self) -> Vec<Site> {
-        let mut sites = Vec::new();
-        for (index, choice) in self.ranking_choices().into_iter().enumerate() {
-            let Some(choice) = choice else { continue };
-            let Op::KeysByCount { descending } = self.nodes[index].op else {
-                unreachable!()
-            };
-            let Op::Take(k) = self.nodes[choice.consumer - 1].op else {
-                unreachable!()
+            let vector = |op| Claim::VectorPrefix { op, k, limit: k };
+            let claim = match self.nodes[node.source - 1].op {
+                Op::KeysByCount { descending } if k <= MAX_PREFIX => Claim::StablePrefix {
+                    reference: Ranking { descending, k },
+                    candidate: Ranking { descending, k },
+                },
+                Op::Sort if k <= MAX_PREFIX => vector(VectorOp::Sort),
+                Op::Reverse => vector(VectorOp::Reverse),
+                Op::Positive => vector(VectorOp::Positive),
+                _ => continue,
             };
             sites.push(Site {
-                rank: index + 1,
-                take: choice.consumer,
-                claim: Claim::StablePrefix {
-                    reference: Ranking { descending, k },
-                    candidate: Ranking {
-                        descending: choice.descending,
-                        k: choice.k,
-                    },
-                },
+                producer: node.source,
+                take: i + 1,
+                claim,
             });
         }
         sites
     }
 
-    /// Render the same choices used by run. A Lean claim covers just the local
-    /// list transformation; graph use counts and the Rust kernel remain trusted.
     pub fn plan(&self, lean: bool) -> String {
         let mut out = if lean {
             String::from("import StableTop\nopen StableTop\n")
@@ -100,34 +97,34 @@ impl Graph {
         };
         let sites = self.obligations();
         for &Site {
-            rank: id,
-            take: consumer,
+            producer,
+            take,
             claim,
         } in &sites
         {
             if lean {
                 writeln!(
                     out,
-                    "\n-- rank %{id}, take %{consumer}\n{}",
+                    "\n-- producer %{producer}, take %{take}\n{}",
                     lean::example(claim)
                 )
                 .unwrap();
             } else {
-                let Claim::StablePrefix {
-                    candidate: Ranking { descending, k },
-                    ..
-                } = claim;
-                let dir = if descending { "desc" } else { "asc" };
-                writeln!(out,"%{id} → %{consumer}: stable bounded ranking ({dir}, k={k}); single use, strict take").unwrap();
+                writeln!(
+                    out,
+                    "%{producer} → %{take}: {claim}; single use, strict take ({})",
+                    lean::theorem(claim)
+                )
+                .unwrap();
             }
         }
         if sites.is_empty() {
             if lean {
                 out.push_str("-- ");
             }
-            out.push_str("Reference plan: no eligible bounded ranking.");
+            out.push_str("Reference plan: no eligible prefix rewrite.");
         } else if !lean {
-            out.push_str("Rule: StableTop.correct (Lean list model). Rust execution and graph matching tested separately.");
+            out.push_str("Lean list model. Rust execution and graph matching tested separately.");
         }
         out
     }
@@ -139,25 +136,33 @@ mod tests {
 
     #[test]
     fn compare_ordered_results_and_failures() {
-        for dir in ["asc", "desc"] {
+        for producer in [
+            "frequencies → keysByCount(asc)",
+            "frequencies → keysByCount(desc)",
+            "sort",
+            "reverse",
+            "positive",
+        ] {
             for k in 0..=5 {
-                let g = parse(&format!(
-                    "f(x) ← x → frequencies → keysByCount({dir}) → take {k}"
-                ))
-                .unwrap();
-                assert!(g.ranking_choices()[1].is_some());
+                let g = parse(&format!("f(x) ← x → {producer} → take {k}")).unwrap();
+                assert_eq!(g.obligations().len(), 1);
+                let check = |xs: Vec<i64>| {
+                    let reference = g.evaluate(xs.clone()).map(|mut v| v.pop().unwrap());
+                    let actual = g.execute(xs.clone(), true).map(|mut v| v.pop().unwrap());
+                    assert_eq!(reference, actual, "{producer} {k} {xs:?}");
+                };
+                check(vec![i64::MAX, i64::MIN, 0, 1, 2, 2, 3, 4, 5, 6]);
                 for n in 0..=6 {
                     for mut digits in 0..4usize.pow(n) {
-                        let xs: Vec<_> = (0..n)
-                            .map(|_| {
-                                let x = digits % 4;
-                                digits /= 4;
-                                x as i64 - 2
-                            })
-                            .collect();
-                        let reference = g.evaluate(xs.clone()).map(|mut v| v.pop().unwrap());
-                        let actual = g.execute(xs.clone(), true).map(|mut v| v.pop().unwrap());
-                        assert_eq!(reference, actual, "{dir} {k} {xs:?}");
+                        check(
+                            (0..n)
+                                .map(|_| {
+                                    let x = digits % 4;
+                                    digits /= 4;
+                                    x as i64 - 1
+                                })
+                                .collect(),
+                        );
                     }
                 }
             }
@@ -165,19 +170,26 @@ mod tests {
     }
 
     #[test]
-    fn keep_visible_and_shared_rankings() {
-        for body in [
-            "⟨all: r ∥ top: r → take 2⟩",
-            "⟨top: r → take 2 ∥ both: x + r⟩",
-            "r → take 17",
-            "r → reverse → take 2",
+    fn keep_visible_and_shared_producers() {
+        for producer in [
+            "frequencies → keysByCount(desc)",
+            "sort",
+            "reverse",
+            "positive",
         ] {
-            let g = parse(&format!(
-                "f(x) ← r ← x → frequencies → keysByCount(desc) {body}"
-            ))
-            .unwrap();
-            assert!(g.ranking_choices().iter().all(Option::is_none), "{body}");
+            for body in ["⟨all:r ∥ top:r → take 2⟩", "⟨top:r → take 2 ∥ both:x + r⟩"]
+            {
+                let g = parse(&format!("f(x) ← r ← x → {producer} {body}")).unwrap();
+                assert!(g.obligations().is_empty(), "{producer} {body}");
+            }
+            let g = parse(&format!("f(x) ← x → {producer} → take 17")).unwrap();
+            assert_eq!(
+                g.obligations().is_empty(),
+                !matches!(producer, "reverse" | "positive")
+            );
         }
+        let g = parse("f(x) ← x → frequencies → keysByCount(desc) → reverse → take 2").unwrap();
+        assert_eq!(g.obligations()[0].producer, 3);
         let g = parse(include_str!("../examples/day1.tes")).unwrap();
         assert_eq!(g.plan(true).matches("example ").count(), 2);
         assert_eq!(

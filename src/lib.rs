@@ -213,14 +213,17 @@ impl Graph {
     }
 
     fn execute(&self, input: Vec<i64>, optimize: bool) -> Result<Vec<Value>, String> {
-        let choices = optimize.then(|| self.ranking_choices());
+        let choices = optimize.then(|| {
+            let mut slots = vec![None; self.nodes.len()];
+            for site in self.obligations() {
+                slots[site.producer - 1] = Some(site.claim);
+            }
+            slots
+        });
         let mut values = vec![Value::Vector(input)];
         for (i, node) in self.nodes.iter().enumerate() {
             if let Some(choice) = choices.as_ref().and_then(|all| all[i]) {
-                let Value::Counts(rows) = &values[node.source] else {
-                    unreachable!("rank consumes ordered counts")
-                };
-                values.push(choice.apply(rows));
+                values.push(choice.apply(&values[node.source]));
                 continue;
             }
             let result = match &node.op {

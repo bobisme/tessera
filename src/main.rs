@@ -70,9 +70,9 @@ fn check(args: &[String]) -> Result<(), String> {
                 }
             }
         }
-        let eligible = graph.has_ranking_claims();
+        let eligible = !graph.obligations().is_empty();
         if !eligible {
-            println!("Lean: no eligible ranking obligations.");
+            println!("Lean: no eligible prefix obligations.");
         } else {
             println!("{}", graph.plan(false));
         }

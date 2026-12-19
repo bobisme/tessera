@@ -1,7 +1,10 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::{env, fs, path::PathBuf};
-use tessera::verification::{Backend, Claim, Evidence, lean::example};
+use tessera::verification::{
+    Backend, Batch, Claim, Evidence,
+    lean::{example, theorem},
+};
 
 fn lean() -> PathBuf {
     if let Some(path) = env::var_os("TESSERA_LEAN") {
@@ -86,7 +89,7 @@ impl Worker {
         Ok(worker)
     }
 
-    fn submit(&mut self, claims: &[Claim]) -> io::Result<Evidence> {
+    fn submit(&mut self, claims: &[Claim]) -> io::Result<Batch> {
         // Only the compiler generates commands; never send the .tes source.
         if claims.is_empty() {
             return Err(io::Error::other("missing Lean obligations"));
@@ -112,19 +115,25 @@ impl Worker {
         let version = reply["version"]
             .as_str()
             .ok_or_else(|| io::Error::other("missing checker version"))?;
-        let axioms: Vec<String> = serde_json::from_value(reply["rules"]["StableTop.correct"].clone())?;
-        for dep in &axioms {
-            if !matches!(dep.as_str(), "propext" | "Quot.sound" | "Classical.choice") {
-                return Err(io::Error::other(format!(
-                    "unexpected StableTop.correct axiom: {dep}"
-                )));
+        let mut batch = Batch::new();
+        for &claim in claims {
+            let rule = theorem(claim);
+            let axioms: Vec<String> = serde_json::from_value(reply["rules"][rule].clone())?;
+            for dep in &axioms {
+                if !matches!(dep.as_str(), "propext" | "Quot.sound" | "Classical.choice") {
+                    return Err(io::Error::other(format!("unexpected {rule} axiom: {dep}")));
+                }
             }
+            batch.insert(
+                claim,
+                Evidence {
+                    checker: format!("Lean {version}"),
+                    rule,
+                    axioms,
+                },
+            );
         }
-        Ok(Evidence {
-            checker: format!("Lean {version}"),
-            rule: "StableTop.correct",
-            axioms,
-        })
+        Ok(batch)
     }
 }
 
@@ -132,7 +141,7 @@ impl Worker {
 pub struct LeanBackend(Option<Worker>);
 
 impl Backend for LeanBackend {
-    fn check(&mut self, claims: &[Claim]) -> Result<Evidence, String> {
+    fn check(&mut self, claims: &[Claim]) -> Result<Batch, String> {
         if self.0.is_none() {
             self.0 = Some(Worker::start().map_err(|e| e.to_string())?);
         }
@@ -182,6 +191,28 @@ fn independently_check_candidate_and_reference() {
             candidate: reference,
         }])
         .unwrap();
+    let evidence = evidence.values().next().unwrap();
     assert!(evidence.checker.starts_with("Lean "));
     assert!(evidence.axioms.iter().any(|x| x == "Quot.sound"));
+    use tessera::verification::VectorOp;
+    for op in [VectorOp::Sort, VectorOp::Reverse, VectorOp::Positive] {
+        let err = backend
+            .check(&[Claim::VectorPrefix { op, k: 3, limit: 2 }])
+            .unwrap_err();
+        assert!(err.to_lowercase().contains("type mismatch"), "{err}");
+    }
+    let graph = tessera::parse(include_str!("../examples/prefixes.tes")).unwrap();
+    let sites = graph.obligations();
+    let evidence = backend
+        .check(&sites.iter().map(|s| s.claim).collect::<Vec<_>>())
+        .unwrap();
+    assert_eq!(evidence.len(), 4);
+    for (site, rule) in sites.iter().zip([
+        "StableTop.correct",
+        "StableTop.smallest_correct",
+        "StableTop.reverse_correct",
+        "StableTop.positive_correct",
+    ]) {
+        assert_eq!(evidence[&site.claim].rule, rule);
+    }
 }

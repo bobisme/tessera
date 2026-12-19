@@ -20,7 +20,7 @@ fn numeric_conditions_without_lean() {
         "mean: Real",
         "length(%0) > 0",
         "Sample passed: ⟨mean: 3, variance: 2⟩",
-        "no eligible ranking",
+        "no eligible prefix",
     ] {
         assert!(out.contains(hint), "{out}");
     }
