@@ -1,5 +1,7 @@
 use super::*;
+mod active;
 mod projection;
+pub use active::{Experiment, ExperimentResult, Probe};
 
 type Signature = [i128; PROBES.len()];
 type Parts = [(i64, usize); 2];

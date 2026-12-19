@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 mod evidence;
 mod homogeneous;
 mod pairs;
-pub use pairs::LawPairs;
+pub use pairs::{Experiment, ExperimentResult, LawPairs, Probe};
 
 const DEGREE: usize = 10;
 type Shape = Vec<(usize, usize, i64)>;

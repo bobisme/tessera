@@ -3,7 +3,7 @@ mod finite;
 pub use finite::{DomainPlan, Representation, WindowCosts, WindowStrategy};
 mod incremental;
 mod laws;
-pub use laws::{Conjecture, LawBook, LawPairs, LawSearch};
+pub use laws::{Conjecture, Experiment, ExperimentResult, LawBook, LawPairs, LawSearch, Probe};
 pub(crate) mod parser;
 pub(crate) mod plan;
 mod proof;
