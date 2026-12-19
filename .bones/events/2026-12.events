@@ -1161,6 +1161,15 @@
 1797721261386779	tessera-ib5	itc:AQ		item.assign	bn-z881	{"action":"assign","agent":"tessera-ib5"}	blake3:qy0YELlFsOqAXRhVfrEh3BVc13fOpmgYMWwzonJIq0E
 1797721261387956	tessera-ib5	itc:AQ		item.move	bn-22ve	{"state":"doing"}	blake3:TVlZ7NW108OMSjpXV4ZKIcMv514AU1C44fEiDKDxy_E
 1797721261389361	tessera-ib5	itc:AQ		item.assign	bn-22ve	{"action":"assign","agent":"tessera-ib5"}	blake3:ChH1NVBdyjTvrYidLHefUWxWPT1t5AQxtvdI4qqXqBg
+1797721273554517	tessera-dni	itc:AQ		item.create	bn-n697	{"kind":"goal","title":"Learn structural hypotheses for moment discovery and test transfer on fresh coefficients"}	blake3:6cwp8R7Q_--qgjaj5B37UX6Cb0v-FS8diZVYXH89jtI
+1797721295485680	tessera-dni	itc:AQ		item.move	bn-n697	{"state":"doing"}	blake3:IIdpCvrTulRsB5TIhaQKEvvLD7wcmlHKDIDvpW9H0LE
+1797721295489773	tessera-dni	itc:AQ		item.assign	bn-n697	{"action":"assign","agent":"tessera-dni"}	blake3:qXnCT2qODexzVb1kZBs2U6Jum_HTJ6vkmLQJRiUh4-Q
+1797721295608039	tessera-dni	itc:AQ		item.create	bn-3w14	{"kind":"task","parent":"bn-n697","title":"Learn homogeneity across checked shapes and recover coefficients from a single slice"}	blake3:tguGvEhj_b4Ze3-M36ZIB4KPuWIyR01-R_lpR_0vqpg
+1797721295628023	tessera-dni	itc:AQ		item.create	bn-2f6j	{"kind":"task","parent":"bn-n697","title":"Freeze structural transfer trial and compare replay with fresh generated tasks and controls"}	blake3:hVuxdJ5e0XkcAPNe4w8oa6hEOE3AHtIQzlZWuiByg3U
+1797721308433492	tessera-dni	itc:AQ		item.move	bn-3w14	{"state":"doing"}	blake3:HoARPMwh626QUvezipdF5N1tpmZfLU3CEstFA_QRtCE
+1797721308437052	tessera-dni	itc:AQ		item.assign	bn-3w14	{"action":"assign","agent":"tessera-dni"}	blake3:m7EFlU2JR3hkgnxzeUsmCeAT22ZzTQPpkvF_upbpTms
+1797721308479898	tessera-dni	itc:AQ		item.move	bn-2f6j	{"state":"doing"}	blake3:zenD0WvjpA1JPudr7VALtc6Hj16HA7G7VupL2x5Bh2k
+1797721308484337	tessera-dni	itc:AQ		item.assign	bn-2f6j	{"action":"assign","agent":"tessera-dni"}	blake3:eb-T30iqPOrPHvI0sAmAQjDEqiwzNsNzK5lYIyv8x1c
 1797721315020569	tessera-ib5	itc:AQ		item.move	bn-z881	{"reason":"Physical attribution and timing cases in notes/observability/events.md; bounded policies and paired measurement gates in collection.md.","state":"done"}	blake3:NIfQ6CC7B4Ccbfv6t6x1uksazSGwv4P2nmO23Wu4Pxg
 1797721315034094	tessera-ib5	itc:AQ		item.move	bn-22ve	{"reason":"Physical attribution and timing cases in notes/observability/events.md; bounded policies and paired measurement gates in collection.md.","state":"done"}	blake3:f4vSaQVXTQnxwgQ_l7aNcScR9AefmtUS3I5stGqZPUU
 1797721317785614	tessera-ib5	itc:AQ		item.move	bn-d9v1	{"state":"doing"}	blake3:O-1NS2APuU9n_LwBVEi6-Z4CjqO7GHQyokk0h9jcm6A
@@ -1177,5 +1186,8 @@
 1797721373324858	tessera-ib5	itc:AQ		item.move	bn-3uyc	{"reason":"F17 worked replay, shrinking, independent oracle and reviewed test diff in notes/observability/replay.md.","state":"done"}	blake3:rrZFWy5rCgLWRtQGzrDQpxgu6Zcnuyi3QIsShqgTxvw
 1797721376257836	tessera-ib5	itc:AQ		item.move	bn-2i4o	{"state":"doing"}	blake3:OwUeVpyeUOHQbDs-IgCJH9E49Es86YCSOnRdeoFU6Dk
 1797721376264212	tessera-ib5	itc:AQ		item.assign	bn-2i4o	{"action":"assign","agent":"tessera-ib5"}	blake3:B3bFkW_nlJupDUSsA-h32fAZAi9xpfYnBltVnnlMh-Y
+1797721413352086	tessera-dni	itc:AQ		item.move	bn-3w14	{"reason":"Learn homogeneous support across normalized shapes, infer scaling from queries, solve symmetric slices with exact reciprocal interpolation. All monomials through degree ten checked.","state":"done"}	blake3:7g_Ev5S19pOxXLkelOJfS6odlBFQSZutqJy9jMtRQpc
 1797721430600903	tessera-ib5	itc:AQ		item.move	bn-2i4o	{"reason":"Reviewed actual run/inspect differences and scoped an opt-in CPU interpreter recorder with five acceptance fixtures in notes/observability/README.md.","state":"done"}	blake3:0bUBIALqy5YIEtexAHwjny0KT6YB1JH2ola6YPfUK0Y
 1797721430604598	tessera-ib5	itc:AQ		item.move	bn-55uc	{"reason":"auto-completed: all children of bn-55uc are done","state":"done"}	blake3:7NKmjmgE0CLkb75W9SubwkCUAfd1b3WetAD2ULb2lIU
+1797721546823520	tessera-dni	itc:AQ		item.move	bn-2f6j	{"reason":"Frozen 07c006e: structural and forced arms both solved 10/16 fresh and 5/6 replay cases within 16 observations; 22 proofs accepted at 64. No independent training gain.","state":"done"}	blake3:mLr0NkuGRfeMymXluGyN6A6_E8_6xdx1LjmH5ZEvIJM
+1797721546830154	tessera-dni	itc:AQ		item.move	bn-n697	{"reason":"auto-completed: all children of bn-n697 are done","state":"done"}	blake3:xRyuA5bTeZqtLlwL3fnoywfY0XKKU0RzNFWJ1qrfkIs
