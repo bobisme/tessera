@@ -139,13 +139,23 @@ fn check(args: &[String]) -> Result<(), String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
-    if !(2..=3).contains(&args.len()) || !matches!(args[0].as_str(), "run" | "inspect" | "plan") {
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
+    if !(2..=3).contains(&args.len())
+        || !matches!(args[0].as_str(), "run" | "inspect" | "plan" | "suggest")
+    {
         return Err(usage.into());
     }
     let path = &args[1];
     let graph = load(path)?;
     let ui = Terminal::stdout();
+    if args[0] == "suggest" {
+        let s = graph.suggest().map_err(|e| format!("{path}: {e}"))?;
+        return match args.get(2).map(String::as_str) {
+            None => Ok(ui.suggestions(path, &s)),
+            Some("--header") => Ok(s.promises.join("\n")),
+            _ => Err(usage.into()),
+        };
+    }
     if args[0] == "plan" {
         return match args.get(2).map(String::as_str) {
             None => Ok(ui.plan(&graph)),
@@ -191,7 +201,9 @@ fn main() -> ExitCode {
     }
     match execute() {
         Ok(text) => {
-            println!("{text}");
+            if !text.is_empty() {
+                println!("{text}");
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {

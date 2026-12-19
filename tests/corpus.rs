@@ -1,5 +1,6 @@
 #[test]
 fn trial() {
+    let (mut promises, mut requirements, mut complete) = (0, 0, 0);
     let mut checked = 0;
     let (mut safe, mut conditional, mut witnesses, mut properties) = (0, 0, 0, 0);
     for row in include_str!("../corpus/tasks.tsv").lines().skip(1) {
@@ -42,6 +43,10 @@ fn trial() {
             format!("f(xs) ← xs → {stage}")
         };
         let graph = tessera::parse(&program).unwrap();
+        let s = graph.suggest().unwrap();
+        promises += usize::from(!s.promises.is_empty());
+        requirements += usize::from(!s.requirements.is_empty());
+        complete += usize::from(s.remaining.is_empty());
         let analysis = graph.analyze();
         properties += usize::from(!analysis.guarantees.is_empty());
         let witness = graph.find_failure().is_err();
@@ -101,6 +106,9 @@ fn trial() {
         }
     }
     assert_eq!(checked, 48);
+    println!(
+        "Synthesis: {promises} programs with promises, {requirements} with requirements, {complete} with no remaining guards"
+    );
     println!(
         "Corpus: {safe} safe, {conditional} conditional, {witnesses} with a failure witness, {properties} with output facts"
     );

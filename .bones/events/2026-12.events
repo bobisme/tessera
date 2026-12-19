@@ -157,3 +157,8 @@
 1797657508833753	tessera-dni	itc:AQ		item.move	bn-3sa	{"state":"doing"}	blake3:vlEeOGSQH-b1l8NE4E12Y7O40zw-0-SbMSg0KPrvAsE
 1797657508840633	tessera-dni	itc:AQ		item.assign	bn-3sa	{"action":"assign","agent":"tessera-dni"}	blake3:PBPo2C9IkTLw8m8NvJCdXpn95jTACXxoRNLxLCEv7XI
 1797657573219881	tessera-dni	itc:AQ		item.move	bn-3sa	{"reason":"Generate promises from original output facts, extract successful input bounds and replay guards separately. Round-trip tests cover idempotence, unresolved declarations, contradictions, exact shapes, arithmetic and vacuous predicates.","state":"done"}	blake3:VahjC3KVR7axBN-Qrg9-0z4X8o4UnMgZ49IUaZD8PFg
+1797657582874349	tessera-dni	itc:AQ		item.move	bn-r9u	{"state":"doing"}	blake3:3g-Lpu2U2pEBAK44HcMk2XWuVk9UKSiVYC0deqwglvw
+1797657582882355	tessera-dni	itc:AQ		item.assign	bn-r9u	{"action":"assign","agent":"tessera-dni"}	blake3:fsM7z4Nj2WcOyIvKThxnVreFdtbqxYDauj6yOGDdvUU
+1797657644565833	tessera-dni	itc:AQ		item.create	bn-3p6	{"kind":"task","labels":["spike7"],"parent":"bn-pyr","size":"s","title":"Express and synthesize vector length equality with the entry input"}	blake3:k0RR-wxFx50Z3MpMFVmpPsa9yVHef-k_xZfprkYz3iI
+1797657648684716	tessera-dni	itc:AQ		item.move	bn-3p6	{"state":"doing"}	blake3:7ob3v9oGWmpI-6xzpmLtrv4ZJJlufTbnbJe9aIrfpCA
+1797657648696649	tessera-dni	itc:AQ		item.assign	bn-3p6	{"action":"assign","agent":"tessera-dni"}	blake3:xlEXFYAFlpodaz1den7FWVyrjWjn-G4qHOYqoRBB9O0

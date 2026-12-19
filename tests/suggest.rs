@@ -1,6 +1,42 @@
 use tessera::parse;
 
 #[test]
+fn header_is_additive_and_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.tes");
+    for (source, expected) in [
+        (
+            include_str!("../examples/stats.tes"),
+            "ensures variance nonnegative\n",
+        ),
+        (include_str!("../examples/contract.tes"), ""),
+        (
+            "ensures result nondecreasing\nf(x) ← x → sort → take 3",
+            "ensures result length = 3\n",
+        ),
+    ] {
+        std::fs::write(&file, source).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .arg("suggest")
+            .arg(&file)
+            .arg("--header")
+            .env("TESSERA_LEAN", "/missing")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+        assert_eq!(
+            parse(&format!("{expected}{source}"))
+                .unwrap()
+                .analyze()
+                .unresolved,
+            0
+        );
+    }
+}
+
+#[test]
 fn separates_existing_promises_and_domain_changes() {
     let source = include_str!("../examples/prefixes.tes");
     let s = parse(source).unwrap().suggest().unwrap();

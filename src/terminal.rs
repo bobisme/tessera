@@ -5,7 +5,7 @@ use std::{
     io::{self, IsTerminal},
 };
 use tessera::{
-    Analysis, Graph, RunOutput, Safety,
+    Analysis, Graph, RunOutput, Safety, Suggestions,
     verification::{Report, lean},
 };
 
@@ -185,6 +185,47 @@ impl Terminal {
         } else {
             println!("Sample passed: {result}");
         }
+    }
+
+    pub fn suggestions(&self, path: &str, s: &Suggestions) -> String {
+        let mut out = if self.pretty {
+            format!("\n  {}  {}", self.paint(TITLE, "◇"), self.paint(BOLD, path))
+        } else {
+            path.to_owned()
+        };
+        for (title, lines, glyph, style) in [
+            ("Already declared", &s.declared, "│", MUTED),
+            ("New promises on return", &s.promises, "+", OK),
+            ("Input requirements for review", &s.requirements, "⊢", TYPE),
+            (
+                "Runtime conditions after proposed requirements",
+                &s.remaining,
+                "│",
+                WARN,
+            ),
+        ] {
+            if self.pretty {
+                out.push('\n');
+                out.push_str(&self.heading(title));
+            } else {
+                write!(out, "\n{title}:").unwrap();
+            }
+            if lines.is_empty() {
+                if self.pretty {
+                    out.push_str(&self.paint(MUTED, "  ·  none"));
+                } else {
+                    out.push_str(" none");
+                }
+            }
+            for line in lines {
+                if self.pretty {
+                    write!(out, "\n     {}  {line}", self.paint(style, glyph)).unwrap();
+                } else {
+                    write!(out, "\n  {line}").unwrap();
+                }
+            }
+        }
+        out
     }
 
     pub fn plan(&self, g: &Graph) -> String {

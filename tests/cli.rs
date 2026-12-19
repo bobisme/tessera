@@ -30,6 +30,7 @@ fn terminal_and_pipe_formats() {
         String::from_utf8(output.stdout).unwrap()
     };
     for (args, heading) in [
+        ("suggest examples/prefixes.tes", "New promises on return"),
         ("check examples/contract.tes --no-lean", "Entry contract"),
         (
             "inspect examples/day1.tes examples/day1.txt",
@@ -49,6 +50,8 @@ fn terminal_and_pipe_formats() {
     }
     let lean = "plan examples/day1.tes --lean";
     assert_eq!(tty(lean, "xterm", ""), pipe(lean));
+    let header = "suggest examples/prefixes.tes --header";
+    assert_eq!(tty(header, "xterm", ""), pipe(header));
     let error = tty("check examples/stats.tes --find-failure", "xterm", "");
     assert!(error.contains("\x1b[1;31m✗") && error.contains("Failure witness: []"));
 }

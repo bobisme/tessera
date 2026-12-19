@@ -175,19 +175,48 @@ fn generated_graphs() {
     );
     let inputs = crate::check::inputs(&[0, 1, -1, 2, i64::MIN, i64::MAX], 4).collect::<Vec<_>>();
     let (mut safe, mut impossible, mut successes) = (0, 0, 0);
+    let (mut promises, mut requirements, mut replayed) = (0, 0, 0);
     for program in &programs {
         let graph = crate::parse(program).unwrap();
         let safety = graph.analyze().safety;
         safe += usize::from(safety == Safety::Safe);
         impossible += usize::from(safety == Safety::Impossible);
         let mut state = State::new();
+        let mut proposed = None;
         if safety != Safety::Impossible {
+            let s = graph.suggest().unwrap();
+            promises += s.promises.len();
+            requirements += s.requirements.len();
+            let header = s.promises.join("\n");
+            let independent = crate::parse(&format!("{header}\n{program}")).unwrap();
+            assert_eq!(independent.analyze().unresolved, 0, "{program}");
+            let full = crate::parse(&format!(
+                "{}\n{header}\n{program}",
+                s.requirements.join("\n")
+            ))
+            .unwrap();
+            let analysis = full.analyze();
+            assert_eq!(analysis.unresolved, 0, "{program}");
+            assert_eq!(analysis.guards.len(), s.remaining.len(), "{program}");
+            proposed = Some(full);
             for i in 0..graph.nodes.len() {
                 state.step(&graph, i).unwrap();
             }
+        } else {
+            assert!(graph.suggest().is_err());
         }
         for xs in &inputs {
-            match graph.evaluate(xs.clone()) {
+            let result = graph.evaluate(xs.clone());
+            if let Some(full) = &proposed {
+                let after = full.evaluate(xs.clone());
+                assert_eq!(
+                    result.as_ref().ok(),
+                    after.as_ref().ok(),
+                    "{program} {xs:?}"
+                );
+                replayed += 1;
+            }
+            match result {
                 Err(e) => assert_ne!(safety, Safety::Safe, "{program} {xs:?}: {e}"),
                 Ok(slots) => {
                     assert_ne!(safety, Safety::Impossible, "{program} {xs:?}");
@@ -197,6 +226,7 @@ fn generated_graphs() {
             }
         }
     }
+    println!("Synthesis: {promises} promises, {requirements} requirements; {replayed} replays");
     println!(
         "{} programs × {} inputs: {safe} safe, {impossible} impossible; {successes} successful executions",
         programs.len(),
