@@ -195,6 +195,104 @@ impl Worker {
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
+fn graph_certificates_and_mutations() {
+    let mut backend = LeanBackend::default();
+    let mut graphs = 0;
+    let mut sites = 0;
+    let mut times = vec![];
+    for source in [
+        include_str!("../examples/day1.tes"),
+        include_str!("../examples/prefixes.tes"),
+        include_str!("../examples/stats.tes"),
+        "f(xs) ← xs",
+        "f(xs) ← xs → sort → take 2 → reverse → take 1",
+        "f(x) ← r ← x → sort ⟨a: r → take 2 ∥ b: x + r⟩",
+        "f(x) ← r ← x → sort ⟨a: r → take 2 ∥ b: r⟩",
+        "f(x) ← r ← x → sort ⟨a: r → take 2 ∥ b: r → take 3⟩",
+    ] {
+        let graph = tessera::parse(source).unwrap();
+        backend.certify_graph(&graph).unwrap();
+        graphs += 1;
+        sites += graph.obligations().len();
+    }
+    for header in [
+        include_str!("../examples/top-three-seven.spec"),
+        include_str!("../examples/frequency-summary.spec"),
+    ] {
+        let graph = tessera::synthesize(header).unwrap().graph;
+        backend.certify_graph(&graph).unwrap();
+        sites += graph.obligations().len();
+        graphs += 1;
+    }
+    for stage in [
+        "sort",
+        "reverse",
+        "positive",
+        "frequencies → keysByCount(asc)",
+        "frequencies → keysByCount(desc)",
+    ] {
+        for k in [0, 1, 3, 16, 17] {
+            let graph = tessera::parse(&format!("f(x) ← x → {stage} → take {k}")).unwrap();
+            let start = std::time::Instant::now();
+            backend.certify_graph(&graph).unwrap();
+            times.push(start.elapsed());
+            sites += graph.obligations().len();
+            graphs += 1;
+        }
+    }
+    let worker = backend.worker.as_mut().unwrap();
+    let mut rejected = 0;
+    let mut reject = |src: String| {
+        let err = worker.elaborate(&src).unwrap_err();
+        assert!(err.to_string().contains("Lean did not confirm"), "{err}");
+        rejected += 1;
+    };
+    let day = tessera::parse(include_str!("../examples/day1.tes"))
+        .unwrap()
+        .certificate();
+    let (before, after) = day.split_once(" =\n    Graph.run").unwrap();
+    for (from, to) in [
+        (".limit (.keys true) 1 3", ".limit (.keys false) 1 3"),
+        (".limit (.keys true) 1 3", ".limit (.keys true) 1 2"),
+        (".limit (.keys true) 1 3", ".limit (.keys true) 0 3"),
+        (".take 2 3", ".take 2 4"),
+        (".take 5 3", ".take 2 3"),
+        (".op 1 3 3", ".op 2 3 3"),
+        (".op 1 6 6", ".op 1 6 3"),
+        ("116], 4", "116], 7"),
+        ("109, 111", "109, 112"),
+    ] {
+        assert!(after.contains(from));
+        reject(format!(
+            "{before} =\n    Graph.run{}",
+            after.replace(from, to)
+        ));
+    }
+    // Fabricate an unsafe optimization even though Rust declined it. Both
+    // sides have the same wiring. Only Lean's rules for the extra read can fail.
+    for extra in ["r", "x + r", "r + x", "r → take 3", "r → reverse"] {
+        let graph =
+            tessera::parse(&format!("f(x) ← r ← x → sort ⟨a: r → take 2 ∥ b: {extra}⟩")).unwrap();
+        assert!(graph.obligations().is_empty());
+        let source = graph.certificate();
+        let (left, right) = source.split_once(" =\n    Graph.run").unwrap();
+        let changed = right.replace(".full .sort 0", ".limit .sort 0 2").replacen(
+            "Cert.full",
+            "Cert.limit",
+            1,
+        );
+        reject(format!("{left} =\n    Graph.run{changed}"));
+    }
+    worker.elaborate(&day).unwrap();
+    times.sort();
+    println!(
+        "{graphs} graphs, {sites} rewrites, {rejected} rejected mutations; median warm check {:?}",
+        times[times.len() / 2]
+    );
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
 fn projected_prefix_laws() {
     let mut worker = Worker::start().unwrap();
     let mut claims = vec![];
@@ -313,6 +411,54 @@ pub struct LeanBackend {
 }
 
 impl LeanBackend {
+    fn initialize(&mut self) {
+        let bin = self.bin.get_or_insert_with(lean);
+        if let Some(dir) = self.directory.take() {
+            match cache::Cache::open(dir, bin) {
+                Ok(cache) => self.cache = Some(cache),
+                Err(e) => eprintln!("Proof cache unavailable ({e}); checking with Lean."),
+            }
+        }
+    }
+
+    fn elaborate(&mut self, body: &str) -> io::Result<serde_json::Value> {
+        #[cfg(unix)]
+        if self.managed
+            && let Some(cache) = &self.cache
+        {
+            match managed::request(cache, body) {
+                Ok(verdict) => return verdict,
+                Err(err) => {
+                    self.managed = false;
+                    eprintln!("Shared Lean worker unavailable ({err}); using local worker.");
+                }
+            }
+        }
+        if self.worker.is_none() {
+            let modules = if self.fresh {
+                None
+            } else {
+                self.cache.as_ref()
+            };
+            self.worker = Some(Worker::start_with(self.bin.as_ref().unwrap(), modules)?);
+        }
+        self.worker.as_mut().unwrap().elaborate(body)
+    }
+
+    // A graph theorem binds concrete slots and outputs. Never look it up
+    // under a reusable, location-independent operation receipt.
+    pub fn certify_graph(&mut self, graph: &tessera::Graph) -> io::Result<Vec<String>> {
+        self.initialize();
+        let reply = self.elaborate(&graph.certificate())?;
+        let deps: Vec<String> = serde_json::from_value(reply["rules"]["tesseraProof0"].clone())?;
+        if reply["version"] != "4.36.0" || !allowed_axioms(&deps) {
+            return Err(io::Error::other(
+                "unexpected Lean version or graph theorem axioms",
+            ));
+        }
+        Ok(deps)
+    }
+
     pub fn persistent(fresh: bool) -> Self {
         Self {
             #[cfg(unix)]
@@ -348,13 +494,7 @@ impl Backend for LeanBackend {
     }
 
     fn check(&mut self, claims: &[Claim]) -> Result<Batch, String> {
-        let bin = self.bin.get_or_insert_with(lean);
-        if let Some(dir) = self.directory.take() {
-            match cache::Cache::open(dir, bin) {
-                Ok(cache) => self.cache = Some(cache),
-                Err(e) => eprintln!("Proof cache unavailable ({e}); checking with Lean."),
-            }
-        }
+        self.initialize();
         self.hits.clear();
         let mut batch = Batch::new();
         let mut missing = vec![];
@@ -370,32 +510,8 @@ impl Backend for LeanBackend {
             }
         }
         if !missing.is_empty() {
-            let checked = Worker::verify(&missing, |body| {
-                #[cfg(unix)]
-                if self.managed
-                    && let Some(cache) = &self.cache
-                {
-                    match managed::request(cache, body) {
-                        Ok(verdict) => return verdict,
-                        Err(err) => {
-                            self.managed = false;
-                            eprintln!(
-                                "Shared Lean worker unavailable ({err}); using local worker."
-                            );
-                        }
-                    }
-                }
-                if self.worker.is_none() {
-                    let modules = if self.fresh {
-                        None
-                    } else {
-                        self.cache.as_ref()
-                    };
-                    self.worker = Some(Worker::start_with(bin, modules)?);
-                }
-                self.worker.as_mut().unwrap().elaborate(body)
-            })
-            .map_err(|e| e.to_string())?;
+            let checked =
+                Worker::verify(&missing, |body| self.elaborate(body)).map_err(|e| e.to_string())?;
             // Worker validates every axiom list before any publication.
             if let Some(cache) = &self.cache {
                 for (&claim, e) in &checked {

@@ -5,6 +5,7 @@ use crate::{Graph, Library, Op, contract::Predicate};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::{Duration, Instant};
+mod certificate;
 mod composition;
 pub use composition::Composition;
 

@@ -387,15 +387,43 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     if !(2..=3).contains(&args.len())
-        || !matches!(args[0].as_str(), "run" | "inspect" | "plan" | "suggest")
+        || !matches!(
+            args[0].as_str(),
+            "run" | "inspect" | "plan" | "suggest" | "certify"
+        )
     {
         return Err(usage.into());
     }
     let path = &args[1];
     let graph = load(path)?;
     let ui = Terminal::stdout();
+    if args[0] == "certify" {
+        let fresh = match args.get(2).map(String::as_str) {
+            None => false,
+            Some("--fresh") => true,
+            _ => return Err(usage.into()),
+        };
+        let deps = worker::LeanBackend::persistent(fresh)
+            .certify_graph(&graph)
+            .map_err(|e| format!("Graph equivalence unconfirmed: {e}"))?;
+        ui.file(path);
+        ui.success(&format!(
+            "Lean 4.36.0 checked graph equivalence: {} prefix rewrites.",
+            graph.obligations().len()
+        ));
+        ui.note("Ordered fields and strict failure agree in the exported graph model.");
+        ui.note(&format!(
+            "Axioms: {}",
+            if deps.is_empty() {
+                "none".into()
+            } else {
+                deps.join(", ")
+            }
+        ));
+        return Ok(String::new());
+    }
     if args[0] == "suggest" {
         let s = graph.suggest().map_err(|e| format!("{path}: {e}"))?;
         return match args.get(2).map(String::as_str) {
@@ -408,6 +436,10 @@ fn execute() -> Result<String, String> {
         return match args.get(2).map(String::as_str) {
             None => Ok(ui.plan(&graph)),
             Some("--lean") => Ok(graph.plan(true)),
+            Some("--certificate") => Ok(format!(
+                "import StableTop\n{}#print axioms tesseraProof0",
+                graph.certificate()
+            )),
             _ => Err(usage.into()),
         };
     }
