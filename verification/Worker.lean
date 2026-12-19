@@ -1,6 +1,83 @@
 import Lean
+import StableTop
 
 open Lean
+
+-- Only these closed data constructors may be quoted from a graph request.
+deriving instance ToExpr for StableTop.Graph.Producer
+deriving instance ToExpr for StableTop.Graph.Node
+deriving instance ToExpr for StableTop.Graph.Value
+deriving instance ToExpr for StableTop.Graph.Selection.Domain
+deriving instance ToExpr for StableTop.Graph.Selection.Goal
+
+namespace Direct
+open StableTop.Graph StableTop.Graph.Selection
+
+def producer : Json → Except String Producer
+  | .str "sort" => pure .sort
+  | .str "rev" => pure .rev
+  | .str "pos" => pure .pos
+  | .bool d => pure (.keys d)
+  | _ => throw "invalid producer"
+
+def node : Json → Except String StableTop.Graph.Node
+  | .arr #[.str "full", p, i] => return .full (← producer p) (← i.getNat?)
+  | .arr #[.str "limit", p, i, k] => return .limit (← producer p) (← i.getNat?) (← k.getNat?)
+  | .arr #[.str "take", i, k] => return .take (← i.getNat?) (← k.getNat?)
+  | .arr #[.str "op", t, i, j] => return .op (← t.getNat?) (← i.getNat?) (← j.getNat?)
+  | _ => throw "invalid node"
+
+def label (s : String) := s.toUTF8.data.toList.map UInt8.toNat
+
+def field : Json → Except String (List Nat × Nat)
+  | .arr #[.str s, i] => return (label s, ← i.getNat?)
+  | _ => throw "invalid field"
+
+def bound : Json → Except String (Domain × Nat)
+  | .arr #[.str "input", k] => return (.input, ← k.getNat?)
+  | .arr #[.str "positives", k] => return (.positives, ← k.getNat?)
+  | .arr #[.str "distinct", k] => return (.distinct, ← k.getNat?)
+  | _ => throw "invalid bound"
+
+def goal : Json → Except String (List Nat × Nat × StableTop.Graph.Selection.Goal)
+  | .arr #[.str s, k, .str "frequency", .bool d] => return (label s, ← k.getNat?, .frequency d)
+  | .arr #[.str s, k, .str "pick", .bool f, .bool l, .bool d] =>
+    return (label s, ← k.getNat?, .pick f l d)
+  | _ => throw "invalid goal"
+
+def quoteList {α : Type} [ToExpr α] (read : Json → Except String α) (j : Json) :
+    Except String Expr := do
+  return toExpr (← (← j.getArr?).toList.mapM read)
+
+def addProof (env : Environment) (name : Name) (type value : Expr) : Except String Environment :=
+  let decl := Declaration.thmDecl { name, type, value, levelParams := [] }
+  (env.addDeclCore 200000000 1024 decl none).mapError fun _ => s!"kernel rejected {name}"
+
+-- The expected proposition and proof are constructed separately. rfl has
+-- type true = true, forcing kernel reduction of each concrete checker.
+def replay (env : Environment) (data : Array Json) : Except String Environment := do
+  unless data.size == 3 || data.size == 5 do throw "invalid graph request"
+  let out ← quoteList field data[0]!
+  let xs ← quoteList node data[1]!
+  let ys ← quoteList node data[2]!
+  let ops := mkBVar 1
+  let store := mkBVar 0
+  let runOn := mkApp4 (mkConst ``StableTop.Graph.run) ops out (toExpr 1) store
+  let eq := mkApp3 (mkConst ``Eq [.one]) (toTypeExpr (Option Record))
+    (mkApp runOn xs) (mkApp runOn ys)
+  let bind (ctor : Name → BinderInfo → Expr → Expr → Expr) (body : Expr) :=
+    ctor `ops .default (mkConst ``Ops) (ctor `store .default (mkConst ``Store) body)
+  let refl := mkApp2 (mkConst ``Eq.refl [.one]) (mkConst ``Bool) (toExpr true)
+  let proof := mkApp6 (mkConst ``StableTop.Graph.checked) xs ys out ops store refl
+  let checked ← addProof env `tesseraProof0 (bind mkForall eq) (bind mkLambda proof)
+  if data.size == 3 then return checked
+  let bs ← quoteList bound data[3]!
+  let gs ← quoteList goal data[4]!
+  let spec := mkApp4 (mkConst ``Certified) bs gs out ys
+  let result := mkApp7 (mkConst ``certified) xs out bs gs ys (mkConst `tesseraProof0) refl
+  addProof checked `tesseraProof1 spec result
+
+end Direct
 
 -- Only compiler-generated batches. Retain closed theorem terms, never a
 -- request's environment. Keys include the entire generated branch source.
@@ -59,9 +136,18 @@ def main : IO Unit := do
   repeat
     let line ← input.getLine
     if line.isEmpty then break
-    let .ok (.str source) := Json.parse line
-      | throw (IO.userError "expected a JSON string")
-    let (checked, messages, next, hits, total) ← processBatch source env opts cache
+    let request := Json.parse line
+    let direct := match request with | .ok (.arr _) => true | _ => false
+    let batch ← match request with
+      | .ok (.str source) => Except.ok <$> processBatch source env opts cache
+      | .ok (.arr data) => pure <| (Direct.replay env data).map fun e => (e, {}, cache, 0, 0)
+      | _ => pure (.error "invalid worker request")
+    let .ok (checked, messages, next, hits, total) := batch
+      | do
+        let diagnostic := match batch with | .error msg => msg | _ => "invalid request"
+        output.putStrLn (Json.mkObj [("ok",toJson false), ("diagnostics",toJson [diagnostic])]).compress
+        output.flush
+        continue
     -- Composed proofs have no single imported theorem. Inspect each
     -- generated declaration in the temporary environment of this batch.
     let mut rules := dependencies
@@ -76,6 +162,7 @@ def main : IO Unit := do
         i := i + 1
     let diagnostics ← messages.toList.mapM (·.toString)
     output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
-      ("rules", Json.mkObj rules), ("reused", toJson hits), ("branches", toJson total),
+      ("rules", Json.mkObj rules), ("direct", toJson direct),
+      ("reused", toJson hits), ("branches", toJson total),
       ("diagnostics", toJson diagnostics)]).compress
     output.flush
