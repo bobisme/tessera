@@ -21,6 +21,18 @@ theorem slide (x : Nat → Int) (i w : Nat) :
     rw [show i+1+w = i+(w+1) by omega]
     omega
 
+def rolling (x : Nat → Int) (w : Nat) : Nat → Int
+  | 0 => box x 0 w
+  | i+1 => rolling x w i - x i + x (i+w)
+
+def windows (x : Nat → Int) (w i : Nat) := box x i w
+
+theorem rolling_eq (x : Nat → Int) (w : Nat) : rolling x w = windows x w := by
+  funext i
+  induction i with
+  | zero => rfl
+  | succ i ih => rw [rolling,ih,windows,windows,slide]
+
 theorem commute (x : Nat → Int) (d w i : Nat) :
     box (diff x d) i w = box x (i+d) w - box x i w := by
   induction w with

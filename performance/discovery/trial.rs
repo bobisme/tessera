@@ -107,7 +107,7 @@ fn linear(id: usize, r: &mut Draw, out: &Path, log: &mut fs::File) {
     }
     let p = Program::parse(&src).unwrap();
     let run = |xs: &[i64]| {
-        if let Some(v) = p.recurrences.as_ref().and_then(|plan| plan.run(xs)) {
+        if let Some(v) = p.window_kernel(xs) {
             return v;
         }
         let mut slots = p.graph.execute(xs.to_vec(), false).unwrap();
@@ -127,10 +127,14 @@ fn linear(id: usize, r: &mut Draw, out: &Path, log: &mut fs::File) {
     }
     let xs = r.input(8192);
     assert_eq!(p.run(&xs), p.reference(&xs), "{src}");
-    let selected = p.recurrences.as_ref().and_then(|a| a.best(xs.len()));
-    let label = selected.map_or("direct".into(), |c| {
-        format!("d{}:{}", c.order, c.taps.len())
-    });
+    let label = if p.window_kernel(&xs).is_some() {
+        p.recurrences.as_ref().map_or_else(
+            || p.regions.as_ref().unwrap().choice(xs.len()),
+            |p| p.choice(xs.len()),
+        )
+    } else {
+        "direct".into()
+    };
     let (a, b) = times(
         || run(black_box(&xs)),
         || rolling(black_box(&xs), &steps),
@@ -138,7 +142,7 @@ fn linear(id: usize, r: &mut Draw, out: &Path, log: &mut fs::File) {
     );
     let family = if id < 16 { "linear" } else { "barrier" };
     writeln!(log, "{id}\t{family}\t8192\t{label}\t{a}\t{b}\t{src}").unwrap();
-    if selected.is_some() {
+    if label != "direct" {
         export(out, id, Program::algebra(&[p]));
     }
 }

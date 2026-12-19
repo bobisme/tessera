@@ -23,6 +23,7 @@ pub use queries::{Live, Workload};
 use schedule::{Moments, Route, Schedule};
 
 pub struct Program {
+    regions: Option<recurrence::Regions>,
     recurrences: Option<recurrence::Plans>,
     graph: Graph,
     schedule: Schedule,
@@ -54,7 +55,10 @@ impl Program {
         lean.push_str(
             include_str!("../../verification/Streams.lean").trim_start_matches("import Std"),
         );
-        if programs.iter().any(|p| p.recurrences.is_some()) {
+        if programs
+            .iter()
+            .any(|p| p.recurrences.is_some() || p.regions.is_some())
+        {
             lean.push_str(
                 include_str!("../../verification/Recurrence.lean")
                     .trim_start_matches("import Streams"),
@@ -62,7 +66,12 @@ impl Program {
             for (i, p) in programs.iter().enumerate() {
                 if let Some(plans) = &p.recurrences {
                     plans.export(i, &mut lean)?;
+                } else if let Some(regions) = &p.regions {
+                    regions.export(i, &mut lean)?;
+                } else {
+                    continue;
                 }
+                recurrence::export_rolling(&p.graph, i, &mut lean);
             }
         }
         Ok(format!(
@@ -97,6 +106,7 @@ impl Program {
             let (graph, arrays) = arrays::Plan::parse(source)?;
             let schedule = Schedule::new(&graph);
             return Ok(Self {
+                regions: None,
                 recurrences: None,
                 graph,
                 schedule,
@@ -107,6 +117,7 @@ impl Program {
         let (graph, input) = types::parse(source)?;
         let schedule = Schedule::new(&graph);
         Ok(Self {
+            regions: recurrence::Regions::derive(&graph),
             recurrences: recurrence::Plans::derive(&graph),
             graph,
             schedule,
@@ -167,23 +178,26 @@ impl Program {
                 .unwrap();
             }
             let n = self.input.len.unwrap_or(1024);
-            if let Some(c) = plans.best(n) {
-                writeln!(
-                    text,
-                    "  At n={n}: order {} after magnitude check; ordered fallback on failure.",
-                    c.order
-                )
-                .unwrap();
+            if let Some(c) = plans.sparse(n) {
+                writeln!(text, "  Sparse candidate at n={n}: order {}.", c.order).unwrap();
                 if c.taps.len() <= 12 {
                     writeln!(text, "  (offset, weight): {:?}", c.taps).unwrap();
                 }
-            } else {
-                writeln!(
-                    text,
-                    "  At n={n}: direct evaluation has lower or equal estimated cost."
-                )
-                .unwrap();
             }
+            writeln!(
+                text,
+                "  Selected at n={n}: {}. Ordered fallback on guard failure.",
+                plans.choice(n)
+            )
+            .unwrap();
+        } else if let Some(regions) = &self.regions {
+            let n = self.input.len.unwrap_or(1024);
+            writeln!(
+                text,
+                "Regions at n={n}: {}. Ordered fallback on guard failure.",
+                regions.choice(n)
+            )
+            .unwrap();
         }
         if !self.input.guard().is_empty() {
             writeln!(text, "\nEntry: {:?}; validated before use", self.input).unwrap();
@@ -209,9 +223,7 @@ impl Program {
             return p.eval(xs, "", true, false);
         }
         self.input.check(xs)?;
-        if let Some(plans) = &self.recurrences
-            && let Some(out) = plans.run(xs)
-        {
+        if let Some(out) = self.window_kernel(xs) {
             return Ok(self.render_linear(out));
         }
         if let Some(saved) = cache
@@ -286,6 +298,13 @@ impl Program {
             slots.push(value)
         }
         Ok(self.render(&slots))
+    }
+    fn window_kernel(&self, xs: &[i64]) -> Option<Vec<i64>> {
+        if let Some(p) = &self.recurrences {
+            p.run(xs)
+        } else {
+            self.regions.as_ref()?.run(xs)
+        }
     }
     fn render_linear(&self, out: Vec<i64>) -> String {
         format!("⟨{}: {}⟩", self.graph.outputs[0].0, Value::Vector(out))

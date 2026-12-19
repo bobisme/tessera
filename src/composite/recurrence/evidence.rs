@@ -1,6 +1,27 @@
 use super::*;
 use std::fmt::Write;
 
+pub(in crate::composite) fn export_rolling(g: &Graph, id: usize, out: &mut String) {
+    let mut expr = String::from("x");
+    let mut window = false;
+    for node in &g.nodes {
+        expr = match node.op {
+            Op::Stage(Window(w)) => {
+                window = true;
+                format!("(rolling {expr} {w})")
+            }
+            Op::Stage(Lag(k)) => format!("(diff {expr} {k})"),
+            Op::Abs => format!("(fun i => Int.ofNat (Int.natAbs ({expr} i)))"),
+            Op::Sign => format!("(fun i => Int.sign ({expr} i))"),
+            _ => unreachable!(),
+        };
+    }
+    if window {
+        let source = expr.replace("(rolling ", "(windows ");
+        writeln!(out,"namespace Streams\ntheorem rollingPlan{id} (x : Nat → Int) :\n    {expr} = {source} := by\n  simp only [rolling_eq]\nend Streams").unwrap();
+    }
+}
+
 // Independent check: apply the original operators to a unit impulse at
 // the right edge, with zeros on both sides. Reversing gives every weight.
 pub(super) fn response(stages: &[Stage], shrink: usize) -> Vec<i128> {
@@ -62,7 +83,7 @@ impl Candidate {
 }
 
 impl Plans {
-    pub fn export(&self, index: usize, out: &mut String) -> Result<(), String> {
+    pub fn export(&self, index: impl std::fmt::Display, out: &mut String) -> Result<(), String> {
         if self.shrink > 127 {
             return Err("recurrence proof export limited to 128 weights".into());
         }

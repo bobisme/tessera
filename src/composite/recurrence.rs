@@ -4,8 +4,24 @@
 use super::{Graph, Op, Workload, stages::Stage};
 use Stage::{Lag, Window};
 mod evidence;
+pub(super) use evidence::export_rolling;
+mod regions;
+pub(super) use regions::Regions;
 #[cfg(test)]
 mod trial;
+
+#[test]
+fn all_sparse_depths_agree_with_rolling() {
+    for d in 1..=6 {
+        let p = Plans::linear(vec![Window(31); d]).unwrap();
+        let xs = (0..1024).map(|i| i * 47 % 331 - 165).collect::<Vec<_>>();
+        let mut result = xs.clone();
+        p.roll(&mut result);
+        let candidate = p.sparse(xs.len()).unwrap();
+        assert_eq!(candidate.order, d);
+        assert_eq!(candidate.narrow(&xs, result.len()), result);
+    }
+}
 
 const MAX_ORDER: usize = 6;
 
@@ -56,16 +72,22 @@ impl Plans {
         if *slot != g.nodes.len() || !(1..=32).contains(slot) {
             return None;
         }
-        let mut stages = Vec::new();
+        let stages = g
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| match node.op {
+                Op::Stage(s @ (Window(_) | Lag(_))) if node.source == i => Some(s),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Self::linear(stages)
+    }
+
+    fn linear(stages: Vec<Stage>) -> Option<Self> {
         let mut kernel = vec![1i64];
         let mut scale = 1u64;
-        for (i, node) in g.nodes.iter().enumerate() {
-            let Op::Stage(s @ (Window(_) | Lag(_))) = node.op else {
-                return None;
-            };
-            if node.source != i {
-                return None;
-            }
+        for &s in &stages {
             let (extra, factor) = match s {
                 Window(w) => (w.checked_sub(1)?, w),
                 Lag(k) => (k, 2),
@@ -100,7 +122,6 @@ impl Plans {
                 _ => unreachable!(),
             }
             kernel = next;
-            stages.push(s);
         }
         let shrink = kernel.len() - 1;
         let expected = evidence::response(&stages, shrink);
@@ -156,7 +177,7 @@ impl Plans {
         direct
     }
 
-    pub fn best(&self, n: usize) -> Option<&Candidate> {
+    pub fn sparse(&self, n: usize) -> Option<&Candidate> {
         let len = n.saturating_sub(self.shrink);
         self.candidates
             .iter()
@@ -170,9 +191,7 @@ impl Plans {
         if len == 0 || h.reads == 0 {
             return None;
         }
-        let rebuild = self
-            .best(n)
-            .map_or_else(|| self.direct_cost(n), |c| c.cost(n, len));
+        let rebuild = self.cost(n);
         let baseline = rebuild.saturating_mul(h.reads as u128 + h.edits as u128);
         let cost = |c: &Candidate| {
             let rows = c.rows(n, len) as u128;
@@ -194,12 +213,22 @@ impl Plans {
     }
 
     pub fn run(&self, xs: &[i64]) -> Option<Vec<i64>> {
+        if self.cost(xs.len()) >= self.direct_cost(xs.len()) {
+            return None;
+        }
+        self.apply(xs.to_vec())
+    }
+    fn apply(&self, mut input: Vec<i64>) -> Option<Vec<i64>> {
+        let xs = &input;
         let len = xs.len().saturating_sub(self.shrink);
-        let c = self.best(xs.len())?;
         let magnitude = xs.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
         if magnitude > self.limit {
             return None;
         }
+        let Some(c) = self.chosen_sparse(xs.len()) else {
+            self.roll(&mut input);
+            return Some(input);
+        };
         // Each difference at most doubles the L1 norm. Every scan undoes
         // one difference, so the same bound covers its complete suffixes.
         if magnitude <= self.limit >> c.order {

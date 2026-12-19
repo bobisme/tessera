@@ -7,7 +7,10 @@ fn every_scan_depth_and_typed_edits() {
     for depth in 1..=6 {
         let pipeline = " → windowSum 31".repeat(depth);
         let p = Program::parse(&format!("f(x) ← x{pipeline}")).unwrap();
-        assert!(p.explain().contains(&format!("At n=1024: order {depth} ")));
+        assert!(
+            p.explain()
+                .contains(&format!("Sparse candidate at n=1024: order {depth}."))
+        );
         let xs = (0..1024).map(|i| i * 47 % 331 - 165).collect::<Vec<_>>();
         assert_eq!(p.run(&xs), p.reference(&xs));
     }
@@ -24,6 +27,32 @@ fn every_scan_depth_and_typed_edits() {
     assert!(live.edit(256, -1).is_err());
     assert!(live.edit(0, 256).is_err());
     assert_eq!(live.values(), p.reference(&[3; 512]));
+}
+
+#[test]
+fn rolling_segments_preserve_non_linear_boundaries_and_errors() {
+    let xs = (0..1024).map(|i| i * 73 % 251 - 125).collect::<Vec<_>>();
+    for body in [
+        "windowSum 7 → abs → windowSum 19 → lagDiff 4",
+        "sign → windowSum 17 → abs → sign → windowSum 9",
+        "windowSum 1 → abs → windowSum 4 → abs",
+        "windowSum 15 → lagDiff 1 → abs → windowSum 5",
+    ] {
+        let p = Program::parse(&format!("f(x) ← x → {body}")).unwrap();
+        assert!(p.explain().contains("Regions at n="));
+        for input in [&xs[..], &[], &[i64::MIN], &[i64::MAX; 30], &xs[..12]] {
+            assert_eq!(p.run(input), p.reference(input), "{body}");
+        }
+    }
+    let sparse = Program::parse(
+        "f(x) ← x → windowSum 15 → lagDiff 1 → windowSum 15 → lagDiff 1 → windowSum 15 → lagDiff 1",
+    )
+    .unwrap();
+    assert!(sparse.explain().contains("Selected at n=1024: d0:4"));
+    assert_eq!(sparse.run(&xs), sparse.reference(&xs));
+    let rolling = Program::parse("f(x) ← x → windowSum 7 → windowSum 4").unwrap();
+    assert!(rolling.explain().contains("Selected at n=1024: rolling"));
+    assert_eq!(rolling.run(&xs), rolling.reference(&xs));
 }
 
 #[test]
@@ -62,8 +91,12 @@ fn workload_changes_the_selected_representation() {
 #[test]
 #[ignore = "needs Lean 4.36 on PATH"]
 fn kernel_checks_every_order_and_rejects_a_changed_tap() {
-    let programs = [SMOOTH, "f(x) ← x → lagDiff 3 → windowSum 9 → lagDiff 1"]
-        .map(|s| Program::parse(s).unwrap());
+    let programs = [
+        SMOOTH,
+        "f(x) ← x → lagDiff 3 → windowSum 9 → lagDiff 1",
+        "f(x) ← x → windowSum 7 → abs → windowSum 19 → lagDiff 4 → sign",
+    ]
+    .map(|s| Program::parse(s).unwrap());
     let proof = Program::algebra(&programs).unwrap();
     let wrong = proof.replacen(
         "def weights3 : Kernel := [1,",
@@ -83,7 +116,7 @@ fn kernel_checks_every_order_and_rejects_a_changed_tap() {
         let log = String::from_utf8_lossy(&output.stdout);
         assert_eq!(output.status.success(), valid, "{log}");
         if valid {
-            assert_eq!(log.matches("depends on axioms").count(), 14);
+            assert_eq!(log.matches("depends on axioms").count(), 28);
         }
     }
 }
