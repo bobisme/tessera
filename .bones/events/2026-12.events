@@ -1056,3 +1056,15 @@
 1797715842463884	tessera-ib5	itc:AQ		item.link	bn-3701	{"link_type":"blocks","target":"bn-39oa"}	blake3:2kslHPw8T33PRGusUOLyzrDVVrHQcDQedUIXgdKmCHk
 1797715951070110	tessera-dni	itc:AQ		item.move	bn-3dci	{"reason":"Frozen ebda45a replay and 12 fresh cases: 18/18 correct, 18 Lean domain exports passed, 9 Rust wins and 8 losses, 1 tie. Selected 9 lookups and 1 histogram on fresh inputs.","state":"done"}	blake3:85Bg5yC6vh_YBWhLjoqKOowpG0Zn0ttNmh5Dmg_2lDk
 1797715951073931	tessera-dni	itc:AQ		item.move	bn-39nd	{"reason":"auto-completed: all children of bn-39nd are done","state":"done"}	blake3:JWaD1q92OUwDanUXLhltZnrTxV9tMF5K68nvZgsVnaY
+1797716970496697	tessera-dni	itc:AQ		item.create	bn-3eun	{"kind":"goal","title":"Infer observed alphabets and select rolling representations without manual hints"}	blake3:ssj62xLUtFVzx9I-B_Yz67RD2UMTu-oJKkyUNoBEX1c
+1797716983052457	tessera-dni	itc:AQ		item.move	bn-3eun	{"state":"doing"}	blake3:Dnn3CgIqB7y6F3ntqeOxIS5MFSgFyTwwDqwBJ5p9BnI
+1797716983058866	tessera-dni	itc:AQ		item.assign	bn-3eun	{"action":"assign","agent":"tessera-dni"}	blake3:6SWuQkG0uFaRBNyE4hYcXhgYr5p_qt2q5CSMkgS9ia4
+1797716983171697	tessera-dni	itc:AQ		item.create	bn-2fxa	{"kind":"task","parent":"bn-3eun","title":"Infer dense, strided and sparse alphabets with safe native and Lean exports"}	blake3:zREbeE_M9k67eXm1pSxXdPv02VUyu-wKRyD-NssCixo
+1797716983190069	tessera-dni	itc:AQ		item.create	bn-1655	{"kind":"task","parent":"bn-3eun","title":"Select rolling representations automatically, bound planning work and benchmark against existing windows"}	blake3:04KBvM_v-Lffu8TviRc_rMIHT5vNVu2XhYz-fqkyJBA
+1797716998586337	tessera-dni	itc:AQ		item.move	bn-2fxa	{"state":"doing"}	blake3:vlmZnMp8HCnaqQWRVU9yWFdOI0t-XnGVR7160bOrbuo
+1797716998589727	tessera-dni	itc:AQ		item.assign	bn-2fxa	{"action":"assign","agent":"tessera-dni"}	blake3:YD6MUC3iNb8x27rusKGId0_BAuXf6f0WPpM7nAjOmEU
+1797716998611008	tessera-dni	itc:AQ		item.move	bn-1655	{"state":"doing"}	blake3:3mLGqRACc4dBVIfjWwOvj8ZK_1TO4FGe4IYAecyPYDI
+1797716998615153	tessera-dni	itc:AQ		item.assign	bn-1655	{"action":"assign","agent":"tessera-dni"}	blake3:YI-8Fjn2wLt2MAN7qVsYfvXmDptUx-ESc-MvxuIa6CY
+1797717102461418	tessera-dni	itc:AQ		item.move	bn-2fxa	{"reason":"Exact observed alphabet, guarded sparse and strided native output, Lean verification and extreme integer tests passed.","state":"done"}	blake3:AAn0yjf5A2FV11pmkOScOZbleOZUT7aGJLHoY0KoRJw
+1797717437018769	tessera-dni	itc:AQ		item.move	bn-1655	{"reason":"Automatic and reusable paths checked against ordered evaluation. Published first run, corrections and shared-power comparison including the five-value histogram regression.","state":"done"}	blake3:Sy07jsHhyIqBpUDXPvaXCJLwThh2J2YJlfn4qoBR9YE
+1797717437023089	tessera-dni	itc:AQ		item.move	bn-3eun	{"reason":"auto-completed: all children of bn-3eun are done","state":"done"}	blake3:e6lTuV-lhE8d4r0_xbJYrVsQNfCKnMt4o-ws1CMhWiY

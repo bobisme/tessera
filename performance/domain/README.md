@@ -1,5 +1,7 @@
 # Discovering finite-domain rolling plans
 
+**[Automatic inference](inference.md)** now accepts readings and a width alone. The original explicit-domain experiment follows.
+
 On twelve fresh workload instances, the planner selected **nine lookup tables, one histogram and two moment plans**. Ten choices beat moments alone by over 5%. The six earlier [blind exam](../state/README.md) problems all retained their moment plans. This experiment varies the input alphabet and width; it reuses known polynomial families.
 
 ## Try it
