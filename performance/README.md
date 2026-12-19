@@ -1,5 +1,7 @@
 # Native execution experiments
 
+**[Spikes 46–51: single-core specialization and offline training](frozen/specialize.md)**
+
 **[Spikes 41–45: frozen 50-program trial and checked stream identities](frozen/README.md)**
 
 **[Spikes 33–40: fused positive reports versus hand-tuned Rust](fusion.md)**

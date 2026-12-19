@@ -419,15 +419,26 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn build_native(args: &[String]) -> Result<String, String> {
+    let (args, profile) = match args {
+        [args @ .., flag, input] if flag == "--train" => (args, Some(input)),
+        _ => (args, None),
+    };
     let [_, source, flag, dest] = args else {
-        return Err("usage: tessera build PROGRAM.tes -o OUTPUT".into());
+        return Err("usage: tessera build PROGRAM.tes -o OUTPUT [--train INPUT]".into());
     };
     if flag != "-o" {
         return Err("expected -o OUTPUT".into());
     }
     let text = fs::read_to_string(source).map_err(|e| format!("{source}: {e}"))?;
     let graph = tessera::composite::Program::parse(&text).map_err(|e| format!("{source}: {e}"))?;
-    let code = graph.rust()?;
+    let code = if let Some(file) = profile {
+        let xs = read_input(file)?;
+        let plan = tessera::composite::Program::train(&[(&graph, &xs)])?[0];
+        eprintln!("Selected {plan:?} for {} training elements", xs.len());
+        graph.rust_for(plan)?
+    } else {
+        graph.rust()?
+    };
     let dest = std::path::Path::new(dest);
     let parent = dest
         .parent()
@@ -459,7 +470,7 @@ fn execute() -> Result<String, String> {
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera build PROGRAM.tes -o OUTPUT\n       tessera plan MIXED.tes --rust\n       tessera (serve|lsp)"
+        "{usage}\n       tessera build PROGRAM.tes -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust\n       tessera (serve|lsp)"
     );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())

@@ -12,6 +12,8 @@ fn main() {
     let mut calls = String::from("fn main(){let mut passed=0;\n");
     let mut supported = 0;
     let mut programs = Vec::new();
+    let mut training = Vec::new();
+    let train = std::env::args().nth(1).as_deref() == Some("--train");
     for (i, row) in include_str!("../performance/frozen/cases.txt")
         .lines()
         .enumerate()
@@ -45,7 +47,24 @@ fn main() {
         writeln!(main, "mod m{i};").unwrap();
         writeln!(calls,"passed+=trial({name:?},|x|format!(\"⟨result: {fmt}⟩\",{expr}),m{i}::kernel,{direct:?}) as usize;").unwrap();
         supported += 1;
+        if train {
+            // A separate, non-overlapping continuation of the generator.
+            let mut data = base::input(name, 8192);
+            training.push((i, name, data.split_off(4352)));
+        }
         programs.push(p);
+    }
+    if train {
+        let batch = programs
+            .iter()
+            .zip(&training)
+            .map(|(p, (_, _, xs))| (p, xs.as_slice()))
+            .collect::<Vec<_>>();
+        let choices = Program::train(&batch).unwrap();
+        for ((p, (i, name, _)), plan) in programs.iter().zip(training).zip(choices) {
+            eprintln!("{name}\t{plan:?}");
+            fs::write(dir.join(format!("m{i}.rs")), p.rust_for(plan).unwrap()).unwrap();
+        }
     }
     fs::write(
         dir.join("Algebra.lean"),

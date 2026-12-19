@@ -3,6 +3,7 @@
 use super::*;
 use stages::Stage::{self, *};
 use std::collections::BTreeSet;
+mod wide;
 pub(super) struct Stream {
     pub code: String,
     pub explain: String,
@@ -115,10 +116,19 @@ fn iterator(path: &[Step]) -> Option<(String, bool)> {
 impl Program {
     // A fixed-shape map DAG may have several sum sinks. A bound for each
     // original node covers even nodes whose values cancel or are unused.
-    fn maps(&self) -> Option<Stream> {
-        let mut checks = "let m0=magnitude(xs);".to_string();
+    fn maps(&self, choice: NativePlan) -> Option<Stream> {
+        let late = choice != NativePlan::Separate;
+        let mut checks = if late {
+            "let m0=peak as u128;"
+        } else {
+            "let m0=magnitude(xs);"
+        }
+        .to_string();
+        let mut init = String::new();
         let mut lanes = "let a0=xs[i];let b0=xs[xs.len()-1-i];".to_string();
         let mut updates = String::new();
+        let mut paired = String::new();
+        let mut reverse = false;
         let mut sums = BTreeSet::new();
         let mut mapped = false;
         for (i, node) in self.graph.nodes.iter().enumerate() {
@@ -126,6 +136,7 @@ impl Program {
             let a = node.source;
             match node.op {
                 Op::Reverse => {
+                    reverse = true;
                     write!(checks, "let m{id}=m{a};").unwrap();
                     write!(lanes, "let a{id}=b{a};let b{id}=a{a};").unwrap();
                 }
@@ -152,8 +163,14 @@ impl Program {
                 }
                 Op::Sum => {
                     sums.insert(id);
-                    write!(checks,"if m{a}*xs.len() as u128>i64::MAX as u128{{return None}}let mut v{id}=0i64;").unwrap();
+                    write!(
+                        checks,
+                        "if m{a}*xs.len() as u128>i64::MAX as u128{{return None}}"
+                    )
+                    .unwrap();
+                    write!(init, "let mut v{id}=0i64;").unwrap();
                     write!(updates, "v{id}=v{id}.wrapping_add(a{a});").unwrap();
+                    write!(paired, "v{id}=v{id}.wrapping_add(a{a}.wrapping_add(b{a}));").unwrap();
                 }
                 _ => return None,
             }
@@ -161,15 +178,33 @@ impl Program {
         if !mapped || self.graph.outputs.iter().any(|(_, id)| !sums.contains(id)) {
             return None;
         }
+        let (before, after) = if late {
+            ("let mut peak=1u64;", checks.as_str())
+        } else {
+            (checks.as_str(), "")
+        };
+        let loop_body = if choice == NativePlan::Wide && reverse {
+            format!(
+                "let mid=xs.len()/2;for i in 0..mid{{{lanes}peak=peak.max(a0.unsigned_abs().max(b0.unsigned_abs()));{paired}}}if xs.len()%2!=0{{let i=mid;{lanes}peak=peak.max(a0.unsigned_abs());{updates}}}"
+            )
+        } else {
+            if late {
+                lanes.push_str("peak=peak.max(a0.unsigned_abs());");
+            }
+            format!("for i in 0..xs.len(){{{lanes}{updates}}}")
+        };
         let code=format!("pub fn kernel(xs:&[i64])->Option<String>{{stream(xs).or_else(||checked(xs))}}
-            fn stream(xs:&[i64])->Option<String>{{{checks}for i in 0..xs.len(){{{lanes}{updates}}}Some(format!({:?}))}}",self.output_format());
+            fn stream(xs:&[i64])->Option<String>{{{before}{init}{loop_body}{after}Some(format!({:?}))}}",self.output_format());
         Some(Stream {
             code,
             explain: format!("fixed-shape maps → sums {sums:?}; checked fallback"),
         })
     }
     pub(super) fn stream(&self) -> Option<Stream> {
-        if let Some(plan) = self.maps() {
+        self.stream_for(NativePlan::Auto)
+    }
+    pub(super) fn stream_for(&self, choice: NativePlan) -> Option<Stream> {
+        if let Some(plan) = self.maps(choice) {
             return Some(plan);
         }
         let mut path = vec![];
@@ -206,6 +241,7 @@ impl Program {
         let mut body = String::new();
         let mut scalar = BTreeSet::new();
         let mut terminal = None;
+        let mut rank = None;
         let mut needs_bound = path
             .iter()
             .any(|s| matches!(s, Step::Stage(_) | Step::Map(stages::Feature::Abs)));
@@ -233,7 +269,13 @@ impl Program {
             let expr = match (&node.op, self.schedule.routes[i]) {
                 (_, Route::Skip) => continue,
                 (_, Route::Rank { input, k, desc }) if input == src && (1..=32).contains(&k) => {
-                    terminal = Some(format!("select::<{k},{desc}>({filtered})?"));
+                    rank = Some((id, k, desc));
+                    let b = choice.block();
+                    terminal = Some(if b == 0 {
+                        format!("select::<{k},{desc}>({filtered})?")
+                    } else {
+                        format!("blocked::<{k},{desc},{b}>({filtered})?")
+                    });
                     None
                 }
                 (Op::Take(k), _) if node.source == src => {
@@ -290,23 +332,59 @@ impl Program {
         let mut code = String::from(
             "\npub fn kernel(xs:&[i64])->Option<String>{stream(xs).or_else(||checked(xs))}\nfn stream(xs:&[i64])->Option<String>{\n",
         );
+        let use_wide = matches!(choice, NativePlan::Auto | NativePlan::Wide)
+            && (terminal.is_none() || rank.is_some());
+        if use_wide && let Some(simd) = self.wide(&chosen, &path, &powers, rank, &body) {
+            code.push_str(&simd);
+        }
+        let mut deferred = String::new();
+        let mut inputs = it.clone();
+        let mut step = String::new();
         if needs_bound {
             if matches!(path.first(), Some(Step::Map(stages::Feature::Sign))) {
                 code.push_str("let bound=1u128;");
+            } else if choice != NativePlan::Separate
+                && terminal.is_none()
+                && chosen
+                    .iter()
+                    .all(|s| matches!(s, Step::Map(_) | Step::Stage(Lag(_))))
+            {
+                // A lag chain shortens the iteration domain. Include every
+                // omitted input in the guard, even for empty output streams.
+                let lost = chosen.iter().fold(0usize, |n, s| {
+                    if let Step::Stage(Lag(k)) = s {
+                        n.saturating_add(*k)
+                    } else {
+                        n
+                    }
+                });
+                writeln!(
+                    code,
+                    "let mut peak=magnitude(&xs[xs.len().saturating_sub({lost})..]) as u64;"
+                )
+                .unwrap();
+                inputs = format!("{it}.zip(xs.iter().copied())");
+                step = "let (x,raw)=x;peak=peak.max(raw.unsigned_abs());".into();
+                deferred.push_str("let bound=peak as u128;if bound>i64::MAX as u128{return None}");
             } else {
                 code.push_str("let bound=magnitude(xs);if bound>i64::MAX as u128{return None}");
             }
+            let dst = if deferred.is_empty() {
+                &mut code
+            } else {
+                &mut deferred
+            };
             if path != chosen {
-                writeln!(code, "{{{}}}", guard(&path)).unwrap();
+                writeln!(dst, "{{{}}}", guard(&path)).unwrap();
             }
-            code.push_str(&guard(&chosen));
+            dst.push_str(&guard(&chosen));
         }
         if terminal.is_none() {
             powers.insert(0);
             for p in &powers {
                 writeln!(code, "let mut s{p}=0i64;").unwrap();
             }
-            writeln!(code, "for x in {it} {{").unwrap();
+            writeln!(code, "for x in {inputs} {{{step}").unwrap();
             if pos {
                 code.push_str("s0+=(x>0) as i64;let x=x.max(0);")
             } else {
@@ -317,7 +395,12 @@ impl Program {
             }
             code.push_str("}let n=s0 as u128;\n");
         }
-        writeln!(code, "{body}\nSome(format!({:?}))}}", self.output_format()).unwrap();
+        writeln!(
+            code,
+            "{deferred}{body}\nSome(format!({:?}))}}",
+            self.output_format()
+        )
+        .unwrap();
         Some(Stream {
             code,
             explain: format!("{path:?} => {chosen:?}; powers {powers:?}; checked fallback"),

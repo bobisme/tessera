@@ -1,5 +1,7 @@
 # Performance 41–45: frozen programs
 
+For subsequent results on these same cases see [spikes 46–51](specialize.md).
+
 The [protocol](PROTOCOL.md) and [50 cases](cases.txt) were committed at
 `377b643` before compiler work. Each row is a small array program paired with
 a Rust expression. This is an in-house microbenchmark suite. It measures

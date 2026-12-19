@@ -94,6 +94,19 @@ fn native() {
         "f(x) ← x → windowSum 4 → lagDiff 1 → take 0",
         "f(x) ← x → sign → abs → sum",
         "f(x) ← x → lagDiff 3 → abs → windowSum 7 → sum",
+        "f(x) ← x → scanSum → abs → sort → reverse → take 5",
+        "f(x) ← x → windowSum 16 → positive → sort → take 5 → sum",
+        "f(x) ← x → lagDiff 1 → frequencies → keysByCount(desc) → take 4",
+        "f(x) ← x → abs → frequencies → keysByCount(asc) → take 3 → product",
+        "f(x) ← x → sign → sum",
+        "f(x) ← ∑i,j (sign(x[i])-sign(x[j]))²",
+        "f(x) ← x → lagDiff 9 → lagDiff 5 → abs → sum",
+        "f(x) ← x → sort → lagDiff 1 → positive → take 3",
+        "f(x) ← x → windowSum 202 → sort → reverse → take 1",
+        include_str!("../examples/trends.tes"),
+        "f(x) ← x → sign → frequencies → keysByCount(desc) → length",
+        "f(x) ← x → positive",
+        "f(x) ← sum ((x - (x → reverse))²)",
     ]
     .iter()
     .enumerate()
@@ -114,6 +127,15 @@ fn native() {
         ];
         for n in [5, 10, 18, 34, 70, 127] {
             inputs.push((0..n).map(|x| x * 19 % 37 - 17).collect());
+        }
+        if i>=9{
+            for n in 128..144{
+                inputs.push((0..n).map(|x|x*x*17%73-35).collect());
+            }
+            for (at,v) in [(0,i64::MAX),(127,i64::MIN),(134,129),(134,i64::MAX)]{
+                let mut x=vec![1;135];x[at]=v;inputs.push(x);
+            }
+            inputs.push((0..521).map(|i|i%17-9).collect());
         }
         writeln!(code, "#[test] fn compare_{i}(){{").unwrap();
         if matches!(i,0|6|7) {
@@ -169,6 +191,28 @@ fn native() {
             .unwrap()
             .success()
     );
+}
+
+#[test]
+fn offline_training_checks_variants() {
+    let rank = Program::parse("f(x) ← x → scanSum → sort → take 4").unwrap();
+    let paired = Program::parse("f(x) ← sum ((x - (x → reverse))²)").unwrap();
+    let keys =
+        Program::parse("f(x) ← x → sign → frequencies → keysByCount(desc) → length").unwrap();
+    assert!(keys.explain().contains("cardinality ≤ min(n,3)"));
+    let xs: Vec<_> = (0..143).map(|i| i * 37 % 71 - 34).collect();
+    let batch = [&rank, &paired, &keys].map(|p| (p, xs.as_slice()));
+    let selected = Program::train(&batch).unwrap();
+    assert_eq!(selected.len(), batch.len());
+    for ((program, _), plan) in batch.iter().zip(selected) {
+        assert!(
+            program
+                .candidates()
+                .unwrap()
+                .iter()
+                .any(|(p, _)| *p == plan)
+        );
+    }
 }
 
 #[test]

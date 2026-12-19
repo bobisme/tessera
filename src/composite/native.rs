@@ -125,16 +125,26 @@ if use{src} {{for &x in v{src}.iter() {{
     }
 
     pub fn rust(&self) -> Result<String, String> {
+        self.rust_for(NativePlan::Auto)
+    }
+    pub fn rust_for(&self, choice: NativePlan) -> Result<String, String> {
         let lazy = self.fuse_reals();
         let mut code =
             String::from("#![allow(unused_variables,unused_parens,unused_mut,dead_code)]\n");
         code.push_str(include_str!("runtime.rs"));
         code.push_str(include_str!("prefix.rs"));
-        if let Some(fused) = self.fused() {
+        if choice == NativePlan::Materialized {
+            code.push_str("\npub fn kernel(v0:&[i64])->Option<String>{");
+        } else if choice != NativePlan::Separate
+            && let Some(keys) = self.packed_keys()
+        {
+            code.push_str(&keys);
+            code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
+        } else if let Some(fused) = self.fused() {
             code.push_str(include_str!("positive.rs"));
             code.push_str(&fused);
             code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
-        } else if let Some(plan) = self.stream() {
+        } else if let Some(plan) = self.stream_for(choice) {
             code.push_str(&plan.code);
             code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
         } else {
@@ -226,6 +236,9 @@ if use{src} {{for &x in v{src}.iter() {{
                 (Op::Product, _) => {
                     format!("v{a}.iter().copied().try_fold(1i64,i64::checked_mul)?")
                 }
+                (Op::Positive, _) if choice != NativePlan::Materialized => {
+                    format!("compact_positive(&v{a})")
+                }
                 (Op::Positive, _) => {
                     format!("v{a}.iter().copied().filter(|&x|x>0).collect::<Vec<_>>()")
                 }
@@ -233,7 +246,10 @@ if use{src} {{for &x in v{src}.iter() {{
                 (Op::Abs, _) => {
                     format!("v{a}.iter().map(|x|x.checked_abs()).collect::<Option<Vec<_>>>()?")
                 }
-                (Op::Sort, _) => format!("{{let mut v=v{a}.to_vec();v.sort_unstable();v}}"),
+                (Op::Sort, _) if choice == NativePlan::Materialized => {
+                    format!("{{let mut v=v{a}.to_vec();v.sort_unstable();v}}")
+                }
+                (Op::Sort, _) => format!("adaptive_sort(&v{a})"),
                 (Op::Reverse, _) => format!("v{a}.iter().rev().copied().collect::<Vec<_>>()"),
                 (Op::Take(k), _) => format!("v{a}.get(..{k})?.to_vec()"),
                 (Op::Frequencies, _) => format!("histogram(&v{a})"),

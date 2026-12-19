@@ -4,6 +4,9 @@ use std::fmt::Write;
 mod extract;
 mod fusion;
 mod native;
+mod specialize;
+mod train;
+pub use specialize::NativePlan;
 mod prefix;
 mod queries;
 mod schedule;
@@ -87,6 +90,9 @@ impl Program {
             );
         } else if let Some(plan) = self.stream() {
             writeln!(text, "\nNative stream: {}", plan.explain).unwrap();
+        }
+        if let Some(info) = self.domain() {
+            writeln!(text, "\nNative domain: {info}").unwrap();
         }
         text
     }
