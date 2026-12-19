@@ -496,3 +496,15 @@
 1797671160527909	tessera-dni	itc:AQ		item.move	bn-2wg	{"reason":"auto-completed: all children of bn-2wg are done","state":"done"}	blake3:zkqhflUSRlfGQMI7RYykdWtb-Kxpeo0w9JiyDXp5yzI
 1797671234502128	tessera-ib5	itc:AQ		item.move	bn-1j5	{"reason":"Ordered merge tree passed frequency and grouped count/sum, single-bracket depth and graph reachability edits. Counterexamples show loss of first-seen and redundant-edge information.","state":"done"}	blake3:nuPqDkcfHj0hDKfbCOeLa2KEfQHjotlO2ics24386qk
 1797671234507957	tessera-ib5	itc:AQ		item.move	bn-2uw	{"reason":"auto-completed: all children of bn-2uw are done","state":"done"}	blake3:jPXn6dhkXl-NbyKGgHxzK-MR-Kj8Pglz4ZQc7OQv45Y
+1797671419456559	tessera-dni	itc:AQ		item.create	bn-2o4	{"kind":"goal","labels":["spike27"],"title":"Verify successful execution and output contracts by computation in Lean"}	blake3:9SqnLCcsGnDmnjFq3w6pRG31G3EidetqnM_fF8oSD8U
+1797671434205620	tessera-dni	itc:AQ		item.move	bn-2o4	{"state":"doing"}	blake3:ie0iGY0bbrkmcIictprkV4N_hMAMD5Vpivm8QA10ewg
+1797671434209764	tessera-dni	itc:AQ		item.assign	bn-2o4	{"action":"assign","agent":"tessera-dni"}	blake3:erpD7bG8caKXohQX41-oOAuMHUJriTlzq3L6dP2vMd4
+1797671447481142	tessera-dni	itc:AQ		item.create	bn-2ns	{"kind":"task","parent":"bn-2o4","title":"Prove sound abstract execution for selection, strict projection and ordered record goals"}	blake3:UXmtPGmmOfAN6guw4f7TgIG21T4fS7PF67YznIGHPPk
+1797671447490340	tessera-dni	itc:AQ		item.create	bn-2yf	{"kind":"task","parent":"bn-2o4","title":"Export compact specifications and benchmark against incremental term replay with mutation controls"}	blake3:leiSUx0q85AoXNoTyeImOQskZf1MbjkgjsEDQq6CKeI
+1797671456721845	tessera-dni	itc:AQ		item.move	bn-2ns	{"state":"doing"}	blake3:6wCcS87nnUPR6cD7ozKtenC2UP72j-yttdil-Q-yfO8
+1797671456734866	tessera-dni	itc:AQ		item.assign	bn-2ns	{"action":"assign","agent":"tessera-dni"}	blake3:vyfccm0fEbxYEsXMAGeIKaow9Gbk8LFCyMKmqqGiuS0
+1797671567041232	tessera-dni	itc:AQ		item.move	bn-2yf	{"state":"doing"}	blake3:6FisaOi6BdODPPNSDpvXzWc3MzzXK4IF_G9GX-70F7A
+1797671567053459	tessera-dni	itc:AQ		item.assign	bn-2yf	{"action":"assign","agent":"tessera-dni"}	blake3:Gj5MHKJ_UAVXC6XyagE_cDkA2MVrS_60i67JIUaXlgE
+1797671575602001	tessera-dni	itc:AQ		item.move	bn-2ns	{"reason":"Lean 4.36.0 proved inference, strict prefix projection, ordered output checks and eager execution sound; Selection.certified transports guarantees to the optimized graph.","state":"done"}	blake3:fQxmboULxvvNwyyZ9If-uYSTXvG9nnp76McyxlXw-YM
+1797671862766018	tessera-dni	itc:AQ		item.move	bn-2yf	{"reason":"Verified checker default with branch replay control. Both accepted 26 graphs; all 15 contract mutations rejected after equivalence passed. 63 paired checks reduced medians 35–40%. 135 tests passed with mise x lean@4.36.0, formatting and Clippy clean.","state":"done"}	blake3:_IN94DvIc_2_hgu4gtnG_a5UkyWoFDliN-NRoZ7qfIk
+1797671862770183	tessera-dni	itc:AQ		item.move	bn-2o4	{"reason":"auto-completed: all children of bn-2o4 are done","state":"done"}	blake3:TAWFX8U3AcLrS87ASNwA7FEmHrtBHbmQRoMwqszv208
