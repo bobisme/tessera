@@ -1,0 +1,426 @@
+//! Abstract interpretation of the eager logical graph. Facts hold only if
+//! execution reaches the next node. No runtime check is removed by this pass.
+use crate::{Binary, Graph, Op, Ty};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Safety {
+    Safe,
+    Conditional,
+    Impossible,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    min: usize,
+    max: usize,
+}
+
+impl Bounds {
+    fn exact(n: usize) -> Self {
+        Self { min: n, max: n }
+    }
+    fn fixed(self) -> bool {
+        self.min == self.max
+    }
+    fn intersect(self, b: Self) -> Self {
+        Self {
+            min: self.min.max(b.min),
+            max: self.max.min(b.max),
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+enum Order {
+    #[default]
+    Unknown,
+    Asc,
+    Desc,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+enum Sign {
+    #[default]
+    Any,
+    Nonnegative,
+    Positive,
+    Zero,
+}
+
+#[derive(Default, Clone, Copy, Debug)]
+struct Facts {
+    // Shared dimensions express equality even when the length is unknown.
+    dim: Option<usize>,
+    length_of: Option<usize>,
+    order: Order,
+    unique: bool,
+    sign: Sign,
+}
+
+pub struct Analysis {
+    pub safety: Safety,
+    pub guards: Vec<String>,
+    pub guarantees: Vec<String>,
+}
+
+struct State {
+    dims: Vec<Bounds>,
+    slots: Vec<Facts>,
+    guards: Vec<String>,
+}
+
+impl State {
+    fn new() -> Self {
+        Self {
+            dims: vec![Bounds {
+                min: 0,
+                max: usize::MAX,
+            }],
+            slots: vec![Facts {
+                dim: Some(0),
+                ..Facts::default()
+            }],
+            guards: vec![],
+        }
+    }
+
+    fn dim(&mut self, b: Bounds) -> usize {
+        self.dims.push(b);
+        self.dims.len() - 1
+    }
+
+    fn length(&self, x: Facts) -> Bounds {
+        self.dims[x.dim.expect("collection")]
+    }
+
+    fn step(&mut self, g: &Graph, i: usize) -> Result<(), String> {
+        let node = &g.nodes[i];
+        let src = node.source;
+        let x = self.slots[src];
+        let at = |s: String| format!("line {}, %{}: {s}", node.line, i + 1);
+        let mut out = Facts::default();
+        match node.op {
+            Op::Take(k) => {
+                let b = self.length(x);
+                if b.max < k {
+                    return Err(at(format!(
+                        "take {k} needs {k} elements, but %{src} has at most {}",
+                        b.max
+                    )));
+                }
+                if b.min < k {
+                    let what = if src > 0 && matches!(g.nodes[src - 1].op, Op::KeysByCount { .. }) {
+                        "distinct keys"
+                    } else {
+                        "elements"
+                    };
+                    self.guards
+                        .push(at(format!("length(%{src}) ≥ {k} ({what})")));
+                    self.dims[x.dim.unwrap()].min = k;
+                    // No operation in this vocabulary increases vector length.
+                    self.dims[0].min = self.dims[0].min.max(k);
+                }
+                out = Facts {
+                    dim: Some(self.dim(Bounds::exact(k))),
+                    ..x
+                };
+            }
+            Op::Sort => {
+                out = Facts {
+                    order: Order::Asc,
+                    ..x
+                }
+            }
+            Op::Reverse => {
+                out = Facts {
+                    order: match x.order {
+                        Order::Asc => Order::Desc,
+                        Order::Desc => Order::Asc,
+                        Order::Unknown => Order::Unknown,
+                    },
+                    ..x
+                }
+            }
+            Op::Positive => {
+                out = x;
+                if x.sign != Sign::Positive {
+                    let max = if x.sign == Sign::Zero {
+                        0
+                    } else {
+                        self.length(x).max
+                    };
+                    out.dim = Some(self.dim(Bounds { min: 0, max }));
+                }
+                out.sign = Sign::Positive;
+            }
+            Op::Frequencies => {
+                let b = self.length(x);
+                out.dim = if x.unique {
+                    x.dim
+                } else {
+                    Some(self.dim(Bounds {
+                        min: usize::from(b.min > 0),
+                        max: b.max,
+                    }))
+                };
+                out.sign = x.sign; // sign of the keys
+                out.unique = true;
+            }
+            Op::KeysByCount { .. } => out = x,
+            Op::Length => {
+                out.length_of = x.dim;
+                out.sign = match self.length(x) {
+                    Bounds { max: 0, .. } => Sign::Zero,
+                    Bounds { min: 0, .. } => Sign::Nonnegative,
+                    _ => Sign::Positive,
+                };
+            }
+            Op::Sum | Op::Product => {
+                let b = self.length(x);
+                let product = matches!(node.op, Op::Product);
+                if b.max > 1 && x.sign != Sign::Zero {
+                    self.guards.push(at(format!(
+                        "{:?} of %{src} must stay within {}",
+                        node.op,
+                        numeric_range(node.ty)
+                    )));
+                }
+                out.sign = match (product, x.sign) {
+                    (true, _) if b.max == 0 => Sign::Positive,
+                    (false, _) if b.max == 0 => Sign::Zero,
+                    (true, Sign::Zero) if b.min == 0 => Sign::Nonnegative,
+                    (false, Sign::Positive) if b.min == 0 => Sign::Nonnegative,
+                    (_, s) => s,
+                };
+            }
+            Op::Binary(op, rhs) => {
+                let y = self.slots[rhs];
+                out.dim = x.dim.or(y.dim);
+                if let (Some(a), Some(b)) = (x.dim, y.dim)
+                    && a != b
+                {
+                    let (left, right) = (self.dims[a], self.dims[b]);
+                    let common = left.intersect(right);
+                    if common.min > common.max {
+                        return Err(at(format!(
+                            "incompatible lengths: %{} and %{} have disjoint bounds ({}..{} and {}..{})",
+                            src, rhs, left.min, left.max, right.min, right.max
+                        )));
+                    }
+                    if !left.fixed() || !right.fixed() {
+                        self.guards
+                            .push(at(format!("length(%{src}) = length(%{rhs})")));
+                    }
+                    self.dims[a] = common;
+                    self.dims[b] = common;
+                }
+                let count = out.dim.map_or(Bounds::exact(1), |d| self.dims[d]);
+                if op == Binary::Div && count.max > 0 {
+                    let safe_length = y
+                        .length_of
+                        .is_some_and(|d| self.dims[d].min > 0 || Some(d) == out.dim);
+                    if !safe_length && y.sign != Sign::Positive {
+                        let zero = y.sign == Sign::Zero
+                            || y.length_of.is_some_and(|d| self.dims[d].max == 0);
+                        if zero && count.min > 0 {
+                            return Err(at(format!(
+                                "division by zero: %{rhs} is zero and at least one division is required"
+                            )));
+                        }
+                        if let Some(d) = y.length_of
+                            && count.min > 0
+                        {
+                            let vector = g.nodes[rhs - 1].source;
+                            self.guards
+                                .push(at(format!("length(%{vector}) > 0 (division by length)")));
+                            self.dims[d].min = 1;
+                        } else {
+                            self.guards
+                                .push(at(format!("each divisor used from %{rhs} must be nonzero")));
+                        }
+                    }
+                }
+                let cancels = src == rhs && op == Binary::Sub;
+                let integer_division = op == Binary::Div
+                    && [src, rhs]
+                        .iter()
+                        .all(|&id| matches!(g.ty(id), Ty::Int | Ty::Vector));
+                if count.max > 0 && !cancels && !integer_division {
+                    self.guards.push(at(format!(
+                        "{op:?} must stay within {}",
+                        numeric_range(node.ty)
+                    )));
+                }
+                out.sign = if cancels {
+                    Sign::Zero
+                } else if (src == rhs && op == Binary::Mul)
+                    || (op != Binary::Sub && x.sign != Sign::Any && y.sign != Sign::Any)
+                {
+                    Sign::Nonnegative
+                } else {
+                    Sign::Any
+                };
+            }
+        }
+        if self.dims[0].min > self.dims[0].max {
+            return Err(at("incompatible requirements on input length".into()));
+        }
+        self.slots.push(out);
+        Ok(())
+    }
+
+    fn describe(&self, x: Facts, ty: Ty) -> Vec<String> {
+        let mut facts = Vec::new();
+        if let Some(d) = x.dim.or(x.length_of) {
+            let b = self.dims[d];
+            let label = if x.length_of.is_some() {
+                "value"
+            } else {
+                "length"
+            };
+            if b.fixed() {
+                facts.push(format!("{label} = {}", b.min));
+            } else {
+                if d == 0 {
+                    facts.push(format!("{label} = input length"));
+                } else {
+                    facts.push(format!("{label} ≤ input length"));
+                }
+                if b.min > 0 {
+                    facts.push(format!("{label} ≥ {}", b.min));
+                }
+                if b.max < usize::MAX {
+                    facts.push(format!("{label} ≤ {}", b.max));
+                }
+            }
+            if b.min > 0 && x.dim.is_some() {
+                facts.push("nonempty".into());
+            }
+        }
+        if ty == Ty::Counts {
+            facts.push("distinct keys in first-seen order".into());
+            return facts;
+        }
+        if x.unique {
+            facts.push("distinct".into());
+        }
+        match x.order {
+            Order::Asc => facts.push("nondecreasing".into()),
+            Order::Desc => facts.push("nonincreasing".into()),
+            Order::Unknown => {}
+        }
+        let label = if x.dim.is_some() { "elements" } else { "value" };
+        if x.length_of.is_none() {
+            match x.sign {
+                Sign::Zero => facts.push(format!("{label} = 0")),
+                Sign::Positive => facts.push(format!("{label} > 0")),
+                Sign::Nonnegative => facts.push(format!("{label} ≥ 0")),
+                Sign::Any => {}
+            }
+        }
+        facts
+    }
+}
+
+fn numeric_range(ty: Ty) -> &'static str {
+    if matches!(ty, Ty::Real | Ty::Reals) {
+        "finite f64"
+    } else {
+        "i64"
+    }
+}
+
+impl Graph {
+    pub fn analyze(&self) -> Analysis {
+        let mut state = State::new();
+        for i in 0..self.nodes.len() {
+            if let Err(reason) = state.step(self, i) {
+                return Analysis {
+                    safety: Safety::Impossible,
+                    guards: vec![reason],
+                    guarantees: vec![],
+                };
+            }
+        }
+        let mut guarantees = Vec::new();
+        for (name, id) in &self.outputs {
+            let properties = state.describe(state.slots[*id], self.ty(*id));
+            if !properties.is_empty() {
+                guarantees.push(format!("{name}: {}", properties.join(", ")));
+            }
+        }
+        Analysis {
+            safety: if state.guards.is_empty() {
+                Safety::Safe
+            } else {
+                Safety::Conditional
+            },
+            guards: state.guards,
+            guarantees,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn analyze(body: &str) -> Analysis {
+        crate::parse(&format!("f(x) ← {body}")).unwrap().analyze()
+    }
+
+    #[test]
+    fn propagates_properties_and_eliminates_redundant_checks() {
+        let report = analyze("x → positive → sort → reverse → take 3 → take 2");
+        assert_eq!(report.safety, Safety::Conditional);
+        assert_eq!(report.guards.len(), 1);
+        assert_eq!(
+            report.guarantees,
+            ["result: length = 2, nonempty, nonincreasing, elements > 0"]
+        );
+        let day = crate::parse(include_str!("../examples/day1.tes"))
+            .unwrap()
+            .analyze();
+        assert_eq!(
+            day.guards
+                .iter()
+                .filter(|s| s.contains("distinct keys"))
+                .count(),
+            1
+        );
+        let stats = crate::parse(include_str!("../examples/stats.tes"))
+            .unwrap()
+            .analyze();
+        assert!(stats.guarantees.iter().any(|s| s == "variance: value ≥ 0"));
+        assert_eq!(
+            stats
+                .guards
+                .iter()
+                .filter(|s| s.contains("division by length"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn distinguishes_zero_work_from_impossible_division() {
+        for body in [
+            "x → take 2 → take 3",
+            "(x → take 2) + (x → take 3)",
+            "n ← length(x) sum(x) / (n - n)",
+            "sum(x) / length(x → take 0)",
+            "(x - x) → positive → take 1",
+        ] {
+            assert_eq!(analyze(body).safety, Safety::Impossible, "{body}");
+        }
+        for body in [
+            "x / length(x)",
+            "(x → take 0) / length(x → take 0)",
+            "x - x",
+            "x → sort → reverse",
+        ] {
+            assert_eq!(analyze(body).safety, Safety::Safe, "{body}");
+        }
+        assert_eq!(analyze("x / (x - x)").safety, Safety::Conditional);
+    }
+}

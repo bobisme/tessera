@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::fmt;
 mod check;
+mod inference;
+pub use inference::{Analysis, Safety};
 mod numeric;
 mod parser;
 mod plan;
