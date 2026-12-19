@@ -466,8 +466,9 @@ fn build_native(args: &[String]) -> Result<String, String> {
     if flag != "-o" {
         return Err("expected -o OUTPUT".into());
     }
-    let text = read_source(source)?;
-    let graph = tessera::composite::Program::parse(&text).map_err(|e| format!("{source}: {e}"))?;
+    let linked = program_source(source)?;
+    let graph =
+        tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
     let code = if target != "cpu" {
         if profile.is_some() {
             return Err("--train supports only CPU builds".into());
@@ -590,7 +591,45 @@ fn module_report(args: &[String]) -> Result<String, String> {
 }
 
 fn execute() -> Result<String, String> {
-    let args: Vec<_> = env::args().skip(1).collect();
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "fetch" | "update" | "run" | "inspect" | "plan" | "modules" | "exports" | "build"
+        )
+    }) {
+        let locked = args.iter().any(|s| s == "--locked");
+        let offline = args.iter().any(|s| s == "--offline");
+        args.retain(|s| s != "--locked" && s != "--offline");
+        if matches!(args[0].as_str(), "fetch" | "update") {
+            let usage = "usage: tessera (fetch | update ALIAS) [PATH] [--offline] [--locked]";
+            let update = if args[0] == "update" {
+                if args.len() < 2 || locked || offline {
+                    return Err(usage.into());
+                }
+                Some(args.remove(1))
+            } else {
+                None
+            };
+            if args.len() > 2 {
+                return Err(usage.into());
+            }
+            let workspace = tessera::modules::Workspace::fetch(
+                args.get(1).map_or(".", String::as_str),
+                tessera::modules::Fetch {
+                    locked,
+                    offline,
+                    update,
+                },
+            )?;
+            return Ok(workspace
+                .packages
+                .iter()
+                .map(|(root, p)| format!("{} {}", p.name, root.display()))
+                .collect::<Vec<_>>()
+                .join("\n"));
+        }
+    }
     if args
         .first()
         .is_some_and(|s| matches!(s.as_str(), "exports" | "modules"))
@@ -635,7 +674,9 @@ fn execute() -> Result<String, String> {
     let help = format!(
         "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );
-    let help = format!("{help}\n       tessera (modules|exports) PATH [--json]");
+    let help = format!(
+        "{help}\n       tessera (modules|exports) PATH [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
+    );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(
@@ -647,25 +688,25 @@ fn execute() -> Result<String, String> {
     }
     let path = &args[1];
     if matches!(args[0].as_str(), "run" | "inspect" | "plan") {
-        let file = std::path::Path::new(path);
-        let text = if file.is_dir() || file.ends_with("tessera.toml") {
-            None
-        } else {
-            Some(fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?)
-        };
-        if let Some(text) = text
-            && !tessera::modules::has_interface(&text)
-            && !tessera::modules::Workspace::owns_file(file)?
-        {
-            let source = tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))?;
-            return execute_source(&args, usage, &source, |e| format!("{path}: {e}"));
-        }
-        let linked = tessera::modules::Project::load(path)?.link()?;
+        let linked = program_source(path)?;
         return execute_source(&args, usage, &linked.source, |e| linked.diagnostic(e));
     }
     execute_source(&args, usage, &read_source(path)?, |e| {
         format!("{path}: {e}")
     })
+}
+
+fn program_source(path: &str) -> Result<tessera::modules::Linked, String> {
+    let file = std::path::Path::new(path);
+    if !file.is_dir() && !file.ends_with("tessera.toml") {
+        let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
+        if !tessera::modules::has_interface(&text) && !tessera::modules::Workspace::owns_file(file)?
+        {
+            let source = tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))?;
+            return Ok(tessera::modules::Linked::standalone(file, source));
+        }
+    }
+    tessera::modules::Project::load(path)?.link()
 }
 
 fn execute_source(

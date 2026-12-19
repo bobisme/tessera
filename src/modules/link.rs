@@ -9,9 +9,17 @@ use std::{
 pub struct Linked {
     pub source: String,
     origins: Vec<(PathBuf, usize)>,
+    standalone: Option<PathBuf>,
 }
 
 impl Linked {
+    pub fn standalone(file: &std::path::Path, source: String) -> Self {
+        Self {
+            source,
+            origins: vec![],
+            standalone: Some(file.into()),
+        }
+    }
     fn push(&mut self, file: &std::path::Path, line: usize, text: &str) {
         self.origins.push((file.to_owned(), line + 1));
         self.source.push_str(text);
@@ -19,6 +27,9 @@ impl Linked {
     }
 
     pub fn diagnostic(&self, message: String) -> String {
+        if let Some(file) = &self.standalone {
+            return format!("{}: {message}", file.display());
+        }
         if let Some((n, why)) = message
             .strip_prefix("line ")
             .and_then(|s| s.split_once(':'))
@@ -124,6 +135,7 @@ impl Project {
             .map(|(i, t)| (t, format!("{prefix}{i}")))
             .collect();
         let mut out = Linked {
+            standalone: None,
             source: String::new(),
             origins: vec![],
         };

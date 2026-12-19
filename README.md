@@ -331,7 +331,7 @@ target/analyze-report < examples/stats.txt
 
 ## Where Tessera is going
 
-The first milestone is [one `.tes` file per module](notes/language/modules.md), with private definitions by default, inline `pub`, selective imports and path or Git dependencies in `tessera.toml`. A lockfile pins Git revisions. Specifications and implementations will live together.
+Try the [two-package statistics example](examples/packages/README.md) with `tessera run examples/packages/analysis examples/stats.txt`. Local and Git packages support private helpers, selective imports and public re-exports. Module execution currently accepts unannotated unary helpers. The [module design](notes/language/modules.md) also covers the next steps: checking contracts in place and carrying signatures and guarantees across imports.
 
 The following syntax is **proposed**. Today, standalone synthesis targets still use `.spec`.
 

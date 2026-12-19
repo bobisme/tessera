@@ -1,6 +1,9 @@
 //! Local package identity is the canonical directory, never the dependency
 //! alias or declared name. Only explicit dependency edges may cross roots.
-use super::identifier;
+use super::{
+    git::{Fetch, Resolution},
+    identifier,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -117,7 +120,14 @@ impl Workspace {
         Ok(owner(file.parent().ok_or("missing parent directory")?)?.is_some())
     }
     pub fn discover(input: impl AsRef<Path>) -> Result<Self, String> {
-        let input = input.as_ref();
+        Self::resolve(input.as_ref(), None)
+    }
+
+    pub fn fetch(input: impl AsRef<Path>, options: Fetch) -> Result<Self, String> {
+        Self::resolve(input.as_ref(), Some(options))
+    }
+
+    fn resolve(input: &Path, options: Option<Fetch>) -> Result<Self, String> {
         let path = canonical(input)?;
         let dir = if path.is_dir() {
             path.as_path()
@@ -125,6 +135,9 @@ impl Workspace {
             path.parent().ok_or("missing parent directory")?
         };
         let Some(root) = owner(dir)? else {
+            if options.is_some() {
+                return Err("fetch requires tessera.toml".into());
+            }
             if !path.is_file() || path.extension().is_none_or(|x| x != "tes") {
                 return Err(format!(
                     "{}: expected a .tes file or a package with {MANIFEST}",
@@ -147,7 +160,8 @@ impl Workspace {
             });
         };
         let mut packages = BTreeMap::new();
-        load(root, &mut packages, &mut vec![])?;
+        let mut resolution = Resolution::new(root, options)?;
+        load(root, &mut packages, &mut vec![], &mut resolution)?;
         let package = &packages[root];
         let entry = if path.is_dir() || path == root.join(MANIFEST) {
             package
@@ -159,6 +173,7 @@ impl Workspace {
         } else {
             source_file(root, &package.source, &path)?.ok_or("missing source file")?
         };
+        resolution.finish(&packages)?;
         Ok(Self {
             entry,
             root: root.to_owned(),
@@ -171,6 +186,7 @@ fn load(
     root: &Path,
     packages: &mut BTreeMap<PathBuf, Package>,
     stack: &mut Vec<PathBuf>,
+    resolution: &mut Resolution,
 ) -> Result<(), String> {
     if packages.contains_key(root) {
         return Ok(());
@@ -205,12 +221,10 @@ fn load(
     }
     let mut dependencies = BTreeMap::new();
     for (alias, dep) in manifest.dependencies {
-        let local = dep
-            .local(&alias)
-            .map_err(|e| format!("{}: {e}", file.display()))?;
-        let child = canonical(&root.join(local))
+        let child = dep
+            .resolve(root, &alias, resolution)
             .map_err(|e| format!("{}: dependency {alias}: {e}", file.display()))?;
-        load(&child, packages, stack)
+        load(&child, packages, stack, resolution)
             .map_err(|e| format!("{}: dependency {alias}: {e}", file.display()))?;
         if packages[&child].library.is_none() {
             return Err(format!(
@@ -262,7 +276,12 @@ fn read_manifest(root: &Path, file: &Path) -> Result<Manifest, String> {
 }
 
 impl Dependency {
-    fn local(&self, alias: &str) -> Result<&str, String> {
+    fn resolve(
+        &self,
+        root: &Path,
+        alias: &str,
+        resolution: &mut Resolution,
+    ) -> Result<PathBuf, String> {
         if !valid_name(alias) {
             return Err(format!("invalid dependency alias '{alias}'"));
         }
@@ -271,10 +290,24 @@ impl Dependency {
             .filter(|v| v.is_some())
             .count();
         match (&self.path, &self.git, selectors) {
-            (Some(path), None, 0) if !path.trim().is_empty() => Ok(path),
-            (None, Some(_), 0 | 1) => Err(format!(
-                "Git dependency {alias} requires Git resolution; no fetch attempted"
-            )),
+            (Some(path), None, 0) if !path.trim().is_empty() => {
+                resolution.local(root, Path::new(path))
+            }
+            (None, Some(url), 0 | 1) => {
+                let selector = match (&self.branch, &self.tag, &self.rev) {
+                    (Some(b), _, _) => format!("refs/heads/{b}"),
+                    (_, Some(t), _) => format!("refs/tags/{t}"),
+                    (_, _, Some(r))
+                        if matches!(r.len(), 40 | 64)
+                            && r.bytes().all(|c| c.is_ascii_hexdigit()) =>
+                    {
+                        r.to_ascii_lowercase()
+                    }
+                    (_, _, Some(_)) => return Err("rev requires a full Git commit ID".into()),
+                    _ => "HEAD".into(),
+                };
+                resolution.git(root, alias, url, &selector)
+            }
             _ => Err(format!(
                 "invalid dependency {alias}: expected path or git with at most one of branch, tag, rev"
             )),

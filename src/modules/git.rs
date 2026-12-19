@@ -1,0 +1,388 @@
+//! Only explicit fetch/update operations invoke Git. Read regular blobs from
+//! the object database, bypassing checkout filters, hooks and submodules.
+use super::Package;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::Write,
+    path::{Component, Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Default)]
+pub struct Fetch {
+    pub offline: bool,
+    pub locked: bool,
+    pub update: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Lock {
+    format: u32,
+    packages: BTreeMap<String, Record>,
+    git: BTreeMap<String, Pin>,
+}
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct Record {
+    name: String,
+    version: Option<String>,
+    edition: String,
+    dependencies: BTreeMap<String, String>,
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Pin {
+    url: String,
+    selector: String,
+    commit: String,
+    content: String,
+}
+
+pub(super) struct Resolution {
+    root: PathBuf,
+    options: Option<Fetch>,
+    old: Option<Lock>,
+    next: Lock,
+    // Checkout boundaries follow nested local edges, including diamonds.
+    checkouts: BTreeMap<PathBuf, (PathBuf, String, bool)>,
+    updated: bool,
+}
+
+fn io(e: std::io::Error) -> String {
+    e.to_string()
+}
+
+impl Resolution {
+    pub fn new(root: &Path, options: Option<Fetch>) -> Result<Self, String> {
+        let file = root.join("tessera.lock");
+        let old = if file.try_exists().map_err(io)? {
+            let lock: Lock = serde_json::from_slice(&fs::read(&file).map_err(io)?)
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+            if lock.format != 1 {
+                return Err("unsupported tessera.lock format".into());
+            }
+            Some(lock)
+        } else {
+            None
+        };
+        Ok(Self {
+            root: root.into(),
+            options,
+            old,
+            next: Lock {
+                format: 1,
+                packages: BTreeMap::new(),
+                git: BTreeMap::new(),
+            },
+            checkouts: BTreeMap::new(),
+            updated: false,
+        })
+    }
+
+    fn identity(&self, path: &Path) -> String {
+        if let Some((base, id, _)) = self.checkouts.get(path) {
+            return format!("{id}/{}", path.strip_prefix(base).unwrap().display());
+        }
+        let shared = self
+            .root
+            .components()
+            .zip(path.components())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let mut relative = PathBuf::from(".");
+        for _ in self.root.components().skip(shared) {
+            relative.push("..");
+        }
+        relative.extend(path.components().skip(shared));
+        relative.display().to_string()
+    }
+
+    pub fn local(&mut self, parent: &Path, path: &Path) -> Result<PathBuf, String> {
+        // Git snapshots contain no symlinks. Check lexical containment before
+        // probing the filesystem, including for a missing target.
+        if let Some((base, _, _)) = self.checkouts.get(parent) {
+            let mut depth = parent.strip_prefix(base).unwrap().components().count();
+            for component in path.components() {
+                match component {
+                    Component::Normal(_) => depth += 1,
+                    Component::CurDir => {}
+                    Component::ParentDir if depth > 0 => depth -= 1,
+                    _ => return Err("path dependency escapes Git checkout".into()),
+                }
+            }
+        }
+        let child = parent
+            .join(path)
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(boundary) = self.checkouts.get(parent) {
+            if !child.starts_with(&boundary.0) {
+                return Err("path dependency escapes Git checkout".into());
+            }
+            self.checkouts.insert(child.clone(), boundary.clone());
+        }
+        Ok(child)
+    }
+
+    pub fn git(
+        &mut self,
+        parent: &Path,
+        alias: &str,
+        url: &str,
+        selector: &str,
+    ) -> Result<PathBuf, String> {
+        let local = url.starts_with("file:///");
+        let https = url
+            .strip_prefix("https://")
+            .is_some_and(|s| !s.starts_with('/') && !s.is_empty());
+        if (!https && !local)
+            || url.contains(['@', '?', '#', '\\'])
+            || url.chars().any(char::is_whitespace)
+            || local && self.checkouts.get(parent).is_some_and(|c| !c.2)
+        {
+            return Err(
+                "expected HTTPS Git URL without credentials or an explicit local file:/// fixture"
+                    .into(),
+            );
+        }
+        if selector.ends_with('/')
+            || selector.contains([':', '*', '?', '[', '\\'])
+            || selector.contains("..")
+            || selector.chars().any(char::is_whitespace)
+        {
+            return Err("invalid Git selector".into());
+        }
+        let key = format!("{}:{alias}", self.identity(parent));
+        let update = parent == self.root
+            && self.options.as_ref().and_then(|o| o.update.as_deref()) == Some(alias);
+        self.updated |= update;
+        let previous = self
+            .old
+            .as_ref()
+            .and_then(|l| l.git.get(&key))
+            .filter(|p| p.url == url && p.selector == selector && !update);
+        if previous.is_none() && self.options.as_ref().is_none_or(|o| o.locked) {
+            return Err(
+                "missing or stale tessera.lock; run tessera fetch (no fetch attempted)".into(),
+            );
+        }
+        let cache = env::var_os("TESSERA_CACHE")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("XDG_CACHE_HOME").map(|p| PathBuf::from(p).join("tessera")))
+            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache/tessera")))
+            .ok_or("set TESSERA_CACHE to a cache directory")?
+            .join("git");
+        let source = blake3::hash(url.as_bytes()).to_hex();
+        let dest = |commit: &str| cache.join(format!("{source}-{commit}"));
+        if let Some(p) = previous
+            && !valid_commit(&p.commit)
+        {
+            return Err("invalid locked Git commit".into());
+        }
+        let pin = if let Some(p) = previous
+            && dest(&p.commit).try_exists().map_err(io)?
+        {
+            p.clone()
+        } else {
+            let reference = previous.map_or(selector, |p| p.commit.as_str());
+            if self.options.as_ref().is_none_or(|o| o.offline) {
+                return Err(format!(
+                    "missing cached Git revision {reference}; run tessera fetch"
+                ));
+            }
+            fs::create_dir_all(&cache).map_err(io)?;
+            let temp = tempfile::tempdir_in(&cache).map_err(io)?;
+            let repo = temp.path();
+            git(repo, &["init", "--bare", "--template="])?;
+            git(
+                repo,
+                &[
+                    "fetch",
+                    "--no-tags",
+                    "--no-recurse-submodules",
+                    "--",
+                    url,
+                    reference,
+                ],
+            )?;
+            let commit = String::from_utf8(git(
+                repo,
+                &["rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+            )?)
+            .map_err(|e| e.to_string())?
+            .trim()
+            .to_owned();
+            if !valid_commit(&commit) || valid_commit(reference) && reference != commit {
+                return Err("Git revision mismatch".into());
+            }
+            let tree = repo.join("snapshot");
+            fs::create_dir(&tree).map_err(io)?;
+            extract(repo, &commit, &tree)?;
+            let content = digest(&tree)?;
+            if previous.is_some_and(|p| p.content != content) {
+                return Err("locked Git content mismatch".into());
+            }
+            let path = dest(&commit);
+            if let Err(e) = fs::rename(&tree, &path)
+                && !path.is_dir()
+            {
+                return Err(io(e));
+            }
+            Pin {
+                url: url.into(),
+                selector: selector.into(),
+                commit,
+                content,
+            }
+        };
+        let path = dest(&pin.commit);
+        if digest(&path)? != pin.content {
+            return Err(format!(
+                "modified Git cache at {}; remove it and run tessera fetch",
+                path.display()
+            ));
+        }
+        let path = path.canonicalize().map_err(io)?;
+        self.checkouts.insert(
+            path.clone(),
+            (path.clone(), format!("git:{source}:{}", pin.commit), local),
+        );
+        self.next.git.insert(key, pin);
+        Ok(path)
+    }
+
+    pub fn finish(mut self, packages: &BTreeMap<PathBuf, Package>) -> Result<(), String> {
+        if self.options.as_ref().is_some_and(|o| o.update.is_some()) && !self.updated {
+            return Err("update expects a direct Git dependency alias".into());
+        }
+        if self.next.git.is_empty() && self.old.is_none() {
+            return Ok(());
+        }
+        for (path, p) in packages {
+            self.next.packages.insert(
+                self.identity(path),
+                Record {
+                    name: p.name.clone(),
+                    version: p.version.clone(),
+                    edition: p.edition.clone(),
+                    dependencies: p
+                        .dependencies
+                        .iter()
+                        .map(|(k, v)| (k.clone(), self.identity(v)))
+                        .collect(),
+                },
+            );
+        }
+        if self.old.as_ref() == Some(&self.next) {
+            return Ok(());
+        }
+        if self.options.as_ref().is_none_or(|o| o.locked) {
+            return Err("stale tessera.lock; run tessera fetch".into());
+        }
+        let mut temp = tempfile::NamedTempFile::new_in(&self.root).map_err(io)?;
+        serde_json::to_writer_pretty(&mut temp, &self.next).map_err(|e| e.to_string())?;
+        writeln!(temp).map_err(io)?;
+        temp.as_file().sync_all().map_err(io)?;
+        temp.persist(self.root.join("tessera.lock"))
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+fn valid_commit(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = Command::new("git")
+        .current_dir(repo)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env(
+            "GIT_ALLOW_PROTOCOL",
+            if args.iter().any(|a| a.starts_with("file:///")) {
+                "file"
+            } else {
+                "https"
+            },
+        )
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "fetch.fsckObjects=true",
+        ])
+        .args(args)
+        .output()
+        .map_err(io)?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {}: {}",
+            args[0],
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
+}
+
+fn extract(repo: &Path, commit: &str, tree: &Path) -> Result<(), String> {
+    let listing = git(repo, &["ls-tree", "-rz", commit])?;
+    for item in listing.split(|&b| b == 0).filter(|i| !i.is_empty()) {
+        let (meta, name) = std::str::from_utf8(item)
+            .map_err(|e| e.to_string())?
+            .split_once('\t')
+            .ok_or("invalid Git tree")?;
+        let path = Path::new(name);
+        if path.file_name().is_none_or(|f| f != "tessera.toml")
+            && path.extension().is_none_or(|e| e != "tes")
+        {
+            continue;
+        }
+        let [mode, "blob", oid] = meta.split_whitespace().collect::<Vec<_>>()[..] else {
+            return Err("expected a regular Git blob".into());
+        };
+        if !matches!(mode, "100644" | "100755")
+            || !path.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err("expected a regular file inside the checkout".into());
+        }
+        let file = tree.join(path);
+        fs::create_dir_all(file.parent().unwrap()).map_err(io)?;
+        fs::write(file, git(repo, &["cat-file", "blob", oid])?).map_err(io)?;
+    }
+    Ok(())
+}
+
+fn digest(root: &Path) -> Result<String, String> {
+    fn visit(dir: &Path, h: &mut blake3::Hasher) -> Result<(), String> {
+        if !dir.symlink_metadata().map_err(io)?.is_dir() {
+            return Err("expected Git cache directory".into());
+        }
+        let mut entries = fs::read_dir(dir)
+            .map_err(io)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(io)?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let kind = entry.file_type().map_err(io)?;
+            h.update(entry.file_name().as_encoded_bytes()).update(&[0]);
+            if kind.is_dir() {
+                h.update(b"d");
+                visit(&entry.path(), h)?;
+            } else if kind.is_file() {
+                h.update(b"f")
+                    .update(blake3::hash(&fs::read(entry.path()).map_err(io)?).as_bytes());
+            } else {
+                return Err("unexpected non-regular Git cache entry".into());
+            }
+        }
+        h.update(&[0]);
+        Ok(())
+    }
+    let mut h = blake3::Hasher::new();
+    visit(root, &mut h)?;
+    Ok(h.finalize().to_hex().to_string())
+}
