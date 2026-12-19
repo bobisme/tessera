@@ -265,6 +265,34 @@ impl Terminal {
         }
     }
 
+    pub fn contract_proofs(&self, r: &Report) {
+        for receipt in &r.receipts {
+            let scopes = r
+                .contracts
+                .iter()
+                .filter(|c| c.claim == receipt.claim)
+                .map(|c| match c.quota {
+                    None => c.name.clone(),
+                    Some(k) => format!("{} (k={k})", c.name),
+                })
+                .collect::<Vec<_>>();
+            if scopes.is_empty() {
+                continue;
+            }
+            let action = if receipt.issued_on == r.revision {
+                "checked"
+            } else {
+                "reused"
+            };
+            self.success(&format!(
+                "{} {action} {} for all k (list model): {}.",
+                receipt.evidence.checker,
+                receipt.evidence.rule,
+                scopes.join(", ")
+            ));
+        }
+    }
+
     pub fn synthesis(&self, s: &tessera::Synthesis, report: Option<&Report>) {
         self.success(&format!("Complete: {}", s.reason));
         if !s.helpers.is_empty() {
@@ -292,7 +320,14 @@ impl Terminal {
             None => self.note("Lean: skipped (--no-lean)."),
             Some(r) if r.receipts.is_empty() => self.note("Lean: no eligible prefix obligations."),
             Some(r) => {
+                self.contract_proofs(r);
                 for receipt in &r.receipts {
+                    if matches!(
+                        receipt.claim,
+                        tessera::verification::Claim::SelectionContract { .. }
+                    ) {
+                        continue;
+                    }
                     self.success(&format!(
                         "{} checked {} (prefix list model).",
                         receipt.evidence.checker, receipt.evidence.rule

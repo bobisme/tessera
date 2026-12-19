@@ -28,7 +28,7 @@ ensures result nondecreasing
 cargo run -- synth examples/smallest-three.spec --input examples/prefixes.txt
 ```
 
-Tessera finds `f(xs) ← xs → sort → take 3`, checks that the declarations hold and selects bounded smallest-three execution. The sample returns `[-2, -1, 0]`. Lean 4.36.0 checks the prefix optimization. Use `--no-lean` to skip that step. The sample is optional and plays no role in choosing the program.
+Tessera finds `f(xs) ← xs → sort → take 3`, checks that the declarations hold and selects bounded smallest-three execution. The sample returns `[-2, -1, 0]`. Lean 4.36.0 checks the universal selection contract and the prefix optimization. Use `--no-lean` to skip those steps. The sample is optional and plays no role in choosing the program.
 
 To save and run the complete program, including its original contract:
 
@@ -109,6 +109,19 @@ cargo run -q -- synth examples/smallest-seven.spec --use low=smallest.template
 ```
 
 Use `synth --source` to get a runnable `.tes` program. The template itself is a library input. [How the parameter is inferred and tested](verification/README.md#spike-14-parameterized-helpers).
+
+### Certify a learned contract for every quota
+
+```sh
+cargo run -q -- learn corpus/quotas
+cargo run -q -- learn corpus/quotas --lean learned1
+```
+
+The first command asks Lean to check the template's contract before you choose a quota. The second prints the generated theorem for inspection. In the integer-list model, for every `k` and input of length at least `k`, the strict take succeeds, returns exactly `k` elements, preserves the required multiplicities and puts the values in the promised order. The proof covers both smallest and largest selection, with either output order.
+
+`synth` and `check` match this rule against entry programs and scoped helpers. Each report names the covered definitions. Changing only `k` reuses the contract proof within one `check` session. A bounded optimization still has its own quota-specific obligation. Separate CLI processes start fresh; exported source carries no trusted receipt.
+
+For templates outside the [supported shapes](verification/README.md#spike-15-universal-selection-contracts), compiler inference still checks specializations. `learn --no-lean` skips certification. `learn --lean NAME` emits Lean source without invoking the prover.
 
 ## Check a program
 
@@ -252,9 +265,9 @@ Choose the clause that matches your intent. `smallest-of input` means that a res
 
 The [repair search](verification/README.md#spike-10-specification-repair) adds promises only, checks the full revised specification and leaves the file untouched. Each proposal keeps one displayed output and rules out the other. When a body is present, Tessera also reports whether it can infer the revised promises on return and looks for a failing execution if needed. An ambiguous original still exits nonzero, even when a repair is available.
 
-### Check optimization proofs
+### Check contract and optimization proofs
 
-For eligible prefix optimizations, `check` also asks Lean to confirm the generated ordered-prefix and short-input claims. It builds the embedded proof library in a temporary directory on first use. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
+For eligible prefix optimizations, `check` also asks Lean to confirm the generated ordered-prefix and short-input claims. It builds the embedded proof library in a temporary directory on first use. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible contract or prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
 
 ### Find a behavior change
 

@@ -307,6 +307,42 @@ For each target, 64 deterministic seeds generated vectors at lengths `k−1`, `k
 
 The [Lean integration test](../tests/generalize.rs) checks four programs in one session: automatic discovery and exported-template import at each of 7 and 13. It observes two new bounded-smallest claims and two receipt reuses. Lean verifies the prefix optimization's list model. The learner, Rust contract inference and template specialization remain empirically tested. The experiment generalizes the quota within a fixed pipeline shape.
 
+## Spike 15: universal selection contracts
+
+```sh
+cargo run -q -- learn corpus/quotas
+cargo run -q -- learn corpus/quotas --lean learned1
+cargo test --release --bin tessera one_contract_receipt -- --ignored --nocapture
+cargo test --release --test generalize --test reuse -- --include-ignored
+```
+
+The [Lean rule](StableTop.lean) `StableTop.selection_contract` quantifies over two switches, a natural quota and an integer list. The first switch reverses the sorted list before taking a prefix. The second reverses the output. The premise is `k ≤ xs.length`. The conclusion gives strict success, exact length, the selection relation and pairwise order. This holds for `k = 0` and for ties at the cutoff.
+
+The proof splits the sorted permutation into `take k` and `drop k`. Occurrence counts add across that split, so the output cannot overuse any input value. Pairwise order implies that the discarded suffix contains zero entries strictly better than any retained value. Therefore all such entries are accounted for in the output, including at the cutoff used by the Rust runtime. Reversing presentation preserves the counts and reverses the order.
+
+### From a template to a theorem
+
+The [matcher](../src/verification.rs) accepts a single linear `sort → [reverse] → take k → [reverse]`, one minimum-length requirement at `k`, and exactly three promises: length `k`, the matching selection direction and the matching order. Extra clauses or stages disable this certificate. A concrete singleton satisfying both orders cannot justify an arbitrary universal order. The compiler generates a universally quantified proposition from the matched shape and declarations, then applies the existing general proof rule. It does not discover arbitrary Lean proofs.
+
+To check the exported theorem independently from the repository root with Lean 4.36.0 on PATH:
+
+```sh
+proofdir=$(mktemp -d)
+lean -DwarningAsError=true -R verification -o "$proofdir/StableTop.olean" verification/StableTop.lean
+cargo run -q -- learn corpus/quotas --lean learned1 > "$proofdir/Learned.lean"
+LEAN_PATH="$proofdir" lean -DwarningAsError=true "$proofdir/Learned.lean"
+```
+
+The exported theorem reports `propext`, `Classical.choice` and `Quot.sound`. The worker checks the same proposition anonymously and inspects dependencies of the applied rule. Eight deliberately mismatched membership or ordering statements were rejected across the four shapes. Rust extraction, graph matching, the runtime predicate implementation and machine execution remain outside Lean's list proof.
+
+### Evidence lifetime and cost
+
+`Session::certify` checks supported templates in a library. `Session::check` matches concrete entry and scoped helper contracts and checks eligible optimization claims in the same atomic batch. The selection receipt omits `k`; the direction and presentation switches remain part of the key. Prefix rewrites retain their concrete cutoffs. Every parsed revision establishes eligibility again, including call requirements. An unsupported contract receives no universal evidence. The CLI's `learn`, `synth` and `check` commands each start their own session.
+
+The [worker trial](../src/worker.rs) certified a template once and checked 1,000 freshly parsed concrete entry programs for `k = 17…1016`. These quotas exceed the bounded-sort threshold, isolating contract reuse. On one local release run the initial check including startup took 1.37 s. All 1,000 subsequent checks retained the original receipt with zero new Lean requests. Median in-process `Session::check` time was 381 ns, including graph matching and receipt lookup, excluding source parsing, synthesis, I/O and execution. The trial constructs programs directly, independently of the finite witness bound in `spec`.
+
+In the separate four-program [integration test](../tests/generalize.rs), quotas 7 and 13 each appeared twice. One universal selection claim was checked once and reused three times. The two quota-specific optimization claims were each checked once and reused once. The [edit tests](../tests/reuse.rs) cover body, requirement, quota, ordering and membership changes, and restoration after an intervening edit.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

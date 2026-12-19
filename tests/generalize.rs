@@ -89,6 +89,30 @@ fn rejects_mismatched_parameters_and_false_contracts() {
 }
 
 #[test]
+fn learning_withholds_templates_if_requested_lean_check_fails() {
+    for skip in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        cmd.env("TESSERA_LEAN", "/missing/lean").args([
+            "learn",
+            "corpus/quotas",
+            "--source",
+            "learned1",
+        ]);
+        if skip {
+            cmd.arg("--no-lean");
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.success(), skip);
+        if skip {
+            assert!(String::from_utf8_lossy(&out.stdout).contains("learned1(k, xs)"));
+        } else {
+            assert!(out.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Lean: unconfirmed"));
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires Lean 4.36.0"]
 fn exported_template_checks_new_claims_and_reuses_only_matching_quotas() {
     let cli = || Command::new(env!("CARGO_BIN_EXE_tessera"));
@@ -140,4 +164,16 @@ fn exported_template_checks_new_claims_and_reuses_only_matching_quotas() {
     assert!(out.status.success(), "{text}");
     assert_eq!(text.matches(" / StableTop.smallest_correct,").count(), 4);
     assert_eq!(text.matches("list model only; 1 reused").count(), 2);
+    assert_eq!(
+        text.matches("checked StableTop.selection_contract for all k")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("reused StableTop.selection_contract for all k")
+            .count(),
+        3,
+        "{text}"
+    );
 }

@@ -55,6 +55,10 @@ fn terminal_and_pipe_formats() {
         assert_eq!(tty(args, "dumb", ""), pipe(args));
     }
     let lean = "plan examples/day1.tes --lean";
+    let theorem = "learn corpus/quotas --lean learned1";
+    let exported = pipe(theorem);
+    assert!(exported.contains("theorem learned1_contract (k : Nat)"));
+    assert_eq!(tty(theorem, "xterm", ""), exported);
     let learned = "learn corpus/learning --source learned1";
     assert_eq!(tty(learned, "xterm", ""), pipe(learned));
     let synth = "synth examples/smallest-three.spec --no-lean --source";

@@ -180,6 +180,55 @@ impl Drop for Worker {
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
+fn one_contract_receipt_for_a_thousand_quotas() {
+    use tessera::verification::Session;
+    let mut library = tessera::Library::default();
+    let goal = include_str!("../examples/smallest-three.spec");
+    library
+        .add(
+            "low",
+            &format!(
+                "{}\nlow(k, xs) ← xs → sort → take k",
+                goal.replace('3', "k")
+            ),
+        )
+        .unwrap();
+    let mut session = Session::new(LeanBackend::default());
+    let initial = session.certify(&library).unwrap();
+    assert_eq!(initial.checked, 1);
+    assert_eq!(
+        initial.receipts[0].evidence.rule,
+        "StableTop.selection_contract"
+    );
+    let mut times = vec![];
+    // Above the bounded-sort threshold there is no quota-specific rewrite.
+    // Parse concrete programs directly; spec's finite witness cap is separate.
+    for k in 17..1017 {
+        let source = format!(
+            "{}\nf(xs) ← xs → sort → take {k}",
+            goal.replace('3', &k.to_string())
+        );
+        let graph = tessera::parse(&source).unwrap();
+        let start = std::time::Instant::now();
+        let report = session.check(&graph).unwrap();
+        times.push(start.elapsed());
+        assert_eq!(
+            (report.checked, report.retained, report.sites.len()),
+            (0, 1, 0)
+        );
+        assert_eq!(report.contracts[0].quota, Some(k));
+        assert_eq!(report.receipts[0].issued_on, 1);
+    }
+    times.sort();
+    println!(
+        "First contract certification {:?}; 1000 retained; median session check {:?}",
+        initial.elapsed,
+        (times[499] + times[500]) / 2
+    );
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
 fn independently_check_candidate_and_reference() {
     use tessera::verification::Ranking;
     let reference = Ranking {

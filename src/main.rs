@@ -86,18 +86,29 @@ fn check(args: &[String]) -> Result<(), String> {
             }
         }
         let eligible = !graph.obligations().is_empty();
-        if !eligible {
+        if !eligible && graph.contract_sites().is_empty() {
             ui.note("Lean: no eligible prefix obligations.");
-        } else {
+        } else if eligible {
             println!("{}", ui.plan(&graph));
         }
         if proof {
             match session.check(&graph) {
                 Ok(report) => {
+                    ui.contract_proofs(&report);
                     if eligible {
+                        let reused = report
+                            .receipts
+                            .iter()
+                            .filter(|r| {
+                                r.issued_on != report.revision
+                                    && !matches!(
+                                        r.claim,
+                                        tessera::verification::Claim::SelectionContract { .. }
+                                    )
+                            })
+                            .count();
                         ui.success(&format!(
-                            "Lean: checked ordered prefixes and strict failure (list model only; {} reused).",
-                            report.retained + report.restored
+                            "Lean: checked ordered prefixes and strict failure (list model only; {reused} reused)."
                         ));
                     }
                     if explain {
@@ -112,7 +123,7 @@ fn check(args: &[String]) -> Result<(), String> {
                     failed = true;
                 }
             }
-        } else if eligible {
+        } else if eligible || !graph.contract_sites().is_empty() {
             ui.note("Lean: skipped (--no-lean).");
         }
         failures += usize::from(failed);
@@ -172,23 +183,82 @@ fn discover(dir: &str) -> Result<(usize, tessera::Discovery), String> {
 }
 
 fn learn(args: &[String]) -> Result<ExitCode, String> {
-    let (dir, selected) = match args {
-        [dir] => (dir, None),
-        [dir, flag, name] if flag == "--source" => (dir, Some(name)),
-        _ => return Err("usage: tessera learn DIR [--source NAME]".into()),
-    };
+    const USAGE: &str = "usage: tessera learn DIR [--source NAME | --lean NAME] [--no-lean]";
+    let mut emit_lean = false;
+    let mut args = args.iter();
+    let (mut dir, mut selected, mut proof) = (None, None, true);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--no-lean" if proof => proof = false,
+            "--source" | "--lean" if selected.is_none() => {
+                emit_lean = arg == "--lean";
+                selected = Some(args.next().ok_or(USAGE)?);
+            }
+            path if dir.is_none() && !path.starts_with('-') => dir = Some(path),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let dir = dir.ok_or(USAGE)?;
     let (count, d) = discover(dir)?;
-    if let Some(name) = selected {
-        let h = d
-            .helpers
-            .iter()
-            .find(|h| h.name == *name)
-            .ok_or_else(|| format!("{dir}: no learned helper named {name}"))?;
+    let selected = selected
+        .map(|name| {
+            d.helpers
+                .iter()
+                .find(|h| h.name == *name)
+                .ok_or_else(|| format!("{dir}: no learned helper named {name}"))
+        })
+        .transpose()?;
+    let library = d.library()?;
+    if emit_lean {
+        if !proof {
+            return Err(USAGE.into());
+        }
+        let h = selected.ok_or(USAGE)?;
+        let site = library
+            .contract_sites()
+            .into_iter()
+            .find(|c| c.name == h.name)
+            .ok_or_else(|| format!("{}: no matching universal theorem", h.name))?;
+        // Like plan --lean, print the obligation without starting a worker.
+        let name = format!("{}_contract", h.name);
+        let declaration = tessera::verification::lean::example(site.claim).replacen(
+            "example ",
+            &format!("theorem {name} "),
+            1,
+        );
+        println!("import StableTop\nopen StableTop\n\n{declaration}\n\n#print axioms {name}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let report = if proof {
+        Some(
+            Session::new(worker::LeanBackend::default())
+                .certify(&library)
+                .map_err(|e| {
+                    format!("Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip.")
+                })?,
+        )
+    } else {
+        None
+    };
+    if let Some(h) = selected {
         println!("{}", h.source);
     } else {
         let ui = Terminal::stdout();
         ui.file(dir);
         ui.discovery(count, &d);
+        if let Some(report) = report {
+            ui.contract_proofs(&report);
+            for h in &d.helpers {
+                if !h.quotas.is_empty() && !report.contracts.iter().any(|s| s.name == h.name) {
+                    ui.note(&format!(
+                        "{}: no matching universal theorem; checked by inference only.",
+                        h.name
+                    ));
+                }
+            }
+        } else {
+            ui.note("Lean: skipped (--no-lean).");
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -293,7 +363,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--source] [--input FILE|-] [--no-lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--source] [--input FILE|-] [--no-lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
     if !(2..=3).contains(&args.len())
         || !matches!(args[0].as_str(), "run" | "inspect" | "plan" | "suggest")
     {
