@@ -1,0 +1,31 @@
+task	arm	lanes	cost	trials	search_ns	check	ns	proof	ms	readout
+a1	rust	-	-	-	-	pass	4103	-	-	-
+a1	existing	-	-	-	-	pass	119099	-	-	-
+a1	cold	2	12	0	761	pass	7053	pass	459	2*S0*S4 + -2*S2*S2
+a1	warm	2	12	0	761	pass	7051	same:cold	-	2*S0*S4 + -2*S2*S2
+a1	long	2	12	0	721	pass	7054	same:cold	-	2*S0*S4 + -2*S2*S2
+a2	rust	-	-	-	-	pass	4856	-	-	-
+a2	existing	-	-	-	-	pass	122767	-	-	-
+a2	cold	3	16	0	701	pass	8060	pass	462	2*S2*S4 + -2*S3*S3
+a2	warm	3	16	0	641	pass	8048	same:cold	-	2*S2*S4 + -2*S3*S3
+a2	long	3	16	0	631	pass	8058	same:cold	-	2*S2*S4 + -2*S3*S3
+a3	rust	-	-	-	-	pass	10886	-	-	-
+a3	existing	-	-	-	-	pass	142088	-	-	-
+a3	cold	8	42	0	1282	pass	14249	pass	632	2*S0*S8 + -4*S1*S7 + 2*S2*S6 + -4*S3*S5 + 4*S4*S4
+a3	warm	8	42	0	1272	pass	14233	same:cold	-	2*S0*S8 + -4*S1*S7 + 2*S2*S6 + -4*S3*S5 + 4*S4*S4
+a3	long	8	42	0	1252	pass	14417	same:cold	-	2*S0*S8 + -4*S1*S7 + 2*S2*S6 + -4*S3*S5 + 4*S4*S4
+b1	rust	-	-	-	-	pass	8268	-	-	-
+b1	existing	-	-	-	-	pass	134506	-	-	-
+b1	cold	6	32	0	942	pass	11492	pass	560	2*S0*S6 + -4*S1*S5 + -2*S2*S4 + 4*S3*S3
+b1	warm	6	32	0	961	pass	11491	same:cold	-	2*S0*S6 + -4*S1*S5 + -2*S2*S4 + 4*S3*S3
+b1	long	6	32	0	1002	pass	11565	same:cold	-	2*S0*S6 + -4*S1*S5 + -2*S2*S4 + 4*S3*S3
+b2	rust	-	-	-	-	pass	5751	-	-	-
+b2	existing	-	-	-	-	pass	125550	-	-	-
+b2	cold	3	16	0	942	pass	8370	pass	485	2*S1*S5 + -2*S3*S3
+b2	warm	3	16	0	881	pass	8364	same:cold	-	2*S1*S5 + -2*S3*S3
+b2	long	3	16	0	901	pass	8184	same:cold	-	2*S1*S5 + -2*S3*S3
+b3	rust	-	-	-	-	pass	23875	-	-	-
+b3	existing	-	-	-	-	pass	140681	-	-	-
+b3	cold	8	42	0	2183	pass	14874	pass	958	2*S0*S8 + -16*S1*S7 + 56*S2*S6 + -112*S3*S5 + 70*S4*S4
+b3	warm	8	42	0	1002	pass	14875	same:cold	-	2*S0*S8 + -16*S1*S7 + 56*S2*S6 + -112*S3*S5 + 70*S4*S4
+b3	long	8	42	0	991	pass	14870	same:cold	-	2*S0*S8 + -16*S1*S7 + 56*S2*S6 + -112*S3*S5 + 70*S4*S4

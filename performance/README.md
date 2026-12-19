@@ -1,5 +1,7 @@
 # Native execution experiments
 
+**[Rolling-state discovery and blind exam](state/README.md)**
+
 **[Agent programming pilot](agents/README.md) · [Shift circuit discovery, reuse and native timings](agents/circuits.md)**
 
 **[Held-out discovery benchmark: 48 interpreter cases against specialized Rust](discovery/README.md)**

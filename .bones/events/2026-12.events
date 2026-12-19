@@ -960,4 +960,24 @@
 1797714338044458	tessera-ib5	itc:AQ		item.create	bn-10e4	{"kind":"goal","labels":["gpu"],"title":"106–109: tiled GEMM, graph replay, KV generation and stacked real-text decoder"}	blake3:ChQ4iiMDL_pJ_gUKDrMScKyLd6arM_h3zWSWIWFhj3k
 1797714348302565	tessera-ib5	itc:AQ		item.move	bn-10e4	{"state":"doing"}	blake3:cvrn99F7q-WF3K3huB5_SQTmGl4LCdZ8sqrWZI0If-0
 1797714348306362	tessera-ib5	itc:AQ		item.assign	bn-10e4	{"action":"assign","agent":"tessera-ib5"}	blake3:n6wEKTAiqYLqqOmX4AP72uEgBzu0zTwigAFihWa8Aew
+1797714500313336	tessera-dni	itc:AQ		item.create	bn-2u21	{"kind":"goal","title":"Spikes 48–51: discover and generalize incremental state, prioritize learned updates and run blind trials"}	blake3:K1KRUEUYfQlvk2E9-PEazoJ54JoM7LQPyRKcA4mO6yU
+1797714510853583	tessera-dni	itc:AQ		item.move	bn-2u21	{"state":"doing"}	blake3:MgbVG-9C2m0-6IDHmpP2YfURdMhyxlc9SMp0NoKBlNc
+1797714510859535	tessera-dni	itc:AQ		item.assign	bn-2u21	{"action":"assign","agent":"tessera-dni"}	blake3:aKKejVKn_W7oVog0E7BsAmAa7gsGRXdcx2ASlu0IZH4
+1797714510958219	tessera-dni	itc:AQ		item.create	bn-3vhn	{"kind":"task","parent":"bn-2u21","title":"48: derive sliding state by searching changes of polynomial basis"}	blake3:GqhKtS9cBmbK4hnYA5CP2Jp3lJKArbZvBqDYXmxjhbs
+1797714510973134	tessera-dni	itc:AQ		item.create	bn-1q6u	{"kind":"task","parent":"bn-2u21","title":"49: generalize reusable feature substitutions with Lean evidence"}	blake3:QuNTpdXacWmlD4-v3wDnxSh9Xu3ZMvoYPHI0ic4zrjA
+1797714511004220	tessera-dni	itc:AQ		item.create	bn-2edv	{"kind":"task","parent":"bn-2u21","title":"50: prioritize substitutions by recorded savings and compare fixed budgets"}	blake3:HamIPWcRgKFCBV2rBgi-ZI8TvQGSiwm8C2MAu8ccBzE
+1797714511028224	tessera-dni	itc:AQ		item.create	bn-xwm2	{"kind":"task","parent":"bn-2u21","title":"51: freeze optimizer and grading before independent blind exam"}	blake3:1ccSh_pkgOcsKKtTsL75h9S7t9BVdFEeb14t_1kXoGg
+1797714523959330	tessera-dni	itc:AQ		item.move	bn-3vhn	{"state":"doing"}	blake3:ej32zGW-WVJt_UNmposYmkDw4xxwP8lulMI6sEKrrV4
+1797714523962559	tessera-dni	itc:AQ		item.assign	bn-3vhn	{"action":"assign","agent":"tessera-dni"}	blake3:3hgSkd-VcthQsvLSSlaJ5aIej7El3SNaQ2S8HK8NMng
+1797714587011753	tessera-dni	itc:AQ		item.move	bn-1q6u	{"state":"doing"}	blake3:qaMjCnke8snjb2bINCav44zZqyfvlIcYv5NW_cEJtbI
+1797714587015204	tessera-dni	itc:AQ		item.assign	bn-1q6u	{"action":"assign","agent":"tessera-dni"}	blake3:wnGWTCObq0ZXpwWjvmuJRUFuTyCp8rs5nw5GAnP2Djs
+1797714615504034	tessera-dni	itc:AQ		item.move	bn-3vhn	{"reason":"Compressed an expanded four-term sum to one rolling statistic. Verified bounds, error order and agreement with existing windows.","state":"done"}	blake3:pI5mXMQal9ghohpMV8UnxwfedwqeXOsaATQZquNux2I
+1797714653704024	tessera-dni	itc:AQ		item.move	bn-2edv	{"state":"doing"}	blake3:i1EmyriRHkaB5YxeJGYnjL3NZJgR-ijftiawRH9Z5T0
+1797714653708304	tessera-dni	itc:AQ		item.assign	bn-2edv	{"action":"assign","agent":"tessera-dni"}	blake3:gRFnnxTmnRWKjJsFBJBdxZaSCCG_UhmxZWLvQgg5uYI
+1797714786474101	tessera-dni	itc:AQ		item.move	bn-1q6u	{"reason":"Exported conditional checked readout and generic update theorems. Relative-exponent substitutions transfer from powers 1,2 to 2,3; mutation rejected.","state":"done"}	blake3:weQW431jwj3SlAALsmSRDt-u_UykqwH60KRGe1BPmVc
+1797714786497811	tessera-dni	itc:AQ		item.move	bn-xwm2	{"state":"doing"}	blake3:EapJW4YNHpTZ3eoVssizSuiI4GhnwvyODfgPBXZk13U
+1797714786504063	tessera-dni	itc:AQ		item.assign	bn-xwm2	{"action":"assign","agent":"tessera-dni"}	blake3:rrYSDwMMgB1MJ6jnkRL83oWGcdB8_IOuL_YF_a7zTGI
 1797714807558910	tessera-ib5	itc:AQ		item.move	bn-10e4	{"reason":"Tiled F32 products, driver graph replay, incremental decoding and two-block training complete. Identical snapshots across four variants and exact cached scores at all 96 positions for both models. Stacked validation perplexity 4.3791 at 20k. GPU 12/12, frozen 50/50.","state":"done"}	blake3:E2FdXMaRJDlBg_ig1GJHgTyqBT6e-PFQvkGnxijV20o
+1797714935789549	tessera-dni	itc:AQ		item.move	bn-2edv	{"reason":"Learned substitutions ranked by cumulative structural savings; equal-budget two-power transfer test succeeds in one attempt. Blind exam grades retained separately.","state":"done"}	blake3:vq9a78v3L66piHlXpNj-dzUzo1HTpw6uXXdoT-EUDLs
+1797715234160290	tessera-dni	itc:AQ		item.move	bn-xwm2	{"reason":"All six independent tasks passed; six Lean exports checked. Zero learning or budget gains, one win against Rust. Published blind data and separate cost lower-bound replay.","state":"done"}	blake3:uGtCgfoi53oEgMjoUWxf4q_RngCjSd5nl0xFHwkLn4E
+1797715234164435	tessera-dni	itc:AQ		item.move	bn-2u21	{"reason":"auto-completed: all children of bn-2u21 are done","state":"done"}	blake3:NmUI0rSkByX-qBRdtVOGc2u44NeMsGHw6dwA-QRqReU
