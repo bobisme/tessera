@@ -577,11 +577,17 @@ Upstream Lean 4.36.0 accepted nine files containing 19 proofs: an identity, Day 
 
 The candidate's `lean` command refused `-DwarningAsError=true` and never returned the `Worker.lean` readiness line. Thus all nine positive cases were unsupported through that interface. None of the thirteen nonzero negative exits counts as a mathematical rejection. There is no comparable warm edit latency. The native source experiment removes `#print axioms` and records the resulting declaration checks separately; that change prevents it from demonstrating the same dependency evidence.
 
+I also tried compiling `StableTop.lean` with the candidate's `lean -o Trial.olean --max-bytes 2147483648 StableTop.lean`, omitting the unsupported flag and setting `LEAN_SYSROOT` and `LEAN_PATH` to the upstream installation and its `lib/lean`. It reached the elaboration heartbeat limit on `StableTop.correct` (command 10, byte 2183). This resource limit leaves the theorem undecided by that source invocation.
+
 ### Native source checks
 
 `fln check-source` reads the exported declarations against upstream `StableTop.olean`. It operates separately from the candidate's `lean` command. The trial checks for a complete, authoritative result with the expected theorem count, zero new axioms and zero `sorry` declarations. Those counts describe the source file; they do not enumerate transitive axiom dependencies. The JSON report preserves each diagnostic and distinguishes a frontend refusal from a timeout or a missing positive control.
 
 `--source-jobs 4` permits four simultaneous checker processes with six jobs each. Use the default of one on memory-constrained machines. The trial records per-file results in `native.json`, then repeats the last edit alone in `single.json`. Concurrent timings include contention.
+
+The native frontend accepted all nine positive files (19 theorems), including all five quota edits. It refused all eleven Tessera mutations during elaboration: seven definitional equality failures, three failed rewrites and one unresolved metavariable. The false identity also failed definitional equality. The `sorry` control failed because the frontend did not recognize the tactic, so this trial establishes no general `sorry` policy. None of these refusals counts as a kernel rejection of an elaborated proof term.
+
+Repeating quota eight alone took 19.76 seconds for two declarations, even though the import record was a hit and reported 1,168 reused modules. That single process timing includes import handling. It does not measure the cost of the two proof terms in isolation.
 
 ### Compiled declarations
 
@@ -600,6 +606,8 @@ Checking the full set took 82.45 seconds for 1,177 modules and 117,312 declarati
 `--verify-receipts` on unchanged inputs took 82.94 seconds. It reported verified coverage for the supplied roots and `trust=recheck` over the same 1,177 modules and 117,312 declarations. This mode provides an independent replay. No low-latency incremental result was demonstrated.
 
 As a policy control, a separate module declared an axiom `unexpected` and used it to prove an arbitrary proposition. Lean reported that dependency and the native compiled checker accepted the module. A proof may type-check relative to an axiom that Tessera forbids. Keep the `propext`, `Classical.choice`, `Quot.sound` allowlist and the graph matcher independent of the compiled check. The negative source mutations cannot be compiled by upstream Lean and therefore do not test the candidate's compiled checker.
+
+**Decision:** retain upstream Lean for interactive checks and receipt issuance. The native frontend can cross-check these generated declarations, and compiled replay can support periodic audits. Neither path currently supplies all the evidence and latency Tessera requires for interactive use.
 
 ## Earlier mathematical experiments
 
