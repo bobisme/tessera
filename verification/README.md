@@ -565,7 +565,8 @@ python verification/test_backend_trial.py
 mise x lean@4.36.0 -- python verification/22_backend_trial.py --out trial-upstream
 # Optional: point these flags at separately installed executables.
 mise x lean@4.36.0 -- python verification/22_backend_trial.py --out trial-comparison \
-  --candidate /path/to/frankenlean/bin/lean --fln /path/to/frankenlean/bin/fln
+  --candidate /path/to/frankenlean/bin/lean --fln /path/to/frankenlean/bin/fln \
+  --source-jobs 4
 ```
 
 Use new output directories. The native trial stages hundreds of MiB of `Init`, `Std` and Lean split-module files. The tested [FrankenLean revision](https://github.com/Dicklesworthstone/franken_lean/tree/c8f91d76e8222923453a52e75886c04d8a376e78) was built in release mode with the locked dependencies and Rust nightly 2026-12-12. Review the [license and rider](https://github.com/Dicklesworthstone/franken_lean/blob/c8f91d76e8222923453a52e75886c04d8a376e78/LICENSE) before use. Tessera has no runtime dependency on this build.
@@ -575,6 +576,12 @@ Use new output directories. The native trial stages hundreds of MiB of `Init`, `
 Upstream Lean 4.36.0 accepted nine files containing 19 proofs: an identity, Day 1, positive selection, a projected frequency summary, and five smallest-prefix edits (4–8). It rejected a false identity, `sorry`, and eleven mutations covering rank, cutoff, filter, presentation, membership, availability, order, projection bounds and table sharing. The persistent worker reproduced these verdicts and dependencies while reusing declaration names after failures. One release trial measured 201 ms median for the five standalone edits and 5.27 ms median per request after a 981 ms worker startup. These are direct process or protocol timings; the Rust receipt cache was outside the measurement.
 
 The candidate's `lean` command refused `-DwarningAsError=true` and never returned the `Worker.lean` readiness line. Thus all nine positive cases were unsupported through that interface. None of the thirteen nonzero negative exits counts as a mathematical rejection. There is no comparable warm edit latency. The native source experiment removes `#print axioms` and records the resulting declaration checks separately; that change prevents it from demonstrating the same dependency evidence.
+
+### Native source checks
+
+`fln check-source` reads the exported declarations against upstream `StableTop.olean`. It operates separately from the candidate's `lean` command. The trial checks for a complete, authoritative result with the expected theorem count, zero new axioms and zero `sorry` declarations. Those counts describe the source file; they do not enumerate transitive axiom dependencies. The JSON report preserves each diagnostic and distinguishes a frontend refusal from a timeout or a missing positive control.
+
+`--source-jobs 4` permits four simultaneous checker processes with six jobs each. Use the default of one on memory-constrained machines. The trial records per-file results in `native.json`, then repeats the last edit alone in `single.json`. Concurrent timings include contention.
 
 ### Compiled declarations
 

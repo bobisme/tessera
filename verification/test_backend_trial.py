@@ -13,6 +13,24 @@ trial = runpy.run_path(str(Path(__file__).with_name("22_backend_trial.py")))
 
 
 class TrialControls(unittest.TestCase):
+    def test_native_source_controls(self):
+        status = trial["source_status"]
+        positive = dict(name="day1", valid=True, dependencies={"first": [], "second": []})
+        negative = dict(name="day1.cutoff", valid=False)
+        info = dict(outcome="complete", authority=True, theorems=2, axioms=0, sorryDeclarations=0)
+        row = dict(code=0, result=info)
+        self.assertEqual(status(positive, row, set()), "accepted declarations")
+        self.assertEqual(status(negative, row, set()), "negative exited zero")
+        for change in (dict(authority=False), dict(theorems=1), dict(axioms=1),
+                       dict(sorryDeclarations=1)):
+            incomplete = dict(code=0, result={**info, **change})
+            self.assertEqual(status(positive, incomplete, set()), "incomplete evidence")
+        refused = dict(code=1, result=dict(outcome="elaboration", authority=False))
+        self.assertEqual(status(negative, refused, set()), "inconclusive")
+        self.assertEqual(status(negative, refused, {"day1"}), "elaboration refused; inspect")
+        timeout = dict(code=None, result={})
+        self.assertEqual(status(negative, timeout, {"day1"}), "inconclusive")
+
     def test_axiom_dependencies(self):
         deps = trial["dependencies"](
             "'trialProof0' does not depend on any axioms\n"

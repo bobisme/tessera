@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -193,8 +194,41 @@ def explicit_axiom(fln, lean, out):
     print("Module with unapproved axiom: exit", code)
 
 
-def native(fln, lean, root, out, reference):
-    """Do not equate frontend refusal with rejection by the kernel."""
+def source_case(fln, out, src, env, item):
+    """Check exactly the named declarations, without the axiom-print commands."""
+    name = item["name"]
+    source = (out / f"{name}.lean").read_text().split("#print axioms")[0]
+    (src / f"{name}.lean").write_text(source)
+    code, text, ms = invoke([fln, "check-source", "--json", "--jobs", "6",
+                             "--max-bytes", "2147483648", name + ".lean"],
+                            src, extra_env=env, timeout=300)
+    try:
+        info = json.loads(text)
+    except ValueError:
+        info = {"detail": text[:1000]}
+    return dict(code=code, ms=ms, result=info)
+
+
+def source_status(item, row, matched):
+    info = row["result"]
+    if row["code"] == 0:
+        if not item["valid"]:
+            return "negative exited zero"
+        if (info.get("authority") is True and info.get("outcome") == "complete"
+                and info.get("theorems") == len(item["dependencies"])
+                and info.get("axioms") == 0 and info.get("sorryDeclarations") == 0):
+            return "accepted declarations"
+        return "incomplete evidence"
+    if item["valid"]:
+        return "unsupported"
+    parent = item["name"].split(".")[0] if "." in item["name"] else "identity"
+    if (parent in matched and row["code"] == 1 and info.get("outcome") == "elaboration"
+            and info.get("authority") is False):
+        return "elaboration refused; inspect"
+    return "inconclusive"
+
+
+def native(fln, lean, root, out, reference, jobs):
     compile_plans(lean, out, reference)
     explicit_axiom(fln, lean, out)
     lib = root / "lib/lean"
@@ -205,19 +239,27 @@ def native(fln, lean, root, out, reference):
            "FLN_IMPORT_REUSE_DIR": str(src / "imports")}
     flags = ["--json", "--jobs", "8", "--max-bytes", "2147483648"]
     report = {}
-    for name in ["identity", "falseIdentity", "admitted", "day1", "positive-three",
-                 "top-three-seven"]:
-        source = (out / f"{name}.lean").read_text().split("#print axioms")[0]
-        (src / f"{name}.lean").write_text(source)
-        code, text, ms = invoke([fln, "check-source", *flags, name + ".lean"], src,
-                                extra_env=env, timeout=300)
-        try:
-            info = json.loads(text)
-        except ValueError:
-            info = {"detail": text[:1000]}
-        report[name] = dict(code=code, ms=ms, result=info)
-        print(name, code, info.get("outcome"), ms, flush=True)
-        (out / "native.json").write_text(json.dumps(report, indent=2))
+    matched = set()
+    def run(item):
+        return source_case(fln, out, src, env, item)
+
+    # Run the first importing case alone to populate the native import cache.
+    groups = [reference[:4], reference[4:]]
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for group in groups:
+            for item, row in zip(group, pool.map(run, group)):
+                name = item["name"]
+                row["status"] = source_status(item, row, matched)
+                if row["status"] == "accepted declarations":
+                    matched.add(name)
+                report[name] = row
+                print(name, row["status"], row["ms"], flush=True)
+                (out / "native.json").write_text(json.dumps(report, indent=2))
+    final = reference[-1]
+    solo = run(final)
+    solo["status"] = source_status(final, solo, matched)
+    (out / "single.json").write_text(json.dumps(solo, indent=2))
+    print("Standalone repeat", final["name"], solo["status"], solo["ms"], "ms")
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         staged = Path(tmp) / "closure"
         closure(out / "plans", lib, staged)
@@ -247,7 +289,7 @@ def baseline(lean, tessera, directory):
     shutil.copyfile(HERE / "StableTop.lean", directory / "StableTop.lean")
     code, text, ms = invoke([lean, "-DwarningAsError=true", "-o", "StableTop.olean",
                              "StableTop.lean"], directory)
-    if code or code is None or not (directory / "StableTop.olean").is_file():
+    if code != 0 or not (directory / "StableTop.olean").is_file():
         raise RuntimeError(text[:1000])
     print(f"Upstream StableTop build: {ms} ms")
     results = []
@@ -308,7 +350,7 @@ def compare(binary, out, reference, root):
     work.mkdir()
     for path in out.glob("*.lean"):
         shutil.copyfile(path, work / path.name)
-    env = {"LEAN_SYSROOT": str(root), "LEAN_PATH": os.pathsep.join(map(str, [work,root/"lib/lean"])),
+    env = {"LEAN_SYSROOT": str(root), "LEAN_PATH": os.pathsep.join(map(str, [work, root / "lib/lean"])),
            "FLN_IMPORT_REUSE_DIR": str(work / "imports")}
     code, text, ms = invoke([binary, "-DwarningAsError=true", "-o", "StableTop.olean",
                              "StableTop.lean"], work, extra_env=env)
@@ -384,6 +426,8 @@ def main():
     parser.add_argument("--lean", default="lean")
     parser.add_argument("--candidate", type=Path, help="optional Lean-compatible executable")
     parser.add_argument("--fln", type=Path, help="also probe native source and compiled checks")
+    parser.add_argument("--source-jobs", type=int, default=1, choices=range(1, 5),
+                        help="concurrent native processes (six jobs per process)")
     parser.add_argument("--tessera", type=Path, default=ROOT / "target/release/tessera")
     parser.add_argument("--out", type=Path, required=True, help="new directory for results")
     args = parser.parse_args()
@@ -402,7 +446,7 @@ def main():
     if args.candidate:
         compare(args.candidate.resolve(strict=True), out, results, root)
     if args.fln:
-        native(args.fln.resolve(strict=True), lean, root, out, results)
+        native(args.fln.resolve(strict=True), lean, root, out, results, args.source_jobs)
 
 
 if __name__ == "__main__":
