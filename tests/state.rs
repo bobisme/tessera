@@ -46,6 +46,40 @@ fn certified_state_and_mutation() {
 }
 const F: &str = "f(x) ← ∑i,j x[i]*x[j] + x[i]²*x[j] + x[i]*x[j]² + x[i]²*x[j]²";
 #[test]
+fn native_guard_cannot_erase_overflow() {
+    let p = Program::parse(F).unwrap();
+    let state = p.discover_windows(256).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("generated.rs");
+    let bin = dir.path().join("generated");
+    let input = [1, 2, 3, -1, -2, 0];
+    let answer = state.windows(&input, 3).unwrap();
+    std::fs::write(
+        &src,
+        format!(
+            r#"{}
+fn main(){{
+    assert_eq!(sliding(&{input:?},3),Some(vec!{answer:?}));
+    assert_eq!(sliding(&[i64::MIN;3],3),None);
+    assert_eq!(sliding(&[],0),None);
+    assert_eq!(sliding(&[],1),Some(vec![]));
+}}"#,
+            state.rust()
+        ),
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new("rustc")
+            .arg(&src)
+            .arg("-o")
+            .arg(&bin)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(std::process::Command::new(bin).status().unwrap().success());
+}
+#[test]
 fn discover_without_factored_source() {
     let p = Program::parse(F).unwrap();
     assert_eq!(p.discover_windows(0).unwrap().lanes(), 2);
