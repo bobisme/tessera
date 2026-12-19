@@ -1,0 +1,14 @@
+2.11.0+cu128 NVIDIA GeForce RTX 3090
+NVIDIA GeForce RTX 3090 n=96 resident_us=379.840 transfer_inclusive_us=414.172
+Tessera instrumented passes (us) {'sequence': 49.216, 'map': 22.144, 'product': 87.296, 'seed': 3.072, 'pull': 54.464, 'left': 109.248, 'right': 133.664, 'back': 24.32}
+Tessera generation chars/s=5161.4
+Tessera resident AdamW us=456.317
+Tessera changing-window AdamW us=990.894
+abs errors loss=3.78906e-06 logits=5.36442e-07 grad=1.33514e-05
+PyTorch eager generation chars/s=6196.4
+PyTorch graph generation chars/s=9336.1
+PyTorch eager forward+backward us=746.135
+PyTorch eager resident AdamW us=751.121
+PyTorch eager changing-window AdamW us=960.270
+PyTorch CUDA graph forward+backward us=201.174
+PyTorch CUDA graph resident AdamW us=228.315

@@ -11,6 +11,15 @@ const GRAD: &str = include_str!("../examples/gpu-gradient.tes");
 const FIT: &str = include_str!("../examples/gpu-fit.tes");
 const MLP: &str = include_str!("../examples/gpu-mlp.tes");
 const LM: &str = include_str!("../examples/char-lm.tes");
+const DECODER: &str = include_str!("../examples/decoder.tes");
+const DECODER_DIMS: &str = "t=4,v=3,d=4,f=7";
+fn decoder_inputs() -> Vec<f32> {
+    let mut data = vec![0., 1., 2., 1., 1., 2., 1., 0.];
+    // Embeddings, two projected heads, feed-forward and output weights.
+    let count = 3 * 4 + 4 * 4 + 8 * 4 * 16 + 2 * 4 * 7 + 4 * 3;
+    data.extend((0..count).map(|i| ((i * 47 + i * i * 3) % 101) as f32 / 200. - 0.25));
+    data
+}
 const SMALL: &str = "0 1 0 1 0 1 0.3 -0.2 0.5 0.4 0.1 -0.4 0.1 -0.2 0.1 0.2 0.4 -0.1 0.2 0.3 0.2 -0.3 0.4 0.1 0.3 0.1 0.2 -0.4 0.5 0.6 -0.1 0.3";
 const SMALL_DIMS: &str = "t=3,v=2,d=2";
 const XOR: &str = include_str!("../examples/gpu-xor.input");
@@ -368,6 +377,84 @@ fn sequence_reference() {
         let fd = (plus - eval(&xs)) / 0.01;
         assert!((g - fd).abs() < 0.0001, "{j}: {g} vs {fd}");
     }
+}
+
+#[test]
+fn decoder_reference() {
+    let model = Program::parse(DECODER).unwrap();
+    let data = decoder_inputs();
+    let grad = numbers(&model.run_f32(&data, DECODER_DIMS).unwrap());
+    assert_eq!(grad.len(), data.len() - 8);
+    assert!(model.ptx(true).unwrap().contains("VARIANCE:"));
+    let objective = DECODER.split_once("  ⟨ de:").unwrap().0;
+    let loss = Program::parse(&format!(
+        "{}→ F32\n{}  loss",
+        objective.split_once('→').unwrap().0,
+        objective.split_once('\n').unwrap().1
+    ))
+    .unwrap();
+    let eval = |xs: &[f32]| numbers(&loss.run_f32(xs, DECODER_DIMS).unwrap())[0];
+    // One directional derivative per parameter tensor, covering both heads.
+    let mut offset = 0;
+    for count in [12, 16, 64, 64, 64, 64, 64, 64, 64, 64, 28, 28, 12] {
+        let mut plus = data.clone();
+        let mut minus = data.clone();
+        let mut analytic = 0.;
+        for i in offset..offset + count {
+            let direction = ((19 * i + 7) % 31) as f32 / 31. - 0.5;
+            plus[8 + i] += 0.002 * direction;
+            minus[8 + i] -= 0.002 * direction;
+            analytic += grad[i] * direction;
+        }
+        let numerical = (eval(&plus) - eval(&minus)) / 0.004;
+        assert!(
+            (analytic - numerical).abs() < 0.002,
+            "{offset} {analytic} vs {numerical}"
+        );
+        offset += count;
+    }
+    let norm =
+        Program::parse("f : Matrix F32 t d → Matrix F32 t d\nf(x) ← x → layerNorm 1").unwrap();
+    assert_eq!(
+        norm.run_f32(&[f32::MAX; 3], "t=1").unwrap(),
+        "⟨result: [[0, 0, 0]]⟩"
+    );
+    assert!(norm.run_f32(&[f32::MAX, -f32::MAX], "t=1").is_err());
+    assert!(norm.run_f32(&[], "t=3,d=0").is_err());
+}
+
+#[test]
+#[ignore = "requires NVIDIA driver and sm_70 or later"]
+fn decoder_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = compile(dir.path(), DECODER, "cuda-tree");
+    let data = decoder_inputs();
+    let text = data
+        .iter()
+        .map(f32::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let expected = numbers(
+        &Program::parse(DECODER)
+            .unwrap()
+            .run_f32(&data, DECODER_DIMS)
+            .unwrap(),
+    );
+    let mut s = Session::new(&exe, DECODER_DIMS, &text);
+    let prefix = s.send("logits 1");
+    assert_eq!(numbers(&prefix).len(), 3);
+    let grad = numbers(&s.send("run"));
+    assert_eq!(grad.len(), expected.len());
+    for (i, (x, y)) in grad.iter().zip(expected).enumerate() {
+        assert!((x - y).abs() < 0.0001, "{i}: {x} vs {y}");
+    }
+    assert_eq!(s.send("logits 1"), prefix);
+    assert_eq!(s.send("set 0 0 1 0 0"), "ok");
+    assert_eq!(s.send("logits 1"), prefix);
+    let initial = s.send("loss").parse::<f32>().unwrap();
+    assert_eq!(s.send("adamw 20 0.005"), "ok 20");
+    assert!(s.send("loss").parse::<f32>().unwrap() < initial);
+    s.finish();
 }
 
 #[test]

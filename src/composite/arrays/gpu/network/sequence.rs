@@ -57,6 +57,7 @@ pub(super) fn emit(code: &mut Body, s: &Step, id: usize, back: bool) {
             base(code, "x", a, false);
             fetch(code, "x", "t", "tmp");
         }
+        Normalize(1, true) => layer(code, a, id, back),
         Causal | Normalize(1, false) | CrossEntropy(_) => {
             let softmax = !matches!(s.op, CrossEntropy(_));
             if softmax || back {
@@ -133,6 +134,55 @@ pub(super) fn emit(code: &mut Body, s: &Step, id: usize, back: bool) {
     }
 }
 
+// One lane per element, in logical row order for both moment sums.
+fn layer(code: &mut Body, a: usize, id: usize, back: bool) {
+    base(code, "x", a, false);
+    code.push_str(
+        " div.u32 row,i,width;
+ mul.lo.u32 a,row,width;
+ cvt.rn.f32.u32 v1,width;
+ mov.f32 v2,0f00000000;
+ mov.u32 j,0;\n",
+    );
+    fetch(code, "x", "a", "v0");
+    code.push_str("MEAN:\n add.u32 t,a,j;\n");
+    fetch(code, "x", "t", "tmp");
+    code.push_str(
+        " sub.rn.f32 tmp,tmp,v0;
+ add.rn.f32 v2,v2,tmp;
+ add.u32 j,j,1;
+ setp.lt.u32 p,j,width;
+ @p bra MEAN;
+ div.rn.f32 v2,v2,v1;
+ mov.f32 acc,0f00000000;
+ mov.u32 j,0;\n",
+    );
+    if back {
+        base(code, "y", id, false);
+        base(code, "z", id, true);
+        code.push_str(" mov.f32 v3,0f00000000;\n mov.f32 v4,0f00000000;\n");
+    }
+    code.push_str("VARIANCE:\n add.u32 t,a,j;\n");
+    fetch(code, "x", "t", "tmp");
+    code.push_str(" sub.rn.f32 tmp,tmp,v0;\n sub.rn.f32 tmp,tmp,v2;\n mul.rn.f32 tmp,tmp,tmp;\n add.rn.f32 acc,acc,tmp;\n");
+    if back {
+        fetch(code, "y", "t", "val");
+        fetch(code, "z", "t", "tmp");
+        code.push_str(" add.rn.f32 v3,v3,tmp;\n mul.rn.f32 tmp,tmp,val;\n add.rn.f32 v4,v4,tmp;\n");
+    }
+    code.push_str(" add.u32 j,j,1;\n setp.lt.u32 p,j,width;\n @p bra VARIANCE;\n");
+    check(code, "f32", "acc");
+    writeln!(code," div.rn.f32 acc,acc,v1;\n add.rn.f32 acc,acc,{};\n sqrt.rn.f32 acc,acc;\n div.rn.f32 acc,0f3F800000,acc;",number(1e-5,true)).unwrap();
+    if back {
+        fetch(code, "y", "i", "val");
+        fetch(code, "z", "i", "tmp");
+        code.push_str(" div.rn.f32 v3,v3,v1;\n div.rn.f32 v4,v4,v1;\n mul.rn.f32 val,val,v4;\n sub.rn.f32 tmp,tmp,v3;\n sub.rn.f32 tmp,tmp,val;\n");
+    } else {
+        fetch(code, "x", "i", "tmp");
+        code.push_str(" sub.rn.f32 tmp,tmp,v0;\n sub.rn.f32 tmp,tmp,v2;\n");
+    }
+    code.push_str(" mul.rn.f32 tmp,tmp,acc;\n");
+}
 pub(super) fn updates(code: &mut String) {
     for adam in [false, true] {
         *code += &entry(if adam { "adamw" } else { "sgd" }, "f32", 8);

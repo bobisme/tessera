@@ -363,6 +363,7 @@ const PASSES:&[(&str,usize)]=&{:?};
 const NETWORK:bool=!SLOTS.is_empty();
 const TOKEN_AXES:&[(usize,usize,usize)]=&{:?};
 const LOGITS:Option<usize>={:?};
+const PREDICTION_PASSES:usize={};
 const NONEMPTY_ROWS:&[usize]=&{:?};
 const MATRIX:bool={};
 const TRANSPOSE:bool={transpose};
@@ -381,6 +382,7 @@ const BLAS:bool={blas};
             schedule.passes,
             schedule.token_axes,
             schedule.logits,
+            schedule.prediction_passes,
             schedule.nonempty,
             k.matrix,
             include_str!("driver.rs"),

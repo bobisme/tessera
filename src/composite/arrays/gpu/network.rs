@@ -10,6 +10,7 @@ pub(super) struct Schedule {
     pub passes: Vec<(String, usize)>,
     pub token_axes: Vec<(usize, usize, usize)>,
     pub logits: Option<usize>,
+    pub prediction_passes: usize,
     pub nonempty: Vec<usize>,
 }
 
@@ -247,6 +248,7 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
             }
             Causal if tree => {}
             Normalize(1, false) if single && tree => schedule.nonempty.push(s.src),
+            Normalize(1, true) if single => schedule.nonempty.push(s.src),
             CrossEntropy(_) | Causal | Normalize(1, false) if single => {
                 return Err("GPU exp/log approximations require --target cuda-tree".into());
             }
@@ -366,6 +368,15 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
                 }
             });
         }
+    }
+    if schedule.logits.is_some() {
+        // The final cross entropy consumes the scores but does not
+        // contribute to them. Stop before reading labels or seeding AD.
+        schedule.prediction_passes = schedule
+            .passes
+            .iter()
+            .position(|(_, domain)| *domain == seed)
+            .ok_or("missing cross entropy pass")?;
     }
     code += &entry("evaluate", ty, 2);
     if tree {

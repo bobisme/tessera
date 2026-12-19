@@ -96,8 +96,8 @@ broadcast axes. Supported cases include:
   A differentiated `sqrt` or `abs` at zero fails, as on CPU.
 
 The CPU F32 subset additionally supports reshape, swaps, axis sums,
-`sign`, general contractions and batched products. Standalone `exp`, layer
-normalization and the fused `attention` primitive still require `Real`.
+`sign`, general contractions and batched products. Standalone `exp` and
+the fused `attention` primitive still require `Real`.
 The F32 example below composes causal attention from matrix operations.
 General reverse graphs and the
 multi-head training example currently execute on CPU. Only device zero
@@ -233,9 +233,11 @@ The [Python standard-library driver](examples/char_lm.py) constructs the
 corpus, initializes parameters, submits one example per step and samples
 characters from logits. All tensor calculations, gradients and parameter
 updates run in Tessera's generated executable. The host computes two
-AdamW bias corrections once per step. Each generation request evaluates
-the full fixed context, including the backward pass, and downloads one
-row. There is no incremental inference cache.
+AdamW bias corrections once per step. After an input change, `logits`
+runs just the forward passes through the scores and downloads one row.
+It skips cross-entropy and reverse mode. It can reuse scores from a
+cached gradient. Generation still recomputes the fixed context for
+each new character.
 
 ### F32 sequence operations
 
@@ -244,6 +246,10 @@ row. There is no incremental inference cache.
 - `scores → softmax 1` normalizes matrix rows. `causalSoftmax(scores)`
   takes a square matrix and normalizes columns 0 through the row index,
   writing zero elsewhere. The reverse pass uses the same prefix.
+- `x → layerNorm 1` centers each matrix row and scales by the reciprocal
+  square root of its population variance plus 10⁻⁵. The F32 path subtracts
+  the first element before computing the mean, checks for overflow in the
+  sum of squared deviations, and has no learned gain or bias.
 - `crossEntropy(logits,labels)` returns one loss per row. It subtracts
   the row maximum before exponentiation and computes the loss directly
   from logits, avoiding a logarithm of a rounded zero probability.
@@ -271,6 +277,44 @@ and dimensions. It is not authentication. Keep the vocabulary, data
 order, sampling policy and learning rate with the caller. The example
 reconstructs those from fixed seeds and the absolute step number.
 Exact replay was tested on the same build and GPU.
+
+## Train a decoder on real text
+
+[The decoder](examples/decoder.tes) uses 96 characters of context, two
+16-wide causal heads, a 32-wide residual stream and a 64-wide feed-forward
+layer. It applies layer normalization before attention, before the
+feed-forward layer and before the vocabulary projection. Each head has
+its own output projection. Adding their outputs implements the same
+linear map as concatenating heads and then multiplying by a stacked
+projection matrix. All 13 trainable tensors share one reverse pass.
+
+```sh
+cargo build
+target/debug/tessera build examples/decoder.tes --target cuda-tree -o target/decoder
+python3 examples/decoder.py target/decoder --steps 10000 --save target/decoder.json
+python3 examples/decoder.py target/decoder --resume target/decoder.json --steps 30000 --save target/decoder-40k.json
+python3 examples/decoder.py target/decoder --resume target/decoder-40k.json --steps 0 --prompt "alice was " --chars 240
+```
+
+The [driver](examples/decoder.py) downloads a pinned copy of Lewis Carroll's
+[*Alice's Adventures in Wonderland*](https://www.gutenberg.org/ebooks/11)
+from Project Gutenberg once, checks the file digest and caches it in
+`target/alice-pg11.txt`. It uses Chapters I–XI for training and Chapter XII
+for validation. To stay offline, supply `--text PATH` with your own UTF-8
+corpus and a `--prompt` in its alphabet. This uses the first 90% of the
+normalized text for training. Text is lowercased and whitespace collapsed.
+The validation alphabet maps unseen characters to `�`.
+
+Snapshots include the vocabulary and a digest of the normalized text.
+Supply the same corpus on resume. `--steps` counts additional updates;
+zero evaluates and samples the saved model. The program generates one
+character at a time using a sliding window and a default temperature of
+0.8. The standard-library driver handles text, checkpoint I/O and sampling.
+PyTorch is used only by the [optional comparison](performance/gpu/decoder_bench.py).
+
+For dense gradient programs, `--bench` also reports CUDA event timings
+for individual generated passes on stderr. These come from separate
+instrumented launches. Use the uninstrumented resident time for totals.
 
 ## Verification
 

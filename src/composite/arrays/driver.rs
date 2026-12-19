@@ -293,14 +293,13 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
         }
         Ok(())
     };
-    let launch = |reset: bool| -> ResultOf<u64> {
-        if reset {
-            call!(driver.cuMemsetD32_v2(flag, 0, 1));
-        }
-        if total > 0 {
-            call!(driver.cuMemsetD32_v2(grad, 0, total * size / 4));
-        }
-        for &(kernel, len) in &passes {
+    // Optional event boundaries are enabled only in a separate diagnostic
+    // run after the normal --bench measurements.
+    let dispatch = |count: usize, events: &[Handle]| -> ResultOf<()> {
+        for (i, &(kernel, len)) in passes[..count].iter().enumerate() {
+            if !events.is_empty() {
+                call!(driver.cuEventRecord(events[i], null_mut()));
+            }
             if len > 0 {
                 driver.launch(
                     kernel,
@@ -310,6 +309,26 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
                 )?;
             }
         }
+        Ok(())
+    };
+    let predict = || -> ResultOf<()> {
+        call!(driver.cuMemsetD32_v2(flag, 0, 1));
+        dispatch(PREDICTION_PASSES, &[])?;
+        let mut bad = 0u32;
+        call!(driver.cuMemcpyDtoH_v2((&raw mut bad).cast(), flag, 4));
+        if bad != 0 {
+            return Err("non-finite GPU intermediate".into());
+        }
+        Ok(())
+    };
+    let launch = |reset: bool| -> ResultOf<u64> {
+        if reset {
+            call!(driver.cuMemsetD32_v2(flag, 0, 1));
+        }
+        if total > 0 {
+            call!(driver.cuMemsetD32_v2(grad, 0, total * size / 4));
+        }
+        dispatch(passes.len(), &[])?;
         if let Some(Gemm(lib, handle)) = &blas
             && n > 0
             && meta[1] > 0
@@ -405,7 +424,7 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
             cached: None,
             result_shape,
         };
-        return state.serve(launch, download);
+        return state.serve(launch, download, predict);
     }
     let mut result = vec![Scalar::default(); volume(&result_shape)?];
     download(launch(true)?, &mut result)?;
@@ -428,6 +447,29 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
         }
         gpu.sort_by(f32::total_cmp);
         transfers.sort_by(f64::total_cmp);
+        if NETWORK {
+            let mut events = vec![null_mut(); passes.len() + 1];
+            for e in &mut events {
+                call!(driver.cuEventCreate(e, 0));
+            }
+            let mut times = vec![[0f32; 9]; passes.len()];
+            for trial in 0..9 {
+                if total > 0 {
+                    call!(driver.cuMemsetD32_v2(grad, 0, total * size / 4));
+                }
+                dispatch(passes.len(), &events)?;
+                let end = events[passes.len()];
+                call!(driver.cuEventRecord(end, null_mut()));
+                call!(driver.cuEventSynchronize(end));
+                for (i, pair) in events.windows(2).enumerate() {
+                    call!(driver.cuEventElapsedTime(&mut times[i][trial], pair[0], pair[1]));
+                }
+            }
+            for ((name, _), mut t) in PASSES.iter().zip(times) {
+                t.sort_by(f32::total_cmp);
+                eprintln!("pass={name} us={:.3}", t[4] * 1000.);
+            }
+        }
         eprintln!(
             "{} n={n} resident_us={:.3} transfer_inclusive_us={:.3}",
             unsafe { CStr::from_ptr(name.as_ptr()) }.to_string_lossy(),

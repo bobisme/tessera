@@ -312,6 +312,7 @@ impl Session<'_> {
         &mut self,
         launch: impl Fn(bool) -> ResultOf<u64>,
         download: impl Fn(u64, &mut [Scalar]) -> ResultOf<Scalar>,
+        predict: impl Fn() -> ResultOf<()>,
     ) -> ResultOf<()> {
         use std::io::{BufRead, Write};
         let mut stdout = std::io::stdout().lock();
@@ -362,11 +363,7 @@ impl Session<'_> {
                             _=>return Err("expected logits [ROW]".into())
                         };
                         if row>=rows{return Err("logits row out of range".into())}
-                        if self.cached.is_none(){
-                            let loss=launch(true)?;
-                            download(loss,&mut [])?;
-                            self.cached=Some(loss);
-                        }
+                        if self.cached.is_none(){predict()?;}
                         let driver=self.driver;
                         let mut values=vec![Scalar::default();cols as usize];
                         call!(driver.cuMemcpyDtoH_v2(values.as_mut_ptr().cast(),ptr+row*cols*4,cols as usize*4));

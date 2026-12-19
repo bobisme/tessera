@@ -594,6 +594,27 @@ impl<T: Element> Tensor<T> {
         }
         Self::new(d, out)
     }
+    // Center around the first element so constant rows normalize to exact
+    // zero. Reject overflowing row statistics even if their inverse is zero.
+    fn layer32(&self, row: usize) -> ResultOf<(Vec<f32>, f32)> {
+        let width = self.shape[1];
+        let first = self.data[self.offset(row * width)].real() as f32;
+        let mut values = (0..width)
+            .map(|j| self.data[self.offset(row * width + j)].real() as f32 - first)
+            .collect::<Vec<_>>();
+        let mean = values.iter().sum::<f32>() / width as f32;
+        let mut sum = 0f32;
+        for x in &mut values {
+            *x -= mean;
+            sum += *x * *x;
+        }
+        let variance = finite32(sum).ok_or("non-finite layerNorm statistics")? / width as f32;
+        let inv = 1.0 / (variance + 1e-5).sqrt();
+        for x in &mut values {
+            *x *= inv;
+        }
+        Ok((values, inv))
+    }
     fn normalize(&self, axis: usize, layer: bool) -> ResultOf<Self> {
         let width = self.shape[axis];
         if width == 0 {
@@ -602,7 +623,11 @@ impl<T: Element> Tensor<T> {
         if T::NAME == "F32" {
             let mut data = Vec::with_capacity(self.data.len());
             for r in 0..self.shape[0] {
-                let (p, _, _) = self.probabilities(r, width)?;
+                let p = if layer {
+                    self.layer32(r)?.0
+                } else {
+                    self.probabilities(r, width)?.0
+                };
                 data.extend(p.into_iter().map(|x| T::from_real(x as f64)));
             }
             return Self::new(self.shape.clone(), data);

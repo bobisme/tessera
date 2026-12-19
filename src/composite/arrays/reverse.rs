@@ -169,6 +169,21 @@ impl Adjoints {
                     }
                 }
             }
+            Normalize(1, true) if self.single => {
+                let width = x.shape[1];
+                for (r, row) in g.chunks_exact(width).enumerate() {
+                    let (norm, inv) = x.layer32(r)?;
+                    let (mut sum, mut dot) = (0f32, 0f32);
+                    for (&v, &z) in row.iter().zip(&norm) {
+                        sum += v as f32;
+                        dot += z * v as f32;
+                    }
+                    for (j, (&v, &z)) in row.iter().zip(&norm).enumerate() {
+                        let dx = (v as f32 - sum / width as f32 - z * (dot / width as f32)) * inv;
+                        self.add(a, r * width + j, dx as f64)?;
+                    }
+                }
+            }
             Causal | Normalize(1, false) if self.single => {
                 for r in 0..x.shape[0] {
                     let start = r * x.shape[1];

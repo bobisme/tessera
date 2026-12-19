@@ -641,7 +641,7 @@ impl<'a> Parser<'a> {
                     if params.contains(&value) {
                         return Err(format!("line {line}: duplicate parameter {value}"));
                     }
-                    if params.len() >= 8 {
+                    if params.len() >= if self.arrays.is_some() { 16 } else { 8 } {
                         return Err(format!("line {line}: too many parameters"));
                     }
                     p = value;

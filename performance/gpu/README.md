@@ -161,6 +161,72 @@ parts of different verbs (`rat` instead of `ran` or `sat`). This measures
 learning on the synthetic task and gives no estimate of performance on
 unrestricted text.
 
+## Decoder on real text, spikes 101–105
+
+[Run the two-head decoder](../../GPU.md#train-a-decoder-on-real-text) on
+the RTX 3090, F32 `cuda-tree`, AdamW at 0.002 and one random 96-character
+window per update. The normalized training text contains 130,678 characters.
+The final chapter contains 11,475. Validation takes consecutive windows
+with a stride of 96 and scores 11,424 next characters, excluding the first
+character and the incomplete tail. Perplexity is the exponential of mean
+negative log likelihood in nats per character.
+
+| Updates | Validation nats | Perplexity |
+|---:|---:|---:|
+| 0 | 3.89426 | 49.1195 |
+| 2,000 | 2.31918 | 10.1673 |
+| 6,000 | 1.93419 | 6.9184 |
+| 10,000 | 1.82488 | 6.2020 |
+| 20,000 | 1.75234 | 5.7681 |
+| 30,000 | 1.73035 | 5.6426 |
+| 40,000 | 1.70610 | 5.5074 |
+
+The first run processed 97,342 training characters/s. Resuming from the
+10,000-step checkpoint for another 30,000 updates gave 99,517 characters/s.
+These wall times include choosing windows, transfers and status checks,
+and exclude startup, validation and checkpoint I/O. At step 40,000 the
+model generated 5,268 characters/s. The default sample begins:
+
+> alice was a says, the longe!" said to see. "welly had is. and they with alice of (wlitter gare off to for our allice fith lof whly yor said a to of herpise caterplaince,
+
+The model picks up fragments of dialogue but still invents words and
+loses sentence structure. This split measures prediction on one book.
+
+### PyTorch comparison
+
+Run `python3 performance/gpu/decoder_bench.py target/decoder` from the
+repository root in an existing PyTorch CUDA environment. The
+[harness](decoder_bench.py) uses identical F32 initial weights and input,
+packs the two heads for PyTorch SDPA, disables TF32 and uses fused AdamW.
+On the first window, absolute loss error was 3.79 × 10⁻⁶, maximum last-row
+logit error 5.37 × 10⁻⁷ and maximum absolute gradient error 1.34 × 10⁻⁵
+across all 13,952 parameters. [Raw run](decoder-bench.txt).
+
+| Measurement | Tessera | PyTorch eager | PyTorch CUDA graph |
+|---|---:|---:|---:|
+| Resident forward + backward, µs | 379.8 | 746.1 | 201.2 |
+| Resident AdamW update, µs | 456.3 | 751.1 | 228.3 |
+| New window per update, µs | 990.9 | 960.3 | — |
+| Generation, characters/s | 5,161 | 6,196 | 9,336 |
+
+Resident updates reuse a fixed window. Each sample covers 16 updates,
+with one synchronization per sample, median of nine after warm-up.
+Tessera also backs up the batch and checks for numerical failure.
+Changing windows forces a synchronization each update on both systems.
+Tessera sends two text commands to replace inputs and computes gradients
+both before the update and after it for rollback safety. PyTorch computes
+one gradient per update. Generation uses the same Python sampler and
+initial weights, median of five runs of 240 characters, recomputing the
+whole context without a key/value cache. Graph capture is excluded.
+
+Tessera forward/backward time is a median of nine individual CUDA event
+measurements. PyTorch times are synchronized wall times averaged over 16
+calls per sample and include Python dispatch. In a separate Tessera
+diagnostic run, the sum of per-pass medians for matrix products was 87 µs
+forward and 243 µs backward, the largest cost. The inserted events add
+overhead, so those timings cannot be summed to recover the resident total.
+The captured PyTorch graph was about twice as fast on resident updates.
+
 ## Reproduction
 
 ```sh

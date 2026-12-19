@@ -196,7 +196,7 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
             Literal(v) if !(*v as f32).is_finite() => {
                 return Err("literal outside F32 range".into());
             }
-            Normalize(1, false) if rank == 2 => (),
+            Normalize(1, _) if rank == 2 => (),
             Normalize(..) | Attention(..) | Unary("exp") => {
                 return Err("this operation requires Real (F64)".into());
             }
@@ -405,8 +405,8 @@ impl Plan {
             .split('×')
             .map(|s| shape(s, false))
             .collect::<Result<Vec<_>, _>>()?;
-        if inputs.len() > 8 {
-            return Err("expected at most eight array inputs".into());
+        if inputs.len() > 16 {
+            return Err("expected at most sixteen array inputs".into());
         }
         let real = inputs[0].real;
         let single = inputs[0].single;
