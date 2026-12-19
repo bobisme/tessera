@@ -2,6 +2,80 @@ use tessera::{Safety, parse, synthesize};
 
 const THREE: &str = include_str!("../examples/smallest-three.spec");
 
+fn cli() -> std::process::Command {
+    let mut cli = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
+    cli.arg("synth");
+    cli
+}
+
+#[test]
+fn emits_only_after_requested_checks() {
+    use std::{io::Write, process::Stdio};
+    for (args, message) in [
+        (vec!["examples/smallest-three.spec"], "Lean: unconfirmed"),
+        (vec!["examples/smallest-pair.spec"], "Ambiguous"),
+        (
+            vec!["examples/smallest-three.spec", "--no-lean", "--input", "-"],
+            "Sample failed",
+        ),
+        (vec!["-", "--input", "-"], "usage:"),
+    ] {
+        let output = cli()
+            .args(args)
+            .arg("--source")
+            .env("TESSERA_LEAN", "/missing/lean")
+            .output()
+            .unwrap();
+        assert!(!output.status.success() && output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+    }
+    let mut child = cli()
+        .args(["-", "--no-lean", "--source"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(THREE.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{}\n", synthesize(THREE).unwrap().source)
+    );
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn verifies_selected_plan_and_runs_sample() {
+    let out = cli()
+        .args([
+            "examples/smallest-three.spec",
+            "--input",
+            "examples/prefixes.txt",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    for part in [
+        "f(xs) ← xs → sort → take 3",
+        "All promises inferred",
+        "Lean 4.36.0 checked StableTop.smallest_correct",
+        "Sample passed: ⟨result: [-2, -1, 0]⟩",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+}
+
 #[test]
 fn shortest_guard_free_programs() {
     for (header, body) in [

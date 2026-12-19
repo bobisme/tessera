@@ -137,6 +137,65 @@ fn check(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn read_text(path: &str) -> Result<String, String> {
+    if path == "-" {
+        io::read_to_string(io::stdin())
+    } else {
+        fs::read_to_string(path)
+    }
+    .map_err(|e| format!("{path}: {e}"))
+}
+
+fn synth(args: &[String]) -> Result<ExitCode, String> {
+    const USAGE: &str = "usage: tessera synth FILE|- [--source] [--input FILE|-] [--no-lean]";
+    let mut path = None;
+    let mut sample = None;
+    let mut raw = false;
+    let mut proof = true;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--source" if !raw => raw = true,
+            "--no-lean" if proof => proof = false,
+            "--input" if sample.is_none() => sample = Some(args.next().ok_or(USAGE)?.as_str()),
+            file if path.is_none() && (file == "-" || !file.starts_with('-')) => path = Some(file),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let path = path.ok_or(USAGE)?;
+    if path == "-" && sample == Some("-") {
+        return Err(USAGE.into());
+    }
+    let s = tessera::synthesize(&read_text(path)?).map_err(|e| format!("{path}: {e}"))?;
+    let output = sample
+        .map(|file| s.graph.run_output(read_input(file)?, false))
+        .transpose()
+        .map_err(|e| format!("Sample failed: {e}"))?;
+    let report = if proof {
+        Some(
+            Session::new(worker::LeanBackend::default())
+                .check(&s.graph)
+                .map_err(|e| {
+                    format!("Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip.")
+                })?,
+        )
+    } else {
+        None
+    };
+    // Keep stdout empty on failure, including a missing requested checker.
+    if raw {
+        println!("{}", s.source);
+    } else {
+        let ui = Terminal::stdout();
+        ui.file(if path == "-" { "stdin" } else { path });
+        ui.synthesis(&s, report.as_ref());
+        if let Some(result) = output {
+            ui.sample(&result);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn spec(args: &[String]) -> Result<ExitCode, String> {
     let (path, repair) = match args {
         [path] if path != "--repair" => (path, false),
@@ -144,12 +203,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
         [path, flag] if flag == "--repair" => (path, true),
         _ => return Err("usage: tessera spec FILE|- [--repair]".into()),
     };
-    let source = if path == "-" {
-        io::read_to_string(io::stdin())
-    } else {
-        fs::read_to_string(path)
-    }
-    .map_err(|e| format!("{path}: {e}"))?;
+    let source = read_text(path)?;
     let (verdict, options) = if repair {
         tessera::repair(&source)
     } else {
@@ -171,7 +225,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera synth FILE|- [--source] [--input FILE|-] [--no-lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
     if !(2..=3).contains(&args.len())
         || !matches!(args[0].as_str(), "run" | "inspect" | "plan" | "suggest")
     {
@@ -223,6 +277,7 @@ fn read_input(file: &str) -> Result<Vec<i64>, String> {
 
 fn main() -> ExitCode {
     let result = match env::args().nth(1).as_deref() {
+        Some("synth") => synth(&env::args().skip(2).collect::<Vec<_>>()),
         Some("spec") => spec(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check") => {
             check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)

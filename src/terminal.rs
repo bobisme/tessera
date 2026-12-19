@@ -230,6 +230,40 @@ impl Terminal {
         }
     }
 
+    pub fn synthesis(&self, s: &tessera::Synthesis, report: Option<&Report>) {
+        self.success(&format!("Complete: {}", s.reason));
+        if self.pretty {
+            println!(
+                "{}  {}",
+                self.heading("Generated program"),
+                self.paint(MUTED, &format!("{} candidates checked", s.candidates))
+            );
+            for line in s.source.lines() {
+                let style = if line.starts_with("f(") { BOLD } else { TYPE };
+                println!("     {}", self.paint(style, line));
+            }
+        } else {
+            println!(
+                "Generated program ({} candidates checked):\n{}",
+                s.candidates, s.source
+            );
+        }
+        self.success("All promises inferred. No unresolved length or arithmetic checks.");
+        println!("{}", self.plan(&s.graph));
+        match report {
+            None => self.note("Lean: skipped (--no-lean)."),
+            Some(r) if r.receipts.is_empty() => self.note("Lean: no eligible prefix obligations."),
+            Some(r) => {
+                for receipt in &r.receipts {
+                    self.success(&format!(
+                        "{} checked {} (prefix list model).",
+                        receipt.evidence.checker, receipt.evidence.rule
+                    ));
+                }
+            }
+        }
+    }
+
     pub fn suggestions(&self, path: &str, s: &Suggestions) -> String {
         let mut out = if self.pretty {
             format!("\n  {}  {}", self.paint(TITLE, "◇"), self.paint(BOLD, path))

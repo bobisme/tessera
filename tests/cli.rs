@@ -30,6 +30,10 @@ fn terminal_and_pipe_formats() {
         String::from_utf8(output.stdout).unwrap()
     };
     for (args, heading) in [
+        (
+            "synth examples/smallest-three.spec --no-lean",
+            "Generated program",
+        ),
         ("spec examples/sort.tes", "Complete:"),
         ("suggest examples/prefixes.tes", "New promises on return"),
         ("check examples/contract.tes --no-lean", "Entry contract"),
@@ -50,6 +54,8 @@ fn terminal_and_pipe_formats() {
         assert_eq!(tty(args, "dumb", ""), pipe(args));
     }
     let lean = "plan examples/day1.tes --lean";
+    let synth = "synth examples/smallest-three.spec --no-lean --source";
+    assert_eq!(tty(synth, "xterm", ""), pipe(synth));
     assert_eq!(tty(lean, "xterm", ""), pipe(lean));
     let header = "suggest examples/prefixes.tes --header";
     assert_eq!(tty(header, "xterm", ""), pipe(header));
