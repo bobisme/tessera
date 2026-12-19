@@ -127,7 +127,7 @@ impl Graph {
     fn selection_script(&self, incremental: bool) -> Result<String, String> {
         use Predicate::*;
         use Stage::*;
-        let plan = self.proof_plan();
+        let plan = self.proof_plan(false);
         let mut assumptions = String::new();
         let mut bounds = vec![];
         for c in self.contracts.iter().filter(|c| c.output.is_none()) {

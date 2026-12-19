@@ -334,6 +334,73 @@ fn certified_synthesis_links() {
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
+fn graph_checker_trial() {
+    let mut backend = LeanBackend::default();
+    let header = include_str!("../examples/top-three-seven.spec");
+    let seed = tessera::synthesize(header).unwrap().graph;
+    backend.certify_selection(&seed).unwrap();
+    // Swap only the equivalence proof; the branch terms, graph statement,
+    // trace, result witnesses and entry promises stay byte-identical.
+    for (label, pairs) in [("short", 21), ("wide", 11), ("synthesis", 21)] {
+        let mut times = [vec![], vec![]];
+        let mut sizes = [0, 0];
+        for i in 0..pairs {
+            let k = i + 3;
+            let graph = match label {
+                "short" => tessera::parse(&format!("f(x) ← x → sort → take {k}")).unwrap(),
+                "wide" => {
+                    let fields = (0..12)
+                        .map(|n| format!("field{n}: x → sort → take {}", k + n))
+                        .collect::<Vec<_>>();
+                    tessera::parse(&format!("f(x) ← ⟨{}⟩", fields.join(" ∥ "))).unwrap()
+                }
+                _ => {
+                    tessera::synthesize(&header.replace('7', &(k + 4).to_string()))
+                        .unwrap()
+                        .graph
+                }
+            };
+            let old = graph.tactic_certificate();
+            let new = graph.certificate();
+            assert_eq!(
+                old.split_once(" := ").unwrap().0,
+                new.split_once(" := ").unwrap().0
+            );
+            let scripts = if label == "synthesis" {
+                let source = graph.incremental_certificate().unwrap();
+                assert!(source.contains(&new));
+                [source.replacen(&new, &old, 1), source]
+            } else {
+                [old, new]
+            };
+            for index in [i % 2, 1 - i % 2] {
+                let script = &scripts[index];
+                sizes[index] += script.len();
+                let start = std::time::Instant::now();
+                if label == "synthesis" {
+                    assert_eq!(backend.check_selection(script).unwrap(), (1, 1));
+                } else {
+                    let reply = backend.elaborate(script).unwrap();
+                    let deps: Vec<String> =
+                        serde_json::from_value(reply["rules"]["tesseraProof0"].clone()).unwrap();
+                    assert!(allowed_axioms(&deps));
+                }
+                times[index].push(start.elapsed());
+            }
+        }
+        let medians = times.map(|mut t| {
+            t.sort();
+            t[pairs / 2]
+        });
+        println!(
+            "{label} ({pairs} pairs): tactics vs checker {medians:?}; mean bytes {:?}",
+            sizes.map(|s| s / pairs)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
 fn graph_certificates_and_mutations() {
     let mut backend = LeanBackend::default();
     let mut graphs = 0;
@@ -383,7 +450,13 @@ fn graph_certificates_and_mutations() {
     let mut rejected = 0;
     let mut reject = |src: String| {
         let err = worker.elaborate(&src).unwrap_err();
-        assert!(err.to_string().contains("Lean did not confirm"), "{err}");
+        let diagnostic = err.to_string();
+        assert!(
+            diagnostic.contains("Lean did not confirm")
+                && !diagnostic.contains("heartbeats")
+                && !diagnostic.contains("recursion depth"),
+            "{err}"
+        );
         rejected += 1;
     };
     let day = tessera::parse(include_str!("../examples/day1.tes"))
@@ -398,6 +471,9 @@ fn graph_certificates_and_mutations() {
         (".take 5 3", ".take 2 3"),
         (".op 1 3 3", ".op 2 3 3"),
         (".op 1 6 6", ".op 1 6 3"),
+        (", .op 1 6 6", ""),
+        (".op 1 6 6", ".op 1 6 6, .op 1 6 6"),
+        (".limit (.keys true) 1 3", ".limit .rev 1 3"),
         ("116], 4", "116], 7"),
         ("109, 111", "109, 112"),
     ] {
@@ -415,11 +491,8 @@ fn graph_certificates_and_mutations() {
         assert!(graph.obligations().is_empty());
         let source = graph.certificate();
         let (left, right) = source.split_once(" =\n    Graph.run").unwrap();
-        let changed = right.replace(".full .sort 0", ".limit .sort 0 2").replacen(
-            "Cert.full",
-            "Cert.limit",
-            1,
-        );
+        let changed = right.replace(".full .sort 0", ".limit .sort 0 2");
+        assert_ne!(changed, right);
         reject(format!("{left} =\n    Graph.run{changed}"));
     }
     worker.elaborate(&day).unwrap();

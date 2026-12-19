@@ -58,10 +58,16 @@ impl Graph {
     /// A closed Lean proof script for the current graph. Only the worker
     /// supplies imports; exported files include their own import header.
     pub fn certificate(&self) -> String {
-        self.proof_plan().equivalence()
+        self.proof_plan(false).equivalence()
     }
 
-    fn proof_plan(&self) -> Plan {
+    /// Spike 23 control for comparing elaboration of the same theorem.
+    #[doc(hidden)]
+    pub fn tactic_certificate(&self) -> String {
+        self.proof_plan(true).equivalence()
+    }
+
+    fn proof_plan(&self, tactics: bool) -> Plan {
         let mut choices = vec![None; self.nodes.len()];
         for site in self.obligations() {
             choices[site.producer - 1] = Some(site.claim);
@@ -74,18 +80,29 @@ impl Graph {
             .join(", ");
         let mut before = vec![];
         let mut after = vec![];
-        let mut proof = String::from("  apply Graph.equivalent\n");
+        let mut proof = if tactics {
+            String::from("by\n  apply Graph.equivalent\n")
+        } else {
+            String::from("Graph.checked ops s rfl\n")
+        };
         for (node, choice) in self.nodes.iter().zip(choices) {
             let op = original(&node.op, node.source);
-            let rule = match (&node.op, choice) {
-                (_, Some(_)) => "limit rfl",
-                (Op::Take(_), _) => "take (by decide)",
-                (Op::KeysByCount { .. } | Op::Sort | Op::Reverse | Op::Positive, _) => "full rfl",
-                _ => "op rfl rfl",
-            };
-            writeln!(proof, "  apply Graph.Cert.{rule}").unwrap();
+            if tactics {
+                let rule = match (&node.op, choice) {
+                    (_, Some(_)) => "limit rfl",
+                    (Op::Take(_), _) => "take (by decide)",
+                    (Op::KeysByCount { .. } | Op::Sort | Op::Reverse | Op::Positive, _) => {
+                        "full rfl"
+                    }
+                    _ => "op rfl rfl",
+                };
+                writeln!(proof, "  apply Graph.Cert.{rule}").unwrap();
+            }
             after.push(choice.map_or_else(|| op.clone(), |c| optimized(c, node.source)));
             before.push(op);
+        }
+        if tactics {
+            proof.push_str("  exact Graph.Cert.done (by decide)\n");
         }
         Plan {
             fields,
@@ -108,7 +125,7 @@ impl Plan {
             "open StableTop\n\n-- Fields: UTF-8 bytes and slot. Slot zero is the input.\n\
             theorem tesseraProof0 (ops : Graph.Ops) (s : Graph.Store) :\n    \
             Graph.run ops [{fields}] 1 s [{}] =\n    \
-            Graph.run ops [{fields}] 1 s [{}] := by\n{proof}  exact Graph.Cert.done (by decide)\n",
+            Graph.run ops [{fields}] 1 s [{}] := {proof}",
             before, after
         )
     }
