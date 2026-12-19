@@ -627,7 +627,7 @@ mise x lean@4.36.0 -- lean -DwarningAsError=true -R verification \
 LEAN_PATH="$work" mise x lean@4.36.0 -- lean -DwarningAsError=true "$work/Prefixes.lean"
 ```
 
-The [exporter](../src/verification/certificate.rs) serializes the original producer from each graph node and the optimized producer from the executable prefix choice. Both sides of the theorem include the literal edges, quotas and ordered field names (UTF-8 bytes) with their slots. The proof supplies one constructor per paired node and one for the outputs. The worker checks the actual theorem's axiom list. Independent exports of Day 1 and the four-prefix example both compiled with `propext`, `Classical.choice` and `Quot.sound`.
+The [exporter](../src/verification/certificate.rs) serializes the original producer from each graph node and the optimized producer from the executable prefix choice. Both sides of the theorem include the literal edges, quotas and ordered field names (UTF-8 bytes) with their slots. The original proof supplied one constructor per paired node and one for the outputs. [Spike 26](#spike-26-verified-graph-checker) replaces that script with a verified checker. The worker checks the actual theorem's axiom list. Independent exports of Day 1 and the four-prefix example both compiled with `propext`, `Classical.choice` and `Quot.sound`.
 
 ### What Lean checks
 
@@ -689,6 +689,33 @@ The [edit trial](../src/worker.rs) alternates three paths on the same warm worke
 These timings include source generation, worker exchange, kernel replay where applicable, and dependency validation. They exclude synthesis, worker startup, CLI discovery and ordinary claim receipts. The improvement relative to the inline proof includes a simpler execution trace and bound proof. New branches cost more in this trial. The benchmark makes no timing assertions.
 
 Controls cover renaming and quota changes, partial reuse after replacing a field, rollback on failed links, changing a proof under the same theorem name, missing branch declarations, separate CLI clients and `--fresh` isolation. The standalone exports for positive selection and the two-direction frequency summary replayed with the three allowed axioms using the Spike 24 commands.
+
+## Spike 26: verified graph checker
+
+`certify`, `synth --certify` and their Lean exports now use a single proof term for the graph transformation:
+
+```lean
+Graph.checked ops s rfl
+```
+
+The theorem statement still lists the two concrete graphs. Lean infers them from the expected result. The kernel accepts `rfl` only when `Graph.check` reduces to `true` for that pair. There is no native evaluation axiom or trusted Boolean result from Rust. [`Graph.check_cert`](StableTop.lean) turns acceptance into the inductive certificate used in Spike 23. `Graph.check_complete` proves the converse for those rules. Completeness here concerns the certificate rules; other behavior-preserving transformations can fall outside them.
+
+The checker compares each optimized node with its required reference node, tracks which slots have only a strict-prefix guarantee, and verifies all readers and outputs. The graphs must end together. This proof applies to the graph equivalence step. Certified synthesis still elaborates the successful execution trace and contract proof, and still checks concrete branch connections.
+
+```sh
+cargo test --release --bin tessera graph_checker_trial -- --ignored --nocapture
+cargo test --release --bin tessera graph_certificates_and_mutations -- --ignored --nocapture
+```
+
+The [paired trial](../src/worker.rs) alternates order on one warm worker. It holds the theorem statement fixed. For synthesis it changes only the equivalence proof, with the same cached selection theorem, strict takes and output goals. Timings cover worker exchange, Lean elaboration and dependency checks, excluding source generation, startup and synthesis search. Bytes are mean Lean request sizes.
+
+| Case | Pairs | Tactics median | Checker median | Bytes, tactics → checker |
+| --- | ---: | ---: | ---: | ---: |
+| Sort and take | 21 | 5.60 ms | 5.32 ms | 444 → 339 |
+| Twelve sort/take outputs | 11 | 41.99 ms | 32.74 ms | 2,612 → 1,795 |
+| Two projected frequency outputs, including contracts | 21 | 30.31 ms | 29.37 ms | 2,679 → 2,509 |
+
+The largest observed reduction was 22% for the twelve-output graph. The small differences on the other cases may vary with load. Lean certified 35 graphs with 33 rewrites and rejected 17 mutations, including missing and extra nodes, a changed producer and five unsafe readers. Standalone replay of the four-prefix graph and the top-three/top-seven synthesis export reported only `propext`, `Classical.choice` and `Quot.sound`.
 
 ## Earlier mathematical experiments
 
