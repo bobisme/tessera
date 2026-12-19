@@ -258,17 +258,19 @@ fn learn(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn synth(args: &[String]) -> Result<ExitCode, String> {
-    const USAGE: &str = "usage: tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--source] [--input FILE|-] [--no-lean]";
+    const USAGE: &str = "usage: tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate] [--source] [--input FILE|-] [--no-lean]";
     let mut corpus = None;
     let mut imports = vec![];
     let mut path = None;
     let mut sample = None;
     let mut raw = false;
+    let mut enumerate = false;
     let mut proof = true;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--source" if !raw => raw = true,
+            "--enumerate" if !enumerate => enumerate = true,
             "--learn" if corpus.is_none() => corpus = Some(args.next().ok_or(USAGE)?),
             "--use" => {
                 let (name, file) = args.next().and_then(|a| a.split_once('=')).ok_or(USAGE)?;
@@ -296,9 +298,13 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
             .add(name, &read_text(file)?)
             .map_err(|e| format!("{name} ({file}): {e}"))?;
     }
-    let s = library
-        .synthesize(&read_text(path)?)
-        .map_err(|e| format!("{path}: {e}"))?;
+    let header = read_text(path)?;
+    let s = if enumerate {
+        library.enumerate(&header)
+    } else {
+        library.synthesize(&header)
+    }
+    .map_err(|e| format!("{path}: {e}"))?;
     let output = sample
         .map(|file| s.graph.run_output(read_input(file)?, false))
         .transpose()
@@ -357,7 +363,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--source] [--input FILE|-] [--no-lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate] [--source] [--input FILE|-] [--no-lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
     if !(2..=3).contains(&args.len())
         || !matches!(args[0].as_str(), "run" | "inspect" | "plan" | "suggest")
     {

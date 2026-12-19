@@ -9,6 +9,24 @@ fn cli() -> std::process::Command {
 }
 
 #[test]
+fn guided_search_and_control_emit_identical_source() {
+    let run = |extra: &[&str]| {
+        let out = cli()
+            .args(["examples/positive-three.spec", "--no-lean"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(run(&[]).contains("backward steps"));
+    assert!(run(&["--enumerate"]).contains("forward enumeration"));
+    let source = run(&["--source"]);
+    assert!(source.starts_with("requires input"));
+    assert_eq!(source, run(&["--enumerate", "--source"]));
+}
+
+#[test]
 fn emits_only_after_requested_checks() {
     use std::{io::Write, process::Stdio};
     for (args, message) in [

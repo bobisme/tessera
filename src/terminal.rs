@@ -295,6 +295,15 @@ impl Terminal {
 
     pub fn synthesis(&self, s: &tessera::Synthesis, report: Option<&Report>) {
         self.success(&format!("Complete: {}", s.reason));
+        let stats = &s.search;
+        if stats.transitions > 0 {
+            self.note(&format!(
+                "Guided search: {} backward steps, {} depths skipped, {} extensions pruned.",
+                stats.transitions, stats.depths_skipped, stats.pruned
+            ));
+        } else {
+            self.note("Search: forward enumeration.");
+        }
         if !s.helpers.is_empty() {
             self.success(&format!("Checked helpers: {}", s.helpers.join(", ")));
         }

@@ -328,3 +328,6 @@
 1797663504759628	tessera-dni	itc:AQ		item.create	bn-16c	{"kind":"task","labels":["spike17"],"parent":"bn-38i","size":"m","title":"Benchmark search effort, expanded pipelines and safety against the control and Lean"}	blake3:vRRdVqh_DsJUMTNJMSWXQZ25hX6AHWnO8U7XwbuXQ-w
 1797663504781027	tessera-dni	itc:AQ		item.link	bn-16c	{"link_type":"blocks","target":"bn-2ve"}	blake3:wXk22YAVJcN2KgA_hOFIXXah8lYAyF13ivCBbio4PfI
 1797663653304077	tessera-dni	itc:AQ		item.move	bn-188	{"reason":"Backward layers share suffix goals across primitive and expanded helper stages. Forward analysis still validates calls, guards, and emitted declarations. Library, synthesis, composition and flow tests passed.","state":"done"}	blake3:e_u0b0DTDBW6b8kDOwS5MlJN_e-7w8ljugmEToyJv00
+1797663660020317	tessera-dni	itc:AQ		item.move	bn-2ve	{"state":"doing"}	blake3:OQoBRVkN4Gu8ZnF6wmdxQuMXcO-tWPsAcKWpnjdlsDM
+1797663660023886	tessera-dni	itc:AQ		item.assign	bn-2ve	{"action":"assign","agent":"tessera-dni"}	blake3:czaVTB3e0HERHKoi3BDkadgj51dCYgrli_qsZmfXdGQ
+1797663695395634	tessera-dni	itc:AQ		item.move	bn-2ve	{"reason":"Added --enumerate with identical top-level grammar, separate backward step, skipped depth and extension counters. Source-only equivalence and CLI tests passed.","state":"done"}	blake3:a0KiVWi7uh8UDRITGPX4fleLyHdk1wV-YOkSaTa6DYk
