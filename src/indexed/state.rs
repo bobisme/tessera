@@ -18,6 +18,19 @@ fn accumulate<K: Ord>(p: &mut BTreeMap<K, i64>, k: K, c: i64) -> Option<()> {
 }
 
 impl Basis {
+    // If the original readout is a matching (loops allowed), every
+    // partial derivative is a different nonzero multiple of a coordinate.
+    // Thus no nonzero direction in the changing sums leaves it invariant.
+    // Fewer linear features would have a nontrivial kernel. Every active
+    // coordinate must occur at least once, and every feature already has
+    // one monomial. This attains all three parts of our cost lower bound.
+    fn minimal_original(&self) -> bool {
+        let mut seen = BTreeSet::new();
+        self.readout
+            .keys()
+            .all(|&(i, j)| seen.insert(i) && (i == j || seen.insert(j)))
+            && self.readout.len() == seen.len().div_ceil(2)
+    }
     fn original(terms: &Terms) -> Self {
         let active = terms.keys().flat_map(|&(i, j)| [i, j]).filter(|&k| k != 0);
         Self {
@@ -143,9 +156,14 @@ impl Program {
             return None;
         }
         let mut basis = Basis::original(&field.terms);
+        let budget = if basis.minimal_original() {
+            0
+        } else {
+            budget.min(4096)
+        };
         let mut trials = 0;
         let mut steps = vec![];
-        while trials < budget.min(4096) {
+        while trials < budget {
             let mut best = basis.clone();
             let mut choice = None;
             let mut candidates = vec![];
@@ -162,7 +180,7 @@ impl Program {
                 }
             }
             candidates.sort_by_key(|x| std::cmp::Reverse(x.0));
-            for (_, a, b, c, gap) in candidates.into_iter().take(budget.min(4096) - trials) {
+            for (_, a, b, c, gap) in candidates.into_iter().take(budget - trials) {
                 trials += 1;
                 if let Some(next) = basis.change(a, b, c)
                     && next.cost() < best.cost()

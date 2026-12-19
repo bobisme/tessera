@@ -1,6 +1,24 @@
 use tessera::indexed::Program;
 use tessera::indexed::WindowRules;
 #[test]
+fn matching_readouts_need_no_coordinate_search() {
+    for source in [
+        "f(x) ← ∑i,j (x[i]-x[j])²",
+        "f(x) ← ∑i,j (x[i]²-x[j]²)²",
+        "f(x) ← ∑i,j x[i]*x[j]²",
+    ] {
+        let p = Program::parse(source).unwrap();
+        let s = p.discover_windows(4096).unwrap();
+        assert_eq!(s.trials(), 0);
+        assert_eq!(
+            s.windows(&[1, 2, 3], 3).unwrap(),
+            p.reference(&[1, 2, 3]).unwrap()
+        );
+    }
+    let p = Program::parse(F).unwrap();
+    assert!(p.discover_windows(32).unwrap().trials() > 0);
+}
+#[test]
 fn generalize_exponent_offsets() {
     let p = Program::parse("f(x) ← ∑i,j (x[i]²-x[i])*(x[j]²-x[j])").unwrap();
     let mut rules = WindowRules::default();
