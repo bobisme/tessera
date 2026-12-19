@@ -1,6 +1,8 @@
 //! Specialize a sliding pair reduction to a small integer alphabet.
 use super::*;
+mod costs;
 mod emit;
+pub use costs::{WindowCosts, WindowStrategy};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Representation {
@@ -168,7 +170,11 @@ impl Program {
             .iter()
             .map(|row| representatives.iter().map(|&i| row[i]).collect())
             .collect();
-        let table = LookupTable::search(&h, width, fuel);
+        let table = if fuel == 0 {
+            None
+        } else {
+            LookupTable::search(&h, width, fuel)
+        };
         let delta = alphabet.get(1).map_or(1, |x| x.abs_diff(alphabet[0]));
         let step = alphabet
             .windows(2)

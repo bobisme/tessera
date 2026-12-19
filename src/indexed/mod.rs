@@ -1,6 +1,6 @@
 //! Experimental, integer-only reductions over one input. No selection certificates.
 mod finite;
-pub use finite::{DomainPlan, Representation};
+pub use finite::{DomainPlan, Representation, WindowCosts, WindowStrategy};
 mod incremental;
 pub(crate) mod parser;
 pub(crate) mod plan;
