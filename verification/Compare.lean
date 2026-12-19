@@ -24,6 +24,7 @@ run_cmd do
           | throwError "kernel comparison failed"
         same := same && equal
       | none, none =>
-        unless name == `tesseraProof1 && data.size == 3 do throwError "missing theorem"
+        unless name == `tesseraProof1 && (data.size == 3 || data.size == 7) do
+          throwError "missing theorem"
       | _, _ => throwError "different theorem sets"
     unless same == expected do throwError "unexpected proposition comparison: {source}"

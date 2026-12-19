@@ -44,6 +44,14 @@ fn direct_propositions() {
     // Both proofs remain valid when the admission bound is strengthened,
     // yet a comparison of just the graph or axiom list would miss the change.
     let g = tessera::synthesize(JOINT).unwrap().graph;
+    let other = tessera::Library::default().local(JOINT).unwrap().graph;
+    let export = g.pair_certificate(&other).unwrap();
+    cases.push(json!([
+        data(&g.pair_request(&other).unwrap()),
+        export.strip_prefix("import StableTop\n").unwrap(),
+        true
+    ]));
+    fs::write(dir.join("Pair.lean"), export).unwrap();
     let mut changed = data(&g.selection_request().unwrap());
     changed[3][0][1] = json!(8);
     cases.push(json!([changed, g.checked_certificate().unwrap(), false]));
@@ -56,6 +64,7 @@ fn direct_propositions() {
     for args in [
         &["-o", "Worker.olean", "Worker.lean"][..],
         &["Compare.lean"],
+        &["Pair.lean"],
     ] {
         let out = Command::new(lean())
             .current_dir(dir)
@@ -71,6 +80,64 @@ fn direct_propositions() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn pair_mutations() {
+    let mut backend = LeanBackend::default();
+    let parse = |s| tessera::parse(s).unwrap();
+    let a = parse("f(x) ← ⟨α: x → sort → take 3 β: x → sort → take 7⟩");
+    let b = parse("f(x) ←\n  big ← x → sort → take 7\n  ⟨α: big → take 3 β: big⟩");
+    let request = a.pair_request(&b).unwrap();
+    assert!(backend.certify_pair(&request).unwrap().is_some());
+    let valid = data(&request);
+    for (pointer, value) in [
+        ("/0/0/0", json!("a")),
+        ("/3/1/1", json!(1)),
+        ("/1/0/1", json!("rev")),
+        ("/2/0/3", json!(2)),
+        ("/4/1/2", json!(8)),
+        ("/5/0/3", json!(8)),
+        ("/5/2/1", json!(0)),
+    ] {
+        let mut changed = valid.clone();
+        *changed
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("{pointer}: {valid}")) = value;
+        assert!(
+            backend
+                .certify_pair(&changed.to_string())
+                .unwrap()
+                .is_none(),
+            "{pointer}"
+        );
+    }
+    for (x, y, proved) in [
+        ("f(x) ← x → take 3", "f(x) ← x → take 7 → take 3", false),
+        ("f(x) ← x", "f(x) ←\n  unused ← x → take 1\n  x", false),
+        ("f(x) ← x", "f(x) ←\n  unused ← x → product\n  x", false),
+        ("f(x) ← x + x", "f(x) ← x - x", false),
+        ("f(x) ← ⟨a: x b: x⟩", "f(x) ← ⟨b: x a: x⟩", false),
+        (
+            "f(x) ← ⟨a: x → sum b: x → product⟩",
+            "f(x) ←\n  z ← x → product\n  ⟨a: x → sum b: z⟩",
+            true,
+        ),
+        ("f(x) ← x → take 0", "f(x) ← x → take 0 → take 0", true),
+        ("f(x) ← x → take 3", "f(x) ← x → take 3 → take 3", true),
+    ] {
+        let (a, b) = (parse(x), parse(y));
+        for pair in [a.pair_request(&b), b.pair_request(&a)] {
+            assert_eq!(
+                backend.certify_pair(&pair.unwrap()).unwrap().is_some(),
+                proved,
+                "{x} vs {y}"
+            );
+        }
+    }
+    assert!(backend.certify_pair(&a.graph_request()).is_err());
+    assert!(backend.certify_pair(&request).unwrap().is_some());
 }
 
 #[test]

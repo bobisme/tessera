@@ -280,6 +280,69 @@ fn editor_and_agent_share_the_same_document() {
 const SPEC: &str = include_str!("../examples/top-three-seven.spec");
 #[test]
 #[ignore = "requires Lean 4.36.0"]
+fn pair_round_trips() {
+    let mut c = Client::start("serve", true);
+    let open = |text: &str| json!({"text":text,"certify":"graph"});
+    c.call("tessera/open", open("f(x) ← x → take 3"));
+    c.call("tessera/open", open("f(x) ← x → take 7 → take 3"));
+    c.call(
+        "tessera/edit",
+        json!({"revision":1,"text":"f(x) ← x → take 7 → take 3","certify":"graph"}),
+    );
+    assert_eq!(
+        c.call("tessera/equivalent", json!({"revision":3,"against":2}))["status"],
+        "equivalent"
+    );
+    assert_eq!(
+        c.rpc(
+            "tessera/promote",
+            json!({"revision":3,"expectedHead":1,"preserve":"equivalent"})
+        )["error"]["code"],
+        -32010
+    );
+    assert_eq!(
+        c.call("tessera/inspectGraph", json!({"revision":3}))["head"],
+        1
+    );
+    assert_eq!(
+        c.rpc(
+            "tessera/promote",
+            json!({"revision":3,"expectedHead":1,"preserve":"typo"})
+        )["error"]["code"],
+        -32602
+    );
+    let mut times = vec![];
+    for k in 7..38 {
+        let spec = SPEC.replace('7', &k.to_string());
+        // Explicit programs keep the two graphs distinct even above the
+        // planner's bounded-ranking cutoff.
+        let left = format!(
+            "{spec}\nf(x) ←\n  keys ← x → frequencies → keysByCount(desc)\n  ⟨shortlist: keys → take 3 extended: keys → take {k}⟩"
+        );
+        let right = format!(
+            "{spec}\ng(x) ←\n  big ← x → frequencies → keysByCount(desc) → take {k}\n  ⟨shortlist: big → take 3 extended: big⟩"
+        );
+        let a = c.call("tessera/open", json!({"text":left}));
+        let b = c.call("tessera/open", json!({"text":right}));
+        assert_ne!(a["revision"], b["revision"]);
+        let start = Instant::now();
+        let result = c.call(
+            "tessera/equivalent",
+            json!({"revision":b["revision"],"against":a["revision"]}),
+        );
+        times.push(start.elapsed());
+        assert_eq!(result["status"], "equivalent", "{result}");
+        assert_eq!(result["reused"], false);
+    }
+    times.sort();
+    println!(
+        "31 independent ranking pairs: median {:?}, p95 {:?}",
+        times[15], times[29]
+    );
+    c.finish();
+}
+#[test]
+#[ignore = "requires Lean 4.36.0"]
 fn certified_branch_promotion() {
     let mut c = Client::start("serve", true);
     assert_eq!(
