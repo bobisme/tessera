@@ -1,0 +1,124 @@
+# From a failed update to a test
+
+Design for `bn-2x33` and `bn-3uyc`. This is a synthetic incident and a
+proposed simulation interface. No real incident or filesystem simulator
+is assumed.
+
+## Eligibility
+
+Require an exact entry and build, dependency and runtime identities,
+compatible model version, initial state or validated checkpoint, complete
+external choices and an authorized input for every required field.
+Include target, numerical policy and deterministic operation settings.
+The model manifest lists all reachable capabilities and their versions.
+An unmodeled native call rules out complete replay across that call.
+
+| Capability | Required observations or equivalent deterministic state |
+|---|---|
+| Files, stdin and stdout | Initial contents, permissions, handles and offsets; requested operations, returned bytes, short counts, errors, writes, flushes and persistence transitions |
+| Time | Clock epochs, returned values, timer requests, expirations, tie breaks and virtual advances |
+| Environment, process | Arguments, variables read, lifecycle, child results, restart boundary and surviving state |
+| Ordinary randomness | Version, stream identities, seed and draw order or recorded permitted draws |
+| Scheduler | Runnable sets, chosen tasks, synchronization order and wakeups at each modeled decision |
+| Network | Endpoint model, request order, response bytes, delivery order, timeouts and connection state |
+| Secure entropy | No production secret recording. Refuse dependent exact replay; a synthetic test with test-only entropy is a different run. |
+
+Before execution verify required channel continuity, trailer and links.
+An intact dedicated recording can coexist with dropped diagnostic samples.
+Instantiate only isolated virtual capabilities. No host fallback, live
+writes, outbound requests or use of ambient credentials. Match each request
+against the next causally eligible record including arguments, attempt
+and task. Apply modeled outcomes and compare observable state. Stop at
+the first mismatch with expected and observed site, event and permitted
+differences. Unconsumed required events also mean divergence.
+
+Replay establishes agreement with the recorded interactions and failure
+under this model. It gives no general guarantee about another filesystem,
+all possible schedules, or bitwise floating-point results on a different
+device. A recorder error invalidates the affected interval; it does not
+change the application's result.
+
+## Fixture F17
+
+Model `files/1` uses a single task, immediate durable truncation, a failed
+write committing zero bytes and restart discarding handles. Initial state:
+`config.txt` contains `version=1`. Input: replace it with `version=2`.
+The independent requirement is **a failed update preserves the previous
+configuration across restart**. A harness records the returned result
+outside the restarted application.
+
+```text
+event   action                            outcome             durable config
+1       read config for diagnostics       version=1           version=1
+2       open config with truncate         handle 7            empty
+3       write version=2 to handle 7       diskFull, 0 bytes   empty
+4       return from update                Err(diskFull)       empty
+5       restart                           handles closed      empty
+6       read config                       empty               empty
+7       check preservation                violated            empty
+```
+
+| Recording | Classification and action |
+|---|---|
+| Complete | Replay all seven events against the original build; confirm the same violation. |
+| Sampled, only event 3 retained | Diagnostic only: disk full. Cannot establish earlier truncation or final state. |
+| Redacted previous contents | Partial: model truncation and zero-byte write if permitted; cannot establish equality to an unknown original. Never infer the original from the path. |
+| Truncated after 4 | Partial: reproduce through the error; restart durability is unobserved. |
+| Different build or unsupported model | Refuse exact replay. Offer a separately labeled experiment only with sufficient approved fixtures. |
+
+## Agent workflow
+
+Select F17 by failure class, open the original source snapshot and follow
+the failed effect back to `updateConfig`. An illustrative eligibility
+report in two views:
+
+```text
+F17  build B7  updateConfig  files/1  replayable  7/7 events matched
+Preservation violated after restart. First destructive action: open/truncate (#2).
+```
+
+```json
+{"schema":1,"incident":"F17","build":"B7","model":"files/1","eligibility":"complete","matched":7,"failure":"preserve_previous_after_disk_full","first_destructive_event":2,"source_edit":"review_required"}
+```
+
+Failure identity combines entry, violated obligation, triggering error
+class and observation boundary. A generic crash, a different error or
+preexisting empty file is not a match. Minimize **after** matching the
+original recording. Start a new simulation for each candidate; remove
+unrelated diagnostic reads, extra tasks, delays and faults, then shrink
+the input to distinct valid versions. Keep the restart and one failed
+write. Recheck the invariant after every reduction. An essential read
+inside application code cannot simply be deleted from a recording.
+
+For this example the diagnostic read is optional harness setup. The
+single-task schedule has no choices left to shrink. Here is a proposed
+diff using synthetic, public values and a reviewer-approved invariant:
+
+```diff
++sim "failed update preserves the saved config"
++  setup
++    fs.write("config.txt", "version=1")
++  fault
++    next fs.write fails diskFull
++  run
++    outcome ← updateConfig("version=2")
++    restart()
++  expect
++    outcome = Err(diskFull)
++    readConfig() = "version=1"
+```
+
+Arm the fault after setup. The original opens the destination with
+truncate, so the error assertion passes and the final equality fails.
+A candidate that writes a temporary file and replaces only on success
+leaves the destination untouched when that write fails. Both assertions
+then pass under `files/1`. Run the new test independently against each
+revision: the changed file operations would rightly diverge in a strict
+replay. Test successful replacement separately to reject a no-op fix.
+
+Require an approved oracle, reproduction on the affected revision and
+review of the diff before writing source. Return `missing_oracle`,
+`insufficient_recording` or `private_fixture` when appropriate. Never
+copy a private payload into a test. A permitted synthetic replacement must
+reproduce the same failure before being suggested. Preserve original and
+minimized evidence separately, subject to retention.

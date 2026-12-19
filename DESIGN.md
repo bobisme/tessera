@@ -460,15 +460,15 @@ on small functions, the frozen CPU workloads and resident GPU training
 before choosing defaults. Report instrumented and ordinary timings
 separately.
 
-**Open:** should authors be able to name a domain observation such as
-`training.loss` in source? Compare selecting an existing binding from
-outside the program with an explicit declaration. Use an otherwise unused
-division by zero as the deciding case: asking for a metric must not
-silently introduce a new failure into a successful program.
+**First design choice:** name existing bindings such as `training.loss`
+through external selectors. A selector cannot force an unused division
+by zero or materialize a fused array. Report unavailable values and make
+any separate diagnostic execution explicit. Defer new syntax.
 
 ### Privacy, storage and queries
 
-**Proposed defaults.** Keep observations local, with raw values withheld
+**Proposed defaults.** Collection is off. When enabled, keep observations
+local, with raw values withheld
 unless permitted. Apply policy before buffering, serialization or export.
 Cover derived strings, paths, error messages, shapes, summaries and query
 results. A redacted password field is ineffective if an exception includes
@@ -682,12 +682,12 @@ and a simulated filesystem failure to test the interfaces before expanding
 the standard library. Preserve source and event identities from the start
 so testing and coverage can share them.
 
-**Observability design** (`bn-55uc`) can proceed alongside module design.
-Start with source identity (`bn-ons8`), evaluation and effects (`bn-30z4`)
-and privacy (`bn-36j3`). Use the fused variance call and the failed
-configuration replacement to review the event model. Scope a first
-CPU-only implementation after those decisions. Storage engines, query
-syntax, capture defaults and hosted tooling remain open.
+**Observability design** (`bn-55uc`): the [design review and CPU
+proposal](notes/observability/README.md) connect [identity and privacy](notes/observability/semantics.md),
+[events and coverage](notes/observability/events.md), [collection and
+measurement](notes/observability/collection.md) and [replay](notes/observability/replay.md).
+Start by retaining the completed operations before a checked failure in
+one interpreter run. Validate capture costs before expanding the scope.
 
 The deferred language goals track [the existing examples](examples/):
 

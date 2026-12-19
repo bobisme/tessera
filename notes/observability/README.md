@@ -1,0 +1,83 @@
+# Observability design review
+
+`bn-55uc` · `bn-2i4o` · Design only. [Modules and unified source](../../DESIGN.md#tools-and-sequencing)
+remain the first implementation milestone.
+
+The first useful question is **which operations succeeded before the
+program failed?** Answer it from the actual execution, without rerunning
+the input, changing the selected plan or recording the values.
+
+| Design | Worked case |
+|---|---|
+| [Identity, evaluation and privacy](semantics.md) | Two calls across a rename, an unused failing expression and a derived secret |
+| [Events, attribution and coverage](events.md) | Shared values, retries, overlapping device spans and a checked failure |
+| [Collection and cost](collection.md) | Bounded channels, paired experiments and release comparisons |
+| [Replay and regression tests](replay.md) | A failed configuration replacement followed by restart |
+
+## What works today
+
+Run from the repository root, using the existing CLI:
+
+```sh
+cargo run -q -- inspect examples/stats.tes examples/stats.txt
+cargo run -q -- plan examples/stats.tes
+echo '1 2 3' | cargo run -q -- inspect examples/day1.tes -
+echo '1 1 2' | cargo run -q -- run examples/day1.tes -
+echo '1 1 2' | cargo run -q -- inspect examples/day1.tes -
+```
+
+The statistics example returns mean 3 and variance 2. Its reference slots
+include the centered vector and squares. `plan` reports no eligible prefix
+rewrite. The fused variance example in the design is hypothetical.
+The successful `day1` inspection returns two products of 6. Both failing
+commands report line 3, `take 3` with length 2 from `%2`. Neither prints
+the completed prefix.
+
+In [Graph::run_with](../../src/lib.rs), `inspect` disables optimization
+and formats values only after `execute` succeeds. Calling it to explain a
+failed ordinary run would switch execution modes and lose the original
+failure context. The [session API](../../verification/session.md) also
+exposes display strings. Keep both interfaces unchanged. The separate
+[array executor](../../src/composite/arrays.rs) and generated kernels have
+different dispatch and materialization behavior; they need separate designs
+for probe placement.
+
+## Proposed first milestone
+
+1. Give the single-file integer graph interpreter a build-local dictionary
+   with line precision, slot origins and selected work IDs. Record source
+   snapshot identity under policy. An input slot is not an executed node.
+   Upgrade to module and expression origins as the parser exposes them.
+2. Add an optional bounded recorder owned by the caller, surviving an
+   `Err`. Select a no-op implementation for ordinary calls. Record admission,
+   actual node attempts and outcomes, postconditions and run termination.
+   Cover early returns and optimized `continue` paths in `Graph::body`.
+   Use explicit error classes at the failure site; fall back to `unknown`
+   rather than parsing or copying diagnostic text.
+3. Prototype `tessera run FILE INPUT --trace-out PATH` for that executor
+   alone. Write one local, owner-only versioned JSON artifact with static
+   dictionary, events and trailer. Refuse unsupported modes before launch.
+   Keep application stdout, errors and status intact; separate collector
+   diagnostics. No automatic history. Test the reader with truncated data.
+4. Compare enabled and disabled runs using the [measurement plan](collection.md).
+   Publish raw evidence before considering broader instrumentation.
+
+### Acceptance fixtures
+
+| Case | Required result |
+|---|---|
+| Ordinary `day1`, `1 2 3` | Same output and chosen path with capture on and off. Reference fixture has seven successful operations. Count only actual optimized work in an ordinary run. |
+| Checked failure, `1 1 2` | Same first error and nonzero status. Reference fixture retains `%1` and `%2` successes, `%3` failure, no product attempt. Terminal application error with complete collection is valid. |
+| Withheld input | Run with a distinctive sentinel integer and a private filename. Inspect serialized bytes and dictionary for leaks. No raw input, path, diagnostic text, formatted expressions or derived values. |
+| Incomplete evidence | Force a tiny queue, failed sink and truncated trailer separately. Report loss or unavailable artifact. No invented completions, exact missing counts or replay claim. |
+| Disabled | No trace files or collector initialization. Build and run on a CPU without CUDA, database or telemetry service. |
+
+This slice excludes full expression coverage, value selectors, simulation,
+production replay, concurrent capture, device instrumentation, a binary
+codec and external export. A metadata-only run cannot support exact replay.
+The event examples specify the intended logical format; byte-level encoding,
+digest algorithm, retention limits and timing budgets still need validation.
+Before adding history, measure local scan costs. Before adding replay,
+settle capability models and failure semantics. Revisit domain syntax,
+dashboards, alerting and hosted storage only after local use demonstrates
+a concrete need.

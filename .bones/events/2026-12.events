@@ -1145,3 +1145,37 @@
 1797720535972382	tessera-dni	itc:AQ		item.move	bn-3r91	{"state":"doing"}	blake3:7_oJHeOaJTxV9xw8MuzFEBfluZ5MlKbBU3iFkLy9S14
 1797720535978947	tessera-dni	itc:AQ		item.assign	bn-3r91	{"action":"assign","agent":"tessera-dni"}	blake3:FKLwA2qFyfnR_0PqU53-5aZqtE_uBbGvLrlYy0oYzic
 1797720585410790	tessera-dni	itc:AQ		item.move	bn-3r91	{"reason":"All 24 arm outcomes retained. Six source-specific Lean checks passed, five distinct answers. At 16 queries cold solved one and warm four; 64 queries solved all six in both arms.","state":"done"}	blake3:1yJSvgL8LqtNh7BR_Q1QWDaTUGqjCr0V36iWhm54gyY
+1797721105430663	tessera-ib5	itc:AQ		item.move	bn-ons8	{"state":"doing"}	blake3:7ZcmhIz3SDdMvDqy-4Q89bY1h8r9xlj6hwueyWFyk1Q
+1797721105437050	tessera-ib5	itc:AQ		item.assign	bn-ons8	{"action":"assign","agent":"tessera-ib5"}	blake3:RyhK8YVE6lecMsts3ZLn9c04yUFR3U2HMyFRVKha1mQ
+1797721105452288	tessera-ib5	itc:AQ		item.move	bn-30z4	{"state":"doing"}	blake3:h8JrxxYCi1S6CfwpgRymyqTKD69prCxoqKvcPsPuRbU
+1797721105457517	tessera-ib5	itc:AQ		item.assign	bn-30z4	{"action":"assign","agent":"tessera-ib5"}	blake3:RmkguKuKRifnLWklRdb1uv9XDmayTkBuQcUOf0QiCUY
+1797721105475001	tessera-ib5	itc:AQ		item.move	bn-36j3	{"state":"doing"}	blake3:Xf6jitDpHDMbqhPdYXFH0jecJQiQsk9Jks2PbsL93rw
+1797721105481319	tessera-ib5	itc:AQ		item.assign	bn-36j3	{"action":"assign","agent":"tessera-ib5"}	blake3:P2-8MKDQUW8uZmdqHSPA3_jf4KkMxZnB4-Y1V3pUSug
+1797721194709746	tessera-ib5	itc:AQ		item.move	bn-ons8	{"reason":"Decisions, edit sequence, evaluation cases and privacy fixtures in notes/observability/semantics.md.","state":"done"}	blake3:jwpgqBNbGehMJh_3lDbegbo3fFfrTihTnQgQyYYY9MI
+1797721194714016	tessera-ib5	itc:AQ		item.move	bn-30z4	{"reason":"Decisions, edit sequence, evaluation cases and privacy fixtures in notes/observability/semantics.md.","state":"done"}	blake3:Cwp6mVddl4Pc8pCZRe9TbspUy3md7sWnrP0um8fzw0o
+1797721194715710	tessera-ib5	itc:AQ		item.move	bn-36j3	{"reason":"Decisions, edit sequence, evaluation cases and privacy fixtures in notes/observability/semantics.md.","state":"done"}	blake3:WlktQPufV4AOCPzecVB_vWib90YCDprrBSttWk9Xkuo
+1797721198027960	tessera-ib5	itc:AQ		item.move	bn-1epg	{"state":"doing"}	blake3:3xWtez26rBMgxVLLfeIsipy4ExBC5NcNaughbZpcKBA
+1797721198031573	tessera-ib5	itc:AQ		item.assign	bn-1epg	{"action":"assign","agent":"tessera-ib5"}	blake3:tH-8hCxguBVaGQY73M9gpOfhsW3KNSgOBQ-gqLBJGKQ
+1797721258853619	tessera-ib5	itc:AQ		item.move	bn-1epg	{"reason":"Versioned frames, partial order, compact and expanded fixtures in notes/observability/events.md.","state":"done"}	blake3:Udh1gXr12BmchJwdSQWcevd7lIz569MWIVpObTcHXPA
+1797721261383385	tessera-ib5	itc:AQ		item.move	bn-z881	{"state":"doing"}	blake3:ZZa1arMb1V1CP8wwdswruegC58iEScGm8itx3WCT1dE
+1797721261386779	tessera-ib5	itc:AQ		item.assign	bn-z881	{"action":"assign","agent":"tessera-ib5"}	blake3:qy0YELlFsOqAXRhVfrEh3BVc13fOpmgYMWwzonJIq0E
+1797721261387956	tessera-ib5	itc:AQ		item.move	bn-22ve	{"state":"doing"}	blake3:TVlZ7NW108OMSjpXV4ZKIcMv514AU1C44fEiDKDxy_E
+1797721261389361	tessera-ib5	itc:AQ		item.assign	bn-22ve	{"action":"assign","agent":"tessera-ib5"}	blake3:ChH1NVBdyjTvrYidLHefUWxWPT1t5AQxtvdI4qqXqBg
+1797721315020569	tessera-ib5	itc:AQ		item.move	bn-z881	{"reason":"Physical attribution and timing cases in notes/observability/events.md; bounded policies and paired measurement gates in collection.md.","state":"done"}	blake3:NIfQ6CC7B4Ccbfv6t6x1uksazSGwv4P2nmO23Wu4Pxg
+1797721315034094	tessera-ib5	itc:AQ		item.move	bn-22ve	{"reason":"Physical attribution and timing cases in notes/observability/events.md; bounded policies and paired measurement gates in collection.md.","state":"done"}	blake3:f4vSaQVXTQnxwgQ_l7aNcScR9AefmtUS3I5stGqZPUU
+1797721317785614	tessera-ib5	itc:AQ		item.move	bn-d9v1	{"state":"doing"}	blake3:O-1NS2APuU9n_LwBVEi6-Z4CjqO7GHQyokk0h9jcm6A
+1797721317795812	tessera-ib5	itc:AQ		item.assign	bn-d9v1	{"action":"assign","agent":"tessera-ib5"}	blake3:05z_Wf_lFr8-NcnHencplCHG3B4fIk7pJqjIQdmKx28
+1797721317796989	tessera-ib5	itc:AQ		item.move	bn-2x33	{"state":"doing"}	blake3:bn9qKSzM8npbBzBac8X53WV7KlncnzorBcWHW7IfPPo
+1797721317798050	tessera-ib5	itc:AQ		item.assign	bn-2x33	{"action":"assign","agent":"tessera-ib5"}	blake3:rIlzPFGpFvCU4OjIZCbYi9z5Z4OnhTOivM1QBWpU-v0
+1797721317799017	tessera-ib5	itc:AQ		item.move	bn-32w2	{"state":"doing"}	blake3:-0zKpqDp2470jy9ZKBXOyRr7NyD1e07BPcdkFLeGnfM
+1797721317800009	tessera-ib5	itc:AQ		item.assign	bn-32w2	{"action":"assign","agent":"tessera-ib5"}	blake3:DZvJsl3kXF1jwARn9iPGY2mVQSo9d_kXkUNHN0C6K2Y
+1797721364655792	tessera-ib5	itc:AQ		item.move	bn-d9v1	{"reason":"Coverage report in notes/observability/events.md, eligibility matrix in replay.md, snapshot and query contracts in collection.md.","state":"done"}	blake3:uhHIpEo3P28Vv1RddxdgueXO3VDuJxJ8p05nby6vjYw
+1797721364668846	tessera-ib5	itc:AQ		item.move	bn-2x33	{"reason":"Coverage report in notes/observability/events.md, eligibility matrix in replay.md, snapshot and query contracts in collection.md.","state":"done"}	blake3:IHBAOiqEsD0WfBTUpoAl0lAHuytmq3eFzKdGZZboIDU
+1797721364670552	tessera-ib5	itc:AQ		item.move	bn-32w2	{"reason":"Coverage report in notes/observability/events.md, eligibility matrix in replay.md, snapshot and query contracts in collection.md.","state":"done"}	blake3:VvrL00cZQvD1-KbvThcJSbIUGxNGES5bYDErVsE4r08
+1797721369004084	tessera-ib5	itc:AQ		item.move	bn-3uyc	{"state":"doing"}	blake3:zrrvrp704uIDeAGwHtJNnx8Edx49ZaxHGLa3OWPe6_8
+1797721369012357	tessera-ib5	itc:AQ		item.assign	bn-3uyc	{"action":"assign","agent":"tessera-ib5"}	blake3:3-6GsDwCdw3YNbjq9jQrNWVH25unqxUNNh3Buub98qk
+1797721373324858	tessera-ib5	itc:AQ		item.move	bn-3uyc	{"reason":"F17 worked replay, shrinking, independent oracle and reviewed test diff in notes/observability/replay.md.","state":"done"}	blake3:rrZFWy5rCgLWRtQGzrDQpxgu6Zcnuyi3QIsShqgTxvw
+1797721376257836	tessera-ib5	itc:AQ		item.move	bn-2i4o	{"state":"doing"}	blake3:OwUeVpyeUOHQbDs-IgCJH9E49Es86YCSOnRdeoFU6Dk
+1797721376264212	tessera-ib5	itc:AQ		item.assign	bn-2i4o	{"action":"assign","agent":"tessera-ib5"}	blake3:B3bFkW_nlJupDUSsA-h32fAZAi9xpfYnBltVnnlMh-Y
+1797721430600903	tessera-ib5	itc:AQ		item.move	bn-2i4o	{"reason":"Reviewed actual run/inspect differences and scoped an opt-in CPU interpreter recorder with five acceptance fixtures in notes/observability/README.md.","state":"done"}	blake3:0bUBIALqy5YIEtexAHwjny0KT6YB1JH2ola6YPfUK0Y
+1797721430604598	tessera-ib5	itc:AQ		item.move	bn-55uc	{"reason":"auto-completed: all children of bn-55uc are done","state":"done"}	blake3:7NKmjmgE0CLkb75W9SubwkCUAfd1b3WetAD2ULb2lIU

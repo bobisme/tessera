@@ -1,0 +1,139 @@
+# Reading a run
+
+Design for `bn-1epg`, `bn-z881` and `bn-d9v1`. All times, IDs and device
+choices below are illustrative. The [identity rules](semantics.md) apply.
+
+## Event contract v1
+
+An immutable header names the schema major/minor, build dictionary, run,
+capture channels, filters, clock domains and permitted fields. The dictionary
+maps local IDs to static descriptions. The trailer declares final sequence
+numbers per producer, loss by channel, collection status and application
+outcome independently. Require a complete header before accepting data.
+
+Use length-delimited frames. A compact event is the following tuple:
+
+```text
+[producer, sequence, kind, invocation, work, attempt, clock, tick, links, outcome]
+```
+
+Unsigned integers use varints; kinds, outcomes and clocks use dictionary
+codes. Links are counted lists of `(role,producer,sequence)`. Zero denotes
+an absent optional ID. Optional length-delimited fields follow the tuple.
+Use local sequence numbers starting at one, assigned **before** dropping
+events. A production JSON view uses decimal strings for unbounded counters
+and ticks. The following small-number fixture uses decoded codes and
+`role:producer:sequence` links. Its header binds run R, dictionary D,
+producer 1 to the host, 2 to device stream A and 3 to device stream B.
+
+```json
+[
+  [1,1,"begin",10,7,0,"host",0,[],"pending"],
+  [1,2,"end",10,7,0,"host",4,["begin:1:1"],"ok"],
+  [1,3,"use",11,8,0,"host",5,["value:1:2"],"ok"],
+  [1,4,"use",12,9,0,"host",6,["value:1:2"],"ok"],
+  [1,5,"attempt",13,10,1,"host",7,[],"timeout"],
+  [1,6,"attempt",13,10,2,"host",17,["retry:1:5"],"ok"],
+  [1,7,"enqueue",14,11,0,"host",18,[],"accepted"],
+  [1,8,"enqueue",15,12,0,"host",19,[],"accepted"],
+  [2,1,"begin",14,11,0,"device0",100,["launch:1:7"],"pending"],
+  [3,1,"begin",15,12,0,"device0",105,["launch:1:8"],"pending"],
+  [3,2,"end",15,12,0,"device0",112,["begin:3:1"],"ok"],
+  [2,2,"end",14,11,0,"device0",120,["begin:2:1"],"ok"]
+]
+```
+
+Equivalent expanded JSON excerpts:
+
+```json
+[
+  {"producer":1,"sequence":"4","kind":"use","invocation":12,"work":9,"clock":"host","tick":"6","links":["value:1:2"],"outcome":"ok"},
+  {"producer":1,"sequence":"6","kind":"attempt","invocation":13,"work":10,"attempt":2,"clock":"host","tick":"17","links":["retry:1:5"],"outcome":"ok"},
+  {"producer":2,"sequence":"2","kind":"end","invocation":14,"work":11,"clock":"device0","tick":"120","links":["begin:2:1"],"outcome":"ok"}
+]
+```
+
+An invocation is one dynamic instance of a logical operation. A physical
+span starts at a `begin` event and ends by reference to its event ID.
+An optional `parent` links to the enclosing span. `use` records a consumer,
+not another evaluation. `attempt` here records a completed attempt; add a
+begin link when measuring latency. Record final logical outcomes separately
+when retry policy can change the result. An enqueue acknowledges submission
+only. The fixture gives one evaluation with two consumers, two attempts
+at one effect and two device completions.
+
+Within a sequential producer, sequence orders records. Across producers,
+follow explicit causal links. Validate unique IDs, acyclic links and
+compatible endpoints after assembling the run. Missing parents leave
+orphans, never invented roots. Keep the valid prefix on truncation;
+mark open spans unfinished. Reject incompatible majors. Skip unknown
+optional extensions by length; unknown required features or kinds make
+affected analyses incomplete. Expose gaps, malformed links and absent
+trailers. Never interpolate a missing result.
+
+Ticks carry a declared unit and clock domain. Wall time locates incidents;
+monotonic time measures host intervals. Virtual ticks include a simulation
+epoch. Only comparable device timestamps support overlap estimates. With
+one shared device clock in the fixture, work durations are 20 and 7 ticks,
+busy union 20, overlap 7. No host-to-device subtraction is justified.
+Report inclusive span duration; subtract the union of known synchronous
+children for self time only with complete comparable intervals.
+
+## Plan versus execution
+
+| Plan dictionary | Runtime evidence | Permitted conclusion |
+|---|---|---|
+| Variance: inline `mean`, then fuse subtract, square and sum into loop L | L completed in 8 µs, final scalar captured | One loop measurement. No component timings or centered array. A separately evaluated norm is a summary with its own cost. |
+| Same source, empty-input guard | Guard rejected input | L was eligible in the plan but never entered. A removed temporary has no runtime count. |
+| Batched attention: specialized product, causal softmax/value fusion, optional separate kernels | Work 11 dispatched fused for one batch; work 12 ran an independent product for another on stream B | Use the intervals above. Associate all fused sites with 11. No claim that dependent operations overlapped. |
+| Another shape or target lacks a supported fused path | Dispatcher recorded separate softmax and product with fallback reason; transfer completed | Count this fallback once, and bytes once per copy. An absent launch alone cannot establish fallback. |
+
+Record actual precision and target alongside the chosen variant. Distinguish
+inferred shapes, measured outputs, sampled summaries and reference values
+recomputed later. CUDA graph capture describes a template; count actual
+replays separately. If only graph-level completion is measured, leave
+per-kernel duration unknown. The [driver](../../src/composite/arrays/driver.rs)
+already distinguishes dispatch, graph capture, timing events and checked
+status reads. Do not insert synchronization just to fill a report.
+
+## Counting coverage
+
+Freeze an inventory from the selected entry, source revision and target
+before running. Report eligible counts, exclusions with reasons and unknowns.
+Use separate inventories for source sites, physical alternatives, contract
+cases and branch arms. A site is reached on entry, successful on return.
+For a complete interval, attempts = successes + failures + unfinished.
+Keep finite counters saturating with a visible overflow flag. Never infer
+exact totals from sampled spans. A separate intact counter channel can
+remain exact after diagnostic loss.
+
+For the seven non-input graph nodes of [day1](../../examples/day1.tes),
+the reference execution on `1 1 2` should yield:
+
+```text
+site                          attempted  ok  failed
+%1 frequencies                    1       1    0
+%2 descending keys                1       1    0
+%3 take 3                         1       0    1
+%4 product                        0       0    0
+%5–7 ascending pipeline           0       0    0
+reached 3/7; succeeded 2/7; observed length below boundary
+```
+
+On `1 2 3` all seven succeed, both products return 6. Together the runs
+exercise the `<3` and `=3` input-length categories at the first take.
+Generate `1 2 3 4` for `>3`. These are operation boundaries, not three
+source branches. For the successful variance example, report `L 1/1`,
+three mapped logical sites, independent site attempts unknown unless the
+lowering supplies an exact execution map. An empty loop is especially
+important: entering a loop does not establish an element was processed.
+
+Count distinct arms taken over declared eligible arms. Separate accepted
+and rejected preconditions, postconditions evaluated/pass/fail, and
+implication antecedents reached. Zero valid inputs means no postcondition
+evidence. A skipped proven check remains unexecuted. Remove proven
+unreachable arms only with a matching proof and stated assumptions; show
+the raw denominator too. List unavailable targets separately. Compare
+changed sites against the new inventory using the identity rules; show
+unmatched and ambiguous sites explicitly. An incomplete channel provides
+lower bounds only. Use gaps to suggest tests, never to certify a theorem.
