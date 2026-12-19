@@ -1,0 +1,1 @@
+f(xs) ← xs → positive → sort → take 4 → reverse

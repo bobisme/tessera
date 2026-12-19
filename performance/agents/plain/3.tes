@@ -1,0 +1,1 @@
+f(xs) ← xs → sort → reverse → take 7 → reverse
