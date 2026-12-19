@@ -1,0 +1,19 @@
+case	width	radius	classes	entries	selected	plan_ns	Rust	Moments	Histogram	Lookup	lean	source
+a1	23	3	4	0	Moments	1963412	4448	7862	11292	-	pass	f(x) ← ∑i,j (x[i] - x[j])² * (x[i] + x[j])²
+a2	23	3	7	0	Moments	31768	5391	9123	16429	-	pass	f(x) ← ∑i,j (x[i] - x[j])² * (x[i] * x[j])²
+a3	23	3	7	0	Moments	32028	11093	14128	18311	-	pass	f(x) ← ∑i,j (x[i] - x[j])² * (x[i] * x[i]² - x[j] * x[j]²)²
+b1	23	3	7	0	Moments	31907	8206	11474	18219	-	pass	f(x) ← ∑i,j (x[i]² - x[j]²)² * (x[i] - x[j])²
+b2	23	3	7	0	Moments	32309	5162	8124	14740	-	pass	f(x) ← ∑i,j x[i] * x[j] * (x[i] + x[j])² * (x[i] - x[j])²
+b3	23	3	7	0	Moments	31507	23850	14844	18403	-	pass	f(x) ← ∑i,j (((x[i] - x[j])²)²)²
+new1	25	2	4	226	Lookup	239941	3926	6550	8899	3503	pass	f(x) ← ∑i,j (x[i]*x[i]*x[i]*x[i] + x[i])*(x[j]*x[j]*x[j]*x[j] + x[j])
+new2	21	2	3	463	Lookup	684479	4631	8173	8422	3895	pass	f(x) ← ∑i,j (x[i]²-x[j]²)²
+new3	15	2	5	0	Histogram	222004	13763	14868	11969	-	pass	f(x) ← ∑i,j (((x[i]-x[j])²)²)²
+new4	29	3	6	1219	Lookup	1929271	3334	6502	12936	3724	pass	f(x) ← ∑i,j (x[i]*x[i]*x[i]*x[i] - x[i])*(x[j]*x[j]*x[j]*x[j] - x[j])
+new5	22	1	2	23	Lookup	28884	4637	8182	5845	4334	pass	f(x) ← ∑i,j (x[i]²-x[j]²)²
+new6	13	3	7	0	Moments	31618	13808	14923	18075	-	pass	f(x) ← ∑i,j (((x[i]-x[j])²)²)²
+new7	24	1	2	25	Lookup	43416	3933	8173	5218	3553	pass	f(x) ← ∑i,j (x[i]*x[i]*x[i]*x[i] + x[i])*(x[j]*x[j]*x[j]*x[j] + x[j])
+new8	14	2	3	211	Lookup	198558	4635	7050	8652	4123	pass	f(x) ← ∑i,j (x[i]²-x[j]²)²
+new9	12	3	7	0	Moments	32689	13778	14832	17878	-	pass	f(x) ← ∑i,j (((x[i]-x[j])²)²)²
+new10	16	1	2	17	Lookup	39260	3634	5984	5108	3559	pass	f(x) ← ∑i,j (x[i]*x[i] + x[i])*(x[j]*x[j] + x[j])
+new11	12	3	4	2029	Lookup	547684	4635	7062	10206	4126	pass	f(x) ← ∑i,j (x[i]²-x[j]²)²
+new12	13	1	3	183	Lookup	150897	13765	15084	8667	3524	pass	f(x) ← ∑i,j (((x[i]-x[j])²)²)²
