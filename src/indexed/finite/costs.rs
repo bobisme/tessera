@@ -18,7 +18,10 @@ type Features = [u64; 6];
 type Sample = (Features, [u64; 3]);
 
 #[derive(Default)]
-pub struct WindowCosts(Vec<Sample>);
+pub struct WindowCosts {
+    samples: Vec<Sample>,
+    first_win: Option<u64>,
+}
 
 fn features(p: &Plan<'_>, xs: &[i64], width: usize) -> Option<Features> {
     if p.fields.len() != 1 || p.fields[0].axes != 2 || width == 0 || width > xs.len() {
@@ -55,6 +58,14 @@ fn features(p: &Plan<'_>, xs: &[i64], width: usize) -> Option<Features> {
 }
 
 impl WindowCosts {
+    fn refresh(&mut self) {
+        self.first_win = self
+            .samples
+            .iter()
+            .filter(|(_, ns)| Self::choose(*ns) != WindowStrategy::Powers)
+            .map(|(k, _)| k[4])
+            .min();
+    }
     /// Record median end-to-end nanoseconds for each strategy in ALL order.
     pub fn observe(
         &mut self,
@@ -70,17 +81,18 @@ impl WindowCosts {
         if ns.contains(&0) {
             return Err("expected positive times".into());
         }
-        if let Some(row) = self.0.iter_mut().find(|r| r.0 == key) {
+        if let Some(row) = self.samples.iter_mut().find(|r| r.0 == key) {
             row.1 = ns;
-        } else if self.0.len() < 4096 {
-            self.0.push((key, ns));
+        } else if self.samples.len() < 4096 {
+            self.samples.push((key, ns));
         } else {
             return Err("cost library full".into());
         }
+        self.refresh();
         Ok(())
     }
     pub fn save(&self) -> String {
-        serde_json::to_string(&(1, &self.0)).unwrap()
+        serde_json::to_string(&(1, &self.samples)).unwrap()
     }
     pub fn load(text: &str) -> Result<Self, String> {
         if text.len() > 1_048_576 {
@@ -96,14 +108,19 @@ impl WindowCosts {
         {
             return Err("invalid window cost library".into());
         }
-        Ok(Self(rows))
+        let mut model = Self {
+            samples: rows,
+            first_win: None,
+        };
+        model.refresh();
+        Ok(model)
     }
     // Nearest observed workload with matching sampled alphabet shape.
     // Compare relative sizes; use u128 so even corrupt hints cannot overflow.
     fn estimate(&self, k: Features) -> Option<[u64; 3]> {
         let relative = |a: u64, b: u64| 100 * a.abs_diff(b) as u128 / a.max(b).max(1) as u128;
         let (key, ns) = self
-            .0
+            .samples
             .iter()
             .filter(|(x, _)| x[2..4] == k[2..4])
             .min_by_key(|(x, _)| {
@@ -128,13 +145,21 @@ impl WindowCosts {
             WindowStrategy::Powers
         }
     }
+    /// Actual dispatch decision, including the cheap length check. `predict`
+    /// can still be used to inspect all estimates below this threshold.
+    pub fn select(&self, q: &Plan<'_>, xs: &[i64], width: usize) -> WindowStrategy {
+        if self.first_win.is_none_or(|n| (xs.len() as u64) < n / 2) {
+            return WindowStrategy::Powers;
+        }
+        features(q, xs, width)
+            .and_then(|k| self.estimate(k))
+            .map_or(WindowStrategy::Powers, Self::choose)
+    }
     pub fn windows(&self, p: &Program, xs: &[i64], width: usize) -> Result<Vec<i64>, String> {
         let Some(q) = p.plan() else {
             return p.windows(xs, width);
         };
-        let strategy = features(&q, xs, width)
-            .and_then(|k| self.estimate(k))
-            .map_or(WindowStrategy::Powers, Self::choose);
+        let strategy = self.select(&q, xs, width);
         q.try_strategy(xs, width, strategy)
     }
 }
