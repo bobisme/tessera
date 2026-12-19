@@ -1,0 +1,13 @@
+# Blind rolling-state exam
+
+Freeze the optimizer, training sources, harness and scoring before two independent agents author three problems each. They may see the task brief and their own work only. Each supplies a Tessera source and a specialized Rust comparator. Keep all six first submissions, including unsupported inputs, proof failures and regressions. Publish harness corrections and reuse the first seed. No training or tuning on exam cases.
+
+## Author brief
+
+Submit `1.tes` through `3.tes` and paired `1.rs` through `3.rs` in the assigned directory. Each program returns one integer per complete sliding window. Write a single ordered pair sum over that window, `f(x) ← ∑i,j EXPRESSION`. Both indices independently visit every entry, including the diagonal. Use only `x[i]`, `x[j]`, `+`, `-`, `*`, parentheses and postfix `²`. Include both indices. No literals or implicit multiplication. Total degree at most eight. Choose distinct, mathematically interesting tasks with a plausible use. Describe them in `notes.md`. Do not inspect the optimizer, training, judge or other submissions. Supply efficient Rust `pub fn solve(xs:&[i64],w:usize)->Vec<i64>` using the standard library, assuming values −3 to 3 and width 23. Test your own Rust if desired. Do not commit.
+
+## Scores
+
+Use a single seeded input of 4,096 readings in −3…3, width 23. Check every output against ordered source execution. Check the interpreter on short windows and extreme inputs separately. Compare the hand loop, the existing moment plan, and new plans: untrained four trials, learned four trials, learned 256 trials. A trial attempts one invertible change of coordinates. Rank using only cumulative reductions of the training cost estimate. The estimate is three per changing sum plus one per monomial in its update and two per readout term. Record active sums, costs, attempts, search time, Lean checks and warm execution time. Count a new compression only when a plan has fewer changing sums than the untrained four-trial plan. Report equal-budget regressions too.
+
+Generate standalone Rust for the new plans. Measure median ns per call over eleven rotated batches of 16 calls on CPU 8, `rustc -O`. Include input guard and allocation; omit compilation and proof checking. The existing `Plan::windows` returns nested vectors, so its timings include flattening. The specialist trusts the input range. Time only correct paths. Independently replay each distinct Lean export per task with a 30-second limit. A proof checks integer identities and the ordered fold given evidence, with a generic update law. It does not certify the Rust implementation or search. An unseen instance of this restricted polynomial grammar cannot establish discovery outside it.

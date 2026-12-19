@@ -186,6 +186,58 @@ impl Program {
 }
 
 impl WindowState<'_> {
+    /// Standalone guarded kernel. On None replay the original ordered
+    /// windows. A common envelope covers source, updates and readout.
+    pub fn rust(&self) -> String {
+        let field = &self.plan.fields[0];
+        let mut degree = field.degree;
+        let mut scale = field.scale;
+        let mut mass = [1u128; plan::MAX_DEGREE + 1];
+        let mut powers = [0usize; plan::MAX_DEGREE + 1];
+        let mut setup = String::new();
+        let mut update = String::new();
+        for (&k, f) in &self.basis.features {
+            powers[k] = *f.keys().next_back().unwrap();
+            mass[k] = f.values().map(|c| c.unsigned_abs() as u128).sum();
+            scale = scale.max(mass[k]);
+            degree = degree.max(powers[k]);
+            write!(setup, "let mut s{k}=0i64; let f{k}=|x:i64| 0i64").unwrap();
+            for (i, c) in f {
+                write!(setup, "+({c}i64)*x.pow({i})").unwrap();
+            }
+            writeln!(setup, "; for &x in &xs[..width]{{s{k}+=f{k}(x);}}").unwrap();
+            writeln!(update, "s{k}-=f{k}(xs[i-1]); s{k}+=f{k}(xs[i+width-1]);").unwrap();
+        }
+        let mut answer = String::from("0i64");
+        let mut sum = 0u128;
+        for (&(i, j), &c) in &self.basis.readout {
+            degree = degree.max(powers[i] + powers[j]);
+            sum = sum.saturating_add(
+                (c.unsigned_abs() as u128)
+                    .saturating_mul(mass[i])
+                    .saturating_mul(mass[j]),
+            );
+            write!(answer, "+({c}i64)*s{i}*s{j}").unwrap();
+        }
+        scale = scale.max(sum);
+        format!(
+            r#"pub fn sliding(xs:&[i64],width:usize)->Option<Vec<i64>>{{
+    if width==0{{return None;}}
+    if width>xs.len(){{return Some(vec![]);}}
+    let m=xs.iter().map(|x|x.unsigned_abs()).max().unwrap_or(1).max(1) as u128;
+    if {scale}u128.saturating_mul(m.saturating_pow({degree})).saturating_mul((width as u128).saturating_pow(2))>i64::MAX as u128{{return None;}}
+    let s0=width as i64; let _=s0;
+    {setup}
+    let mut out=Vec::with_capacity(xs.len()-width+1);
+    for i in 0..=xs.len()-width{{
+        if i>0{{{update}}}
+        out.push({answer});
+    }}
+    Some(out)
+}}
+"#
+        )
+    }
     pub fn lean(&self) -> Result<String, String> {
         let coordinate = |k| {
             if k == 0 {
