@@ -6,7 +6,8 @@ fn main() -> Result<(), String> {
     let args = env::args().collect::<Vec<_>>();
     let train = args[1] == "train";
     let structural = args[1] == "structure";
-    assert!(train || structural || args[1] == "exam");
+    let compose = args[1] == "compose";
+    assert!(train || structural || compose || args[1] == "exam");
     let out = Path::new(&args[3]);
     fs::create_dir(out).unwrap();
     let mut book = if train {
@@ -15,8 +16,37 @@ fn main() -> Result<(), String> {
         LawBook::load(&fs::read_to_string(&args[4]).unwrap())?
     };
     let cold = LawBook::default();
+    let second = if compose {
+        LawBook::load(&fs::read_to_string(&args[5]).unwrap())?
+    } else {
+        LawBook::default()
+    };
+    let first = if compose {
+        LawBook::load(&book.save())?
+    } else {
+        LawBook::default()
+    };
+    let start = Instant::now();
+    let left = first.pairs();
+    let left_ns = start.elapsed().as_nanos();
+    let start = Instant::now();
+    let right = second.pairs();
+    let right_ns = start.elapsed().as_nanos();
+    if compose {
+        eprintln!(
+            "A: {} patterns in {left_ns} ns\nB: {} patterns in {right_ns} ns",
+            left.patterns(),
+            right.patterns()
+        );
+    }
     let cases = fs::read_to_string(&args[2]).unwrap();
-    let extra = if structural { "\tdegree" } else { "" };
+    let extra = if structural {
+        "\tdegree"
+    } else if compose {
+        "\tparts"
+    } else {
+        ""
+    };
     println!(
         "case\tarm\tbudget\tobservations\ttransfer\trejected{extra}\tsearch_ns\tstatus\tlean_ms\trun_ns\tformula"
     );
@@ -28,6 +58,19 @@ fn main() -> Result<(), String> {
         let expected = p.reference(&xs)?;
         let arms = if train {
             &[("train", 64)][..]
+        } else if compose {
+            &[
+                ("forced", 16),
+                ("singleA", 16),
+                ("singleB", 16),
+                ("pairA", 16),
+                ("pairB", 16),
+                ("forced", 64),
+                ("singleA", 64),
+                ("singleB", 64),
+                ("pairA", 64),
+                ("pairB", 64),
+            ][..]
         } else if structural {
             &[
                 ("cold", 16),
@@ -47,6 +90,10 @@ fn main() -> Result<(), String> {
             let discover = || {
                 let oracle = |x: &[i64]| p.reference(x).map(|v| v[0]);
                 match arm {
+                    "pairA" => left.discover(budget, oracle),
+                    "pairB" => right.discover(budget, oracle),
+                    "singleA" => first.discover_structured(budget, oracle),
+                    "singleB" => second.discover_structured(budget, oracle),
                     "forced" => cold.discover_homogeneous_first(budget, oracle),
                     "structure" => book.discover_structured(budget, oracle),
                     "warm" => book.discover(budget, oracle),
@@ -61,6 +108,15 @@ fn main() -> Result<(), String> {
             let ns = time.elapsed().as_nanos() / 50;
             let degree = if structural {
                 format!("\t{}", report.homogeneous_degree.unwrap_or_default())
+            } else if compose {
+                format!(
+                    "\t{}",
+                    report
+                        .composition
+                        .map_or("-".to_string(), |[(a, i), (b, j)]| format!(
+                            "{a}*{i},{b}*{j}"
+                        ))
+                )
             } else {
                 String::new()
             };
