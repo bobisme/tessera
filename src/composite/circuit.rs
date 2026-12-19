@@ -252,21 +252,35 @@ impl Circuit {
         )
     }
     pub fn native(&self, slot: usize, fmt: &str) -> String {
-        let width = self.shrink + 1 - self.factors.iter().map(|p| p.0).sum::<usize>();
+        // Inline small stages into the initial vectorized pass. Expanding
+        // one factor doubles absolute mass, already covered by check().
+        let mut taps = self.taps.clone();
+        let mut remaining = self.factors.as_slice();
+        while taps.len() <= 4
+            && let Some((&(d, s), rest)) = remaining.split_first()
+        {
+            for i in 0..taps.len() {
+                let (offset, c) = taps[i];
+                taps.push((offset + d, c * s));
+            }
+            remaining = rest;
+        }
+        taps.sort_unstable();
+        let width = self.shrink + 1 - remaining.iter().map(|p| p.0).sum::<usize>();
         let mut code = format!(
             "pub fn kernel(xs:&[i64])->Option<String>{{\n\
           if let Some(v{slot})=shift_values(xs){{return Some(format!({fmt:?}));}}\n\
           checked(xs)\n}}\n\
           fn shift_values(xs:&[i64])->Option<Vec<i64>>{{\n\
-          if xs.iter().map(|x|x.unsigned_abs()).max().unwrap_or(0)>{}u64{{return None;}}\n\
+          if xs.iter().fold(false,|bad,x|bad | (x.unsigned_abs()>{}u64)){{return None;}}\n\
           let mut v:Vec<i64>=xs.windows({width}).map(|x|0i64",
             self.limit
         );
-        for (k, c) in &self.taps {
+        for (k, c) in taps {
             write!(code, "+({c}i64)*x[{k}]").unwrap();
         }
         code.push_str(").collect();\n");
-        for &(d, s) in &self.factors {
+        for &(d, s) in remaining {
             let op = if s == 1 { "+" } else { "-" };
             writeln!(code,"let n=v.len().saturating_sub({d});\nfor i in 0..n{{v[i]=v[i]{op}v[i+{d}];}}\nv.truncate(n);").unwrap();
         }

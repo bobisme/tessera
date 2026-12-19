@@ -39,6 +39,7 @@ fn compile(source: &str, extra: &str) -> std::process::Output {
 fn compiled_circuits_agree_with_checked_graph() {
     for source in [
         OVERLAP,
+        &OVERLAP.replace("16", "32").replace(" 8", " 16"),
         &OVERLAP.replace("total + change", "total - change"),
         "f(x) ←\n  a ← x → windowSum 8\n  a - a",
     ] {
