@@ -509,6 +509,46 @@ theorem equivalent (cert : Cert out 1 (fun _ => none) xs ys) (ops : Ops) (s : St
     run ops out 1 s xs = run ops out 1 s ys :=
   sound ops cert (fun _ => rfl)
 
+-- The selection fragment uses exactly one opaque operation: frequencies.
+-- All other tags fail, so a successful run cannot hide an unsupported step.
+def selectionOps : Ops
+  | 0, .vec input, _ => some (.rows (frequencyRows input))
+  | _, _, _ => none
+
+def initial (input : List Int) : Store :=
+  fun i => if i = 0 then .vec input else .other 0
+
+theorem advance {node : Node} {v : Value} {answer : List (List Nat × Value)}
+    (ok : step selectionOps a node = some v)
+    (rest : run selectionOps out (n+1) (put a n v) xs = some answer) :
+    run selectionOps out n a (node :: xs) = some answer := by
+  rw [run, ok]
+  exact rest
+
+theorem observed {k : Nat} {source result : List Int}
+    (ok : strict k source = some result) :
+    observe k (.vec source) = some (.vec result) := by
+  simp [observe, ok]
+
+theorem keys {d : Bool} {input : List Int} {rows : List Row} {k : Nat}
+    (ranked : Flow.Ranked d input rows) (h : k ≤ (firstKeys input).length) :
+    let result := (rows.map Prod.fst).take k
+    strict k (rows.map Prod.fst) = some result ∧
+      result.length = k ∧ FrequencyResult d input result := by
+  simpa [strict, strictKeys, List.map_take] using Flow.takeKeys ranked h
+
+theorem nested {k cap : Nat} {source : List Int} (fit : k ≤ cap)
+    (large : strict cap source = some (source.take cap))
+    (small : strict k source = some (source.take k)) :
+    strict k (source.take cap) = some (source.take k) := by
+  have enough : cap ≤ source.length := by
+    by_cases h : cap ≤ source.length
+    · exact h
+    · simp [strict, h] at large
+  have eq := projectPrefix fit enough
+  rw [large, small] at eq
+  exact eq
+
 end Graph
 
 end StableTop

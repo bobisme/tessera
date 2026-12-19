@@ -427,3 +427,13 @@
 1797669022644060	tessera-dni	itc:AQ		item.move	bn-xwf	{"reason":"StableTop.Graph.equivalent proves equality of ordered observations and eager failure over arbitrary initial stores and partial opaque operations; Lean 4.36.0 warnings-as-errors passed.","state":"done"}	blake3:VeBXpKEbG5dq0r2O3Ea_iteRQqcxtKXVDUISkWnHmA0
 1797669265068172	tessera-dni	itc:AQ		item.move	bn-1dm	{"reason":"Lean checked 35 graphs and 33 prefix rewrites; 14 altered certificates rejected. Independent exports replayed with allowlisted axioms. Median 9 ms warm over 25 pipelines. 120 release tests including Lean passed; Clippy, formatting and diff checks passed.","state":"done"}	blake3:vwrmynlyhieU9zx6xtRpTdhhpfQH4ugZJ41vp5O_Anw
 1797669265080902	tessera-dni	itc:AQ		item.move	bn-uqk	{"reason":"auto-completed: all children of bn-uqk are done","state":"done"}	blake3:KJFRieqjTXViNNJ29adWVyCDTUuAFhIWjgsc-XDg3GE
+1797669593332734	tessera-dni	itc:AQ		item.create	bn-1xi	{"kind":"goal","labels":["spike24"],"title":"Certify synthesized optimized results against declared selection contracts in one Lean theorem"}	blake3:gpT6PaaxVtwfVZTRiCVCgPsqiWK2TJak-OlpP_2FYhs
+1797669603397091	tessera-dni	itc:AQ		item.move	bn-1xi	{"state":"doing"}	blake3:F5oSZNeIBv46SCh16gmrFD0HDly3pm4KFKqDVAjw8Ns
+1797669603401018	tessera-dni	itc:AQ		item.assign	bn-1xi	{"action":"assign","agent":"tessera-dni"}	blake3:WgLVPRSRBEZHXNa6RmfY6ThayWWJPq8FN9Td3wDXqJU
+1797669603513933	tessera-dni	itc:AQ		item.create	bn-khb	{"kind":"task","parent":"bn-1xi","title":"Compose graph equivalence, execution and all ordered output promises for admitted inputs"}	blake3:HBUXLxANpTYvSqVCh6S3y3vm8PONgeyD2DYCbTuHwoU
+1797669603525385	tessera-dni	itc:AQ		item.create	bn-3ny	{"kind":"task","parent":"bn-1xi","title":"Add fail-closed certified synthesis, portable export and adversarial linkage tests"}	blake3:eUDaRwrmMhthhRyouo8Z9fJUnOKzZ_wDPYwbscAX5nE
+1797669615487897	tessera-dni	itc:AQ		item.move	bn-khb	{"state":"doing"}	blake3:wx_REQ4nsrQgPGAcgQJLgBc3dClBpm-Uau8ipgZt03M
+1797669615493487	tessera-dni	itc:AQ		item.assign	bn-khb	{"action":"assign","agent":"tessera-dni"}	blake3:Vr0dJix6rZ6v3XOdA19CeGZpDxufMkhdhbUTEmSilyE
+1797669640566010	tessera-dni	itc:AQ		item.move	bn-3ny	{"state":"doing"}	blake3:zWejDDGTssH_JDh_03rdMMfaX3X4o7LkpBHFcc4f3kk
+1797669640578943	tessera-dni	itc:AQ		item.assign	bn-3ny	{"action":"assign","agent":"tessera-dni"}	blake3:ekT_LS4iFYt0X7qK3K38Ck8Y68frH733CmqqpT3XXks
+1797669770694640	tessera-dni	itc:AQ		item.move	bn-khb	{"reason":"Composed concrete graph equivalence with successful reference execution and all entry goals. Lean 4.36.0 independently replayed ordinary, positive and projected frequency exports.","state":"done"}	blake3:H2GO2OlRPgv6z2y0HmSp0E5oQ8z-uMwl-fcjNreDtyk

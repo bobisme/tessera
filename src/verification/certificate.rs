@@ -3,6 +3,14 @@
 use super::{Claim, Graph, Op, VectorOp};
 use crate::numeric::Binary;
 use std::fmt::Write;
+mod selection;
+
+struct Plan {
+    fields: String,
+    before: String,
+    after: String,
+    proof: String,
+}
 
 fn original(op: &Op, src: usize) -> String {
     match op {
@@ -50,6 +58,10 @@ impl Graph {
     /// A closed Lean proof script for the current graph. Only the worker
     /// supplies imports; exported files include their own import header.
     pub fn certificate(&self) -> String {
+        self.proof_plan().equivalence()
+    }
+
+    fn proof_plan(&self) -> Plan {
         let mut choices = vec![None; self.nodes.len()];
         for site in self.obligations() {
             choices[site.producer - 1] = Some(site.claim);
@@ -75,13 +87,29 @@ impl Graph {
             after.push(choice.map_or_else(|| op.clone(), |c| optimized(c, node.source)));
             before.push(op);
         }
+        Plan {
+            fields,
+            before: before.join(", "),
+            after: after.join(", "),
+            proof,
+        }
+    }
+}
+
+impl Plan {
+    fn equivalence(&self) -> String {
+        let Self {
+            fields,
+            before,
+            after,
+            proof,
+        } = self;
         format!(
             "open StableTop\n\n-- Fields: UTF-8 bytes and slot. Slot zero is the input.\n\
             theorem tesseraProof0 (ops : Graph.Ops) (s : Graph.Store) :\n    \
             Graph.run ops [{fields}] 1 s [{}] =\n    \
             Graph.run ops [{fields}] 1 s [{}] := by\n{proof}  exact Graph.Cert.done (by decide)\n",
-            before.join(", "),
-            after.join(", ")
+            before, after
         )
     }
 }
