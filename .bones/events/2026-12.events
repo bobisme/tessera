@@ -437,3 +437,5 @@
 1797669640566010	tessera-dni	itc:AQ		item.move	bn-3ny	{"state":"doing"}	blake3:zWejDDGTssH_JDh_03rdMMfaX3X4o7LkpBHFcc4f3kk
 1797669640578943	tessera-dni	itc:AQ		item.assign	bn-3ny	{"action":"assign","agent":"tessera-dni"}	blake3:ekT_LS4iFYt0X7qK3K38Ck8Y68frH733CmqqpT3XXks
 1797669770694640	tessera-dni	itc:AQ		item.move	bn-khb	{"reason":"Composed concrete graph equivalence with successful reference execution and all entry goals. Lean 4.36.0 independently replayed ordinary, positive and projected frequency exports.","state":"done"}	blake3:H2GO2OlRPgv6z2y0HmSp0E5oQ8z-uMwl-fcjNreDtyk
+1797669869735300	tessera-dni	itc:AQ		item.move	bn-3ny	{"reason":"Certified 26 synthesized graphs and rejected eight theorem edits; median 35.2 ms warm. Verified CLI atomicity and learned helper synthesis. All 124 release tests including Lean passed; Clippy, formatting and diff checks passed.","state":"done"}	blake3:SdsB1Z-snmUyuGPNvNE3yjhjrm1zVAJTgEs4ngEvLGk
+1797669869738370	tessera-dni	itc:AQ		item.move	bn-1xi	{"reason":"auto-completed: all children of bn-1xi are done","state":"done"}	blake3:h4h9JA7WUs9SxHK4lui2Thld151rR9UvMfIU7FbpCHw
