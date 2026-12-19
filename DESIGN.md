@@ -61,6 +61,31 @@ same definitions the editor displays.
    it without adding logging calls. Make capture optional, bounded and
    subject to explicit permissions. Say when the evidence runs out.
 
+## One program, several views
+
+The [original language sketch](notes/brainstorm.md#one-program-three-views)
+asks whether a person editing a pipeline, someone reading glyphs and an
+agent inspecting a graph can reason about the same program. The
+[frequency pipeline](examples/day1.tes), its [glyph form](examples/day1-glyph.tes) and
+the [session API](verification/session.md) give us a first test.
+
+**Proposal.** Keep the author's `.tes` file authoritative. Generate
+alternate views from the same resolved graph, with links back to source.
+Viewing a glyph expansion and dismissing it must leave every byte alone.
+Applying an edit must preserve unaffected comments, bindings and contracts.
+Reparse the proposed diff and show any change to sharing, failure order or
+public results before acceptance. Refuse stale or ambiguous source edits.
+Opening a file must never run application effects.
+
+Give each primitive one reference entry for its argument order, type,
+shape, tie and empty-input rules, checked failures and applicable laws.
+Use it for glyph hover, documentation and agent queries. For `take 3`,
+show the required length and follow it back through ranking to **three
+distinct input keys**. Compare edits by first-pass correctness, repair
+steps and total tokens including context and tool replies. The
+[token experiment](notes/brainstorm.md#what-a-glyph-costs) gives us a
+reason to retain readable names even when a glyph is shorter on screen.
+
 ## Definitions and specifications
 
 **Decision.** One source format, `.tes`. The order is documentation,
@@ -95,6 +120,36 @@ separate question: can multiplication overflow? The checker should report
 both answers. A predicate outside a prover's supported fragment remains
 visible as an outstanding obligation.
 
+### What does the contract determine?
+
+Extend the [existing completeness checks](verification/README.md#spike-9-specification-completeness)
+to let a reader select a field or calculation of interest. For a pure
+function, report these [four questions](notes/brainstorm.md#let-the-language-check-the-question)
+independently:
+
+1. **Domain:** can we exhibit an input satisfying the requirements?
+2. **Existence:** does every admitted input have at least one legal result?
+3. **Determination:** do all legal results for the same input agree on
+   the selected value?
+4. **Implementation:** does the body meet the promises? Report successful
+   return, failure and termination obligations separately.
+
+For example, suppose a specification ranks keys by frequency but leaves
+ties open. On `[5,5,2,2,3,3,1,7]` the three most frequent keys are
+`5,2,3` in some order. Their product is always `30`. For the least
+frequent keys, both `[1,7,2]` and `[1,7,5]` are legal, giving `14` and
+`35`. Show the two witnesses and ask which behavior the author wants.
+The existing `keysByCount` primitive already breaks ties by first
+appearance; the ambiguity belongs to the hypothetical contract.
+
+Agreement on this input says nothing about all inputs. An empty set of
+legal results is a contradiction, never evidence of a determined answer.
+Samples can refute determination; agreement within a candidate pool
+must state the pool and bounds. Keep `inconclusive` when search runs out.
+An editor selection narrows the question being asked. It cannot weaken
+the public contract or grant an optimizer permission to change other
+outputs, checked failures or effects.
+
 ### Holes and synthesis
 
 **Decision.** `← ?` marks a missing implementation. A file can contain
@@ -117,6 +172,15 @@ It must name the unresolved dependency. A reachable hole prevents
 execution or an executable build. Unrelated completed definitions remain
 usable. A typed hole without a sufficient contract may have many possible
 implementations; report the missing information.
+
+**Preserve the identity of a missing definition.** Reuse one candidate
+implementation at all its call sites. Independent holes remain distinct
+even when their signatures match. In the [shared tie-order example](notes/brainstorm.md#run-a-program-with-a-hole-in-it),
+all four keys `[2,3,5,7]` tie. With one shared tie order, the two products
+agree and their difference is zero. Choosing orders independently permits
+`105 − 30 = 75`. Check this distinction through formatting, inlining and
+graph edits. This is analysis of possible completions; ordinary execution
+still rejects reachable holes.
 
 **Proposed workflow:**
 
@@ -667,6 +731,31 @@ about reference semantics, successful tests on a GPU and a proof of
 equivalence to generated code are three different results. Never merge
 them into a confidence score. See [existing verification
 boundaries](verification/README.md).
+
+## Explaining a plan
+
+**Proposal.** An explanation should cover the rejected alternative as well
+as the selected plan. Show which result needs which input facts, the laws
+and assumptions a rewrite uses, and a concrete counterexample when one is
+known. For example, ascending and descending rankings can share a count
+table. Reversing an ascending ranking also reverses equal-count groups.
+`[2,3,5,7]` changes the selected product from 30 to 105.
+
+Keep application promises, implementation evidence and optional optimizer
+assumptions separate. An optimizer may suggest a guard or a stronger
+precondition, but only an explicit contract edit can narrow the public
+domain. An exact mathematical sum ignores order; a checked integer fold
+can overflow in one order and succeed in another. Preserve the original
+behavior or use a checked fallback. Label modeled costs, established
+bounds and measured timings separately, including index construction and
+reuse costs. See [rewrites and their assumptions](notes/brainstorm.md#rewrites-that-remember-their-assumptions).
+
+For compiler tests, generate small **well-typed programs** as well as
+inputs. Compare the reference and each eligible plan on ordered results,
+first failures and effects. Shrink the program and the input together,
+retaining the triggering plan and failure. A per-run witness establishes
+one case. Symmetry-reduced tests cover a larger domain only if the symmetry
+is established for both implementations under the actual numeric policy.
 
 ## Tools and sequencing
 

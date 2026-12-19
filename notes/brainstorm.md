@@ -1,6 +1,22 @@
 # Tessera (᛭) — an array language for humans and language models
 
-*Design notes, December 2026. The [Rust interpreter spike](../README.md) runs both Day 1 views. Other syntax is illustrative. No compiler or benchmark results for Tessera exist yet.*
+*Historical design notes, December 2026. These sketches predate much of
+the compiler. See the [runnable examples](../README.md), [current design](../DESIGN.md)
+and [performance experiments](../performance/README.md) for current status.*
+
+**Ideas carried forward.** The working design now covers [editable source
+and derived views](../DESIGN.md#one-program-several-views), [what a contract
+determines](../DESIGN.md#what-does-the-contract-determine), [shared holes](../DESIGN.md#holes-and-synthesis)
+and [why a plan was rejected](../DESIGN.md#explaining-a-plan). The examples
+below retain their original notation and experimental scope.
+
+**Worth testing after modules.** Try [bidirectional text formats](#parsing-is-a-view)
+on the word-count and parsing workloads. Require a round-trip property
+and a useful field-level error before introducing any new syntax. Compare
+[incremental previews](#ask-the-same-question-of-the-data) with full
+recomputation over a recorded editing session, including setup cost.
+Keep [specialized representations](#compute-without-decompressing) as
+planner experiments until they beat the simple plan on unseen workloads.
 
 [Language sketch](#one-program-three-views) · [Laws and plans](#part-two-the-structure-underneath) · [Holes, questions and edits](#part-three-what-would-change-the-answer) · [Built-in verification](#part-four-what-do-the-laws-guarantee) · [Representations and observers](#part-five-representations-that-collapse-the-work)
 

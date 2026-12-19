@@ -6,6 +6,7 @@ Run from any directory with Python 3.11+. No network, toolchain or GPU needed.
 from collections import Counter, deque
 from itertools import permutations
 import json
+from math import prod
 from pathlib import Path
 import statistics
 import unittest
@@ -32,6 +33,23 @@ def instantiate(definition, arguments):
 
 
 class DesignCases(unittest.TestCase):
+    def test_tie_order_determination(self):
+        top = list(permutations([5, 2, 3]))
+        self.assertEqual({prod(order) for order in top}, {30})
+        self.assertEqual({7 * order[0] for order in top}, {14, 21, 35})
+        keys = [2, 3, 5, 7]
+        counts = Counter(keys)
+
+        def product(order, descending):
+            return prod(sorted(order, key=counts.get, reverse=descending)[:3])
+
+        orders = list(permutations(keys))
+        shared = {product(t, True) - product(t, False) for t in orders}
+        independent = {product(t, True) - product(u, False)
+                       for t in orders for u in orders}
+        self.assertEqual(shared, {0})
+        self.assertIn(75, independent)
+
     def test_per_call_dimensions(self):
         def mean_call(module, n):
             return instantiate(f"{module}.mean", [("xs", "n", (n,))])

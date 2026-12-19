@@ -1,14 +1,14 @@
 # Tessera
 
-Tessera is an experimental **array programming language for humans and AI agents**. Write a calculation as a pipeline, inspect every intermediate value, or describe the result you want and ask Tessera to find a program that produces it.
+Tessera is an experimental **array programming language for humans and AI agents**. Write a calculation as a pipeline, inspect the typed graph behind it, or describe the result you want and ask Tessera to find a program that produces it.
 
-The language has three goals:
+**How fast can the clearest version run?** A program that sorts an entire array and takes three elements can keep just three candidates. Tessera can show you why that works, which assumptions it needs and, for supported programs, a machine-checked proof.
 
-- **Keep array programs short and readable.** Name a shared value when it helps. Use compact array notation when the pattern is clearer in symbols.
-- **Make every step inspectable.** People and agents should be able to follow the same typed graph from source to result, see where a calculation can fail, and understand why an optimization applies.
-- **Make verification cheap enough to use on every edit.** State guarantees alongside the program. Let Tessera find counterexamples, generate proofs and check that a faster implementation preserves behavior.
+**Today:** the Rust toolchain interprets array programs, compiles supported workloads for CPUs and NVIDIA GPUs, and offers synthesis and verification for selected parts of the language. The [batched Transformer](GPU.md#batched-training-on-tiny-shakespeare) already expresses the model and gradients in Tessera. A [Python driver](examples/batched.py) handles text, sampling and checkpoints.
 
-[Command guide](GUIDE.md) · [Types and shapes](TYPES.md) · [Agent and editor API](verification/session.md) · [Proofs](verification/README.md) · [Performance](performance/README.md) · [Language design](DESIGN.md) · [Early design notes](notes/brainstorm.md)
+**Direction:** a general-purpose array language in which you can write that driver too, inspect its effects and reproduce failures in a simulated environment. [Modules, packages and unified specifications](#where-tessera-is-going) come first.
+
+[Run an example](#run-it) · [Command guide](GUIDE.md) · [Types](TYPES.md) · [Arrays](ARRAYS.md) · [Agent and editor API](verification/session.md) · [Proofs](verification/README.md) · [Performance](performance/README.md) · [Design](DESIGN.md)
 
 ## What Tessera looks like
 
@@ -33,10 +33,7 @@ Read this one from right to left. `⊕⧻` counts, `⍖` and `⍏` rank the keys
 
 ### Run it
 
-With a current stable Rust toolchain, run these commands from the repository root. The interpreter works without Lean.
-
-The CPU is the default. [Optional GPU compilation](GPU.md) emits PTX for
-NVIDIA GPUs without requiring the CUDA Toolkit.
+Run from the repository root with a current stable Rust toolchain. CPU execution needs neither Lean nor CUDA. [Optional NVIDIA GPU compilation](GPU.md) emits PTX without requiring the CUDA Toolkit.
 
 ```sh
 printf '5 5 2 3 3 3 1 7\n' | cargo run -q -- run examples/day1.tes
@@ -44,6 +41,14 @@ printf '5 5 2 3 3 3 1 7\n' | cargo run -q -- run examples/day1.tes
 ```
 
 Why `30`? The two most frequent numbers are `3` and `5`. Three numbers tie for the last spot: `2`, `1` and `7`. Since `2` appeared first, the product is `3 × 5 × 2`.
+
+## Design goals
+
+- **Keep programs short and readable.** Use names for shared work and glyphs where they make a pattern easier to see. Both examples above describe the same typed graph.
+- **Make clear programs fast by default.** Aim to match or beat hand-optimized Rust on the same hardware. Use inferred types and mathematical structure to reduce work and allocation while preserving checked failures.
+- **Measure performance reproducibly.** Compare against strong baselines on frozen and unseen inputs. Report losses alongside wins and separate single-core results from parallel speedups. In one [fresh trial](performance/discovery/README.md), specialized Rust won 38 of 48 cases.
+- **Make execution inspectable.** Follow a result back to its inputs, see where it can fail and ask why the compiler chose a plan. The goal is to make the same evidence available in the terminal, editor and agent API.
+- **Make verification affordable on every edit.** Find counterexamples, check guarantees and reuse proofs when their assumptions still hold. Keep a successful sample, an exhaustive bounded test and a general proof distinguishable.
 
 ## What works today
 
@@ -69,6 +74,15 @@ printf '5 5 2 3 3 3 1 7\n' | cargo run -q -- inspect examples/day1-glyph.tes
 ```
 
 Reversing the first ranking would reverse the ties. `cargo run -q -- plan examples/day1.tes` shows how Tessera can retain just three keys in each direction while preserving first appearance.
+
+Four distinct keys are enough to expose the mistake:
+
+```sh
+printf '2 3 5 7\n' | cargo run -q -- run examples/day1.tes
+# ⟨most: 30, least: 30⟩
+```
+
+All four counts tie. Both rankings must start with `2, 3, 5`. Reversing one ranking would give `7 × 5 × 3 = 105`. This is the kind of counterexample a faster plan has to survive.
 
 ### Check a program
 
@@ -215,6 +229,37 @@ target/analyze-report < examples/stats.txt
 # ⟨count: 5, mean: 3, variance: 2, distance: 100, largest: [5, 4, 3]⟩
 ```
 
+## Where Tessera is going
+
+The first milestone is [one `.tes` file per module](notes/language/modules.md), with private definitions by default, inline `pub`, selective imports and path or Git dependencies in `tessera.toml`. A lockfile pins Git revisions. Specifications and implementations will live together.
+
+The following syntax is **proposed**. Today, standalone synthesis targets still use `.spec`.
+
+```tessera
+use stats (mean)
+
+## Population standard deviation.
+pub stddev(xs) : Vec Real n → Real
+  spec
+    requires n > 0
+    ensures result ≥ 0
+  ←
+    μ ← mean xs
+    mean ((xs - μ)²) → sqrt
+```
+
+An unfinished definition can use `← ?`. The checker should show which callers depend on that promise. The guarantee above describes successful returns; it leaves open whether the calculation can overflow. It also admits a function that always returns zero. [Checking what a specification actually determines](DESIGN.md#what-does-the-contract-determine) matters as much as checking the implementation.
+
+Three applications guide the next design decisions:
+
+| Application | What the language needs |
+|---|---|
+| Word-count CLI | Unicode text, byte streams, recoverable errors and [inferred effects with runtime permissions](notes/language/execution.md#effects-and-authority). |
+| Persistent store | [Deterministic simulation](notes/language/systems.md#deterministic-simulation) of failed writes and restarts. Turn a sufficiently complete [execution trace](notes/observability/replay.md) into a regression test without touching live files. |
+| Shakespeare training driver | Reusable functions, structured parameters, explicit random streams and checkpoints. [Built-in observability](notes/observability/README.md) should explain a run without forcing every intermediate tensor into memory. |
+
+The [language design index](notes/language/README.md) connects these proposals to [seven application reviews](notes/language/programs.md), including native testing, coverage and replay. The implementation is still experimental.
+
 ## Scope and further reading
 
 Tessera is a research prototype. The verified programming workflow covers supported integer-vector selections, frequency rankings, fractional ranks and [scalar reports](GUIDE.md#generate-a-scalar-report). The Lean proofs cover the graph model; the Rust interpreter, translation to Lean and native code generator are tested separately. A bounded search can expose a counterexample, and finding none leaves the question open.
@@ -233,4 +278,4 @@ Tessera is a research prototype. The verified programming workflow covers suppor
 - [Structural transfer](performance/structure/README.md) — use scaling and symmetry to recover new coefficients, then compare with the same rule without training.
 - [Composing learned laws](performance/composition/README.md) — swap two training libraries and measure how relevant experience changes discovery.
 - [Performance experiments](performance/README.md) — indexed reductions, native compilation and [50 programs paired with Rust implementations](performance/frozen/README.md).
-- [Language design](notes/brainstorm.md) and [ergonomics corpus](corpus/README.md) — the original questions and the tasks shaping the language.
+- [Early brainstorm](notes/brainstorm.md) and [ergonomics corpus](corpus/README.md) — the original questions and the tasks shaping the language.

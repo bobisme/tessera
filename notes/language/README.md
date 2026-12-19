@@ -53,9 +53,10 @@ simulation design even though a single-task simulator can ship first.
 
 ## Checking the examples
 
-Run `python3 notes/language/check.py -v` for eight independent reference
-checks. They pin example outputs, call-local shape constraints, the
-current decoder signatures and small state transitions. The header counts
+Run `python3 notes/language/check.py -v` for nine independent reference
+checks. They pin example outputs, call-local shape constraints, shared
+tie choices, current decoder signatures and small state transitions.
+The header counts
 describe the pre-migration examples; preserve that baseline when converting
 the sources. They do not test a future parser, scheduler or filesystem.
 
