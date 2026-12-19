@@ -1,0 +1,294 @@
+//! Learn a homogeneous divisor of symmetric pair interactions.
+use super::*;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Factor(Vec<i64>);
+
+#[derive(Debug)]
+pub struct FactorFit {
+    pub law: Conjecture,
+    factor: Factor,
+    // One entry per symmetric orbit (diagonal counted once).
+    quotient: Terms,
+}
+
+#[derive(Debug)]
+pub struct FactorSearch {
+    pub observations: usize,
+    pub fit: Option<FactorFit>,
+}
+
+fn primitive(row: &mut [i128]) -> Option<()> {
+    let mut g = 0;
+    for x in row.iter() {
+        let mut b = x.checked_abs()?;
+        while b != 0 {
+            (g, b) = (b, g % b);
+        }
+    }
+    if g > 1 {
+        for x in row {
+            *x /= g;
+        }
+    }
+    Some(())
+}
+
+// Replace row by a scalar multiple of its remainder after cancelling
+// the pivot. Also used for polynomial pseudo-division (aligned tails).
+fn eliminate(row: &mut [i128], base: &[i128], pivot: usize) -> Option<()> {
+    let (a, b) = (row[pivot], base[pivot]);
+    if a != 0 {
+        for (x, y) in row.iter_mut().zip(base) {
+            *x = x.checked_mul(b)?.checked_sub(y.checked_mul(a)?)?;
+        }
+        primitive(row)?;
+    }
+    Some(())
+}
+
+fn gcd(mut a: Vec<i128>, mut b: Vec<i128>) -> Option<Vec<i128>> {
+    while !b.is_empty() {
+        while a.len() >= b.len() {
+            let offset = a.len() - b.len();
+            // Scale the low coefficients too.
+            let mut shifted = vec![0; offset];
+            shifted.extend_from_slice(&b);
+            eliminate(&mut a, &shifted, shifted.len() - 1)?;
+            while a.last() == Some(&0) {
+                a.pop();
+            }
+        }
+        (a, b) = (b, a);
+    }
+    Some(a)
+}
+
+impl LawBook {
+    /// Treat the entire book as one family. Shapes are already normalized
+    /// for common exponent offset, stride and coefficient scale.
+    pub fn common_factor(&self) -> Option<Factor> {
+        let mut distinct = std::collections::BTreeSet::new();
+        let mut common = vec![];
+        for s in &self.0 {
+            let d = s[0].0 + s[0].1;
+            let mut row = vec![0i128; d + 1];
+            for &(i, j, c) in s {
+                if i + j != d {
+                    return None;
+                }
+                row[i] += i128::from(c);
+                row[j] += i128::from(c);
+            }
+            if row[0] == 0 {
+                return None;
+            }
+            primitive(&mut row)?;
+            if row[0] < 0 {
+                for x in &mut row {
+                    *x = -*x;
+                }
+            }
+            if distinct.insert(row.clone()) {
+                common = gcd(common, row)?;
+            }
+        }
+        if distinct.len() < 2 || common.len() < 2 || !common.iter().eq(common.iter().rev()) {
+            return None;
+        }
+        let sign = common[0].signum();
+        Some(Factor(
+            common
+                .into_iter()
+                .map(|x| i64::try_from(x * sign).ok())
+                .collect::<Option<_>>()?,
+        ))
+    }
+}
+
+fn orbit(i: usize, j: usize) -> impl Iterator<Item = (usize, usize)> {
+    std::iter::once((i, j)).chain((i != j).then_some((j, i)))
+}
+
+impl Factor {
+    pub fn unit() -> Self {
+        Self(vec![1])
+    }
+    /// Coefficient k multiplies x^(d-k) y^k.
+    pub fn coefficients(&self) -> &[i64] {
+        &self.0
+    }
+
+    fn expand(&self, q: &Terms) -> Option<Conjecture> {
+        let mut terms = BTreeMap::new();
+        for (&(i, j), &c) in q {
+            for (a, b) in orbit(i, j) {
+                for (k, &w) in self.0.iter().enumerate() {
+                    let key = (a + self.0.len() - 1 - k, b + k);
+                    if key.0 <= key.1 {
+                        let v = terms.entry(key).or_insert(0i128);
+                        *v = v.checked_add(i128::from(c) * i128::from(w))?;
+                    }
+                }
+            }
+        }
+        let terms = terms
+            .into_iter()
+            .filter(|(_, v)| *v != 0)
+            .map(|((i, j), v)| {
+                if i == j && v % 2 != 0 {
+                    return None;
+                }
+                Some(((i, j), i64::try_from(if i == j { v / 2 } else { v }).ok()?))
+            })
+            .collect::<Option<_>>()?;
+        Some(Conjecture { terms })
+    }
+
+    /// Fit a symmetric residual through the requested total degree.
+    /// Solve for twice the score, then reserve two independent checks.
+    pub fn discover(
+        &self,
+        degree: usize,
+        budget: usize,
+        mut read: impl FnMut(&[i64]) -> Result<i64, String>,
+    ) -> Result<FactorSearch, String> {
+        let mut result = FactorSearch {
+            observations: 0,
+            fit: None,
+        };
+        let d = self.0.len() - 1;
+        if degree > DEGREE || degree < d {
+            return Err("invalid total degree".into());
+        }
+        let keys = (0..=degree - d)
+            .flat_map(|n| (0..=n / 2).map(move |i| (i, n - i)))
+            .collect::<Vec<_>>();
+        let n = keys.len();
+        if budget < n + 2 {
+            return Ok(result);
+        }
+        let mut rows: Vec<Option<Vec<i128>>> = vec![None; n];
+        let mut queries = vec![];
+        let values = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5];
+        'grid: for (end, &y) in values.iter().enumerate() {
+            for &x in &values[..=end] {
+                let xs = if x == y { vec![x] } else { vec![x, y] };
+                let moment = |k: usize| {
+                    xs.iter()
+                        .map(|&v| i128::from(v).pow(k as u32))
+                        .sum::<i128>()
+                };
+                let mut row = vec![];
+                for &(i, j) in &keys {
+                    let mut v = 0;
+                    for (a, b) in orbit(i, j) {
+                        for (k, &w) in self.0.iter().enumerate() {
+                            v += i128::from(w) * moment(a + d - k) * moment(b + k);
+                        }
+                    }
+                    row.push(v);
+                }
+                // Track the RHS as a linear combination of observations,
+                // so dependent rows cost no oracle calls.
+                row.resize(2 * n, 0);
+                row[n + queries.len()] = 1;
+                for k in 0..n {
+                    if row[k] == 0 {
+                        continue;
+                    }
+                    if let Some(base) = &rows[k] {
+                        eliminate(&mut row, base, k).ok_or("elimination overflow")?;
+                    } else {
+                        rows[k] = Some(row);
+                        queries.push(xs);
+                        if queries.len() == n {
+                            break 'grid;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if queries.len() != n {
+            return Ok(result);
+        }
+        let mut rhs = vec![];
+        for xs in &queries {
+            rhs.push(2 * i128::from(read(xs)?));
+        }
+        result.observations = n;
+        let mut q = Terms::new();
+        for k in (0..n).rev() {
+            let r = rows[k].as_ref().unwrap();
+            let dot = |s: i128, (a, b): (&i128, i128)| s.checked_add(a.checked_mul(b)?);
+            let v = r[n..]
+                .iter()
+                .zip(rhs.iter().copied())
+                .chain(
+                    r[..n].iter().zip(
+                        keys.iter()
+                            .map(|key| -i128::from(*q.get(key).unwrap_or(&0))),
+                    ),
+                )
+                .try_fold(0, dot)
+                .ok_or("back substitution overflow")?;
+            if v.checked_rem(r[k]) != Some(0) {
+                return Ok(result);
+            }
+            let Ok(c) = i64::try_from(v / r[k]) else {
+                return Ok(result);
+            };
+            if c != 0 {
+                q.insert(keys[k], c);
+            }
+        }
+        let Some(law) = self.expand(&q) else {
+            return Ok(result);
+        };
+        for xs in [&[1, -3, 2][..], &[2, 2, -1, 0]] {
+            result.observations += 1;
+            if law.predict(xs) != Some(read(xs)?.into()) {
+                return Ok(result);
+            }
+        }
+        result.fit = Some(FactorFit {
+            law,
+            factor: self.clone(),
+            quotient: q,
+        });
+        Ok(result)
+    }
+}
+
+impl FactorFit {
+    /// Check the learned product itself alongside the compiled moment law.
+    pub fn lean(&self, p: &Program) -> Result<String, String> {
+        let mut text = self.law.lean(p)?;
+        let poly = |terms: Vec<_>| {
+            if terms.is_empty() {
+                "0".to_string()
+            } else {
+                terms.join(" + ")
+            }
+        };
+        let term = |i: usize, j: usize, c: i64| format!("({c}) * x ^ {i} * y ^ {j}");
+        let f = &self.factor.0;
+        let factor = poly(
+            f.iter()
+                .enumerate()
+                .map(|(k, &c)| term(f.len() - 1 - k, k, c))
+                .collect(),
+        );
+        let residual = poly(
+            self.quotient
+                .iter()
+                .flat_map(|(&(i, j), &c)| orbit(i, j).map(move |(a, b)| term(a, b, c)))
+                .collect(),
+        );
+        text += &format!(
+            "\nnamespace Indexed.Discovery\ntheorem factored (x y : Int) : target x y + target y x = ({factor}) * ({residual}) := by\n  unfold target\n  grind\n#print axioms factored\nend Indexed.Discovery\n"
+        );
+        Ok(text)
+    }
+}

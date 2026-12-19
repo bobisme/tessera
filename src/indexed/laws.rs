@@ -2,6 +2,8 @@
 use super::{Plan, Program, plan::Terms};
 use std::collections::BTreeMap;
 mod evidence;
+mod factor;
+pub use factor::{Factor, FactorFit, FactorSearch};
 mod homogeneous;
 mod pairs;
 pub use pairs::{Experiment, ExperimentResult, LawPairs, Probe};
