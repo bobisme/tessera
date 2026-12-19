@@ -1,5 +1,7 @@
 # Native execution experiments
 
+**[Spikes 62–66: shape-polymorphic matrix products](arrays/README.md)**
+
 **[Spikes 46–51: single-core specialization and offline training](frozen/specialize.md)**
 
 **[Spikes 41–45: frozen 50-program trial and checked stream identities](frozen/README.md)**

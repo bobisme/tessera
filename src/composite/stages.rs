@@ -1,6 +1,8 @@
 use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Stage {
+    // Index in the multidimensional program's operation table.
+    Array(usize),
     Lag(usize),
     Window(usize),
     Row(usize),
@@ -21,6 +23,15 @@ pub(crate) struct Law {
 impl Stage {
     pub fn law(self) -> Law {
         let (name, width, scale, cost, shape, state, failure) = match self {
+            Array(i) => (
+                "array",
+                Some(i),
+                None,
+                0,
+                "ranked",
+                "array plan",
+                "shape or arithmetic",
+            ),
             Lag(k) => (
                 "lagDiff",
                 Some(k),
@@ -76,6 +87,7 @@ impl Stage {
     pub fn direct(self, x: &[i64]) -> Result<Vec<i64>, String> {
         let sum = |r: &[i64]| r.iter().copied().try_fold(0i64, i64::checked_add);
         let answer: Option<Vec<_>> = match self {
+            Array(_) => return Err("array operation requires its shape plan".into()),
             Lag(k) => x
                 .iter()
                 .skip(k)

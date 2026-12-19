@@ -1,0 +1,2 @@
+multiply : Matrix Int m k × Matrix Int k n → Matrix Int m n
+multiply(a, b) ← a @ b

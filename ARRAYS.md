@@ -1,0 +1,116 @@
+# Shape-polymorphic arrays
+
+[Matrix multiplication](examples/matmul.tes) has one definition for all
+compatible triples of dimensions:
+
+```tessera
+multiply : Matrix Int m k × Matrix Int k n → Matrix Int m n
+multiply(a, b) ← a @ b
+```
+
+`k` occurs in both operands, so it has the same value in both. The compiler
+checks that the result has axes `m` and `n`. Bind dimensions when calling
+the program. Supply the elements of `a` followed by the elements of `b`,
+both in row-major order. The last axis varies fastest.
+
+```sh
+cargo run -q -- type examples/matmul.tes
+cargo run -q -- plan examples/matmul.tes
+seq 1 12 | cargo run -q -- inspect examples/matmul.tes --dims m=2,k=3,n=2
+# %0 : Int[2, 3] = [[1, 2, 3], [4, 5, 6]]
+# %1 : Int[3, 2] = [[7, 8], [9, 10], [11, 12]]
+# %2 : Int[2, 2] = [[58, 64], [139, 154]]
+# ⟨result: [[58, 64], [139, 154]]⟩
+```
+
+Build once, then run the same binary with different shapes:
+
+```sh
+cargo run -q -- build examples/matmul.tes -o target/multiply
+seq 1 12 | target/multiply --dims m=2,n=2
+# ⟨result: [[58, 64], [139, 154]]⟩
+seq 1 5 | target/multiply --dims m=1,k=1,n=4
+# ⟨result: [[2, 3, 4, 5]]⟩
+```
+
+Use a fresh output path. In the first call `2k + 2k = 12`, so `k = 3`.
+Tessera solves for one missing symbol when the total element count gives
+a unique linear solution. Supply all other dimensions explicitly, including
+repeated factors such as `n` in `Matrix Int n n`. Each invocation validates
+the count, input ranges and dimension names. For file input use
+`tessera run PROGRAM.tes INPUT --dims m=2,n=2`.
+
+## Operations
+
+The signature determines rank at compile time. `Array Int [b,m,n]` has three
+axes, `Matrix Int m n` abbreviates rank two, and `Vec Int n` has one axis.
+Inputs can also use `UInt8` or `Int[lo..hi]`. Results use `Int` elements.
+Use `_` for any extent in an output annotation. All axes are zero-based.
+
+| Expression | Effect |
+| --- | --- |
+| `x → transpose` | Swap the final two axes. Leading batch axes stay in place. |
+| `x → swapAxes 0 2` | Exchange two axes. |
+| `x → sumAxis 1` | Sum in increasing index order, removing axis 1. |
+| `sum x` | Sum all elements in logical row-major order. |
+| `x → flatten` | Produce a vector in logical row-major order. |
+| `x → reshape [_,3]` | Infer the number of triples; reject an incomplete triple. |
+| `x + y`, `x - y`, `x × y` | Elementwise arithmetic. Align trailing axes, expanding missing axes and literal singleton axes. |
+| `x²`, `x → sign`, `x → abs` | Elementwise integer operations. |
+| `x @ y` | Matrix product on the final two axes. Any leading batch dimensions must match. |
+
+`@` shares multiplication precedence. Use parentheses around pipeline
+operands. Shape equalities use the same symbol or integer in corresponding
+positions. Distinct names cannot be substituted for one another simply
+because their values might coincide at runtime. Reshape preserves element
+count and can infer a single `_` by exact division. Empty axes are legal:
+their sums are zero, and empty arrays print as `[]`. `inspect` preserves
+the dimensions when the printed values alone are ambiguous.
+
+### Examples
+
+- [Gram matrix](examples/gram.tes): `(x → transpose) @ x` computes all
+  column dot products. The [batched form](examples/batches.tes) computes
+  one Gram matrix per batch.
+- [Row bias](examples/row-bias.tes): add a length-`cols` vector to each
+  row of a matrix without constructing a replicated matrix.
+- [RGB channels](examples/channels.tes): reduce different axes of the
+  same image. With a fixed width of two, twelve byte values imply two rows.
+
+```sh
+seq 1 12 | cargo run -q -- run examples/channels.tes --dims w=2
+# ⟨totals: [22, 26, 30], brightness: [[6, 15], [24, 33]]⟩
+```
+
+## Execution and verification
+
+`Program::run_dims`, `reference_dims` and `inspect_dims` accept an i64
+slice and a dimension string such as `"m=2,n=2"`. `plan --rust` emits a
+standalone `kernel_dims` with the same inputs. Ordinary `run` and `kernel`
+work when no explicit bindings are needed.
+
+The [planner](src/composite/arrays.rs) checks the graph's shapes, then
+emits Rust calls for each operation. The [runtime](src/composite/arrays/runtime.rs)
+uses shared storage with per-axis strides. Swaps are views; reshape copies
+when the logical order differs from the stored order. Reference execution
+materializes swaps and checks each dot product one term at a time.
+
+The faster matrix paths require `k × maxAbs(a) × maxAbs(b) ≤ Int.max`.
+This covers products and every partial sum. If the bound fails, execution
+replays checked arithmetic, which can still succeed. On AVX-512F, contiguous
+matrices with signed 32-bit magnitudes and complete 4×16 output tiles can
+use full-width products in 64-bit lanes. Other layouts use row updates
+or checked dot products. See [measurements](performance/arrays/README.md).
+
+[Lean](verification/Arrays.lean) checks the transposed offset and its
+bounds, transpose involution, agreement of row updates and dot products
+over mathematical integers, and a sum bound for bounded terms. The Rust
+implementation, dimension solver and SIMD instructions remain outside
+these proofs. Run the [tests](tests/arrays.rs) including a rejected
+mutation with `mise x lean@4.36.0 -- cargo test --test arrays -- --include-ignored`.
+
+This experimental fragment accepts one or two integer arrays, up to eight
+axes and 16,777,216 elements per array (zero extents count as one for the
+allocation limit). The operation table above defines the supported subset.
+Real tensors, general shape equations, arbitrary-rank polymorphism, graph
+certification and training on explicitly bound dimensions remain open.

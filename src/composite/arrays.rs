@@ -1,0 +1,552 @@
+//! Rank-aware elaboration of the pipeline graph. A symbol names one extent
+//! everywhere in a signature, including separate operands and helper calls.
+use super::*;
+use stages::Stage;
+include!("arrays/runtime.rs");
+type Shape = Vec<String>;
+
+#[derive(Clone, Debug)]
+pub(crate) enum ArrayOp {
+    Second,
+    Transpose,
+    Swap(usize, usize),
+    Reduce(usize),
+    Flatten,
+    Reshape(Shape),
+    Matmul(usize),
+    Binary(&'static str, usize),
+    Unary(&'static str),
+    Sum,
+}
+use ArrayOp::*;
+struct Input {
+    shape: Shape,
+    range: Option<(i64, i64)>,
+}
+struct Step {
+    src: usize,
+    op: ArrayOp,
+    line: usize,
+}
+pub(super) struct Plan {
+    inputs: Vec<Input>,
+    steps: Vec<Step>,
+    slots: Vec<Shape>,
+    outputs: Vec<(String, usize)>,
+}
+pub(crate) fn recognized(source: &str) -> bool {
+    types::signature(source).is_some_and(|(_, _, sig)| {
+        let lhs = sig.split('→').next().unwrap();
+        lhs.contains('×')
+            || matches!(lhs.split_whitespace().next(), Some("Array" | "Matrix"))
+            || source.split('→').skip(1).any(|s| {
+                matches!(
+                    s.trim_start()
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .next(),
+                    Some("reshape" | "sumAxis" | "swapAxes" | "transpose" | "flatten")
+                )
+            })
+    })
+}
+fn axis(s: &str) -> Result<String, String> {
+    if let Ok(n) = s.parse::<usize>() {
+        volume(&[n])?;
+        return Ok(n.to_string());
+    }
+    if s.starts_with(char::is_alphabetic) && s.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        return Ok(s.to_owned());
+    }
+    Err(format!("invalid extent '{s}'"))
+}
+fn shape(s: &str, output: bool) -> Result<Input, String> {
+    if output && s.trim() == "Int" {
+        return Ok(Input {
+            shape: vec![],
+            range: None,
+        });
+    }
+    let (kind, rest) = s
+        .trim()
+        .split_once(char::is_whitespace)
+        .ok_or("expected array type")?;
+    let (el, d) = rest
+        .trim()
+        .split_once(char::is_whitespace)
+        .ok_or("expected array dimensions")?;
+    let range = if el == "Int" {
+        None
+    } else if output {
+        return Err("array outputs require Int elements".into());
+    } else {
+        Some(types::interval(el).ok_or("expected integer element type")?)
+    };
+    let dims: Vec<_> = match kind {
+        "Vec" | "Matrix" => d.split_whitespace().collect(),
+        "Array" => d
+            .trim()
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .ok_or("expected Array Int [d,...]")?
+            .split(',')
+            .map(str::trim)
+            .collect(),
+        _ => return Err(format!("unknown array type {kind}")),
+    };
+    if (kind == "Vec" && dims.len() != 1) || (kind == "Matrix" && dims.len() != 2) || dims.len() > 8
+    {
+        return Err(format!("invalid rank for {kind}"));
+    }
+    let shape = dims
+        .into_iter()
+        .map(|s| {
+            if output && s == "_" {
+                Ok("_".into())
+            } else {
+                axis(s)
+            }
+        })
+        .collect::<Result<Shape, _>>()?;
+    validate(&shape)?;
+    Ok(Input { shape, range })
+}
+fn validate(d: &Shape) -> Result<(), String> {
+    if d.len() > 8 {
+        return Err("maximum rank is 8".into());
+    }
+    volume(&d.iter().filter_map(|s| s.parse().ok()).collect::<Vec<_>>())?;
+    Ok(())
+}
+fn label(d: &Shape) -> String {
+    match d.as_slice() {
+        [] => "Int".into(),
+        [n] => format!("Vec Int {n}"),
+        [m, n] => format!("Matrix Int {m} {n}"),
+        _ => format!("Array Int [{}]", d.join(",")),
+    }
+}
+fn broadcast(a: &Shape, b: &Shape) -> Result<Shape, String> {
+    let mut d = vec!["1".to_owned(); a.len().max(b.len())];
+    for s in [a, b] {
+        for (slot, k) in d.iter_mut().rev().zip(s.iter().rev()) {
+            if k == "1" {
+                continue;
+            }
+            if slot != "1" && slot != k {
+                return Err(format!("cannot broadcast {a:?} with {b:?}"));
+            }
+            slot.clone_from(k);
+        }
+    }
+    Ok(d)
+}
+fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Result<Shape, String> {
+    let mut d = a.clone();
+    let rank = d.len();
+    match op {
+        Second => d = inputs[1].shape.clone(),
+        Transpose => {
+            if rank < 2 {
+                return Err("transpose needs at least two axes".into());
+            }
+            d.swap(rank - 2, rank - 1);
+            *op = Swap(rank - 2, rank - 1);
+        }
+        Swap(i, j) => {
+            if (*i).max(*j) >= rank {
+                return Err(format!("invalid axes ({i},{j}) for rank {rank}"));
+            }
+            d.swap(*i, *j)
+        }
+        Reduce(i) => {
+            if *i >= rank {
+                return Err(format!("axis {i} outside rank {rank}"));
+            }
+            d.remove(*i);
+        }
+        Matmul(b) => {
+            let r = &slots[*b];
+            if rank < 2
+                || r.len() != rank
+                || a[..rank - 2] != r[..rank - 2]
+                || a[rank - 1] != r[rank - 2]
+            {
+                return Err(format!(
+                    "matmul requires equal batch and inner dimensions: {a:?} @ {r:?}"
+                ));
+            }
+            d[rank - 1].clone_from(&r[rank - 1]);
+        }
+        Binary(_, b) => d = broadcast(a, &slots[*b])?,
+        Unary(_) => (),
+        Sum => d.clear(),
+        Flatten => {
+            d = vec![if let Ok(nums) = a
+                .iter()
+                .map(|x| x.parse::<usize>())
+                .collect::<Result<Vec<_>, _>>()
+            {
+                volume(&nums)?.to_string()
+            } else {
+                a.join("*")
+            }];
+        }
+        Reshape(new) => {
+            for k in new.iter_mut() {
+                if k == "_" {
+                    continue;
+                }
+                *k = axis(k)?;
+                if k.parse::<usize>().is_err() && !inputs.iter().any(|v| v.shape.contains(k)) {
+                    return Err(format!("unknown reshape dimension {k}"));
+                }
+            }
+            validate(new)?;
+            let holes = new.iter().filter(|k| *k == "_").count();
+            if holes > 1 {
+                return Err("reshape allows only one inferred axis".into());
+            }
+            if holes == 1 {
+                if new.iter().any(|k| k == "0") {
+                    return Err("ambiguous reshape with zero and _".into());
+                }
+                let source = a
+                    .iter()
+                    .map(|s| s.parse::<usize>().ok())
+                    .product::<Option<usize>>();
+                let known = new
+                    .iter()
+                    .filter(|k| *k != "_")
+                    .map(|s| s.parse::<usize>().ok())
+                    .product::<Option<usize>>();
+                let pos = new.iter().position(|s| s == "_").unwrap();
+                if let (Some(total), Some(width)) = (source, known) {
+                    if !total.is_multiple_of(width) {
+                        return Err("reshape requires exact divisibility".into());
+                    }
+                    new[pos] = (total / width).to_string();
+                } else {
+                    d.clone_from(new);
+                    let divisors = new
+                        .iter()
+                        .filter(|s| *s != "_")
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    d[pos] = if divisors.is_empty() {
+                        a.join("*")
+                    } else {
+                        format!("({})/({})", a.join("*"), divisors.join("*"))
+                    };
+                    return Ok(d);
+                }
+            }
+            let size = |s: &Shape| {
+                s.iter()
+                    .map(|x| x.parse::<usize>().ok())
+                    .product::<Option<usize>>()
+            };
+            if let (Some(m), Some(n)) = (size(a), size(new))
+                && m != n
+            {
+                return Err(format!("reshape changes element count {m} to {n}"));
+            }
+            d.clone_from(new);
+        }
+    }
+    validate(&d)?;
+    Ok(d)
+}
+impl Plan {
+    pub fn parse(source: &str) -> Result<(Graph, Self), String> {
+        let (line, name, sig) = types::signature(source).ok_or("missing array signature")?;
+        let (args, ret) = sig
+            .split_once('→')
+            .ok_or("expected array inputs → output")?;
+        let inputs = args
+            .split('×')
+            .map(|s| shape(s, false))
+            .collect::<Result<Vec<_>, _>>()?;
+        if inputs.len() > 2 {
+            return Err("expected one or two array inputs".into());
+        }
+        let body = source.lines().skip(line).collect::<Vec<_>>().join("\n");
+        if body
+            .lines()
+            .rev()
+            .find(|s| s.starts_with(char::is_alphabetic) && s.contains('←'))
+            .and_then(|s| s.split(['(', '←']).next())
+            .map(str::trim)
+            != Some(name)
+        {
+            return Err("signature must name the entry function".into());
+        }
+        let (graph, ops) = parser::lower_graph(
+            &format!("{}{body}", "\n".repeat(line)),
+            true,
+            Some(inputs.len()),
+        )?;
+        let mut slots = vec![inputs[0].shape.clone()];
+        let mut steps = vec![];
+        for node in &graph.nodes {
+            let mut op = match node.op {
+                Op::Stage(Stage::Array(i)) => ops[i].clone(),
+                Op::Sum => Sum,
+                Op::Binary(crate::Binary::Add, b) => Binary("+", b),
+                Op::Binary(crate::Binary::Sub, b) => Binary("-", b),
+                Op::Binary(crate::Binary::Mul, b) => Binary("*", b),
+                Op::Abs => Unary("abs"),
+                Op::Sign => Unary("sign"),
+                _ => {
+                    return Err(format!(
+                        "line {}: unsupported array operation {}",
+                        node.line,
+                        node.pipeline()
+                    ));
+                }
+            };
+            let d = infer(&mut op, &slots[node.source], &slots, &inputs)
+                .map_err(|e| format!("line {}: {e}", node.line))?;
+            steps.push(Step {
+                src: node.source,
+                op,
+                line: node.line,
+            });
+            slots.push(d);
+        }
+        let outputs = graph.outputs.clone();
+        let fields = if let Some(record) = ret
+            .trim()
+            .strip_prefix('⟨')
+            .and_then(|s| s.strip_suffix('⟩'))
+        {
+            record
+                .split('∥')
+                .map(|f| f.split_once(':').ok_or("expected field: type"))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            vec![("result", ret)]
+        };
+        if fields.len() != outputs.len() {
+            return Err("wrong array output count".into());
+        }
+        for ((name, t), (key, id)) in fields.iter().zip(&outputs) {
+            let expected = shape(t, true)?.shape;
+            let actual = &slots[*id];
+            if name.trim() != key
+                || expected.len() != actual.len()
+                || expected.iter().zip(actual).any(|(l, r)| l != "_" && l != r)
+            {
+                return Err(format!(
+                    "expected {}: {}, inferred {key}: {}",
+                    name.trim(),
+                    t.trim(),
+                    label(actual)
+                ));
+            }
+        }
+        Ok((
+            graph,
+            Self {
+                inputs,
+                steps,
+                slots,
+                outputs,
+            },
+        ))
+    }
+    pub fn describe(&self, plan: bool) -> String {
+        let args = self
+            .inputs
+            .iter()
+            .map(|x| {
+                let ty = types::Input {
+                    range: x.range,
+                    len: None,
+                }
+                .element();
+                label(&x.shape).replacen("Int", &ty, 1)
+            })
+            .collect::<Vec<_>>()
+            .join(" × ");
+        let result = if let [(name, id)] = self.outputs.as_slice()
+            && name == "result"
+        {
+            label(&self.slots[*id])
+        } else {
+            format!(
+                "⟨{}⟩",
+                self.outputs
+                    .iter()
+                    .map(|(k, i)| format!("{k}: {}", label(&self.slots[*i])))
+                    .collect::<Vec<_>>()
+                    .join(" ∥ ")
+            )
+        };
+        let mut text = format!("{args} → {result}\n  %0 : {}", label(&self.slots[0]));
+        for (i, s) in self.steps.iter().enumerate() {
+            let note = match s.op {
+                Swap(..) if plan => " (stride view)",
+                Matmul(_) if plan => {
+                    " (guarded AVX-512 4×16 tiles, row updates or checked dot products)"
+                }
+                Reduce(_) if plan => " (ordered axis sum)",
+                Reshape(_) => " (check element count)",
+                _ => "",
+            };
+            let op = match &s.op {
+                Second => "input 2".into(),
+                Matmul(b) => format!("%{} @ %{b}", s.src),
+                Binary(op, b) => format!("%{} {op} %{b}", s.src),
+                other => format!("{other:?} %{}", s.src),
+            };
+            write!(
+                text,
+                "\n  %{} : {} = {op}{note}",
+                i + 1,
+                label(&self.slots[i + 1])
+            )
+            .unwrap();
+        }
+        text
+    }
+    pub fn eval(&self, xs: &[i64], dims: &str, fast: bool, trace: bool) -> Result<String, String> {
+        fn refs(s: &Shape) -> Vec<&str> {
+            s.iter().map(String::as_str).collect()
+        }
+        let axes = self
+            .inputs
+            .iter()
+            .map(|i| refs(&i.shape))
+            .collect::<Vec<_>>();
+        let env = bind(
+            &axes.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+            xs.len(),
+            dims,
+        )?;
+        let mut pos = 0;
+        let mut input =
+            |i: usize| Tensor::input(xs, &mut pos, &axes[i], &env, self.inputs[i].range);
+        let mut slots = vec![input(0)?];
+        for step in &self.steps {
+            let x = &slots[step.src];
+            let v = match &step.op {
+                Second => input(1),
+                Swap(a, b) => x.swap(*a, *b, fast),
+                Reduce(k) => x.reduce(*k, fast),
+                Matmul(b) => x.matmul(&slots[*b], fast),
+                Binary(op, b) => x.binary(&slots[*b], op),
+                Unary(op) => x.unary(op),
+                Sum => x.sum(),
+                Flatten => x.reshape(vec![x.data.len()]),
+                Reshape(d) => x.reshape_named(&refs(d), &env),
+                Transpose => unreachable!(),
+            }
+            .map_err(|e| format!("line {}: {e}", step.line))?;
+            slots.push(v);
+        }
+        let mut out = String::new();
+        if trace {
+            for (i, v) in slots.iter().enumerate() {
+                writeln!(out, "%{i} : Int{:?} = {v}", v.shape).unwrap()
+            }
+        }
+        let fields = self
+            .outputs
+            .iter()
+            .map(|(k, i)| format!("{k}: {}", slots[*i]))
+            .collect::<Vec<_>>();
+        write!(out, "⟨{}⟩", fields.join(", ")).unwrap();
+        Ok(out)
+    }
+}
+
+impl Plan {
+    pub fn rust(&self, fast: bool) -> String {
+        let mut code = String::from("#![allow(dead_code,unused_variables)]\nmod array_runtime{\n");
+        code.push_str(include_str!("arrays/runtime.rs"));
+        let dims = self
+            .inputs
+            .iter()
+            .map(|i| format!("&{:?}", i.shape))
+            .collect::<Vec<_>>()
+            .join(",");
+        writeln!(code,"pub fn run(xs:&[i64],dims:&str)->ResultOf<String>{{let env=bind(&[{dims}],xs.len(),dims)?;let mut pos=0;").unwrap();
+        for (i, input) in self.inputs.iter().enumerate() {
+            writeln!(
+                code,
+                "let v{i}=Tensor::input(xs,&mut pos,&{:?},&env,{:?})?;",
+                input.shape, input.range
+            )
+            .unwrap();
+        }
+        for (i, s) in self.steps.iter().enumerate() {
+            let x = format!("v{}", s.src);
+            let expr = match &s.op {
+                Second => continue,
+                Swap(a, b) => format!("swap({a},{b},{fast})"),
+                Reduce(k) => format!("reduce({k},{fast})"),
+                Matmul(b) => format!("matmul(&v{b},{fast})"),
+                Binary(op, b) => format!("binary(&v{b},{op:?})"),
+                Unary(op) => format!("unary({op:?})"),
+                Sum => "sum()".into(),
+                Flatten => format!("reshape(vec![{x}.data.len()])"),
+                Reshape(d) => format!("reshape_named(&{d:?},&env)"),
+                Transpose => unreachable!(),
+            };
+            writeln!(
+                code,
+                "let v{}={x}.{expr}.map_err(|e|format!(\"line {}: {{e}}\"))?;",
+                i + 1,
+                s.line
+            )
+            .unwrap();
+        }
+        let fields = self
+            .outputs
+            .iter()
+            .map(|(k, id)| format!("{k}: {{v{id}}}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(code, "Ok(format!({:?}))}}}}", format!("⟨{fields}⟩")).unwrap();
+        code.push_str(r#"
+pub fn kernel(xs:&[i64])->Option<String>{array_runtime::run(xs,"").ok()}
+pub fn kernel_dims(xs:&[i64],dims:&str)->Result<String,String>{array_runtime::run(xs,dims)}
+fn main()->Result<(),String>{
+    let args=std::env::args().skip(1).collect::<Vec<_>>();
+    let dims=match args.as_slice(){[]=>"",[flag,d] if flag=="--dims"=>d,_=>return Err("expected --dims m=2,n=3".into())};
+    let raw=std::io::read_to_string(std::io::stdin()).map_err(|e|e.to_string())?;
+    let xs=raw.split_whitespace().map(|w|w.parse::<i64>()).collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+    println!("{}",kernel_dims(&xs,dims)?);Ok(())
+}
+"#);
+        code
+    }
+}
+
+impl Program {
+    pub(crate) fn array_types(&self) -> Result<String, String> {
+        Ok(self
+            .arrays
+            .as_ref()
+            .ok_or("missing array plan")?
+            .describe(false))
+    }
+    pub fn run_dims(&self, xs: &[i64], dims: &str) -> Result<String, String> {
+        self.arrays
+            .as_ref()
+            .ok_or("--dims requires an array signature")?
+            .eval(xs, dims, true, false)
+    }
+    pub fn reference_dims(&self, xs: &[i64], dims: &str) -> Result<String, String> {
+        self.arrays
+            .as_ref()
+            .ok_or("--dims requires an array signature")?
+            .eval(xs, dims, false, false)
+    }
+    pub fn inspect_dims(&self, xs: &[i64], dims: &str) -> Result<String, String> {
+        self.arrays
+            .as_ref()
+            .ok_or("--dims requires an array signature")?
+            .eval(xs, dims, false, true)
+    }
+}

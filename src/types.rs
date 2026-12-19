@@ -9,7 +9,7 @@ pub(crate) struct Input {
     pub len: Option<usize>,
     pub range: Option<(i64, i64)>,
 }
-fn interval(el: &str) -> Option<(i64, i64)> {
+pub(crate) fn interval(el: &str) -> Option<(i64, i64)> {
     if el == "UInt8" {
         return Some((0, 255));
     }
@@ -130,6 +130,7 @@ impl fmt::Display for Dim {
 impl Dim {
     fn stage(&self, s: Stage) -> Self {
         match (self, s) {
+            (_, Stage::Array(_)) => unreachable!("separate array shape plan"),
             (_, Stage::Scan) => self.clone(),
             (Self::Fixed(n), Stage::Row(k)) => Self::Fixed(n / k),
             (_, Stage::Row(1)) => self.clone(),
@@ -245,6 +246,7 @@ fn infer(g: &Graph, input: Input) -> Result<Report, String> {
                 let (lo, hi) = range.unwrap_or((i64::MIN, i64::MAX));
                 let (lo, hi) = (lo as i128, hi as i128);
                 let bounds = match s {
+                    Stage::Array(_) => return Err("array operation requires its shape plan".into()),
                     Stage::Lag(_) => (lo - hi, hi - lo),
                     Stage::Window(k) | Stage::Row(k) => (lo * k as i128, hi * k as i128),
                     Stage::Scan => {
@@ -405,6 +407,9 @@ pub(crate) fn domain(g: &Graph, input: Input) -> Option<(usize, i128, i128, Stri
 }
 
 pub fn describe(source: &str) -> Result<String, String> {
+    if composite::arrays::recognized(source) {
+        return composite::Program::parse(source)?.array_types();
+    }
     let (g, input) = if composite::Program::uses_extensions(source) {
         parse(source)?
     } else {

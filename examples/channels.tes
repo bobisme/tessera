@@ -1,0 +1,4 @@
+channels : Array UInt8 [h,w,3] → ⟨totals: Vec Int 3 ∥ brightness: Matrix Int h w⟩
+channels(image) ←
+  ⟨ totals: image → sumAxis 1 → sumAxis 0
+    brightness: image → sumAxis 2 ⟩

@@ -1,3 +1,4 @@
+use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op};
 use std::collections::HashMap;
 
@@ -16,6 +17,8 @@ struct Parser<'a> {
     options: HashMap<&'a str, Option<usize>>,
     functional: HashMap<&'a str, &'a str>,
     function: Option<(&'a str, &'a str)>,
+    arrays: Option<usize>,
+    array_ops: Vec<ArrayOp>,
 }
 
 pub(crate) struct Call<'a> {
@@ -31,6 +34,14 @@ pub fn parse(source: &str) -> Result<Graph, String> {
 }
 
 pub(crate) fn lower(source: &str, composite: bool) -> Result<Graph, String> {
+    Ok(lower_graph(source, composite, None)?.0)
+}
+
+pub(crate) fn lower_graph(
+    source: &str,
+    composite: bool,
+    arrays: Option<usize>,
+) -> Result<(Graph, Vec<ArrayOp>), String> {
     let mut tokens = Vec::new();
     let mut header = Vec::new();
     for (i, line) in source.lines().enumerate() {
@@ -73,6 +84,8 @@ pub(crate) fn lower(source: &str, composite: bool) -> Result<Graph, String> {
         options: HashMap::new(),
         functional: HashMap::new(),
         function: None,
+        arrays,
+        array_ops: vec![],
     }
     .program()?;
     let mut graph = parser.graph;
@@ -93,10 +106,24 @@ pub(crate) fn lower(source: &str, composite: bool) -> Result<Graph, String> {
     if !scoped.is_empty() {
         graph.check_helpers(scoped, parser.sites)?;
     }
-    Ok(graph)
+    Ok((graph, parser.array_ops))
 }
 
 impl<'a> Parser<'a> {
+    fn array(&mut self, a: usize, op: ArrayOp, line: usize) -> Result<usize, String> {
+        let i = self.array_ops.len();
+        self.array_ops.push(op);
+        self.graph.push(a, Op::Stage(Stage::Array(i)), line)
+    }
+
+    fn axis(&mut self) -> Result<usize, String> {
+        let (n, line) = self.current();
+        let axis = n
+            .parse()
+            .map_err(|_| format!("line {line}: expected zero-based axis"))?;
+        self.pos += 1;
+        Ok(axis)
+    }
     fn current(&self) -> (&'a str, usize) {
         self.tokens[self.pos]
     }
@@ -220,6 +247,12 @@ impl<'a> Parser<'a> {
         let mut id = self.atom()?;
         loop {
             let (token, line) = self.current();
+            if self.arrays.is_some() && token == "@" && min <= 2 {
+                self.pos += 1;
+                let b = self.arithmetic(3)?;
+                id = self.array(id, ArrayOp::Matmul(b), line)?;
+                continue;
+            }
             let (op, prec) = match token {
                 "+" => (Binary::Add, 1),
                 "-" => (Binary::Sub, 1),
@@ -242,6 +275,35 @@ impl<'a> Parser<'a> {
         while self.eat("→") {
             let line = self.current().1;
             let op = match self.name()? {
+                name @ ("transpose" | "swapAxes" | "sumAxis" | "reshape" | "flatten")
+                    if self.arrays.is_some() =>
+                {
+                    let op = match name {
+                        "transpose" => ArrayOp::Transpose,
+                        "swapAxes" => ArrayOp::Swap(self.axis()?, self.axis()?),
+                        "sumAxis" => ArrayOp::Reduce(self.axis()?),
+                        "flatten" => ArrayOp::Flatten,
+                        _ => {
+                            self.expect("[")?;
+                            let mut dims = vec![];
+                            loop {
+                                let dim = self.current().0;
+                                if dim != "_" && !dim.starts_with(char::is_alphanumeric) {
+                                    return Err(format!("line {line}: expected dimension"));
+                                }
+                                dims.push(dim.to_string());
+                                self.pos += 1;
+                                if self.eat("]") {
+                                    break;
+                                }
+                                self.expect(",")?;
+                            }
+                            ArrayOp::Reshape(dims)
+                        }
+                    };
+                    id = self.array(id, op, line)?;
+                    continue;
+                }
                 "abs" if self.composite => Op::Abs,
                 "sign" if self.composite => Op::Sign,
                 name if self.composite
@@ -477,6 +539,21 @@ impl<'a> Parser<'a> {
             self.pos = end + 1;
         };
         self.active.push(entry);
+        if let Some(arity) = self.arrays {
+            let first = self.functional.remove(entry);
+            if arity != usize::from(param.is_some()) + usize::from(first.is_some()) {
+                return Err(format!("array signature requires {arity} arguments"));
+            }
+            if let Some(first) = first {
+                let line = self.current().1;
+                let second = self.array(0, ArrayOp::Second, line)?;
+                self.names.insert(first, 0);
+                self.bind(param, second)?;
+                self.named_body()?;
+                self.end()?;
+                return Ok(self);
+            }
+        }
         if self.functional.contains_key(entry) {
             return Err("entry must take one vector".into());
         }

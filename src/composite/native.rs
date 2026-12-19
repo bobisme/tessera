@@ -134,6 +134,9 @@ if use{src} {{for &x in v{src}.iter() {{
         self.rust_for(NativePlan::Auto)
     }
     pub fn rust_for(&self, choice: NativePlan) -> Result<String, String> {
+        if let Some(p) = &self.arrays {
+            return Ok(p.rust(choice != NativePlan::Materialized));
+        }
         let lazy = self.fuse_reals();
         let mut code =
             String::from("#![allow(unused_variables,unused_parens,unused_mut,dead_code)]\n");
@@ -183,6 +186,7 @@ if use{src} {{for &x in v{src}.iter() {{
                 (Op::Stage(stage), _) => {
                     use stages::Stage::*;
                     match stage {
+                        Array(_) => return Err("array stage requires array lowering".into()),
                         Lag(k) => format!(
                             "v{a}.iter().skip({k}).zip(v{a}.iter()).map(|(&b,&a)|b.checked_sub(a)).collect::<Option<Vec<_>>>()?"
                         ),

@@ -51,6 +51,9 @@ reports that both selections need at least three distinct keys. The
 [typed example](examples/typed.tes) also shows optional signatures, inferred
 integer ranges and a helper that takes another function.
 
+For [multidimensional arrays](ARRAYS.md), try `cargo run -q -- plan examples/matmul.tes`.
+One compiled matrix product accepts different values of `m`, `k` and `n`.
+
 ```sh
 printf '5 5 2 3 3 3 1 7\n' | cargo run -q -- inspect examples/day1-glyph.tes
 ```

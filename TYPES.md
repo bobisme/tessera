@@ -1,5 +1,8 @@
 # Types and shapes in Tessera
 
+For symbolic dimensions, broadcasting, transpose and matrix products, see
+[multidimensional arrays](ARRAYS.md).
+
 Run `tessera type` on an existing program without providing any data:
 
 ```sh
@@ -100,8 +103,8 @@ with `.first` and `.second`. `some(value)` and `none()` are a small static
 option type. `getOr(o, fallback)` checks the base type of a present payload
 against the fallback. Evaluation is strict, including the fallback and
 unused fields. Constructors and projections disappear during lowering.
-General user-defined variants, runtime pattern matching, nested aggregate
-values and multidimensional array types remain open.
+General user-defined variants, runtime pattern matching and nested aggregate
+values remain open.
 
 ## Optimization and evidence
 

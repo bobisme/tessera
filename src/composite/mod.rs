@@ -1,6 +1,7 @@
 //! Mixed programs share the pipeline graph but cannot enter the selection verifier.
 use super::*;
 use std::fmt::Write;
+pub(crate) mod arrays;
 mod extract;
 mod fusion;
 mod native;
@@ -20,12 +21,16 @@ pub struct Program {
     graph: Graph,
     schedule: Schedule,
     input: types::Input,
+    arrays: Option<arrays::Plan>,
 }
 
 impl Program {
     /// Exact-integer identities only. Each field quantifies over the vector
     /// at its own source slot, independently of upstream transformations.
     pub fn algebra(programs: &[Self]) -> Result<String, String> {
+        if programs.iter().any(|p| p.arrays.is_some()) {
+            return Err("array graph certification is not supported".into());
+        }
         let fields =
             indexed::Program::combine(programs.iter().flat_map(|p| &p.graph.nodes).filter_map(
                 |n| {
@@ -71,21 +76,38 @@ impl Program {
             })
     }
     pub fn parse(source: &str) -> Result<Self, String> {
+        if arrays::recognized(source) {
+            let (graph, arrays) = arrays::Plan::parse(source)?;
+            let schedule = Schedule::new(&graph);
+            return Ok(Self {
+                graph,
+                schedule,
+                input: types::Input::default(),
+                arrays: Some(arrays),
+            });
+        }
         let (graph, input) = types::parse(source)?;
         let schedule = Schedule::new(&graph);
         Ok(Self {
             graph,
             schedule,
             input,
+            arrays: None,
         })
     }
     pub fn reference(&self, xs: &[i64]) -> Result<String, String> {
+        if let Some(p) = &self.arrays {
+            return p.eval(xs, "", false, false);
+        }
         self.input.check(xs)?;
         self.graph
             .execute(xs.to_vec(), false)
             .map(|slots| self.render(&slots))
     }
     pub fn inspect(&self, xs: &[i64]) -> Result<String, String> {
+        if let Some(p) = &self.arrays {
+            return p.eval(xs, "", false, true);
+        }
         self.input.check(xs)?;
         self.graph.run(xs.to_vec(), true)
     }
@@ -102,6 +124,9 @@ impl Program {
         self.evaluate(xs, None)
     }
     pub fn explain(&self) -> String {
+        if let Some(p) = &self.arrays {
+            return p.describe(true);
+        }
         let mut text = self.schedule.explain(&self.graph);
         if !self.input.guard().is_empty() {
             writeln!(text, "\nEntry: {:?}; validated before use", self.input).unwrap();
@@ -123,6 +148,9 @@ impl Program {
         text
     }
     fn evaluate(&self, xs: &[i64], cache: Option<&Cache>) -> Result<String, String> {
+        if let Some(p) = &self.arrays {
+            return p.eval(xs, "", true, false);
+        }
         self.input.check(xs)?;
         if let Some(saved) = cache
             && let Some(answer) = saved.only(self)

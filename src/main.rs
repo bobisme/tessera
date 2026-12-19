@@ -484,6 +484,20 @@ fn execute() -> Result<String, String> {
     if args.first().is_some_and(|s| s == "build") {
         return build_native(&args);
     }
+    if let [cmd, path, rest @ .., flag, dims] = args.as_slice()
+        && matches!(cmd.as_str(), "run" | "inspect")
+        && flag == "--dims"
+        && rest.len() <= 1
+    {
+        let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let program = tessera::composite::Program::parse(&source)?;
+        let xs = read_input(rest.first().map_or("-", String::as_str))?;
+        return if cmd == "inspect" {
+            program.inspect_dims(&xs, dims)
+        } else {
+            program.run_dims(&xs, dims)
+        };
+    }
     if let [cmd, path] = args.as_slice()
         && cmd == "type"
     {
@@ -492,7 +506,7 @@ fn execute() -> Result<String, String> {
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera build PROGRAM.tes -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust\n       tessera (serve|lsp)"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust\n       tessera (serve|lsp)"
     );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
