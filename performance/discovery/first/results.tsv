@@ -1,0 +1,49 @@
+id	family	n	plan	tessera_ns	rust_ns	lean	source
+0	linear	8192	d4:12	32178	16684	pass	f(x) ← x → windowSum 14 → windowSum 5 → windowSum 14 → windowSum 15
+1	linear	8192	d2:8	23459	10913	pass	f(x) ← x → windowSum 19 → lagDiff 14 → windowSum 7
+2	linear	8192	d3:8	23622	13272	pass	f(x) ← x → windowSum 8 → windowSum 10 → windowSum 15
+3	linear	8192	d3:6	19495	13275	pass	f(x) ← x → windowSum 9 → windowSum 5 → windowSum 9
+4	linear	8192	d2:8	23420	11024	pass	f(x) ← x → windowSum 21 → lagDiff 12 → windowSum 11
+5	linear	8192	d1:4	15195	7268	pass	f(x) ← x → windowSum 25 → lagDiff 9
+6	linear	8192	d3:8	23593	13318	pass	f(x) ← x → windowSum 6 → windowSum 20 → windowSum 21
+7	linear	8192	d4:16	40216	16690	pass	f(x) ← x → windowSum 25 → windowSum 24 → windowSum 22 → windowSum 10
+8	linear	8192	direct	31703	9654	skipped	f(x) ← x → windowSum 7 → windowSum 4
+9	linear	8192	d4:12	31999	16599	pass	f(x) ← x → windowSum 19 → windowSum 19 → windowSum 13 → windowSum 11
+10	linear	8192	d2:8	23406	10676	pass	f(x) ← x → windowSum 10 → windowSum 12 → lagDiff 8
+11	linear	8192	d2:4	15089	10647	pass	f(x) ← x → windowSum 14 → windowSum 14 → lagDiff 14
+12	linear	8192	d2:4	15144	9619	pass	f(x) ← x → windowSum 18 → windowSum 12
+13	linear	8192	d4:16	40292	16625	pass	f(x) ← x → windowSum 12 → windowSum 15 → windowSum 11 → windowSum 6
+14	linear	8192	d2:4	15111	9616	pass	f(x) ← x → windowSum 16 → windowSum 22
+15	linear	8192	direct	24534	7306	skipped	f(x) ← x → windowSum 7 → lagDiff 4
+16	barrier	8192	direct	135349	14066	skipped	f(x) ← x → windowSum 7 → abs → windowSum 24 → windowSum 25
+17	barrier	8192	direct	92658	15231	skipped	f(x) ← x → windowSum 7 → abs → lagDiff 25 → windowSum 10 → windowSum 15
+18	barrier	8192	direct	84772	12908	skipped	f(x) ← x → windowSum 22 → abs → lagDiff 18 → windowSum 6 → lagDiff 24
+19	barrier	8192	direct	57823	8297	skipped	f(x) ← x → windowSum 23 → abs → lagDiff 17
+20	barrier	8192	direct	83343	14152	skipped	f(x) ← x → windowSum 24 → abs → windowSum 3 → windowSum 8
+21	barrier	8192	direct	95952	12932	skipped	f(x) ← x → windowSum 25 → abs → lagDiff 10 → windowSum 12 → lagDiff 3
+22	barrier	8192	direct	69676	10600	skipped	f(x) ← x → windowSum 14 → abs → windowSum 19
+23	barrier	8192	direct	104315	14185	skipped	f(x) ← x → windowSum 19 → abs → windowSum 11 → windowSum 21
+24	offset	8192	I32:I64	4166	3723	pass	f(x) ← ∑i,j (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j]) + (x[i]-x[j]) + (x[i]-x[j])*(x[i]-x[j]) + (x[i]-x[j])*(x[i]-x[j]) - (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])
+25	offset	8192	I32:I64	6031	5358	pass	f(x) ← ∑i,j (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j]) + (x[i]-x[j]) + (x[i]-x[j])*(x[i]-x[j])
+26	offset	8192	I32:I64	4051	3717	pass	f(x) ← ∑i,j (x[i]-x[j])*(x[i]-x[j]) - (x[i]-x[j]) + (x[i]-x[j]) + (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])
+27	offset	8192	I32:I64	6049	5319	pass	f(x) ← ∑i,j (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j]) + (x[i]-x[j])*(x[i]-x[j]) - (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j]) - (x[i]-x[j]) + (x[i]-x[j])*(x[i]-x[j])
+28	offset	8192	I32:I64	5988	5354	pass	f(x) ← ∑i,j (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j]) + (x[i]-x[j]) - (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])
+29	offset	8192	I32:I64	6173	5328	pass	f(x) ← ∑i,j (x[i]-x[j])*(x[i]-x[j]) - (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j]) + (x[i]-x[j]) - (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])
+30	offset	8192	I32:I64	6109	5344	pass	f(x) ← ∑i,j (x[i]-x[j])*(x[i]-x[j]) + (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j]) + (x[i]-x[j]) + (x[i]-x[j])*(x[i]-x[j]) - (x[i]-x[j])*(x[i]-x[j])
+31	offset	8192	I32:I64	4051	3711	pass	f(x) ← ∑i,j (x[i]-x[j])*(x[i]-x[j]) - (x[i]-x[j]) + (x[i]-x[j])*(x[i]-x[j])*(x[i]-x[j]) - (x[i]-x[j])
+32	ordinary	8192	I32:I32	2472	3719	pass	f(x) ← ∑i,j (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])
+33	ordinary	8192	I32:I64	6052	4467	pass	f(x) ← ∑i,j (x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j])
+34	ordinary	8192	I32:I64	6158	5290	pass	f(x) ← ∑i,j (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j])
+35	ordinary	8192	I32:I64	6441	4471	pass	f(x) ← ∑i,j (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])
+36	ordinary	8192	I32:I64	6247	5313	pass	f(x) ← ∑i,j (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j]) + (x[i]+x[j])
+37	ordinary	8192	I32:I64	6155	4467	pass	f(x) ← ∑i,j (x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j]) - (x[i]+x[j]) + (x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])
+38	ordinary	8192	I32:I64	5104	3696	pass	f(x) ← ∑i,j (x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j])
+39	ordinary	8192	I32:I64	6293	5295	pass	f(x) ← ∑i,j (x[i]+x[j])*(x[i]+x[j]) - (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j]) + (x[i]+x[j])*(x[i]+x[j])*(x[i]+x[j])
+40	cancellation	256	direct	132544	741	skipped	f(x) ← ∑i,j x[i]*x[j]
+41	cancellation	256	direct	141363	781	skipped	f(x) ← ∑i,j x[i]*x[j]
+42	cancellation	256	direct	147331	736	skipped	f(x) ← ∑i,j x[i]*x[j]
+43	cancellation	256	direct	133946	741	skipped	f(x) ← ∑i,j x[i]*x[j]
+44	cancellation	256	direct	134026	741	skipped	f(x) ← ∑i,j x[i]*x[j]
+45	cancellation	256	direct	140922	736	skipped	f(x) ← ∑i,j x[i]*x[j]
+46	cancellation	256	direct	132824	731	skipped	f(x) ← ∑i,j x[i]*x[j]
+47	cancellation	256	direct	136515	741	skipped	f(x) ← ∑i,j x[i]*x[j]

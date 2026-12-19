@@ -900,4 +900,16 @@
 1797711193786385	tessera-ib5	itc:AQ		item.assign	bn-2k8a	{"action":"assign","agent":"tessera-ib5"}	blake3:sI4EIJo1qodgyiuB_Ej3sN9d1XCowUdKUN2z8N1beqQ
 1797711345082559	tessera-dni	itc:AQ		item.move	bn-2hzy	{"reason":"Lean checks fold safety from uniform, monotone and signed mass hypotheses; mutation rejected. Tested 8000 boundary cases. Sparse outlier n=100000 adaptive 44.9 µs vs specialized Rust 45.4 µs; slower at small sizes.","state":"done"}	blake3:pPV9IaZJDniRUkSgadpFwaEmkROMju6d9UnAOZSKlc0
 1797711345093491	tessera-dni	itc:AQ		item.move	bn-3ax6	{"reason":"auto-completed: all children of bn-3ax6 are done","state":"done"}	blake3:2BxVD_vrE3fOjz2YYHSKPlb4HQQ3H-l-wV9thYJoKtg
+1797711527851513	tessera-dni	itc:AQ		item.create	bn-ze8a	{"kind":"goal","title":"Spike 43: blind seeded algorithm discovery benchmark with independent Rust baselines"}	blake3:nULEsNvBns01i2nhyyoffIF6nYDQaUrWmasrB7OxwUQ
 1797711536704764	tessera-ib5	itc:AQ		item.move	bn-2k8a	{"reason":"Shared dense GPU reverse pass, ordered matrix gradients, fused pointwise activations, transactional multi-input SGD. RTX 3090 XOR loss 2.158 to 1.76e-9; 12 finite differences, 8 GPU tests and Lean identity passed.","state":"done"}	blake3:MjaOOIli1snWloDhqflqqQmptBlyVv7qagbN6L9TwdI
+1797711541709971	tessera-dni	itc:AQ		item.move	bn-ze8a	{"state":"doing"}	blake3:SdqKZJthEarEcNqhmdEiBxodu4ictAp7dMq4mv7m6Lk
+1797711541720892	tessera-dni	itc:AQ		item.assign	bn-ze8a	{"action":"assign","agent":"tessera-dni"}	blake3:x06MG8L97IET7CG60Eg8GEuMnhKB9_f1AcHjfS6wZdc
+1797711541825558	tessera-dni	itc:AQ		item.create	bn-2n27	{"kind":"task","parent":"bn-ze8a","title":"Run held-out cases, replay Lean exports, publish misses and per-case timings"}	blake3:Vzv9GUjgsSq5Kek0pooRrf8PFdOIjrc6V0Oyagu-kKs
+1797711541849051	tessera-dni	itc:AQ		item.create	bn-10mm	{"kind":"task","parent":"bn-ze8a","title":"Freeze generators, scoring and independent checked Rust baselines before drawing seed"}	blake3:9mD0DYTqq2LYVvKvhaQ5OH0W9rmGnPHMXyU4F48joNo
+1797711552328023	tessera-dni	itc:AQ		item.move	bn-10mm	{"state":"doing"}	blake3:WUX_qLTyiu0xJABItiPs2yqp9Sy1v5cY59xHP9KCm_4
+1797711552334486	tessera-dni	itc:AQ		item.assign	bn-10mm	{"action":"assign","agent":"tessera-dni"}	blake3:CrDi8p4tJBk1le8dfeV4hnAJB-WIy268bcermMj-Lfc
+1797711768474682	tessera-dni	itc:AQ		item.move	bn-10mm	{"reason":"Frozen at 1330472; seed 42 used only for harness validation.","state":"done"}	blake3:98Lq6DcMcVkZGsznethC1k2TTQZBZVQ612_XcNxuDFo
+1797711778746504	tessera-dni	itc:AQ		item.move	bn-2n27	{"state":"doing"}	blake3:BEGYxFuOd4p0oXJkWjWljTw4dWW3ek750ppt4_V4scQ
+1797711778750839	tessera-dni	itc:AQ		item.assign	bn-2n27	{"action":"assign","agent":"tessera-dni"}	blake3:1E9pDSrGgOND5X29-b5feX0ZfXI9KxH4T1lEA0T1P44
+1797711905681651	tessera-dni	itc:AQ		item.move	bn-2n27	{"reason":"Seed 5325092514242400733: 48/48 cases agreed, 30 plans selected and replayed in Lean. Median 2.01x Rust time, one win on cancellation to zero. Published every source, ratio inputs, and limitations.","state":"done"}	blake3:RNKE51L8NJ-uJKuH-uTRwJi30ZI4Fz-lfznMclq4IXQ
+1797711905686610	tessera-dni	itc:AQ		item.move	bn-ze8a	{"reason":"auto-completed: all children of bn-ze8a are done","state":"done"}	blake3:bSGDbYdjFuRY3ciE7bkNSnbSaNKz_BHXAi3qrpYyegY
