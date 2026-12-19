@@ -47,6 +47,10 @@ impl State {
                 }
                 if self.permutation(self.slots[id]) {
                     offer(Permutation);
+                } else if self.establishes(id, Smallest) {
+                    offer(Smallest);
+                } else if self.establishes(id, Largest) {
+                    offer(Largest);
                 } else {
                     offer(Submultiset);
                 }

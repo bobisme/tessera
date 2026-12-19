@@ -7,6 +7,8 @@ pub(crate) enum Predicate {
     InputLength,
     Permutation,
     Submultiset,
+    Smallest,
+    Largest,
     AtLeast(usize),
     DistinctCount(usize),
     PositiveCount(usize),
@@ -29,6 +31,9 @@ use Predicate::*;
 #[test]
 fn relational_oracle() {
     let graph = crate::parse(include_str!("../examples/sort.tes")).unwrap();
+    let extremes =
+        crate::parse("ensures result smallest-of input\nensures result largest-of input\nf(x) ← x")
+            .unwrap();
     let bank = crate::check::inputs(&[i64::MIN, -1, 0, 1, i64::MAX], 4).collect::<Vec<_>>();
     let mut accepted = 0;
     for xs in &bank {
@@ -51,6 +56,15 @@ fn relational_oracle() {
             assert_eq!(submultiset(xs, ys), included);
             slots[1] = Value::Vector(ys.clone());
             assert_eq!(graph.contracts[0].holds(&slots), sorted == candidate);
+            let n = ys.len();
+            assert_eq!(
+                extremes.contracts[0].accepts(&slots[0], &slots[1]),
+                n <= xs.len() && sorted[..n] == candidate
+            );
+            assert_eq!(
+                extremes.contracts[1].accepts(&slots[0], &slots[1]),
+                n <= xs.len() && sorted[xs.len() - n..] == candidate
+            );
             let ok = graph.contracts.iter().all(|c| c.holds(&slots));
             assert_eq!(ok, *ys == sorted, "{xs:?} → {ys:?}");
             accepted += usize::from(ok);
@@ -67,6 +81,8 @@ impl std::fmt::Display for Predicate {
             InputLength => "length = input",
             Permutation => "permutation-of input",
             Submultiset => "submultiset-of input",
+            Smallest => "smallest-of input",
+            Largest => "largest-of input",
             AtLeast(1) => "nonempty",
             AtLeast(n) => return write!(f, "length ≥ {n}"),
             PositiveCount(n) => return write!(f, "positive-count ≥ {n}"),
@@ -111,7 +127,9 @@ impl Clause {
     fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
         match self.predicate {
             Length(n) => xs.len() == n,
-            InputLength | Permutation | Submultiset => unreachable!("relational output predicate"),
+            InputLength | Permutation | Submultiset | Smallest | Largest => {
+                unreachable!("relational output predicate")
+            }
             AtLeast(n) => xs.len() >= n,
             Positive => xs.iter().all(|&x| x > zero),
             Nonnegative => xs.iter().all(|&x| x >= zero),
@@ -141,12 +159,34 @@ impl Clause {
     }
 
     pub fn accepts(&self, input: &Value, value: &Value) -> bool {
-        if matches!(self.predicate, Permutation | Submultiset) {
+        if matches!(
+            self.predicate,
+            Permutation | Submultiset | Smallest | Largest
+        ) {
             let (Value::Vector(input), Value::Vector(output)) = (input, value) else {
                 unreachable!("integer relation")
             };
-            return (self.predicate == Submultiset || input.len() == output.len())
-                && submultiset(input, output);
+            if self.predicate == Permutation && input.len() != output.len() {
+                return false;
+            }
+            if !submultiset(input, output) {
+                return false;
+            }
+            // Inclusion accounts for duplicates at the cutoff. Every
+            // occurrence strictly better than the cutoff must be present.
+            let better = |bound: i64, small: bool| {
+                let count = |xs: &[i64]| {
+                    xs.iter()
+                        .filter(|&&v| if small { v < bound } else { v > bound })
+                        .count()
+                };
+                count(input) == count(output)
+            };
+            return match self.predicate {
+                Smallest => output.iter().max().is_none_or(|&v| better(v, true)),
+                Largest => output.iter().min().is_none_or(|&v| better(v, false)),
+                _ => true,
+            };
         }
         if self.predicate == InputLength {
             return value.len() == input.len();
@@ -221,6 +261,8 @@ impl Graph {
         let predicate = match rest {
             ["permutation-of", "input"] if output.is_some() => Permutation,
             ["submultiset-of", "input"] if output.is_some() => Submultiset,
+            ["smallest-of", "input"] if output.is_some() => Smallest,
+            ["largest-of", "input"] if output.is_some() => Largest,
             ["length", "=", "input"] if output.is_some() => InputLength,
             ["length", "=", k] => Length(n(k)?),
             ["length", ">=" | "≥", k] => AtLeast(n(k)?),
@@ -242,7 +284,10 @@ impl Graph {
         let ty = self.ty(slot);
         let valid = match ty {
             Ty::Vector => true,
-            Ty::Reals => !matches!(predicate, Distinct | Permutation | Submultiset),
+            Ty::Reals => !matches!(
+                predicate,
+                Distinct | Permutation | Submultiset | Smallest | Largest
+            ),
             Ty::Int | Ty::Real => matches!(predicate, Positive | Nonnegative),
             Ty::Counts => false,
         };

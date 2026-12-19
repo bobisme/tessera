@@ -57,6 +57,9 @@ enum Sign {
 struct Facts {
     // Each value occurs at most as often as in the entry input.
     input_submultiset: bool,
+    // Which end of the sorted input this multiset came from. Reordering
+    // changes `order` but preserves `selection`.
+    selection: Order,
     // Shared dimensions express equality even when the length is unknown.
     dim: Option<usize>,
     length_of: Option<usize>,
@@ -102,7 +105,9 @@ impl State {
             .filter(|c| c.output.is_none())
         {
             match c.predicate {
-                InputLength | Permutation | Submultiset => unreachable!("output-only promise"),
+                InputLength | Permutation | Submultiset | Smallest | Largest => {
+                    unreachable!("output-only promise")
+                }
                 Length(n) => *b = b.intersect(Bounds::exact(n)),
                 AtLeast(n) => b.min = b.min.max(n),
                 DistinctCount(n) => distinct.min = distinct.min.max(n),
@@ -159,6 +164,8 @@ impl State {
         match predicate {
             Permutation => self.permutation(x),
             Submultiset => x.input_submultiset,
+            Smallest => b.max == 0 || self.permutation(x) || x.selection == Order::Asc,
+            Largest => b.max == 0 || self.permutation(x) || x.selection == Order::Desc,
             DistinctCount(_) | PositiveCount(_) => unreachable!("input-only requirement"),
             Length(n) => b.fixed() && b.min == n,
             InputLength => {
@@ -236,6 +243,13 @@ impl State {
                     self.dims[0].min = self.dims[0].min.max(k);
                 }
                 out = Facts {
+                    selection: if self.permutation(x) || x.selection == x.order {
+                        x.order
+                    } else if b.max == k {
+                        x.selection
+                    } else {
+                        Order::Unknown
+                    },
                     dim: Some(self.dim(Bounds::exact(k))),
                     ..x
                 };
@@ -259,6 +273,7 @@ impl State {
             Op::Positive => {
                 out = x;
                 if x.sign != Sign::Positive {
+                    out.selection = Order::Unknown;
                     let max = if x.sign == Sign::Zero {
                         0
                     } else {
@@ -458,7 +473,11 @@ impl State {
                 if self.permutation(x) {
                     "permutation of input"
                 } else {
-                    "submultiset of input"
+                    match x.selection {
+                        Order::Asc => "smallest values of input",
+                        Order::Desc => "largest values of input",
+                        Order::Unknown => "submultiset of input",
+                    }
                 }
                 .into(),
             );

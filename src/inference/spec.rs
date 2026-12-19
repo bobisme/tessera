@@ -111,6 +111,8 @@ struct Promises {
     max: Option<usize>,
     same_length: bool,
     included: bool,
+    smallest: bool,
+    largest: bool,
     asc: bool,
     desc: bool,
     distinct: bool,
@@ -131,6 +133,11 @@ impl Promises {
                 self.included = true;
             }
             Submultiset => self.included = true,
+            Smallest | Largest => {
+                self.included = true;
+                self.smallest |= p == Smallest;
+                self.largest |= p == Largest;
+            }
             Asc => self.asc = true,
             Desc => self.desc = true,
             Distinct => self.distinct = true,
@@ -145,17 +152,28 @@ impl Promises {
         if self.min == 0 && self.max == Some(0) && (!self.same_length || max == 0) {
             return Some("The empty vector is the only allowed result.");
         }
-        // Equal multiplicities give existence by sorting. Every extra
-        // clause must hold for that result on the entire admitted domain.
+        // Check every extra promise before invoking a uniqueness rule.
         if !self.included
-            || !(self.same_length || self.min == max)
             || self.min > min
-            || self.max.is_some_and(|n| n < max)
-            || (self.distinct && !state.establishes(0, Distinct))
+            || (self.distinct && !state.establishes(0, Distinct) && self.max != Some(1))
             || self
                 .floor
                 .is_some_and(|n| !state.establishes(0, if n == 1 { Positive } else { Nonnegative }))
         {
+            return None;
+        }
+        if !self.same_length
+            && self.max == Some(self.min)
+            && self.smallest != self.largest
+            && (self.min <= 1 || self.asc != self.desc)
+        {
+            return Some(if self.smallest {
+                "The smallest values have a fixed count and a unique output order."
+            } else {
+                "The largest values have a fixed count and a unique output order."
+            });
+        }
+        if !(self.same_length || self.min == max) || self.max.is_some_and(|n| n < max) {
             return None;
         }
         let required = |p| {

@@ -191,3 +191,14 @@
 1797658603765249	tessera-dni	itc:AQ		item.assign	bn-f2k	{"action":"assign","agent":"tessera-dni"}	blake3:2Fxv0Mz1jzDXDr72H2Nq9m5Z5M5_Z-eFP-9T24C2Qq0
 1797658688558713	tessera-dni	itc:AQ		item.move	bn-f2k	{"reason":"spec reads standalone headers, stdin and programs; TTY and plain reports distinguish ambiguity, no output and inconclusive. Matrix, 49 release tests with Lean, replay, formatting, Clippy and diff checks passed.","state":"done"}	blake3:-DoBejf-P3KQ4TYSNeM1Kwc6gGHBSoYYr150cZVmPPU
 1797658688562885	tessera-dni	itc:AQ		item.move	bn-1ff	{"reason":"auto-completed: all children of bn-1ff are done","state":"done"}	blake3:2cAy51Yv6eZg-CzqWp5_edjLwvWe9dnWCYdipNPZUfc
+1797658776145554	tessera-dni	itc:AQ		item.create	bn-1yr	{"kind":"goal","labels":["spike10"],"size":"l","title":"Repair ambiguous specifications with distinguishing promises and completeness checks"}	blake3:63M1tVKibYjrmU-x-4jH7nP83aNA9CLc3y1GTKx80ug
+1797658792720737	tessera-dni	itc:AQ		item.create	bn-3mb	{"kind":"task","labels":["spike10"],"parent":"bn-1yr","size":"m","title":"Add smallest and largest selection relations to execution, inference and completeness"}	blake3:pnCHvrWl3qz_MN57wA9rER8hIIndWZeYWFrif9HsKbM
+1797658792742438	tessera-dni	itc:AQ		item.move	bn-1yr	{"state":"doing"}	blake3:agExmju9eebWOMHdCQT5D06B7ob1vIzm_gWvqLG9v88
+1797658792746197	tessera-dni	itc:AQ		item.assign	bn-1yr	{"action":"assign","agent":"tessera-dni"}	blake3:pwfJAaLbDR0LyW68Tgb-ilBRb3O5Uijn0KViYhb0m94
+1797658792746739	tessera-dni	itc:AQ		item.move	bn-3mb	{"state":"doing"}	blake3:bXyRRsthPJEKSQvFD--TDMjeZO2vvn9q0VpEKg-eAIo
+1797658792747242	tessera-dni	itc:AQ		item.assign	bn-3mb	{"action":"assign","agent":"tessera-dni"}	blake3:HGQDm_e7EJo0ib4PqHZ0npM-obrQERMdCc2ivYTsn_w
+1797658792840809	tessera-dni	itc:AQ		item.create	bn-hfs	{"kind":"task","labels":["spike10"],"parent":"bn-1yr","size":"m","title":"Search for distinguishing additions and recheck full specifications"}	blake3:TI-6cpFJLGX4DYeo7tlVWolJtiXtNG-mRiLILqAQn7o
+1797658792863022	tessera-dni	itc:AQ		item.link	bn-hfs	{"link_type":"blocks","target":"bn-3mb"}	blake3:1VorRBcKdMHkLNLiq5mUDsELHxpUPqQDgERWhoyxFyA
+1797658792959520	tessera-dni	itc:AQ		item.create	bn-1o0	{"kind":"task","labels":["spike10"],"parent":"bn-1yr","size":"m","title":"Validate repairs on mutations, integrate spec --repair and document limits"}	blake3:nFLsgP1_bxGyGmftesPC2DN5kPGOWAchTSvRfBE-HZw
+1797658792983742	tessera-dni	itc:AQ		item.link	bn-1o0	{"link_type":"blocks","target":"bn-hfs"}	blake3:hy8-4XnNzlxJr9_V3Pv8LokIs4cNef1yoN7wdAaDT8w
+1797658862422730	tessera-dni	itc:AQ		item.move	bn-3mb	{"reason":"Implemented smallest-of and largest-of predicates, independent of presentation order, with cutoff and multiplicity checks. Sorted-slice oracle passed on 609,961 pairs and negative inference tests passed.","state":"done"}	blake3:-2heqV1ypF8FjFbtDPgA7b2IaTLE9ngj98q0-Hl9uqU

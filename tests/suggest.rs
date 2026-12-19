@@ -39,7 +39,7 @@ fn header_is_additive_and_read_only() {
         (include_str!("../examples/sort.tes"), ""),
         (
             "ensures result nondecreasing\nf(x) ← x → sort → take 3",
-            "ensures result length = 3\nensures result submultiset-of input\n",
+            "ensures result length = 3\nensures result smallest-of input\n",
         ),
     ] {
         std::fs::write(&file, source).unwrap();
@@ -81,7 +81,7 @@ fn separates_existing_promises_and_domain_changes() {
             "ensures frequent submultiset-of input",
             "ensures frequent distinct",
             "ensures smallest length = 3",
-            "ensures smallest submultiset-of input",
+            "ensures smallest smallest-of input",
             "ensures smallest nondecreasing",
             "ensures latest length = 3",
             "ensures latest submultiset-of input",
