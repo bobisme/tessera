@@ -39,7 +39,14 @@ def main():
         print(comparison)
         if (comparison["passed"] and comparison["candidate"]["fullRankings"]
                 < comparison["reference"]["fullRankings"]):
-            head = request(server, "tessera/promote", revision=revision, expectedHead=base)
+            proof = request(server, "tessera/equivalent", revision=revision, against=base)
+            print(proof)
+            if proof["status"] != "equivalent":
+                return
+            head = request(
+                server, "tessera/promote", revision=revision, expectedHead=base,
+                preserve="equivalent",
+            )
             print(request(server, "tessera/run", revision=head["head"], input=sample))
 
 

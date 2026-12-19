@@ -45,7 +45,8 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `explainInvalidation` | `revision`, `against` (another revision) | Added, retained and removed eligible claims plus any required contract review. Eligibility alone does not establish a proof. |
 | `findCounterexample` | `revision` | Bounded failure search. `found:null` means inconclusive. |
 | `comparePlans` | `revision`, `against`, optional `input` | Ranking costs and bounded behavior comparison: `agree`, `different`, `review` or `inconclusive`. Supply an admitted input when built-in samples are too short. |
-| `promote` | `revision`, `expectedHead` | Move this family's head if the old head still matches and the checks below pass. |
+| `equivalent` | `revision`, `against`, optional `export:true` | Prove equality of the optimized graph bodies under matching contracts, or return `inconclusive`. |
+| `promote` | `revision`, `expectedHead`, optional `preserve:"equivalent"` | Move this family's head if the old head still matches and the checks below pass. |
 | `release` | `revision` | Drop a non-head snapshot. Children remain usable; parent IDs can refer to released snapshots. |
 | `close` | `revision` | Drop the entire revision family. Editor families use `didClose`. |
 
@@ -55,7 +56,23 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 
 Each edit reparses the source. Identical nodes in corresponding slots share immutable storage when their dependencies also match. `sharedNodes` counts these nodes. Contracts, eligibility and concrete graph evidence are evaluated for each new revision. A repeated certificate request on the same revision reports `reused:true`. The concrete checker starts a private Lean worker lazily. The separate `check` path uses the ordinary receipt cache. There is a limit of 1,024 live revisions; release unused branches or close families.
 
-Promotion requires graph certification, successful contract preservation against the current head, no impossible analysis or unresolved promises, and selection certification for contracted candidates or previously selection-certified heads. Changing the input domain or dropping a guarantee can therefore require review even when the candidate is independently certified. Promotion changes an in-memory pointer only. It does not edit source files, change editor buffers or prove equivalence between two different programs. Use a new root for a deliberately incompatible contract.
+Promotion requires graph certification, successful contract preservation against the current head, no impossible analysis or unresolved promises, and selection certification for contracted candidates or previously selection-certified heads. Changing the input domain or dropping a guarantee can therefore require review even when the candidate is independently certified. Promotion changes an in-memory pointer only. Use a new root for a deliberately incompatible contract.
+
+### Spike 30: require equivalent behavior
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tessera/equivalent","params":{"revision":2,"against":1,"export":true}}
+```
+
+You can compare any two live revisions, including independently opened programs. `status:"equivalent"` reports the revision IDs, model, checker and axiom dependencies. `export:true` includes the Lean source in `certificate`; replay with `StableTop.olean` on `LEAN_PATH`. An inconclusive result carries a reason. To look for a concrete difference, try `comparePlans` with an admitted input.
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"tessera/promote","params":{"revision":2,"expectedHead":1,"preserve":"equivalent"}}
+```
+
+This option adds a proof against the **current head** to the existing promotion checks. The service retains only the most recent successful comparison per candidate, keyed by the exact reference revision. If needed it checks the pair during promotion. An inconclusive comparison blocks promotion with `-32010`. Omitting `preserve` retains the original contract-based policy. Neither operation edits files or editor buffers.
+
+For the scope, failure semantics, limits and measurements see [the equivalence checker](README.md#spike-30-equivalence-between-revisions).
 
 Semantic errors include `-32000` for program errors or contract review, `-32001` for unknown or invalid snapshots, `-32003` for a stale head, `-32004` for the revision limit and `-32010` for unconfirmed proofs. Invalid parameters use `-32602`. A stale editor version returns `-32801`.
 

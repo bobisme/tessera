@@ -766,6 +766,27 @@ The paired trial alternates request order for 21 quota edits per case on one war
 
 Separately, twelve release CLI launches of `tessera synth examples/top-three-seven.spec --certify` with an initially empty private cache took 2.34 s for the first launch and a median of 68.4 ms for the remaining eleven. These repeat the same specification and include process startup and ordinary receipt lookup. They do not measure a sequence of edits.
 
+## Spike 30: equivalence between revisions
+
+The [session API](session.md#spike-30-require-equivalent-behavior) compares programs even when they have different slot numbers, execution order and sharing. For example, one program can return `take 3` and `take 7` from the same ranking; another can compute `take 7` first and return its first three entries alongside it. Both fail with fewer than seven keys. If only the three-key result is requested, inserting a seven-key intermediate can introduce failures. Comparing successful outputs alone would miss this change.
+
+`Graph.Pair.checked` in [StableTop.lean](StableTop.lean) proves equality of `Graph.run` on the two **optimized** graphs, for every initial store and every common interpretation of the opaque operations as deterministic partial functions. This observes success or failure and the ordered names and values of all returned fields. Error messages, which failing operation ran first, execution traces and costs are outside the model.
+
+1. Check each optimized graph against its own reference graph with `Graph.checked`.
+2. Symbolically execute both reference graphs. Replace slot reads with terms, normalizing a shorter take of a longer take to a direct projection. Keep a success obligation for every executed node, including unused results.
+3. Compare the ordered symbolic records and prove mutual implication between the two lists of success obligations. An identical term suffices, as does a longer successful strict take of the same source. The projection rule applies only in a trace where the intermediate succeeded.
+
+The [worker](Worker.lean) constructs a closed equality target independently of the proof application. Lean checks both optimizations and the symbolic comparison by reduction. The [Rust adapter](../src/verification/certificate/pair.rs) separately requires contract preservation in both directions, including scoped helper declarations. This contract matching and the translation to graph data are trusted. Exported Lean proves the graph equality; it does not verify the Rust parser, machine code or contract implementation.
+
+The procedure is sufficient and incomplete. It does not infer arithmetic identities, use entry bounds to remove failure cases or reason about different implementations of opaque operators. Each graph is limited to 32 nodes and a cumulative symbolic tree size of 512, counting repeated binary operands. Exceeding these limits, differing contracts and unconfirmed symbolic equality yield `inconclusive`. Worker startup and transport failures remain errors.
+
+```sh
+mise x lean@4.36.0 -- cargo test --release --bin tessera worker::direct -- --ignored --test-threads=1
+mise x lean@4.36.0 -- cargo test --release --test service pair_round_trips -- --ignored --nocapture
+```
+
+The [worker tests](../src/worker/direct.rs) replay a standalone export and compare its theorem type with direct replay using `Kernel.isDefEq`. They mutate both graph encodings, including reference and optimized nodes, output slots and UTF-8 labels. The [session trial](../tests/service.rs) opens 31 distinct pairs of programs with the larger quota varying from 7 to 37. One uses two direct takes, the other projects the shorter result from the longer. The warm JSON-RPC equivalence request took a median **4.40 ms** and p95 **4.81 ms**. This includes request and reply handling and proof checking. Opening the programs, Lean startup and exporting source are excluded. No pair reused a verdict.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
