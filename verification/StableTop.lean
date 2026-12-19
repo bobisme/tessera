@@ -597,6 +597,258 @@ theorem nested {k cap : Nat} {source : List Int} (fit : k ≤ cap)
   rw [large, small] at eq
   exact eq
 
+namespace Selection
+
+inductive Domain where
+  | input | positives | distinct
+  deriving DecidableEq
+
+def base (filtered : Bool) (xs : List Int) := if filtered then xs.filter positive else xs
+
+def available (xs : List Int) : Domain → Nat
+  | .input => xs.length
+  | .positives => xs.countP positive
+  | .distinct => (firstKeys xs).length
+
+abbrev Bounds := List (Domain × Nat)
+def Admitted (bs : Bounds) (xs : List Int) :=
+  ∀ b ∈ bs, b.2 ≤ available xs b.1
+
+def enough (bs : Bounds) (d : Domain) (k : Nat) :=
+  bs.any fun b => decide (b.1 = d ∧ k ≤ b.2)
+
+inductive Goal where
+  | pick (filtered largest desc : Bool)
+  | frequency (most : Bool)
+  deriving DecidableEq
+
+def Holds (xs ys : List Int) (k : Nat) : Goal → Prop
+  | .pick f l d => Flow.Pick (base f xs) ys k l d
+  | .frequency d => ys.length = k ∧ FrequencyResult d xs ys
+
+-- A prefix retains a witness for every shorter strict take. Presentation
+-- changes keep the selected set but discard this projection guarantee.
+inductive Fact where
+  | unknown
+  | pool (filtered : Bool) (order : Option Bool)
+  | table
+  | ranked (d : Bool)
+  | prefixOf (k : Nat) (g : Goal)
+  | presented (k : Nat) (g : Goal)
+
+def Prefix (xs ys : List Int) (cap : Nat) (g : Goal) :=
+  ∃ zs : List Int, ys = zs.take cap ∧ ∀ k ≤ cap,
+    strict k zs = some (zs.take k) ∧ Holds xs (zs.take k) k g
+
+def Valid (xs : List Int) : Fact → Value → Prop
+  | .unknown, _ => True
+  | .pool f o, .vec ys => Flow.Pool (base f xs) ys o
+  | .table, .rows rs => Flow.Table xs rs
+  | .ranked d, .vec ys => ∃ rs, ys = rs.map Prod.fst ∧ Flow.Ranked d xs rs
+  | .prefixOf k g, .vec ys => Prefix xs ys k g
+  | .presented k g, .vec ys => Holds xs ys k g
+  | _, _ => False
+
+variable {input ys : List Int} {bs : Bounds} {f : Fact} {v : Value} {k : Nat} {g : Goal}
+
+theorem bound {d : Domain} (a : Admitted bs input) (h : enough bs d k = true) :
+    k ≤ available input d := by
+  obtain ⟨b, mem, ok⟩ := List.any_eq_true.mp h
+  obtain ⟨rfl, le⟩ := of_decide_eq_true ok
+  exact Nat.le_trans le (a b mem)
+
+theorem Prefix.holds (p : Prefix input ys k g) : Holds input ys k g := by
+  obtain ⟨_, rfl, h⟩ := p
+  exact (h k (Nat.le_refl k)).2
+
+def domain (f : Bool) : Domain := if f then .positives else .input
+
+def select (bs : Bounds) (k : Nat) : Fact → Option Fact
+  | .pool f (some d) =>
+    if enough bs (domain f) k then some (.prefixOf k (.pick f d d)) else none
+  | .ranked d =>
+    if enough bs .distinct k then some (.prefixOf k (.frequency d)) else none
+  | .prefixOf cap goal => if k ≤ cap then some (.prefixOf k goal) else none
+  | _ => none
+
+theorem select_valid {result : Fact} (a : Admitted bs input) (p : Valid input f v)
+    (h : select bs k f = some result) :
+    ∃ w, observe k v = some w ∧ Valid input result w := by
+  unfold select at h
+  split at h <;> try contradiction
+  · rename_i filtered d
+    split at h <;> try contradiction
+    rename_i ok
+    cases h
+    cases v <;> try exact False.elim p
+    rename_i zs
+    have b : k ≤ (base filtered input).length := by
+      have le := bound a ok
+      cases filtered <;> simpa [domain, available, base, List.countP_eq_length_filter] using le
+    change Flow.Pool (base filtered input) zs (some d) at p
+    refine ⟨.vec (zs.take k), observed (Flow.take p b).1, ?_⟩
+    exact ⟨zs, rfl, fun j hj => Flow.take p (Nat.le_trans hj b)⟩
+  · split at h <;> try contradiction
+    rename_i ok
+    cases h
+    cases v <;> try exact False.elim p
+    obtain ⟨rs, rfl, ranked⟩ := p
+    have b := bound a ok
+    refine ⟨_, observed (keys ranked b).1, ?_⟩
+    exact ⟨_, rfl, fun j hj => keys ranked (Nat.le_trans hj b)⟩
+  · split at h <;> try contradiction
+    rename_i fit
+    cases h
+    cases v <;> try exact False.elim p
+    obtain ⟨zs, rfl, all⟩ := p
+    refine ⟨_, observed (nested fit (all _ (Nat.le_refl _)).1 (all _ fit).1), ?_⟩
+    exact ⟨zs, rfl, fun j hj => all j (Nat.le_trans hj fit)⟩
+
+def view : Fact → Fact
+  | .prefixOf k goal => .presented k goal
+  | other => other
+
+theorem view_valid (p : Valid input f v) : Valid input (view f) v := by
+  cases f <;> try exact p
+  cases v <;> try exact False.elim p
+  exact Prefix.holds p
+
+def transform : Producer → Fact → Option Fact
+  | .sort, .pool f _ => some (.pool f (some false))
+  | .rev, .pool f o => some (.pool f (o.map Bool.not))
+  | .pos, .pool false o => some (.pool true o)
+  | .keys d, .table => some (.ranked d)
+  | .sort, .presented k (.pick f l _) => some (.presented k (.pick f l false))
+  | .rev, .presented k (.pick f l d) => some (.presented k (.pick f l (!d)))
+  | _, _ => none
+
+theorem transform_valid {op : Producer} {result : Fact}
+    (p : Valid input f v) (h : transform op f = some result) :
+    Valid input result (produce none op v) := by
+  unfold transform at h
+  split at h <;> cases h <;> cases v <;> try exact False.elim p
+  · exact Flow.sort p
+  · exact Flow.reverse p
+  · exact Flow.filter (base := input) p
+  · exact ⟨_, rfl, Flow.rankKeys _ p⟩
+  · exact Flow.sortPick p
+  · exact Flow.reversePick p
+
+abbrev Facts := Nat → Fact
+def infer (bs : Bounds) (facts : Facts) : Node → Option Fact
+  | .op 0 0 0 => some .table
+  | .full op i => transform op (view (facts i))
+  | .take i j => select bs j (facts i)
+  | _ => none
+
+variable {facts : Facts} {s : Store}
+
+def Consistent (input : List Int) (facts : Facts) (s : Store) :=
+  s 0 = .vec input ∧ ∀ i, Valid input (facts i) (s i)
+
+theorem infer_valid {node : Node} (a : Admitted bs input) (r : Consistent input facts s)
+    (h : infer bs facts node = some f) :
+    ∃ w, step selectionOps s node = some w ∧ Valid input f w := by
+  unfold infer at h
+  split at h
+  · cases h
+    simp only [step, r.1, selectionOps]
+    exact ⟨_, rfl, Flow.frequencies input⟩
+  · exact ⟨_, rfl, transform_valid (view_valid (r.2 _)) h⟩
+  · exact select_valid a (r.2 _) h
+  · contradiction
+
+theorem Consistent.next (r : Consistent input facts s) (p : Valid input f v) :
+    Consistent input (put facts (n+1) f) (put s (n+1) v) := by
+  refine ⟨by simp [put, r.1], ?_⟩
+  intro j
+  by_cases h : j = n+1
+  · simpa [put, h] using p
+  · simpa [put, h] using r.2 j
+
+abbrev Goals := List (List Nat × Nat × Goal)
+abbrev Record := List (List Nat × Value)
+
+-- The specification talks only about returned values, independently of
+-- the abstract facts or proof strategy used to establish it.
+def Meets (input : List Int) : Goals → Record → Prop
+  | [], [] => True
+  | (name, k, goal) :: gs, (label, .vec ys) :: vs =>
+    name = label ∧ Holds input ys k goal ∧ Meets input gs vs
+  | _, _ => False
+
+def outputs (facts : Facts) : Goals → Fields → Bool
+  | [], [] => true
+  | (name, k, goal) :: gs, (label, i) :: fs =>
+    match view (facts i) with
+    | .presented j actual => decide (name = label ∧ k = j ∧ goal = actual) && outputs facts gs fs
+    | _ => false
+  | _, _ => false
+
+theorem outputs_valid {gs : Goals} (r : Consistent input facts s)
+    (h : outputs facts gs out = true) :
+    Meets input gs (out.map fun field => (field.1, s field.2)) := by
+  induction gs generalizing out with
+  | nil => cases out <;> simp_all [outputs, Meets]
+  | cons g gs ih =>
+    rcases g with ⟨name,k,goal⟩
+    cases out with
+    | nil => contradiction
+    | cons field fs =>
+      rcases field with ⟨label,i⟩
+      rw [outputs] at h
+      have p := view_valid (r.2 i)
+      split at h <;> try contradiction
+      rename_i j actual eq
+      rw [eq] at p
+      obtain ⟨same, tail⟩ := Bool.and_eq_true _ _ |>.mp h
+      obtain ⟨rfl,rfl,rfl⟩ := of_decide_eq_true same
+      cases e : s i <;> rw [e] at p <;> try exact False.elim p
+      simp only [List.map_cons, e, Meets]
+      exact ⟨True.intro,p,ih tail⟩
+
+def verify (bs : Bounds) (gs : Goals) (out : Fields) (n : Nat) (facts : Facts) :
+    List Node → Bool
+  | [] => outputs facts gs out
+  | node :: rest =>
+    match infer bs facts node with
+    | some fact => verify bs gs out (n+1) (put facts (n+1) fact) rest
+    | none => false
+
+theorem verify_valid {gs : Goals} (a : Admitted bs input) (r : Consistent input facts s)
+    (h : verify bs gs out n facts xs = true) :
+    ∃ answer, run selectionOps out (n+1) s xs = some answer ∧ Meets input gs answer := by
+  induction xs generalizing n facts s with
+  | nil => exact ⟨_, rfl, outputs_valid r h⟩
+  | cons node rest ih =>
+    rw [verify] at h
+    split at h <;> try contradiction
+    rename_i fact eq
+    obtain ⟨v, ok, p⟩ := infer_valid a r eq
+    obtain ⟨answer, result, goals⟩ := ih (r.next p) h
+    exact ⟨answer, advance ok result, goals⟩
+
+def start : Facts := fun i => if i = 0 then .pool false none else .unknown
+
+def Certified (bs : Bounds) (gs : Goals) (out : Fields) (nodes : List Node) : Prop :=
+  ∀ input, Admitted bs input → ∃ answer,
+    run selectionOps out 1 (initial input) nodes = some answer ∧ Meets input gs answer
+
+theorem certified {gs : Goals} {ys : List Node}
+    (equiv : ∀ ops store, run ops out 1 store xs = run ops out 1 store ys)
+    (ok : verify bs gs out 0 start xs = true) : Certified bs gs out ys := by
+  intro input a
+  have r : Consistent input start (initial input) := by
+    refine ⟨rfl, ?_⟩
+    intro i
+    cases i with
+    | zero => exact Flow.start input
+    | succ => exact True.intro
+  rw [← equiv]
+  exact verify_valid a r ok
+
+end Selection
+
 end Graph
 
 end StableTop
