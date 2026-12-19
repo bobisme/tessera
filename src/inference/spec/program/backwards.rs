@@ -4,14 +4,14 @@ use super::{Graph, Op, Predicate::*, Stage, State};
 use crate::inference::{Order, POSITIVE, Sign};
 
 #[derive(Clone, Copy, PartialEq)]
-struct Goal {
+struct Selection {
     positive: bool,
     // None means all occurrences in the pool are still present.
     pick: Option<Order>,
     order: Option<Order>,
 }
 
-impl Goal {
+impl Selection {
     fn matches(self, state: &State, slot: usize, k: usize) -> bool {
         let x = state.slots[slot];
         if self.order.is_some_and(|d| x.order != d) {
@@ -33,8 +33,9 @@ impl Goal {
         }
     }
 
-    fn regress(self, op: &Op, k: usize, out: &mut Vec<Self>) {
+    fn regress(self, op: &Op, k: usize, out: &mut Vec<Goal>) {
         let mut add = |g| {
+            let g = Goal::Values(g);
             if !out.contains(&g) {
                 out.push(g)
             }
@@ -83,6 +84,46 @@ impl Goal {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Goal {
+    Values(Selection),
+    Ranked { desc: bool, exact: bool },
+    Counts,
+    Input,
+}
+
+impl Goal {
+    fn matches(self, state: &State, slot: usize, k: usize) -> bool {
+        match self {
+            Self::Values(s) => s.matches(state, slot, k),
+            Self::Ranked { desc, exact } => {
+                state.slots[slot].ranked == Some(desc)
+                    && (!exact || state.establishes(slot, Length(k)))
+            }
+            Self::Counts => state.slots[slot].input_counts,
+            Self::Input => slot == 0,
+        }
+    }
+    fn regress(self, op: &Op, k: usize, out: &mut Vec<Self>) {
+        let goal = match (self, op) {
+            (Self::Values(s), _) => return s.regress(op, k, out),
+            (Self::Ranked { desc, .. }, Op::Take(n)) if *n == k => {
+                Self::Ranked { desc, exact: false }
+            }
+            (Self::Ranked { desc, exact: false }, Op::KeysByCount { descending })
+                if desc == *descending =>
+            {
+                Self::Counts
+            }
+            (Self::Counts, Op::Frequencies) => Self::Input,
+            _ => return,
+        };
+        if !out.contains(&goal) {
+            out.push(goal);
+        }
+    }
+}
+
 /// Layer r records the possible inputs to each first stage of an r-stage
 /// suffix. Equal goals share the next expansion, regardless of suffix.
 pub(super) struct Guide {
@@ -94,6 +135,27 @@ pub(super) struct Guide {
 
 impl Guide {
     pub(super) fn new(spec: &Graph, k: usize) -> Option<Self> {
+        if k > 0
+            && spec.contracts.len() == 5
+            && spec
+                .contracts
+                .iter()
+                .any(|c| c.predicate == DistinctCount(k))
+            && let Some(desc) = spec.contracts.iter().find_map(|c| {
+                if let Frequent(d) = c.predicate {
+                    Some(d)
+                } else {
+                    None
+                }
+            })
+        {
+            return Some(Self {
+                k,
+                goals: vec![Goal::Ranked { desc, exact: true }],
+                layers: vec![],
+                transitions: 0,
+            });
+        }
         // Singleton order, fixed-size inputs and additional clauses can
         // admit shortcuts. Keep enumeration for those contracts.
         if k < 2 || spec.contracts.len() != 4 {
@@ -131,14 +193,14 @@ impl Guide {
         } else {
             return None;
         };
-        let target = Goal {
+        let target = Selection {
             positive,
             pick: Some(pick),
             order: Some(order),
         };
         Some(Self {
             k,
-            goals: vec![target],
+            goals: vec![Goal::Values(target)],
             layers: vec![],
             transitions: 0,
         })
@@ -170,11 +232,12 @@ impl Guide {
         }
         self.layers.push(layer);
         self.goals = earlier;
-        self.goals.contains(&Goal {
-            positive: false,
-            pick: None,
-            order: None,
-        })
+        self.goals.contains(&Goal::Input)
+            || self.goals.contains(&Goal::Values(Selection {
+                positive: false,
+                pick: None,
+                order: None,
+            }))
     }
 
     pub(super) fn allows(&self, remaining: usize, id: usize, state: &State, slot: usize) -> bool {

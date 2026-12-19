@@ -16,9 +16,17 @@ impl Graph {
         let mut ops = Vec::new();
         for (i, node) in self.nodes.iter().enumerate().take(end).skip(start) {
             if node.source != slot
-                || !matches!(node.op, Op::Sort | Op::Reverse | Op::Take(_) | Op::Positive)
+                || !matches!(
+                    node.op,
+                    Op::Sort
+                        | Op::Reverse
+                        | Op::Take(_)
+                        | Op::Positive
+                        | Op::Frequencies
+                        | Op::KeysByCount { .. }
+                )
             {
-                return Err("expected a linear sort/reverse/take/positive helper".into());
+                return Err("expected a linear vector or frequency helper".into());
             }
             ops.push(node.op.clone());
             slot = i + 1;

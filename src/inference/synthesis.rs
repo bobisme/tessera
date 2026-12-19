@@ -45,6 +45,12 @@ impl State {
                 if b.max == 0 {
                     continue;
                 }
+                if let Some(d) = self.slots[id].ranked {
+                    offer(Frequent(d));
+                    offer(FrequencyOrder(d));
+                    offer(FirstTies);
+                    continue;
+                }
                 if self.permutation(self.slots[id]) {
                     offer(Permutation);
                 } else if self.establishes(id, Smallest) {

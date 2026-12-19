@@ -120,6 +120,7 @@ mod trial;
 
 #[derive(Default)]
 struct Promises {
+    frequency: bool,
     min: usize,
     max: Option<usize>,
     same_length: bool,
@@ -137,6 +138,13 @@ struct Promises {
 impl Promises {
     fn add(&mut self, p: Predicate) {
         match p {
+            Frequent(_) | FrequencyOrder(_) | FirstTies => {
+                self.frequency = true;
+                if !matches!(p, FrequencyOrder(_)) {
+                    self.included = true;
+                    self.distinct = true;
+                }
+            }
             Length(n) => {
                 self.min = self.min.max(n);
                 self.max = Some(self.max.unwrap_or(n).min(n));
@@ -174,6 +182,28 @@ impl Promises {
             return Some("The empty vector is the only allowed result.");
         }
         // Check every extra promise before invoking a uniqueness rule.
+        if self.frequency {
+            let has = |p| {
+                g.contracts
+                    .iter()
+                    .any(|c| c.output.is_some() && c.predicate == p)
+            };
+            return (self.max == Some(self.min)
+                && state.establishes(0, DistinctCount(self.min))
+                && has(FirstTies)
+                && [true, false].into_iter().any(|d| {
+                    has(Frequent(d))
+                        && has(FrequencyOrder(d))
+                        && g.contracts.iter().filter(|c| c.output.is_some()).all(|c| {
+                            matches!(
+                                c.predicate,
+                                Length(_) | AtLeast(_) | FirstTies | Distinct | Submultiset
+                            ) || c.predicate == Frequent(d)
+                                || c.predicate == FrequencyOrder(d)
+                        })
+                }))
+            .then_some("Frequency and first occurrence give a unique ranking of distinct keys.");
+        }
         if self.smallest_positive || self.largest_positive {
             return (!self.same_length
                 && !self.smallest

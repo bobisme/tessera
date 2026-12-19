@@ -78,8 +78,9 @@ fn separates_existing_promises_and_domain_changes() {
         s.promises,
         [
             "ensures frequent length = 3",
-            "ensures frequent submultiset-of input",
-            "ensures frequent distinct",
+            "ensures frequent most-frequent-of input",
+            "ensures frequent frequency-nonincreasing",
+            "ensures frequent ties-by-first-occurrence",
             "ensures smallest length = 3",
             "ensures smallest smallest-of input",
             "ensures smallest nondecreasing",
@@ -101,7 +102,7 @@ fn separates_existing_promises_and_domain_changes() {
     ))
     .unwrap();
     let again = complete.suggest().unwrap();
-    assert_eq!(again.declared.len(), 13);
+    assert_eq!(again.declared.len(), 14);
     assert!(again.promises.is_empty() && again.requirements.is_empty());
     assert!(
         complete

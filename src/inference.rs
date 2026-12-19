@@ -62,6 +62,9 @@ struct Facts {
     // changes `order` but preserves `selection`.
     selection: Order,
     positive_selection: Order,
+    // Only a table built directly from input retains first-seen provenance.
+    input_counts: bool,
+    ranked: Option<bool>,
     // Shared dimensions express equality even when the length is unknown.
     dim: Option<usize>,
     length_of: Option<usize>,
@@ -108,7 +111,7 @@ impl State {
         {
             match c.predicate {
                 InputLength | Permutation | Submultiset | Smallest | Largest | SmallestPositive
-                | LargestPositive => {
+                | LargestPositive | Frequent(_) | FrequencyOrder(_) | FirstTies => {
                     unreachable!("output-only promise")
                 }
                 Length(n) => *b = b.intersect(Bounds::exact(n)),
@@ -165,6 +168,8 @@ impl State {
         let x = self.slots[slot];
         let b = x.dim.map_or(Bounds::exact(1), |d| self.dims[d]);
         match predicate {
+            Frequent(d) | FrequencyOrder(d) => b.max == 0 || x.ranked == Some(d),
+            FirstTies => b.max == 0 || x.ranked.is_some(),
             Permutation => self.permutation(x),
             Submultiset => x.input_submultiset,
             Smallest => b.max == 0 || self.permutation(x) || x.selection == Order::Asc,
@@ -285,12 +290,14 @@ impl State {
             }
             Op::Sort => {
                 out = Facts {
+                    ranked: None,
                     order: Order::Asc,
                     ..x
                 }
             }
             Op::Reverse => {
                 out = Facts {
+                    ranked: None,
                     order: match x.order {
                         Order::Asc => Order::Desc,
                         Order::Desc => Order::Asc,
@@ -301,6 +308,7 @@ impl State {
             }
             Op::Positive => {
                 out = x;
+                out.ranked = None;
                 if x.sign != Sign::Positive {
                     out.selection = Order::Unknown;
                     out.positive_selection = Order::Unknown;
@@ -318,6 +326,7 @@ impl State {
                 out.sign = Sign::Positive;
             }
             Op::Frequencies => {
+                out.input_counts = src == 0;
                 let b = self.length(x);
                 out.dim = if x.unique {
                     x.dim
@@ -335,7 +344,11 @@ impl State {
                 out.input_submultiset = x.input_submultiset;
                 out.unique = true;
             }
-            Op::KeysByCount { .. } => out = x,
+            Op::KeysByCount { descending } => {
+                out = x;
+                out.ranked = x.input_counts.then_some(descending);
+                out.input_counts = false;
+            }
             Op::Length => {
                 out.length_of = x.dim;
                 out.sign = match self.length(x) {

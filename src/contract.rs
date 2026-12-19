@@ -11,6 +11,9 @@ pub(crate) enum Predicate {
     Largest,
     SmallestPositive,
     LargestPositive,
+    Frequent(bool),
+    FrequencyOrder(bool),
+    FirstTies,
     AtLeast(usize),
     DistinctCount(usize),
     PositiveCount(usize),
@@ -96,6 +99,11 @@ impl std::fmt::Display for Predicate {
             Largest => "largest-of input",
             SmallestPositive => "smallest-of positive-input",
             LargestPositive => "largest-of positive-input",
+            Frequent(true) => "most-frequent-of input",
+            Frequent(false) => "least-frequent-of input",
+            FrequencyOrder(true) => "frequency-nonincreasing",
+            FrequencyOrder(false) => "frequency-nondecreasing",
+            FirstTies => "ties-by-first-occurrence",
             AtLeast(1) => "nonempty",
             AtLeast(n) => return write!(f, "length ≥ {n}"),
             PositiveCount(n) => return write!(f, "positive-count ≥ {n}"),
@@ -136,12 +144,60 @@ fn submultiset(input: &[i64], output: &[i64]) -> bool {
     false
 }
 
+// Check each clause independently of the execution sort. For each count,
+// the selected keys must form a prefix of its first-seen bucket for ties.
+fn frequency_test(p: Predicate, xs: &[i64], ys: &[i64]) -> bool {
+    let mut counts = HashMap::new();
+    let mut keys = Vec::new();
+    for &x in xs {
+        let n = counts.entry(x).or_insert(0usize);
+        if *n == 0 {
+            keys.push(x);
+        }
+        *n += 1;
+    }
+    if ys.iter().any(|y| !counts.contains_key(y)) {
+        return false;
+    }
+    match p {
+        Frequent(desc) => {
+            let selected: HashSet<_> = ys.iter().copied().collect();
+            if selected.len() != ys.len() {
+                return false;
+            }
+            let values = ys.iter().map(|y| counts[y]);
+            let cutoff = if desc { values.min() } else { values.max() };
+            cutoff.is_none_or(|c| {
+                keys.iter().all(|x| {
+                    selected.contains(x) || if desc { counts[x] <= c } else { counts[x] >= c }
+                })
+            })
+        }
+        FrequencyOrder(desc) => ys.windows(2).all(|w| {
+            if desc {
+                counts[&w[0]] >= counts[&w[1]]
+            } else {
+                counts[&w[0]] <= counts[&w[1]]
+            }
+        }),
+        FirstTies => {
+            let mut buckets = HashMap::<usize, Vec<i64>>::new();
+            for x in keys.into_iter().rev() {
+                buckets.entry(counts[&x]).or_default().push(x);
+            }
+            ys.iter()
+                .all(|y| buckets.get_mut(&counts[y]).unwrap().pop() == Some(*y))
+        }
+        _ => unreachable!(),
+    }
+}
+
 impl Clause {
     fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
         match self.predicate {
             Length(n) => xs.len() == n,
             InputLength | Permutation | Submultiset | Smallest | Largest | SmallestPositive
-            | LargestPositive => {
+            | LargestPositive | Frequent(_) | FrequencyOrder(_) | FirstTies => {
                 unreachable!("relational output predicate")
             }
             AtLeast(n) => xs.len() >= n,
@@ -173,6 +229,12 @@ impl Clause {
     }
 
     pub fn accepts(&self, input: &Value, value: &Value) -> bool {
+        if matches!(self.predicate, Frequent(_) | FrequencyOrder(_) | FirstTies) {
+            let (Value::Vector(xs), Value::Vector(ys)) = (input, value) else {
+                unreachable!()
+            };
+            return frequency_test(self.predicate, xs, ys);
+        }
         if matches!(
             self.predicate,
             Permutation | Submultiset | Smallest | Largest | SmallestPositive | LargestPositive
@@ -284,6 +346,11 @@ impl Graph {
                 .map_err(|_| format!("line {line}: invalid length {s}"))
         };
         let predicate = match rest {
+            ["most-frequent-of", "input"] if output.is_some() => Frequent(true),
+            ["least-frequent-of", "input"] if output.is_some() => Frequent(false),
+            ["frequency-nonincreasing"] if output.is_some() => FrequencyOrder(true),
+            ["frequency-nondecreasing"] if output.is_some() => FrequencyOrder(false),
+            ["ties-by-first-occurrence"] if output.is_some() => FirstTies,
             ["permutation-of", "input"] if output.is_some() => Permutation,
             ["submultiset-of", "input"] if output.is_some() => Submultiset,
             ["smallest-of", "input"] if output.is_some() => Smallest,
@@ -320,6 +387,9 @@ impl Graph {
                     | Largest
                     | SmallestPositive
                     | LargestPositive
+                    | Frequent(_)
+                    | FrequencyOrder(_)
+                    | FirstTies
             ),
             Ty::Int | Ty::Real => matches!(predicate, Positive | Nonnegative),
             Ty::Counts => false,

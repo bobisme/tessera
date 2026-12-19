@@ -47,6 +47,10 @@ fn spelling(op: &Op) -> String {
         Op::Sort => "sort".into(),
         Op::Reverse => "reverse".into(),
         Op::Positive => "positive".into(),
+        Op::Frequencies => "frequencies".into(),
+        Op::KeysByCount { descending } => {
+            format!("keysByCount({})", if *descending { "desc" } else { "asc" })
+        }
         Op::Take(k) => format!("take {k}"),
         _ => unreachable!("linear vector stage"),
     }
@@ -161,11 +165,25 @@ impl Library {
             )
         });
         let limit = MAX_STAGES + usize::from(filtered);
+        let ranking = spec
+            .contracts
+            .iter()
+            .any(|c| matches!(c.predicate, Predicate::Frequent(_)));
         let primitives = filtered
             .then_some(Op::Positive)
             .into_iter()
             .chain(quota.map(Op::Take))
             .chain([Op::Reverse, Op::Sort])
+            .chain(
+                ranking
+                    .then_some([
+                        Op::Frequencies,
+                        Op::KeysByCount { descending: true },
+                        Op::KeysByCount { descending: false },
+                    ])
+                    .into_iter()
+                    .flatten(),
+            )
             .map(|op| Stage {
                 name: spelling(&op),
                 ops: vec![op],
@@ -214,11 +232,12 @@ impl Library {
                             }
                         }
                     }
-                    if spec
-                        .contracts
-                        .iter()
-                        .filter(|c| c.output.is_some())
-                        .all(|c| state.establishes(slot, c.predicate))
+                    if graph.ty(slot) == crate::Ty::Vector
+                        && spec
+                            .contracts
+                            .iter()
+                            .filter(|c| c.output.is_some())
+                            .all(|c| state.establishes(slot, c.predicate))
                     {
                         let (source, helpers) = Self::emit(header, &path, &stages, helper_count);
                         // Check the actual emitted program through the normal parser
@@ -248,7 +267,7 @@ impl Library {
                         continue;
                     }
                     for (i, s) in stages.iter().enumerate() {
-                        if s.ops.is_empty() {
+                        if s.ops.is_empty() || s.ops[0].output(graph.ty(slot), &graph).is_err() {
                             continue;
                         }
                         if guide

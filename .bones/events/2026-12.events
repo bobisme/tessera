@@ -335,3 +335,11 @@
 1797663704015180	tessera-dni	itc:AQ		item.assign	bn-16c	{"action":"assign","agent":"tessera-dni"}	blake3:5GSAvsyFu1mbbx5_7vHKn5qSiNRNBVqnesRcRygIycg
 1797663794575992	tessera-dni	itc:AQ		item.move	bn-16c	{"reason":"Identical source across 64 primitive/wide requests and 40 learned-library comparisons. Wide forward paths fell from 106336 to 1396 plus 6824 inverse steps. Lean checked a 16-operation stress case. 90 release tests including Lean passed, plus Clippy and formatting.","state":"done"}	blake3:-cXg7CtKsqCsYJwPurYOKwgHNNVSH6o79HtED8wvyHc
 1797663794589239	tessera-dni	itc:AQ		item.move	bn-38i	{"reason":"auto-completed: all children of bn-38i are done","state":"done"}	blake3:LraD7YIit7Dnmgu3XEJoaZ8mnEUO6hi5HLqcOaB-Fq0
+1797663972634806	tessera-dni	itc:AQ		item.create	bn-3dh	{"kind":"goal","labels":["spike18"],"size":"l","title":"Synthesize and certify stable frequency ranking across count tables"}	blake3:M6031LNX3-8aMqDRQyDJmKsS9WTlpV8T1ixoVNMMSLo
+1797663979848618	tessera-dni	itc:AQ		item.move	bn-3dh	{"state":"doing"}	blake3:zf5b2ZwLjm8C3vS3jYbVIEpQj5czJKBMLz1hjq9XgEs
+1797663979861405	tessera-dni	itc:AQ		item.assign	bn-3dh	{"action":"assign","agent":"tessera-dni"}	blake3:JER4NZNHk2p7UyWQEkjS4gH8-oK5VgDMk7DiQg7mtyA
+1797663979951505	tessera-dni	itc:AQ		item.create	bn-b1u	{"kind":"task","labels":["spike18"],"parent":"bn-3dh","title":"Prove stable frequency selection and test runtime and search controls"}	blake3:fDFFzrSTtnEEFT6_ebjUXkMdidlpiZkOb8YY8925xN8
+1797663979971070	tessera-dni	itc:AQ		item.create	bn-3jq	{"kind":"task","labels":["spike18"],"parent":"bn-3dh","title":"Implement frequency contracts, inference and typed backward search"}	blake3:Z7vd0MnRMVgmbJ8R05GETYangVr3f2MQn3_Zk6gm2a4
+1797663987793872	tessera-dni	itc:AQ		item.move	bn-3jq	{"state":"doing"}	blake3:1oUaDayGZpDRgoBNn1gqg5AljP5yLZ4jC0_TlFUX45s
+1797663987797126	tessera-dni	itc:AQ		item.assign	bn-3jq	{"action":"assign","agent":"tessera-dni"}	blake3:LvSO0rcx6Eo_H3LjIoKKEeGy2Qn24rpPRgXHH9MFPVI
+1797664135826893	tessera-dni	itc:AQ		item.move	bn-3jq	{"reason":"Both frequency directions synthesize through a typed Counts intermediate. Stable bucket prefix, membership and order are separately enforced. Sample guided 4 vs 37 forward checks. Library, suggestion and frequency tests pass.","state":"done"}	blake3:-Jn1NjAEXobenIdN-jB3aUZ8GEMap4dtDfNGo9Z7uQ8
