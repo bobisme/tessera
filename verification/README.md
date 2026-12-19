@@ -381,6 +381,33 @@ The session key includes the full ordered operation sequence and contract direct
 - The Rust selection trial synthesized 24 targets across quotas 1, 2, 3, 7, 13 and 17. Optimized and reference execution matched filtered sorted slices on 12,264 admitted cases; 25,824 cases had too few positives. The bank includes repeated cases. The separate predicate oracle checked both filtered relations on 609,961 input/output pairs, including integer extremes.
 - The [learning test](../tests/flow.rs) extracted a positive-count template from quotas 2–5 and used it at 7 with a final reversal. The entry and helper had distinct proof sequences. The sample's exported Lean file also compiled independently with warnings treated as errors.
 
+## Spike 17: backward search
+
+```sh
+cargo test --release --test guidance compare_searches -- --nocapture
+cargo test --release --test guidance -- --include-ignored
+cargo test --release --lib unseen_quotas
+```
+
+The [guide](../src/inference/spec/program/backwards.rs) tracks three requirements: the eligible pool (all or positive), which end was selected (or the whole pool), and presentation order (possibly unconstrained). For example, to return the smallest positive values in descending order, a final reverse requires ascending output from the preceding stage. Taking the smallest values requires an ascending pool. Sorting discharges that order requirement, and filtering changes the required positive pool back to the full input. Sorting before filtering can work too.
+
+Each backward layer considers one more caller stage. A helper counts as one stage; the guide traverses its body in reverse. Equal requirements share an expansion. A repeated take of the entire selection or filtering an already positive vector can preserve a goal. The guide skips unreachable depths and checks each proposed extension against the requirements for the remaining depth. It ignores helper preconditions during backward expansion, so an apparently feasible depth can still fail. Forward search checks calls, guards and output facts, then reparses and analyzes the emitted source as before.
+
+Guidance requires a quota of at least two, one matching minimum length or positive count, and exactly the length, membership and order promises. Other requests use enumeration. `--enumerate` forces forward search for the top-level request with the same stages, ranking and checks. The inverse rules are Rust code informed by the Lean laws. Lean checks eligible claims on the winner; it does not prove the pruning rules or search completeness.
+
+### Comparison
+
+The [trial](../tests/guidance.rs) crosses four quotas (2, 3, 7, 17), two pools, two membership directions and two presentation orders. Both searches returned byte-identical source for every target. One local release run gave these totals:
+
+| Available stages | Enumerated paths | Guided paths | Backward steps | Enumeration | Guided |
+|---|---:|---:|---:|---:|---:|
+| Primitives | 1,140 | 212 | 1,464 | 0.90 ms | 0.64 ms |
+| Primitives + eight permutation helpers | 106,336 | 1,396 | 6,824 | 201 ms | 2.09 ms |
+
+A path counts one forward candidate, including empty and partial paths. A backward step applies one inverse operation to one goal, including unsuccessful applications. The CLI also counts depths skipped and proposed extensions rejected by the guide. Timings include classification, search and source rechecking, excluding library construction, Lean and execution. The constructed helpers have overlapping behavior and admit every input, making enumeration expensive. The smaller gain on primitives illustrates the cost of guidance.
+
+The unseen-quota test additionally compares source for 20 targets with both fixed and parameterized learned libraries. A restricted helper test checks that an unavailable one-call solution cannot bypass its input requirement. Lean checked both helper and entry proofs for a three-stage caller expanding to 16 operations, including 12 deliberately redundant reversals. This exercises expansion at the proof limit. Caller depth and the primitive vocabulary are unchanged.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

@@ -331,3 +331,7 @@
 1797663660020317	tessera-dni	itc:AQ		item.move	bn-2ve	{"state":"doing"}	blake3:OQoBRVkN4Gu8ZnF6wmdxQuMXcO-tWPsAcKWpnjdlsDM
 1797663660023886	tessera-dni	itc:AQ		item.assign	bn-2ve	{"action":"assign","agent":"tessera-dni"}	blake3:czaVTB3e0HERHKoi3BDkadgj51dCYgrli_qsZmfXdGQ
 1797663695395634	tessera-dni	itc:AQ		item.move	bn-2ve	{"reason":"Added --enumerate with identical top-level grammar, separate backward step, skipped depth and extension counters. Source-only equivalence and CLI tests passed.","state":"done"}	blake3:a0KiVWi7uh8UDRITGPX4fleLyHdk1wV-YOkSaTa6DYk
+1797663704009600	tessera-dni	itc:AQ		item.move	bn-16c	{"state":"doing"}	blake3:OKQ-AHo8liUSQf3H4-nVs9atFq5yPjjb7nXTTXXKYSM
+1797663704015180	tessera-dni	itc:AQ		item.assign	bn-16c	{"action":"assign","agent":"tessera-dni"}	blake3:5GSAvsyFu1mbbx5_7vHKn5qSiNRNBVqnesRcRygIycg
+1797663794575992	tessera-dni	itc:AQ		item.move	bn-16c	{"reason":"Identical source across 64 primitive/wide requests and 40 learned-library comparisons. Wide forward paths fell from 106336 to 1396 plus 6824 inverse steps. Lean checked a 16-operation stress case. 90 release tests including Lean passed, plus Clippy and formatting.","state":"done"}	blake3:-cXg7CtKsqCsYJwPurYOKwgHNNVSH6o79HtED8wvyHc
+1797663794589239	tessera-dni	itc:AQ		item.move	bn-38i	{"reason":"auto-completed: all children of bn-38i are done","state":"done"}	blake3:LraD7YIit7Dnmgu3XEJoaZ8mnEUO6hi5HLqcOaB-Fq0

@@ -41,6 +41,15 @@ cargo run -q -- run generated.tes examples/prefixes.txt
 
 The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. Positive selection adds `positive` and allows a fifth stage. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
 
+For [supported selection contracts](verification/README.md#spike-17-backward-search), `synth` works backward from the requested order and membership to rule out impossible paths. It then checks the remaining candidates forward. Compare the two searches on the same specification:
+
+```sh
+cargo run -q -- synth examples/positive-three.spec --no-lean
+cargo run -q -- synth examples/positive-three.spec --no-lean --enumerate
+```
+
+The guided search checks 8 forward candidates and applies 56 backward rules. Enumeration checks 51 candidates. Both produce the same program. Omit `--no-lean` to verify the winning program with Lean.
+
 ### Compose reusable helpers
 
 Give `synth` an [existing sort](examples/sort.tes) and a [header for sorted inputs](examples/first-three.spec):

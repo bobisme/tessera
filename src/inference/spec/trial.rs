@@ -260,6 +260,8 @@ fn unseen_quotas() {
                 );
                 let baseline = fixed.synthesize(&goal).unwrap();
                 let s = lib.synthesize(&goal).unwrap();
+                assert_eq!(baseline.source, fixed.enumerate(&goal).unwrap().source);
+                assert_eq!(s.source, lib.enumerate(&goal).unwrap().source);
                 assert!(baseline.helpers.is_empty());
                 assert_eq!(s.helpers.len(), 1, "{}", s.source);
                 let helper = &s.helpers[0];
