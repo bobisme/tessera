@@ -1436,3 +1436,19 @@
 1797723846610794	tessera-ib5	itc:AQ		item.move	bn-v8vb	{"state":"doing"}	blake3:30HgnaODgsKrmtYPdmksTdS7UbEG3m14KZv5i3ZxwvY
 1797723846617760	tessera-ib5	itc:AQ		item.assign	bn-v8vb	{"action":"assign","agent":"tessera-ib5"}	blake3:UozfHyaVeW8rokLCGwZiUoKhGP7t2z9rZqcdZifOm0o
 1797723863397356	tessera-ib5	itc:AQ		item.move	bn-zxf1	{"reason":"Import resolution, visibility, aliases, local shadowing, diamond identities, cycles and origin diagnostics tested. Typed lowering and standard library remain separate work.","state":"done"}	blake3:qa0-TYVaC3T7mJDvgdlavsW-4X3rQk04iiGfpMhMF0Q
+1797724064250798	tessera-dni	itc:AQ		item.create	bn-3asw	{"kind":"goal","title":"Infer common polynomial factors across verified laws and test reuse on new coefficients"}	blake3:gNkWbWlUqoK779NWIV4eLs2gTv92FSPm72XJ7QWa9UY
+1797724076232722	tessera-dni	itc:AQ		item.move	bn-3asw	{"state":"doing"}	blake3:9K4xbpWfUJE_tiks2NdmjOYcAfy_i7JoYbF8V-6cVsQ
+1797724076236878	tessera-dni	itc:AQ		item.assign	bn-3asw	{"action":"assign","agent":"tessera-dni"}	blake3:_IDwETuRE1c7Qb0aP9j3Jw1UjZ-8DnBSqL5QQ-KOLPk
+1797724090488890	tessera-dni	itc:AQ		item.create	bn-162t	{"kind":"task","parent":"bn-3asw","title":"Extract primitive homogeneous GCD and fit mixed residuals with exact elimination"}	blake3:qtRRQuNouoDmPNvUI4ekdfxGU3kBTZnRSAFCGAfjTI0
+1797724090507582	tessera-dni	itc:AQ		item.create	bn-3u5c	{"kind":"task","parent":"bn-3asw","title":"Freeze two-family transfer test and certify factorization against original sources in Lean"}	blake3:jvq1EFQ4GNEC6hHAYbwep6H4LYrJJJXl8SpAB5mISjk
+1797724096589546	tessera-dni	itc:AQ		item.move	bn-162t	{"state":"doing"}	blake3:vQixetoOjuVT5Hkr6V4TdCPfRqOpjtfZRnUzC5cUTUg
+1797724096596329	tessera-dni	itc:AQ		item.assign	bn-162t	{"action":"assign","agent":"tessera-dni"}	blake3:bZQFoFmpKf7DFvpVlKciJ-dnYa1GnVjMLlUeslzDdfg
+1797724096643720	tessera-dni	itc:AQ		item.move	bn-3u5c	{"state":"doing"}	blake3:lByFUzflX4uPwfAL__agdl0BN_RYoBoJh5bQZJ85X2E
+1797724096647762	tessera-dni	itc:AQ		item.assign	bn-3u5c	{"action":"assign","agent":"tessera-dni"}	blake3:ToLmfoGN4p17ygsjta8pWhI5s1NNDGFL7Z0O39_dyQ0
+1797724214338810	tessera-dni	itc:AQ		item.move	bn-162t	{"reason":"Primitive polynomial GCD over expanded pair interactions, integer quotient fitting, unit control, Lean product export and budget/overflow tests landed in e94d786.","state":"done"}	blake3:8vtb5tOHTtcJCFEV20mpqBMZO_dcNufJ3Ap4I8OL9A8
+1797724378525731	tessera-dni	itc:AQ		item.create	bn-1tr3	{"kind":"task","parent":"bn-3asw","title":"Expose cached multi-factor search and test an unfactored fallback against the frozen draw"}	blake3:JdBgHsvhv7emXVZTYT30mN85At6a91mK20LqnzNyZns
+1797724385326760	tessera-dni	itc:AQ		item.move	bn-1tr3	{"state":"doing"}	blake3:trhL__yPg59m65TEpYMcYQuFPSA4tVWThl-9HTi336M
+1797724385330695	tessera-dni	itc:AQ		item.assign	bn-1tr3	{"action":"assign","agent":"tessera-dni"}	blake3:1mC9NAfdLHAihzaRT0CxWH0xgmNSNB_5TJXg70ZzHo4
+1797724432400000	tessera-dni	itc:AQ		item.move	bn-3u5c	{"reason":"Frozen 99320ca: both orders solved 12/12 represented and 0/6 third-family cases within 16. All 30 generated Lean proofs passed. Unit control solved 18/18 at 18 observations.","state":"done"}	blake3:qIgJWI_UkUOuMww5XmKB6Q5burw1CPxTC9BRsohk3Qc
+1797724457875381	tessera-dni	itc:AQ		item.move	bn-1tr3	{"reason":"Library API matches all 270 frozen divisor rows, shares probes, checks previous answers, and solves 18/18 with optional unit fallback at budget 24.","state":"done"}	blake3:RxewZcvhvGVwQccDFpaA9nEqc_2zlT3Qzu8-YF9X0FQ
+1797724457882220	tessera-dni	itc:AQ		item.move	bn-3asw	{"reason":"auto-completed: all children of bn-3asw are done","state":"done"}	blake3:bMP5k84EIvm8O5zc8FqJVpF63Fo2lkW58vH7dD3zckk
