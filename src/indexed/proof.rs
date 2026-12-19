@@ -89,6 +89,25 @@ theorem field{index} (xs : List Int) :
 #print axioms field{index}"
             )
             .unwrap();
+            if field.centered {
+                let shift = |s: &str| s.replace("(x ^", "((x-c) ^").replace("(y ^", "((y-c) ^");
+                let shifted = shift(&normal);
+                let answer = shift(&result);
+                writeln!(
+                    out,
+                    "
+theorem centered{index} (xs : List Int) (c : Int) :
+    pairs xs (fun x y => {body}) = {answer} := by
+  have h : (fun x y : Int => {body}) = (fun x y : Int => {shifted}) := by
+    funext x y
+    grind
+  rw [h]
+  simp only [{rules}]
+  <;> grind
+#print axioms centered{index}"
+                )
+                .unwrap();
+            }
         }
         out.push_str("end Indexed\n");
         Ok(out)

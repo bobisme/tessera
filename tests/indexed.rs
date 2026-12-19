@@ -3,6 +3,66 @@ const REPORT: &str = include_str!("../examples/moments.tes");
 const DIST: &str = include_str!("../examples/distance.tes");
 
 #[test]
+fn discover_centered_plans_and_reject_unsafe_cancellation() {
+    for expr in [
+        "(x[i]-x[j])²²",
+        "(x[i]-x[j])*(x[j]-x[i])",
+        "(x[i]-x[j])²+(x[i]-x[j])",
+        "(x[j]-x[i])²²-(x[i]-x[j])²",
+    ] {
+        let source = format!("f(x) ← ∑i,j {expr}");
+        let p = Program::parse(&source).unwrap();
+        let plan = p.plan().unwrap();
+        assert!(plan.explain().contains("centered moments"));
+        for origin in [i64::MIN, i64::MAX - 20] {
+            for n in 1..20 {
+                let xs = (0..n).map(|i| origin + i * 7 % 19).collect::<Vec<_>>();
+                assert!(plan.fast(&xs).is_none());
+                assert_eq!(plan.centered(&xs).unwrap(), p.reference(&xs).unwrap());
+            }
+        }
+    }
+    let p = Program::parse("f(x) ← ∑i,j (x[i]+x[j])-(x[j]+x[i])").unwrap();
+    let xs = [i64::MAX; 8];
+    assert!(p.plan().unwrap().centered(&xs).is_none());
+    assert!(p.run(&xs).is_err());
+    let p = Program::parse("f(x) ← ∑i,j x[i]*x[j]").unwrap();
+    assert!(p.plan().unwrap().centered(&[1, 2]).is_none());
+    let source = include_str!("../examples/dispersion.tes");
+    let mixed = tessera::composite::Program::parse(source).unwrap();
+    let xs = (0..50_000).map(|i| i64::MAX - i % 2).collect::<Vec<_>>();
+    assert_eq!(mixed.run(&xs).unwrap(), "⟨result: 2500000000⟩");
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn reject_changed_centered_identity() {
+    let p = Program::parse(include_str!("../examples/dispersion.tes")).unwrap();
+    let script = p.plan().unwrap().lean().unwrap();
+    let (before, after) = script.split_once("theorem centered0").unwrap();
+    let wrong = format!(
+        "{before}theorem centered0{}",
+        after.replacen("(6) *", "(7) *", 1)
+    );
+    assert_ne!(wrong, script);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Shift.lean");
+    for (s, ok) in [(script, true), (wrong, false)] {
+        std::fs::write(&path, s).unwrap();
+        let result = std::process::Command::new("lean")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.success(),
+            ok,
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+    }
+}
+
+#[test]
 fn checked_source() {
     let p = Program::parse(REPORT).unwrap();
     assert_eq!(p.reference(&[1, 2, 3]).unwrap(), [14, 12, 36]);

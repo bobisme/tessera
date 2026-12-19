@@ -2,6 +2,56 @@ use super::*;
 use std::collections::BTreeMap;
 
 pub(crate) type Terms = BTreeMap<(usize, usize), i64>;
+// P(x+c,y+c) is independent of c iff (∂x+∂y)P vanishes.
+// Check before symmetry folding: the proof is pointwise, not just a
+// cancellation after summing over all pairs.
+fn translation_invariant(terms: &Terms) -> bool {
+    let mut derivative = BTreeMap::new();
+    for (&(i, j), &c) in terms {
+        if i > 0 {
+            *derivative.entry((i - 1, j)).or_insert(0i128) += i as i128 * c as i128;
+        }
+        if j > 0 {
+            *derivative.entry((i, j - 1)).or_insert(0i128) += j as i128 * c as i128;
+        }
+    }
+    derivative.values().all(|&c| c == 0)
+}
+
+impl Reduction {
+    // Validate the original expression, not its simplified polynomial.
+    // A cancelled product or sum can still fail in the reference program.
+    fn safe_interval(&self, lo: i64, hi: i64, n: usize) -> Option<()> {
+        let mut ranges: Vec<(i64, i64)> = vec![];
+        for &op in &self.nodes {
+            let range = match op {
+                Op::Read(_) => (lo, hi),
+                Op::Add(a, b) => (
+                    ranges[a].0.checked_add(ranges[b].0)?,
+                    ranges[a].1.checked_add(ranges[b].1)?,
+                ),
+                Op::Sub(a, b) => (
+                    ranges[a].0.checked_sub(ranges[b].1)?,
+                    ranges[a].1.checked_sub(ranges[b].0)?,
+                ),
+                Op::Mul(a, b) => {
+                    let ((l, h), (x, y)) = (ranges[a], ranges[b]);
+                    let ends = [
+                        l.checked_mul(x)?,
+                        l.checked_mul(y)?,
+                        h.checked_mul(x)?,
+                        h.checked_mul(y)?,
+                    ];
+                    (*ends.iter().min()?, *ends.iter().max()?)
+                }
+            };
+            ranges.push(range);
+        }
+        let (l, h) = *ranges.last()?;
+        let bound = l.unsigned_abs().max(h.unsigned_abs()) as u128;
+        (bound.checked_mul(n as u128)?.checked_mul(n as u128)? <= i64::MAX as u128).then_some(())
+    }
+}
 pub(super) struct Polynomial {
     pub(super) terms: Terms,
     // Absolute bound before cancellation: scale * max(1,max |x|)^degree.
@@ -56,6 +106,7 @@ impl Reduction {
 }
 
 pub(crate) struct Field {
+    pub(crate) centered: bool,
     pub(crate) terms: Terms,
     pub(crate) axes: usize,
     pub(crate) degree: usize,
@@ -74,6 +125,7 @@ impl Program {
         let mut max_power = 0;
         for (_, r) in &self.fields {
             let p = r.expand()?;
+            let centered = r.axes.len() == 2 && translation_invariant(&p.terms);
             let mut terms = Terms::new();
             for ((i, j), c) in p.terms {
                 let key = if r.axes.len() == 2 {
@@ -88,6 +140,7 @@ impl Program {
                 max_power = max_power.max(i.max(j));
             }
             fields.push(Field {
+                centered,
                 axes: r.axes.len(),
                 terms,
                 degree: p.degree,
@@ -101,7 +154,10 @@ impl Program {
         })
     }
     pub fn run(&self, xs: &[i64]) -> Result<Vec<i64>, String> {
-        match self.plan().and_then(|p| p.fast(xs)) {
+        match self
+            .plan()
+            .and_then(|p| p.fast(xs).or_else(|| p.centered(xs)))
+        {
             Some(v) => Ok(v),
             None => self.reference(xs),
         }
@@ -126,6 +182,40 @@ pub(super) fn adjust(s: &mut [i64], x: i64, sign: i64) {
 }
 
 impl Plan<'_> {
+    /// Alternative when large absolute offsets defeat the ordinary guard.
+    pub fn centered(&self, xs: &[i64]) -> Option<Vec<i64>> {
+        if !self.fields.iter().all(|f| f.centered) {
+            return None;
+        }
+        if xs.is_empty() {
+            return Some(vec![0; self.fields.len()]);
+        }
+        let (lo, hi) = xs
+            .iter()
+            .fold((xs[0], xs[0]), |(l, h), &x| (l.min(x), h.max(x)));
+        for (_, r) in &self.program.fields {
+            r.safe_interval(lo, hi, xs.len())?;
+        }
+        let center = (lo as i128 + hi as i128) / 2;
+        let mut sums = vec![0i128; self.max_power + 1];
+        sums[0] = xs.len() as i128;
+        for &x in xs {
+            let mut power = 1i128;
+            for sum in &mut sums[1..] {
+                power = power.checked_mul(x as i128 - center)?;
+                *sum = sum.checked_add(power)?;
+            }
+        }
+        self.fields
+            .iter()
+            .map(|f| {
+                let result = f.terms.iter().try_fold(0i128, |sum, (&(i, j), &c)| {
+                    sum.checked_add((c as i128).checked_mul(sums[i])?.checked_mul(sums[j])?)
+                })?;
+                i64::try_from(result).ok()
+            })
+            .collect()
+    }
     pub(crate) fn safe(&self, n: usize, m: u128) -> bool {
         self.fields.iter().all(|f| {
             f.scale
@@ -175,7 +265,7 @@ impl Plan<'_> {
                 .collect::<Vec<_>>();
             writeln!(
                 out,
-                "{name} = {} ; O(n^{}) → O(n); guard {}*M^{}*n^{} ≤ i64::MAX",
+                "{name} = {} ; O(n^{}) → O(n); guard {}*M^{}*n^{} ≤ i64::MAX{}",
                 if terms.is_empty() {
                     "0".into()
                 } else {
@@ -184,7 +274,12 @@ impl Plan<'_> {
                 f.axes,
                 f.scale,
                 f.degree,
-                f.axes
+                f.axes,
+                if f.centered {
+                    "; (∂i + ∂j)P = 0: centered moments with checked interval guard"
+                } else {
+                    ""
+                }
             )
             .unwrap();
         }

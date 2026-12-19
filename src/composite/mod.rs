@@ -2,6 +2,7 @@
 use super::*;
 use std::fmt::Write;
 pub(crate) mod arrays;
+pub use arrays::RealOutput;
 mod extract;
 mod fusion;
 mod native;
@@ -184,7 +185,13 @@ impl Program {
                                 .entry(src)
                                 .or_insert_with(|| Moments::new(v, group.power))
                         });
-                        stats.read(&node.op).map(Value::Int)
+                        stats
+                            .read(&node.op)
+                            .or_else(|| match &node.op {
+                                Op::Indexed(p) => p.plan()?.centered(v)?.first().copied(),
+                                _ => None,
+                            })
+                            .map(Value::Int)
                     }
                 }
                 _ => None,

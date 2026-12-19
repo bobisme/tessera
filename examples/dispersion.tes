@@ -1,0 +1,1 @@
+dispersion(xs) ← ∑i,j ((xs[i] - xs[j])² + (xs[j] - xs[i])²²)
