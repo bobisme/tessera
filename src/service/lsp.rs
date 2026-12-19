@@ -11,6 +11,73 @@ struct Document {
     last: Option<u64>,
     valid: bool,
     synced: bool,
+    // Hover text for documents the revision engine does not hold: composite
+    // and array programs, and specifications.
+    summary: Option<String>,
+}
+
+/// Which frontend reads a document. Mirrors the CLI's dispatch.
+enum Frontend {
+    Graph,
+    Composite,
+    Spec,
+}
+
+fn frontend(code: &str) -> Frontend {
+    let contract = |l: &str| matches!(l.split_whitespace().next(), Some("requires" | "ensures"));
+    if !code.contains('←') && code.lines().any(contract) {
+        Frontend::Spec
+    } else if !tessera::report_header(code) && tessera::composite::Program::uses_extensions(code) {
+        Frontend::Composite
+    } else {
+        Frontend::Graph
+    }
+}
+
+/// The inferred signature and remaining checks, without per-node detail.
+fn types(code: &str) -> Option<String> {
+    let text = tessera::types::describe(code).ok()?;
+    let mut lines = text.lines();
+    let mut out = format!("Type: {}", lines.next()?);
+    for check in lines.filter(|l| l.trim_start().starts_with("check ")) {
+        out.push('\n');
+        out.push_str(check);
+    }
+    Some(out)
+}
+
+fn verdict(v: &tessera::Specification) -> (String, Option<u8>) {
+    use tessera::Specification::*;
+    match v {
+        Report => (
+            "Report: each admitted input determines ordered values or arithmetic failure.".into(),
+            None,
+        ),
+        Complete(reason) => (
+            format!("Complete: exactly one output per admitted input.\n{reason}"),
+            None,
+        ),
+        Ambiguous {
+            input,
+            first,
+            second,
+        } => (
+            format!(
+                "Ambiguous: both outputs satisfy every promise.\ninput {input:?}\noutput A {first:?}\noutput B {second:?}"
+            ),
+            Some(2),
+        ),
+        NoOutput { input, reason } => (
+            format!("No valid output for input {input:?}.\n{reason}"),
+            Some(1),
+        ),
+        Inconclusive { tested } => (
+            format!(
+                "Inconclusive: {tested} admitted test cases. Bounded search cannot establish completeness."
+            ),
+            Some(3),
+        ),
+    }
 }
 
 pub struct Server {
@@ -81,7 +148,41 @@ impl Server {
             last: previous,
             valid: false,
             synced: true,
+            summary: None,
         };
+        let code = match tessera::source::strip(&doc.source) {
+            Ok(code) => code,
+            Err(e) => {
+                issues.push(issue(&doc.source, e, 1));
+                self.docs.insert(uri.into(), doc);
+                return diagnostics(uri, version, issues);
+            }
+        };
+        match frontend(&code) {
+            Frontend::Graph => {}
+            Frontend::Composite => {
+                match tessera::composite::Program::parse(&code) {
+                    Ok(_) => doc.summary = Some(types(&code).unwrap_or_default()),
+                    Err(e) => issues.push(issue(&doc.source, e, 1)),
+                }
+                self.docs.insert(uri.into(), doc);
+                return diagnostics(uri, version, issues);
+            }
+            Frontend::Spec => {
+                match tessera::specification(&code) {
+                    Ok(v) => {
+                        let (text, severity) = verdict(&v);
+                        if let Some(severity) = severity {
+                            issues.push(issue(&doc.source, text.clone(), severity));
+                        }
+                        doc.summary = Some(text);
+                    }
+                    Err(e) => issues.push(issue(&doc.source, e, 1)),
+                }
+                self.docs.insert(uri.into(), doc);
+                return diagnostics(uri, version, issues);
+            }
+        }
         match self.engine.parse(previous, doc.source.clone(), None) {
             Ok(id) => {
                 let analysis = self.engine.get(id).unwrap().graph.analyze();
@@ -98,6 +199,7 @@ impl Server {
                 }
                 doc.last = Some(id);
                 doc.valid = true;
+                doc.summary = types(&code);
                 // Document snapshots are transient. Keep the accepted head
                 // and explicit speculative branches, retire the old buffer.
                 if let Some(old) = previous {
@@ -205,12 +307,10 @@ impl Server {
             }
             "textDocument/hover" if !notification => {
                 let doc = self.document(text(item, "uri")?)?;
-                if !doc.valid {
+                if !doc.valid && doc.summary.is_none() {
                     return Ok(Value::Null);
                 }
                 let at = edits::offset(&doc.source, &p["position"])?;
-                let id = doc.last.unwrap();
-                let g = &self.engine.get(id)?.graph;
                 // Documentation for the definition named under the cursor comes first.
                 let word = word_at(&doc.source, at);
                 let docs = tessera::source::split(&doc.source)
@@ -220,9 +320,20 @@ impl Server {
                     .iter()
                     .find(|d| word == Some(d.name.as_str()))
                     .map_or(String::new(), |d| format!("{}\n\n", d.text));
-                Ok(
-                    json!({"contents":{"kind":"plaintext","value":format!("{note}Revision {id}\n{}{}",g.requirements(),g.plan(false))}}),
-                )
+                let summary = doc.summary.as_deref().unwrap_or("");
+                let body = if doc.valid {
+                    let id = doc.last.unwrap();
+                    let g = &self.engine.get(id)?.graph;
+                    format!(
+                        "{summary}{}Revision {id}\n{}{}",
+                        if summary.is_empty() { "" } else { "\n\n" },
+                        g.requirements(),
+                        g.plan(false)
+                    )
+                } else {
+                    summary.to_owned()
+                };
+                Ok(json!({"contents":{"kind":"plaintext","value":format!("{note}{body}")}}))
             }
             "textDocument/formatting" if !notification => {
                 // Formatting is whitespace-only, so it works on buffers that

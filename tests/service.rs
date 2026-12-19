@@ -453,3 +453,71 @@ mod optimizer;
 mod program;
 #[path = "service/refine.rs"]
 mod refine;
+
+#[test]
+fn editor_reads_typed_composite_and_specification_documents() {
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let open = |c: &mut Client, uri: &str, text: &str| {
+        c.notify(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
+        );
+        let diag = c.read();
+        let hover = c.call(
+            "textDocument/hover",
+            json!({"textDocument":{"uri":uri},"position":{"line":0,"character":0}}),
+        );
+        (
+            diag["params"]["diagnostics"].clone(),
+            hover["contents"]["value"].as_str().unwrap_or("").to_owned(),
+        )
+    };
+    // Array signature: composite frontend, type in hover.
+    let (diag, hover) = open(
+        &mut c,
+        "file:///mm.tes",
+        "## Product.\nmultiply : Matrix Int m k × Matrix Int k n → Matrix Int m n\nmultiply(a, b) ← a @ b\n",
+    );
+    assert_eq!(diag, json!([]), "{diag}");
+    assert!(
+        hover.contains("Type: Matrix Int m k × Matrix Int k n → Matrix Int m n"),
+        "{hover}"
+    );
+    // Indexed reduction and stages: composite frontend.
+    let (diag, hover) = open(
+        &mut c,
+        "file:///d.tes",
+        "t(r) ←\n  c ← r → windowSum 2\n  ∑i,j (c[i] - c[j])²\n",
+    );
+    assert_eq!(diag, json!([]), "{diag}");
+    assert!(hover.starts_with("Type: Vec Int n →"), "{hover}");
+    // Errors in a typed program point at their line.
+    let (diag, _) = open(
+        &mut c,
+        "file:///bad.tes",
+        "# typed\nf : Matrix Real n d → Matrix Real n d\nf(x) ← x → sqrtt\n",
+    );
+    assert_eq!(diag[0]["range"]["start"]["line"], 2, "{diag}");
+    // Specifications: verdict in hover, ambiguity as a warning.
+    let (diag, hover) = open(
+        &mut c,
+        "file:///ok.spec",
+        "requires input length ≥ 3\nensures result length = 3\nensures result smallest-of input\nensures result nondecreasing\n",
+    );
+    assert_eq!(diag, json!([]), "{diag}");
+    assert!(hover.starts_with("Complete:"), "{hover}");
+    let (diag, _) = open(
+        &mut c,
+        "file:///loose.spec",
+        "requires input length ≥ 2\nensures result length = 2\nensures result submultiset-of input\n",
+    );
+    assert_eq!(diag[0]["severity"], 2, "{diag}");
+    // Plain programs keep revision details and gain the signature.
+    let (diag, hover) = open(&mut c, "file:///p.tes", "f(xs) ← xs → sort\n");
+    assert_eq!(diag, json!([]), "{diag}");
+    assert!(hover.starts_with("Type: Vec Int n → Vec Int n"), "{hover}");
+    assert!(hover.contains("Revision"), "{hover}");
+    c.finish();
+}

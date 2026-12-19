@@ -4,7 +4,7 @@ This plugin adds three things:
 
 - Syntax highlighting for `.tes` programs and Tessera `.spec` contracts. A `.spec` file counts as Tessera only when its first line starts with `requires` or `ensures`. Any other `.spec` file opens with the usual RPM `spec` filetype.
 - Two-space indentation for Tessera buffers.
-- The `tessera lsp` server for diagnostics, hover, code actions and formatting (`tessera fmt`). LazyVim formats on save through it. It starts only when a `tessera` executable is on `PATH`.
+- The `tessera lsp` server for diagnostics, hover, code actions and formatting (`tessera fmt`). It reads plain, composite and typed array programs and `.spec` files. Hover shows the inferred type, or a specification's verdict, plus any documentation for the name under the cursor. LazyVim formats on save through it. It starts only when a `tessera` executable is on `PATH`.
 
 ## Install
 
