@@ -212,6 +212,7 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
         return Err("operation requires Real arrays".into());
     }
     match op {
+        Causal if inputs[0].single && rank == 3 && a[1] == a[2] => (),
         Embedding(_) | CrossEntropy(_) | Causal if !inputs[0].single || rank != 2 => {
             return Err("expected an F32 matrix".into());
         }

@@ -165,7 +165,7 @@ impl<T: Element> Tensor<T> {
         Self::new(shape, data)
     }
     fn probabilities(&self, row: usize, len: usize) -> ResultOf<(Vec<f32>, f32, f32)> {
-        let start = row * self.shape[1];
+        let start = row * self.shape.last().unwrap();
         let mut p = (0..len)
             .map(|j| self.data[self.offset(start + j)].real() as f32)
             .collect::<Vec<_>>();
@@ -185,7 +185,8 @@ impl<T: Element> Tensor<T> {
         Ok((p, max, total.ln()))
     }
     fn row_loss(&self, labels: Option<&Self>) -> ResultOf<Self> {
-        let (rows, width) = (self.shape[0], self.shape[1]);
+        let (dims, last) = self.shape.split_at(self.shape.len() - 1);
+        let (rows, width) = (volume(dims)?, last[0]);
         let shape = if labels.is_some() {
             vec![rows]
         } else {
@@ -199,7 +200,7 @@ impl<T: Element> Tensor<T> {
                 let value = max - self.data[self.offset(r * width + label)].real() as f32 + log;
                 data[r] = T::from_real(finite32(value).ok_or("non-finite cross entropy")? as f64);
             } else {
-                let (p, _, _) = self.probabilities(r, r + 1)?;
+                let (p, _, _) = self.probabilities(r, r % width + 1)?;
                 for (j, x) in p.into_iter().enumerate() {
                     data[r * width + j] = T::from_real(x as f64)
                 }

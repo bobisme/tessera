@@ -185,13 +185,14 @@ impl Adjoints {
                 }
             }
             Causal | Normalize(1, false) if self.single => {
-                for r in 0..x.shape[0] {
-                    let start = r * x.shape[1];
+                let width = *x.shape.last().unwrap();
+                for r in 0..volume(&x.shape[..x.shape.len() - 1])? {
+                    let start = r * width;
                     let mut dot = 0f32;
                     let visible = if matches!(op, Causal) {
-                        r + 1
+                        r % width + 1
                     } else {
-                        x.shape[1]
+                        width
                     };
                     let prefix = &g[start..start + visible];
                     for (j, &v) in prefix.iter().enumerate() {

@@ -1,0 +1,38 @@
+parameters 1098240 vocab 65 train 1003854 validation 111540 tf32 True
+step=0 nats=4.34174 perplexity=76.8410
+step=1000 nats=2.13916 perplexity=8.4923
+step=2000 nats=2.00215 perplexity=7.4050
+step=3000 nats=1.89878 perplexity=6.6777
+step=4000 nats=1.82806 perplexity=6.2218
+step=5000 nats=1.79686 perplexity=6.0307
+training_chars_s=44985.9
+generation_chars_s=1027.1
+ROMEO:
+A petter, nother, you my lord,
+I would be dreath-morrows, preserved of Gromis,
+He speaks strate or cannot heart
+To drest you seen in the golders
+And proved: hearter's nuties for was the most the sends
+But it, and noble is the suck of the life,
+Thencely night newing our grace burst sulling-throw.
+
+KI
+parameters 1098240 vocab 65 train 1003854 validation 111540 tf32 True
+step=5000 nats=1.79686 perplexity=6.0307
+step=6000 nats=1.77599 perplexity=5.9061
+step=7000 nats=1.74614 perplexity=5.7324
+step=8000 nats=1.73095 perplexity=5.6460
+step=9000 nats=1.71628 perplexity=5.5638
+step=10000 nats=1.69596 perplexity=5.4519
+training_chars_s=44902.6
+generation_chars_s=1061.6
+ROMEO:
+A, as thing my spend her stright!
+Nor was but thou must to heart, and may,
+What hath old strive stom our lifmind, and timple their crown heal:
+What thou disters of thy would conful to their or count,
+And I would soon all griefus welling so his never moges.
+
+First Senator:
+The very store thy word:
+Lo

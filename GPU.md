@@ -92,11 +92,13 @@ broadcast axes. Supported cases include:
 - Dense `Real` and `F32` training graphs with rank-two matrix products, transpose, equal-shape
   `+`, `-`, `×`, `/`, scalar literals, `sqrt`, `abs` and a final `sum`.
   Return a gradient or a record of gradients for distinct entry inputs.
-  The dense path does not support broadcast parameters or batched products.
+  F32 also supports explicit non-scalar array reshapes, rank-three products
+  with equal batch axes and transposition of the last two axes. Broadcast
+  parameters remain unsupported on this path.
   A differentiated `sqrt` or `abs` at zero fails, as on CPU.
 
-The CPU F32 subset additionally supports reshape, swaps, axis sums,
-`sign`, general contractions and batched products. Standalone `exp` and
+The CPU F32 subset additionally supports inferred reshape dimensions, general
+swaps, axis sums, `sign`, general contractions and higher-rank batched products. Standalone `exp` and
 the fused `attention` primitive still require `Real`.
 The F32 example below composes causal attention from matrix operations.
 General reverse graphs and the
@@ -244,8 +246,9 @@ cached gradient. The original character driver uses full-context inference.
 - `embedding(table,ids)` gathers rows from a vocabulary × width matrix.
   The reverse pass sums contributions for repeated IDs in position order.
 - `scores → softmax 1` normalizes matrix rows. `causalSoftmax(scores)`
-  takes a square matrix and normalizes columns 0 through the row index,
-  writing zero elsewhere. The reverse pass uses the same prefix.
+  takes a square matrix or a batch of square matrices and normalizes
+  columns 0 through the row index, writing zero elsewhere. The mask
+  restarts in each batch member. The reverse pass uses the same prefix.
 - `x → layerNorm 1` centers each matrix row and scales by the reciprocal
   square root of its population variance plus 10⁻⁵. The F32 path subtracts
   the first element before computing the mean, checks for overflow in the
@@ -352,6 +355,50 @@ the captured passes. The CPU build and runtime require no CUDA libraries.
 The [measurements](performance/gpu/README.md#decoder-optimizations-spikes-106109)
 check equivalence on two models. These checks do not prove PTX correctness,
 stream ordering or the compiler's prefix analysis.
+
+## Batched training on Tiny Shakespeare
+
+[The program](examples/batched.tes) shares two blocks of weights across
+four independent 64-character windows. The residual width is 256, each
+block has four 32-wide heads and the feed-forward width is 768. Token and
+position embeddings are shared. The position IDs restart at zero in each
+window. Projections operate on 256 rows; reshaping into `[4,64,32]`
+keeps each sequence's attention independent. The objective sums 256
+next-character losses before one AdamW update at 0.0004.
+
+```sh
+cargo build
+target/debug/tessera build examples/batched.tes --target cuda-tree -o target/batched
+python3 -B examples/batched.py target/batched --tf32 --steps 5000 --save target/shakespeare-5k.json
+python3 -B examples/batched.py target/batched --tf32 --steps 5000 --resume target/shakespeare-5k.json --save target/shakespeare-10k.json
+python3 -B examples/batched.py target/batched --tf32 --steps 0 --resume target/shakespeare-10k.json --prompt "JULIET: "
+```
+
+The [standard-library driver](examples/batched.py) downloads
+[Tiny Shakespeare](https://github.com/karpathy/char-rnn/tree/master/data/tinyshakespeare)
+once, checks its SHA-256 digest and caches it at `target/tinyshakespeare.txt`.
+Case and line breaks are preserved. Omit `--tf32` for F32 training.
+Resume with the same precision. Generation recomputes the batch with the
+prompt in the first window and padding in the other three.
+
+### Execution choices
+
+- With adjacent rank-three `causalSoftmax(scores) @ values`, one block
+  computes a probability row and multiplies it by the values using shared
+  memory. Sequence length and value width must fit 256 lanes. The score
+  product and reverse passes remain separate. Probabilities are saved for
+  the pullback. `TESSERA_GPU_FUSE=0` disables this fusion.
+- `--tf32` sets `TESSERA_GPU_TF32=1` for the generated process. This requires
+  `cuda-tree` and SM 8.0 or newer. Eligible rank-two forward and reverse
+  products round operands to TF32 and use `mma.sync` with F32 accumulation.
+  Output rows must be multiples of 16, columns and inner dimension multiples
+  of eight. Other products stay F32. Startup reports the MMA pass count and
+  fails if none qualify. Parameters, gradients and AdamW state stay F32.
+  The executable emits PTX directly; the toolkit and cuBLAS are unnecessary.
+- TF32 changes rounding and can change failures and training trajectories.
+  Finite output checks and transactional updates still apply. Incremental
+  `append` is disabled in this mode. The [numerical comparisons](performance/gpu/batched-bench.txt)
+  are bounded tests; they do not prove equivalence or verify PTX execution.
 
 ## Verification
 

@@ -283,6 +283,52 @@ Sample at 20,000 updates, temperature 0.8:
 
 > alice was caresting so very were very pollarge as in the nothing to see anything at hose of the ounderst down a tone fast on busines, and the two capitals alice the very cats forts.
 
+## Batched training, spikes 110–113
+
+[Reproduction commands](../../GPU.md#batched-training-on-tiny-shakespeare)
+and [training log](shakespeare.txt). The 1,098,240-parameter model trained
+on the first 1,003,854 characters of Tiny Shakespeare. Validation uses the
+last 111,540 characters, scoring 435 complete batches (111,360 targets).
+Each batch contains four independent 64-character contexts. The vocabulary
+has 65 characters. This dataset and context differ from Alice, so compare
+perplexity within this run.
+
+| Updates | Validation nats/character | Perplexity |
+|---:|---:|---:|
+| 0 | 4.34174 | 76.8410 |
+| 1,000 | 2.13916 | 8.4923 |
+| 5,000 | 1.79686 | 6.0307 |
+| 10,000 | 1.69596 | 5.4519 |
+
+TF32 training processed 44,986 characters/s before the checkpoint at
+5,000 and 44,903 after restart. The timer includes window selection,
+input replacement, two evaluations per changing-window update and
+rollback checks. Validation, startup and checkpoint I/O are excluded.
+Generation reached 1,062 characters/s at 10,000 updates. The model
+learned dialogue formatting but still invents words and loses syntax.
+
+Run `python3 -B performance/gpu/batched_bench.py target/batched` with
+PyTorch CUDA installed for the [comparison](batched-bench.txt). On the
+RTX 3090 the first batch used identical initial parameters and labels
+in Tessera and PyTorch F32 with TF32 disabled in the reference. Errors
+cover 16,640 logits and all 1,098,240 gradients. Relative error is
+the norm of the gradient difference divided by the reference norm.
+
+| Arithmetic | Softmax + value product | Resident AdamW µs | Max logit error | Relative gradient error |
+|---|---|---:|---:|---:|
+| F32 | Separate | 3,227 | 0.00000259 | 0.0000493% |
+| F32 | Fused | 3,211 | 0.00000259 | 0.0000493% |
+| TF32 | Separate | 2,812 | 0.00114 | 0.0530% |
+| TF32 | Fused | 2,771 | 0.00114 | 0.0530% |
+
+Timings are Tessera medians of nine groups of 16 fixed-window updates
+after one warm-up group. The benchmark uses PyTorch for numerical checks
+only. Fusion preserved scores, loss and gradients exactly on this batch;
+its small timing differences may be noise. TF32 used 108 MMA passes.
+Maximum absolute gradient error increased from 0.0000238 to 0.0382.
+Only TF32 was trained to 10,000 updates, so the long-run effect on
+validation loss is unknown.
+
 ## Reproduction
 
 ```sh

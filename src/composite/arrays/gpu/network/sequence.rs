@@ -20,10 +20,11 @@ fn fetch(code: &mut String, base: &str, index: &str, reg: &str) {
     )
     .unwrap()
 }
-pub(super) fn emit(code: &mut Body, s: &Step, id: usize, back: bool) {
+pub(super) fn emit(code: &mut Body, s: &Step, id: usize, back: bool, batched: bool) {
     let a = s.src;
     extent(code, "width", a, 1);
     match s.op {
+        Reshape(_) => read(code, if back { id } else { a }, back, "tmp"),
         Swap(..) => {
             let (src, dst) = if back { (id, a) } else { (a, id) };
             extent(code, "width", dst, 1);
@@ -32,6 +33,9 @@ pub(super) fn emit(code: &mut Body, s: &Step, id: usize, back: bool) {
                 " div.u32 row,i,width;\n rem.u32 col,i,width;\n mad.lo.u32 j,col,h,row;\n",
             );
             base(code, "x", src, back);
+            if batched {
+                code.push_str(" div.u32 t,row,h;\n rem.u32 row,row,h;\n mad.lo.u32 j,col,h,row;\n mul.lo.u32 t,t,h;\n mad.lo.u32 j,t,width,j;\n");
+            }
             load(&mut code.code, code.ty, code.size, "tmp", "j");
         }
         Embedding(ids) => {
@@ -73,6 +77,9 @@ pub(super) fn emit(code: &mut Body, s: &Step, id: usize, back: bool) {
             } else if matches!(s.op, Normalize(..)) {
                 code.push_str(" mov.u32 h,width;\n")
             } else {
+                if batched {
+                    code.push_str(" rem.u32 row,row,width;\n");
+                }
                 code.push_str(" add.u32 h,row,1;\n setp.gt.u32 p,col,row;\n");
                 if back {
                     code.push_str(" @p ret;\n")
@@ -132,6 +139,62 @@ pub(super) fn emit(code: &mut Body, s: &Step, id: usize, back: bool) {
     } else {
         write(code, id, false, "tmp")
     }
+}
+
+// One block per query. Retain P for the pullback and feed the value
+// contraction directly from shared memory, in the same reduction order.
+pub(super) fn fuse(code: &mut String, s: &Step, prob: usize, value: usize, dst: usize) {
+    *code += &entry(&format!("attention_{dst}"), "f32", 8);
+    code.push_str(" .shared .align 4 .b8 probs[1024];\n");
+    extent(code, "width", prob, 1);
+    code.push_str(
+        " setp.ge.u32 p,lane,width;
+ @p bra JOIN;
+ mad.lo.u32 i,block,width,lane;\n",
+    );
+    let mut body = Body {
+        code: String::new(),
+        ty: "f32",
+        size: 4,
+    };
+    emit(&mut body, s, prob, false, true);
+    *code += &body.code;
+    code.push_str(
+        " mov.u32 t,probs;
+ mad.lo.u32 t,lane,4,t;
+ st.shared.f32 [t],tmp;
+JOIN:
+ bar.sync 0;\n",
+    );
+    extent(code, "h", value, 1);
+    base(code, "y", value, false);
+    code.push_str(
+        " setp.ge.u32 p,lane,h;
+ @p ret;
+ div.u32 a,block,width;
+ mul.lo.u32 a,a,width;
+ mad.lo.u32 a,a,h,lane;
+ mov.u32 t,probs;
+ mov.f32 tmp,0f00000000;
+ mov.u32 j,0;
+VALUE:
+ ld.shared.f32 v0,[t];\n",
+    );
+    fetch(code, "y", "a", "v1");
+    code.push_str(
+        " mul.rn.f32 val,v0,v1;
+ add.rn.f32 tmp,tmp,val;
+ add.u32 t,t,4;
+ add.u32 a,a,h;
+ add.u32 j,j,1;
+ setp.lt.u32 p,j,width;
+ @p bra VALUE;
+ mad.lo.u32 i,block,h,lane;\n",
+    );
+    check(code, "f32", "tmp");
+    base(code, "x", dst, false);
+    store(code, "f32", 4, "tmp", "x", "i");
+    code.push_str(" ret;\n}\n");
 }
 
 // One lane per element, in logical row order for both moment sums.

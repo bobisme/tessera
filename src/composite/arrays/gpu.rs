@@ -361,6 +361,9 @@ const TARGETS:&[(&str,usize)]=&{:?};
 const SLOTS:&[&[&str]]=&[{shapes}];
 const PASSES:&[(&str,usize)]=&{:?};
 const TILES:&[(usize,usize,usize)]=&{:?};
+const RESHAPES:&[(usize,usize)]=&{:?};
+const TENSOR_PTX:&str={:?};
+const FUSED:&[(usize,usize)]=&{:?};
 const CACHE_INPUT:Option<usize>={:?};
 const CACHE_COLUMNS:&[usize]=&{:?};
 const NETWORK:bool=!SLOTS.is_empty();
@@ -384,6 +387,9 @@ const BLAS:bool={blas};
             schedule.targets,
             schedule.passes,
             schedule.tiles,
+            schedule.reshapes,
+            schedule.tensor,
+            schedule.fused,
             schedule.cache,
             schedule.columns,
             schedule.token_axes,

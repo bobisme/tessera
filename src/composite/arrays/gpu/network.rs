@@ -2,6 +2,7 @@
 //! of equal-shape maps. Each thread owns one destination, including in AD.
 use super::*;
 mod cache;
+mod mma;
 mod sequence;
 mod tile;
 
@@ -17,6 +18,9 @@ pub(super) struct Schedule {
     pub tiles: Vec<(usize, usize, usize)>,
     pub cache: Option<usize>,
     pub columns: Vec<usize>,
+    pub reshapes: Vec<(usize, usize)>,
+    pub tensor: String,
+    pub fused: Vec<(usize, usize)>,
 }
 
 // Device table per slot: primal address, adjoint address, rows, columns.
@@ -64,7 +68,7 @@ enum Product {
     Left,
     Right,
 }
-fn product(code: &mut Body, a: usize, b: usize, c: usize, op: Product) {
+fn product(code: &mut Body, a: usize, b: usize, c: usize, op: Product, batched: bool) {
     let (lhs, rhs, dst, inner) = match op {
         Product::Forward => (address(a, false), address(b, false), c, 32 * a + 24),
         Product::Left => (address(c, true), address(b, false), a, 32 * b + 24),
@@ -81,6 +85,23 @@ fn product(code: &mut Body, a: usize, b: usize, c: usize, op: Product) {
         32 * dst + 24
     )
     .unwrap();
+    if batched {
+        writeln!(
+            code,
+            " ld.global.u32 u,[info+{}];
+ div.u32 j,row,u;
+ rem.u32 row,row,u;
+ mul.lo.u32 j,j,k;
+ mul.lo.u32 t,j,u;
+ mul.lo.u32 h,j,width;
+ mul.wide.u32 ptr,t,$stride;
+ add.u64 x,x,ptr;
+ mul.wide.u32 ptr,h,$stride;
+ add.u64 z,z,ptr;",
+            32 * dst + 16
+        )
+        .unwrap();
+    }
     if matches!(op, Product::Right) {
         writeln!(
             code,
@@ -259,7 +280,13 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
                 return Err("GPU exp/log approximations require --target cuda-tree".into());
             }
             Swap(0, 1) | Swap(1, 0) if domain.len() == 2 => {}
-            Matmul(_) if domain.len() == 2 => {}
+            Swap(1, 2) | Swap(2, 1) if single && domain.len() == 3 => {}
+            Reshape(ref axes)
+                if single && !p.slots[s.src].is_empty() && !axes.iter().any(|s| s == "_") =>
+            {
+                schedule.reshapes.push((s.src, id))
+            }
+            Matmul(_) if domain.len() == 2 || (single && domain.len() == 3) => {}
             Unary("abs" | "sqrt") | Binary("+" | "-" | "*" | "/", _) if !domain.is_empty() => {
                 for arg in s.rule().sources(s.src).into_iter().flatten() {
                     if p.slots[arg] != *domain
@@ -321,14 +348,14 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
         let s = &p.steps[id - 1];
         if matches!(
             s.op,
-            Embedding(_) | CrossEntropy(_) | Causal | Normalize(..) | Swap(..)
+            Embedding(_) | CrossEntropy(_) | Causal | Normalize(..) | Swap(..) | Reshape(_)
         ) {
             pass(format!("sequence_{id}"), id, &mut |c| {
-                sequence::emit(c, s, id, false)
+                sequence::emit(c, s, id, false, p.slots[id].len() == 3)
             });
         } else if let Matmul(b) = s.op {
             pass(format!("product_{id}"), id, &mut |c| {
-                product(c, s.src, b, id, Product::Forward)
+                product(c, s.src, b, id, Product::Forward, p.slots[id].len() == 3)
             });
         } else {
             pass(format!("map_{id}"), id, &mut |c| {
@@ -347,22 +374,22 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
         let s = &p.steps[id - 1];
         if matches!(
             s.op,
-            Embedding(_) | CrossEntropy(_) | Causal | Normalize(..) | Swap(..)
+            Embedding(_) | CrossEntropy(_) | Causal | Normalize(..) | Swap(..) | Reshape(_)
         ) {
             if needed[id] {
                 pass(format!("pull_{id}"), s.src, &mut |c| {
-                    sequence::emit(c, s, id, true)
+                    sequence::emit(c, s, id, true, p.slots[id].len() == 3)
                 });
             }
         } else if let Matmul(b) = s.op {
             if needed[id] && active[s.src] {
                 pass(format!("left_{id}"), s.src, &mut |c| {
-                    product(c, s.src, b, id, Product::Left)
+                    product(c, s.src, b, id, Product::Left, p.slots[id].len() == 3)
                 })
             }
             if needed[id] && active[b] {
                 pass(format!("right_{id}"), b, &mut |c| {
-                    product(c, s.src, b, id, Product::Right)
+                    product(c, s.src, b, id, Product::Right, p.slots[id].len() == 3)
                 })
             }
         } else if group.iter().any(|&j| needed[j]) {
@@ -427,6 +454,23 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
             let c = index.parse::<usize>().unwrap();
             let s = &p.steps[c - 1];
             let Matmul(b) = s.op else { unreachable!() };
+            if p.slots[c].len() == 3 {
+                if matches!(op, Product::Forward)
+                    && pass > 0
+                    // P @ P would read other blocks' unfinished rows.
+                    && b != s.src
+                    && schedule.passes[pass - 1].1 == s.src
+                    && s.src >= p.inputs.len()
+                    && matches!(p.steps[s.src - 1].op, Causal)
+                {
+                    sequence::fuse(&mut code, &p.steps[s.src - 1], s.src, b, c);
+                    schedule.fused.push((pass - 1, c));
+                }
+                continue;
+            }
+            if tree {
+                mma::emit(&mut schedule.tensor, name, s.src, b, c, op);
+            }
             let (src, axis) = tile::emit(&mut code, name, s.src, b, c, op);
             schedule.tiles.push((pass, src, axis));
         }

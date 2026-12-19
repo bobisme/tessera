@@ -371,6 +371,7 @@ impl Session<'_> {
                         if row>=rows{return Err("logits row out of range".into())}
                         let driver=self.driver;
                         if cmd=="append"{
+                            if std::env::var("TESSERA_GPU_TF32").as_deref()==Ok("1"){return Err("use full logits with TF32".into())}
                             let id=CACHE_INPUT.ok_or("graph does not support incremental decoding")?;
                             if row!=0 && row!=next_row{return Err("expected contiguous append after logits or append".into())}
                             let value=words.next().ok_or("expected append ROW TOKEN")?.parse::<Scalar>().map_err(|_|"invalid token")?;

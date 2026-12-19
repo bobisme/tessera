@@ -1,0 +1,94 @@
+train : Vec F32 t × Vec F32 t × Vec F32 t × Matrix F32 v d × Matrix F32 64 d × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 32 d × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 32 d × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 32 d × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 32 d × Matrix F32 d f × Matrix F32 f d × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 32 d × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 32 d × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 32 d × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 d 32 × Matrix F32 32 d × Matrix F32 d f × Matrix F32 f d × Matrix F32 d v → ⟨demb: Matrix F32 v d ∥ dpos: Matrix F32 64 d ∥ dq11: Matrix F32 d 32 ∥ dk11: Matrix F32 d 32 ∥ dv11: Matrix F32 d 32 ∥ do11: Matrix F32 32 d ∥ dq12: Matrix F32 d 32 ∥ dk12: Matrix F32 d 32 ∥ dv12: Matrix F32 d 32 ∥ do12: Matrix F32 32 d ∥ dq13: Matrix F32 d 32 ∥ dk13: Matrix F32 d 32 ∥ dv13: Matrix F32 d 32 ∥ do13: Matrix F32 32 d ∥ dq14: Matrix F32 d 32 ∥ dk14: Matrix F32 d 32 ∥ dv14: Matrix F32 d 32 ∥ do14: Matrix F32 32 d ∥ dup1: Matrix F32 d f ∥ ddown1: Matrix F32 f d ∥ dq21: Matrix F32 d 32 ∥ dk21: Matrix F32 d 32 ∥ dv21: Matrix F32 d 32 ∥ do21: Matrix F32 32 d ∥ dq22: Matrix F32 d 32 ∥ dk22: Matrix F32 d 32 ∥ dv22: Matrix F32 d 32 ∥ do22: Matrix F32 32 d ∥ dq23: Matrix F32 d 32 ∥ dk23: Matrix F32 d 32 ∥ dv23: Matrix F32 d 32 ∥ do23: Matrix F32 32 d ∥ dq24: Matrix F32 d 32 ∥ dk24: Matrix F32 d 32 ∥ dv24: Matrix F32 d 32 ∥ do24: Matrix F32 32 d ∥ dup2: Matrix F32 d f ∥ ddown2: Matrix F32 f d ∥ dout: Matrix F32 d v⟩
+train(tokens,labels,positions,emb,pos,q11,k11,v11,o11,q12,k12,v12,o12,q13,k13,v13,o13,q14,k14,v14,o14,up1,down1,q21,k21,v21,o21,q22,k22,v22,o22,q23,k23,v23,o23,q24,k24,v24,o24,up2,down2,out) ←
+  x0 ← embedding(emb,tokens) + embedding(pos,positions)
+  a1 ← x0 → layerNorm 1
+  query11 ← (a1 @ q11) → reshape [4,64,32]
+  key11 ← (a1 @ k11) → reshape [4,64,32]
+  value11 ← (a1 @ v11) → reshape [4,64,32]
+  p11 ← causalSoftmax((query11 @ (key11 → transpose)) × 0.1767766952966369)
+  h11 ← ((p11 @ value11) → reshape [t,32]) @ o11
+  query12 ← (a1 @ q12) → reshape [4,64,32]
+  key12 ← (a1 @ k12) → reshape [4,64,32]
+  value12 ← (a1 @ v12) → reshape [4,64,32]
+  p12 ← causalSoftmax((query12 @ (key12 → transpose)) × 0.1767766952966369)
+  h12 ← ((p12 @ value12) → reshape [t,32]) @ o12
+  query13 ← (a1 @ q13) → reshape [4,64,32]
+  key13 ← (a1 @ k13) → reshape [4,64,32]
+  value13 ← (a1 @ v13) → reshape [4,64,32]
+  p13 ← causalSoftmax((query13 @ (key13 → transpose)) × 0.1767766952966369)
+  h13 ← ((p13 @ value13) → reshape [t,32]) @ o13
+  query14 ← (a1 @ q14) → reshape [4,64,32]
+  key14 ← (a1 @ k14) → reshape [4,64,32]
+  value14 ← (a1 @ v14) → reshape [4,64,32]
+  p14 ← causalSoftmax((query14 @ (key14 → transpose)) × 0.1767766952966369)
+  h14 ← ((p14 @ value14) → reshape [t,32]) @ o14
+  hidden1 ← x0 + (h11 + h12 + h13 + h14)
+  z1 ← (hidden1 → layerNorm 1) @ up1
+  activated1 ← (z1 × 0.5) × (1.0 + (z1 / ((1.0 + z1²) → sqrt)))
+  x1 ← hidden1 + (activated1 @ down1)
+  a2 ← x1 → layerNorm 1
+  query21 ← (a2 @ q21) → reshape [4,64,32]
+  key21 ← (a2 @ k21) → reshape [4,64,32]
+  value21 ← (a2 @ v21) → reshape [4,64,32]
+  p21 ← causalSoftmax((query21 @ (key21 → transpose)) × 0.1767766952966369)
+  h21 ← ((p21 @ value21) → reshape [t,32]) @ o21
+  query22 ← (a2 @ q22) → reshape [4,64,32]
+  key22 ← (a2 @ k22) → reshape [4,64,32]
+  value22 ← (a2 @ v22) → reshape [4,64,32]
+  p22 ← causalSoftmax((query22 @ (key22 → transpose)) × 0.1767766952966369)
+  h22 ← ((p22 @ value22) → reshape [t,32]) @ o22
+  query23 ← (a2 @ q23) → reshape [4,64,32]
+  key23 ← (a2 @ k23) → reshape [4,64,32]
+  value23 ← (a2 @ v23) → reshape [4,64,32]
+  p23 ← causalSoftmax((query23 @ (key23 → transpose)) × 0.1767766952966369)
+  h23 ← ((p23 @ value23) → reshape [t,32]) @ o23
+  query24 ← (a2 @ q24) → reshape [4,64,32]
+  key24 ← (a2 @ k24) → reshape [4,64,32]
+  value24 ← (a2 @ v24) → reshape [4,64,32]
+  p24 ← causalSoftmax((query24 @ (key24 → transpose)) × 0.1767766952966369)
+  h24 ← ((p24 @ value24) → reshape [t,32]) @ o24
+  hidden2 ← x1 + (h21 + h22 + h23 + h24)
+  z2 ← (hidden2 → layerNorm 1) @ up2
+  activated2 ← (z2 × 0.5) × (1.0 + (z2 / ((1.0 + z2²) → sqrt)))
+  x2 ← hidden2 + (activated2 @ down2)
+  logits ← (x2 → layerNorm 1) @ out
+  loss ← sum (crossEntropy(logits,labels))
+  ⟨ demb: grad(loss,emb)
+    dpos: grad(loss,pos)
+    dq11: grad(loss,q11)
+    dk11: grad(loss,k11)
+    dv11: grad(loss,v11)
+    do11: grad(loss,o11)
+    dq12: grad(loss,q12)
+    dk12: grad(loss,k12)
+    dv12: grad(loss,v12)
+    do12: grad(loss,o12)
+    dq13: grad(loss,q13)
+    dk13: grad(loss,k13)
+    dv13: grad(loss,v13)
+    do13: grad(loss,o13)
+    dq14: grad(loss,q14)
+    dk14: grad(loss,k14)
+    dv14: grad(loss,v14)
+    do14: grad(loss,o14)
+    dup1: grad(loss,up1)
+    ddown1: grad(loss,down1)
+    dq21: grad(loss,q21)
+    dk21: grad(loss,k21)
+    dv21: grad(loss,v21)
+    do21: grad(loss,o21)
+    dq22: grad(loss,q22)
+    dk22: grad(loss,k22)
+    dv22: grad(loss,v22)
+    do22: grad(loss,o22)
+    dq23: grad(loss,q23)
+    dk23: grad(loss,k23)
+    dv23: grad(loss,v23)
+    do23: grad(loss,o23)
+    dq24: grad(loss,q24)
+    dk24: grad(loss,k24)
+    dv24: grad(loss,v24)
+    do24: grad(loss,o24)
+    dup2: grad(loss,up2)
+    ddown2: grad(loss,down2)
+    dout: grad(loss,out) ⟩

@@ -206,6 +206,11 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
         meta = vec![shape[1] as u32, k as u32, (shape[0] * k) as u32];
     }
     let mut limits = vec![Vec::new(); inputs.len()];
+    for &(a, b) in RESHAPES {
+        if volume(&resolve(SLOTS[a], &env)?)? != volume(&resolve(SLOTS[b], &env)?)? {
+            return Err("reshape changes element count".into());
+        }
+    }
     for &id in NONEMPTY_ROWS {
         if resolve(SLOTS[id], &env)?[1] == 0 {
             return Err("normalization needs a nonempty axis".into());
@@ -242,7 +247,15 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
         None
     };
     let mut module = null_mut();
-    let source = CString::new(PTX).unwrap();
+    let tensor = std::env::var("TESSERA_GPU_TF32").as_deref() == Ok("1");
+    if tensor && TENSOR_PTX.is_empty() {
+        return Err("TF32 requires cuda-tree F32 matrix products".into());
+    }
+    let source = if tensor {
+        CString::new(PTX.replacen(".target sm_70", ".target sm_80", 1) + TENSOR_PTX).unwrap()
+    } else {
+        CString::new(PTX).unwrap()
+    };
     call!(driver.cuModuleLoadData(&mut module, source.as_ptr().cast()));
     let map = driver.function(module, c"evaluate")?;
     let fold = if SUM {
@@ -293,8 +306,12 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
             table.push([
                 ptr,
                 0,
-                d.first().copied().unwrap_or(1) as u64,
-                d.get(1).copied().unwrap_or(1) as u64,
+                d.get(d.len().saturating_sub(2)).copied().unwrap_or(1) as u64,
+                if d.len() >= 2 {
+                    *d.last().unwrap() as u64
+                } else {
+                    1
+                },
             ]);
         }
         for id in TARGETS
@@ -306,12 +323,39 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
             total += volume(&resolve(SLOTS[id], &env)?)?;
         }
         let tiles = std::env::var("TESSERA_GPU_TILES").unwrap_or_default();
+        let fuse = std::env::var("TESSERA_GPU_FUSE").as_deref() != Ok("0");
+        let mut skip = false;
+        let mut mixed = 0;
         for (index, &(name, id)) in PASSES.iter().enumerate() {
+            if skip {
+                passes.push((null_mut(), 0, 0));
+                skip = false;
+                continue;
+            }
             let shape = resolve(SLOTS[id], &env)?;
             let len = volume(&shape)?;
             let mut blocks = len.div_ceil(256);
             let mut symbol = name.to_owned();
-            if let Some(&(_, src, axis)) = TILES.iter().find(|t| t.0 == index)
+            if fuse
+                && let Some(&(_, dst)) = FUSED.iter().find(|t| t.0 == index)
+                && (1..=256).contains(&table[id][3])
+                && table[dst][3] <= 256
+            {
+                blocks = len / table[id][3] as usize;
+                symbol = format!("attention_{dst}");
+                skip = true;
+            } else if let Some(&(_, src, axis)) = TILES.iter().find(|t| t.0 == index)
+                && tensor
+                && shape[0].is_multiple_of(16)
+                && shape[1].is_multiple_of(8)
+                && table[src][axis + 2] > 0
+                && table[src][axis + 2].is_multiple_of(8)
+                && len > 0
+            {
+                blocks = len.div_ceil(1024);
+                symbol = format!("mma_{name}");
+                mixed += 1;
+            } else if let Some(&(_, src, axis)) = TILES.iter().find(|t| t.0 == index)
                 && tiles != "0"
                 && (tiles == "1"
                     || (shape[0] >= 16 && shape[1] >= 16 && table[src][axis + 2] >= 16))
@@ -321,6 +365,12 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
             }
             let kernel = driver.function(module, &CString::new(symbol).unwrap())?;
             passes.push((kernel, len, blocks as u32));
+        }
+        if tensor {
+            if mixed == 0 {
+                return Err("no aligned products for TF32".into());
+            }
+            eprintln!("TF32 MMA passes: {mixed}");
         }
     }
     let grad = if GRAD {

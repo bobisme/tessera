@@ -13,6 +13,81 @@ const MLP: &str = include_str!("../examples/gpu-mlp.tes");
 const LM: &str = include_str!("../examples/char-lm.tes");
 const DECODER: &str = include_str!("../examples/decoder.tes");
 const DECODER_DIMS: &str = "t=4,v=3,d=4,f=7";
+const BATCH:&str="f : Matrix F32 n 2 × Matrix F32 n 2 × Matrix F32 n 3 → ⟨dq: Matrix F32 n 2 ∥ dk: Matrix F32 n 2 ∥ dv: Matrix F32 n 3⟩
+f(q,k,v) ←
+  queries ← q → reshape [2,3,2]
+  keys ← k → reshape [2,3,2]
+  values ← v → reshape [2,3,3]
+  scores ← queries @ (keys → transpose)
+  p ← causalSoftmax(scores)
+  y ← (p @ values) → reshape [n,3]
+  loss ← sum (y²)
+  ⟨ dq: grad(loss,q)
+    dk: grad(loss,k)
+    dv: grad(loss,v) ⟩";
+
+fn batch_input() -> Vec<f32> {
+    (0..42)
+        .map(|x| ((x * 17) % 37) as f32 / 21. - 0.8)
+        .collect()
+}
+
+#[test]
+fn batched_reference() {
+    let model = Program::parse(BATCH).unwrap();
+    let gpu = model.ptx(true).unwrap();
+    assert!(gpu.contains(".entry attention_"));
+    let shared = BATCH.replace("p @ values", "p @ p");
+    assert!(
+        !Program::parse(&shared)
+            .unwrap()
+            .ptx(true)
+            .unwrap()
+            .contains(".entry attention_")
+    );
+    assert_eq!(
+        Program::parse(include_str!("../examples/batched.tes"))
+            .unwrap()
+            .ptx(true)
+            .unwrap()
+            .matches(".entry attention_")
+            .count(),
+        8
+    );
+    let mut data = batch_input();
+    let eval = |xs: &[f32]| numbers(&model.run_f32(xs, "n=6").unwrap());
+    let first = eval(&data);
+    assert_eq!(first.len(), 42);
+    // Changing one sequence cannot affect any other sequence's adjoints.
+    data[0] += 1.;
+    data[24] -= 1.;
+    let second = eval(&data);
+    assert_ne!(first, second);
+    for range in [6..12, 18..24, 33..42] {
+        assert_eq!(first[range.clone()], second[range]);
+    }
+    assert!(model.run_f32(&data[..35], "n=5").is_err());
+}
+
+#[test]
+#[ignore = "requires NVIDIA driver and sm_70 or later"]
+fn batched_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = compile(dir.path(), BATCH, "cuda-tree");
+    let xs = batch_input();
+    let expected = numbers(&Program::parse(BATCH).unwrap().run_f32(&xs, "n=6").unwrap());
+    let text = |xs: &[f32]| xs.iter().map(f32::to_string).collect::<Vec<_>>().join(" ");
+    let actual = numbers(&execute(&exe, "n=6", &text(&xs)).unwrap());
+    assert_eq!(actual.len(), 42);
+    for (a, b) in actual.iter().zip(expected) {
+        assert!((a - b).abs() < 1e-5, "{a} vs {b}");
+    }
+    assert!(
+        execute(&exe, "n=5", &text(&xs[..35]))
+            .unwrap_err()
+            .contains("reshape")
+    );
+}
 fn decoder_inputs() -> Vec<f32> {
     let mut data = vec![0., 1., 2., 1., 1., 2., 1., 0.];
     // Embeddings, two projected heads, feed-forward and output weights.
@@ -54,7 +129,10 @@ fn compile(dir: &Path, src: &str, target: &str) -> std::path::PathBuf {
     dest
 }
 fn execute(bin: &Path, dims: &str, xs: &str) -> Result<String, String> {
-    let mut p = Command::new(bin)
+    execute_command(&mut Command::new(bin), dims, xs)
+}
+fn execute_command(command: &mut Command, dims: &str, xs: &str) -> Result<String, String> {
+    let mut p = command
         .args(["--dims", dims])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -67,6 +145,36 @@ fn execute(bin: &Path, dims: &str, xs: &str) -> Result<String, String> {
         return Err(String::from_utf8_lossy(&result.stderr).into_owned());
     }
     Ok(String::from_utf8(result.stdout).unwrap().trim().to_owned())
+}
+
+#[test]
+#[ignore = "requires NVIDIA sm_80 or later"]
+fn tf32_products() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = BOTH.replace("Real", "F32");
+    let exe = compile(dir.path(), &src, "cuda-tree");
+    let run = |dims: &str, input: &str| {
+        execute_command(Command::new(&exe).env("TESSERA_GPU_TF32", "1"), dims, input)
+    };
+    // Exactly representable dyadic values exercise both transpose paths,
+    // including a final block with fewer than eight active warps.
+    let xs = (0..(16 * 16 + 16 * 24))
+        .map(|i| ((i * 37) % 19 - 9) as f32 / 16.)
+        .collect::<Vec<_>>();
+    let dims = "m=16,k=16,n=24";
+    let text = xs.iter().map(f32::to_string).collect::<Vec<_>>().join(" ");
+    let expected = Program::parse(&src).unwrap().run_f32(&xs, dims).unwrap();
+    assert_eq!(numbers(&run(dims, &text).unwrap()), numbers(&expected));
+    assert!(
+        run("m=1,k=1,n=1", "1 1")
+            .unwrap_err()
+            .contains("no aligned")
+    );
+    assert!(
+        run(dims, &"1e30 ".repeat(xs.len()))
+            .unwrap_err()
+            .contains("non-finite")
+    );
 }
 #[test]
 #[ignore = "requires Lean 4.36.0"]

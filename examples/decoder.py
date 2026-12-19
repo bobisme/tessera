@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import random
 import statistics
@@ -69,15 +70,15 @@ def window(train, step):
     return train[start:start + T + 1]
 
 
-def sample(alphabet, predict, prompt, count, temperature, seed=91):
+def sample(alphabet, predict, prompt, count, temperature, seed=91, context=T):
     rng = random.Random(seed)
     tokens = [alphabet.index(c) for c in prompt]
     if not tokens:
         raise ValueError("prompt must contain at least one character")
     start = time.perf_counter()
     for _ in range(count):
-        prefix = tokens[-T:]
-        logits = predict(prefix + [0] * (T - len(prefix)), len(prefix) - 1)
+        prefix = tokens[-context:]
+        logits = predict(prefix + [0] * (context - len(prefix)), len(prefix) - 1)
         peak = max(logits)
         weights = [math.exp((x - peak) / temperature) for x in logits]
         tokens.append(rng.choices(range(len(weights)), weights)[0])
@@ -115,6 +116,7 @@ class Decoder:
         return statistics.mean(losses)
 
     def generate(self, prompt, count, temperature, seed=91, cache=True):
+        cache = cache and os.environ.get("TESSERA_GPU_TF32") != "1"
         previous = None
         def predict(inputs, row):
             nonlocal previous

@@ -1,0 +1,10 @@
+2.11.0+cu128 NVIDIA GeForce RTX 3090
+reference loss 1137.650146484375 parameters 1098240
+tf32=False fuse=False loss=1137.6501 logit_max=2.5928e-06 grad_max=2.38419e-05 grad_rel_l2=4.92796e-07
+resident_us=3226.81
+tf32=False fuse=True loss=1137.6501 logit_max=2.5928e-06 grad_max=2.38419e-05 grad_rel_l2=4.92796e-07
+resident_us=3210.86
+tf32=True fuse=False loss=1137.645 logit_max=0.00113881 grad_max=0.0382328 grad_rel_l2=0.000530195
+resident_us=2811.80
+tf32=True fuse=True loss=1137.645 logit_max=0.00113881 grad_max=0.0382328 grad_rel_l2=0.000530195
+resident_us=2770.66

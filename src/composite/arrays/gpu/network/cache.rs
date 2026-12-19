@@ -117,7 +117,7 @@ pub(super) fn emit(
                     map(p, &mut body, j, Some(id), &[])
                 }
             }
-            _ => sequence::emit(&mut body, s, id, false),
+            _ => sequence::emit(&mut body, s, id, false, false),
         }
         *code += &body
             .code
