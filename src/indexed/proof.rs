@@ -67,8 +67,17 @@ impl Plan<'_> {
                 answer.push("0".into());
             }
             let body = expr.last().unwrap();
+            let binders = match (
+                pair,
+                r.nodes.contains(&Op::Read(0)),
+                r.nodes.contains(&Op::Read(1)),
+            ) {
+                (true, false, _) => "_x y",
+                (true, _, false) => "x _y",
+                _ => args,
+            };
             let ordered = if pair {
-                format!("orderedPairs xs (fun x y => {body})")
+                format!("orderedPairs xs (fun {binders} => {body})")
             } else {
                 format!("xs.map (fun x => {body})")
             };
@@ -89,8 +98,8 @@ impl Plan<'_> {
                 out,
                 "
 theorem field{index} (xs : List Int) :
-    {op} xs (fun {args} => {body}) = {result} := by
-  have h : (fun {args} : Int => {body}) = (fun {args} : Int => {normal}) := by
+    {op} xs (fun {binders} => {body}) = {result} := by
+  have h : (fun {binders} : Int => {body}) = (fun {args} : Int => {normal}) := by
     funext {args}
     grind
   rw [h]
@@ -111,14 +120,18 @@ theorem checkedField{index} (xs : List Int) (e : PrefixEvidence ({ordered})) :
                     out,
                     "
 theorem centered{index} (xs : List Int) (c : Int) :
-    pairs xs (fun x y => {body}) = {answer} := by
-  have h : (fun x y : Int => {body}) = (fun x y : Int => {shifted}) := by
+    pairs xs (fun {binders} => {body}) = {answer} := by
+  have h : (fun {binders} : Int => {body}) = (fun x y : Int => {shifted}) := by
     funext x y
     grind
   rw [h]
   simp only [{rules}]
   <;> grind
-#print axioms centered{index}"
+#print axioms centered{index}
+
+theorem checkedCentered{index} (xs : List Int) (c : Int) (e : PrefixEvidence ({ordered})) :
+    checkedSum 0 ({ordered}) = some ({answer}) := by
+  rw [safeSum e, orderedTotal, centered{index} xs c]"
                 )
                 .unwrap();
             }

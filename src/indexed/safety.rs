@@ -8,6 +8,24 @@ pub enum Accumulator {
     I64,
     I128,
 }
+impl Accumulator {
+    fn choose(bound: u128) -> Self {
+        if bound <= i32::MAX as u128 {
+            Self::I32
+        } else if bound <= i64::MAX as u128 {
+            Self::I64
+        } else {
+            Self::I128
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::I32 => "i32",
+            Self::I64 => "i64",
+            Self::I128 => "i128",
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrefixRule {
     Uniform,
@@ -16,6 +34,7 @@ pub enum PrefixRule {
 }
 #[derive(Debug)]
 pub struct Decision {
+    pub moments: Accumulator,
     pub accumulator: Accumulator,
     pub center: i128,
     pub values: Vec<i64>,
@@ -28,14 +47,11 @@ impl Plan<'_> {
         match self.adaptive(xs) {
             Err(reason) => writeln!(text, "Ordered replay required: {reason}.").unwrap(),
             Ok(d) => {
-                let width = match d.accumulator {
-                    Accumulator::I32 => "i32",
-                    Accumulator::I64 => "i64",
-                    Accumulator::I128 => "i128",
-                };
                 writeln!(
                     text,
-                    "Moments: {width}, center = {}. Source intermediates fit i64.",
+                    "Moments: {}, combine: {}, center = {}. Source intermediates fit i64.",
+                    d.moments.name(),
+                    d.accumulator.name(),
                     d.center
                 )
                 .unwrap();
@@ -58,10 +74,11 @@ impl Plan<'_> {
     }
     // Bound powers, running sums, coefficient products and every partial
     // sum of the final polynomial. Saturation only rules out narrow paths.
-    fn width(&self, n: usize, m: u128) -> Accumulator {
+    fn widths(&self, n: usize, m: u128) -> (Accumulator, Accumulator) {
         let m = m.max(1);
-        let n = n as u128;
+        let n = n.max(1) as u128;
         let mut bound = n.saturating_mul(m.saturating_pow(self.max_power as u32));
+        let moments = Accumulator::choose(bound);
         for f in &self.fields {
             let count = n.saturating_pow(f.axes as u32);
             let sum = f.terms.iter().fold(0u128, |sum, (&(i, j), c)| {
@@ -73,13 +90,57 @@ impl Plan<'_> {
             });
             bound = bound.max(sum);
         }
-        if bound <= i32::MAX as u128 {
-            Accumulator::I32
-        } else if bound <= i64::MAX as u128 {
-            Accumulator::I64
-        } else {
-            Accumulator::I128
+        (moments, Accumulator::choose(bound))
+    }
+
+    fn sums(&self, xs: &[i64], center: i128, width: Accumulator) -> Option<Vec<i128>> {
+        let mut sums = vec![0i128; self.max_power + 1];
+        sums[0] = xs.len() as i128;
+        if self.max_power == 0 {
+            return Some(sums);
         }
+        // The range scan proves n * max(1, |x-center|)^degree fits the
+        // selected lane. Fixed small degrees let LLVM unroll the powers.
+        macro_rules! narrow {
+            ($ty:ty) => {{
+                fn fill(xs: &[i64], center: i64, lanes: &mut [$ty]) {
+                    for &x in xs {
+                        let x = (x - center) as $ty;
+                        let mut power = 1 as $ty;
+                        for s in &mut *lanes {
+                            power *= x;
+                            *s += power;
+                        }
+                    }
+                }
+                let mut lanes = [0 as $ty; plan::MAX_DEGREE];
+                let c = center as i64;
+                match self.max_power {
+                    1 => fill(xs, c, &mut lanes[..1]),
+                    2 => fill(xs, c, &mut lanes[..2]),
+                    3 => fill(xs, c, &mut lanes[..3]),
+                    4 => fill(xs, c, &mut lanes[..4]),
+                    d => fill(xs, c, &mut lanes[..d]),
+                }
+                for (s, lane) in sums[1..].iter_mut().zip(lanes) {
+                    *s = lane as i128;
+                }
+            }};
+        }
+        match width {
+            Accumulator::I32 => narrow!(i32),
+            Accumulator::I64 => narrow!(i64),
+            Accumulator::I128 => {
+                for &x in xs {
+                    let mut power = 1i128;
+                    for s in &mut sums[1..] {
+                        power = power.checked_mul(x as i128 - center)?;
+                        *s = s.checked_add(power)?;
+                    }
+                }
+            }
+        }
+        Some(sums)
     }
 
     /// Err means replay the original ordered loop, never that the source failed.
@@ -96,7 +157,7 @@ impl Plan<'_> {
         let m = (lo as i128 - center)
             .unsigned_abs()
             .max((hi as i128 - center).unsigned_abs());
-        let accumulator = self.width(n, m);
+        let (moments, accumulator) = self.widths(n, m);
         let intervals = self
             .program
             .fields
@@ -106,37 +167,32 @@ impl Plan<'_> {
                     .ok_or_else(|| format!("{name}: source intermediate may overflow i64"))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        // Narrow paths have a proven envelope. Wide arithmetic is checked
-        // even when the conservative bound exceeds 128 bits.
+        let s = self
+            .sums(xs, center, moments)
+            .ok_or("moment arithmetic exceeds i128")?;
         macro_rules! calculate {
             ($ty:ty) => {{
-                let mut s = vec![0 as $ty; self.max_power + 1];
-                s[0] = n as $ty;
-                for &x in xs {
-                    let x = (x as i128 - center) as $ty;
-                    let mut power = 1 as $ty;
-                    for t in &mut s[1..] {
-                        power = power.checked_mul(x)?;
-                        *t = t.checked_add(power)?;
-                    }
-                }
                 self.fields
                     .iter()
                     .map(|f| {
                         let result = f.terms.iter().try_fold(0 as $ty, |sum, (&(i, j), &c)| {
-                            let v = (c as $ty).checked_mul(s[i])?;
-                            sum.checked_add(if f.axes == 2 { v.checked_mul(s[j])? } else { v })
+                            let v = (c as $ty).checked_mul(s[i] as $ty)?;
+                            sum.checked_add(if f.axes == 2 {
+                                v.checked_mul(s[j] as $ty)?
+                            } else {
+                                v
+                            })
                         })?;
                         Some(result as i128)
                     })
                     .collect::<Option<Vec<_>>>()
             }};
         }
-        let results = (|| match accumulator {
+        let results = match accumulator {
             Accumulator::I32 => calculate!(i32),
             Accumulator::I64 => calculate!(i64),
             Accumulator::I128 => calculate!(i128),
-        })()
+        }
         .ok_or("moment arithmetic exceeds accumulator")?;
         let mut values = vec![];
         let mut rules = vec![];
@@ -159,6 +215,7 @@ impl Plan<'_> {
             );
         }
         Ok(Decision {
+            moments,
             accumulator,
             center,
             rules,

@@ -148,6 +148,23 @@ fn selects_width_and_uses_signed_mass() {
     let xs = [i64::MIN];
     let p = Program::parse("f(x) ← ∑i x[i]").unwrap();
     assert_eq!(p.plan().unwrap().adaptive(&xs).unwrap().values, xs);
+    let d = p.plan().unwrap().adaptive(&[i64::MAX, -i64::MAX]).unwrap();
+    assert_eq!(d.moments, I128);
+    assert_eq!(d.values, [0]);
+    let p = Program::parse("f(x) ← ∑i x[i]²²²²²").unwrap();
+    for v in [1, 2, -2] {
+        let xs = [v; 3];
+        assert_eq!(
+            p.plan().unwrap().adaptive(&xs).unwrap().values,
+            p.reference(&xs).unwrap()
+        );
+    }
+    let p = Program::parse("f(x) ← ∑i,j x[i]²-x[j]²+x[i]").unwrap();
+    let xs = [-1_000_000, 1_000_000];
+    assert_eq!(
+        p.plan().unwrap().adaptive(&xs).unwrap().values,
+        p.reference(&xs).unwrap()
+    );
 }
 
 #[test]
@@ -157,6 +174,7 @@ fn monotonicity_rescues_sparse_outliers() {
     xs[0] = 6_000_000;
     let d = p.plan().unwrap().adaptive(&xs).unwrap();
     assert_eq!(d.rules, [PrefixRule::Monotone]);
+    assert_eq!(d.moments, I64);
     assert_eq!(d.accumulator, I128);
     let expected = 2 * 99_999 * 6_000_000i64.pow(2);
     assert_eq!(d.values, [expected]);

@@ -2,6 +2,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 pub(crate) type Terms = BTreeMap<(usize, usize), i64>;
+pub(super) const MAX_DEGREE: usize = 32;
 // P(x+c,y+c) is independent of c iff (∂x+∂y)P vanishes.
 // Check before symmetry folding: the proof is pointwise, not just a
 // cancellation after summing over all pairs.
@@ -89,7 +90,7 @@ impl Reduction {
                 }
                 Op::Mul(a, b) => {
                     let (l, r) = (&polys[a], &polys[b]);
-                    if l.degree + r.degree > 32 {
+                    if l.degree + r.degree > MAX_DEGREE {
                         return None;
                     }
                     for (&(i, j), &c) in &l.terms {
