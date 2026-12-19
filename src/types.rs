@@ -1,0 +1,430 @@
+//! Refine the same SSA slots used by the reference and native evaluators.
+//! Shapes describe successful results. Unresolved obligations stay dynamic.
+use super::*;
+use composite::stages::Stage;
+use std::fmt::Write;
+
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct Input {
+    pub len: Option<usize>,
+    pub range: Option<(i64, i64)>,
+}
+fn interval(el: &str) -> Option<(i64, i64)> {
+    if el == "UInt8" {
+        return Some((0, 255));
+    }
+    let (lo, hi) = el
+        .strip_prefix("Int[")?
+        .strip_suffix(']')?
+        .split_once("..")?;
+    let (lo, hi) = (lo.parse().ok()?, hi.parse().ok()?);
+    (lo <= hi).then_some((lo, hi))
+}
+impl Input {
+    pub fn element(self) -> String {
+        match self.range {
+            None => "Int".into(),
+            Some((0, 255)) => "UInt8".into(),
+            Some((lo, hi)) => format!("Int[{lo}..{hi}]"),
+        }
+    }
+    pub fn check(self, xs: &[i64]) -> Result<(), String> {
+        if let Some(n) = self.len
+            && xs.len() != n
+        {
+            return Err(format!("expected length {n}, got {}", xs.len()));
+        }
+        if let Some((lo, hi)) = self.range
+            && xs.iter().any(|x| !(lo..=hi).contains(x))
+        {
+            return Err(format!(
+                "expected {} elements in {lo}..{hi}",
+                self.element()
+            ));
+        }
+        Ok(())
+    }
+    pub fn guard(self) -> String {
+        let mut guard = String::new();
+        if let Some(n) = self.len {
+            write!(guard, "if xs.len()!={n}{{return None}}").unwrap();
+        }
+        if let Some((lo, hi)) = self.range {
+            write!(
+                guard,
+                "if xs.iter().any(|&v|!({lo}i64..={hi}i64).contains(&v)){{return None}}"
+            )
+            .unwrap();
+        }
+        guard
+    }
+}
+
+pub(crate) fn signature(source: &str) -> Option<(usize, &str, &str)> {
+    let (i, line) = source
+        .lines()
+        .enumerate()
+        .find(|(_, s)| !s.trim().is_empty())?;
+    if line.contains('←') {
+        return None;
+    }
+    let (name, ty) = line.split_once(':')?;
+    Some((i + 1, name.trim(), ty.trim()))
+}
+
+pub(crate) fn parse(source: &str) -> Result<(Graph, Input), String> {
+    let Some((line, name, ty)) = signature(source) else {
+        return Ok((parser::lower(source, true)?, Input::default()));
+    };
+    let body = source.lines().skip(line).collect::<Vec<_>>().join("\n");
+    let entry = body
+        .lines()
+        .rev()
+        .find(|s| s.starts_with(char::is_alphabetic) && s.contains('←'))
+        .and_then(|s| s.split(['(', '←']).next())
+        .map(str::trim);
+    if entry != Some(name) {
+        return Err(format!(
+            "line {line}: signature must name the entry function"
+        ));
+    }
+    let (arg, result) = ty
+        .split_once('→')
+        .ok_or_else(|| format!("line {line}: expected input → output"))?;
+    let parts = arg.split_whitespace().collect::<Vec<_>>();
+    let ["Vec", elem, dim] = parts.as_slice() else {
+        return Err("expected Vec ELEMENT LENGTH".into());
+    };
+    let input = Input {
+        range: if *elem == "Int" {
+            None
+        } else {
+            Some(interval(elem).ok_or("expected Int, UInt8 or Int[lo..hi] with lo ≤ hi")?)
+        },
+        len: match *dim {
+            "n" => None,
+            n => Some(n.parse().map_err(|_| "expected n or a fixed length")?),
+        },
+    };
+    let graph = parser::lower(&format!("{}{body}", "\n".repeat(line)), true)?;
+    let report = infer(&graph, input)?;
+    report
+        .check(&graph, result.trim())
+        .map_err(|e| format!("line {line}: {e}"))?;
+    Ok((graph, input))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Dim {
+    Fixed(usize),
+    Expr(String),
+}
+impl fmt::Display for Dim {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Fixed(n) => write!(f, "{n}"),
+            Self::Expr(s) => f.write_str(s),
+        }
+    }
+}
+impl Dim {
+    fn stage(&self, s: Stage) -> Self {
+        match (self, s) {
+            (_, Stage::Scan) => self.clone(),
+            (Self::Fixed(n), Stage::Row(k)) => Self::Fixed(n / k),
+            (_, Stage::Row(1)) => self.clone(),
+            (_, Stage::Row(k)) => Self::Expr(format!("floor({self}/{k})")),
+            (_, Stage::Window(k)) => self.stage(Stage::Lag(k - 1)),
+            (_, Stage::Lag(0)) => self.clone(),
+            (Self::Fixed(n), Stage::Lag(k)) => Self::Fixed(n.saturating_sub(k)),
+            (_, Stage::Lag(k)) => Self::Expr(format!("max({self}-{k},0)")),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Slot {
+    ty: Ty,
+    size: Option<Dim>,
+    range: Option<(i64, i64)>,
+}
+impl Slot {
+    fn label(&self) -> String {
+        match self.ty {
+            Ty::Vector | Ty::Reals => format!(
+                "Vec {} {}",
+                if self.ty == Ty::Vector { "Int" } else { "Real" },
+                self.size.as_ref().unwrap()
+            ),
+            _ => format!("{:?}", self.ty),
+        }
+    }
+    fn accepts(&self, expected: &str) -> bool {
+        let parts = expected.split_whitespace().collect::<Vec<_>>();
+        match parts.as_slice() {
+            ["Vec", el, d] if matches!(self.ty, Ty::Vector | Ty::Reals) => {
+                let elem = match *el {
+                    "Int" => self.ty == Ty::Vector,
+                    "Real" => self.ty == Ty::Reals,
+                    _ => {
+                        self.ty == Ty::Vector
+                            && self
+                                .range
+                                .zip(interval(el))
+                                .is_some_and(|((a, b), (lo, hi))| a >= lo && b <= hi)
+                    }
+                };
+                elem && (*d == "_" || *d == self.size.as_ref().unwrap().to_string())
+            }
+            [el] if self.ty == Ty::Int && *el != "Int" => self
+                .range
+                .zip(interval(el))
+                .is_some_and(|((a, b), (lo, hi))| a >= lo && b <= hi),
+            _ => expected == self.label(),
+        }
+    }
+}
+struct Report {
+    slots: Vec<Slot>,
+    checks: Vec<String>,
+}
+impl Report {
+    fn result(&self, g: &Graph) -> String {
+        if let [(name, id)] = g.outputs.as_slice()
+            && name == "result"
+        {
+            return self.slots[*id].label();
+        }
+        format!(
+            "⟨{}⟩",
+            g.outputs
+                .iter()
+                .map(|(k, id)| format!("{k}: {}", self.slots[*id].label()))
+                .collect::<Vec<_>>()
+                .join(" ∥ ")
+        )
+    }
+    fn check(&self, g: &Graph, expected: &str) -> Result<(), String> {
+        let ok = if let Some(fields) = expected.strip_prefix('⟨').and_then(|s| s.strip_suffix('⟩'))
+        {
+            let fields = fields.split('∥').collect::<Vec<_>>();
+            fields.len() == g.outputs.len()
+                && fields.iter().zip(&g.outputs).all(|(field, (name, id))| {
+                    field
+                        .split_once(':')
+                        .is_some_and(|(k, t)| k.trim() == name && self.slots[*id].accepts(t.trim()))
+                })
+        } else {
+            matches!(g.outputs.as_slice(),[(name,id)] if name=="result" && self.slots[*id].accepts(expected))
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(format!("expected {expected}, inferred {}", self.result(g)))
+        }
+    }
+}
+
+fn infer(g: &Graph, input: Input) -> Result<Report, String> {
+    let mut slots = vec![Slot {
+        ty: Ty::Vector,
+        size: Some(input.len.map_or_else(|| Dim::Expr("n".into()), Dim::Fixed)),
+        range: input.range,
+    }];
+    let mut checks = vec![];
+    for (i, node) in g.nodes.iter().enumerate() {
+        let id = i + 1;
+        let a = node.source;
+        let x = &slots[a];
+        let mut size = x.size.clone();
+        let mut range = x.range;
+        let mut require = |s: String| checks.push(format!("%{id}: {s}"));
+        match node.op {
+            Op::Stage(s) => {
+                size = Some(size.unwrap().stage(s));
+                let (lo, hi) = range.unwrap_or((i64::MIN, i64::MAX));
+                let (lo, hi) = (lo as i128, hi as i128);
+                let bounds = match s {
+                    Stage::Lag(_) => (lo - hi, hi - lo),
+                    Stage::Window(k) | Stage::Row(k) => (lo * k as i128, hi * k as i128),
+                    Stage::Scan => {
+                        let n = input.len.unwrap_or(usize::MAX) as i128;
+                        (lo.min(0) * n, hi.max(0) * n)
+                    }
+                };
+                range = match (i64::try_from(bounds.0), i64::try_from(bounds.1)) {
+                    (Ok(l), Ok(h)) => Some((l, h)),
+                    _ => {
+                        require("checked integer arithmetic".into());
+                        None
+                    }
+                };
+            }
+            Op::Positive => {
+                if !range.is_some_and(|(lo, _)| lo > 0) {
+                    size = Some(
+                        if range.is_some_and(|(_, hi)| hi <= 0) || size == Some(Dim::Fixed(0)) {
+                            Dim::Fixed(0)
+                        } else {
+                            Dim::Expr(format!("positive(%{a})"))
+                        },
+                    );
+                }
+                range = Some((1, range.map_or(i64::MAX, |(_, h)| h.max(1))));
+            }
+            Op::Abs => {
+                let (lo, hi) = range.unwrap_or((i64::MIN, i64::MAX));
+                if lo == i64::MIN {
+                    require(format!("%{a} excludes Int.min"))
+                }
+                range = Some((0, lo.saturating_abs().max(hi.saturating_abs())));
+            }
+            Op::Sign => range = Some(range.map_or((-1, 1), |(l, h)| (l.signum(), h.signum()))),
+            Op::Take(k) => {
+                match size.as_ref().unwrap() {
+                    Dim::Fixed(n) if *n < k => {
+                        return Err(format!(
+                            "line {}: cannot take {k} from length {n}",
+                            node.line
+                        ));
+                    }
+                    Dim::Expr(n) => require(format!("{n} ≥ {k}")),
+                    _ => (),
+                }
+                size = Some(Dim::Fixed(k));
+            }
+            Op::Frequencies => size = Some(Dim::Expr(format!("distinct(%{a})"))),
+            Op::KeysByCount { .. } | Op::Sort | Op::Reverse => (),
+            Op::Binary(op, b) => {
+                let rhs = &slots[b];
+                if let (Some(l), Some(r)) = (&size, &rhs.size)
+                    && l != r
+                {
+                    if matches!((l, r), (Dim::Fixed(_), Dim::Fixed(_))) {
+                        return Err(format!(
+                            "line {}: incompatible lengths {l} and {r}",
+                            node.line
+                        ));
+                    }
+                    require(format!("{l} = {r}"));
+                }
+                size = size.or_else(|| rhs.size.clone());
+                range = range.zip(rhs.range).and_then(|((l, h), (u, v))| {
+                    let (l, h, u, v) = (l as i128, h as i128, u as i128, v as i128);
+                    let (lo, hi) = match op {
+                        Binary::Add => (l + u, h + v),
+                        Binary::Sub => (l - v, h - u),
+                        Binary::Mul => {
+                            let ends = [l * u, l * v, h * u, h * v];
+                            (*ends.iter().min()?, *ends.iter().max()?)
+                        }
+                        Binary::Div => return None,
+                    };
+                    Some((i64::try_from(lo).ok()?, i64::try_from(hi).ok()?))
+                });
+                if op == Binary::Div {
+                    if b > 0 && g.nodes[b - 1].op == Op::Length {
+                        let len = slots[g.nodes[b - 1].source].size.as_ref().unwrap();
+                        if matches!(len, Dim::Fixed(0)) && size.is_none() {
+                            return Err(format!("line {}: division by zero length", node.line));
+                        }
+                        if size.is_none() && !matches!(len,Dim::Fixed(n) if *n>0) {
+                            require(format!("{len} > 0"))
+                        }
+                    }
+                    require(format!("finite division by %{b} on evaluated lanes"));
+                } else if range.is_none() {
+                    require(
+                        if matches!(node.ty, Ty::Real | Ty::Reals) {
+                            "finite arithmetic"
+                        } else {
+                            "checked integer arithmetic"
+                        }
+                        .into(),
+                    )
+                }
+            }
+            Op::Length => {
+                range = match size {
+                    Some(Dim::Fixed(n)) if n <= i64::MAX as usize => Some((n as i64, n as i64)),
+                    _ => Some((0, i64::MAX)),
+                };
+                size = None;
+            }
+            Op::Sum | Op::Product | Op::Indexed(_) => {
+                range = match (&node.op, range, &size) {
+                    (Op::Sum, Some((lo, hi)), Some(Dim::Fixed(n))) => {
+                        let n = *n as i128;
+                        i64::try_from(lo as i128 * n)
+                            .ok()
+                            .zip(i64::try_from(hi as i128 * n).ok())
+                    }
+                    (Op::Sum, _, Some(Dim::Fixed(0))) if node.ty == Ty::Int => Some((0, 0)),
+                    _ => None,
+                };
+                if range.is_none() {
+                    require(
+                        if node.ty == Ty::Real {
+                            "finite reduction"
+                        } else {
+                            "checked integer reduction"
+                        }
+                        .into(),
+                    )
+                }
+                size = None;
+            }
+        }
+        slots.push(Slot {
+            ty: node.ty,
+            size,
+            range,
+        });
+    }
+    Ok(Report { slots, checks })
+}
+
+/// Specialization reads exactly the facts exposed by `type`. If the
+/// unannotated graph has an impossible shape, leave it to checked execution.
+pub(crate) fn domain(g: &Graph, input: Input) -> Option<(usize, i128, i128, String)> {
+    let report = infer(g, input).ok()?;
+    let chain = g
+        .nodes
+        .iter()
+        .enumerate()
+        .take_while(|(i, n)| n.source == *i && n.ty == Ty::Vector)
+        .count();
+    let slot = &report.slots[chain];
+    let (lo, hi) = slot.range.unwrap_or((i64::MIN, i64::MAX));
+    Some((
+        chain,
+        lo as i128,
+        hi as i128,
+        slot.size.as_ref()?.to_string(),
+    ))
+}
+
+pub fn describe(source: &str) -> Result<String, String> {
+    let (g, input) = if composite::Program::uses_extensions(source) {
+        parse(source)?
+    } else {
+        (crate::parse(source)?, Input::default())
+    };
+    let report = infer(&g, input)?;
+    let mut text = format!(
+        "Vec {} {} → {}",
+        input.element(),
+        report.slots[0].size.as_ref().unwrap(),
+        report.result(&g)
+    );
+    for (id, s) in report.slots.iter().enumerate() {
+        write!(text, "\n  %{id} : {}", s.label()).unwrap();
+        if let Some((l, h)) = s.range {
+            write!(text, " [{l}, {h}]").unwrap();
+        }
+    }
+    for check in report.checks {
+        write!(text, "\n  check {check}").unwrap();
+    }
+    Ok(text)
+}

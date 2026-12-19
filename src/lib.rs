@@ -14,6 +14,7 @@ pub use inference::{Analysis, Safety, Suggestions};
 mod numeric;
 mod parser;
 mod plan;
+pub mod types;
 pub mod verification;
 use numeric::Binary;
 pub use parser::parse;

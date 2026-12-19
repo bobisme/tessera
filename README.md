@@ -8,7 +8,7 @@ The language has three goals:
 - **Make every step inspectable.** People and agents should be able to follow the same typed graph from source to result, see where a calculation can fail, and understand why an optimization applies.
 - **Make verification cheap enough to use on every edit.** State guarantees alongside the program. Let Tessera find counterexamples, generate proofs and check that a faster implementation preserves behavior.
 
-[Command guide](GUIDE.md) · [Agent and editor API](verification/session.md) · [Proofs](verification/README.md) · [Performance](performance/README.md) · [Design notes](notes/brainstorm.md)
+[Command guide](GUIDE.md) · [Types and shapes](TYPES.md) · [Agent and editor API](verification/session.md) · [Proofs](verification/README.md) · [Performance](performance/README.md) · [Design notes](notes/brainstorm.md)
 
 ## What Tessera looks like
 
@@ -45,6 +45,11 @@ Why `30`? The two most frequent numbers are `3` and `5`. Three numbers tie for t
 ## What works today
 
 ### Inspect the calculation
+
+Use `cargo run -q -- type examples/day1.tes` without any sample data. Tessera
+reports that both selections need at least three distinct keys. The
+[typed example](examples/typed.tes) also shows optional signatures, inferred
+integer ranges and a helper that takes another function.
 
 ```sh
 printf '5 5 2 3 3 3 1 7\n' | cargo run -q -- inspect examples/day1-glyph.tes

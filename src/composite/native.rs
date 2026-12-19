@@ -19,6 +19,12 @@ fn vector(t: Ty) -> bool {
 }
 
 impl Program {
+    pub(super) fn byte_sum(&self) -> bool {
+        self.input.range == Some((0, 255))
+            && self.graph.nodes.len() == 1
+            && self.graph.nodes[0].op == Op::Sum
+            && self.graph.outputs.iter().all(|(_, id)| *id == 1)
+    }
     // Only defer real lanes if every map is demanded by a full sum.
     // A length-only observation must still see failures in the map.
     fn fuse_reals(&self) -> bool {
@@ -276,6 +282,21 @@ if use{src} {{for &x in v{src}.iter() {{
             }
         }
         writeln!(code, "Some(format!({:?}))\n}}", self.output_format()).unwrap();
+        let guard = self.input.guard();
+        if !guard.is_empty() {
+            let mut entry = String::new();
+            if self.byte_sum() && choice != NativePlan::Materialized {
+                let len = self
+                    .input
+                    .len
+                    .map(|n| format!("xs.len()=={n} && "))
+                    .unwrap_or_default();
+                writeln!(entry,"if {len}xs.len() as u128<=i64::MAX as u128/255{{let mut high=0u64;let mut v1=0i64;for &x in xs{{high|=x as u64;v1=v1.wrapping_add(x);}}if high>255{{return None}}return Some(format!({:?}));}}",self.output_format()).unwrap();
+            }
+            code = format!(
+                "mod inner{{\n{code}\n}}\npub fn kernel(xs:&[i64])->Option<String>{{{entry}{guard}inner::kernel(xs)}}\n"
+            );
+        }
         code.push_str(DRIVER);
         Ok(code)
     }

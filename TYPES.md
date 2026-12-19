@@ -1,0 +1,136 @@
+# Types and shapes in Tessera
+
+Run `tessera type` on an existing program without providing any data:
+
+```sh
+cargo run -q -- type examples/day1.tes
+cargo run -q -- type examples/typed-mean.tes
+```
+
+The first program needs three distinct keys. The second accepts a vector
+of integers and computes a real mean. Tessera reports `n > 0`, a checked
+integer reduction and a finite division. An empty input still fails at
+runtime. The type describes a **successful** result.
+
+## Specify a boundary
+
+Put an optional signature for the final function on the first nonblank line.
+Here is [examples/typed.tes](examples/typed.tes):
+
+```tessera
+report : Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩
+square(x) ← x²
+apply(g, x) ← g(x)
+report(x) ←
+  stats ← ⟨rows: x → rowSum 4 ∥ squares: x → apply(square)⟩
+  ⟨rows: stats.rows ∥ power: sum stats.squares⟩
+```
+
+```sh
+cargo run -q -- type examples/typed.tes
+# Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩
+#   %0 : Vec Int 8 [0, 255]
+#   %1 : Vec Int 2 [0, 1020]
+#   %2 : Vec Int 8 [0, 65025]
+#   %3 : Int [0, 520200]
+seq 1 8 | cargo run -q -- run examples/typed.tes
+# ⟨rows: [10, 26], power: 204⟩
+```
+
+Changing `Vec Int 2` to `Vec Int 3` rejects the program before execution.
+Feeding it nine values or a negative element fails the entry check. The
+same checks apply to the interpreter, direct evaluation, edits, range
+queries and generated `kernel`. Each range counts as a fresh input.
+
+### Signature grammar
+
+| Position | Syntax |
+| --- | --- |
+| Input | `Vec I n` or `Vec I 8`, where `I` is an integer type |
+| Integer | `Int`, `UInt8`, `Int[-12..12]` (inclusive, no spaces) |
+| Output | An integer type, `Real`, `Counts`, `Vec T D`, or an ordered record |
+| Output vector | `T` is an integer type or `Real`. `D` is a fixed length, `n` for the symbolic input length, an inferred length expression or `_` for any length |
+| Record | `⟨name: type ∥ other: type⟩`, in output order |
+
+Integers use checked i64 arithmetic. `UInt8` abbreviates `Int[0..255]`.
+These refinements restrict the accepted values; storage remains i64.
+Real operations produce finite f64 values. `Counts` is the ordered
+frequency table. Scalar expressions still appear as `⟨result: …⟩` at runtime.
+
+## How inference works
+
+The [refinement pass](src/types.rs) follows the graph in source order. Each
+slot has a base type, an optional size and an optional inclusive interval.
+For example, a vector with elements in `[-12,12]` has lag differences in
+`[-24,24]`. On input length `n`, lag `k` yields `max(n-k,0)` elements,
+complete windows yield `max(n-(k-1),0)`, and rows yield `floor(n/k)`.
+`positive(%i)` and `distinct(%i)` identify lengths determined by the data
+in slot `%i`. Equality uses fixed sizes and matching expressions; equivalent
+formulas can require a dynamic check or a less specific annotation.
+
+Binary arithmetic broadcasts scalars. Two vectors require equal lengths.
+`type` reports incompatible fixed lengths and impossible fixed takes. With
+a signature these diagnostics also block `build` and `run`. Existing
+unannotated execution keeps its original runtime failure behavior.
+The `check` lines are conservative arithmetic and shape obligations.
+Contract checking and certification have their own commands and supported
+fragment. Annotated programs use the composite frontend and cannot combine a
+signature with `requires` or `ensures` yet.
+
+## Generic helpers and local values
+
+```tessera
+twice(g, x) ← x → g → g
+square(x) ← x²
+report(x) ←
+  p ← pair(x → twice(square), (sum x ÷ length x) → square)
+  o ← some(p.first)
+  ⟨fourth: getOr(o, x) ∥ meanSquared: p.second⟩
+```
+
+Tessera specializes a helper at each distinct argument slot. Here `square`
+works on both an integer vector and a real scalar. A helper with two
+parameters accepts a named unary function first and the pipeline value
+second. Calls such as `x → twice(sum)` fail because the second sum would
+receive a scalar. Only reached specializations are checked. There are no
+runtime closures, recursive calls or inferred universal helper signatures.
+
+Local records and pairs bind field names to existing slots. Access pairs
+with `.first` and `.second`. `some(value)` and `none()` are a small static
+option type. `getOr(o, fallback)` checks the base type of a present payload
+against the fallback. Evaluation is strict, including the fallback and
+unused fields. Constructors and projections disappear during lowering.
+General user-defined variants, runtime pattern matching, nested aggregate
+values and multidimensional array types remain open.
+
+## Optimization and evidence
+
+The native planner reads the same interval facts for distinct-key bitmaps.
+Any interval containing at most 64 consecutive integers is injective modulo
+64. The validated input range lets the generated loop omit a second span
+test. [Byte sums](examples/bytes.tes) can fuse validation with accumulation:
+if `255 × length ≤ Int.max`, every valid prefix fits. A speculative sum
+is returned only after checking every element.
+
+[Types.lean](verification/Types.lean) proves agreement of a shape checker
+with list execution for arbitrary compositions of reverse, total map,
+strict take and drop. It also proves the byte prefix bound. Drop models
+length loss only. The proof does not cover the full Rust inference pass,
+helper elaboration, floating point or native code. The test suite changes
+the drop rule to addition and checks that Lean rejects it.
+
+```sh
+mise x lean@4.36.0 -- cargo test --test types -- --include-ignored
+taskset -c 8 cargo run -q --example frozen
+```
+
+The [50 language cases](corpus/types.txt) have three tab-separated columns:
+test name, signature and body. [The test](tests/types.rs) supplies common
+helpers, expands `; ` to a new binding line, compiles all 50, and compares
+both optimized paths with direct evaluation on eight inputs per case.
+These are feature tests, including invalid inputs, with a shared parser.
+The [separate performance regression run](performance/frozen/types.tsv)
+used the unchanged [frozen protocol](performance/frozen/PROTOCOL.md):
+50/50 within 2×, 32 faster than the handwritten Rust comparison, median
+ratio 0.9065. This single run checks for regressions on unannotated
+programs. It does not measure the overhead of annotations.

@@ -12,6 +12,10 @@ struct Parser<'a> {
     sites: Vec<Call<'a>>,
     implicit: Option<usize>,
     composite: bool,
+    products: HashMap<&'a str, HashMap<&'a str, usize>>,
+    options: HashMap<&'a str, Option<usize>>,
+    functional: HashMap<&'a str, &'a str>,
+    function: Option<(&'a str, &'a str)>,
 }
 
 pub(crate) struct Call<'a> {
@@ -65,6 +69,10 @@ pub(crate) fn lower(source: &str, composite: bool) -> Result<Graph, String> {
         sites: vec![],
         implicit: None,
         composite,
+        products: HashMap::new(),
+        options: HashMap::new(),
+        functional: HashMap::new(),
+        function: None,
     }
     .program()?;
     let mut graph = parser.graph;
@@ -154,7 +162,32 @@ impl<'a> Parser<'a> {
             self.name()?;
             if let Some(&id) = self.names.get(name) {
                 id
-            } else if primitive(name).is_some() || self.defs.contains_key(name) {
+            } else if self.products.contains_key(name) {
+                self.expect(".")?;
+                let key = self.name()?;
+                *self.products[name]
+                    .get(key)
+                    .ok_or_else(|| format!("line {line}: {name} has no field {key}"))?
+            } else if self.composite && name == "getOr" && !self.defs.contains_key(name) {
+                self.expect("(")?;
+                let var = self.name()?;
+                let opt = *self
+                    .options
+                    .get(var)
+                    .ok_or_else(|| format!("line {line}: expected Option binding"))?;
+                self.expect(",")?;
+                let fallback = self.pipeline()?;
+                self.expect(")")?;
+                if let Some(value) = opt
+                    && self.graph.ty(value) != self.graph.ty(fallback)
+                {
+                    return Err(format!("line {line}: incompatible Option fallback"));
+                }
+                opt.unwrap_or(fallback)
+            } else if primitive(name).is_some()
+                || self.defs.contains_key(name)
+                || self.function.is_some_and(|(param, _)| name == param)
+            {
                 let arg = if self.eat("(") {
                     if self.current().0 == ")" {
                         return Err(format!("line {line}: {name} expects one argument"));
@@ -337,13 +370,32 @@ impl<'a> Parser<'a> {
     }
 
     fn call(&mut self, name: &'a str, arg: usize, line: usize) -> Result<usize, String> {
+        let name = self.resolve(name);
         if let Some(op) = primitive(name) {
             return self.graph.push(arg, op, line);
         }
         if self.active.contains(&name) {
             return Err(format!("line {line}: recursive call to {name}"));
         }
-        if let Some(&id) = self.calls.get(&(name, arg)) {
+        let function = if let Some(&param) = self.functional.get(name) {
+            self.expect("(")?;
+            let actual = self.name()?;
+            let actual = self.resolve(actual);
+            if self.functional.contains_key(actual)
+                || !(self.defs.contains_key(actual) || primitive(actual).is_some())
+            {
+                return Err(format!(
+                    "line {line}: expected unary function, got {actual}"
+                ));
+            }
+            self.expect(")")?;
+            Some((param, actual))
+        } else {
+            None
+        };
+        if function.is_none()
+            && let Some(&id) = self.calls.get(&(name, arg))
+        {
             return Ok(id);
         }
         let &(start, param) = self
@@ -352,6 +404,12 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| format!("line {line}: unknown stage {name}"))?;
         let before = self.graph.nodes.len();
         let saved = (self.pos, std::mem::take(&mut self.names), self.implicit);
+        let scope = (
+            std::mem::take(&mut self.products),
+            std::mem::take(&mut self.options),
+            self.function,
+        );
+        self.function = function;
         self.pos = start;
         self.active.push(name);
         self.bind(param, arg)?;
@@ -359,7 +417,10 @@ impl<'a> Parser<'a> {
         self.end()?;
         self.active.pop();
         (self.pos, self.names, self.implicit) = saved;
-        self.calls.insert((name, arg), result);
+        (self.products, self.options, self.function) = scope;
+        if function.is_none() {
+            self.calls.insert((name, arg), result);
+        }
         self.sites.push(Call {
             name,
             input: arg,
@@ -370,13 +431,27 @@ impl<'a> Parser<'a> {
         Ok(result)
     }
 
+    fn resolve(&self, name: &'a str) -> &'a str {
+        self.function
+            .filter(|(param, _)| *param == name)
+            .map_or(name, |(_, actual)| actual)
+    }
+
     fn program(mut self) -> Result<Self, String> {
         // Index definitions first. A call lowers its body for a specific input node.
         let (entry, param) = loop {
             let line = self.current().1;
             let name = self.name()?;
             let param = if self.eat("(") {
-                let p = self.name()?;
+                let mut p = self.name()?;
+                if self.composite && self.eat(",") {
+                    self.functional.insert(name, p);
+                    let value = self.name()?;
+                    if value == p {
+                        return Err(format!("line {line}: duplicate parameter {p}"));
+                    }
+                    p = value;
+                }
                 self.expect(")")?;
                 Some(p)
             } else {
@@ -402,6 +477,9 @@ impl<'a> Parser<'a> {
             self.pos = end + 1;
         };
         self.active.push(entry);
+        if self.functional.contains_key(entry) {
+            return Err("entry must take one vector".into());
+        }
         let first = if self.current().0 == "⟨" {
             self.tokens.get(self.pos + 3).map_or("", |t| t.0)
         } else {
@@ -436,6 +514,53 @@ impl<'a> Parser<'a> {
             let line = self.current().1;
             let name = self.name()?;
             self.expect("←")?;
+            if self.names.contains_key(name)
+                || self.products.contains_key(name)
+                || self.options.contains_key(name)
+                || self.function.is_some_and(|(param, _)| param == name)
+            {
+                return Err(format!("line {line}: duplicate binding {name}"));
+            }
+            if self.composite && self.eat("⟨") {
+                let mut fields = HashMap::new();
+                loop {
+                    let key = self.name()?;
+                    self.expect(":")?;
+                    if fields.insert(key, self.pipeline()?).is_some() {
+                        return Err(format!("line {line}: duplicate field {key}"));
+                    }
+                    if self.eat("⟩") {
+                        break;
+                    }
+                    self.expect("∥")?;
+                }
+                self.products.insert(name, fields);
+                continue;
+            }
+            let ctor = self.current().0;
+            if self.composite
+                && matches!(ctor, "pair" | "some" | "none")
+                && !self.defs.contains_key(ctor)
+                && self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "(")
+            {
+                self.pos += 2;
+                if ctor == "pair" {
+                    let first = self.pipeline()?;
+                    self.expect(",")?;
+                    let second = self.pipeline()?;
+                    self.products
+                        .insert(name, HashMap::from([("first", first), ("second", second)]));
+                } else {
+                    let payload = if ctor == "some" {
+                        Some(self.pipeline()?)
+                    } else {
+                        None
+                    };
+                    self.options.insert(name, payload);
+                }
+                self.expect(")")?;
+                continue;
+            }
             let id = self.pipeline()?;
             if self.names.insert(name, id).is_some() {
                 return Err(format!("line {line}: duplicate binding {name}"));

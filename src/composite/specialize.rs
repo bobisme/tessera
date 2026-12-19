@@ -24,64 +24,8 @@ impl NativePlan {
 }
 
 impl Program {
-    fn bounds(&self) -> (usize, i128, i128, String) {
-        let mut lo = i64::MIN as i128;
-        let mut hi = i64::MAX as i128;
-        let mut len = "n".to_string();
-        let mut chain = 0;
-        let mut filtered = false;
-        for node in &self.graph.nodes {
-            if node.source != chain {
-                break;
-            }
-            match node.op {
-                Op::Sign => {
-                    lo = lo.signum();
-                    hi = hi.signum();
-                }
-                Op::Abs => {
-                    hi = hi.max(-lo).min(i64::MAX as i128);
-                    lo = lo.max(0);
-                }
-                Op::Positive => {
-                    lo = lo.max(1);
-                    filtered = true;
-                }
-                Op::Stage(Stage::Lag(k)) => {
-                    len = format!("max({len}−{k},0)");
-                    let range = hi - lo;
-                    lo = (-range).max(i64::MIN as i128);
-                    hi = range.min(i64::MAX as i128);
-                }
-                Op::Stage(t @ (Stage::Window(k) | Stage::Row(k))) => {
-                    len = if matches!(t, Stage::Row(_)) {
-                        format!("floor(({len})/{k})")
-                    } else {
-                        format!("max({len}−{},0)", k - 1)
-                    };
-                    lo = (lo * k as i128).clamp(i64::MIN as i128, i64::MAX as i128);
-                    hi = (hi * k as i128).clamp(i64::MIN as i128, i64::MAX as i128);
-                }
-                Op::Stage(Stage::Scan) => {
-                    if lo < 0 {
-                        lo = i64::MIN as i128
-                    }
-                    if hi > 0 {
-                        hi = i64::MAX as i128
-                    }
-                }
-                Op::Reverse => (),
-                _ => break,
-            }
-            chain += 1;
-        }
-        if filtered {
-            len = format!("≤ {len}");
-        }
-        (chain, lo, hi, len)
-    }
     pub(super) fn domain(&self) -> Option<String> {
-        let (chain, lo, hi, len) = self.bounds();
+        let (chain, lo, hi, len) = types::domain(&self.graph, self.input)?;
         let mut info = format!(
             "%{chain} length {len}, keys [{lo},{hi}], cardinality ≤ min(n,{})",
             hi - lo + 1
@@ -135,7 +79,7 @@ impl Program {
             && last.op == Op::Length
             && self.graph.outputs.iter().all(|(_, id)| *id == keys + 1)
         {
-            let (chain, lo, hi, _) = self.bounds();
+            let (chain, lo, hi, _) = types::domain(&self.graph, self.input)?;
             let known = chain == freq && hi - lo < 64;
             let bias = if lo >= 0 { 0 } else { 32 };
             let check = if known {

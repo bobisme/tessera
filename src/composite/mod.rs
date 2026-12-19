@@ -19,6 +19,7 @@ use schedule::{Moments, Route, Schedule};
 pub struct Program {
     graph: Graph,
     schedule: Schedule,
+    input: types::Input,
 }
 
 impl Program {
@@ -47,7 +48,19 @@ impl Program {
         ))
     }
     pub fn uses_extensions(source: &str) -> bool {
-        source.contains('∑')
+        types::signature(source).is_some()
+            || source.contains('∑')
+            || source.lines().any(|line| {
+                line.split_once('←').is_some_and(|(lhs, rhs)| {
+                    lhs.contains(',')
+                        || (line.starts_with(char::is_whitespace)
+                            && (rhs.trim_start().starts_with('⟨')
+                                || matches!(
+                                    rhs.trim_start().split(['(', ' ', '\t']).next(),
+                                    Some("some" | "none" | "pair")
+                                )))
+                })
+            })
             || source.split('→').skip(1).any(|tail| {
                 let word = tail
                     .trim_start()
@@ -58,16 +71,22 @@ impl Program {
             })
     }
     pub fn parse(source: &str) -> Result<Self, String> {
-        let graph = parser::lower(source, true)?;
+        let (graph, input) = types::parse(source)?;
         let schedule = Schedule::new(&graph);
-        Ok(Self { graph, schedule })
+        Ok(Self {
+            graph,
+            schedule,
+            input,
+        })
     }
     pub fn reference(&self, xs: &[i64]) -> Result<String, String> {
+        self.input.check(xs)?;
         self.graph
             .execute(xs.to_vec(), false)
             .map(|slots| self.render(&slots))
     }
     pub fn inspect(&self, xs: &[i64]) -> Result<String, String> {
+        self.input.check(xs)?;
         self.graph.run(xs.to_vec(), true)
     }
     fn render(&self, slots: &[Value]) -> String {
@@ -84,6 +103,13 @@ impl Program {
     }
     pub fn explain(&self) -> String {
         let mut text = self.schedule.explain(&self.graph);
+        if !self.input.guard().is_empty() {
+            writeln!(text, "\nEntry: {:?}; validated before use", self.input).unwrap();
+        }
+        if self.byte_sum() {
+            text.push_str("Native: UInt8 range check fused with sum; checked fallback.\n");
+            return text;
+        }
         if self.fused().is_some() {
             text.push_str(
                 "\nNative: fused positive moments and top-k; scalar or AVX-512, checked fallback.",
@@ -97,6 +123,7 @@ impl Program {
         text
     }
     fn evaluate(&self, xs: &[i64], cache: Option<&Cache>) -> Result<String, String> {
+        self.input.check(xs)?;
         if let Some(saved) = cache
             && let Some(answer) = saved.only(self)
         {

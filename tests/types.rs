@@ -1,0 +1,176 @@
+use std::{fmt::Write, fs, process::Command};
+use tessera::{
+    composite::{Program, Workload},
+    types::describe,
+};
+
+const HELPERS: &str = "identity(v) ← v
+square(v) ← v²
+apply(g, v) ← g(v)
+twice(g, v) ← v → g → g
+relay(h, v) ← v → apply(h)";
+
+#[test]
+fn documented_examples() {
+    let mut snippets = include_str!("../TYPES.md")
+        .split("```tessera\n")
+        .skip(1)
+        .map(|s| Program::parse(s.split("```").next().unwrap()).unwrap());
+    let report = snippets.next().unwrap();
+    assert_eq!(
+        report.run(&[1, 2, 3, 4, 5, 6, 7, 8]).unwrap(),
+        "⟨rows: [10, 26], power: 204⟩"
+    );
+    assert_eq!(
+        snippets.next().unwrap().run(&[1, 2, 3]).unwrap(),
+        "⟨fourth: [1, 16, 81], meanSquared: 4⟩"
+    );
+}
+
+#[test]
+fn typed_programs() {
+    let work = tempfile::tempdir().unwrap();
+    let mut main = String::new();
+    let mut cases = vec![];
+    for (i, row) in include_str!("../corpus/types.txt").lines().enumerate() {
+        let [name, sig, body] = row.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let src = format!(
+            "report : {sig}\n{HELPERS}\nreport(x) ←\n  {}",
+            body.replace("; ", "\n  ")
+        );
+        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        describe(&src).unwrap();
+        let mut code = p.rust().unwrap();
+        writeln!(code, "#[test] fn compare_{name}(){{").unwrap();
+        for xs in [
+            vec![3, 1, 4, 1, 5, 9, 2, 6],
+            vec![],
+            vec![0; 8],
+            vec![1; 7],
+            vec![-1; 8],
+            vec![256; 8],
+            vec![i64::MAX; 8],
+            vec![i64::MIN; 8],
+        ] {
+            let expected = p.reference(&xs).ok();
+            if xs.first() == Some(&3) {
+                assert!(expected.is_some(), "{src}")
+            }
+            assert_eq!(p.run(&xs).ok(), expected, "{src}");
+            writeln!(code, "assert_eq!(kernel(&{xs:?}).as_deref(),{expected:?});").unwrap();
+        }
+        code.push('}');
+        fs::write(work.path().join(format!("m{i}.rs")), code).unwrap();
+        writeln!(main, "mod m{i};").unwrap();
+        cases.push(name);
+    }
+    cases.sort();
+    cases.dedup();
+    assert_eq!(cases.len(), 50);
+    fs::write(work.path().join("corpus.rs"), main).unwrap();
+    assert!(
+        Command::new("rustc")
+            .current_dir(work.path())
+            .args(["--edition=2024", "--test", "-O", "-Awarnings", "corpus.rs"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(work.path().join("corpus"))
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn failures() {
+    for (src, why) in [
+        (
+            "f : Vec Int 4 → Vec Int 4\nf(x) ← x → lagDiff 1",
+            "inferred Vec Int 3",
+        ),
+        ("f : Vec Int n → Vec Int n\nf(x) ← x → positive", "inferred"),
+        ("f : Vec Int n → Vec UInt8 n\nf(x) ← x", "inferred"),
+        (
+            "f : Vec Int 8 → Vec Int _\nf(x) ← (x → take 2) + (x → take 3)",
+            "incompatible lengths",
+        ),
+        (
+            "f : Vec Int 2 → Vec Int 3\nf(x) ← x → take 3",
+            "cannot take",
+        ),
+        (
+            "f : Vec Int 0 → Real\nf(x) ← sum x ÷ length x",
+            "division by zero",
+        ),
+        ("g : Vec Int n → Int\nf(x) ← sum x", "entry"),
+        ("f(x) ←\n  p ← pair(x,sum x)\n  p.third", "no field"),
+        (
+            "f(x) ←\n  v ← some(x)\n  getOr(v,length x)",
+            "incompatible Option",
+        ),
+        (
+            "apply(g,x) ← g(x)\nf(x) ← x → apply(missing)",
+            "expected unary",
+        ),
+        (
+            "twice(g,x) ← x → g → g\nf(x) ← x → twice(sum)",
+            "expects Vector",
+        ),
+    ] {
+        let err = describe(src).unwrap_err();
+        assert!(err.contains(why), "{src}: {err}");
+    }
+}
+#[test]
+fn guards() {
+    let compact = Program::parse(
+        "f : Vec Int[100..163] n → Int\nf(x) ← x → frequencies → keysByCount(desc) → length",
+    )
+    .unwrap();
+    assert!(compact.explain().contains("cardinality ≤ min(n,64)"));
+    assert_eq!(compact.run(&[100, 163, 100]).unwrap(), "⟨result: 2⟩");
+    assert!(compact.run(&[100, 164]).is_err());
+    assert!(describe("f : Vec Int[10..1] n → Int\nf(x) ← sum x").is_err());
+    assert!(describe("f : Vec UInt8 2 → UInt8\nf(x) ← sum x").is_err());
+    let src = include_str!("../examples/bytes.tes");
+    let p = Program::parse(src).unwrap();
+    assert!(p.explain().contains("fused with sum"));
+    assert_eq!(p.run(&[0, 255]).unwrap(), "⟨result: 255⟩");
+    assert!(p.inspect(&[-1]).is_err());
+    let mut live = p.live(
+        vec![1, 2],
+        Workload {
+            reads: 1000,
+            edits: 1,
+            bytes: 4096,
+        },
+    );
+    assert!(live.replace(0, 256).is_err());
+    assert_eq!(live.values().unwrap(), "⟨result: 3⟩");
+    assert!(
+        describe(include_str!("../examples/typed-mean.tes"))
+            .unwrap()
+            .contains("n > 0")
+    );
+    let dynamic = Program::parse("f : Vec Int n → Vec Int n\nf(x) ← x + (x → positive)").unwrap();
+    assert!(dynamic.run(&[-1, 2]).is_err());
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn lean() {
+    let file = "verification/Types.lean";
+    assert!(Command::new("lean").arg(file).status().unwrap().success());
+    let src = fs::read_to_string(file).unwrap();
+    let bad = src.replace("some (n - k)", "some (n + k)");
+    assert_ne!(src, bad);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Bad.lean");
+    fs::write(&path, bad).unwrap();
+    let out = Command::new("lean").arg(path).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("unsolved goals"));
+}
