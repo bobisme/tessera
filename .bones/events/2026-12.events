@@ -884,4 +884,16 @@
 1797710666122415	tessera-ib5	itc:AQ		item.create	bn-2c88	{"kind":"goal","labels":["gpu"],"title":"89–91: persistent driver sessions, device-resident parameter updates and measurements"}	blake3:MOVTLGX-TNIL12eUeDB8nxVAEGq6lVJ6UHd5fko99pA
 1797710687873254	tessera-ib5	itc:AQ		item.move	bn-2c88	{"state":"doing"}	blake3:t9WMtbXmlhnNcnKSoA33WCiSN0JKotRjbtad6-dnJzA
 1797710687880903	tessera-ib5	itc:AQ		item.assign	bn-2c88	{"action":"assign","agent":"tessera-ib5"}	blake3:vI-DGL8VK4gPguFNqf1_CR8qZGrz9EAzlQS5t2u5OuA
+1797710739317826	tessera-dni	itc:AQ		item.create	bn-3ax6	{"kind":"goal","title":"Spike 42: infer checked arithmetic safety and choose accumulators for indexed reductions"}	blake3:YGeMBQkMWxlK_8qxS0NbHZXQ_0_RAFLEZGKMn9Dpl8c
+1797710749849825	tessera-dni	itc:AQ		item.move	bn-3ax6	{"state":"doing"}	blake3:Q6goggPTCFBFtN3Qu5yrVM0SOAHuV8yIp-oQ15fC-UQ
+1797710749854441	tessera-dni	itc:AQ		item.assign	bn-3ax6	{"action":"assign","agent":"tessera-dni"}	blake3:oTpnQaZHtZ1i9kCt3KNI0AS6VAuEceNCStp9JYFm8Sg
+1797710760823164	tessera-dni	itc:AQ		item.create	bn-7x4t	{"kind":"task","parent":"bn-3ax6","title":"Infer source intermediate ranges, bound ordered prefixes and select checked widths"}	blake3:OzhXCyeSsSFayzoK81znSS9ZRmxOFfLy23Zs4slTpVU
+1797710760864078	tessera-dni	itc:AQ		item.create	bn-2hzy	{"kind":"task","parent":"bn-3ax6","title":"Prove prefix safety rules in Lean and test overflow, diagnostics and scaling"}	blake3:r_kMtcH5-x6SUMgpPobr8JEP2HLW7hnMuZWxTHnRwU8
+1797710773391310	tessera-dni	itc:AQ		item.move	bn-7x4t	{"state":"doing"}	blake3:7o2KGbTpgiCCcdvGzbyqfzBmmmpXuHLK-aTrENVcR1Q
+1797710773395050	tessera-dni	itc:AQ		item.assign	bn-7x4t	{"action":"assign","agent":"tessera-dni"}	blake3:rLWCkOIiS5c3NYtM14WKZ6z47K-QTutTsGgAOIWogOU
+1797710773428125	tessera-dni	itc:AQ		item.move	bn-2hzy	{"state":"doing"}	blake3:Kg-zzx2q4GKZynUgz7WDqIMREuq3iXd2e5gXC97lTJY
+1797710773432147	tessera-dni	itc:AQ		item.assign	bn-2hzy	{"action":"assign","agent":"tessera-dni"}	blake3:G3QeAwu9gj9b3vgiFDoCLZGwP2o0MA5DzUMOoKqKf9U
+1797710966461869	tessera-dni	itc:AQ		item.move	bn-7x4t	{"reason":"Interpreter and indexed plan select checked i32/i64/i128 moments; ordered prefix rules use source intervals, monotonicity or absolute moment bounds. Exposed plan --safety.","state":"done"}	blake3:m2LrpQY5d7gZflkhZNzUJgay17d8Lplh80Z2Ut6AcCU
 1797711017550429	tessera-ib5	itc:AQ		item.move	bn-2c88	{"reason":"Persistent GPU sessions, shared-column gradients, resident SGD with numeric rollback, RTX 3090 measurements and Lean column bounds. All six GPU tests passed.","state":"done"}	blake3:tNa8y0heNUAtLaqg224OE4P6cSlyS3_0CVF8TniyKZE
+1797711345082559	tessera-dni	itc:AQ		item.move	bn-2hzy	{"reason":"Lean checks fold safety from uniform, monotone and signed mass hypotheses; mutation rejected. Tested 8000 boundary cases. Sparse outlier n=100000 adaptive 44.9 µs vs specialized Rust 45.4 µs; slower at small sizes.","state":"done"}	blake3:pPV9IaZJDniRUkSgadpFwaEmkROMju6d9UnAOZSKlc0
+1797711345093491	tessera-dni	itc:AQ		item.move	bn-3ax6	{"reason":"auto-completed: all children of bn-3ax6 are done","state":"done"}	blake3:2BxVD_vrE3fOjz2YYHSKPlb4HQQ3H-l-wV9thYJoKtg
