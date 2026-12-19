@@ -230,6 +230,35 @@ impl Terminal {
         }
     }
 
+    pub fn discovery(&self, count: usize, d: &tessera::Discovery) {
+        self.note(&format!(
+            "{count} programs · estimated description cost: {} → {} units",
+            d.before, d.after
+        ));
+        if d.helpers.is_empty() {
+            self.note("No helper reduced the estimated cost.");
+        }
+        for h in &d.helpers {
+            let title = if self.pretty {
+                self.heading(&h.name)
+            } else {
+                format!("\n{}:", h.name)
+            };
+            println!(
+                "{title}  {} uses · {} units overhead · {}",
+                h.uses,
+                h.cost,
+                self.paint(OK, &format!("{} saved", h.saved))
+            );
+            for line in h.source.lines() {
+                println!(
+                    "     {}",
+                    self.paint(if line.contains('←') { BOLD } else { TYPE }, line)
+                );
+            }
+        }
+    }
+
     pub fn synthesis(&self, s: &tessera::Synthesis, report: Option<&Report>) {
         self.success(&format!("Complete: {}", s.reason));
         if !s.helpers.is_empty() {

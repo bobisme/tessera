@@ -1,0 +1,2 @@
+requires input positive-count ≥ 3
+shortlist(xs) ← xs → positive → sort → take 3

@@ -146,10 +146,57 @@ fn read_text(path: &str) -> Result<String, String> {
     .map_err(|e| format!("{path}: {e}"))
 }
 
+fn discover(dir: &str) -> Result<(usize, tessera::Discovery), String> {
+    let mut paths = vec![];
+    let context = |e: io::Error| format!("{dir}: {e}");
+    for file in fs::read_dir(dir).map_err(context)? {
+        let file = file.map_err(context)?;
+        if file.path().extension().is_some_and(|ext| ext == "tes")
+            && file.file_type().map_err(context)?.is_file()
+        {
+            paths.push(file.path());
+        }
+    }
+    paths.sort();
+    if paths.is_empty() {
+        return Err(format!("{dir}: no .tes programs found"));
+    }
+    let graphs = paths
+        .iter()
+        .map(|p| load(p.to_str().ok_or("expected UTF-8 program path")?))
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok((
+        graphs.len(),
+        tessera::learn(&graphs).map_err(|e| format!("{dir}: {e}"))?,
+    ))
+}
+
+fn learn(args: &[String]) -> Result<ExitCode, String> {
+    let (dir, selected) = match args {
+        [dir] => (dir, None),
+        [dir, flag, name] if flag == "--source" => (dir, Some(name)),
+        _ => return Err("usage: tessera learn DIR [--source NAME]".into()),
+    };
+    let (count, d) = discover(dir)?;
+    if let Some(name) = selected {
+        let h = d
+            .helpers
+            .iter()
+            .find(|h| h.name == *name)
+            .ok_or_else(|| format!("{dir}: no learned helper named {name}"))?;
+        println!("{}", h.source);
+    } else {
+        let ui = Terminal::stdout();
+        ui.file(dir);
+        ui.discovery(count, &d);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn synth(args: &[String]) -> Result<ExitCode, String> {
-    const USAGE: &str =
-        "usage: tessera synth FILE|- [--use NAME=FILE]... [--source] [--input FILE|-] [--no-lean]";
-    let mut library = tessera::Library::default();
+    const USAGE: &str = "usage: tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--source] [--input FILE|-] [--no-lean]";
+    let mut corpus = None;
+    let mut imports = vec![];
     let mut path = None;
     let mut sample = None;
     let mut raw = false;
@@ -158,14 +205,13 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--source" if !raw => raw = true,
+            "--learn" if corpus.is_none() => corpus = Some(args.next().ok_or(USAGE)?),
             "--use" => {
                 let (name, file) = args.next().and_then(|a| a.split_once('=')).ok_or(USAGE)?;
                 if file == "-" || file.is_empty() {
                     return Err(USAGE.into());
                 }
-                library
-                    .add(name, &read_text(file)?)
-                    .map_err(|e| format!("{name} ({file}): {e}"))?;
+                imports.push((name, file));
             }
             "--no-lean" if proof => proof = false,
             "--input" if sample.is_none() => sample = Some(args.next().ok_or(USAGE)?.as_str()),
@@ -176,6 +222,15 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
     let path = path.ok_or(USAGE)?;
     if path == "-" && sample == Some("-") {
         return Err(USAGE.into());
+    }
+    let mut library = match corpus {
+        Some(dir) => discover(dir)?.1.library()?,
+        None => tessera::Library::default(),
+    };
+    for (name, file) in imports {
+        library
+            .add(name, &read_text(file)?)
+            .map_err(|e| format!("{name} ({file}): {e}"))?;
     }
     let s = library
         .synthesize(&read_text(path)?)
@@ -238,7 +293,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera synth FILE|- [--use NAME=FILE]... [--source] [--input FILE|-] [--no-lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--source] [--input FILE|-] [--no-lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
     if !(2..=3).contains(&args.len())
         || !matches!(args[0].as_str(), "run" | "inspect" | "plan" | "suggest")
     {
@@ -290,6 +345,7 @@ fn read_input(file: &str) -> Result<Vec<i64>, String> {
 
 fn main() -> ExitCode {
     let result = match env::args().nth(1).as_deref() {
+        Some("learn") => learn(&env::args().skip(2).collect::<Vec<_>>()),
         Some("synth") => synth(&env::args().skip(2).collect::<Vec<_>>()),
         Some("spec") => spec(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check") => {

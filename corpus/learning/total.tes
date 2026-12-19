@@ -1,0 +1,2 @@
+requires input length ≥ 3
+total(xs) ← xs → sort → take 3 → sum

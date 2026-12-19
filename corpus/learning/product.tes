@@ -1,0 +1,2 @@
+requires input length ≥ 3
+volume(xs) ← xs → sort → take 3 → product

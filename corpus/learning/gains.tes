@@ -1,0 +1,2 @@
+requires input length ≥ 3
+gains(xs) ← xs → sort → take 3 → positive

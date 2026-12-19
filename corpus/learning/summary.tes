@@ -1,0 +1,4 @@
+requires input length ≥ 3
+summary(xs) ←
+  low ← xs → sort → take 3
+  ⟨values: low ∥ total: low → sum⟩

@@ -256,3 +256,6 @@
 1797660375507987	tessera-dni	itc:AQ		item.create	bn-26l	{"kind":"task","labels":["spike13"],"parent":"bn-2kq","size":"m","title":"Replay learned components on held-out targets and document costs"}	blake3:9Jc-MliXtJ84bWsa6m04BZd_OPbmXeYpatOf00pohgQ
 1797660375530624	tessera-dni	itc:AQ		item.link	bn-26l	{"link_type":"blocks","target":"bn-1mx"}	blake3:zutU1GrH2kUsnGiQuXOjsssIcZ3asLdFbxTjjJJYZcU
 1797660464071690	tessera-dni	itc:AQ		item.move	bn-sgs	{"reason":"Mine typed single-use windows, infer and validate fresh contracts, check domain before each occurrence and greedily score disjoint replacements. Tests cover unsafe and shared cases, thresholds and overlaps.","state":"done"}	blake3:1qSiWE_YVihWAL6rEgNWMrmrbH4KJ-tGE0uJ_DcI_Ac
+1797660477407906	tessera-dni	itc:AQ		item.move	bn-1mx	{"state":"doing"}	blake3:Zku899BaU3dg9NEcrAb5QCBkxZYJPxGiaFKK6PhQ-C0
+1797660477411101	tessera-dni	itc:AQ		item.assign	bn-1mx	{"action":"assign","agent":"tessera-dni"}	blake3:s3dQBgoxbsX9VPCXepojInZzVmaw3mmEWFfbPkq_QRE
+1797660544739024	tessera-dni	itc:AQ		item.move	bn-1mx	{"reason":"learn DIR reports savings or emits a checked helper; synth --learn DIR composes it automatically. TTY and pipe tests passed, including a live Lean-checked held-out descending result [0,-1,-2].","state":"done"}	blake3:1CPRdny9mxLndZxsrtZqkRkX7TQew1lpaWdYb_BaWxk

@@ -1,0 +1,2 @@
+requires input distinct-count ≥ 3
+unique(xs) ← xs → frequencies → keysByCount(desc) → sort → take 3
