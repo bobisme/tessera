@@ -196,14 +196,57 @@ impl Plans {
     pub fn run(&self, xs: &[i64]) -> Option<Vec<i64>> {
         let len = xs.len().saturating_sub(self.shrink);
         let c = self.best(xs.len())?;
-        if !xs.iter().all(|&x| self.admits(x)) {
+        let magnitude = xs.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
+        if magnitude > self.limit {
             return None;
+        }
+        // Each difference at most doubles the L1 norm. Every scan undoes
+        // one difference, so the same bound covers its complete suffixes.
+        if magnitude <= self.limit >> c.order {
+            return Some(c.narrow(xs, len));
         }
         Some(c.decode(len, (0..c.rows(xs.len(), len)).map(|i| c.dot(xs, i))))
     }
 }
 
 impl Candidate {
+    fn narrow(&self, xs: &[i64], len: usize) -> Vec<i64> {
+        if len == 0 {
+            return vec![];
+        }
+        let mut out = vec![0; self.rows(xs.len(), len)];
+        // Traverse contiguous slices per tap so the compiler can vectorize
+        // the products independently of the suffix dependencies.
+        for &(offset, c) in &self.taps {
+            let Some(src) = xs.get(offset..) else { break };
+            for (v, &x) in out.iter_mut().zip(src) {
+                *v += c * x;
+            }
+        }
+        fn scans<const D: usize>(out: &mut [i64]) {
+            let mut sums = [0; D];
+            for v in out.iter_mut().rev() {
+                let mut value = *v;
+                for sum in &mut sums {
+                    *sum += value;
+                    value = *sum;
+                }
+                *v = value;
+            }
+        }
+        match self.order {
+            0 => {}
+            1 => scans::<1>(&mut out),
+            2 => scans::<2>(&mut out),
+            3 => scans::<3>(&mut out),
+            4 => scans::<4>(&mut out),
+            5 => scans::<5>(&mut out),
+            6 => scans::<6>(&mut out),
+            _ => unreachable!(),
+        }
+        out.truncate(len);
+        out
+    }
     pub fn rows(&self, n: usize, len: usize) -> usize {
         if self.order == 0 { len } else { n }
     }

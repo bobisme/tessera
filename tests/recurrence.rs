@@ -119,6 +119,11 @@ fn higher_differences_match_ordered_windows() {
         }
     }
     let mut xs = vec![0; 500];
+    for magnitude in [i64::MAX / 31i64.pow(3), i64::MAX / 31i64.pow(3) / 8] {
+        xs.fill(magnitude);
+        assert_eq!(smooth.run(&xs), smooth.reference(&xs));
+    }
+    xs.fill(0);
     xs[499] = i64::MAX;
     assert_eq!(smooth.run(&xs), smooth.reference(&xs));
     xs[498] = 1;
