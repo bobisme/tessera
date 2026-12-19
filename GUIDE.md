@@ -538,6 +538,34 @@ The first command checks two ranking claims on the named program. Switching nota
 
 Tessera rebuilds the typed graph and checks optimization eligibility on every edit. A receipt covers its rule for arbitrary count rows or integer lists. Changing the input can change the answer while leaving that rule valid. Use `--against` to check for behavior changes. [Experiment and limitations](verification/README.md#spike-3-reusing-checked-claims).
 
+## Derive a sliding calculation
+
+```tessera
+smooth(xs) ← xs → windowSum 31 → windowSum 31 → windowSum 31
+```
+
+```sh
+cargo run -q -- plan examples/smooth.tes
+cargo run -q -- plan examples/smooth.tes --lean | lean --stdin
+```
+
+Each output depends on 91 values. The third difference depends on just four, with weights `1, -3, 3, -1` at offsets `0, 31, 62, 93`. Three running sums from right to left reconstruct the output. `plan` lists the alternatives and shows the winner for the declared length or an illustrative 1,024 elements. `run` uses the actual length and checks the input magnitude. `inspect` retains the original steps.
+
+The Rust API can reuse these weights across edits:
+
+```rust
+use tessera::composite::{Program, Workload};
+
+let p = Program::parse("smooth(xs) ← xs → windowSum 31 → windowSum 31 → windowSum 31")?;
+let mut live = p.live(vec![0; 512], Workload { reads: 10, edits: 1000, bytes: 8192 });
+assert_eq!(live.recurrence(), Some((3, 4))); // order, maximum rows per edit
+live.edit(120, 7)?;
+live.edit(121, -3)?;
+println!("{}", live.values()?);
+```
+
+`edit` checks the change and defers rendering. `replace` also returns the complete result. A failed edit restores the previous input. With many more reads than edits, the planner can cache the output directly. A small workspace budget can rule out caching altogether. [Proof scope and timings](verification/README.md#spikes-3941-sliding-recurrences)
+
 ## Run and inspect
 
 For `run` and `inspect`, omit the input path to read whitespace-separated signed 64-bit integers from stdin. `inspect` shows each graph node, its source, shape and full value. Both Day 1 branches read the same ordered counts. Ties retain first appearance in either direction.

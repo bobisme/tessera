@@ -895,6 +895,31 @@ When the ordinary magnitude guard fails, the interpreter computes an interval fo
 
 The optional Lean export proves the derived identity over integers for every center. It does not verify Rust interval propagation or the compiled native backend. This optimization runs in the indexed and composite interpreters and is separate from `tessera/program` certification. [Tests](../tests/indexed.rs) include changed coefficients, large offsets and unsafe cancellation.
 
+## Spikes 39–41: sliding recurrences
+
+The [planner](../src/composite/recurrence.rs) represents a forward shift by `E`. A width `w` window contributes `1 + E + … + E^(w−1)` and a lag `k` contributes `E^k − 1`. Multiplication gives the pipeline weights `K`. The search tries `(1−E)^d K` for `d = 0…6`, stopping early if coefficient bounds would exceed `i64`. Each nonzero weight is one input read and multiply per row. Each difference requires one suffix sum to undo it. Zero extension supplies the terminal conditions; the returned vector contains only complete windows.
+
+Before scoring, a [separate checker](../src/composite/recurrence/evidence.rs) applies the source stages to a centered unit impulse using prefix sums and endpoint subtraction. For a linear shift polynomial this gives every coefficient. The checker integrates each candidate's weights, requires zero residual tails and compares the entire recovered polynomial with that response. A single input suffices here because linearity and shift invariance follow from the restricted stage set.
+
+`plan --lean` exports the concrete coefficients of every accepted order for pipelines with at most 128 original weights. [Recurrence.lean](Recurrence.lean) proves the window and lag laws, telescoping reconstruction on zero-extended integer sequences, and the point edit law. The kernel checks the concrete source expansion and each difference vector. [Tests](../tests/recurrence.rs) change one weight and require rejection. Execution uses the Rust checker and works without Lean. The proof covers integer identities; the Rust guard, slicing, cost estimates, cache implementation and native code remain outside it.
+
+The interpreter supports one output from a chain of up to 32 windows and lags with at most 4,096 original weights. It bounds every original intermediate by the maximum input magnitude times the product of window widths and a factor of two per lag. Failed guards replay the ordered operations, including failures in discarded positions. A further factor of `2^d` bounds the difference rows. When that bound fits, contiguous `i64` passes and a fused suffix loop suffice; otherwise the interpreter uses `i128`. Live indexes use `i128` rows and update row `j−k` by `weight[k] × (new−old)` for each in-range tap. Reading the vector still takes linear time.
+
+### Single-thread trial
+
+```sh
+cargo test --release --lib compare_rolling -- --ignored --nocapture
+```
+
+One local run on a Ryzen Threadripper 9970X, median of 11 after warmup, microseconds. [Harness](../src/composite/recurrence/trial.rs) uses the three width-31 windows in [smooth.tes](../examples/smooth.tes), checks equality and excludes parsing and rendering. The final column measures a batch of `n` edits with the index already built and no intermediate reads.
+
+| n | Direct checked windows | Derived | Handwritten rolling Rust | n edits |
+|---:|---:|---:|---:|---:|
+| 4,096 | 57.5 | 7.53 | 6.89 | 22.3 |
+| 131,072 | 1,900 | 247 | 220 | 885 |
+
+The derived algorithm trailed fused rolling Rust by about 12% on the larger input. The planner compares estimated costs within its own candidate set. These measurements cover one pipeline and do not establish a general speedup.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

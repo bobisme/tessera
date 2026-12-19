@@ -3,6 +3,30 @@ use tessera::composite::Workload;
 const SMOOTH: &str = include_str!("../examples/smooth.tes");
 
 #[test]
+fn every_scan_depth_and_typed_edits() {
+    for depth in 1..=6 {
+        let pipeline = " → windowSum 31".repeat(depth);
+        let p = Program::parse(&format!("f(x) ← x{pipeline}")).unwrap();
+        assert!(p.explain().contains(&format!("At n=1024: order {depth} ")));
+        let xs = (0..1024).map(|i| i * 47 % 331 - 165).collect::<Vec<_>>();
+        assert_eq!(p.run(&xs), p.reference(&xs));
+    }
+    let p = Program::parse(&format!("smooth : Vec UInt8 n → Vec Int _\n{SMOOTH}")).unwrap();
+    let mut live = p.live(
+        vec![3; 512],
+        Workload {
+            reads: 10,
+            edits: 300,
+            bytes: 8192,
+        },
+    );
+    assert_eq!(live.recurrence(), Some((3, 4)));
+    assert!(live.edit(256, -1).is_err());
+    assert!(live.edit(0, 256).is_err());
+    assert_eq!(live.values(), p.reference(&[3; 512]));
+}
+
+#[test]
 fn workload_changes_the_selected_representation() {
     let p = Program::parse(SMOOTH).unwrap();
     let hints = Workload {

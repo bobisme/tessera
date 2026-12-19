@@ -155,10 +155,11 @@ impl Program {
             for c in &plans.candidates {
                 writeln!(
                     text,
-                    "  order {}: {} taps, {} suffix scans",
+                    "  order {}: {} taps, {} suffix scan{}",
                     c.order,
                     c.taps.len(),
-                    c.order
+                    c.order,
+                    if c.order == 1 { "" } else { "s" }
                 )
                 .unwrap();
             }

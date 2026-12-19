@@ -155,9 +155,11 @@ impl Schedule {
                 .unwrap();
             }
         }
-        out.push_str(
-            "Rank: bounded insertion for small k, partition for sparse prefixes, full sort near n.",
-        );
+        if self.routes.iter().any(|r| matches!(r, Route::Rank { .. })) {
+            out.push_str(
+                "Rank: bounded insertion for small k, partition for sparse prefixes, full sort near n.",
+            );
+        }
         out
     }
 }
