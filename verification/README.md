@@ -209,6 +209,35 @@ For an existing program, implementation inference and bounded execution provide 
 
 Of Spike 9's 109 ambiguous headers, 37 yielded a total of 58 repairs. Across 7,534 admitted input checks, exhaustive enumeration of the possible submultisets found exactly one permitted output each time. A separate trial varied quota (1–3), order and selection direction. All 3,984 cases agreed with a sorted-slice oracle. Both runtime selection predicates were also checked on all 609,961 pairs from Spike 8. These are bounded tests of the Rust rules. The Lean theorem for full sorting does not certify the new selection classifier or the repair search.
 
+## Spike 11: program synthesis
+
+```sh
+cargo run -- synth examples/smallest-three.spec --input examples/prefixes.txt
+cargo test --release --lib inference::spec -- --nocapture --test-threads=1
+cargo test --release --test synth -- --include-ignored
+```
+
+The [search](../src/inference/spec/program.rs) accepts only a standalone header that passes `spec`. It visits typed pipelines in increasing stage count, starting with the identity. Its grammar permits at most one sort, one strict take at the declared exact output length, and reversals without adjacent cancellations, up to four stages total. It prunes an unresolved guard as soon as it appears. Acceptance requires every promise to follow from the declared requirements and the candidate's inferred facts. Emitted source is parsed again, checked for unchanged declarations, and analyzed through the same path as `check`. The CLI checks selected optimization claims with Lean unless explicitly skipped.
+
+The [example](../examples/smallest-three.spec) took nine candidate checks. With a nondecreasing input requirement, `take 3` alone suffices. For the three largest values in ascending order, the current grammar finds `sort → reverse → take 3 → reverse`. That plan still sorts the full input; the verified optimization reads the reversed suffix. Shortest here refers to stage count within the search grammar. No global runtime optimum is claimed.
+
+### Replay
+
+The [trials](../src/inference/spec/trial.rs) executed the generated source through both optimized and reference paths. Results matched on these admitted input cases:
+
+| Trial | Header instances | Cases | Expected output |
+| --- | ---: | ---: | --- |
+| Complete specifications from Spike 9 | 26 | 2,618 | Unique enumerated output |
+| Repaired alternatives from Spike 10 | 58 | 7,534 | Unique enumerated output |
+| Repaired selections, quotas 1–3 | 12 | 3,984 | Sorted slice |
+| Selection sweep, both membership and order directions | 32 | 29,956 | Sorted slice |
+
+The sweep used quotas 0, 1, 2, 3, 4, 16, 17 and 64, the 1,555-input failure bank and three extra vectors per header of lengths `k`, `k+1`, `k+17`. All 19,900 shorter cases failed admission. The 32 searches considered 470 candidates. One local release run measured a median of 15.5 µs per in-process synthesis including completeness analysis and source rechecking. That excludes process startup, samples and Lean.
+
+The [CLI integration test](../tests/synth.rs) also checks those 32 generated files together in one session. Ten programs selected bounded smallest and fourteen selected reversed suffix. Twelve fresh claims and twelve receipt reuses covered the 24 optimized plans. Separate `synth` invocations start independent sessions. No generated source is printed if a requested proof or sample fails.
+
+These measurements cover a bounded grammar. Rust inference and completeness classification remain trusted, with empirical checks. Lean verifies the optimization's list model. The current synthesis process supplies no end-to-end proof of the generated Rust execution or of the search algorithm.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

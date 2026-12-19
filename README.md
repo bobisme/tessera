@@ -11,7 +11,35 @@ cargo test
 
 The [ergonomics corpus](corpus/README.md) lists 24 tasks and the edge cases driving the next additions.
 
-On a terminal, `run`, `inspect`, `plan` and `check` use aligned fields, colored headings and text glyphs. Set `NO_COLOR=1` for the same layout without color, or `TERM=dumb` for plain output. Pipes and redirected streams stay plain. `plan --lean` always emits undecorated Lean source.
+On a terminal, Tessera uses aligned fields, colored headings and text glyphs. Set `NO_COLOR=1` for the same layout without color, or `TERM=dumb` for plain output. Pipes and redirected streams stay plain. `plan --lean`, `suggest --header` and `synth --source` always emit undecorated source.
+
+## Generate a program from a contract
+
+Start with [four declarations](examples/smallest-three.spec) and no function body:
+
+```tessera
+requires input length ≥ 3
+ensures result length = 3
+ensures result smallest-of input
+ensures result nondecreasing
+```
+
+```sh
+cargo run -- synth examples/smallest-three.spec --input examples/prefixes.txt
+```
+
+Tessera finds `f(xs) ← xs → sort → take 3`, checks that the declarations hold and selects bounded smallest-three execution. The sample returns `[-2, -1, 0]`. Lean 4.36.0 checks the prefix optimization. Use `--no-lean` to skip that step. The sample is optional and plays no role in choosing the program.
+
+To save and run the complete program, including its original contract:
+
+```sh
+cargo run -q -- synth examples/smallest-three.spec --source > generated.tes
+cargo run -q -- run generated.tes examples/prefixes.txt
+```
+
+`synth -` reads a standalone header from stdin. `--source` writes only after all requested checks succeed. Use a fresh output path because shell redirection truncates an existing file before Tessera starts.
+
+The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
 
 ## Check a program
 

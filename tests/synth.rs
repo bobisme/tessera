@@ -77,6 +77,34 @@ fn verifies_selected_plan_and_runs_sample() {
 }
 
 #[test]
+#[ignore = "requires Lean 4.36.0"]
+fn synthesized_plans_share_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut check = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
+    check.args(["check", "--explain-reuse"]);
+    for k in [0, 1, 2, 3, 4, 16, 17, 64] {
+        for kind in ["smallest", "largest"] {
+            for order in ["nondecreasing", "nonincreasing"] {
+                let header = format!(
+                    "requires input length ≥ {k}\nensures result length = {k}\nensures result {kind}-of input\nensures result {order}"
+                );
+                let path = dir.path().join(format!("{kind}-{k}-{order}.tes"));
+                std::fs::write(&path, synthesize(&header).unwrap().source).unwrap();
+                check.arg(path);
+            }
+        }
+    }
+    let out = check.output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert_eq!(text.matches("Status: requested checks passed").count(), 32);
+    assert_eq!(text.matches("Lean: checked ordered prefixes").count(), 24);
+    assert_eq!(text.matches("list model only; 1 reused").count(), 12);
+    assert_eq!(text.matches(" / StableTop.smallest_correct,").count(), 10);
+    assert_eq!(text.matches(" / StableTop.reverse_correct,").count(), 14);
+}
+
+#[test]
 fn shortest_guard_free_programs() {
     for (header, body) in [
         (THREE.to_owned(), "xs → sort → take 3"),

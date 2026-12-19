@@ -18,6 +18,16 @@ fn outputs(g: &Graph, xs: &[i64]) -> Vec<Vec<i64>> {
         .collect()
 }
 
+fn replay(g: &Graph, xs: &[i64], expected: &[i64]) {
+    for optimize in [false, true] {
+        let slots = g.execute(xs.to_vec(), optimize).unwrap();
+        let Value::Vector(actual) = &slots[g.outputs[0].1] else {
+            panic!("expected integer vector")
+        };
+        assert_eq!(actual, expected, "input {xs:?}, optimize={optimize}");
+    }
+}
+
 #[test]
 fn specification_matrix() {
     let options = [
@@ -31,6 +41,7 @@ fn specification_matrix() {
     ];
     let mut counts = [0; 4];
     let (mut repaired, mut alternatives, mut checks) = (0, 0, 0);
+    let mut original_checks = 0;
     for pre in [
         "",
         "requires input positive",
@@ -49,10 +60,14 @@ fn specification_matrix() {
             match specification(&source).unwrap() {
                 Specification::Complete(_) => {
                     counts[0] += 1;
+                    let generated = synthesize(&source).unwrap();
                     for xs in
                         crate::check::inputs(&[0, 1, -1, 2], 4).filter(|xs| g.admit(xs).is_ok())
                     {
-                        assert_eq!(outputs(&g, &xs).len(), 1, "{source} {xs:?}");
+                        let valid = outputs(&g, &xs);
+                        assert_eq!(valid.len(), 1, "{source} {xs:?}");
+                        replay(&generated.graph, &xs, &valid[0]);
+                        original_checks += 1;
                     }
                 }
                 Specification::Ambiguous {
@@ -83,6 +98,7 @@ fn specification_matrix() {
                             Specification::Complete(_)
                         ));
                         let fixed = interface(&header).unwrap();
+                        let generated = synthesize(&header).unwrap();
                         let kept = match option.keeps {
                             Kept::A => &first,
                             Kept::B => &second,
@@ -91,7 +107,9 @@ fn specification_matrix() {
                         for xs in
                             crate::check::inputs(&[0, 1, -1, 2], 4).filter(|xs| g.admit(xs).is_ok())
                         {
-                            assert_eq!(outputs(&fixed, &xs).len(), 1, "{header} {xs:?}");
+                            let valid = outputs(&fixed, &xs);
+                            assert_eq!(valid.len(), 1, "{header} {xs:?}");
+                            replay(&generated.graph, &xs, &valid[0]);
                             checks += 1;
                         }
                     }
@@ -108,6 +126,7 @@ fn specification_matrix() {
         }
     }
     println!("complete, ambiguous, no output, inconclusive: {counts:?}");
+    println!("{original_checks} admitted inputs for original complete specifications");
     println!(
         "{repaired} headers repaired, {alternatives} alternatives, {checks} admitted input checks"
     );
@@ -126,11 +145,14 @@ fn selection_repairs() {
             let (_, options) = repair(&source).unwrap();
             assert_eq!(options.len(), 2);
             for r in options {
-                let g = interface(&format!("{source}{}", r.additions.join("\n"))).unwrap();
+                let header = format!("{source}{}", r.additions.join("\n"));
+                let g = interface(&header).unwrap();
+                let generated = synthesize(&header).unwrap();
                 for mut xs in
                     crate::check::inputs(&[0, 1, -1, 2], 4).filter(|xs| g.admit(xs).is_ok())
                 {
                     let actual = outputs(&g, &xs);
+                    let input = xs.clone();
                     xs.sort_unstable();
                     if r.additions[0].contains("largest-of") {
                         xs.reverse();
@@ -140,6 +162,7 @@ fn selection_repairs() {
                     if order == "nonincreasing" {
                         xs.reverse();
                     }
+                    replay(&generated.graph, &input, &xs);
                     assert_eq!(actual, [xs]);
                     checks += 1;
                 }
@@ -147,4 +170,58 @@ fn selection_repairs() {
         }
     }
     println!("{checks} repaired selection checks");
+}
+
+#[test]
+fn synthesis_sweep() {
+    let mut elapsed = vec![];
+    let mut trials = 0;
+    let mut candidates = 0;
+    let mut optimized = 0;
+    let mut refused = 0;
+    for k in [0usize, 1, 2, 3, 4, 16, 17, 64] {
+        for kind in ["smallest", "largest"] {
+            for order in ["nondecreasing", "nonincreasing"] {
+                let header = format!(
+                    "requires input length ≥ {k}\nensures result length = {k}\nensures result {kind}-of input\nensures result {order}"
+                );
+                let start = std::time::Instant::now();
+                let generated = synthesize(&header).unwrap();
+                elapsed.push(start.elapsed());
+                candidates += generated.candidates;
+                let g = crate::parse(&generated.source).unwrap();
+                optimized += usize::from(!g.obligations().is_empty());
+                let extra = [k, k + 1, k + 17].map(|n| {
+                    (0..n)
+                        .map(|i| [i64::MAX, 1, 0, i64::MIN, -1, 1][i % 6])
+                        .collect::<Vec<_>>()
+                });
+                for xs in crate::check::failure_inputs().chain(extra) {
+                    if xs.len() < k {
+                        assert!(g.admit(&xs).is_err());
+                        refused += 1;
+                        continue;
+                    }
+                    let mut expected = xs.clone();
+                    expected.sort_unstable();
+                    let mut expected = if kind == "smallest" {
+                        expected[..k].to_vec()
+                    } else {
+                        expected[expected.len() - k..].to_vec()
+                    };
+                    if order == "nonincreasing" {
+                        expected.reverse();
+                    }
+                    replay(&g, &xs, &expected);
+                    trials += 1;
+                }
+            }
+        }
+    }
+    elapsed.sort();
+    println!(
+        "{} headers, {candidates} candidates, {optimized} optimized, {trials} admitted, {refused} excluded, median {:?}",
+        elapsed.len(),
+        (elapsed[15] + elapsed[16]) / 2
+    );
 }

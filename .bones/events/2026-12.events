@@ -223,3 +223,7 @@
 1797659393507799	tessera-dni	itc:AQ		item.move	bn-3ag	{"state":"doing"}	blake3:rMt7eJgSBSDv4Bxez_-xHJJQsFlS-R8neL7zZlkdiW4
 1797659393513617	tessera-dni	itc:AQ		item.assign	bn-3ag	{"action":"assign","agent":"tessera-dni"}	blake3:9MYZ7AmbxfAziSvZVysJotUWzG8-r9Ce97UvVy2PXfk
 1797659459878656	tessera-dni	itc:AQ		item.move	bn-3ag	{"reason":"synth CLI verifies selected plans through the Lean session, supports stdin, samples, TTY reports and raw source, and withholds output on requested check failures. Example selected bounded smallest and passed with [-2,-1,0].","state":"done"}	blake3:Viw1Ua5-28DiwDNCWVS7taINvkfzBNmimN3OVta0bAU
+1797659471350283	tessera-dni	itc:AQ		item.move	bn-8ug	{"state":"doing"}	blake3:D67OcbyrSRI0_hYZ88z9wcWPzFE0tW_q0cr7jRlDlbQ
+1797659471357961	tessera-dni	itc:AQ		item.assign	bn-8ug	{"action":"assign","agent":"tessera-dni"}	blake3:2Jjg7Dn8Ay1QQp4WbFzmYiE6DwM04gXzreipM01bp9w
+1797659600157988	tessera-dni	itc:AQ		item.move	bn-8ug	{"reason":"128 header instances generated. Both paths matched 44,092 admitted cases. 32-program Lean batch: 12 new optimization claims and 12 reuses. All 61 release tests including Lean passed, along with Clippy, fmt, diff and a live source save/run.","state":"done"}	blake3:9dyz3_NMsR1reZuXgyEKETwiThbeVkq_JDLl1oNYYsE
+1797659600170852	tessera-dni	itc:AQ		item.move	bn-8u8	{"reason":"auto-completed: all children of bn-8u8 are done","state":"done"}	blake3:CuL3otxeS7exGWx8fdBWOnq7EKjXnSlasKd67xeogbg
