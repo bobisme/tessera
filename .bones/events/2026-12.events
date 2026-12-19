@@ -425,3 +425,5 @@
 1797669013818154	tessera-dni	itc:AQ		item.move	bn-1dm	{"state":"doing"}	blake3:YbEJYCLxiGH9vyi_MtDjJ5w07bTHQkFrNCGhaiy1-Ts
 1797669013821644	tessera-dni	itc:AQ		item.assign	bn-1dm	{"action":"assign","agent":"tessera-dni"}	blake3:S2XvtbBa61oHOqkwoxN9hjz_kNxFUv-ZuiIvxOjAI5M
 1797669022644060	tessera-dni	itc:AQ		item.move	bn-xwf	{"reason":"StableTop.Graph.equivalent proves equality of ordered observations and eager failure over arbitrary initial stores and partial opaque operations; Lean 4.36.0 warnings-as-errors passed.","state":"done"}	blake3:VeBXpKEbG5dq0r2O3Ea_iteRQqcxtKXVDUISkWnHmA0
+1797669265068172	tessera-dni	itc:AQ		item.move	bn-1dm	{"reason":"Lean checked 35 graphs and 33 prefix rewrites; 14 altered certificates rejected. Independent exports replayed with allowlisted axioms. Median 9 ms warm over 25 pipelines. 120 release tests including Lean passed; Clippy, formatting and diff checks passed.","state":"done"}	blake3:vwrmynlyhieU9zx6xtRpTdhhpfQH4ugZJ41vp5O_Anw
+1797669265080902	tessera-dni	itc:AQ		item.move	bn-uqk	{"reason":"auto-completed: all children of bn-uqk are done","state":"done"}	blake3:KJFRieqjTXViNNJ29adWVyCDTUuAFhIWjgsc-XDg3GE
