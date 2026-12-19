@@ -22,6 +22,10 @@ pub enum Specification {
 }
 
 pub fn specification(source: &str) -> Result<Specification, String> {
+    classify(&interface(source)?)
+}
+
+fn interface(source: &str) -> Result<Graph, String> {
     let g = if source.contains('←') {
         crate::parse(source)?
     } else {
@@ -41,9 +45,13 @@ pub fn specification(source: &str) -> Result<Specification, String> {
     if g.outputs.len() != 1 || g.ty(g.outputs[0].1) != Ty::Vector {
         return Err("spec requires a single Int[] output".into());
     }
+    Ok(g)
+}
+
+fn classify(g: &Graph) -> Result<Specification, String> {
     let mut state = State::new();
     state
-        .assume(&g)
+        .assume(g)
         .map_err(|e| format!("Empty input domain: {e}"))?;
     let domain = state.dims[0];
     let mut post = Promises::default();
@@ -51,7 +59,7 @@ pub fn specification(source: &str) -> Result<Specification, String> {
         post.add(c.predicate);
     }
     let mut tested = 0;
-    let complete = post.complete(&state, &g);
+    let complete = post.complete(&state, g);
     // A small alphabet gives short witnesses first. Add larger shapes at
     // the input and output bounds, without allocating user-sized vectors.
     let sizes = [
@@ -101,6 +109,9 @@ pub fn specification(source: &str) -> Result<Specification, String> {
 }
 
 const LIMIT: usize = 64;
+
+mod repair;
+pub use repair::{Kept, Repair, repair};
 
 #[cfg(test)]
 mod trial;
@@ -228,6 +239,19 @@ impl Promises {
             return Ok(vec![]);
         }
         let mut results = Vec::new();
+        // Prefer witnesses drawn from the input when inclusion is missing.
+        // This lets a proposed relation retain one of the displayed outputs.
+        if !self.included && min > 0 && min <= xs.len() {
+            let mut sorted = xs.to_vec();
+            sorted.sort_unstable();
+            for part in [&sorted[..min], &sorted[sorted.len() - min..]] {
+                let mut candidate = part.to_vec();
+                if self.desc {
+                    candidate.reverse();
+                }
+                results.push(candidate);
+            }
+        }
         for n in min..=max.min(min + 1).min(LIMIT).min(pool.len()) {
             if self.asc && self.desc && n > 0 {
                 // Both orders force a constant vector.

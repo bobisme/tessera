@@ -3,7 +3,7 @@ use std::fmt;
 mod check;
 mod contract;
 mod inference;
-pub use inference::spec::{Specification, specification};
+pub use inference::spec::{Kept, Repair, Specification, repair, specification};
 pub use inference::{Analysis, Safety, Suggestions};
 mod numeric;
 mod parser;

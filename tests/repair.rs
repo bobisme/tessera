@@ -2,6 +2,59 @@ use tessera::{Specification, parse, specification};
 const PAIR: &str = include_str!("../examples/smallest-pair.spec");
 
 #[test]
+fn two_different_intentions_survive_the_same_header() {
+    use tessera::{Kept, repair};
+    let (verdict, options) = repair(PAIR).unwrap();
+    assert!(matches!(verdict, Specification::Ambiguous { .. }));
+    assert_eq!(options.len(), 2);
+    assert_eq!(options[0].keeps, Kept::A);
+    assert_eq!(options[1].keeps, Kept::B);
+    for (option, kind) in options.iter().zip(["smallest", "largest"]) {
+        let clause = format!("ensures result {kind}-of input");
+        assert_eq!(option.additions, std::slice::from_ref(&clause));
+        assert_eq!(option.inferred_on_return, None);
+        let updated = format!("{clause}\n{PAIR}");
+        let (after, more) = repair(&updated).unwrap();
+        assert!(matches!(after, Specification::Complete(_)));
+        assert!(more.is_empty());
+    }
+    let source = format!("{PAIR}\nf(x) ← x → sort → take 2");
+    let (_, with_body) = repair(&source).unwrap();
+    assert_eq!(with_body.len(), 2);
+    assert_eq!(with_body[0].inferred_on_return, Some(true));
+    assert_eq!(with_body[1].inferred_on_return, Some(false));
+}
+
+#[test]
+fn repair_preserves_domain_and_checks_every_clause() {
+    use tessera::repair;
+    for source in [
+        PAIR.replace("requires input length ≥ 2", ""),
+        format!("{PAIR}\nensures result positive"),
+        "ensures result length = 999".into(),
+        "ensures result nonempty\nensures result length = 0".into(),
+    ] {
+        assert!(repair(&source).unwrap().1.is_empty(), "{source}");
+    }
+    let (_, repairs) = repair("ensures result permutation-of input").unwrap();
+    assert_eq!(repairs.len(), 2);
+    assert!(repairs.iter().all(|r| r.additions.len() == 1));
+    let weaker = PAIR.replace("ensures result nondecreasing", "");
+    let (_, pairs) = repair(&weaker).unwrap();
+    assert_eq!(pairs.len(), 4);
+    for r in pairs {
+        assert_eq!(r.additions.len(), 2);
+        for line in &r.additions {
+            assert!(line.starts_with("ensures result "));
+            assert!(!matches!(
+                specification(&format!("{line}\n{weaker}")).unwrap(),
+                Specification::Complete(_)
+            ));
+        }
+    }
+}
+
+#[test]
 fn selection_is_independent_of_order() {
     for (body, kind) in [
         ("sort → take 2", "smallest"),

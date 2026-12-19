@@ -1,0 +1,98 @@
+use super::{Predicate::*, Specification, State, Value, classify, interface};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Kept {
+    A,
+    B,
+}
+
+#[derive(Debug)]
+pub struct Repair {
+    pub additions: Vec<String>,
+    pub keeps: Kept,
+    pub reason: &'static str,
+    /// None for a bare header. This describes successful returns only.
+    pub inferred_on_return: Option<bool>,
+}
+
+/// Extend promises only. Neither the input domain nor the implementation
+/// participates in choosing the intended answer.
+pub fn repair(source: &str) -> Result<(Specification, Vec<Repair>), String> {
+    let mut g = interface(source)?;
+    let original = classify(&g)?;
+    let Specification::Ambiguous {
+        input,
+        first,
+        second,
+    } = &original
+    else {
+        return Ok((original, vec![]));
+    };
+    let input = Value::Vector(input.clone());
+    let a = Value::Vector(first.clone());
+    let b = Value::Vector(second.clone());
+    let declared = g.contracts.len();
+    let mut repairs: Vec<Repair> = Vec::new();
+    let mut state = State::new();
+    let body = source.contains('←');
+    let analyzed = body && state.assume(&g).is_ok() && state.propagate(&g).is_ok();
+
+    // First try each missing property in isolation, then a membership
+    // rule paired with an order. Never invent a length or input restriction.
+    let relations = [Permutation, Smallest, Largest];
+    let orders = [Asc, Desc];
+    let singles = relations.into_iter().chain(orders).map(|p| vec![p]);
+    let pairs = relations
+        .into_iter()
+        .flat_map(|p| orders.map(|q| vec![p, q]));
+    for predicates in singles.chain(pairs) {
+        g.contracts.truncate(declared);
+        if predicates.iter().any(|p| {
+            g.contracts
+                .iter()
+                .any(|c| c.output.is_some() && c.predicate == *p)
+        }) {
+            continue;
+        }
+        let additions = predicates
+            .iter()
+            .map(|p| format!("ensures {} {p}", g.outputs[0].0))
+            .collect::<Vec<_>>();
+        if repairs
+            .iter()
+            .any(|r| r.additions.iter().all(|line| additions.contains(line)))
+        {
+            continue;
+        }
+        for (i, line) in additions.iter().enumerate() {
+            g.add_clause(i + 1, line)?;
+        }
+        let accepts = |output| {
+            g.contracts[declared..]
+                .iter()
+                .all(|c| c.accepts(&input, output))
+        };
+        let keeps = match (accepts(&a), accepts(&b)) {
+            (true, false) => Kept::A,
+            (false, true) => Kept::B,
+            _ => continue,
+        };
+        let Specification::Complete(reason) = classify(&g)? else {
+            continue;
+        };
+        let inferred_on_return = body.then(|| {
+            analyzed
+                && g.contracts
+                    .iter()
+                    .filter(|c| c.output.is_some())
+                    .all(|c| state.implies(c))
+        });
+        repairs.push(Repair {
+            additions,
+            keeps,
+            reason,
+            inferred_on_return,
+        });
+    }
+    Ok((original, repairs))
+}
