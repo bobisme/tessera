@@ -38,7 +38,7 @@ impl fmt::Display for Value {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Op {
     Frequencies,
     KeysByCount { descending: bool },

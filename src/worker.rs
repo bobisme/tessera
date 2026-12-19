@@ -112,9 +112,18 @@ impl Worker {
         let version = reply["version"]
             .as_str()
             .ok_or_else(|| io::Error::other("missing checker version"))?;
+        let axioms: Vec<String> = serde_json::from_value(reply["axioms"].clone())?;
+        for dep in &axioms {
+            if !matches!(dep.as_str(), "propext" | "Quot.sound" | "Classical.choice") {
+                return Err(io::Error::other(format!(
+                    "unexpected StableTop.correct axiom: {dep}"
+                )));
+            }
+        }
         Ok(Evidence {
             checker: format!("Lean {version}"),
             rule: "StableTop.correct",
+            axioms,
         })
     }
 }
@@ -174,4 +183,5 @@ fn independently_check_candidate_and_reference() {
         }])
         .unwrap();
     assert!(evidence.checker.starts_with("Lean "));
+    assert!(evidence.axioms.iter().any(|x| x == "Quot.sound"));
 }

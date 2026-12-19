@@ -1,8 +1,8 @@
 use std::{env, fs, io, process::ExitCode};
 mod worker;
-use tessera::verification::Backend;
+use tessera::verification::Session;
 
-const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--no-lean]";
+const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--no-lean | --explain-reuse]";
 
 fn load(path: &str) -> Result<tessera::Graph, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
@@ -13,6 +13,7 @@ fn check(args: &[String]) -> Result<(), String> {
     let mut files = Vec::new();
     let mut batch = false;
     let mut proof = true;
+    let mut explain = false;
     let mut input = None;
     let mut reference = None;
     let mut args = args.iter();
@@ -20,6 +21,7 @@ fn check(args: &[String]) -> Result<(), String> {
         match arg.as_str() {
             "--batch" => batch = true,
             "--no-lean" => proof = false,
+            "--explain-reuse" => explain = true,
             "--input" if input.is_none() => input = Some(args.next().ok_or(CHECK_USAGE)?),
             "--against" if reference.is_none() => {
                 reference = Some(load(args.next().ok_or(CHECK_USAGE)?)?)
@@ -28,11 +30,14 @@ fn check(args: &[String]) -> Result<(), String> {
             _ => return Err(CHECK_USAGE.into()),
         }
     }
-    if batch != files.is_empty() || (batch && input.is_some_and(|s| s == "-")) {
+    if batch != files.is_empty()
+        || (batch && input.is_some_and(|s| s == "-"))
+        || (explain && !proof)
+    {
         return Err(CHECK_USAGE.into());
     }
     let input = input.map(|s| read_input(s)).transpose()?;
-    let mut worker = worker::LeanBackend::default();
+    let mut session = Session::new(worker::LeanBackend::default());
     let mut failures = 0;
     let mut one = |path: &str| {
         println!("{path}");
@@ -65,32 +70,35 @@ fn check(args: &[String]) -> Result<(), String> {
                 }
             }
         }
-        if !graph.has_ranking_claims() {
+        let eligible = graph.has_ranking_claims();
+        if !eligible {
             println!("Lean: no eligible ranking obligations.");
         } else {
             println!("{}", graph.plan(false));
-            if proof {
-                let claims = graph
-                    .obligations()
-                    .into_iter()
-                    .map(|s| s.claim)
-                    .collect::<Vec<_>>();
-                let result = worker.check(&claims);
-                match result {
-                    Ok(_) => println!(
-                        "Lean: checked ordered prefixes and strict failure (list model only)."
-                    ),
-                    Err(e) => {
+        }
+        if proof {
+            match session.check(&graph) {
+                Ok(report) => {
+                    if eligible {
                         println!(
-                            "Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip."
+                            "Lean: checked ordered prefixes and strict failure (list model only; {} reused).",
+                            report.retained + report.restored
                         );
-                        worker = worker::LeanBackend::default();
-                        failed = true;
+                    }
+                    if explain {
+                        print!("{report}");
                     }
                 }
-            } else {
-                println!("Lean: skipped (--no-lean).");
+                Err(e) => {
+                    println!(
+                        "Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip."
+                    );
+                    session = Session::new(worker::LeanBackend::default());
+                    failed = true;
+                }
             }
+        } else if eligible {
+            println!("Lean: skipped (--no-lean).");
         }
         failures += usize::from(failed);
         println!(
@@ -123,7 +131,7 @@ fn check(args: &[String]) -> Result<(), String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--no-lean]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--no-lean | --explain-reuse]";
     if !(2..=3).contains(&args.len()) || !matches!(args[0].as_str(), "run" | "inspect" | "plan") {
         return Err(usage.into());
     }

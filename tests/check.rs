@@ -120,6 +120,7 @@ fn compare_domain_and_types() {
 fn batch_lean_and_recovery() {
     let mut child = cli()
         .arg("--batch")
+        .arg("--explain-reuse")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -135,6 +136,8 @@ fn batch_lean_and_recovery() {
     assert!(!result.status.success());
     let out = String::from_utf8(result.stdout).unwrap();
     assert_eq!(out.matches("Lean: checked").count(), 2, "{out}");
+    assert!(out.contains("Claims: 2 retained, 0 restored, 0 checked"));
+    assert!(out.contains("StableTop.correct, checked on revision 1"));
     assert_eq!(out.matches("Status: failed").count(), 1);
     assert!(out.ends_with("Status: requested checks passed\n"));
 }

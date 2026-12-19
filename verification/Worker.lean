@@ -10,6 +10,9 @@ def main : IO Unit := do
   unsafe enableInitializersExecution
   let opts := ({} : Options).setBool `warningAsError true
   let env ← importModules #[{ module := `StableTop }] opts (loadExts := true)
+  let (axioms, _) ← (collectAxioms `StableTop.correct : CoreM (Array Name)).toIO
+    { fileName := "StableTop.lean", fileMap := default } { env }
+  let dependencies := axioms.map (·.toString)
   let input ← IO.getStdin
   let output ← IO.getStdout
   output.putStrLn "ready"
@@ -22,5 +25,6 @@ def main : IO Unit := do
     let (_, messages) ← Elab.process source env opts
     let diagnostics ← messages.toList.mapM (·.toString)
     output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
+      ("axioms", toJson dependencies),
       ("diagnostics", toJson diagnostics)]).compress
     output.flush
