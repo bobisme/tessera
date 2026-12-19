@@ -439,3 +439,13 @@
 1797669770694640	tessera-dni	itc:AQ		item.move	bn-khb	{"reason":"Composed concrete graph equivalence with successful reference execution and all entry goals. Lean 4.36.0 independently replayed ordinary, positive and projected frequency exports.","state":"done"}	blake3:H2GO2OlRPgv6z2y0HmSp0E5oQ8z-uMwl-fcjNreDtyk
 1797669869735300	tessera-dni	itc:AQ		item.move	bn-3ny	{"reason":"Certified 26 synthesized graphs and rejected eight theorem edits; median 35.2 ms warm. Verified CLI atomicity and learned helper synthesis. All 124 release tests including Lean passed; Clippy, formatting and diff checks passed.","state":"done"}	blake3:SdsB1Z-snmUyuGPNvNE3yjhjrm1zVAJTgEs4ngEvLGk
 1797669869738370	tessera-dni	itc:AQ		item.move	bn-1xi	{"reason":"auto-completed: all children of bn-1xi are done","state":"done"}	blake3:h4h9JA7WUs9SxHK4lui2Thld151rR9UvMfIU7FbpCHw
+1797669955871717	tessera-dni	itc:AQ		item.create	bn-14f	{"kind":"goal","labels":["spike25"],"title":"Reuse Lean-checked synthesis branches across edits and recheck concrete graph links"}	blake3:5kpDMTz2cjIjxaVpWvj2pWASjlPXpg-97l1DK51h0sk
+1797669963092808	tessera-dni	itc:AQ		item.move	bn-14f	{"state":"doing"}	blake3:QJpf8ZDWxMrMcDLcAWiekon10MO0mmnAphYZpmUrpUI
+1797669963105218	tessera-dni	itc:AQ		item.assign	bn-14f	{"action":"assign","agent":"tessera-dni"}	blake3:Tn93Gh4wBRU6lVLpg6pqIiR0Hy0k6q0Db5fB-nCRTWA
+1797669972418116	tessera-dni	itc:AQ		item.create	bn-32t	{"kind":"task","parent":"bn-14f","title":"Isolate reusable strict selection proofs and kernel-recheck cached theorem terms"}	blake3:M2Qdw87rmcWWalWmxMLv2zlBObltM-dHfhvEQlhgRyo
+1797669972430408	tessera-dni	itc:AQ		item.create	bn-18b	{"kind":"task","parent":"bn-14f","title":"Measure edited graph certification, test isolation and expose reuse diagnostics"}	blake3:pYE67gViQ8J0GLM4TkyUqR4DYFC2cP1BLcSKPcsZOns
+1797669983298762	tessera-dni	itc:AQ		item.move	bn-32t	{"state":"doing"}	blake3:4U4Vlse6ZB1-sUGtiCJ0mazWCwfrhuXIQQaDmfSoEOY
+1797669983306646	tessera-dni	itc:AQ		item.assign	bn-32t	{"action":"assign","agent":"tessera-dni"}	blake3:Mf_j_P3ZGza7WTOw0XAjhl1BGEsoGT_78wpdBx8Axsc
+1797670010302191	tessera-dni	itc:AQ		item.move	bn-18b	{"state":"doing"}	blake3:e_ZIwu0-4X5jEmZNs0oZdmSqFgnnEgUJugzx19oelYI
+1797670010314522	tessera-dni	itc:AQ		item.assign	bn-18b	{"action":"assign","agent":"tessera-dni"}	blake3:E_Z7EGLBdhoDF8nv--GnPhwiColPE-ZSAGGXmCmk8JI
+1797670090876533	tessera-dni	itc:AQ		item.move	bn-32t	{"reason":"Generated slot-independent universal strict selection lemmas; cached closed terms by exact script and replayed via kernel-checked addDeclCore in a fresh environment. 26-graph synthesis test passed.","state":"done"}	blake3:sCwhjBd1-iPfE33NmZl8FkJVyYJyGCsXkArLZSmicZY

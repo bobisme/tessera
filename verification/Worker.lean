@@ -2,9 +2,43 @@ import Lean
 
 open Lean
 
--- Local experiment: accept only trusted generated Lean source from the driver.
--- Each JSON string is one independent command batch. Never carry declarations
--- or diagnostics from a previous request into the next one.
+-- Only compiler-generated batches. Retain closed theorem terms, never a
+-- request's environment. Keys include the entire generated branch source.
+abbrev Branches := Std.HashMap String TheoremVal
+
+def processBatch (source : String) (base : Environment) (opts : Options) (cache : Branches) :
+    IO (Environment × MessageLog × Branches × Nat × Nat) := do
+  if !source.startsWith "-- tessera:branch " then
+    let (checked, msgs) ← Elab.process source base opts
+    return (checked, msgs, cache, 0, 0)
+  let [blocks, link] := source.splitOn "-- tessera:link\n"
+    | throw (IO.userError "missing graph link")
+  let mut env := base
+  let mut next := cache
+  let mut hits := 0
+  let parts := (blocks.splitOn "-- tessera:branch ").drop 1
+  for block in parts do
+    let name := Name.mkSimple ((block.splitOn "\n").headD "")
+    let thm ← if let some thm := cache[block]? then do
+      hits := hits + 1
+      pure thm
+    else do
+      -- No dependencies on other requests or sibling branches.
+      let (checked, msgs) ← Elab.process ("-- " ++ block) base opts
+      if msgs.hasErrors then return (base, msgs, cache, 0, 0)
+      let some (.thmInfo thm) := checked.find? name
+        | throw (IO.userError "missing selection theorem")
+      if next.size >= 128 then next := {}
+      next := next.insert block thm
+      pure thm
+    -- Replay through the kernel even on hits. No cached axiom declarations,
+    -- syntax, attributes or local helper definitions enter the link proof.
+    let .ok extended := env.addDeclCore 200000000 1024 (.thmDecl thm) none
+      | throw (IO.userError "selection theorem failed kernel replay")
+    env := extended
+  let (checked, msgs) ← Elab.process link env opts
+  return (checked, msgs, next, hits, parts.length)
+
 def main : IO Unit := do
   initSearchPath (← findSysroot)
   unsafe enableInitializersExecution
@@ -21,17 +55,19 @@ def main : IO Unit := do
   let output ← IO.getStdout
   output.putStrLn "ready"
   output.flush
+  let mut cache : Branches := {}
   repeat
     let line ← input.getLine
     if line.isEmpty then break
     let .ok (.str source) := Json.parse line
       | throw (IO.userError "expected a JSON string")
-    let (checked, messages) ← Elab.process source env opts
+    let (checked, messages, next, hits, total) ← processBatch source env opts cache
     -- Composed proofs have no single imported theorem. Inspect each
     -- generated declaration in the temporary environment of this batch.
     let mut rules := dependencies
     let mut i := 0
     unless messages.hasErrors do
+      cache := next
       while checked.contains (Name.mkSimple s!"tesseraProof{i}") do
         let name := Name.mkSimple s!"tesseraProof{i}"
         let (axioms, _) ← (collectAxioms name : CoreM (Array Name)).toIO
@@ -40,6 +76,6 @@ def main : IO Unit := do
         i := i + 1
     let diagnostics ← messages.toList.mapM (·.toString)
     output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
-      ("rules", Json.mkObj rules),
+      ("rules", Json.mkObj rules), ("reused", toJson hits), ("branches", toJson total),
       ("diagnostics", toJson diagnostics)]).compress
     output.flush

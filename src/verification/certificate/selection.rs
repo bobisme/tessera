@@ -2,6 +2,7 @@
 //! separately from the declared input and output clauses. Lean links the two.
 use super::super::Predicate;
 use super::{Graph, Op};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 #[derive(Clone, Copy)]
@@ -14,6 +15,64 @@ enum Stage {
 }
 
 impl Graph {
+    // Normalize away slots, names and quotas. The link instantiates k with
+    // the current quota, supplies the bound and checks the concrete trace.
+    fn selection_branch(&self, src: usize) -> Result<(String, String), String> {
+        let mut xs = "xs".to_owned();
+        let mut pool = "xs".to_owned();
+        let mut law = "Flow.start xs".to_owned();
+        let mut descending = false;
+        let mut frequency = false;
+        for op in self.branch(src) {
+            match op {
+                Op::Positive => {
+                    xs = format!("({xs}.filter positive)");
+                    pool = "(xs.filter positive)".into();
+                    law = format!("Flow.filter ({law})");
+                }
+                Op::Sort => {
+                    xs = format!("({xs}.mergeSort ascending)");
+                    descending = false;
+                    law = format!("Flow.sort ({law})");
+                }
+                Op::Reverse => {
+                    xs = format!("({xs}.reverse)");
+                    descending = !descending;
+                    law = format!("Flow.reverse ({law})");
+                }
+                Op::Frequencies => {
+                    xs = "(frequencyRows xs)".into();
+                    law = "Flow.frequencies xs".into();
+                }
+                Op::KeysByCount { descending: d } => {
+                    frequency = true;
+                    descending = d;
+                    xs = format!("(({xs}.mergeSort (rank {d})).map Prod.fst)");
+                    law = format!("Flow.rankKeys {d} ({law})");
+                }
+                _ => return Err("unsupported branch before selection".into()),
+            }
+        }
+        let (base, goal, rule) = if frequency {
+            (
+                "(firstKeys xs)",
+                format!("({xs}.take k).length = k ∧ FrequencyResult {descending} xs ({xs}.take k)"),
+                "Graph.keys",
+            )
+        } else {
+            (
+                pool.as_str(),
+                format!("Flow.Pick {pool} ({xs}.take k) k {descending} {descending}"),
+                "Flow.take",
+            )
+        };
+        let body = format!(
+            "(xs : List Int) (k : Nat) (h : k ≤ {base}.length) :\n    strict k {xs} = some ({xs}.take k) ∧\n    {goal} :=\n  {rule} ({law}) h\n"
+        );
+        let name = format!("tesseraBranch{}", blake3::hash(body.as_bytes()));
+        Ok((name, body))
+    }
+
     fn goal(&self, name: &str, slot: usize, index: usize) -> Result<String, String> {
         use Predicate::*;
         let clauses = self
@@ -57,6 +116,15 @@ impl Graph {
     /// A successful certificate entails existence, in field order, on the
     /// entire admitted domain. No partial list of covered fields is returned.
     pub fn selection_certificate(&self) -> Result<String, String> {
+        self.selection_script(false)
+    }
+
+    /// Generate a standalone script with reusable universal selection lemmas.
+    pub fn incremental_certificate(&self) -> Result<String, String> {
+        self.selection_script(true)
+    }
+
+    fn selection_script(&self, incremental: bool) -> Result<String, String> {
         use Predicate::*;
         use Stage::*;
         let plan = self.proof_plan();
@@ -84,8 +152,11 @@ impl Graph {
             values.push(format!("v{slot}"));
             proofs.push(format!("p{slot}"));
         }
-        let mut proof =
-            String::from("  rw [← tesseraProof0]\n  let v0 := xs\n  have p0 := Flow.start xs\n");
+        let mut branches = BTreeMap::new();
+        let mut proof = String::from("  rw [← tesseraProof0]\n  let v0 := xs\n");
+        if !incremental {
+            proof.push_str("  have p0 := Flow.start xs\n");
+        }
         let mut trace = String::new();
         let mut stages = vec![Pool(false)];
         for (index, node) in self.nodes.iter().enumerate() {
@@ -154,7 +225,15 @@ impl Graph {
                     } else {
                         format!("h{bound}")
                     };
-                    writeln!(proof,"  obtain ⟨ok{i}, p{i}⟩ := {rule} p{src} (Nat.le_trans (by decide : {k} ≤ {n}) {h})").unwrap();
+                    let call = if incremental {
+                        let (name, body) = self.selection_branch(src)?;
+                        let call = format!("{name} xs {k}");
+                        branches.insert(name, body);
+                        call
+                    } else {
+                        format!("{rule} p{src}")
+                    };
+                    writeln!(proof,"  obtain ⟨ok{i}, p{i}⟩ := {call} (Nat.le_trans (by decide : {k} ≤ {n}) {h})").unwrap();
                     ok = if let Taken(_, cap) = previous {
                         format!(
                             "(Graph.observed (Graph.nested (by decide : {k} ≤ {cap}) ok{j} ok{i}))"
@@ -168,7 +247,9 @@ impl Graph {
             };
             stages.push(stage);
             writeln!(proof, "  let v{i} := {expr}").unwrap();
-            if let Some(law) = law {
+            if let Some(law) = law
+                && (!incremental || matches!(stage, Presented))
+            {
                 writeln!(proof, "  have p{i} := {law}").unwrap();
             }
             let kind = if matches!(stage, Table) {
@@ -178,9 +259,21 @@ impl Graph {
             };
             writeln!(trace, "  refine Graph.advance (v := .{kind} v{i}) {ok} ?_").unwrap();
         }
+        let mut prelude = String::new();
+        if incremental {
+            for (name, body) in branches {
+                writeln!(
+                    prelude,
+                    "-- tessera:branch {name}\nopen StableTop\ntheorem {name} {body}"
+                )
+                .unwrap();
+            }
+            prelude.push_str("-- tessera:link\n");
+        }
+        prelude.push_str(&plan.equivalence());
         Ok(format!(
             "{}\ntheorem tesseraProof1 (xs : List Int){assumptions} :\n    ∃ {} : List Int,\n      Graph.run Graph.selectionOps [{}] 1 (Graph.initial xs) [{}] =\n        some [{}] ∧\n      {} := by\n{proof}  refine ⟨{}, ?_, {}⟩\n{trace}  rfl\n",
-            plan.equivalence(),
+            prelude,
             vars.join(" "),
             plan.fields,
             plan.after,

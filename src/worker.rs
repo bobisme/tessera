@@ -517,10 +517,14 @@ impl LeanBackend {
         Ok(deps)
     }
 
-    pub fn certify_selection(&mut self, graph: &tessera::Graph) -> Result<(), String> {
-        let body = graph.selection_certificate()?;
+    pub fn certify_selection(&mut self, graph: &tessera::Graph) -> Result<(u64, u64), String> {
+        let body = graph.incremental_certificate()?;
+        self.check_selection(&body)
+    }
+
+    fn check_selection(&mut self, body: &str) -> Result<(u64, u64), String> {
         self.initialize();
-        let reply = self.elaborate(&body).map_err(|e| e.to_string())?;
+        let reply = self.elaborate(body).map_err(|e| e.to_string())?;
         for name in ["tesseraProof0", "tesseraProof1"] {
             let deps: Vec<String> = serde_json::from_value(reply["rules"][name].clone())
                 .map_err(|_| format!("missing dependencies for {name}"))?;
@@ -528,7 +532,12 @@ impl LeanBackend {
                 return Err(format!("unexpected Lean version or axioms for {name}"));
             }
         }
-        Ok(())
+        let hits = reply["reused"].as_u64().ok_or("missing reuse count")?;
+        let total = reply["branches"].as_u64().ok_or("missing branch count")?;
+        if hits > total || total != body.matches("-- tessera:branch ").count() as u64 {
+            return Err("inconsistent branch counts".into());
+        }
+        Ok((hits, total))
     }
 
     pub fn persistent(fresh: bool) -> Self {
