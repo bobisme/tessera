@@ -265,7 +265,16 @@ impl Engine {
                     Some(Value::Bool(b)) => *b,
                     _ => return Err(Error::params("expected boolean inspect")),
                 };
-                let out = graph.run_output(xs, inspect)?;
+                let out = graph.run_with(xs, inspect, |field| {
+                    use tessera::Value::*;
+                    match field {
+                        Int(n) => json!(n),
+                        Real(n) => json!(n),
+                        Vector(xs) => json!(xs),
+                        Reals(xs) => json!(xs),
+                        Counts(rows) => json!(rows),
+                    }
+                })?;
                 let trace = out
                     .trace
                     .iter()

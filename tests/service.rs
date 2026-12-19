@@ -114,12 +114,12 @@ fn rpc_recovery_and_forks() {
     assert_eq!(next["head"], 1);
     assert_eq!(next["sharedNodes"], 1);
     let result = c.call("tessera/run", json!({"revision":1,"input":[4,1,2]}));
-    assert_eq!(result["fields"][0][1], "[1, 2]");
+    assert_eq!(result["fields"][0][1], json!([1, 2]));
     let result = c.call(
         "tessera/run",
         json!({"revision":2,"input":[4,1,2],"inspect":true}),
     );
-    assert_eq!(result["fields"][0][1], "[1, 2, 4]");
+    assert_eq!(result["fields"][0][1], json!([1, 2, 4]));
     assert_eq!(result["trace"].as_array().unwrap().len(), 3);
     let change = c.call(
         "tessera/explainInvalidation",
@@ -236,6 +236,36 @@ fn editor_and_agent_share_the_same_document() {
         change(4, json!([{"text":"f(x) ← x"}])),
     );
     assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+    // A malformed ranged change must not leave the previous program live.
+    c.notify(
+        "textDocument/didChange",
+        change(
+            5,
+            json!([{"text":"𝑓(x) ← x"},{"range":range(1,1),"text":"x"}]),
+        ),
+    );
+    assert!(
+        c.read()["params"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("surrogate")
+    );
+    assert_eq!(
+        c.rpc("tessera/run", json!({"uri":uri,"input":[]}))["error"]["code"],
+        -32001
+    );
+    c.notify(
+        "textDocument/didChange",
+        change(6, json!([{"range":range(0,0),"text":"x"}])),
+    );
+    assert_eq!(c.read()["params"]["diagnostics"][0]["severity"], 1);
+    c.notify(
+        "textDocument/didChange",
+        change(7, json!([{"text":"f(x) ← x → frequencies"}])),
+    );
+    assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+    let counts = c.call("tessera/run", json!({"uri":uri,"input":[2,1,2]}));
+    assert_eq!(counts["fields"][0][1], json!([[2, 2], [1, 1]]));
     let info = c.call("tessera/inspectGraph", json!({"uri":uri}));
     c.notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}));
     assert_eq!(c.read()["params"]["diagnostics"], json!([]));

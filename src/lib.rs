@@ -28,7 +28,7 @@ enum Ty {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Value {
+pub enum Value {
     Vector(Vec<i64>),
     Counts(Vec<(i64, usize)>),
     Int(i64),
@@ -188,9 +188,9 @@ pub struct TraceRow {
     pub value: String,
 }
 
-pub struct RunOutput {
+pub struct RunOutput<T = String> {
     pub trace: Vec<TraceRow>,
-    pub fields: Vec<(String, String)>,
+    pub fields: Vec<(String, T)>,
 }
 
 impl fmt::Display for RunOutput {
@@ -233,6 +233,16 @@ impl Graph {
     }
 
     pub fn run_output(&self, input: Vec<i64>, inspect: bool) -> Result<RunOutput, String> {
+        self.run_with(input, inspect, ToString::to_string)
+    }
+
+    /// Encode typed output fields without re-executing or parsing display text.
+    pub fn run_with<T>(
+        &self,
+        input: Vec<i64>,
+        inspect: bool,
+        encode: impl Fn(&Value) -> T,
+    ) -> Result<RunOutput<T>, String> {
         let values = self.execute(input, !inspect)?;
         let mut trace = Vec::new();
         if inspect {
@@ -269,7 +279,7 @@ impl Graph {
         let fields = self
             .outputs
             .iter()
-            .map(|(name, id)| (name.clone(), values[*id].to_string()))
+            .map(|(name, id)| (name.clone(), encode(&values[*id])))
             .collect::<Vec<_>>();
         Ok(RunOutput { trace, fields })
     }
