@@ -4,6 +4,7 @@ use super::*;
 use stages::Stage;
 include!("arrays/runtime.rs");
 include!("arrays/reverse.rs");
+mod gpu;
 type Shape = Vec<String>;
 
 #[derive(Clone, Debug)]
@@ -27,6 +28,7 @@ pub(crate) enum ArrayOp {
 use ArrayOp::*;
 struct Input {
     real: bool,
+    single: bool,
     shape: Shape,
     range: Option<(i64, i64)>,
 }
@@ -67,7 +69,7 @@ pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(_, _, sig)| {
         let lhs = sig.split('→').next().unwrap();
         lhs.contains('×')
-            || lhs.split_whitespace().nth(1) == Some("Real")
+            || matches!(lhs.split_whitespace().nth(1), Some("Real" | "F32" | "F64"))
             || source
                 .split_once("einsum")
                 .is_some_and(|(_, tail)| tail.trim_start().starts_with('['))
@@ -93,9 +95,10 @@ fn axis(s: &str) -> Result<String, String> {
     Err(format!("invalid extent '{s}'"))
 }
 fn shape(s: &str, output: bool) -> Result<Input, String> {
-    if output && matches!(s.trim(), "Int" | "Real") {
+    if output && matches!(s.trim(), "Int" | "Real" | "F32" | "F64") {
         return Ok(Input {
-            real: s.trim() == "Real",
+            real: s.trim() != "Int",
+            single: s.trim() == "F32",
             shape: vec![],
             range: None,
         });
@@ -108,7 +111,7 @@ fn shape(s: &str, output: bool) -> Result<Input, String> {
         .trim()
         .split_once(char::is_whitespace)
         .ok_or("expected array dimensions")?;
-    let range = if matches!(el, "Int" | "Real") {
+    let range = if matches!(el, "Int" | "Real" | "F32" | "F64") {
         None
     } else if output {
         return Err("array outputs require Int or Real elements".into());
@@ -145,7 +148,8 @@ fn shape(s: &str, output: bool) -> Result<Input, String> {
     Ok(Input {
         shape,
         range,
-        real: el == "Real",
+        real: matches!(el, "Real" | "F32" | "F64"),
+        single: el == "F32",
     })
 }
 fn validate(d: &Shape) -> Result<(), String> {
@@ -181,6 +185,17 @@ fn broadcast(a: &Shape, b: &Shape) -> Result<Shape, String> {
 fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Result<Shape, String> {
     let mut d = a.clone();
     let rank = d.len();
+    if inputs[0].single {
+        match op {
+            Literal(v) if !(*v as f32).is_finite() => {
+                return Err("literal outside F32 range".into());
+            }
+            Grad(_) | Normalize(..) | Attention(..) | Unary("exp") => {
+                return Err("this operation requires Real (F64)".into());
+            }
+            _ => (),
+        }
+    }
     if !inputs[0].real
         && matches!(
             op,
@@ -369,8 +384,9 @@ impl Plan {
             return Err("expected at most eight array inputs".into());
         }
         let real = inputs[0].real;
-        if inputs.iter().any(|i| i.real != real) {
-            return Err("mixed Int and Real inputs require an explicit conversion".into());
+        let single = inputs[0].single;
+        if inputs.iter().any(|i| i.real != real || i.single != single) {
+            return Err("array inputs must share a numeric type and precision".into());
         }
         let body = source.lines().skip(line).collect::<Vec<_>>().join("\n");
         if body
@@ -462,6 +478,7 @@ impl Plan {
             let actual = &slots[*id];
             if name.trim() != key
                 || annotation.real != real
+                || annotation.single != single
                 || expected.len() != actual.len()
                 || expected.iter().zip(actual).any(|(l, r)| l != "_" && l != r)
             {
@@ -469,7 +486,17 @@ impl Plan {
                     "expected {}: {}, inferred {key}: {}",
                     name.trim(),
                     t.trim(),
-                    label(actual).replacen("Int", if real { "Real" } else { "Int" }, 1)
+                    label(actual).replacen(
+                        "Int",
+                        if single {
+                            "F32"
+                        } else if real {
+                            "Real"
+                        } else {
+                            "Int"
+                        },
+                        1
+                    )
                 ));
             }
         }
@@ -500,7 +527,19 @@ impl Plan {
     }
     pub fn describe(&self, plan: bool) -> String {
         let real = self.inputs[0].real;
-        let label = |d: &Shape| label(d).replacen("Int", if real { "Real" } else { "Int" }, 1);
+        let label = |d: &Shape| {
+            label(d).replacen(
+                "Int",
+                if self.inputs[0].single {
+                    "F32"
+                } else if real {
+                    "Real"
+                } else {
+                    "Int"
+                },
+                1,
+            )
+        };
         let args = self
             .inputs
             .iter()
@@ -536,6 +575,7 @@ impl Plan {
         for (i, s) in self.steps.iter().enumerate() {
             let note = match s.op {
                 Swap(..) if plan => " (stride view)",
+                Matmul(_) if plan && self.inputs[0].single => " (ordered f32 dot products)",
                 Matmul(_) if plan && real => " (ordered f64 row updates or dot products)",
                 Contract(..) if plan => " (ordered strided contraction)",
                 Matmul(_) if plan => {
@@ -620,7 +660,8 @@ impl Plan {
         fast: bool,
         trace: bool,
     ) -> ResultOf<(Vec<Tensor<T>>, String)> {
-        if self.inputs[0].real != (T::NAME == "Real") {
+        if self.inputs[0].real != (T::NAME != "Int") || self.inputs[0].single != (T::NAME == "F32")
+        {
             return Err("array input element type mismatch".into());
         }
         fn refs(s: &Shape) -> Vec<&str> {
@@ -691,7 +732,13 @@ impl Plan {
 impl Plan {
     pub fn rust(&self, fast: bool) -> String {
         let mut code = String::from("#![allow(dead_code,unused_variables)]\nmod array_runtime{\n");
-        let elem = if self.inputs[0].real { "f64" } else { "i64" };
+        let elem = if self.inputs[0].single {
+            "f32"
+        } else if self.inputs[0].real {
+            "f64"
+        } else {
+            "i64"
+        };
         writeln!(code, "pub type Scalar={elem};").unwrap();
         code.push_str(include_str!("arrays/runtime.rs"));
         if self.steps.iter().any(|s| matches!(s.op, Grad(_))) {
@@ -740,7 +787,12 @@ impl Plan {
                 }
                 Argument(_) => continue,
                 Literal(x) => {
-                    writeln!(code, "let v{}=Tensor::new(vec![],vec![{x:?}f64])?;", i + 1).unwrap();
+                    writeln!(
+                        code,
+                        "let v{}=Tensor::new(vec![],vec![{x:?}f64 as Scalar])?;",
+                        i + 1
+                    )
+                    .unwrap();
                     continue;
                 }
                 Normalize(axis, layer) => format!("normalize({axis},{layer})"),
@@ -798,6 +850,15 @@ pub struct RealOutput {
     pub values: Vec<f64>,
 }
 impl Program {
+    pub fn f32_inputs(&self) -> bool {
+        self.arrays.as_ref().is_some_and(|p| p.inputs[0].single)
+    }
+    pub fn run_f32(&self, xs: &[f32], dims: &str) -> Result<String, String> {
+        self.real_plan()?.evaluate(xs, dims, true, false)
+    }
+    pub fn inspect_f32(&self, xs: &[f32], dims: &str) -> Result<String, String> {
+        self.real_plan()?.evaluate(xs, dims, false, true)
+    }
     /// Return numeric fields in declaration order, without text formatting.
     pub fn real_outputs(&self, xs: &[f64], dims: &str) -> Result<Vec<RealOutput>, String> {
         let p = self.real_plan()?;

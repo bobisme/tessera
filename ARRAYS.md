@@ -46,6 +46,8 @@ The signature determines rank at compile time. `Array Int [b,m,n]` has three
 axes, `Matrix Int m n` abbreviates rank two, and `Vec Int n` has one axis.
 Inputs can also use `UInt8` or `Int[lo..hi]` and produce `Int` results.
 Use `Real` throughout a signature for finite double-precision arrays.
+`F64` aliases `Real`. `F32` selects single precision for a smaller set of
+operations. See [precision and optional GPU targets](GPU.md).
 Use `_` for any extent in an output annotation. All axes are zero-based.
 
 | Expression | Effect |

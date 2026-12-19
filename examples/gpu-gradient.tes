@@ -1,0 +1,2 @@
+gradient : Vec Real n × Vec Real n → Vec Real n
+gradient(x,target) ← grad(sum ((x × 2.0 - target)²),x)

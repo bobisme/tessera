@@ -1,0 +1,313 @@
+// Included only in generated Linux GPU executables. A private context owns
+// all functions, allocations and events for this single-process invocation.
+use std::{
+    ffi::{CStr, CString, c_void},
+    ptr::null_mut,
+    time::Instant,
+};
+type Handle = *mut c_void;
+#[link(name = "dl")]
+unsafe extern "C" {
+    fn dlopen(path: *const i8, flags: i32) -> Handle;
+    fn dlsym(handle: Handle, name: *const i8) -> Handle;
+}
+fn library(names: &[&str]) -> ResultOf<Handle> {
+    for name in names {
+        let path = CString::new(*name).unwrap();
+        let handle = unsafe { dlopen(path.as_ptr(), 2) };
+        if !handle.is_null() {
+            return Ok(handle);
+        }
+    }
+    Err(format!(
+        "cannot load {}; install the appropriate NVIDIA driver or optional library, or build --target cpu",
+        names.join(" or ")
+    ))
+}
+// Each signature below matches the named CUDA Driver API or cuBLAS ABI.
+macro_rules! api{
+    ($name:ident {$($symbol:ident($($arg:ty),*)),+ $(,)?})=>{
+        struct $name{$($symbol:unsafe extern "C" fn($($arg),*)->i32),+}
+        impl $name{
+            fn load(lib:Handle)->ResultOf<Self>{
+                Ok(Self{$($symbol:{
+                    let p=unsafe{dlsym(lib,concat!(stringify!($symbol),"\0").as_ptr().cast())};
+                    if p.is_null(){return Err(format!("missing GPU entry point {}",stringify!($symbol)))}
+                    unsafe{std::mem::transmute::<Handle,unsafe extern "C" fn($($arg),*)->i32>(p)}
+                }),+})
+            }
+        }
+    }
+}
+api!(Driver{
+    cuInit(u32),cuDeviceGet(*mut i32,i32),cuDeviceGetName(*mut i8,i32,i32),
+    cuCtxCreate_v2(*mut Handle,u32,i32),cuCtxDestroy_v2(Handle),
+    cuModuleLoadData(*mut Handle,*const c_void),cuModuleGetFunction(*mut Handle,Handle,*const i8),
+    cuMemAlloc_v2(*mut u64,usize),cuMemcpyHtoD_v2(u64,*const c_void,usize),
+    cuMemcpyDtoH_v2(*mut c_void,u64,usize),cuMemsetD32_v2(u64,u32,usize),
+    cuLaunchKernel(Handle,u32,u32,u32,u32,u32,u32,u32,Handle,*mut Handle,*mut Handle),
+    cuEventCreate(*mut Handle,u32),cuEventRecord(Handle,Handle),cuEventSynchronize(Handle),
+    cuEventElapsedTime(*mut f32,Handle,Handle)
+});
+api!(Blas{
+    cublasCreate_v2(*mut Handle),cublasDestroy_v2(Handle),
+    cublasSgemm_v2(Handle,i32,i32,i32,i32,i32,*const f32,u64,i32,u64,i32,*const f32,u64,i32),
+    cublasDgemm_v2(Handle,i32,i32,i32,i32,i32,*const f64,u64,i32,u64,i32,*const f64,u64,i32)
+});
+macro_rules! call{
+    ($lib:ident.$name:ident($($arg:expr),*))=>{{
+        let status=unsafe{($lib.$name)($($arg),*)};
+        if status!=0{return Err(format!("{} failed (status {status})",stringify!($name)))}
+    }}
+}
+struct Context<'a>(&'a Driver, Handle);
+impl Drop for Context<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            (self.0.cuCtxDestroy_v2)(self.1);
+        }
+    }
+}
+struct Gemm(Blas, Handle);
+impl Drop for Gemm {
+    fn drop(&mut self) {
+        unsafe {
+            (self.0.cublasDestroy_v2)(self.1);
+        }
+    }
+}
+impl Driver {
+    fn alloc(&self, bytes: usize) -> ResultOf<u64> {
+        let mut ptr = 0;
+        call!(self.cuMemAlloc_v2(&mut ptr, bytes.max(8)));
+        Ok(ptr)
+    }
+    fn function(&self, module: Handle, name: &CStr) -> ResultOf<Handle> {
+        let mut f = null_mut();
+        call!(self.cuModuleGetFunction(&mut f, module, name.as_ptr()));
+        Ok(f)
+    }
+    fn launch(&self, kernel: Handle, blocks: u32, threads: u32, args: [u64; 6]) -> ResultOf<()> {
+        let [mut x, mut y, n, mut flag, mut meta, mut grad] = args;
+        let mut count = n as u32;
+        let mut params: [Handle; 6] = [
+            (&raw mut x).cast(),
+            (&raw mut y).cast(),
+            (&raw mut count).cast(),
+            (&raw mut flag).cast(),
+            (&raw mut meta).cast(),
+            (&raw mut grad).cast(),
+        ];
+        call!(self.cuLaunchKernel(
+            kernel,
+            blocks,
+            1,
+            1,
+            threads,
+            1,
+            1,
+            0,
+            null_mut(),
+            params.as_mut_ptr(),
+            null_mut()
+        ));
+        Ok(())
+    }
+}
+fn execute(xs: &[Scalar], dims: &str, bench: bool) -> ResultOf<String> {
+    let env = bind(INPUTS, xs.len(), dims)?;
+    let shape = resolve(SHAPE, &env)?;
+    let n = volume(&shape)?;
+    Scalar::validate(xs, None)?;
+    let mut meta = shape.iter().map(|&d| d as u32).collect::<Vec<_>>();
+    let mut offset = 0usize;
+    for input in INPUTS {
+        let mut d = resolve(input, &env)?;
+        let mut steps = strides(&d);
+        meta.push(offset as u32);
+        offset += volume(&d)?;
+        if TRANSPOSE {
+            steps.swap(0, 1);
+            d.swap(0, 1);
+        }
+        if MATRIX {
+            continue;
+        }
+        meta.resize(meta.len() + shape.len() - d.len(), 0);
+        for (s, k) in steps.into_iter().zip(d) {
+            meta.push(if k == 1 { 0 } else { s as u32 });
+        }
+    }
+    if MATRIX {
+        let k = resolve(INPUTS[0], &env)?[1];
+        meta = vec![shape[1] as u32, k as u32, (shape[0] * k) as u32];
+    }
+    let driver = Driver::load(library(&["libcuda.so.1"])?)?;
+    call!(driver.cuInit(0));
+    let mut device = 0;
+    call!(driver.cuDeviceGet(&mut device, 0));
+    let mut name = [0i8; 256];
+    call!(driver.cuDeviceGetName(name.as_mut_ptr(), 256, device));
+    let mut ctx = null_mut();
+    call!(driver.cuCtxCreate_v2(&mut ctx, 0, device));
+    let _guard = Context(&driver, ctx);
+    let blas = if BLAS {
+        let lib = Blas::load(library(&[
+            "libcublas.so.13",
+            "libcublas.so.12",
+            "libcublas.so",
+        ])?)?;
+        let mut handle = null_mut();
+        call!(lib.cublasCreate_v2(&mut handle));
+        Some(Gemm(lib, handle))
+    } else {
+        None
+    };
+    let mut module = null_mut();
+    let source = CString::new(PTX).unwrap();
+    call!(driver.cuModuleLoadData(&mut module, source.as_ptr().cast()));
+    let map = driver.function(module, c"evaluate")?;
+    let fold = if SUM {
+        driver.function(module, c"fold")?
+    } else {
+        null_mut()
+    };
+    let size = size_of::<Scalar>();
+    let bytes = size_of_val(xs);
+    let input = driver.alloc(bytes)?;
+    let metadata = driver.alloc(meta.len() * 4)?;
+    call!(driver.cuMemcpyHtoD_v2(metadata, meta.as_ptr().cast(), meta.len() * 4));
+    let blocks = n.div_ceil(256).max(1);
+    let out = driver.alloc(if TREE { blocks * size } else { n * size })?;
+    let temp = driver.alloc(if TREE {
+        blocks.div_ceil(256) * size
+    } else {
+        size
+    })?;
+    let grad = if GRAD { driver.alloc(n * size)? } else { 0 };
+    let flag = driver.alloc(4)?;
+    let upload = || -> ResultOf<()> {
+        if bytes > 0 {
+            call!(driver.cuMemcpyHtoD_v2(input, xs.as_ptr().cast(), bytes));
+        }
+        Ok(())
+    };
+    let launch = || -> ResultOf<u64> {
+        call!(driver.cuMemsetD32_v2(flag, 0, 1));
+        if let Some(Gemm(lib, handle)) = &blas
+            && n > 0
+            && meta[1] > 0
+        {
+            // Column-major Bᵀ Aᵀ occupies the same bytes as row-major A B.
+            let (m, w, k) = (shape[0] as i32, shape[1] as i32, meta[1] as i32);
+            let rhs = input + meta[2] as u64 * size as u64;
+            if size == 4 {
+                call!(
+                    lib.cublasSgemm_v2(*handle, 0, 0, w, m, k, &1., rhs, w, input, k, &0., out, w)
+                );
+            } else {
+                call!(
+                    lib.cublasDgemm_v2(*handle, 0, 0, w, m, k, &1., rhs, w, input, k, &0., out, w)
+                );
+            }
+        } else {
+            driver.launch(
+                map,
+                blocks as u32,
+                256,
+                [input, out, n as u64, flag, metadata, grad],
+            )?;
+        }
+        if !SUM {
+            return Ok(out);
+        }
+        if !TREE {
+            driver.launch(fold, 1, 1, [out, temp, n as u64, flag, metadata, grad])?;
+            return Ok(temp);
+        }
+        let (mut from, mut to, mut count) = (out, temp, blocks);
+        while count > 1 {
+            let groups = count.div_ceil(256);
+            driver.launch(
+                fold,
+                groups as u32,
+                256,
+                [from, to, count as u64, flag, metadata, grad],
+            )?;
+            count = groups;
+            std::mem::swap(&mut from, &mut to);
+        }
+        Ok(from)
+    };
+    let mut result = vec![Scalar::default(); if SUM && !GRAD { 1 } else { n }];
+    let mut download = |ptr: u64| -> ResultOf<()> {
+        let mut bad = 0u32;
+        call!(driver.cuMemcpyDtoH_v2((&raw mut bad).cast(), flag, 4));
+        if bad != 0 {
+            return Err("non-finite GPU intermediate".into());
+        }
+        if GRAD {
+            let mut loss = Scalar::default();
+            call!(driver.cuMemcpyDtoH_v2((&raw mut loss).cast(), ptr, size));
+            Scalar::validate(&[loss], None)?;
+        }
+        if !result.is_empty() {
+            call!(driver.cuMemcpyDtoH_v2(
+                result.as_mut_ptr().cast(),
+                if GRAD { grad } else { ptr },
+                result.len() * size
+            ));
+        }
+        Scalar::validate(&result, None)
+    };
+    upload()?;
+    download(launch()?)?;
+    if bench {
+        let (mut start, mut stop) = (null_mut(), null_mut());
+        call!(driver.cuEventCreate(&mut start, 0));
+        call!(driver.cuEventCreate(&mut stop, 0));
+        let mut gpu = [0.; 9];
+        let mut transfers = [0.; 9];
+        for i in 0..9 {
+            call!(driver.cuEventRecord(start, null_mut()));
+            launch()?;
+            call!(driver.cuEventRecord(stop, null_mut()));
+            call!(driver.cuEventSynchronize(stop));
+            call!(driver.cuEventElapsedTime(&mut gpu[i], start, stop));
+            let now = Instant::now();
+            upload()?;
+            download(launch()?)?;
+            transfers[i] = now.elapsed().as_secs_f64() * 1e6;
+        }
+        gpu.sort_by(f32::total_cmp);
+        transfers.sort_by(f64::total_cmp);
+        eprintln!(
+            "{} n={n} resident_us={:.3} transfer_inclusive_us={:.3}",
+            unsafe { CStr::from_ptr(name.as_ptr()) }.to_string_lossy(),
+            gpu[4] * 1000.,
+            transfers[4]
+        );
+    }
+    let tensor = Tensor::new(if SUM && !GRAD { vec![] } else { shape }, result)?;
+    Ok(format!("⟨result: {tensor}⟩"))
+}
+fn main() -> ResultOf<()> {
+    let mut args = std::env::args().skip(1);
+    let mut dims = String::new();
+    let mut bench = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--dims" => dims = args.next().ok_or("missing dimensions")?,
+            "--bench" => bench = true,
+            _ => return Err("expected [--dims m=2,n=3] [--bench]".into()),
+        }
+    }
+    let text = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+    let xs = text
+        .split_whitespace()
+        .map(|s| s.parse::<Scalar>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    println!("{}", execute(&xs, &dims, bench)?);
+    Ok(())
+}

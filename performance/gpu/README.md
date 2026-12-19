@@ -1,0 +1,93 @@
+# GPU experiments, spikes 79–88
+
+One trial on an RTX 3090, NVIDIA driver 620.85.02, with the host pinned
+to core 8 of a Threadripper 9970X. The GPU also drives the desktop.
+Treat small timing differences as provisional. The [backend guide](../../GPU.md)
+explains the numerical policies and hardware requirements.
+
+## Where is the crossover?
+
+The workload is `sum (x²)` on alternating `1` and `-1` in F32. The sum is
+exact for every tested size. We check the expected result before comparing
+times. Ordered and tree reductions can disagree on other inputs.
+
+| Elements | Rust µs | Tessera CPU µs | Ordered GPU µs | Tree GPU µs | Tree with copies µs | Fresh process ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 256 | 0.092 | 1.387 | 12.288 | 5.376 | 14.512 | 154.201 |
+| 4,096 | 1.618 | 13.489 | 100.224 | 7.072 | 24.577 | 148.359 |
+| 16,384 | 6.524 | 52.650 | 380.800 | 7.168 | 27.271 | 145.076 |
+| 65,536 | 26.189 | 249.621 | 1827.232 | 7.168 | 43.656 | 146.991 |
+| 262,144 | 104.854 | 1034.867 | — | 10.944 | 111.237 | 148.485 |
+| 1,048,576 | 419.255 | 3939.357 | — | 18.016 | 249.115 | 154.220 |
+| 4,194,304 | 1673.651 | 15879.450 | — | 50.912 | 787.013 | 193.291 |
+
+The first sampled tree win against handwritten Rust was 65,536 elements
+with resident data and 1,048,576 with copies. Ordered GPU accumulation
+lost every comparison and was only sampled through 65,536 elements.
+Process startup dominated every one-shot GPU invocation. Reusing the
+context and buffers is the priority for applications with repeated calls.
+
+- [CPU harness](cpu.rs): optimized Rust, `-Ctarget-cpu=native`, median
+  of nine batches of at least 10 ms. The handwritten single-pass loop
+  assumes finite inputs. The generated CPU kernel includes input checks,
+  intermediate allocation, checked arithmetic and scalar formatting.
+- [GPU harness](bench.py): one warm-up then nine repetitions. Resident
+  times use CUDA events around the complete device sequence, including
+  error flag reset and all reduction launches. Copy-inclusive wall time
+  adds input upload and checked downloads. Both exclude text I/O, startup,
+  input parsing, host validation, context creation and allocation.
+- Fresh-process wall time is one additional CLI execution with text pipes,
+  driver initialization and a potentially warm driver JIT cache. It excludes
+  Rust compilation. Raw [energy and matrix measurements](gpu-bench.tsv).
+
+## Other GPU implementations
+
+Resident times in microseconds, same inputs. Each harness uses the median
+of nine individual event measurements after warm-up. Single-dispatch timings
+can include host submission gaps, particularly for Python. Tessera checks
+finiteness; the comparison kernels assume valid data.
+
+| Elements | Tessera tree | CUDA + CUB | PyTorch eager | torch.compile | Static torch.compile |
+|---:|---:|---:|---:|---:|---:|
+| 256 | 5.376 | 4.064 | 11.520 | 25.408 | 23.552 |
+| 4,096 | 7.072 | 5.792 | 11.264 | 23.552 | 23.552 |
+| 16,384 | 7.168 | 6.144 | 10.240 | 22.400 | 30.720 |
+| 65,536 | 7.168 | 5.888 | 14.336 | 23.552 | 27.584 |
+| 262,144 | 10.944 | 9.248 | 12.288 | 45.920 | 26.624 |
+| 1,048,576 | 18.016 | 12.960 | 19.424 | 209.920 | 27.648 |
+| 4,194,304 | 50.912 | 34.496 | 71.392 | 782.336 | 39.808 |
+
+[Handwritten CUDA](energy.cu) uses CUB block reductions and wins all
+seven sizes. [PyTorch 2.11.0+cu128](torch_energy.py) uses one compiled
+function across sizes and a second with `dynamic=False`. The latter
+was faster than Tessera at the largest size. Compilation is excluded.
+Raw [CUDA](cub.tsv) and [PyTorch](torch-energy.tsv) measurements.
+
+## Matrix multiplication
+
+Square F32 matrices of ones. Every output entry was checked. The ordered
+kernel computes one dot product per thread. cuBLAS can use different
+arithmetic and scheduling. Copy-inclusive timings include checking the
+downloaded matrix for finite values.
+
+| Side | Ordered µs | With copies µs | cuBLAS µs | With copies µs |
+|---:|---:|---:|---:|---:|
+| 32 | 6.624 | 24.397 | 7.648 | 24.557 |
+| 128 | 12.640 | 50.066 | 8.320 | 51.567 |
+| 512 | 248.000 | 453.923 | 24.768 | 293.892 |
+
+The separate [frozen CPU regression](gpu-frozen.tsv) retained all 50
+within 2×, with 30 wins and a median ratio of 0.9025.
+
+## Reproduction
+
+```sh
+cargo build
+# Driver and optional cuBLAS for the matrix comparison:
+taskset -c 8 python3 performance/gpu/bench.py
+# Optional comparisons only, using NVCC 13.5 and an existing PyTorch environment:
+nvcc -arch=sm_86 -O3 performance/gpu/energy.cu -o target/gpu-cub
+taskset -c 8 target/gpu-cub
+taskset -c 8 python3 performance/gpu/torch_energy.py
+taskset -c 8 cargo run -q --example frozen
+```

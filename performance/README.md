@@ -1,5 +1,7 @@
 # Native execution experiments
 
+**[Spikes 79–88: optional GPU compilation and CPU/GPU crossover](gpu/README.md)**
+
 **[Spikes 62–66: shape-polymorphic matrix products](arrays/README.md)**
 
 **[Spikes 46–51: single-core specialization and offline training](frozen/specialize.md)**

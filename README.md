@@ -35,6 +35,9 @@ Read this one from right to left. `⊕⧻` counts, `⍖` and `⍏` rank the keys
 
 With a current stable Rust toolchain, run these commands from the repository root. The interpreter works without Lean.
 
+The CPU is the default. [Optional GPU compilation](GPU.md) emits PTX for
+NVIDIA GPUs without requiring the CUDA Toolkit.
+
 ```sh
 printf '5 5 2 3 3 3 1 7\n' | cargo run -q -- run examples/day1.tes
 # ⟨most: 30, least: 14⟩

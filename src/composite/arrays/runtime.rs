@@ -100,6 +100,12 @@ trait Element: Copy + Default + fmt::Display {
     fn checked_add(self, b: Self) -> Option<Self>;
     fn checked_sub(self, b: Self) -> Option<Self>;
     fn checked_mul(self, b: Self) -> Option<Self>;
+    fn divide(self, b: Self) -> Option<Self> {
+        finite(self.real() / b.real()).map(Self::from_real)
+    }
+    fn root(self) -> Option<Self> {
+        finite(self.real().sqrt()).map(Self::from_real)
+    }
     fn checked_abs(self) -> Option<Self>;
     fn signum(self) -> Self;
     fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> ResultOf<Tensor<Self>>;
@@ -135,6 +141,67 @@ impl Element for i64 {
 }
 fn finite(x: f64) -> Option<f64> {
     x.is_finite().then_some(x)
+}
+fn finite32(x: f32) -> Option<f32> {
+    x.is_finite().then_some(x)
+}
+impl Element for f32 {
+    const NAME: &'static str = "F32";
+    fn from_real(x: f64) -> Self {
+        x as f32
+    }
+    fn real(self) -> f64 {
+        self as f64
+    }
+    fn validate(xs: &[Self], _: Option<(i64, i64)>) -> ResultOf<()> {
+        if xs.iter().all(|x| x.is_finite()) {
+            Ok(())
+        } else {
+            Err("non-finite F32 input".into())
+        }
+    }
+    fn checked_add(self, b: Self) -> Option<Self> {
+        finite32(self + b)
+    }
+    fn checked_sub(self, b: Self) -> Option<Self> {
+        finite32(self - b)
+    }
+    fn checked_mul(self, b: Self) -> Option<Self> {
+        finite32(self * b)
+    }
+    fn divide(self, b: Self) -> Option<Self> {
+        finite32(self / b)
+    }
+    fn root(self) -> Option<Self> {
+        finite32(self.sqrt())
+    }
+    fn checked_abs(self) -> Option<Self> {
+        Some(self.abs())
+    }
+    fn signum(self) -> Self {
+        if self == 0. { 0. } else { self.signum() }
+    }
+    fn product(a: &Tensor<Self>, b: &Tensor<Self>, _: bool) -> ResultOf<Tensor<Self>> {
+        let h = a.shape.len() - 2;
+        let (m, k, n) = (a.shape[h], a.shape[h + 1], b.shape[h + 1]);
+        let mut shape = a.shape.clone();
+        shape[h + 1] = n;
+        let mut data = vec![0.; volume(&shape)?];
+        if k > 0 {
+            for (p, x) in data.iter_mut().enumerate() {
+                let batch = p / (m * n);
+                let left = a.offset(p / n * k);
+                let right = b.offset(batch * k * n + p % n);
+                for j in 0..k {
+                    *x += a.data[left + j * a.strides[h + 1]] * b.data[right + j * b.strides[h]];
+                }
+                if !x.is_finite() {
+                    return Err("non-finite matrix product".into());
+                }
+            }
+        }
+        Tensor::new(shape, data)
+    }
 }
 impl Element for f64 {
     fn from_real(x: f64) -> Self {
@@ -365,7 +432,7 @@ impl<T: Element> Tensor<T> {
     fn unary(&self, op: &str) -> ResultOf<Self> {
         let vals = self.values().map(|v| match op {
             "exp" => finite(v.real().exp()).map(T::from_real),
-            "sqrt" => finite(v.real().sqrt()).map(T::from_real),
+            "sqrt" => v.root(),
             "abs" => v.checked_abs(),
             "sign" => Some(v.signum()),
             _ => unreachable!(),
@@ -410,7 +477,7 @@ impl<T: Element> Tensor<T> {
                 "+" => a.checked_add(b),
                 "-" => a.checked_sub(b),
                 "*" => a.checked_mul(b),
-                "/" => finite(a.real() / b.real()).map(T::from_real),
+                "/" => a.divide(b),
                 _ => unreachable!(),
             }
         });

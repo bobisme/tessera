@@ -437,6 +437,17 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn build_native(args: &[String]) -> Result<String, String> {
+    let mut args = args.to_vec();
+    let target = if let Some(i) = args.iter().position(|a| a == "--target") {
+        if i + 1 >= args.len() {
+            return Err("missing target".into());
+        }
+        args.remove(i);
+        args.remove(i)
+    } else {
+        "cpu".to_string()
+    };
+    let args = args.as_slice();
     let (args, profile) = match args {
         [args @ .., flag, input] if flag == "--train" => (args, Some(input)),
         _ => (args, None),
@@ -449,7 +460,12 @@ fn build_native(args: &[String]) -> Result<String, String> {
     }
     let text = fs::read_to_string(source).map_err(|e| format!("{source}: {e}"))?;
     let graph = tessera::composite::Program::parse(&text).map_err(|e| format!("{source}: {e}"))?;
-    let code = if let Some(file) = profile {
+    let code = if target != "cpu" {
+        if profile.is_some() {
+            return Err("--train supports only CPU builds".into());
+        }
+        graph.gpu_rust(&target)?
+    } else if let Some(file) = profile {
         if graph.real_inputs() {
             return Err("training requires integer inputs".into());
         }
@@ -519,7 +535,7 @@ fn execute() -> Result<String, String> {
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust\n       tessera (serve|lsp)"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera (serve|lsp)"
     );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
@@ -551,6 +567,8 @@ fn execute() -> Result<String, String> {
         return match (args[0].as_str(), arg) {
             ("plan", None) => Ok(mixed.explain()),
             ("plan", Some("--rust")) => mixed.rust(),
+            ("plan", Some("--ptx")) => mixed.ptx(false),
+            ("plan", Some("--ptx-tree")) => mixed.ptx(true),
             ("plan", Some("--lean")) => tessera::composite::Program::algebra(&[mixed]),
             (cmd @ ("run" | "inspect"), _) if mixed.real_inputs() => {
                 real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect")
@@ -625,6 +643,20 @@ fn real_input(
         fs::read_to_string(file)
     }
     .map_err(|e| format!("input {file}: {e}"))?;
+    if p.f32_inputs() {
+        let xs = raw
+            .split_whitespace()
+            .map(|s| {
+                s.parse::<f32>()
+                    .map_err(|_| format!("expected F32, got '{s}'"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        return if inspect {
+            p.inspect_f32(&xs, dims)
+        } else {
+            p.run_f32(&xs, dims)
+        };
+    }
     let xs = raw
         .split_whitespace()
         .map(|s| {
