@@ -1,6 +1,59 @@
 use tessera::indexed::{Factor, LawBook, Program};
 
 #[test]
+fn shared_budget_replays_the_frozen_trial_and_allows_general_fallback() {
+    let load = |text| LawBook::load(text).unwrap().common_factor().unwrap();
+    let a = load(include_str!("../performance/factors/a.json"));
+    let b = load(include_str!("../performance/factors/b.json"));
+    let unit = Factor::unit();
+    let sources = include_str!("../performance/factors/first.txt")
+        .lines()
+        .map(|s| Program::parse(s).unwrap())
+        .collect::<Vec<_>>();
+    let mut checked = 0;
+    for row in include_str!("../performance/factors/first.tsv")
+        .lines()
+        .skip(1)
+    {
+        let fields = row.split('\t').collect::<Vec<_>>();
+        let factors = match fields[1] {
+            "A" => &[&a][..],
+            "B" => &[&b],
+            "AB" => &[&a, &b],
+            "BA" => &[&b, &a],
+            "unit" => &[&unit],
+            _ => continue,
+        };
+        let p = &sources[fields[0].parse::<usize>().unwrap() - 1];
+        let budget = fields[2].parse().unwrap();
+        let mut seen = std::collections::HashSet::new();
+        let r = Factor::discover_any(factors, 6, budget, |xs| {
+            assert!(seen.insert(xs.to_vec()));
+            p.reference(xs).map(|v| v[0])
+        })
+        .unwrap();
+        assert_eq!(r.observations, seen.len());
+        assert_eq!(r.observations.to_string(), fields[3]);
+        assert_eq!(r.fit.is_some(), fields[5] == "pass");
+        if let Some(fit) = r.fit {
+            assert_eq!(fit.law.formula(), fields[7]);
+            assert!(fit.law.matches(p));
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 270);
+    for (i, p) in sources.iter().enumerate() {
+        let r = Factor::discover_any(&[&a, &b, &unit], 6, 24, |xs| p.reference(xs).map(|v| v[0]))
+            .unwrap();
+        let fit = r.fit.unwrap();
+        assert!(fit.law.matches(p));
+        assert_eq!(fit.factor(), [&a, &b, &unit][i / 6]);
+        assert!(fit.quotient().count() > 0);
+        assert!(r.observations <= 24);
+    }
+}
+
+#[test]
 fn infer_hidden_divisors_and_reuse_on_mixed_degrees() {
     for (training, middle) in [
         (include_str!("../performance/factors/a.txt"), -2),

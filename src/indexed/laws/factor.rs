@@ -151,22 +151,53 @@ impl Factor {
         &self,
         degree: usize,
         budget: usize,
-        mut read: impl FnMut(&[i64]) -> Result<i64, String>,
+        read: impl FnMut(&[i64]) -> Result<i64, String>,
     ) -> Result<FactorSearch, String> {
-        let mut result = FactorSearch {
-            observations: 0,
-            fit: None,
-        };
-        let d = self.0.len() - 1;
-        if degree > DEGREE || degree < d {
+        Self::discover_any(&[self], degree, budget, read)
+    }
+
+    /// Try factors in order with one shared observation budget. Append
+    /// `Factor::unit()` to allow a general polynomial as the last resort.
+    /// The first fit is still a conjecture requiring source verification.
+    pub fn discover_any(
+        factors: &[&Self],
+        degree: usize,
+        budget: usize,
+        read: impl FnMut(&[i64]) -> Result<i64, String>,
+    ) -> Result<FactorSearch, String> {
+        if degree > DEGREE || factors.iter().any(|f| f.0.len() - 1 > degree) {
             return Err("invalid total degree".into());
         }
+        let mut obs = Observations {
+            read,
+            budget,
+            cache: BTreeMap::new(),
+        };
+        let mut fit = None;
+        for factor in factors {
+            fit = factor.fit(degree, &mut obs)?;
+            if fit.is_some() {
+                break;
+            }
+        }
+        Ok(FactorSearch {
+            observations: obs.cache.len(),
+            fit,
+        })
+    }
+
+    fn fit<F: FnMut(&[i64]) -> Result<i64, String>>(
+        &self,
+        degree: usize,
+        obs: &mut Observations<F>,
+    ) -> Result<Option<FactorFit>, String> {
+        let d = self.0.len() - 1;
         let keys = (0..=degree - d)
             .flat_map(|n| (0..=n / 2).map(move |i| (i, n - i)))
             .collect::<Vec<_>>();
         let n = keys.len();
-        if budget < n + 2 {
-            return Ok(result);
+        if obs.budget < n + 2 {
+            return Ok(None);
         }
         let mut rows: Vec<Option<Vec<i128>>> = vec![None; n];
         let mut queries = vec![];
@@ -211,13 +242,15 @@ impl Factor {
             }
         }
         if queries.len() != n {
-            return Ok(result);
+            return Ok(None);
         }
         let mut rhs = vec![];
         for xs in &queries {
-            rhs.push(2 * i128::from(read(xs)?));
+            if obs.cache.len() == obs.budget && !obs.cache.contains_key(xs) {
+                return Ok(None);
+            }
+            rhs.push(2 * obs.get(xs)?);
         }
-        result.observations = n;
         let mut q = Terms::new();
         for k in (0..n).rev() {
             let r = rows[k].as_ref().unwrap();
@@ -234,34 +267,49 @@ impl Factor {
                 .try_fold(0, dot)
                 .ok_or("back substitution overflow")?;
             if v.checked_rem(r[k]) != Some(0) {
-                return Ok(result);
+                return Ok(None);
             }
             let Ok(c) = i64::try_from(v / r[k]) else {
-                return Ok(result);
+                return Ok(None);
             };
             if c != 0 {
                 q.insert(keys[k], c);
             }
         }
         let Some(law) = self.expand(&q) else {
-            return Ok(result);
+            return Ok(None);
         };
         for xs in [&[1, -3, 2][..], &[2, 2, -1, 0]] {
-            result.observations += 1;
-            if law.predict(xs) != Some(read(xs)?.into()) {
-                return Ok(result);
+            if obs.cache.len() == obs.budget && !obs.cache.contains_key(xs) {
+                return Ok(None);
+            }
+            if law.predict(xs) != Some(obs.get(xs)?) {
+                return Ok(None);
             }
         }
-        result.fit = Some(FactorFit {
+        if obs
+            .cache
+            .iter()
+            .any(|(xs, &y)| law.predict(xs) != Some(y.into()))
+        {
+            return Ok(None);
+        }
+        Ok(Some(FactorFit {
             law,
             factor: self.clone(),
             quotient: q,
-        });
-        Ok(result)
+        }))
     }
 }
 
 impl FactorFit {
+    pub fn factor(&self) -> &Factor {
+        &self.factor
+    }
+    /// Coefficients of x^i y^j and its reflection, counted once for i=j.
+    pub fn quotient(&self) -> impl Iterator<Item = (usize, usize, i64)> + '_ {
+        self.quotient.iter().map(|(&(i, j), &c)| (i, j, c))
+    }
     /// Check the learned product itself alongside the compiled moment law.
     pub fn lean(&self, p: &Program) -> Result<String, String> {
         let mut text = self.law.lean(p)?;

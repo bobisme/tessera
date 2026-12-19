@@ -2,35 +2,7 @@
 use std::{
     collections::BTreeMap, env, fs, hint::black_box, path::Path, process::Command, time::Instant,
 };
-use tessera::indexed::{Factor, FactorFit, LawBook, Program};
-
-fn search(
-    p: &Program,
-    factors: &[&Factor],
-    budget: usize,
-) -> Result<(usize, Option<FactorFit>), String> {
-    let mut cache = BTreeMap::new();
-    for factor in factors {
-        let fit = factor.discover(6, budget, |xs| {
-            if let Some(&y) = cache.get(xs) {
-                return Ok(y);
-            }
-            if cache.len() == budget {
-                return Err("budget".into());
-            }
-            let y = p.reference(xs)?[0];
-            cache.insert(xs.to_vec(), y);
-            Ok(y)
-        });
-        match fit {
-            Err(e) if e == "budget" => break,
-            Err(e) => return Err(e),
-            Ok(r) if r.fit.is_some() => return Ok((cache.len(), r.fit)),
-            _ => {}
-        }
-    }
-    Ok((cache.len(), None))
-}
+use tessera::indexed::{Factor, LawBook, Program};
 
 fn main() -> Result<(), String> {
     let args = env::args().collect::<Vec<_>>();
@@ -64,8 +36,10 @@ fn main() -> Result<(), String> {
                         "AB" => &[&fa, &fb],
                         _ => &[&fb, &fa],
                     };
-                    let (n, fit) = search(&p, factors, budget)?;
-                    Ok((n, fit.as_ref().map(|r| r.law.clone()), fit))
+                    let r = Factor::discover_any(factors, 6, budget, |xs| {
+                        p.reference(xs).map(|v| v[0])
+                    })?;
+                    Ok((r.observations, r.fit.as_ref().map(|r| r.law.clone()), r.fit))
                 };
                 let (n, law, fit) = run()?;
                 assert!(n <= budget);
