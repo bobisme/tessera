@@ -50,6 +50,10 @@ same definitions the editor displays.
 5. **Design system interfaces for deterministic simulation.** The same
    application code should work with real, restricted, simulated and
    replayed environments.
+6. **Make execution observable by construction.** A reader should be able
+   to connect a run to the source, plan, costs and failures that explain
+   it without adding logging calls. Make capture optional, bounded and
+   subject to explicit permissions. Say when the evidence runs out.
 
 ## Definitions and specifications
 
@@ -160,6 +164,11 @@ sharing and optimization. It should also preserve its failure behavior,
 the caller's obligations and the ability to inspect its implementation.
 An edit to a transitive dependency must invalidate affected plans,
 diagnostics and verification results.
+
+Keep the originating definition and the caller's source location available
+even when a helper is inlined. A trace from an older build should open
+the corresponding revision or say that it is unavailable. A matching
+line number in the current tree is insufficient evidence of identity.
 
 ### Package layout and identity
 
@@ -321,6 +330,13 @@ is observable. A failing calculation before a write may prevent that
 write. Sharing, elimination, speculation and parallel scheduling must
 respect all three facts.
 
+Automatic instrumentation runs under a separate runtime policy. Enabling
+it must neither grant the application new capabilities nor turn a pure
+function into an effectful one. A trace writer's own file operations must
+stay out of the application's effect stream and simulated schedule.
+Reading trace history from application code, on the other hand, is an
+explicit, permissioned read.
+
 ### Randomness and secrets
 
 Keep three sources distinct:
@@ -345,6 +361,141 @@ mathematics, text, bytes, collections, random generation and testing.
 Expose narrowly scoped runtime primitives for files, paths, streams,
 clocks and other host services. Native bindings must declare their effects
 and whether the simulator can model them.
+
+## Built-in observability
+
+**Direction.** Take the automatic tracing and local query workflow of
+[BAML](https://boundaryml.com/) and connect it to Tessera's typed graph.
+The compiler knows how source expressions became executable work. The
+runtime knows which work ran. A useful explanation needs both.
+
+### What happened to my calculation?
+
+Consider a library function called from two different modules:
+
+```tessera
+pub variance(xs) ←
+  μ ← mean xs
+  mean ((xs - μ)²)
+```
+
+Suppose a particular build fuses subtraction, squaring and reduction.
+An illustrative report for one call might read:
+
+```text
+stats.variance   called from report.tes:18   input Vec F32 4096
+  mean xs                 scalar captured: 0.012
+  xs - μ                  fused; no separate array
+  (xs - μ)²               fused; no separate array
+  mean ((xs - μ)²)        scalar captured: 1.037
+  CPU loop 2              8.1 µs measured for all three fused operations
+  input elements          withheld by policy
+```
+
+The trace can explain why the array is absent. It cannot tell us its
+seventh element. If permitted inputs are available elsewhere, the
+reference interpreter could reconstruct an intermediate. Label it with
+the interpreter and numerical policy used. An optimized run can round
+differently, and executing a computation again can repeat external effects.
+Never silently rerun a live effect to fill a gap.
+
+Keep four kinds of information distinguishable in every view:
+
+| Information | Example | Limit |
+|---|---|---|
+| Static facts | Inferred shape, possible failure, fusion decision | A plan does not establish that a path ran. |
+| Runtime observations | Selected kernel, effect result, captured scalar | Attribute only what was recorded. |
+| Summaries | Histogram, sampled latency, tensor norm | Include population, sampling and collection cost where known. |
+| Reconstruction | Reference value or simulated effect | Identify the inputs, assumptions and replay boundary. |
+
+Distinguish an eliminated operation, a missing event and a withheld value.
+None of them means that the operation returned zero.
+
+### Shared identities and events
+
+**Proposal.** Use a versioned build description for source revisions,
+dependency identities, definitions, types, source spans, graph nodes,
+contracts, target options and optimization mappings. Runtime records
+refer to that description. A graph slot such as `%3` is local to a plan.
+Matching definitions across builds is a separate operation that can be
+ambiguous.
+
+Record the run, invocation, operation or effect attempt, outcome and
+relevant causal links. A function call tree is a convenient view. Shared
+expressions, asynchronous work and retries need additional edges. One
+logical effect can make two physical attempts; two callers can consume
+one computed value. Count actual work once. Distinguish host enqueue
+time from device execution, and elapsed time from simulated time.
+
+Inspection, tracing, profiling, coverage and replay should agree on these
+identities. They have different data needs. A coverage counter can avoid
+allocating an event per evaluation. A replay recorder may need the exact
+order and result of every external read.
+
+### What to capture
+
+**Proposal.** Choose a policy for the question being asked. These are
+independent choices; detailed value inspection need not imply recording
+the environment for replay.
+
+| Question | Candidate policy |
+|---|---|
+| Can I ship without instrumentation? | Compile out probes and runtime sinks. |
+| How often does this fail? | Aggregate exact attempts and outcomes over a stated interval. |
+| Why was this call slow? | Trace selected calls, effects, allocations, transfers and execution paths. |
+| What was in this tensor? | Request a permitted summary, slice or value under a byte and work budget. |
+| Can I reproduce this failure? | Record the initial state and required nondeterministic choices before the failure. |
+
+Bound event volume, label cardinality, memory, disk use and retention.
+Expose sampling, dropped events and overwritten history. A rolling buffer
+can preserve recent context on failure, but cannot recover an earlier
+input it discarded. A missing required record invalidates a claim of
+complete replay. Diagnostic collection failures should be visible without
+replacing the application's original error.
+
+On a GPU, even a single reported minimum may require a reduction and a
+synchronization. Make extra scans, copies, barriers and forced
+materialization explicit. Compare disabled, aggregate and detailed modes
+on small functions, the frozen CPU workloads and resident GPU training
+before choosing defaults. Report instrumented and ordinary timings
+separately.
+
+**Open:** should authors be able to name a domain observation such as
+`training.loss` in source? Compare selecting an existing binding from
+outside the program with an explicit declaration. Use an otherwise unused
+division by zero as the deciding case: asking for a metric must not
+silently introduce a new failure into a successful program.
+
+### Privacy, storage and queries
+
+**Proposed defaults.** Keep observations local, with raw values withheld
+unless permitted. Apply policy before buffering, serialization or export.
+Cover derived strings, paths, error messages, shapes, summaries and query
+results. A redacted password field is ineffective if an exception includes
+the formatted request. Never capture secret material. Require explicit
+authorization for remote export, and apply the same restrictions to
+agents, generated tests and crash reports.
+
+Start with a portable local artifact and a versioned JSON view. Evaluate
+SQLite as an optional index and OpenTelemetry as an export format.
+Generated programs should run without a database, collector, account or
+network connection.
+
+An ordinary array query over an authorized snapshot could answer which
+functions failed most often. This proposed interface counts failed calls;
+individual retry attempts belong in a different query.
+
+```tessera
+use std.observe (failedCalls)
+
+byFunction(run) ←
+  failedCalls(run) → map(call ↦ call.function) → frequencies
+```
+
+A release comparison should expose differences in input shapes, targets,
+precision, sample populations and fallback rates. Use a trace to select a
+workload for a controlled benchmark. A correlation between a plan change
+and higher latency is a lead to investigate.
 
 ## Deterministic simulation testing
 
@@ -395,6 +546,26 @@ first incompatible event. A seed alone may be insufficient. Replaying a
 system schedule makes no promise of bitwise equality across GPU targets
 or floating-point policies.
 
+### From an incident to a regression test
+
+**Proposed workflow.** Suppose the configuration replacement above failed
+on a real machine. Start at the failed write, follow it to its caller and
+check which inputs and choices were retained. Report one of three outcomes:
+
+- **Diagnostic only:** identify the failing operation and available context.
+- **Partial reconstruction:** explain the reproducible segment and name
+  missing inputs, withheld values or unsupported effects.
+- **Replayable under a stated model:** reproduce the failure in isolation,
+  checking for divergence without touching the live filesystem or network.
+
+For the third case, minimize the recorded inputs, schedule and faults.
+Derive the expected outcome from the contract or a reviewer: the old
+configuration must survive. Copying the corrupted result from the trace
+would preserve the bug. Propose a test for review, with sensitive inputs
+removed or replaced by validated fixtures. Show that it fails on the
+affected revision and passes on the fix. Keep the original recording and
+the minimized test distinguishable.
+
 ## Tests, coverage and evidence
 
 **Decision.** Make unit and property tests native to Tessera. Support
@@ -441,10 +612,10 @@ equivalent; record inconclusive cases separately.
 ### Coverage worth measuring
 
 **Proposal.** Start with source and graph coverage in the reference
-interpreter. Give each definition, expression, branch and obligation a
-source identity. Retain provenance through inlining, fusion, specialization
-and elimination. Keep instrumentation optional and omit it from normal
-production builds.
+interpreter. Use the [shared identities](#shared-identities-and-events)
+for definitions, expressions, branches and obligations. Keep coverage
+instrumentation optional. A sampled production trace can demonstrate a
+path was taken; its absence cannot establish that a path went untested.
 
 ```tessera
 solve(xs) ← xs → frequencies → keysByCount(desc) → take 3 → product
@@ -493,6 +664,8 @@ Useful proposed queries include:
 ```sh
 tessera exports stats --json
 tessera effects src/main.tes
+tessera trace last
+tessera explain --run R-1842
 tessera test --coverage
 tessera coverage --diff main --json
 tessera replay failures/config.trace
@@ -508,6 +681,13 @@ error propagation and effects together. Use a text-processing application
 and a simulated filesystem failure to test the interfaces before expanding
 the standard library. Preserve source and event identities from the start
 so testing and coverage can share them.
+
+**Observability design** (`bn-55uc`) can proceed alongside module design.
+Start with source identity (`bn-ons8`), evaluation and effects (`bn-30z4`)
+and privacy (`bn-36j3`). Use the fused variance call and the failed
+configuration replacement to review the event model. Scope a first
+CPU-only implementation after those decisions. Storage engines, query
+syntax, capture defaults and hosted tooling remain open.
 
 The deferred language goals track [the existing examples](examples/):
 
