@@ -177,6 +177,22 @@ The [Lean theorem `IntegerContract.specifies_sort`](SortLaws.lean) shows that fo
 
 The Rust trial enumerates all 609,961 pairs of vectors of length 0–4 over `i64::MIN, -1, 0, 1, i64::MAX`. It checks inclusion against removing one matching occurrence at a time, permutation against sorting both lists, and the combined contract against sorting the input alone. Exactly 781 pairs passed the combined contract, one per input.
 
+## Spike 9: specification completeness
+
+```sh
+cargo test --release --lib specification_matrix -- --nocapture
+cargo test --release --test spec
+cargo run -- spec examples/sort.tes
+```
+
+The [classifier](../src/inference/spec.rs) asks whether every admitted input has exactly one output satisfying the declared promises. It uses the typed interface and the explicit clauses only. A function that returns its argument supplies no implicit equality between the input and the candidate output. The same header therefore gets the same verdict with an identity body, a broken body, or no body.
+
+`Complete` requires a concrete admitted input and a general rule covering all admitted inputs. Rules recognize the forced empty vector, permutations with a fixed ordering, and permutations of inputs whose entries must all be equal or whose length is at most one. Inclusion and equal length entail permutation. Additional constraints such as distinctness must follow from input requirements or the rule declines. The integer sorting case draws on Spike 8's Lean result. The recognizer is Rust code; `spec` runs without Lean.
+
+For other cases, the search tries vectors of length 0–4 over `0, 1, -1, 2`, then ordered and constant vectors at selected length boundaries up to 64. It constructs candidate outputs from the smallest and largest eligible entries, alternative orders, lengths and constant values. It rechecks both ambiguity witnesses against all declared promises. `No valid output` requires a contradiction for an admitted input, such as too few eligible occurrences. A witness establishes one defect; another input could exhibit a different defect. Exhausting the bounded search yields `Inconclusive`. Contradictory input requirements detected up front produce an error.
+
+The [matrix trial](../src/inference/spec/trial.rs) varied seven optional promises across five input domains, always requiring submultiset inclusion. Among 640 headers, 26 were classified complete, 109 ambiguous and 505 had an input with no valid output. Inclusion makes the possible outputs finite for each input. The trial enumerated all candidate lists over each witness input's own alphabet through its length. For complete verdicts it did so on every admitted input in the short bank. No discrepancy appeared. This uses the runtime predicates and tests classification on a restricted family. Separate tests cover inconclusive cases and unsupported interfaces.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

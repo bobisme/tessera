@@ -4,6 +4,50 @@ const PERM: &str = "ensures result permutation-of input";
 const ASC: &str = "ensures result nondecreasing";
 
 #[test]
+fn standalone_headers_and_exit_status() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    for (source, ok, expected) in [
+        (format!("{PERM}\n{ASC}"), true, "Complete:"),
+        (
+            include_str!("../examples/smallest-pair.spec").into(),
+            false,
+            "Ambiguous:",
+        ),
+        (
+            format!("{PERM}\nensures result nonempty"),
+            false,
+            "No valid output for input []",
+        ),
+        (
+            "requires input length = 1000".into(),
+            false,
+            "Inconclusive:",
+        ),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["spec", "-"])
+            .env("TESSERA_LEAN", "/missing")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(source.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.success(), ok);
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains(expected) && !text.contains('\x1b'), "{text}");
+    }
+}
+
+#[test]
 fn declarations_are_independent_of_implementation() {
     let header = format!("{PERM}\n{ASC}");
     for suffix in [

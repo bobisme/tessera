@@ -228,6 +228,19 @@ impl Terminal {
         out
     }
 
+    pub fn specification(&self, verdict: &tessera::Specification) {
+        use tessera::Specification::*;
+        match verdict{
+            Complete(reason)=>self.success(&format!("Complete: exactly one output per admitted input.\n{reason}")),
+            Ambiguous{input,first,second}=>{
+                println!("{}",self.message(WARN,"≠","Ambiguous: both outputs satisfy every promise."));
+                print!("{}",self.fields(&[("input",&format!("{input:?}")),("output A",&format!("{first:?}")),("output B",&format!("{second:?}"))]));
+            }
+            NoOutput{input,reason}=>self.failure(&format!("No valid output for input {input:?}.\n{reason}")),
+            Inconclusive{tested}=>println!("{}",self.message(WARN,"?",&format!("Inconclusive: {tested} admitted test cases. Bounded search cannot establish completeness."))),
+        }
+    }
+
     pub fn plan(&self, g: &Graph) -> String {
         if !self.pretty {
             return g.plan(false);

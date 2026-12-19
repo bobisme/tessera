@@ -107,6 +107,33 @@ Run `cargo run -- check examples/sort.tes --find-failure`. With the two declarat
 
 For filters and prefixes, `ensures result submultiset-of input` allows dropping entries. Given `[3, 1, 3]`, it accepts `[3, 3]` and rejects `[1, 1]`. Both relations apply to integer vectors and allow reordering.
 
+### Does a contract determine the answer?
+
+```sh
+cargo run -- spec examples/sort.tes
+cargo run -- spec examples/smallest-pair.spec
+```
+
+`spec` examines declarations alone. It accepts a program with one `Int[]` output or a standalone header with the signature `Int[] → Int[]` and output name `result`. Use `spec -` to read from stdin. You can write the header before choosing an implementation:
+
+```tessera
+requires input length ≥ 2
+ensures result length = 2
+ensures result submultiset-of input
+ensures result nondecreasing
+```
+
+```text
+Ambiguous: both outputs satisfy every promise.
+     input     │  [0, 0, 1]
+     output A  │  [0, 0]
+     output B  │  [0, 1]
+```
+
+The header allows any two input entries in sorted order. It leaves open which entries to select. The full sort contract above determines exactly one result.
+
+Only `Complete` exits successfully. The other outcomes include `Ambiguous`, `No valid output` for an admitted input, and `Inconclusive` when [the rules and search](verification/README.md#spike-9-specification-completeness) cannot decide. `check` separately examines whether a program keeps its promises on return. A complete specification can have a broken implementation.
+
 ### Check optimization proofs
 
 For eligible prefix optimizations, `check` also asks Lean to confirm the generated ordered-prefix and short-input claims. It builds the embedded proof library in a temporary directory on first use. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.

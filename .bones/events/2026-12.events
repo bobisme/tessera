@@ -187,3 +187,7 @@
 1797658441613737	tessera-dni	itc:AQ		item.create	bn-f2k	{"kind":"task","labels":["spike9"],"parent":"bn-1ff","size":"m","title":"Expose spec for standalone headers and programs, exercise terminal output and document limits"}	blake3:Gv3UpxTiSEi-SR03x_dNRtn75sRco2nlJaELhYo7XEI
 1797658441634854	tessera-dni	itc:AQ		item.link	bn-f2k	{"link_type":"blocks","target":"bn-311"}	blake3:1c10odrNTcY3_m90JUAStkoMBilM5dhGMtHEJYU5W24
 1797658588761076	tessera-dni	itc:AQ		item.move	bn-311	{"reason":"Header-only and body-independent analysis with constructive ambiguity and no-output witnesses, conservative unique families and inconclusive fallback. Exhaustive output comparison for 640 bounded specifications passed.","state":"done"}	blake3:lD2Fk3GFsEDN5njMgm3VcChD3hrYvd5DCp08oTnhu9M
+1797658603761901	tessera-dni	itc:AQ		item.move	bn-f2k	{"state":"doing"}	blake3:_qr0TsvC9ZuIcB3UhWx3j29H6jbjBRBaU2cFEr1r-D0
+1797658603765249	tessera-dni	itc:AQ		item.assign	bn-f2k	{"action":"assign","agent":"tessera-dni"}	blake3:2Fxv0Mz1jzDXDr72H2Nq9m5Z5M5_Z-eFP-9T24C2Qq0
+1797658688558713	tessera-dni	itc:AQ		item.move	bn-f2k	{"reason":"spec reads standalone headers, stdin and programs; TTY and plain reports distinguish ambiguity, no output and inconclusive. Matrix, 49 release tests with Lean, replay, formatting, Clippy and diff checks passed.","state":"done"}	blake3:-DoBejf-P3KQ4TYSNeM1Kwc6gGHBSoYYr150cZVmPPU
+1797658688562885	tessera-dni	itc:AQ		item.move	bn-1ff	{"reason":"auto-completed: all children of bn-1ff are done","state":"done"}	blake3:2cAy51Yv6eZg-CzqWp5_edjLwvWe9dnWCYdipNPZUfc

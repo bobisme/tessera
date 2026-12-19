@@ -30,6 +30,7 @@ fn terminal_and_pipe_formats() {
         String::from_utf8(output.stdout).unwrap()
     };
     for (args, heading) in [
+        ("spec examples/sort.tes", "Complete:"),
         ("suggest examples/prefixes.tes", "New promises on return"),
         ("check examples/contract.tes --no-lean", "Entry contract"),
         (

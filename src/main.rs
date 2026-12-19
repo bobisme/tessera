@@ -137,9 +137,30 @@ fn check(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn spec(args: &[String]) -> Result<ExitCode, String> {
+    let [path] = args else {
+        return Err("usage: tessera spec FILE|-".into());
+    };
+    let source = if path == "-" {
+        io::read_to_string(io::stdin())
+    } else {
+        fs::read_to_string(path)
+    }
+    .map_err(|e| format!("{path}: {e}"))?;
+    let verdict = tessera::specification(&source).map_err(|e| format!("{path}: {e}"))?;
+    let ui = Terminal::stdout();
+    ui.file(if path == "-" { "stdin" } else { path });
+    ui.specification(&verdict);
+    Ok(if matches!(verdict, tessera::Specification::Complete(_)) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|-\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
     if !(2..=3).contains(&args.len())
         || !matches!(args[0].as_str(), "run" | "inspect" | "plan" | "suggest")
     {
@@ -190,22 +211,20 @@ fn read_input(file: &str) -> Result<Vec<i64>, String> {
 }
 
 fn main() -> ExitCode {
-    if env::args().nth(1).as_deref() == Some("check") {
-        return match check(&env::args().skip(2).collect::<Vec<_>>()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                terminal::error(&e);
-                ExitCode::FAILURE
-            }
-        };
-    }
-    match execute() {
-        Ok(text) => {
+    let result = match env::args().nth(1).as_deref() {
+        Some("spec") => spec(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("check") => {
+            check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)
+        }
+        _ => execute().map(|text| {
             if !text.is_empty() {
                 println!("{text}");
             }
             ExitCode::SUCCESS
-        }
+        }),
+    };
+    match result {
+        Ok(code) => code,
         Err(err) => {
             terminal::error(&err);
             ExitCode::FAILURE
