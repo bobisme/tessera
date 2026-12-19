@@ -826,6 +826,22 @@ mise x lean@4.36.0 -- cargo test --release --test service program -- --include-i
 
 The [session tests](../tests/service/program.rs) cover interrupted certification, stale or invalid answers, cancellation, independently ambiguous fields, unsupported contracts, disabling optimization, execution of the resulting report and replay of both exported modules in separate Lean processes. For 33 warm runs, the small quota varied from 1 to 3 and the larger quota from 6 to 16. Median time for all three requests was **11.18 ms**, p95 **12.01 ms**. The test immediately answers the example and accepts the proposed clauses. Timings include stdio, synthesis, certification of both implementations, search, equivalence checking and promotion. They exclude process and Lean startup, human decision time, optional exports and execution of the completed program.
 
+## Spike 34: checked arithmetic reports
+
+The [six-field report](../examples/report.spec) asks for count, sum, product, sum of squares, mean and population variance. The [synthesizer](../src/inference/spec/report.rs) emits the individual formulas. The optimizer merges identical expressions, reducing 16 graph operations to 10. This counts graph nodes; it gives no runtime speed guarantee.
+
+`Graph.Report.Certified` in [StableTop.lean](StableTop.lean) equates optimized execution with a separate expression for each declared formula on every input meeting the minimum length. The observation is either failure or an ordered record of values. The symbolic comparison includes every partial operation, so a discarded product that could overflow can invalidate a sum-only implementation. The theorem does not distinguish failure messages or prove that arithmetic always succeeds.
+
+The model checks signed 64-bit integer operations in order. It uses Lean's primitive `Float` operations, retaining the bits of finite values. The specification fixes conversion, centering, squaring, summation and division order. It makes no claim about exact real arithmetic, roundoff bounds or the implementation of floating-point primitives. Rust execution and the translation to Lean remain separate trust boundaries.
+
+```sh
+mise x lean@4.36.0 -- cargo test --release --test report
+mise x lean@4.36.0 -- cargo test --release --bin tessera report_mutations -- --ignored
+mise x lean@4.36.0 -- cargo test --release --test service arithmetic_report_program -- --ignored --nocapture
+```
+
+The kernel rejected seven altered cases, including a changed goal, field label, slot, operation and an extra failing computation. The [session test](../tests/service/program.rs) replays both portable certificates in separate Lean processes. Across 31 warm requests varying the input lower bound from 1 to 31, synthesis through promotion took **58.21 ms median**, **73.32 ms p95**. This includes stdio, baseline verification, search, equivalence and winner verification. It excludes startup, exports and sample execution.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

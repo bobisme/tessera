@@ -140,6 +140,15 @@ cargo run -q -- run examples/stats.tes examples/stats.txt
 # ⟨mean: 3, variance: 2⟩
 ```
 
+You can also [specify six statistics](examples/report.spec) and let Tessera write the program. The [report demo](examples/report.py) shares repeated calculations, reducing 16 operations to 10. Lean checks that the optimized graph returns the same ordered values or fails on the same inputs. For instance, an integer sum can overflow before division by the count.
+
+```sh
+cargo build --release
+python examples/report.py
+# Input: [1, 2, 3, 4, 5]
+# count: 5, total: 15, product: 120, energy: 55, mean: 3.0, variance: 2.0
+```
+
 Tessera can also recognize [indexed sums](examples/moments.tes) such as `∑i,j (xs[i] - xs[j])²` and replace a quadratic calculation with a guarded linear pass. The experimental native compiler uses `rustc` to build [mixed reports](examples/analyze.tes) for the local CPU:
 
 ```sh
@@ -150,7 +159,7 @@ target/analyze-report < examples/stats.txt
 
 ## Scope and further reading
 
-Tessera is a research prototype. The verified programming workflow currently covers supported integer-vector selections and frequency rankings. The Lean proofs cover the graph model; the Rust interpreter, translation to Lean and native code generator are tested separately. A bounded search can expose a counterexample, and finding none leaves the question open.
+Tessera is a research prototype. The verified programming workflow covers supported integer-vector selections, frequency rankings and [scalar reports](GUIDE.md#generate-a-scalar-report). The Lean proofs cover the graph model; the Rust interpreter, translation to Lean and native code generator are tested separately. A bounded search can expose a counterexample, and finding none leaves the question open.
 
 - [Command guide](GUIDE.md) — syntax, contracts, helper learning, execution plans and proof reuse.
 - [Session protocol](verification/session.md) — speculative revisions, example-guided refinement, runtime measurements and proof-gated promotion.

@@ -72,6 +72,27 @@ cargo run -q -- synth examples/positive-three.spec --no-lean --enumerate
 
 The guided search checks 8 forward candidates and applies 56 backward rules. Enumeration checks 51 candidates. Both produce the same program. Omit `--no-lean` to verify the winning program with Lean.
 
+### Generate a scalar report
+
+```tessera
+requires input nonempty
+ensures total sum-of input
+ensures average mean-of input
+ensures spread population-variance-of input
+```
+
+Each field names one formula. `count-of`, `sum-of`, `product-of` and `sum-of-squares-of` return checked integers. On empty input their values are 0, 0, 1 and 0 respectively. `mean-of` and `population-variance-of` return binary64 values and require an explicit `requires input nonempty` or `requires input length ≥ N` with positive `N`.
+
+```sh
+cargo run -q -- spec examples/report.spec
+cargo run -q -- synth examples/report.spec --certify --input examples/stats.txt
+# Sample passed: ⟨count: 5, total: 15, product: 120, energy: 55, mean: 3, variance: 2⟩
+```
+
+`spec` reports a deterministic formula with possible arithmetic failure. Integer folds check every intermediate value in input order. Mean divides the checked sum by the count after conversion to binary64. Population variance averages the squared deviations from that rounded mean, dividing by `n`. Arithmetic failure in any field fails the whole report.
+
+Use `--no-lean --source` for executable source alone or `--certificate` for a Lean module. The [resumable workflow](verification/session.md#scalar-reports) can also prove that sharing arithmetic preserves behavior. Reports support up to 16 scalar fields and 32 operations, with input length lower bounds. Vector fields, custom formulas, learned helpers and branch proofs are outside this mode.
+
 ### Rank distinct keys by frequency
 
 ```sh

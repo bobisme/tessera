@@ -55,11 +55,11 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 
 ### Evidence and promotion
 
-`open`, `edit` and `synthesize` accept `certify:"graph"` or `certify:"selection"`. Omit this option for an unchecked revision. Requesting certification makes publication atomic: parse or proof failure creates no revision. `graph` proves reference/optimized equivalence, including failure, within the list model. `selection` additionally proves successful execution and every supported entry promise for admitted inputs. It fails on unsupported contracts. `check` remains separate for ordinary reusable claims.
+`open`, `edit` and `synthesize` accept `certify:"graph"`, `certify:"selection"` or `certify:"report"`. Omit this option for an unchecked revision. Requesting certification makes publication atomic: parse or proof failure creates no revision. `graph` proves reference/optimized equivalence, including failure, within the list model. `selection` additionally proves successful execution and every supported entry promise for admitted inputs. `report` checks ordered scalar values and arithmetic failure against the declared formulas. `check` remains separate for ordinary reusable claims.
 
 Each edit reparses the source. Identical nodes in corresponding slots share immutable storage when their dependencies also match. `sharedNodes` counts these nodes. Contracts, eligibility and concrete graph evidence are evaluated for each new revision. A repeated certificate request on the same revision reports `reused:true`. The concrete checker starts a private Lean worker lazily. The separate `check` path uses the ordinary receipt cache. There is a limit of 1,024 live revisions; release unused branches or close families.
 
-Promotion requires graph certification, successful contract preservation against the current head, no impossible analysis or unresolved promises, and selection certification for contracted candidates or previously selection-certified heads. Changing the input domain or dropping a guarantee can therefore require review even when the candidate is independently certified. Promotion changes an in-memory pointer only. Use a new root for a deliberately incompatible contract.
+Promotion requires graph certification, successful contract preservation against the current head, no impossible analysis or unresolved promises, and matching contract certification for contracted candidates or previously contract-certified heads. Changing the input domain or dropping a guarantee can therefore require review even when the candidate is independently certified. Promotion changes an in-memory pointer only. Use a new root for a deliberately incompatible contract.
 
 ### Spike 30: require equivalent behavior
 
@@ -156,7 +156,17 @@ Send `action:"cancel"` instead of any pending decision to stop. A stale `turn` r
 
 **Per-call budgets.** `maxSteps` (1–128, default 64) counts field evaluations, synthesis, baseline certification and optimization as separate steps. For example, `maxSteps:1` gives control back after each step. `budgetMs` (0–60,000, default 5,000) is a soft deadline checked between steps. Zero pauses before computation. Running steps, including Lean startup, may overrun. The optimizer receives the remaining time and can retain the baseline if it exhausts that allowance. No extra time is charged for waiting on a decision.
 
-Only supported selection contracts can finish. The final step creates a fresh revision family. It promotes an improvement only after proving equivalence to the certified baseline and checking the winner's own selection theorem. Other families, open documents and source files stay unchanged. See [validation and limits](README.md#spike-33-resumable-programming).
+The final step creates a fresh revision family. It promotes an improvement only after proving equivalence to the certified baseline and checking the winner's own selection or report theorem. Other families, open documents and source files stay unchanged. See [validation and limits](README.md#spike-33-resumable-programming).
+
+### Scalar reports
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tessera/program","params":{"spec":"requires input nonempty\nensures total sum-of input\nensures average mean-of input\nensures spread population-variance-of input","export":true}}
+```
+
+Each [scalar field](../GUIDE.md#generate-a-scalar-report) specifies an exact formula, so the job begins at synthesis. `maxSteps:2` pauses after baseline certification. Resume with `continue` to search for shared expressions. The [demo](../examples/report.py) does this for six fields.
+
+`tessera/spec` returns `status:"report"`. A finished job has `evidence.scope:"report"`; `inspectGraph` exposes `reportCertified` separately from `selectionCertified`. A report can fail on admitted inputs, including when the integer sum used for a mean overflows. A runtime optimization sample must execute successfully. See [the report theorem](README.md#spike-34-checked-arithmetic-reports).
 
 ## Editor behavior
 
