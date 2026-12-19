@@ -670,8 +670,8 @@ The worker trial certified 24 combinations of input pool, membership, presentati
 ```sh
 cargo test --release --bin tessera incremental_selection_edits -- --ignored --nocapture
 cargo test --release --test certificate -- --include-ignored
-cargo run -q -- synth examples/frequency-summary.spec --certify
-cargo run -q -- synth examples/top-three-seven.spec --certify
+cargo run -q -- synth examples/frequency-summary.spec --certify --branch-proofs
+cargo run -q -- synth examples/top-three-seven.spec --certify --branch-proofs
 ```
 
 The first synthesis needs two ranking directions. The second shares the descending ranking for both outputs and can reuse that single proof. The count is per distinct selection computation leading up to a strict take. Each theorem quantifies over the input and quota. Field names, slot numbers, concrete bounds, nested takes and presentation after selection belong to the graph proof checked on every edit.
@@ -700,7 +700,7 @@ Graph.checked ops s rfl
 
 The theorem statement still lists the two concrete graphs. Lean infers them from the expected result. The kernel accepts `rfl` only when `Graph.check` reduces to `true` for that pair. There is no native evaluation axiom or trusted Boolean result from Rust. [`Graph.check_cert`](StableTop.lean) turns acceptance into the inductive certificate used in Spike 23. `Graph.check_complete` proves the converse for those rules. Completeness here concerns the certificate rules; other behavior-preserving transformations can fall outside them.
 
-The checker compares each optimized node with its required reference node, tracks which slots have only a strict-prefix guarantee, and verifies all readers and outputs. The graphs must end together. This proof applies to the graph equivalence step. Certified synthesis still elaborates the successful execution trace and contract proof, and still checks concrete branch connections.
+The checker compares each optimized node with its required reference node, tracks which slots have only a strict-prefix guarantee, and verifies all readers and outputs. The graphs must end together. This proof applies to the graph equivalence step. At this stage certified synthesis still elaborated the successful execution trace and contract proof.
 
 ```sh
 cargo test --release --bin tessera graph_checker_trial -- --ignored --nocapture
@@ -716,6 +716,30 @@ The [paired trial](../src/worker.rs) alternates order on one warm worker. It hol
 | Two projected frequency outputs, including contracts | 21 | 30.31 ms | 29.37 ms | 2,679 → 2,509 |
 
 The largest observed reduction was 22% for the twelve-output graph. The small differences on the other cases may vary with load. Lean certified 35 graphs with 33 rewrites and rejected 17 mutations, including missing and extra nodes, a changed producer and five unsafe readers. Standalone replay of the four-prefix graph and the top-three/top-seven synthesis export reported only `propext`, `Classical.choice` and `Quot.sound`.
+
+## Spike 27: verified selection checker
+
+```sh
+cargo run -q -- synth examples/top-three-seven.spec --certify --input examples/ranking.txt
+cargo test --release --bin tessera selection_checker_trial -- --ignored --nocapture
+cargo test --release --bin tessera selection_checker_mutations -- --ignored --nocapture
+```
+
+`synth --certify` and `synth --certificate` now use two proof terms. `Graph.checked ops s rfl` establishes graph equivalence. `Graph.Selection.certified tesseraProof0 rfl` proves that for **every** input satisfying the serialized bounds, the optimized graph returns an ordered record that meets the named goals. The second `rfl` requires Lean to reduce the selection checker on the reference graph to `true`. Both terms replay with the standalone commands in Spike 24. Use `--branch-proofs` with either flag to reproduce the earlier proof path.
+
+[`Selection.verify`](StableTop.lean) computes a fact for each slot. A pool tracks the input population and its ordering. A frequency table records first-seen keys and counts. A rank records its direction and tie order. A strict take needs a matching bound and produces a prefix whose shorter selections are also justified. For example, taking three from the smallest seven preserves the smallest-three guarantee. Reversing the seven first changes which three come first. The checker therefore keeps the membership and new presentation order after reversal but drops permission to project a shorter prefix.
+
+`infer_valid` proves that each accepted step succeeds and produces the inferred fact. `verify_valid` extends this to eager execution, including unused nodes. `outputs_valid` checks field names, order, arity, quotas, membership and presentation against the actual return slots. `certified` transfers the conclusion through the graph equivalence theorem. The result is a sufficient check for the supported fragment. Unsupported shapes can be refused even when correct. The [Rust exporter](../src/verification/certificate/selection.rs) still translates the source contracts into goals, and Rust execution remains outside this proof.
+
+The [paired trial](../src/worker.rs) varied quotas over 21 graphs per case and alternated the order of both paths on one warm Lean worker. Every branch proof was a cache hit. Medians cover the worker exchange, Lean verification and dependency validation, excluding source generation, search, startup and ordinary receipt checks. Sizes are mean Lean request bytes.
+
+| Selection | Warm branch proofs | Verified checker | Bytes, branches → checker |
+| --- | ---: | ---: | ---: |
+| Positive, reversed presentation | 30.82 ms | 19.93 ms | 1,949 → 694 |
+| Shared ranking with two quotas | 43.60 ms | 26.12 ms | 2,509 → 954 |
+| Most and least frequent | 39.52 ms | 24.72 ms | 3,148 → 904 |
+
+Both paths also certified the 26 graphs from Spike 24. All 15 altered certificates passed graph equivalence alone and failed selection checking. Controls included mismatched bounds, missing or renamed fields, changed goals, an unused failing take, an unsupported operation and reversal before projection. Independent positive and projected frequency exports reported only `propext`, `Classical.choice` and `Quot.sound`.
 
 ## Earlier mathematical experiments
 
