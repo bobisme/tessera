@@ -15,6 +15,11 @@ fn measured_costs_transfer_without_transferring_guards() {
         other.push(4);
         let selected = WindowCosts::choose(loaded.predict(&p, &other, 3).unwrap());
         assert_eq!(selected, choice);
+        assert_eq!(loaded.select(&p.plan().unwrap(), &other, 3), choice);
+        assert_eq!(
+            loaded.select(&p.plan().unwrap(), &other[..20], 3),
+            WindowStrategy::Powers
+        );
         assert_eq!(loaded.windows(&p, &other, 3), p.windows(&other, 3));
         other.push(i64::MAX);
         let err = loaded.windows(&p, &other, 3).unwrap_err();

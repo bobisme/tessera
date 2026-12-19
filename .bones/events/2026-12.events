@@ -1082,3 +1082,15 @@
 1797718227398090	tessera-ib5	itc:AQ		item.link	bn-uxl5	{"link_type":"blocks","target":"bn-1kt0"}	blake3:UcQaPq7XZWtMCq-52EjZ_43UZXOb8IPIXkTwsOFhtaQ
 1797718227419491	tessera-ib5	itc:AQ		item.link	bn-uxl5	{"link_type":"blocks","target":"bn-v8vb"}	blake3:n8gdcqDjGPKojd-iFFAtGPbZ6eJjnQoJJuL93Cmjppw
 1797718227441735	tessera-ib5	itc:AQ		item.link	bn-1kt0	{"link_type":"blocks","target":"bn-3rqy"}	blake3:LYhQc07AB5G4eJiPbTRmRwyRc2fc8cYUd2fhzS-6ehY
+1797718259937459	tessera-dni	itc:AQ		item.create	bn-3sdn	{"kind":"goal","title":"Learn one-shot window representation costs from execution and test held-out selection"}	blake3:0laGL8gYEbf08_AzmaD9TLHRFeIN__0Q0sicScbS5hY
+1797718270167387	tessera-dni	itc:AQ		item.move	bn-3sdn	{"state":"doing"}	blake3:xcrxjk2r8aeW59dRHgs-CEDoRIPmPuHbwmNrTyeIDeE
+1797718270171396	tessera-dni	itc:AQ		item.assign	bn-3sdn	{"action":"assign","agent":"tessera-dni"}	blake3:Q_DGEXD1MnTbge6Qe71FL9RekyiehVFYXx3aFulYsCw
+1797718270283595	tessera-dni	itc:AQ		item.create	bn-3t86	{"kind":"task","parent":"bn-3sdn","title":"Fit a reusable cost model from guarded strategy timings and test ordered failures"}	blake3:U0-qWRILiNVhNisCK6l-WtoSnWCtWJjtr3MhkilNvbQ
+1797718270304374	tessera-dni	itc:AQ		item.create	bn-7go0	{"kind":"task","parent":"bn-3sdn","title":"Freeze costs and compare held-out decisions against heuristic and always-powers"}	blake3:toPb-zegOoWyttUSsGOQ3rR_2fLqurkD1SGXNs7CMO4
+1797718278856562	tessera-dni	itc:AQ		item.move	bn-3t86	{"state":"doing"}	blake3:v3WSlEJR0T5a8LG1M-woLI92xERRD1xVKOu-Hacvr-I
+1797718278862631	tessera-dni	itc:AQ		item.assign	bn-3t86	{"action":"assign","agent":"tessera-dni"}	blake3:xzIQXbfoRel15lJlERKqhHRCtafYR_btCsejublSoHo
+1797718278881838	tessera-dni	itc:AQ		item.move	bn-7go0	{"state":"doing"}	blake3:RKQlxk1JP2HTeQPUjJ_lSz9OUaP3-qLVMrS1u2gfoyo
+1797718278888035	tessera-dni	itc:AQ		item.assign	bn-7go0	{"action":"assign","agent":"tessera-dni"}	blake3:J9KBagpj35XT7CxV57Cx1C_Wxm5_JnQCwVh72i4H1GQ
+1797718349040052	tessera-dni	itc:AQ		item.move	bn-3t86	{"reason":"Bounded nearest-neighbor timing library, cost predictions, guarded dispatch, persistence, late-outlier and corruption tests.","state":"done"}	blake3:NYXKDfVLQ7TyXPRCuG0T1_wOw2RfosoCSy4ce3-dkHA
+1797718529672157	tessera-dni	itc:AQ		item.move	bn-7go0	{"reason":"Frozen 127d918: 44/45 within 5% of best standalone strategy. Learned execution won 10 and lost 1 against heuristic; 2 wins, 43 ties against shared powers.","state":"done"}	blake3:3ivu_shUUA5bPdgCyXzq3Jl2H6PHvxDBXn7vVluWci8
+1797718529679586	tessera-dni	itc:AQ		item.move	bn-3sdn	{"reason":"auto-completed: all children of bn-3sdn are done","state":"done"}	blake3:0Rv-J7Ax1JilL0mstHXuHBgf79W0RJAtwSnCkDpw4qM

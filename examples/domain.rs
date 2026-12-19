@@ -1,5 +1,6 @@
 //! cargo run --example domain -- [FILE [LO HI] WIDTH] [--run | --lean | --rust]
-use tessera::indexed::Program;
+//! cargo run --example domain -- FILE WIDTH --costs MODEL [--run]
+use tessera::indexed::{Program, WindowCosts};
 fn readings() -> Result<Vec<i64>, String> {
     std::io::read_to_string(std::io::stdin())
         .map_err(|e| e.to_string())?
@@ -14,6 +15,42 @@ fn main() -> Result<(), String> {
     } else {
         None
     };
+    if let [file, w, flag, model] = args.as_slice()
+        && flag == "--costs"
+    {
+        let width = w.parse::<usize>().map_err(|_| "invalid width")?;
+        let p =
+            Program::parse(&std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?)?;
+        let costs = WindowCosts::load(
+            &std::fs::read_to_string(model).map_err(|e| format!("{model}: {e}"))?,
+        )?;
+        let xs = readings()?;
+        return match mode.as_deref() {
+            Some("--run") => {
+                println!("{:?}", costs.windows(&p, &xs, width)?);
+                Ok(())
+            }
+            None => {
+                if width == 0 {
+                    return Err("window width must be positive".into());
+                }
+                if let Some(q) = p.plan() {
+                    if let Some([powers, hist, lookup]) = costs.predict(&p, &xs, width) {
+                        println!(
+                            "Estimated ns: powers {powers}, histogram {hist}, lookup {lookup}"
+                        );
+                    } else {
+                        println!("No matching measurements.");
+                    }
+                    println!("First strategy: {:?}", costs.select(&q, &xs, width));
+                } else {
+                    println!("No polynomial plan; using automatic fallback.");
+                }
+                Ok(())
+            }
+            _ => Err("expected FILE WIDTH --costs MODEL [--run]".into()),
+        };
+    }
     let (source, width) = match args.as_slice() {
         [] => ("f(x) ← ∑i,j x[i]²*x[j]²".into(), 23),
         [file, w] | [file, _, _, w] => (
