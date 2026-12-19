@@ -128,7 +128,14 @@ if use{src} {{for &x in v{src}.iter() {{
         let lazy = self.fuse_reals();
         let mut code = String::from("#![allow(unused_variables,unused_parens)]\n");
         code.push_str(include_str!("prefix.rs"));
-        code.push_str("\npub fn kernel(v0:&[i64])->Option<String>{\nlet len0=v0.len();\n");
+        if let Some(fused) = self.fused() {
+            code.push_str(include_str!("positive.rs"));
+            code.push_str(&fused);
+            code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
+        } else {
+            code.push_str("\npub fn kernel(v0:&[i64])->Option<String>{");
+        }
+        code.push_str("\nlet len0=v0.len();\n");
         let mut summaries = HashSet::new();
         for (i, node) in self.graph.nodes.iter().enumerate() {
             let id = i + 1;

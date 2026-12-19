@@ -159,6 +159,11 @@ fn lower(name: &str, src: &str, input: &str, bounded: bool, fuse: bool) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("held") {
+        let p = composite::Program::parse(include_str!("../examples/peaks.tes")).unwrap();
+        print!("{}", p.rust().unwrap());
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("analyze") {
         let program = composite::Program::parse(include_str!("../examples/analyze.tes")).unwrap();
         print!("{}", program.rust().unwrap());

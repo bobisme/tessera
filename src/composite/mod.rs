@@ -1,6 +1,7 @@
 //! Mixed programs share the pipeline graph but cannot enter the selection verifier.
 use super::*;
 use std::fmt::Write;
+mod fusion;
 mod native;
 mod prefix;
 mod queries;
@@ -41,7 +42,13 @@ impl Program {
         self.evaluate(xs, None)
     }
     pub fn explain(&self) -> String {
-        self.schedule.explain(&self.graph)
+        let mut text = self.schedule.explain(&self.graph);
+        if self.fused().is_some() {
+            text.push_str(
+                "\nNative: fused positive moments and top-k; scalar or AVX-512, checked fallback.",
+            );
+        }
+        text
     }
     fn evaluate(&self, xs: &[i64], cache: Option<&Cache>) -> Result<String, String> {
         if let Some(saved) = cache

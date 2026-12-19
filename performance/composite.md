@@ -1,5 +1,7 @@
 # Composite programs: performance spikes 25–32
 
+See [spikes 33–40](fusion.md) for the subsequent native optimization and updated benchmarks. The timings here describe the original compiler.
+
 [analyze.tes](../examples/analyze.tes) mixes a pipeline, two helpers, an indexed reduction, real arithmetic and a ranked prefix:
 
 ```tessera

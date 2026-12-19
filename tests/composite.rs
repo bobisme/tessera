@@ -78,6 +78,9 @@ fn native() {
         "f(x) ← ⟨v: x → sort ∥ top: x → sort → take 17 ∥ d: ∑i,j (x[i]-x[j])²⟩",
         "f(x) ← ⟨n: length (x/x) ∥ e: ∑i x[i]²⟩",
         "f(x) ← ⟨a: ∑i,j (x[i]-x[j])² ∥ n: length x⟩",
+        "f(x) ←\n  y ← x → positive\n  ⟨peak: y → sort → reverse → take 1 ∥ e: ∑i y[i]² ∥ pair: ∑i,j y[i]*y[j]⟩",
+        "f(x) ←\n  y ← x → positive\n  ⟨hi: y → sort → reverse → take 2 ∥ sum: sum y ∥ n: length y⟩",
+        "f(x) ←\n  y ← x → positive\n  ⟨hi: y → sort → reverse → take 3 ∥ values: y⟩",
     ]
     .iter()
     .enumerate()
@@ -97,6 +100,36 @@ fn native() {
             inputs.push((0..n).map(|x| x * 19 % 37 - 17).collect());
         }
         writeln!(code, "#[test] fn compare_{i}(){{").unwrap();
+        if matches!(i,0|6|7) {
+            assert!(p.explain().contains("fused positive"));
+            code.push_str(r#"
+            let mut seed=17u64;
+            for n in 0..180 {
+                let mut xs:Vec<i64>=(0..n).map(|_|{
+                    seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    (seed>>48) as i64-30917
+                }).collect();
+                for shift in [0,1,2] {
+                    if shift==1 {xs.fill(5);}
+                    if shift==2 && n>=3 {xs.fill(i64::MIN);xs[..3].fill(7);}
+                    let oracle=checked(&xs);
+                    assert_eq!(kernel(&xs),oracle);
+                    if oracle.is_some() {
+                        assert_eq!(candidate::<0>(&xs),oracle);
+                        assert_eq!(candidate::<1>(&xs),oracle);
+                        assert_eq!(candidate::<2>(&xs),oracle);
+                        assert_eq!(candidate::<3>(&xs),oracle);
+                    }
+                }
+            }
+            for value in [i32::MAX as i64,i32::MAX as i64+1,1<<53,i64::MAX] {
+                let mut xs=[value;83];
+                assert_eq!(kernel(&xs),checked(&xs));
+                xs[82]=1;
+                assert_eq!(kernel(&xs),checked(&xs));
+            }
+            "#);
+        }else if i==8{assert!(!p.explain().contains("fused positive"));}
         for xs in inputs {
             let expected = p.reference(&xs).ok();
             writeln!(code, "assert_eq!(kernel(&{xs:?}).as_deref(),{expected:?});").unwrap();
