@@ -864,4 +864,20 @@
 1797709841691081	tessera-ib5	itc:AQ		item.create	bn-1jrt	{"kind":"goal","labels":["gpu"],"title":"79–88: optional GPU backend, F32 semantics, fusion, reductions and measured execution"}	blake3:-JS0B3Ng2-w_VUH9FafLohQY9yA-qZ_2GoCcDrxk9Jc
 1797709850250355	tessera-ib5	itc:AQ		item.move	bn-1jrt	{"state":"doing"}	blake3:rP21seN4hXqZHffe7iBv7Aksv_BU3LwPu7VtwjGkYAk
 1797709850253584	tessera-ib5	itc:AQ		item.assign	bn-1jrt	{"action":"assign","agent":"tessera-ib5"}	blake3:1iSXZraU68yCJtNUtjYgkG4J3YoiattSSY_gbhX4s6Q
+1797709895120362	tessera-dni	itc:AQ		item.create	bn-2a2m	{"kind":"goal","title":"Spikes 39–41: derive and verify recurrence plans and incremental updates"}	blake3:N6GudI0pEadlsDdGkf_gIcSJ0Zrajzma1etcFNQViBc
+1797709904269914	tessera-dni	itc:AQ		item.move	bn-2a2m	{"state":"doing"}	blake3:5MOVwGXrvmmrjQApmDZ7iBFT_FIKxetllC5qExHkgeQ
+1797709904273144	tessera-dni	itc:AQ		item.assign	bn-2a2m	{"action":"assign","agent":"tessera-dni"}	blake3:1tqYH5Hvg3d-t8VOSQ_RQxL92tWtlK5yvwkb6JM_HBY
+1797709917962567	tessera-dni	itc:AQ		item.create	bn-1crz	{"kind":"task","parent":"bn-2a2m","title":"39: derive sparse higher differences across linear window and lag graphs"}	blake3:6bCKY1TzRtgo7vR_WuokXSrm7Zw9xHBg5wQ1-4FbzG8
+1797709927516748	tessera-dni	itc:AQ		item.move	bn-1crz	{"state":"doing"}	blake3:8Fic02UJIuaD6Xo7UOq2jPql4csK67jpdHi1sk3rjCA
+1797709927529312	tessera-dni	itc:AQ		item.assign	bn-1crz	{"action":"assign","agent":"tessera-dni"}	blake3:pLnMrjvFPc0L7WGJAARG_Sqk5jXyCUNxarSpZgi-8Zo
+1797709927576127	tessera-dni	itc:AQ		item.create	bn-325g	{"kind":"task","parent":"bn-2a2m","title":"40: derive point edit updates from sparse differences"}	blake3:0B2zTE4jyMDwRdfCjwyPsuhsNW4MFcMddytkAGj6CvE
+1797709927625810	tessera-dni	itc:AQ		item.create	bn-6if4	{"kind":"task","parent":"bn-2a2m","title":"41: check recurrence candidates and select by workload cost"}	blake3:tz7VT0QtzDzQvi9DxLdsvCk9SOpi37Q1BVO34OUB7ZU
+1797709952038216	tessera-dni	itc:AQ		item.move	bn-325g	{"state":"doing"}	blake3:OLFXSEfx16X8A1MM6vezy6qSdgPJZQy-OQuD05v7OmQ
+1797709952041671	tessera-dni	itc:AQ		item.assign	bn-325g	{"action":"assign","agent":"tessera-dni"}	blake3:za2jKDc4lDAeAR3ISruGnfn3vxFt2d8VtuDvsTNWXu8
+1797709952080005	tessera-dni	itc:AQ		item.move	bn-6if4	{"state":"doing"}	blake3:UVB-kVo9HEU9UwYQ3ZsboYa7dqGwmHalzdo9dEDVpAo
+1797709952083975	tessera-dni	itc:AQ		item.assign	bn-6if4	{"action":"assign","agent":"tessera-dni"}	blake3:QxZxCRb6fGRS0ILAkZXpLM6ez8uoxs0TpwKfPbFZPWo
+1797710060634409	tessera-dni	itc:AQ		item.move	bn-1crz	{"reason":"Derived bounded shift polynomials and sparse differences through order six, with guarded suffix reconstruction and ordered fallback.","state":"done"}	blake3:OKwGJEVFTTDA7TtCv17XGPMOXn0OKXleiDUbZUm0itU
+1797710124602089	tessera-dni	itc:AQ		item.move	bn-325g	{"reason":"Live edit derives exact row deltas, checks entry and arithmetic guards, replays and rolls back errors. Tested 1000 edits and guard recovery.","state":"done"}	blake3:WFZvWDcTekb2J5V2MWE78xmtP-cTTE0dRaQw7rj7S6o
 1797710505393208	tessera-ib5	itc:AQ		item.move	bn-1jrt	{"reason":"Driver-JIT PTX, F32 and F64, fused maps, explicit tree reductions, broadcast, transpose, matrix products, optional cuBLAS and pointwise Real gradients tested on RTX 3090. Documented the supported subset and timed against Rust, CUDA CUB, PyTorch and cuBLAS. Frozen 50/50 within 2x.","state":"done"}	blake3:d_ZnWbGo5na9pMcIuiYPHUuWtlOcC_SewpiVIbSq7RA
+1797710513414729	tessera-dni	itc:AQ		item.move	bn-6if4	{"reason":"Independent impulse checker gates cost search, Lean verifies concrete orders and the general edit law, mutation rejected. Derived 247 µs vs 220 µs rolling Rust at 131072 elements.","state":"done"}	blake3:QEhOTPoSfwOQbUtTfKbw10Ysg6mcquq2jPIZ8uVjlxE
+1797710513418789	tessera-dni	itc:AQ		item.move	bn-2a2m	{"reason":"auto-completed: all children of bn-2a2m are done","state":"done"}	blake3:lyo2m5vY6rojpi_3m9Ok3_D6SFgj8GUXH-NHV2bPwSQ
