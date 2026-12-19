@@ -446,6 +446,32 @@ The [sweep](../src/inference/spec/trial.rs) tested both directions at quotas 1, 
 
 The [integration tests](../tests/frequency.rs) learned a family at quotas 2–5 and specialized it at 7 and 17. A separate Lean session reused one universal proof across 3, 7 and 17, with two concrete optimization proofs. Lean rejected both mismatched direction claims. The exported example also compiled independently under Lean 4.36.0 with warnings treated as errors.
 
+## Spike 19: multi-output synthesis
+
+```sh
+cargo run -q -- synth examples/frequency-summary.spec --input examples/prefixes.txt
+cargo run -q -- synth examples/frequency-summary.spec --enumerate --no-lean
+cargo test --release --lib record_sweep -- --nocapture
+cargo test --release --test record --test reuse -- --include-ignored
+cargo test --release --bin tessera composed_laws_and_mutations -- --ignored
+```
+
+The specification is a product of independent output relations over a common input domain. Each field must have exactly one valid vector for every admitted input. The compiler projects all requirements and the named field's promises into a single-output request. A failed field blocks source emission. Relations between fields, scalar outputs, imported helpers and automatic repair are outside this search.
+
+The [record synthesizer](../src/inference/spec/program/record.rs) merges identical operations with the same input slot, including literal quotas and rank directions. It emits bindings at fan-out points. After parsing the generated program, it checks the ordered output paths, operation count, unchanged clauses and forward safety. Search minimizes caller depth separately for each field. It does not optimize total graph cost across alternative solutions. A shared ranking with two different cutoffs currently retains the full rank because the bounded rewrite requires a single consumer.
+
+### What Lean checks
+
+The [matcher](../src/verification.rs) walks backward from each output and checks its own quota, promises and input bound. It groups eligible frequency branches by actual count-table slot. [Flow.sharedRanks](StableTop.lean) proves that reading one immutable table for any list of direction/quota requests produces the same ordered answers as defining the table separately for each request, including short failures. Every request with enough distinct keys also satisfies its frequency contract. The proof uses table equality and the ranking and take laws from Spike 18. It does not verify Rust graph extraction, evaluation counts, or a general graph rewriting algorithm.
+
+The example generates five claims: two universal field contracts, one shared-table claim and two bounded prefix equivalences. Separate tables remove the sharing claim. A missing tie guarantee or mismatched direction removes coverage for that field and the shared pair. Changing one quota within the common bound preserves the universal claims and changes one optimization obligation. The worker rejected variants using reversed input for the common table or promising the opposite direction. The exported plan also compiled independently with Lean 4.36.0 and warnings as errors.
+
+### Measurements
+
+The [example](../examples/frequency-summary.spec) used 8 forward candidates and 48 backward steps versus 77 enumerated candidates. The trace showed one count-table operation serving both ranks, reducing six graph operations to five. Runtime postcondition checks independently recount occurrences, so this is a graph operation count, not an end-to-end timing result.
+
+The [trial](../src/inference/spec/trial.rs) varied equal and opposite directions over eight quota pairs from 1 through 17. Both searches emitted identical source on all 16 requests (128 guided versus 1,208 enumerated forward candidates). Shared optimized and reference executions agreed with two independent reference pipelines on 9,960 admitted cases. Both forms excluded 12,392 cases. The test bank includes duplicate values, integer extremes, and inputs spanning the bounded rank threshold.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

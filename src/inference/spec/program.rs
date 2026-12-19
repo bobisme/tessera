@@ -97,6 +97,9 @@ impl Library {
         } else {
             synthesize(source)?.graph
         };
+        if g.outputs.len() != 1 {
+            return Err(format!("helper {name} requires a single vector output"));
+        }
         if !g.contracts.iter().any(|c| c.output.is_some()) {
             return Err(format!("helper {name} needs at least one output promise"));
         }

@@ -70,6 +70,34 @@ Tessera generates `f(xs) ← xs → frequencies → keysByCount(desc) → take 3
 
 Use `least-frequent-of input` and `frequency-nondecreasing` for the reverse frequency priority. First occurrence still wins ties. The [proof](verification/README.md#spike-18-stable-frequency-ranking) covers every quota with enough distinct input keys.
 
+### Synthesize several outputs together
+
+Name each output in its `ensures` clauses. All fields share the same `requires input` clauses. The [frequency summary](examples/frequency-summary.spec) requests both the most and least frequent keys:
+
+```sh
+cargo run -q -- spec examples/frequency-summary.spec
+cargo run -q -- synth examples/frequency-summary.spec --input examples/prefixes.txt
+```
+
+Tessera discovers a common count table and emits a local binding:
+
+```tessera
+f(xs) ←
+  counts ← xs → frequencies
+  ⟨ popular: counts → keysByCount(desc) → take 3
+    rare: counts → keysByCount(asc) → take 3 ⟩
+```
+
+The sample returns `⟨popular: [5, 3, -1], rare: [-1, 0, -2]⟩`. To see both branches reading the same slot, save the emitted program to a fresh file and inspect it:
+
+```sh
+cargo run -q -- synth examples/frequency-summary.spec --source > summary.tes
+cargo run -q -- inspect summary.tes examples/prefixes.txt
+cargo run -q -- plan summary.tes --lean
+```
+
+[Multi-output synthesis](verification/README.md#spike-19-multi-output-synthesis) currently supports independent integer-vector fields with primitive stages. Each field must have a complete specification. Field order follows first declaration. Imported helpers, learned libraries and `spec --repair` remain single-output features.
+
 ### Compose reusable helpers
 
 Give `synth` an [existing sort](examples/sort.tes) and a [header for sorted inputs](examples/first-three.spec):
@@ -279,7 +307,7 @@ cargo run -- spec examples/sort.tes
 cargo run -- spec examples/smallest-pair.spec
 ```
 
-`spec` examines declarations alone. It accepts a program with one `Int[]` output or a standalone header with the signature `Int[] → Int[]` and output name `result`. Use `spec -` to read from stdin. You can write the header before choosing an implementation:
+`spec` examines declarations alone. It accepts integer-vector results, including records of named vectors. A standalone header uses `result` for a single output or two or more distinct names for a record. Use `spec -` to read from stdin. You can write the header before choosing an implementation:
 
 ```tessera
 requires input length ≥ 2

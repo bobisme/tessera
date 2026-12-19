@@ -355,3 +355,7 @@
 1797664605951586	tessera-dni	itc:AQ		item.move	bn-3gd	{"state":"doing"}	blake3:OVzN379XRr5QPMZihQYAx3SXte8RqBbRveI7DzyBmmw
 1797664605956557	tessera-dni	itc:AQ		item.assign	bn-3gd	{"action":"assign","agent":"tessera-dni"}	blake3:wihw7Gl8SZpuxYwoK5OIKeBloRmEgTpGSyaC-xT-jb8
 1797664727940305	tessera-dni	itc:AQ		item.move	bn-3gd	{"reason":"Named vector fields are classified over one common input domain, independently synthesized and merged by typed operation and input slot. Reparse checks signatures, paths and safety. Record tests cover counts, aliases, diverging quotas and invalid declarations.","state":"done"}	blake3:0yRjc_Wl-5FB6yOu6RuYeIFFdZSva4dkEfCX6oon1oA
+1797664743687319	tessera-dni	itc:AQ		item.move	bn-12g	{"state":"doing"}	blake3:f7PgMb6rRZ_mvkMC09OWGCUxHsE01jz9kCSAUmxzGDU
+1797664743691931	tessera-dni	itc:AQ		item.assign	bn-12g	{"action":"assign","agent":"tessera-dni"}	blake3:J5uyV7P6BA6nuBKG0RfIY66g8LIABAGL79nBvrrxt_w
+1797664981088277	tessera-dni	itc:AQ		item.move	bn-12g	{"reason":"Lean checked two independent frequency contracts, table sharing for all requests and two concrete prefix rewrites. Two proof mutations rejected; exported plan compiled independently. 16 records matched 9960 admitted and 12392 excluded cases. All 102 release tests including Lean, Clippy, fmt and diff checks passed.","state":"done"}	blake3:Kiu3I_0RP3vv0rehleGcHef3BOWENRdBn-JwPyAfJAQ
+1797664981100793	tessera-dni	itc:AQ		item.move	bn-2z0	{"reason":"auto-completed: all children of bn-2z0 are done","state":"done"}	blake3:OYGzCRoRRpEf3ZL001zcOEWYvfoVCzohVzsL1Nu2wsk

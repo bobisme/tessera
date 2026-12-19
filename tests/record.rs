@@ -3,6 +3,30 @@ use tessera::{Library, Specification, parse, specification, synthesize};
 const SUMMARY: &str = include_str!("../examples/frequency-summary.spec");
 
 #[test]
+#[ignore = "requires Lean 4.36.0"]
+fn check_shared_proofs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("summary.tes");
+    let s = synthesize(SUMMARY).unwrap();
+    std::fs::write(&path, s.source).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["check", "--explain-reuse"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text}");
+    for label in [
+        "entry.popular (k=3)",
+        "entry.rare (k=3)",
+        "StableTop.Flow.sharedRanks",
+        "5 checked",
+    ] {
+        assert!(text.contains(label), "{text}");
+    }
+}
+
+#[test]
 fn share_the_count_table() {
     let s = synthesize(SUMMARY).unwrap();
     assert_eq!(
@@ -41,6 +65,7 @@ fn identical_and_diverging_paths() {
         .replace("nondecreasing", "nonincreasing");
     let alias = synthesize(&same).unwrap();
     assert_eq!((alias.search.stages, alias.search.shared), (3, 3));
+    assert!(Library::default().add("pair", &same).is_err());
     let split = synthesize(&same.replace("rare length = 3", "rare length = 2")).unwrap();
     assert_eq!((split.search.stages, split.search.shared), (4, 2));
     assert!(
@@ -79,4 +104,24 @@ fn every_field_must_be_complete() {
     .unwrap();
     assert!(weak.compare(&s.graph, None).is_err());
     assert!(s.graph.run(vec![1, 1, 2], false).is_err());
+}
+
+#[test]
+fn cli_source_is_atomic_and_portable() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["synth", "examples/frequency-summary.spec", "--source"])
+            .args(args)
+            .env("TESSERA_LEAN", "/missing/lean")
+            .output()
+            .unwrap()
+    };
+    let failed = run(&[]);
+    assert!(!failed.status.success() && failed.stdout.is_empty());
+    let plain = run(&["--no-lean"]);
+    assert!(plain.status.success());
+    assert_eq!(
+        String::from_utf8(plain.stdout).unwrap().trim_end(),
+        synthesize(SUMMARY).unwrap().source
+    );
 }

@@ -194,6 +194,79 @@ fn selection_corpus() -> Vec<Graph> {
 }
 
 #[test]
+fn record_sweep() {
+    let mut admitted = 0;
+    let mut excluded = 0;
+    let mut candidates = [0; 2];
+    for (a, b) in [
+        (1, 1),
+        (2, 3),
+        (3, 2),
+        (3, 3),
+        (4, 4),
+        (7, 3),
+        (16, 17),
+        (17, 16),
+    ] {
+        for same in [false, true] {
+            let mut header = include_str!("../../../examples/frequency-summary.spec")
+                .replace("≥ 3", &format!("≥ {}", a.max(b)))
+                .replace("popular length = 3", &format!("popular length = {a}"))
+                .replace("rare length = 3", &format!("rare length = {b}"));
+            if same {
+                header = header
+                    .replace("least-", "most-")
+                    .replace("nondecreasing", "nonincreasing");
+            }
+            let s = synthesize(&header).unwrap();
+            let control = Library::default().enumerate(&header).unwrap();
+            assert_eq!(s.source, control.source);
+            candidates[0] += s.candidates;
+            candidates[1] += control.candidates;
+            assert_eq!(s.graph.contract_sites().len(), 3);
+            let spec = record_header(&header).unwrap().unwrap();
+            let separate = spec
+                .outputs
+                .iter()
+                .map(|(name, _)| {
+                    synthesize(&field_header(&spec, name).unwrap())
+                        .unwrap()
+                        .graph
+                })
+                .collect::<Vec<_>>();
+            let extra = (0..32).map(|seed| {
+                (0..64)
+                    .map(|i| ((i * i + seed * i + seed) % 43) as i64 - 21)
+                    .collect::<Vec<_>>()
+            });
+            for xs in crate::check::inputs(&[i64::MIN, 0, 1, i64::MAX], 5).chain(extra) {
+                let mut keys = xs.clone();
+                keys.sort_unstable();
+                keys.dedup();
+                if keys.len() < a.max(b) {
+                    assert!(s.graph.admit(&xs).is_err());
+                    assert!(separate.iter().all(|g| g.admit(&xs).is_err()));
+                    excluded += 1;
+                    continue;
+                }
+                let expected = separate
+                    .iter()
+                    .map(|g| g.execute(xs.clone(), false).unwrap().pop().unwrap())
+                    .collect::<Vec<_>>();
+                for optimized in [false, true] {
+                    let values = s.graph.execute(xs.clone(), optimized).unwrap();
+                    for ((_, i), y) in s.graph.outputs.iter().zip(&expected) {
+                        assert_eq!(&values[*i], y, "{xs:?}");
+                    }
+                }
+                admitted += 1;
+            }
+        }
+    }
+    println!("records: {admitted} admitted, {excluded} excluded, guided/control {candidates:?}");
+}
+
+#[test]
 fn frequency_sweep() {
     let mut admitted = 0;
     let mut excluded = 0;
