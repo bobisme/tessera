@@ -176,7 +176,16 @@ impl Worker {
     }
 
     fn elaborate(&mut self, body: &str) -> io::Result<serde_json::Value> {
-        serde_json::to_writer(&mut self.input, body)?;
+        // Only compiler-generated compact arrays use the data path. Other
+        // batches stay quoted JSON strings, including multi-line exports.
+        if body.starts_with('[') {
+            if body.contains(['\n', '\r']) {
+                return Err(io::Error::other("expected one graph request"));
+            }
+            self.input.write_all(body.as_bytes())?;
+        } else {
+            serde_json::to_writer(&mut self.input, body)?;
+        }
         self.input.write_all(b"\n")?;
         self.input.flush()?;
         let mut line = String::new();
@@ -184,7 +193,10 @@ impl Worker {
             return Err(io::Error::other("worker stopped without a verdict"));
         }
         let reply: serde_json::Value = serde_json::from_str(&line)?;
-        if reply["ok"] != true || !reply["diagnostics"].is_array() {
+        if reply["ok"] != true
+            || !reply["diagnostics"].is_array()
+            || reply["direct"] != body.starts_with('[')
+        {
             return Err(io::Error::other(format!(
                 "Lean did not confirm the proof: {reply}"
             )));
@@ -790,9 +802,9 @@ impl LeanBackend {
     // under a reusable, location-independent operation receipt.
     pub fn certify_graph(&mut self, graph: &tessera::Graph) -> io::Result<Vec<String>> {
         self.initialize();
-        let reply = self.elaborate(&graph.certificate())?;
+        let reply = self.elaborate(&graph.graph_request())?;
         let deps: Vec<String> = serde_json::from_value(reply["rules"]["tesseraProof0"].clone())?;
-        if reply["version"] != "4.36.0" || !allowed_axioms(&deps) {
+        if reply["direct"] != true || reply["version"] != "4.36.0" || !allowed_axioms(&deps) {
             return Err(io::Error::other(
                 "unexpected Lean version or graph theorem axioms",
             ));
@@ -801,7 +813,7 @@ impl LeanBackend {
     }
 
     pub fn verify_selection(&mut self, graph: &tessera::Graph) -> Result<(), String> {
-        self.check_selection(&graph.checked_certificate()?)
+        self.check_selection(&graph.selection_request()?)
             .map(|_| ())
     }
 
@@ -813,6 +825,9 @@ impl LeanBackend {
     fn check_selection(&mut self, body: &str) -> Result<(u64, u64), String> {
         self.initialize();
         let reply = self.elaborate(body).map_err(|e| e.to_string())?;
+        if reply["direct"] != body.starts_with('[') {
+            return Err("unexpected certificate path".into());
+        }
         for name in ["tesseraProof0", "tesseraProof1"] {
             let deps: Vec<String> = serde_json::from_value(reply["rules"][name].clone())
                 .map_err(|_| format!("missing dependencies for {name}"))?;

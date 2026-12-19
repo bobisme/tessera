@@ -2,7 +2,8 @@
 //! Only numeric field bytes, slots, quotas and fixed constructors enter Lean.
 use super::{Claim, Graph, Op, VectorOp};
 use crate::numeric::Binary;
-use std::fmt::Write;
+use serde_json::{Value, json};
+use std::fmt::{self, Write};
 mod selection;
 
 struct Plan {
@@ -12,21 +13,77 @@ struct Plan {
     proof: String,
 }
 
-fn original(op: &Op, src: usize) -> String {
+// Keep one lowering for the portable text and direct kernel paths.
+#[derive(Clone, Copy)]
+enum Producer {
+    Vector(&'static str),
+    Keys(bool),
+}
+
+impl Producer {
+    fn data(self) -> Value {
+        match self {
+            Self::Vector(p) => json!(p),
+            Self::Keys(desc) => json!(desc),
+        }
+    }
+}
+
+impl fmt::Display for Producer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Vector(p) => write!(f, ".{p}"),
+            Self::Keys(d) => write!(f, "(.keys {d})"),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Instruction {
+    Full(Producer, usize),
+    Limit(Producer, usize, usize),
+    Take(usize, usize),
+    Opaque(u8, usize, usize),
+}
+
+impl Instruction {
+    fn data(self) -> Value {
+        match self {
+            Self::Full(p, i) => json!(["full", p.data(), i]),
+            Self::Limit(p, i, k) => json!(["limit", p.data(), i, k]),
+            Self::Take(i, k) => json!(["take", i, k]),
+            Self::Opaque(t, i, j) => json!(["op", t, i, j]),
+        }
+    }
+}
+
+impl fmt::Display for Instruction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Full(p, i) => write!(f, ".full {p} {i}"),
+            Self::Limit(p, i, k) => write!(f, ".limit {p} {i} {k}"),
+            Self::Take(i, k) => write!(f, ".take {i} {k}"),
+            Self::Opaque(t, i, j) => write!(f, ".op {t} {i} {j}"),
+        }
+    }
+}
+
+fn original(op: &Op, src: usize) -> Instruction {
+    use Instruction::*;
     match op {
         Op::Indexed(_) | Op::Abs | Op::Sign => {
             unreachable!("composite graphs cannot issue selection certificates")
         }
-        Op::Sort => format!(".full .sort {src}"),
-        Op::Reverse => format!(".full .rev {src}"),
-        Op::Positive => format!(".full .pos {src}"),
-        Op::KeysByCount { descending } => format!(".full (.keys {descending}) {src}"),
-        Op::Take(k) => format!(".take {src} {k}"),
+        Op::Sort => Full(Producer::Vector("sort"), src),
+        Op::Reverse => Full(Producer::Vector("rev"), src),
+        Op::Positive => Full(Producer::Vector("pos"), src),
+        Op::KeysByCount { descending } => Full(Producer::Keys(*descending), src),
+        Op::Take(k) => Take(src, *k),
         // Unary opaque nodes repeat their input on the second edge.
-        Op::Frequencies => format!(".op 0 {src} {src}"),
-        Op::Product => format!(".op 1 {src} {src}"),
-        Op::Sum => format!(".op 2 {src} {src}"),
-        Op::Length => format!(".op 3 {src} {src}"),
+        Op::Frequencies => Opaque(0, src, src),
+        Op::Product => Opaque(1, src, src),
+        Op::Sum => Opaque(2, src, src),
+        Op::Length => Opaque(3, src, src),
         Op::Binary(op, rhs) => {
             let tag = match op {
                 Binary::Add => 4,
@@ -34,24 +91,23 @@ fn original(op: &Op, src: usize) -> String {
                 Binary::Mul => 6,
                 Binary::Div => 7,
             };
-            format!(".op {tag} {src} {rhs}")
+            Opaque(tag, src, *rhs)
         }
     }
 }
 
-fn optimized(claim: Claim, src: usize) -> String {
+fn optimized(claim: Claim, src: usize) -> Instruction {
     match claim {
-        Claim::StablePrefix { candidate, .. } => format!(
-            ".limit (.keys {}) {src} {}",
-            candidate.descending, candidate.k
-        ),
+        Claim::StablePrefix { candidate, .. } => {
+            Instruction::Limit(Producer::Keys(candidate.descending), src, candidate.k)
+        }
         Claim::VectorPrefix { op, limit, .. } => {
             let p = match op {
                 VectorOp::Sort => "sort",
                 VectorOp::Reverse => "rev",
                 VectorOp::Positive => "pos",
             };
-            format!(".limit .{p} {src} {limit}")
+            Instruction::Limit(Producer::Vector(p), src, limit)
         }
         _ => unreachable!("only executable prefix choices"),
     }
@@ -70,11 +126,35 @@ impl Graph {
         self.proof_plan(true).equivalence()
     }
 
-    fn proof_plan(&self, tactics: bool) -> Plan {
+    fn instructions(&self) -> impl Iterator<Item = (Instruction, Instruction)> + '_ {
         let mut choices = vec![None; self.nodes.len()];
         for site in self.obligations() {
             choices[site.producer - 1] = Some(site.claim);
         }
+        self.nodes.iter().zip(choices).map(|(node, choice)| {
+            let op = original(&node.op, node.source);
+            (op, choice.map_or(op, |c| optimized(c, node.source)))
+        })
+    }
+
+    fn graph_data(&self) -> Vec<Value> {
+        let (before, after): (Vec<_>, Vec<_>) = self
+            .instructions()
+            .map(|(a, b)| (a.data(), b.data()))
+            .unzip();
+        vec![
+            json!(self.outputs),
+            Value::Array(before),
+            Value::Array(after),
+        ]
+    }
+
+    /// Closed graph data for Lean's kernel replay protocol.
+    pub fn graph_request(&self) -> String {
+        Value::Array(self.graph_data()).to_string()
+    }
+
+    fn proof_plan(&self, tactics: bool) -> Plan {
         let fields = self
             .outputs
             .iter()
@@ -88,21 +168,18 @@ impl Graph {
         } else {
             String::from("Graph.checked ops s rfl\n")
         };
-        for (node, choice) in self.nodes.iter().zip(choices) {
-            let op = original(&node.op, node.source);
+        for (op, replacement) in self.instructions() {
             if tactics {
-                let rule = match (&node.op, choice) {
-                    (_, Some(_)) => "limit rfl",
-                    (Op::Take(_), _) => "take (by decide)",
-                    (Op::KeysByCount { .. } | Op::Sort | Op::Reverse | Op::Positive, _) => {
-                        "full rfl"
-                    }
-                    _ => "op rfl rfl",
+                let rule = match replacement {
+                    Instruction::Limit(..) => "limit rfl",
+                    Instruction::Take(..) => "take (by decide)",
+                    Instruction::Full(..) => "full rfl",
+                    Instruction::Opaque(..) => "op rfl rfl",
                 };
                 writeln!(proof, "  apply Graph.Cert.{rule}").unwrap();
             }
-            after.push(choice.map_or_else(|| op.clone(), |c| optimized(c, node.source)));
-            before.push(op);
+            after.push(replacement.to_string());
+            before.push(op.to_string());
         }
         if tactics {
             proof.push_str("  exact Graph.Cert.done (by decide)\n");

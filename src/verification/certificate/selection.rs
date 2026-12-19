@@ -122,9 +122,7 @@ impl Graph {
         ))
     }
 
-    /// The entry specification is data. Lean computes the reference trace
-    /// and checks the named goals, then transports the result by equivalence.
-    pub fn checked_certificate(&self) -> Result<String, String> {
+    fn selection_bounds(&self) -> Result<Vec<(&'static str, usize)>, String> {
         use Predicate::*;
         let mut bounds = vec![];
         for c in self.contracts.iter().filter(|c| c.output.is_none()) {
@@ -134,8 +132,41 @@ impl Graph {
                 DistinctCount(n) => ("distinct", n),
                 _ => return Err(format!("unsupported certified input clause: {}", c.text)),
             };
-            bounds.push(format!("(.{domain}, {n})"));
+            bounds.push((domain, n));
         }
+        Ok(bounds)
+    }
+
+    /// Extend the graph request with every entry bound and ordered goal.
+    pub fn selection_request(&self) -> Result<String, String> {
+        use serde_json::{Value, json};
+        let bounds = self.selection_bounds()?;
+        let mut goals = vec![];
+        for (name, slot) in &self.outputs {
+            let (k, goal) = self.goal(name, *slot)?;
+            goals.push(match goal {
+                Goal::Frequency(d) => json!([name, k, "frequency", d]),
+                Goal::Pick {
+                    filtered,
+                    largest,
+                    desc,
+                } => json!([name, k, "pick", filtered, largest, desc]),
+            });
+        }
+        let mut data = self.graph_data();
+        data.push(json!(bounds));
+        data.push(Value::Array(goals));
+        Ok(Value::Array(data).to_string())
+    }
+
+    /// The entry specification is data. Lean computes the reference trace
+    /// and checks the named goals, then transports the result by equivalence.
+    pub fn checked_certificate(&self) -> Result<String, String> {
+        let bounds = self
+            .selection_bounds()?
+            .into_iter()
+            .map(|(domain, n)| format!("(.{domain}, {n})"))
+            .collect::<Vec<_>>();
         let mut goals = vec![];
         for (name, slot) in &self.outputs {
             let (k, goal) = self.goal(name, *slot)?;
