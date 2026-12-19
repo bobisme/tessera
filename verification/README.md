@@ -1,6 +1,8 @@
-# Checks behind the second part of `notes/brainstorm.md`
+# Checks behind `notes/brainstorm.md`
 
-Ten Python scripts. Each tests one mathematical claim that the brainstorm leans on, against a plain baseline, and prints what it found. They are experiments about the mathematics. None of them runs Tessera, and there is still no Tessera compiler or benchmark.
+[Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
+
+## Checks behind part two
 
 Run any of them from the repository root:
 
@@ -46,7 +48,7 @@ uv run --python 3.12 verification/09_lawful_numbers.py
 uv run --python 3.12 verification/10_assumption_labels.py
 ```
 
-The whole set runs in under a minute.
+The first ten scripts ran in under a minute.
 
 ## What these checks do not show
 
@@ -55,3 +57,96 @@ The whole set runs in under a minute.
 - Days 9, 10 and 12 are not reimplemented. The brainstorm's remarks about them are untested.
 - The law miner works on one-argument pipelines over integer arrays. Binary operations, rank and floats are out of scope.
 - The parsing share in script 07 rests on a hand classification of lines, listed in the script.
+
+## Checks behind part three
+
+From the repository root, with no puzzle inputs or sibling repositories required:
+
+```sh
+uv run --python 3.12 verification/11_questions.py
+uv run --python 3.12 verification/12_ties.py
+uv run --python 3.12 verification/13_square_edits.py
+lean verification/SquareEdits.lean
+```
+
+Lean uses only `Std`. Tested with Lean 4.36.0 (`mise x lean@4.36.0 -- lean verification/SquareEdits.lean`). As above, `uv` resolves each script's dependencies. Run Python with assertions enabled.
+
+### 11 — Which question distinguishes the candidates?
+
+This reuses 01's vocabulary, seed, input bank, error sentinel and range limit. It needs `z3-solver` to load 01 and uses PySAT's CaDiCaL solver for minimum column selection. The result type is known. Each distinct row has equal weight.
+
+- Of 150 inputs, greedy separation uses 18. SAT rules out 14 and finds 15. One witness in zero-based bank order: `0 1 3 7 18 20 28 53 81 86 88 99 110 125 130`. The script checks the projection directly. The lower bound trusts the SAT solver.
+- Over all 150 inputs, choosing the next full-output example adaptively takes a mean of 1.984 queries and at most 7. On the 15 selected inputs, yes/no tests of a scalar, length or end cell attain the binary tree lower bound: 46,786 total questions over 3,914 array rows and 16,444 over 1,541 scalar rows. Every row is replayed.
+- On a fresh bank (seed 99; 150 arrays of lengths 0–14 with elements from −9 to 12), 17 programs diverge from the chosen representatives of four classes. This is finite identification. No model or human performance is measured.
+
+To play, pick a pipeline of at most four steps from `OPS` in 01 and give its result type:
+
+```sh
+uv run --python 3.12 verification/11_questions.py --play array
+uv run --python 3.12 verification/11_questions.py --play scalar
+```
+
+Try `sort` or `sum`. Steps operate left to right; indices are zero-based, rotation is one place left, `grade` returns the stable ascending sorting indices, and `iota` is the range starting at zero. Missing cells and errors answer “no”. An out-of-vocabulary program or a mistaken answer can lead to a spurious match.
+
+### 12 — Which tie decisions are observable?
+
+The four implementations in 02 give four ordered prefixes on the six-element example and four products on the eight-element example. Separately, the script generates all count vectors in `{0,1,2,3}⁶` on keys `−3…2`, drops absent keys, tries both directions and every `k` from zero to one beyond the key count. It checks the shortcut and its witnesses against all legal orders. Of 53,248 cases, 12,824 have certain prefixes, 18,564 more have certain products, 13,668 have ambiguous products and 8,192 fail `take`. The converse for products fails with wrapping arithmetic.
+
+### 13 — What would a patch change?
+
+Every pair of base and flip mask on a 3×3 grid is checked against 08's independent directed-edge count. Another 1,000 random rectangles (seed 13) also exercise the sequential update baseline. The benchmark uses a separate seed, 2026, and samples 1,290 distinct cells from a 141×141 board. It compares patches of 1, 4, 16, 64 and 256 distinct cells to sequential toggles and 08's NumPy `edge_first`. Each timing is the median per call across five batches after warm-up. Boards for NumPy are prepared outside the timer. The break-even estimate charges the entire index build against the saving per preview over the faster baseline. Timings depend on the machine.
+
+`SquareEdits.lean` proves the ordered finite-difference expansion by induction, the per-square Boolean difference rules by exhaustive decision, and the diagonal recovery identities by integer arithmetic. It does not verify the Python implementation, the search in 11 or the timings.
+
+## Checks behind part four
+
+```sh
+lean verification/SortLaws.lean
+```
+
+Tested with `mise x lean@4.36.0 -- lean verification/SortLaws.lean`, using only `Std`. The file prints the axioms used by each theorem (`propext`, `Quot.sound`).
+
+- `realizable`: every finite list admits a permutation sorted by its integer key.
+- `determines_iff`: all such permutations agree on a row-wise projection exactly when tied rows agree on that projection.
+- `replacePlan`: two conforming implementations are interchangeable under that projection given the tie condition. The file also checks that the key projection is always determined and exhibits an input where original positions are ambiguous.
+
+The proof covers the list model. It assumes both implementations meet their contracts in `replacePlan`; it does not verify an array compiler, resource use, or either external language.
+
+## Checks behind part five
+
+From the repository root, using only the Python standard library (no puzzle inputs or third-party packages required):
+
+```sh
+python3 verification/14_observer_egraph.py
+python3 verification/15_layout_swizzle.py
+python3 verification/16_compressed_arrays.py
+python3 verification/17_padic_solve.py
+python3 verification/18_parallel_recurrences.py
+python3 verification/19_lp_bounds_and_ec2.py
+```
+
+(Each script also declares PEP 723 metadata and runs with `uv run --python 3.12`.)
+
+### 14 — Observer-quotiented e-graphs
+
+Checks the diamond sequence observer lattice (`Exact > Multiset > {Set, Length} > NonEmpty > Dead`) and scalar chain (`SExact > SMod64 > SDead`) across 18 primitives on 8,040 random equivalence pairs. Verifies that 8 local quotient identities derive 20 single-step and 86 two-step elimination laws automatically, that guarded merges in `Multiset` never leak to sibling `Exact` pins on a shared DAG, that `SMod64` eliminates inner wraps without touching `SExact`, and that strict error semantics preserve partial `div2_unsafe -> len` while still dropping upstream `rev` and `dedup` where sound.
+
+### 15 — Hierarchical layout algebra and `𝔽₂` swizzling
+
+Checks CuTe `coalesce`, `compose`, `complement`, `logical_divide`, and `right_inverse` on 361 power-of-two layouts and 4×4 tilings of 16×16 matrices, then measures non-admissible strided compositions (`A = (4,4):(1,10) ∘ B = (5):(3)` and 500 random non-power-of-two cases). On a 32×32 tile with 32 banks, verifies the `𝔽₂` rank theorem against explicit warp bank-conflict counts, proves over all 120 permutations of 5 bits that `rank(I + P) ≤ 4` (so 5-tap bit permutations cannot eliminate diagonal conflicts), and exhibits a 6-tap involution with 1× (zero) conflicts across rows, columns, 4×8 and 8×4 tiles, main diagonals, and anti-diagonals.
+
+### 16 — Reversible-monoid SLPs and wavelet matrices
+
+Checks `M × Mᵒᵖ` involutive monoid summaries across four monoids (sum/count/min/max, Kadane max-subarray, polynomial rolling hash, and a 2-state DFA word counter) against materialized arrays on 200 random slices, then reduces a `10⁵⁰`-element slice inside a `1.01 × 10¹⁰²`-element DAG in ~1.7 ms. Checks a pure-Python wavelet matrix (`access`, `rank`, `select`, `quantile`, and 2D range count) against brute force and measures its build and slice-median break-even on `n = 50,000` (`b = 12`).
+
+### 17 — Dixon `p`-adic lifting for exact rational systems
+
+Compares exact `Fraction` Gaussian elimination against Dixon `p`-adic lifting (`p = 2³¹ − 1`) with Wang rational reconstruction and early-exit exact certification on dense integer systems (`n = 15, 30, 50, 75`), lifts a dual Fredholm certificate from the same mod-`p` LU factors, compares against float64 on a 14×14 scaled Hilbert matrix, and tests a sparse 150-variable Day-7-style network where plain sparse `ℚ` elimination wins on constant factors.
+
+### 18 — Synchronizing DFA scans and parallel Newton (DEER)
+
+Checks binary-tree parallel monoid reduction of a 6-state lexer against sequential lexing on 5,217 characters, measures image-size collapse across chunk lengths 4–256, and exhibits an 800-character input stuck at 3 live states. Implements exact `O(log T)` parallel affine prefix scans for 1D and 2D DEER Newton iteration on `T = 4,096` steps (gated GRU cell and damped nonlinear pendulum) and verifies divergence on the chaotic logistic map (`r = 3.9`, `T = 200`).
+
+### 19 — `LpBound` cardinality bounds and `EC²` active disambiguation
+
+Verifies `ℓₚ`-norm Shannon/Hölder cardinality bounds for 2-paths, triangles (continuous `p ∈ [1, 2]` family), and 4-cycles against exact counts and AGM across 3,000 random graphs (0 underestimates), including grids, triangulated meshes, skewed power-law graphs, and disjoint-hub anti-correlated joins. Compares exact expected query cost of online `EC²` against naive Generalized Binary Search, uniform splitting, and exact Bayes-optimal DP on an equivalence-class trap and 300 random Zipf-prior, variable-cost instances.
