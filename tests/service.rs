@@ -449,5 +449,7 @@ fn session_round_trips() {
 }
 #[path = "service/optimizer.rs"]
 mod optimizer;
+#[path = "service/program.rs"]
+mod program;
 #[path = "service/refine.rs"]
 mod refine;

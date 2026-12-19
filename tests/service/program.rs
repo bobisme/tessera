@@ -1,0 +1,211 @@
+use super::*;
+
+const METHOD: &str = "tessera/program";
+const OPEN: &str = include_str!("../../examples/shortlist.spec");
+
+fn resume(r: &Value, action: &str) -> Value {
+    json!({"job":r["job"],"turn":r["turn"],"action":action})
+}
+
+#[test]
+fn checkpoints_reject_stale_and_invalid_decisions() {
+    let mut c = Client::start("serve", false);
+    let start = c.call(METHOD, json!({"spec":OPEN,"budgetMs":0}));
+    assert_eq!(start["status"], "paused");
+    assert_eq!(start["steps"], 0);
+    let q = c.call(METHOD, resume(&start, "continue"));
+    assert_eq!(q["field"], "shortlist");
+    assert_eq!(
+        c.rpc(METHOD, resume(&start, "continue"))["error"]["code"],
+        -32021
+    );
+    assert_eq!(
+        c.rpc(METHOD, resume(&q, "approve"))["error"]["code"],
+        -32602
+    );
+    let mut bad = resume(&q, "answer");
+    bad["output"] = json!([9]);
+    bad["budgetMs"] = json!(0);
+    assert!(c.rpc(METHOD, bad).get("error").is_some());
+    let mut answer = resume(&q, "answer");
+    answer["output"] = q["answers"][0]["output"].clone();
+    let review = c.call(METHOD, answer);
+    assert_eq!(review["status"], "approval");
+    assert_eq!(
+        review["additions"],
+        json!([
+            "ensures shortlist most-frequent-of input",
+            "ensures shortlist frequency-nonincreasing"
+        ])
+    );
+    assert!(
+        review["spec"]
+            .as_str()
+            .unwrap()
+            .starts_with(OPEN.trim_end())
+    );
+    let mut edited = resume(&review, "approve");
+    edited["spec"] = json!(SPEC);
+    assert_eq!(c.rpc(METHOD, edited)["error"]["code"], -32602);
+    let mut approve = resume(&review, "approve");
+    approve["maxSteps"] = json!(1);
+    let paused = c.call(METHOD, approve);
+    assert_eq!(paused["next"], "certify");
+    assert_eq!(
+        c.rpc(METHOD, resume(&paused, "continue"))["error"]["code"],
+        -32010
+    );
+    assert_eq!(
+        c.call(METHOD, resume(&paused, "cancel"))["status"],
+        "cancelled"
+    );
+    assert_eq!(
+        c.rpc(METHOD, resume(&paused, "continue"))["error"]["code"],
+        -32020
+    );
+    assert_eq!(
+        c.call("tessera/open", json!({"text":"f(x) ← x"}))["revision"],
+        1
+    );
+    c.finish();
+}
+
+#[test]
+fn independent_fields_and_blocked_jobs() {
+    let mut c = Client::start("serve", false);
+    let both = OPEN
+        .lines()
+        .filter(|l| !l.contains("extended most") && !l.contains("extended frequency"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let q = c.call(METHOD, json!({"spec":both}));
+    let other = c.call(METHOD, json!({"spec":OPEN}));
+    let mut a = resume(&q, "answer");
+    a["output"] = q["answers"][1]["output"].clone();
+    let q2 = c.call(METHOD, a);
+    assert_eq!(q2["field"], "extended");
+    assert_eq!(
+        c.call(METHOD, resume(&other, "cancel"))["status"],
+        "cancelled"
+    );
+    let mut a = resume(&q2, "answer");
+    a["output"] = q2["answers"][0]["output"].clone();
+    let review = c.call(METHOD, a);
+    assert_eq!(review["additions"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        review["additions"][0],
+        "ensures shortlist least-frequent-of input"
+    );
+    assert_eq!(
+        review["additions"][2],
+        "ensures extended most-frequent-of input"
+    );
+    c.call(METHOD, resume(&review, "cancel"));
+    let unsupported = c.call(
+        METHOD,
+        json!({"spec":include_str!("../../examples/first-three.spec")}),
+    );
+    assert_eq!(unsupported["reason"], "unsupportedCertification");
+    let q = c.call(
+        METHOD,
+        json!({"spec":"requires input length ≥ 2\nensures result length = 2"}),
+    );
+    let mut a = resume(&q, "answer");
+    a["output"] = json!([0, 2]);
+    let r = c.call(METHOD, a);
+    assert_eq!(r["reason"], "noMatch");
+    assert!(r.get("text").is_none());
+    assert_eq!(c.rpc(METHOD, resume(&q, "cancel"))["error"]["code"], -32020);
+    c.finish();
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn end_to_end_program() {
+    let mut c = Client::start("serve", true);
+    let q = c.call(METHOD, json!({"spec":OPEN,"export":true}));
+    let mut a = resume(&q, "answer");
+    a["output"] = json!([1, 2, 3]);
+    let review = c.call(METHOD, a);
+    let mut approve = resume(&review, "approve");
+    approve["maxSteps"] = json!(2);
+    let paused = c.call(METHOD, approve);
+    assert_eq!(paused["next"], "optimize");
+    assert!(
+        c.rpc("tessera/inspectGraph", json!({"revision":1}))
+            .get("error")
+            .is_some()
+    );
+    let r = c.call(METHOD, resume(&paused, "continue"));
+    assert_eq!(r["status"], "done", "{r}");
+    assert_eq!(r["spec"], review["spec"]);
+    assert_eq!(r["head"], 2);
+    assert_eq!(r["optimization"]["equivalence"]["status"], "equivalent");
+    let info = c.call("tessera/inspectGraph", json!({"revision":2}));
+    assert_eq!(info["head"], 2);
+    assert_eq!(info["selectionCertified"], true);
+    assert_eq!(info["text"], r["text"]);
+    let output = c.call("tessera/run", json!({"revision":2,"input":q["input"]}));
+    assert_eq!(output["fields"][0], json!(["shortlist", [1, 2, 3]]));
+    assert_eq!(
+        output["fields"][1],
+        json!(["extended", [1, 2, 3, 4, 5, 6, 7]])
+    );
+    assert_eq!(
+        c.rpc(METHOD, resume(&paused, "continue"))["error"]["code"],
+        -32020
+    );
+    let base = c.call(METHOD, json!({"spec":SPEC,"maxCandidates":0}));
+    assert_eq!(base["revision"], base["baseline"]);
+    assert_eq!(base["optimization"]["reason"], "budget");
+    assert!(base.get("certificate").is_none());
+    let mut times = vec![];
+    for k in 6..=16 {
+        for small in 1..=3 {
+            let spec = OPEN
+                .replace('3', &small.to_string())
+                .replace('7', &k.to_string());
+            let start = Instant::now();
+            let q = c.call(METHOD, json!({"spec":spec}));
+            let mut a = resume(&q, "answer");
+            a["output"] = q["answers"][0]["output"].clone();
+            let review = c.call(METHOD, a);
+            let result = c.call(METHOD, resume(&review, "approve"));
+            times.push(start.elapsed());
+            assert_eq!(result["optimization"]["status"], "improved", "{result}");
+            assert_eq!(result["optimization"]["after"]["boundedEntries"], k);
+        }
+    }
+    times.sort();
+    println!(
+        "33 warm three-request programming runs median {:?}, p95 {:?}",
+        times[16], times[31]
+    );
+    c.finish();
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new("lean")
+            .current_dir(dir.path())
+            .env("LEAN_PATH", dir.path())
+            .arg("-DwarningAsError=true")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    std::fs::write(
+        dir.path().join("StableTop.lean"),
+        include_str!("../../verification/StableTop.lean"),
+    )
+    .unwrap();
+    run(&["-o", "StableTop.olean", "StableTop.lean"]);
+    for key in ["certificate", "equivalenceCertificate"] {
+        std::fs::write(dir.path().join("Replay.lean"), r[key].as_str().unwrap()).unwrap();
+        run(&["Replay.lean"]);
+    }
+}
