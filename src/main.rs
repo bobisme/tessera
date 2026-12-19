@@ -276,7 +276,8 @@ fn learn(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn synth(args: &[String]) -> Result<ExitCode, String> {
-    const USAGE: &str = "usage: tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate]";
+    const USAGE: &str = "usage: tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]";
+    let mut branches = false;
     let mut certify = false;
     let mut export = false;
     let mut fresh = false;
@@ -293,6 +294,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         match arg.as_str() {
             "--source" if !raw => raw = true,
             "--certify" if !certify => certify = true,
+            "--branch-proofs" if !branches => branches = true,
             "--certificate" if !export => export = true,
             "--enumerate" if !enumerate && !local => enumerate = true,
             "--no-joint" if !local && !enumerate => local = true,
@@ -314,6 +316,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
     let path = path.ok_or(USAGE)?;
     if (path == "-" && sample == Some("-"))
         || (certify && !proof)
+        || (branches && !certify && !export)
         || (export && (raw || certify || fresh || !proof || sample.is_some()))
     {
         return Err(USAGE.into());
@@ -337,7 +340,11 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
     }
     .map_err(|e| format!("{path}: {e}"))?;
     if export {
-        let script = s.graph.incremental_certificate()?;
+        let script = if branches {
+            s.graph.incremental_certificate()?
+        } else {
+            s.graph.checked_certificate()?
+        };
         println!("import StableTop\n{script}#print axioms tesseraProof1");
         return Ok(ExitCode::SUCCESS);
     }
@@ -347,11 +354,12 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         .map_err(|e| format!("Sample failed: {e}"))?;
     let mut backend = worker::LeanBackend::persistent(fresh);
     let reuse = if certify {
-        Some(
-            backend
-                .certify_selection(&s.graph)
-                .map_err(|e| format!("Selection certificate unconfirmed: {e}"))?,
-        )
+        let checked = if branches {
+            backend.certify_selection(&s.graph).map(Some)
+        } else {
+            backend.verify_selection(&s.graph).map(|()| None)
+        };
+        checked.map_err(|e| format!("Selection certificate unconfirmed: {e}"))?
     } else {
         None
     };
@@ -369,8 +377,10 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         let ui = Terminal::stdout();
         ui.file(if path == "-" { "stdin" } else { path });
         ui.synthesis(&s, report.as_ref());
-        if let Some((hits, total)) = reuse {
+        if certify {
             ui.success("Lean 4.36.0 certified optimized execution and every output promise for all admitted inputs (list model).");
+        }
+        if let Some((hits, total)) = reuse {
             ui.note(&format!("Selection proofs reused: {hits}/{total}. Lean rechecked the proof terms and graph connections."));
         }
         if let Some(result) = output {
@@ -409,7 +419,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     if !(2..=3).contains(&args.len())
         || !matches!(
             args[0].as_str(),

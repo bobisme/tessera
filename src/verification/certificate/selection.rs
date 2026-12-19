@@ -14,6 +14,15 @@ enum Stage {
     Presented,
 }
 
+enum Goal {
+    Pick {
+        filtered: bool,
+        largest: bool,
+        desc: bool,
+    },
+    Frequency(bool),
+}
+
 impl Graph {
     // Normalize away slots, names and quotas. The link instantiates k with
     // the current quota, supplies the bound and checks the concrete trace.
@@ -73,7 +82,7 @@ impl Graph {
         Ok((name, body))
     }
 
-    fn goal(&self, name: &str, slot: usize, index: usize) -> Result<String, String> {
+    fn goal(&self, name: &str, slot: usize) -> Result<(usize, Goal), String> {
         use Predicate::*;
         let clauses = self
             .contracts
@@ -98,19 +107,57 @@ impl Graph {
             {
                 return Err(unsupported());
             }
-            return Ok(format!(
-                "(y{index}.length = {k} ∧ FrequencyResult {most} xs y{index})"
-            ));
+            return Ok((*k, Goal::Frequency(most)));
         }
         let filtered = clauses.contains(&SmallestPositive) || clauses.contains(&LargestPositive);
         let largest = clauses.contains(&Largest) || clauses.contains(&LargestPositive);
         let desc = clauses.contains(&Desc);
-        let base = if filtered {
-            "(xs.filter positive)"
-        } else {
-            "xs"
-        };
-        Ok(format!("Flow.Pick {base} y{index} {k} {largest} {desc}"))
+        Ok((
+            *k,
+            Goal::Pick {
+                filtered,
+                largest,
+                desc,
+            },
+        ))
+    }
+
+    /// The entry specification is data. Lean computes the reference trace
+    /// and checks the named goals, then transports the result by equivalence.
+    pub fn checked_certificate(&self) -> Result<String, String> {
+        use Predicate::*;
+        let mut bounds = vec![];
+        for c in self.contracts.iter().filter(|c| c.output.is_none()) {
+            let (domain, n) = match c.predicate {
+                AtLeast(n) => ("input", n),
+                PositiveCount(n) => ("positives", n),
+                DistinctCount(n) => ("distinct", n),
+                _ => return Err(format!("unsupported certified input clause: {}", c.text)),
+            };
+            bounds.push(format!("(.{domain}, {n})"));
+        }
+        let mut goals = vec![];
+        for (name, slot) in &self.outputs {
+            let (k, goal) = self.goal(name, *slot)?;
+            let data = match goal {
+                Goal::Frequency(most) => format!(".frequency {most}"),
+                Goal::Pick {
+                    filtered,
+                    largest,
+                    desc,
+                } => format!(".pick {filtered} {largest} {desc}"),
+            };
+            goals.push(format!("({:?}, {k}, {data})", name.as_bytes()));
+        }
+        let plan = self.proof_plan(false);
+        Ok(format!(
+            "{}\ntheorem tesseraProof1 :\n    Graph.Selection.Certified [{}]\n      [{}]\n      [{}]\n      [{}] :=\n  Graph.Selection.certified tesseraProof0 rfl\n",
+            plan.equivalence(),
+            bounds.join(", "),
+            goals.join(", "),
+            plan.fields,
+            plan.after
+        ))
     }
 
     /// A successful certificate entails existence, in field order, on the
@@ -148,7 +195,24 @@ impl Graph {
         for (i, (name, slot)) in self.outputs.iter().enumerate() {
             vars.push(format!("y{i}"));
             results.push(format!("({:?}, .vec y{i})", name.as_bytes()));
-            goals.push(self.goal(name, *slot, i)?);
+            let (k, goal) = self.goal(name, *slot)?;
+            goals.push(match goal {
+                Goal::Frequency(most) => {
+                    format!("(y{i}.length = {k} ∧ FrequencyResult {most} xs y{i})")
+                }
+                Goal::Pick {
+                    filtered,
+                    largest,
+                    desc,
+                } => {
+                    let base = if filtered {
+                        "(xs.filter positive)"
+                    } else {
+                        "xs"
+                    };
+                    format!("Flow.Pick {base} y{i} {k} {largest} {desc}")
+                }
+            });
             values.push(format!("v{slot}"));
             proofs.push(format!("p{slot}"));
         }

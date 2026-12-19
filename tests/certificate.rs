@@ -16,6 +16,14 @@ fn synthesis_export_and_atomic_failure() {
     assert!(export.status.success());
     let text = String::from_utf8(export.stdout).unwrap();
     assert!(text.starts_with("import StableTop\n"));
+    assert!(text.contains("Graph.Selection.Certified [(.distinct, 7)]"));
+    assert!(text.contains("], 3, .frequency true)"));
+    assert!(text.contains("], 7, .frequency true)"));
+    assert!(text.contains("Graph.Selection.certified tesseraProof0 rfl"));
+    assert!(!text.contains(":= by"));
+    let control = run(&[joint, "--certificate", "--branch-proofs"]);
+    assert!(control.status.success());
+    let text = String::from_utf8(control.stdout).unwrap();
     assert_eq!(text.matches("-- tessera:branch ").count(), 1);
     assert!(text.contains("y0.length = 3 ∧ FrequencyResult true xs y0"));
     assert!(text.contains("y1.length = 7 ∧ FrequencyResult true xs y1"));
@@ -23,6 +31,7 @@ fn synthesis_export_and_atomic_failure() {
         &[joint, "--certify", "--source", "--fresh"][..],
         &[joint, "--certify", "--no-lean"],
         &[joint, "--certificate", "--source"],
+        &[joint, "--branch-proofs"],
         &["examples/first-three.spec", "--certificate"],
         &["examples/first-three.spec", "--certify", "--source"],
     ] {
@@ -43,7 +52,7 @@ fn synthesis_reuses_terms_across_clients_only_in_shared_worker() {
         ("examples/frequency-summary.spec", false, "2/2"),
     ] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_tessera"));
-        cmd.args(["synth", file, "--certify"])
+        cmd.args(["synth", file, "--certify", "--branch-proofs"])
             .env_remove("TESSERA_WORKER")
             .env("TESSERA_CACHE_DIR", dir.path().join("cache"));
         if fresh {
@@ -68,6 +77,12 @@ fn extra_output_clause_blocks_whole_certificate() {
     let s = tessera::synthesize(include_str!("../examples/top-three-seven.spec")).unwrap();
     let source = format!("ensures extended distinct\n{}", s.source);
     let graph = parse(&source).unwrap();
+    assert!(
+        graph
+            .checked_certificate()
+            .unwrap_err()
+            .contains("extended")
+    );
     assert!(
         graph
             .selection_certificate()

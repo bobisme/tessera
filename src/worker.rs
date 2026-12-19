@@ -276,12 +276,138 @@ fn incremental_selection_edits() {
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
+fn selection_checker_trial() {
+    let mut backend = LeanBackend::default();
+    for (case, header) in [
+        ("positive", include_str!("../examples/positive-three.spec")),
+        (
+            "projected",
+            include_str!("../examples/top-three-seven.spec"),
+        ),
+        ("shared", include_str!("../examples/frequency-summary.spec")),
+    ] {
+        let mut times = [vec![], vec![]];
+        let mut sizes = [0, 0];
+        let seed = tessera::synthesize(header).unwrap().graph;
+        backend.certify_selection(&seed).unwrap();
+        for i in 0..21 {
+            let (from, k) = if case == "projected" {
+                ('7', i + 7)
+            } else {
+                ('3', i + 3)
+            };
+            let g = tessera::synthesize(&header.replace(from, &k.to_string()))
+                .unwrap()
+                .graph;
+            let scripts = [
+                g.incremental_certificate().unwrap(),
+                g.checked_certificate().unwrap(),
+            ];
+            for j in [i % 2, 1 - i % 2] {
+                sizes[j] += scripts[j].len();
+                let start = std::time::Instant::now();
+                let (hits, total) = backend.check_selection(&scripts[j]).unwrap();
+                times[j].push(start.elapsed());
+                assert_eq!(hits, total);
+                assert_eq!(total == 0, j == 1);
+            }
+        }
+        println!(
+            "{case}: branch vs checker median {:?}, mean bytes {:?}",
+            times.map(|mut ts| {
+                ts.sort();
+                ts[10]
+            }),
+            sizes.map(|n| n / 21)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn selection_checker_mutations() {
+    let mut backend = LeanBackend::default();
+    let mut count = 0;
+    for (header, changes) in [
+        (
+            include_str!("../examples/top-three-seven.spec"),
+            &[
+                ("(.distinct, 7)", "(.distinct, 6)"),
+                ("(.distinct, 7)", "(.input, 7)"),
+                (", 3, .frequency true", ", 4, .frequency true"),
+                (", 7, .frequency true", ", 7, .frequency false"),
+                ("116], 3, .frequency", "117], 3, .frequency"),
+                (".take 3 3", ".take 3 8"),
+                (".take 3 3", ".take 0 3"),
+                (".take 3 3", ".take 3 3, .take 0 99"),
+                (".op 0 0 0", ".op 1 0 0"),
+                (
+                    ", ([101, 120, 116, 101, 110, 100, 101, 100], 7, .frequency true)",
+                    "",
+                ),
+            ][..],
+        ),
+        (
+            include_str!("../examples/positive-three.spec"),
+            &[
+                ("(.positives, 3)", "(.input, 3)"),
+                (".pick true false true", ".pick false false true"),
+                (".pick true false true", ".pick true true true"),
+                (".pick true false true", ".pick true false false"),
+            ][..],
+        ),
+    ] {
+        let body = tessera::synthesize(header)
+            .unwrap()
+            .graph
+            .checked_certificate()
+            .unwrap();
+        backend.check_selection(&body).unwrap();
+        for (from, to) in changes {
+            assert!(body.contains(from), "{from}");
+            // Keep both graph copies in sync so graph equality alone cannot
+            // catch a change to the reference computation.
+            let bad = body.replace(from, to);
+            let graph = bad.split_once("theorem tesseraProof1").unwrap().0;
+            backend.elaborate(graph).unwrap();
+            let err = backend.check_selection(&bad).unwrap_err();
+            assert!(
+                err.contains("Lean did not confirm")
+                    && !err.contains("heartbeats")
+                    && !err.contains("recursion depth"),
+                "{err}"
+            );
+            count += 1;
+        }
+        backend.check_selection(&body).unwrap();
+    }
+    // Taking the first three of a reversed seven selects different values
+    // from reversing the smallest three. Both graphs are safe to optimize.
+    let projected=tessera::parse("requires input length ≥ 7\nensures result length = 3\nensures result smallest-of input\nensures result nonincreasing\nf(x) ← x → sort → take 7 → take 3 → reverse").unwrap();
+    let valid = projected.checked_certificate().unwrap();
+    backend.check_selection(&valid).unwrap();
+    let reordered = valid.replace(".take 2 3, .full .rev 3", ".full .rev 2, .take 3 3");
+    assert_ne!(valid, reordered);
+    backend
+        .elaborate(reordered.split_once("theorem tesseraProof1").unwrap().0)
+        .unwrap();
+    let error = backend.check_selection(&reordered).unwrap_err();
+    assert!(error.contains("Graph.Selection.verify"), "{error}");
+    count += 1;
+    println!("{count} contract mutations rejected with valid graph equivalence");
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
 fn certified_synthesis_links() {
     let mut backend = LeanBackend::default();
     let joint = tessera::synthesize(include_str!("../examples/top-three-seven.spec"))
         .unwrap()
         .graph;
     backend.certify_selection(&joint).unwrap();
+    backend
+        .check_selection(&joint.checked_certificate().unwrap())
+        .unwrap();
     let mut times = vec![];
     let mut headers = vec![include_str!("../examples/frequency-summary.spec").to_owned()];
     for k in [2, 16, 17] {
@@ -300,6 +426,9 @@ fn certified_synthesis_links() {
             .certify_selection(&graph)
             .unwrap_or_else(|e| panic!("{header}: {e}"));
         times.push(start.elapsed());
+        backend
+            .check_selection(&graph.checked_certificate().unwrap())
+            .unwrap();
     }
     let body = joint.incremental_certificate().unwrap();
     let (lemma, goal) = body.split_once("theorem tesseraProof1").unwrap();
@@ -669,6 +798,11 @@ impl LeanBackend {
             ));
         }
         Ok(deps)
+    }
+
+    pub fn verify_selection(&mut self, graph: &tessera::Graph) -> Result<(), String> {
+        self.check_selection(&graph.checked_certificate()?)
+            .map(|_| ())
     }
 
     pub fn certify_selection(&mut self, graph: &tessera::Graph) -> Result<(u64, u64), String> {
