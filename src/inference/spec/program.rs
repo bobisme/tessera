@@ -4,7 +4,9 @@ use super::{Graph, Predicate, Specification, State, classify, interface};
 use crate::contract::Clause;
 use crate::{Op, Safety, parse};
 mod learning;
+mod template;
 pub use learning::{Discovery, Learned, learn};
+use template::Template;
 
 pub struct Synthesis {
     pub source: String,
@@ -41,18 +43,31 @@ fn spelling(op: &Op) -> String {
 #[derive(Default)]
 pub struct Library {
     stages: Vec<Stage>,
+    templates: Vec<(String, Template)>,
 }
 
 impl Library {
     pub fn add(&mut self, name: &str, source: &str) -> Result<(), String> {
-        if !crate::parser::helper_name(name) || self.stages.iter().any(|s| s.name == name) {
+        if !crate::parser::helper_name(name)
+            || self.stages.iter().any(|s| s.name == name)
+            || self.templates.iter().any(|(n, _)| n == name)
+        {
             return Err(format!(
                 "invalid, reserved or duplicate helper name: {name}"
             ));
         }
-        if self.stages.len() >= MAX_HELPERS {
+        if self.stages.len() + self.templates.len() >= MAX_HELPERS {
             return Err("synthesis supports up to eight helpers".into());
         }
+        if source.contains("(k, xs)") {
+            self.templates.push((name.into(), Template::read(source)?));
+            return Ok(());
+        }
+        self.stages.push(Self::checked(name, source)?);
+        Ok(())
+    }
+
+    fn checked(name: &str, source: &str) -> Result<Stage, String> {
         let g = if source.contains('←') {
             interface(source)?
         } else {
@@ -66,12 +81,11 @@ impl Library {
             return Err(format!("helper {name} exceeds 16 primitive stages"));
         }
         g.validate_component()?;
-        self.stages.push(Stage {
+        Ok(Stage {
             name: name.into(),
             ops,
             clauses: g.contracts,
-        });
-        Ok(())
+        })
     }
 
     pub fn synthesize(&self, header: &str) -> Result<Synthesis, String> {
@@ -107,6 +121,13 @@ impl Library {
             Predicate::Length(n) if c.output.is_some() => Some(n),
             _ => None,
         });
+        let mut instances = Vec::new();
+        if let Some(k) = quota {
+            for (name, t) in &self.templates {
+                instances.push(Self::checked(name, &t.render(name, Some(k)))?);
+            }
+        }
+        let helper_count = self.stages.len() + instances.len();
         let primitives = quota
             .map(Op::Take)
             .into_iter()
@@ -117,7 +138,12 @@ impl Library {
                 clauses: vec![],
             })
             .collect::<Vec<_>>();
-        let stages = self.stages.iter().chain(&primitives).collect::<Vec<_>>();
+        let stages = self
+            .stages
+            .iter()
+            .chain(&instances)
+            .chain(&primitives)
+            .collect::<Vec<_>>();
         let mut frontier = vec![Vec::<usize>::new()];
         let mut candidates = 0;
         while !frontier.is_empty() {
@@ -144,7 +170,7 @@ impl Library {
                     .filter(|c| c.output.is_some())
                     .all(|c| state.establishes(slot, c.predicate))
                 {
-                    let (source, helpers) = self.emit(header, &path, &stages);
+                    let (source, helpers) = Self::emit(header, &path, &stages, helper_count);
                     // Check the actual emitted program through the normal parser
                     // and analyzer before returning its graph to the planner.
                     let graph = parse(&source)?;
@@ -184,7 +210,7 @@ impl Library {
                     {
                         continue;
                     }
-                    if i >= self.stages.len()
+                    if i >= helper_count
                         && match s.ops[0] {
                             Op::Reverse => path.last() == Some(&i),
                             _ => path.contains(&i),
@@ -198,11 +224,11 @@ impl Library {
                 }
             }
             // At equal call depth prefer shorter expansions, then more helper calls.
-            if !self.stages.is_empty() {
+            if helper_count > 0 {
                 next.sort_by_key(|p| {
                     (
                         p.iter().map(|&i| stages[i].ops.len()).sum::<usize>(),
-                        p.iter().filter(|&&i| i >= self.stages.len()).count(),
+                        p.iter().filter(|&&i| i >= helper_count).count(),
                     )
                 });
             }
@@ -213,12 +239,16 @@ impl Library {
         ))
     }
 
-    fn emit(&self, header: &str, path: &[usize], stages: &[&Stage]) -> (String, Vec<String>) {
+    fn emit(
+        header: &str,
+        path: &[usize],
+        stages: &[&Stage],
+        helper_count: usize,
+    ) -> (String, Vec<String>) {
         let mut source = header.trim_end().to_string();
         let mut definitions = String::new();
         let mut helpers = Vec::new();
-        for (_, s) in self
-            .stages
+        for (_, s) in stages[..helper_count]
             .iter()
             .enumerate()
             .filter(|(i, _)| path.contains(i))
