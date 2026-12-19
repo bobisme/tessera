@@ -1,0 +1,3 @@
+# Automatic inference trial
+
+Freeze the [runner](../../examples/infer_trial.rs) and implementation before drawing one 64-bit seed. Use CPU 8, release mode, width 15, two known sources, five alphabets, 64 and 4,096 readings. Compare every available path with ordered evaluation. Report all outcomes. Time 11 rotating batches of eight calls; report median nanoseconds per call. Include discovery in `auto`, exclude it from reusable plans and record one full inference time separately. The old nested-vector API includes flattening; also compare with a preplanned flat moment implementation. Report median per-case ratios, and count wins below 0.95 and losses above 1.05. These are interpreter comparisons on new readings, with no native compilation or proof time.
