@@ -1,5 +1,5 @@
-use crate::{Binary, Graph, Op, Ty, Value};
-use std::fmt::Write;
+use crate::{Analysis, Graph, Safety, Ty, Value};
+use std::fmt;
 
 impl Ty {
     fn label(self) -> &'static str {
@@ -11,78 +11,62 @@ impl Ty {
             Self::Real => "Real",
         }
     }
+}
 
-    fn vector(self) -> bool {
-        matches!(self, Self::Vector | Self::Reals)
+impl fmt::Display for Analysis {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.safety == Safety::Impossible {
+            return writeln!(
+                f,
+                "Inferred: no input can succeed.\n  {}",
+                self.guards.join("\n  ")
+            );
+        }
+        if !self.guarantees.is_empty() {
+            writeln!(
+                f,
+                "Inferred on success:\n  {}",
+                self.guarantees.join("\n  ")
+            )?;
+        }
+        if self.safety == Safety::Safe {
+            writeln!(f, "Inferred: no unresolved length or arithmetic checks.")
+        } else {
+            writeln!(
+                f,
+                "Remaining runtime conditions:\n  {}",
+                self.guards.join("\n  ")
+            )
+        }
     }
 }
 
 impl Graph {
     pub fn requirements(&self) -> String {
+        format!("{}{}", self.signature(), self.analyze())
+    }
+
+    pub fn signature(&self) -> String {
         let fields = self
             .outputs
             .iter()
             .map(|(name, id)| format!("{name}: {}", self.ty(*id).label()))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut report = format!("Types: Int[] → ⟨{fields}⟩\n");
-        let mut guards = Vec::new();
-        for (i, node) in self.nodes.iter().enumerate() {
-            let src = node.source;
-            let mut guard =
-                |text: String| guards.push(format!("  line {}, %{}: {text}", node.line, i + 1));
-            match node.op {
-                Op::Take(k) if k > 0 => {
-                    let what =
-                        if src > 0 && matches!(self.nodes[src - 1].op, Op::KeysByCount { .. }) {
-                            "distinct keys"
-                        } else {
-                            "elements"
-                        };
-                    guard(format!("length(%{src}) ≥ {k} ({what})"));
-                }
-                Op::Sum | Op::Product => guard(format!(
-                    "{:?} of %{src} must stay within {}",
-                    node.op,
-                    if node.ty == Ty::Real {
-                        "finite f64"
-                    } else {
-                        "i64"
-                    }
-                )),
-                Op::Binary(op, rhs) => {
-                    if src != rhs && self.ty(src).vector() && self.ty(rhs).vector() {
-                        guard(format!("length(%{src}) = length(%{rhs})"));
-                    }
-                    if op == Binary::Div {
-                        if rhs > 0 && self.nodes[rhs - 1].op == Op::Length && !self.ty(src).vector()
-                        {
-                            guard(format!(
-                                "length(%{}) > 0 (division by length)",
-                                self.nodes[rhs - 1].source
-                            ));
-                        } else {
-                            guard(format!("each divisor used from %{rhs} must be nonzero"));
-                        }
-                    }
-                    guard(format!(
-                        "{op:?} must stay within {}",
-                        if matches!(node.ty, Ty::Real | Ty::Reals) {
-                            "finite f64"
-                        } else {
-                            "i64"
-                        }
-                    ));
-                }
-                _ => {}
+        format!("Types: Int[] → ⟨{fields}⟩\n")
+    }
+
+    pub fn find_failure(&self) -> Result<String, String> {
+        let mut tested = 0;
+        for xs in inputs(&[0, 1, -1, 2, i64::MIN, i64::MAX], 4) {
+            tested += 1;
+            if let Err(e) = self.execute(xs.clone(), false) {
+                return Err(format!("Failure witness: {xs:?}\n  {e}"));
             }
         }
-        if guards.is_empty() {
-            report.push_str("Runtime checks: none\n");
-        } else {
-            writeln!(report, "Runtime checks:\n{}", guards.join("\n")).unwrap();
-        }
-        report
+        Ok(format!(
+            "No failure in {tested} test inputs; search is bounded."
+        ))
     }
 
     // Compare typed fields, including their order. A failure is observable, but
@@ -120,16 +104,9 @@ impl Graph {
             tested += 1;
             failed += usize::from(!self.compare_input(reference, xs)?);
         }
-        for len in 0..=6 {
-            for mut digits in 0..KEYS.len().pow(len) {
-                let mut xs = vec![0; len as usize];
-                for x in xs.iter_mut().rev() {
-                    *x = KEYS[digits % KEYS.len()];
-                    digits /= KEYS.len();
-                }
-                tested += 1;
-                failed += usize::from(!self.compare_input(reference, &xs)?);
-            }
+        for xs in inputs(&KEYS, 6) {
+            tested += 1;
+            failed += usize::from(!self.compare_input(reference, &xs)?);
         }
         if tested == failed {
             return Err(format!(
@@ -140,6 +117,19 @@ impl Graph {
             "Bounded comparison: no difference in {tested} cases ({failed} both failed); not a proof."
         ))
     }
+}
+
+fn inputs(keys: &[i64], max_len: u32) -> impl Iterator<Item = Vec<i64>> {
+    (0..=max_len).flat_map(move |len| {
+        (0..keys.len().pow(len)).map(move |mut digits| {
+            let mut xs = vec![0; len as usize];
+            for x in xs.iter_mut().rev() {
+                *x = keys[digits % keys.len()];
+                digits /= keys.len();
+            }
+            xs
+        })
+    })
 }
 
 fn display(result: Result<Vec<(&str, Value)>, String>) -> String {

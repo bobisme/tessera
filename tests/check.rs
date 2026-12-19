@@ -8,6 +8,69 @@ fn cli() -> Command {
 }
 
 #[test]
+fn program_guarantees_and_failure_witnesses() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("trial.tes");
+    for (body, search, success, hints) in [
+        (
+            "x → sort → take 2 → take 3",
+            false,
+            false,
+            ["no input can succeed", "has at most 2"],
+        ),
+        (
+            "x → sort → take 2",
+            false,
+            true,
+            [
+                "length = 2, nonempty, nondecreasing",
+                "Remaining runtime conditions",
+            ],
+        ),
+        (
+            "x → positive → sort",
+            true,
+            true,
+            ["elements > 0", "No failure in 1555"],
+        ),
+        (
+            "x / length(x)",
+            true,
+            true,
+            ["no unresolved", "No failure in 1555"],
+        ),
+        (
+            "sum(x) / length(x)",
+            true,
+            false,
+            ["Failure witness: []", "division by zero"],
+        ),
+        (
+            "x²",
+            true,
+            false,
+            [
+                "Failure witness: [-9223372036854775808]",
+                "overflow at index 0",
+            ],
+        ),
+    ] {
+        std::fs::write(&file, format!("f(x) ← {body}")).unwrap();
+        let mut command = cli();
+        command.arg(&file).arg("--no-lean");
+        if search {
+            command.arg("--find-failure");
+        }
+        let result = command.output().unwrap();
+        let out = String::from_utf8(result.stdout).unwrap();
+        assert_eq!(result.status.success(), success, "{body}: {out}");
+        for hint in hints {
+            assert!(out.contains(hint), "{body}: {out}");
+        }
+    }
+}
+
+#[test]
 fn numeric_conditions_without_lean() {
     let result = cli()
         .env("TESSERA_LEAN", "/missing/lean")

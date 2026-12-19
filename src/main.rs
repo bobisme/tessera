@@ -2,7 +2,7 @@ use std::{env, fs, io, process::ExitCode};
 mod worker;
 use tessera::verification::Session;
 
-const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--no-lean | --explain-reuse]";
+const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
 
 fn load(path: &str) -> Result<tessera::Graph, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
@@ -14,6 +14,7 @@ fn check(args: &[String]) -> Result<(), String> {
     let mut batch = false;
     let mut proof = true;
     let mut explain = false;
+    let mut find_failure = false;
     let mut input = None;
     let mut reference = None;
     let mut args = args.iter();
@@ -22,6 +23,7 @@ fn check(args: &[String]) -> Result<(), String> {
             "--batch" => batch = true,
             "--no-lean" => proof = false,
             "--explain-reuse" => explain = true,
+            "--find-failure" => find_failure = true,
             "--input" if input.is_none() => input = Some(args.next().ok_or(CHECK_USAGE)?),
             "--against" if reference.is_none() => {
                 reference = Some(load(args.next().ok_or(CHECK_USAGE)?)?)
@@ -50,8 +52,18 @@ fn check(args: &[String]) -> Result<(), String> {
                 return;
             }
         };
-        print!("{}", graph.requirements());
-        let mut failed = false;
+        let analysis = graph.analyze();
+        print!("{}{analysis}", graph.signature());
+        let mut failed = analysis.safety == tessera::Safety::Impossible;
+        if find_failure {
+            match graph.find_failure() {
+                Ok(message) => println!("{message}"),
+                Err(message) => {
+                    println!("{message}");
+                    failed = true;
+                }
+            }
+        }
         if let Some(xs) = &input {
             match graph.run(xs.clone(), false) {
                 Ok(value) => println!("Sample passed: {value}"),
@@ -131,7 +143,7 @@ fn check(args: &[String]) -> Result<(), String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--no-lean | --explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
     if !(2..=3).contains(&args.len()) || !matches!(args[0].as_str(), "run" | "inspect" | "plan") {
         return Err(usage.into());
     }
