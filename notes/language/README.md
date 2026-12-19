@@ -1,0 +1,74 @@
+# Language design index
+
+Start with [DESIGN.md](../../DESIGN.md) for the agreed direction. The
+notes here propose concrete defaults where the language still had open
+questions. Each row points to a design goal and its two tasks in dependency
+order. The three existing design tasks have their own rows. The remaining
+implementation and benchmarking work stays in its original goals.
+
+## Foundations
+
+| Design | Goal | Tasks |
+|---|---|---|
+| [Packages, entry selection and contracts](modules.md) | `bn-mop6` | `bn-2ddy` |
+| [Tokens, layout and precedence](foundations.md#reading-source) | `bn-1m04` | `bn-2xtb`, `bn-1vwx` |
+| [Scalars, text and collections](foundations.md#values) | `bn-32ef` | `bn-2204`, `bn-ac4p` |
+| [Application, closures and lifting](foundations.md#functions-and-shapes) | `bn-7h8m` | `bn-j7zy`, `bn-16iy` |
+| [Signature inference and aliases](foundations.md#measuring-the-signature-problem) | `bn-2hry` | `bn-1g9n` |
+| [Symbolic dimension scope](foundations.md#rank-and-shape) | `bn-1grt` | `bn-16zh` |
+
+## Execution
+
+| Design | Goal | Tasks |
+|---|---|---|
+| [Branches, folds and streams](execution.md#control-flow) | `bn-2znc` | `bn-3dsj`, `bn-334s` |
+| [Results and failure order](execution.md#error-boundaries) | `bn-34la` | `bn-2cix`, `bn-28op` |
+| [Effect inference and enforcement](execution.md#effects-and-authority) | `bn-3j80` | `bn-1md4`, `bn-uy9w` |
+| [Memory and gradients](execution.md#memory-and-differentiation) | `bn-67v7` | `bn-1nno`, `bn-1wwp` |
+| [Resources and durability](execution.md#resources-and-durability) | `bn-1b3n` | `bn-1x5y`, `bn-3ia1` |
+
+## Systems
+
+| Design | Goal | Tasks |
+|---|---|---|
+| [Randomness and secure providers](systems.md#three-kinds-of-randomness) | `bn-3hi0` | `bn-1004`, `bn-1x7f` |
+| [Standard library and host services](systems.md#standard-library) | `bn-1tsj` | `bn-q2kv`, `bn-15lu` |
+| [Simulation and fault models](systems.md#deterministic-simulation) | `bn-20yq` | `bn-2285`, `bn-39gl` |
+| [Native tests and verification](systems.md#native-tests) | `bn-3kqi` | `bn-2wvs`, `bn-358t` |
+
+## Expansion and review
+
+| Design | Goal | Tasks |
+|---|---|---|
+| [Parallelism and concurrency](expansion.md#concurrency) | `bn-2ddb` | `bn-3deo`, `bn-ofa2` |
+| [FFI and embedding](expansion.md#foreign-interfaces) | `bn-3huq` | `bn-yb8o`, `bn-27yd` |
+| [Constant evaluation and reflection](expansion.md#compile-time-evaluation-and-reflection) | `bn-2zbh` | `bn-3n6o`, `bn-10h1` |
+| [Editions and compatibility](expansion.md#editions-dependencies-and-locks) | `bn-3ske` | `bn-18vm`, `bn-y7il` |
+| [Executable API documentation](expansion.md#executable-documentation) | `bn-61d0` | `bn-1f2w`, `bn-3dc9` |
+| [Seven applications and implementation gates](programs.md) | `bn-69oy` | `bn-3l0n`, `bn-35ql` |
+
+The [observability review](../observability/README.md) defines the
+shared evidence and replay formats. Concurrency semantics inform the
+simulation design even though a single-task simulator can ship first.
+
+## Checking the examples
+
+Run `python3 notes/language/check.py -v` for eight independent reference
+checks. They pin example outputs, call-local shape constraints, the
+current decoder signatures and small state transitions. The header counts
+describe the pre-migration examples; preserve that baseline when converting
+the sources. They do not test a future parser, scheduler or filesystem.
+
+The current CLI can already exercise several boundaries:
+
+```sh
+cargo run -q -- run examples/stats.tes examples/stats.txt
+echo '1 2 3 4 5 6 7 8' | cargo run -q -- run examples/typed.tes -
+seq 1 12 | cargo run -q -- inspect examples/matmul.tes - --dims m=2,n=2
+seq 1 5 | cargo run -q -- inspect examples/matmul.tes - --dims m=2,n=2
+```
+
+Observed results: mean 3 and variance 2; rows `[10,26]` and power 204;
+`k=3` and `[[58,64],[139,154]]`; then the expected rejection
+`input length 5 cannot satisfy dimension k`. The proposed cross-module
+cases become compiler tests when module loading exists.

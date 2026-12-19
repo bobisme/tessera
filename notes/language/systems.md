@@ -1,0 +1,250 @@
+# System interfaces and testing
+
+Design for `bn-3hi0`, `bn-1tsj`, `bn-20yq` and `bn-3kqi`. Use the
+[execution rules](execution.md) for evaluation and failure and the
+[observation protocol](../observability/README.md) for recording. All
+interfaces and test forms here are proposed.
+
+## Three kinds of randomness
+
+**Pure keys.** A key identifies a generator version, root seed and ordered
+path of typed labels. `derive(key,label)` returns a child; `split(key,n)`
+enumerates integer children `0..n-1`. Distinguish text `"1"` from integer
+`1` and nested labels from concatenated strings. A draw additionally binds
+distribution version, parameters, logical row-major element index and
+per-element retry number. Choose a published counter-based generator such
+as Philox4x32-10 for numerical sampling after pinning reference vectors,
+label encoding, counter bounds and distribution transforms. Never wrap a
+counter into another stream. A key is reusable: identical requests repeat
+the same output. Warn on likely accidental reuse; never advance hidden state.
+
+```tessera
+windowKey(root, step, row) ← derive(derive(derive(root, "batch"), step), row)
+```
+
+Step 17 row 2 gets the same offset whether sampled alone, after validation
+or by a different worker. A rejected bounded-integer draw retries only that
+element. Require unbiased integer selection, with an error for an empty
+range. Persist generator and distribution versions, labels and next
+absolute step. Reject unknown versions on resume. Freeze integer vectors
+and test reordered batches, CPU/device agreement, zero extents and retry
+boundaries. Floating transforms need a declared rounding policy; do not
+promise identical transcendental results across libraries. A different
+generator will not reproduce the Python driver's sequence from the seed
+alone. Import explicit batches for comparison.
+
+**System seeds.** `systemSeed()` requires `random.system` and returns
+`Result Key RandomError`. A virtual provider supplies a deterministic
+ordinary seed. Keep simulation scheduling, injected faults and application
+draws on separate labeled streams. Increasing diagnostic sampling must
+leave all three untouched.
+
+**Secure operations.** `std.crypto` delegates to maintained libraries and
+OS entropy. Prefer opaque keys and high-level operations; expose
+`secureBytes(n)` as `Result (Secret Bytes) EntropyError` with a separate
+`crypto.entropy` effect. No user-supplied numerical generator, fallback
+seed or partially initialized result. On provider failure return an error.
+Provider identity and supported versions belong in the deployment manifest.
+Keep test providers in test-only builds with distinct, non-exportable test
+handles. A production operation cannot accept those handles. An exact replay
+requiring production secret material is unavailable.
+
+Secrets cannot be formatted, compared by ordinary equality, hashed into
+logs, inspected or serialized by generic codecs. Propagate restrictions
+through derived values. Delegate secret storage, disposal and permitted
+public outputs to reviewed bindings. Do not promise erasure for arbitrary
+managed copies. Acceptance: deny entropy, try a numerical key at the secure
+boundary and attempt to interpolate a secret. Expect a typed failure,
+a type error and a disclosure diagnostic respectively. Validate provider
+bindings with their published functional test vectors.
+
+## Standard library
+
+Keep the implicit prelude small: fundamental types, `Some`, `None`, `Ok`,
+`Err`, arithmetic, comparisons and established pure array primitives
+including `sum`, `length`, `sort`, `take` and `map`. Publish the exact list
+per edition. Keep host access, random seeds, statistics, codecs and domain
+libraries explicit. A local declaration can shadow a prelude name with a
+warning; explicit conflicting imports require aliases. `std` is reserved,
+versioned with the toolchain and visible in the build dictionary.
+
+| Modules | Tessera responsibility | Host boundary |
+|---|---|---|
+| `array`, `math`, `stats`, `linalg`, `nn` | Compose pure functions, document shapes, failures and precision | Checked kernels, device dispatch and specialized math |
+| `text`, `bytes`, `collections`, `json` | Unicode operations, containers and codecs | Pinned tables and vetted accelerated primitives |
+| `path`, `fs`, `io`, `cli`, `env`, `time` | Typed wrappers, buffering and recovery | Scoped capabilities for actual operations |
+| `random`, `crypto` | Reproducible numerical keys and typed provider interfaces | System seed, secure entropy and maintained libraries |
+| `test`, `sim`, `observe` | Assertions, generators, models and typed queries | Test runner, event store and simulator |
+| `net`, `http`, `task` | Protocol and structured concurrency interfaces | Future transports and scheduler |
+
+Start with `stats` in Tessera and one file-to-text program. Expose each
+runtime primitive with a typed signature, effects, supported targets and a
+simulation status. No hidden host calls inside apparently pure wrappers.
+Unsupported targets must identify the missing primitive before execution.
+
+### Concrete interfaces
+
+* `Path` preserves platform-native names. Conversion to display text can
+  be lossy; never use a display string as an access token. Joining a child
+  rejects rooted replacements. Lexical normalization cannot authorize an
+  open. `args()` returns native arguments excluding executable name; an
+  explicit decoder handles invalid text. `env.get` distinguishes absent
+  from denied. Separate stdout and stderr. `print` appends a newline and
+  returns a result; report a broken pipe.
+* Prefer bounded `readBytes(path,limit)` and `readText(path,limit)` for
+  untrusted input. A convenience `readText(path)` uses a published host
+  quota. Decode strict UTF-8 without newline translation. In a stream,
+  preserve partial code points between chunks; report the original byte
+  offset on failure. Distinguish EOF, short progress, interruption and
+  no progress. Read a virtual file split inside `λ`, then truncate its
+  last byte. Expect one rune in the first case and a decode error in the
+  second. See [release rules](execution.md#resources-and-durability).
+* `Instant` is monotonic within one clock domain; `Timestamp` is wall
+  time. `Duration` uses checked signed integer nanoseconds. Reject negative
+  sleeps and cross-domain subtraction. `1s = 1000ms`. A wall clock
+  correction cannot expire a monotonic deadline. Formatting dates requires
+  explicit zone and versioned rules.
+* `words` initially splits on Unicode whitespace; `lower` uses pinned,
+  locale-independent Unicode rules. A word counter on `"A a b!"` yields
+  `a:2`, `b!:1`. Preserve punctuation and make normalization explicit.
+* Decode JSON into `Null | Boolean(Bool) | Number(DecimalToken) |
+  Text(String) | List(Seq Json) | Object(Map String Json)`. Retain valid
+  number spelling for exact round trips until explicit numeric conversion.
+  Reject duplicate decoded keys, isolated surrogates, invalid UTF-8,
+  nonstandard numbers and trailing data. Bound bytes, depth, token length
+  and nodes. Report byte offset and permitted field path. Encoding preserves
+  insertion order, escapes control characters and requires public data.
+  Test `{"a":1,"\u0061":2}` as a duplicate. Canonical serialization is
+  a separately specified format, never an incidental map traversal.
+
+## Deterministic simulation
+
+One run owns a world: provider versions, virtual clock epoch and ticks,
+task table, runnable IDs, timer heap, virtual files and handles, pending
+deliveries, fault script, independent keys and resource budgets. No global
+host state. Run the same typed application with provider dispatch replaced.
+Reject unsupported providers at setup, including unmodeled native calls.
+Use the [task semantics](expansion.md#concurrency) below the test harness.
+
+### One transition
+
+1. At the current tick, admit due timers and deliveries in stable order
+   `(tick, source ID, local ordinal)`. Record optional modeled tie choices.
+2. If tasks are runnable, sort by stable spawn path. Choose by scheduler
+   stream, or require the recorded runnable set and choice on replay.
+   Advance one task to its next modeled operation, yield or completion.
+   Bound pure work by deterministic fuel, independent of host timing.
+3. Match the next capability request against the model. Apply a fault
+   selected by operation, resource, task and occurrence. Commit the modeled
+   state transition, wake dependents and check registered invariants.
+   Record choices using the [event contract](../observability/events.md).
+4. With no runnable work, jump to the earliest pending virtual deadline.
+   With no future event, distinguish completion, blocked external input
+   and deadlock. Exhausted fuel, event count or virtual horizon means
+   `inconclusive`, unless a bounded progress claim explicitly failed.
+
+At tick 0, A schedules 60 s and B schedules 59 s. When both block, jump
+to 59 s, let B read the still-live cache, then jump to 60 s. Expiry uses
+`now ≥ deadline`. An equally timed read sees the expired entry regardless
+of wake order. Replaying with B missing must diverge at the first different
+runnable set. Host logging cannot perturb the virtual clock.
+
+### Models and faults
+
+| Model | Choices and check |
+|---|---|
+| `files/1` | Immediate durable truncation, failed write commits zero bytes. Reproduce [F17](../observability/replay.md) before shrinking. |
+| `files/2` | Separate buffered, visible and durable data plus directory mappings. Short writes commit a prefix. File sync persists content, directory sync persists namespace. Process restart loses handles; power loss restores durable state. Advertise atomic rename support explicitly. |
+| `network/1` | Messages have immutable IDs and send-before-delivery edges. Model latency, duplication, drop and partition at delivery. A healed partition permits future delivery; a dropped message needs protocol retry. |
+| `process/1` | Restart from entry with a new task epoch; retain only declared external state. The harness remembers acknowledgments. |
+
+Test replacement after every modeled operation. Before rename the previous
+acknowledged version must survive. Between rename and directory sync allow
+the old or new complete version according to modeled persistence; never
+infer acknowledgment from visibility. After acknowledgment require the new
+version on power loss. State the filesystem assumptions with every result.
+
+For replicas partition node C, deliver a write to A and B, drop C's copy,
+heal, retry and drain. Check monotone versions at each transition and
+convergence only under a declared delivery/fairness bound. A permanently
+partitioned run cannot establish liveness. Shrink the client history,
+then optional faults and task choices, deleting dependent deliveries with
+their sends. Re-execute each candidate and preserve the same violated
+obligation and observation boundary. Repeat to a local minimum. Keep the
+original replay and a synthetic regression fixture separately. Never
+claim globally minimal or exhaustive coverage from seeded trials.
+
+## Native tests
+
+Discover top-level tests in the selected package's source and `tests/`
+modules in canonical module order. Include private helpers for colocated
+tests; external tests use public APIs. Exclude dependency tests by default
+and erase test-only code from normal builds. Compile each suite once and
+give each case fresh state, budgets and no ambient host access. A test
+can opt into a named simulated world. Explicitly granted integration tests
+form a separate suite. Identity includes module, declaration and row label
+or ordinal, scoped to a source revision.
+
+```tessera
+test "empty average violates the contract"
+  expectFailure(Precondition, () ↦ mean([]))
+
+test mean
+  [1]       ⇒ 1
+  [1,2,3]   ⇒ 2
+
+property "sorted prefix has the requested length"
+  for xs : Vec Int n, k : Int
+    requires 0 ≤ k ≤ length xs
+    assert length (smallest(xs,k)) = k
+```
+
+Use explicit assertions in named suites and `⇒` for exact examples.
+Arguments on the left of a table row follow call syntax: `(1,2) ⇒ 3`
+is two arguments, `((1,2),) ⇒ 3` one tuple. Lower rows to independent
+tests with type-checked expected values. Use named tests with ordinary
+iteration for richer scenarios. No separate grid parser. An unexpected
+checked failure fails the case. `expectFailure` is a test harness boundary,
+not application recovery. Match structured class and optionally origin.
+Compare floating results exactly unless an explicit absolute/relative
+tolerance is stated. Report the worst differing index.
+
+### Generation and evidence
+
+Generate a bounded `n` first, then `xs`, then `k` in `[0,n]`. Include
+0, 1, repeated values, integer limits and `k=n`. Construct satisfying
+examples where possible. Shrink the pair by reducing length and adjusting
+`k`, then shrinking elements, rechecking preconditions and the failure
+identity. Explicitly test invalid inputs outside this property. Unsupported
+constraints use bounded rejection with counts. Zero valid trials or
+exceeding the rejection budget is inconclusive. Persist generator version,
+seed, bounds and minimized inputs under the recording policy.
+
+Use one case representation with separate strategies:
+
+* Generate from an executable `spec` without retyping its assertions.
+  A hole cannot be tested as an implementation. Count successful returns,
+  checked failures and vacuous predicates independently.
+* Fuzz the bounded JSON decoder with bytes. Malformed data should return
+  a structured error. For successes check `decode(encode(v)) = Ok(v)`.
+  Keep new coverage and distinct failures, shrink by byte deletion and
+  structure-aware edits, recheck and deduplicate. Promote approved public
+  corpus cases into deterministic tests. Round-trip success alone cannot
+  establish conformance; include independent accepted/rejected examples.
+* Differentially compare value, shape, first failure and prior effects on
+  matched targets. Keep approximate tolerances and unsupported backends
+  separate. For `day1` input `1 1 2`, require the first `take` failure
+  and no later product. A successful product alone misses this case.
+* Mutate one typed operation at a time in an isolated build. `square(2)`
+  misses multiplication changed to addition; `square(3)` distinguishes
+  9 from 6. Classify killed, surviving, proven equivalent, invalid and
+  timed-out mutants separately. Never silently deem a survivor equivalent.
+
+CI reads exact counters from the [coverage inventory](../observability/events.md),
+including changed-code denominators. For a configured 90% branch threshold,
+8/10 fails, 9/10 passes, 0/0 is inapplicable and missing required evidence
+blocks the gate. Report raw exclusions. Keep proof verdicts, bounds, tested
+targets, runtime assumptions and unsatisfied obligations as independent
+fields. A required proof cannot be replaced by any number of generated
+cases. Begin with unit/table discovery and deterministic seeds before
+adding guided search or mutation runners.

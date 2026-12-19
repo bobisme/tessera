@@ -1,0 +1,253 @@
+# Concurrency, integration and evolution
+
+Design constraints for `bn-2ddb`, `bn-3huq`, `bn-2zbh`, `bn-3ske` and
+`bn-61d0`. These proposals reserve room for later features while keeping
+the first package and CPU implementation small.
+
+## Concurrency
+
+Use two distinct interfaces. `parMap` schedules independent **pure** calls
+and returns results in input order. It must report the earliest logical
+failure, even when a later worker finishes first. A reduction requiring
+left-to-right checked semantics cannot silently become a tree. For example
+`[Int.max,1,-1]` fails in a left fold but a regrouping could succeed.
+Allow tree reduction only with proved relevant laws or an explicit policy
+specifying the alternative rounding and failure behavior.
+
+Structured task scopes own child tasks. Each child inherits at most the
+parent's delegated capability set, receives a stable spawn path and has one
+join owner. No detached tasks in the initial design. A scope returns only
+after all children finish and owned resources close. A child `Err` is an
+ordinary value for `join`; a checked failure requests sibling cancellation.
+The enclosing scope propagates the first observed non-cancellation failure
+and attaches subsequent failures in spawn order. Concurrent failure order
+can vary with scheduling. Record which task won; do not claim sequential
+equivalence for a race.
+
+```tessera
+serve(listener) ←
+  taskScope(scope ↦ runWorkers(scope, listener, 4, 16))
+```
+
+`runWorkers` is an application helper: four workers, one bounded queue
+of capacity 16. A producer awaits capacity **before** accepting another
+request. Move each connection to one worker. With four busy workers and
+16 waiting connections the next accept pauses. Completed requests may
+finish out of order; tag them by request ID. Where a protocol requires
+ordered replies, serialize per connection and bound the reorder buffer.
+Avoid spawning an unbounded task per request.
+
+* FIFO channels preserve committed send order. A full queue suspends a
+  sender. A closed sender set lets readers drain, then returns end. Losing
+  every receiver wakes senders with their undelivered value. Concurrent
+  sends are ordered by the scheduler, never by a memory address.
+* Cancellation is cooperative at declared suspension points. A handoff
+  commits once or returns ownership; cancellation cannot discard a moved
+  handle. A timed race cancels and joins losers, including cleanup. Match
+  concurrent readiness by a recorded choice. Long pure work requires a
+  bounded yield policy or an explicit noninterruptible designation.
+* On listener shutdown stop intake, close the producer, drain or cancel
+  under a stated deadline, join workers and release the listener. Retain
+  outstanding buffers until native completion. Hard process termination
+  has no cleanup guarantee.
+
+Run with capacity one: producer sends A, blocks on B, consumer takes A,
+producer resumes, closes, consumer gets B then end. Cancel the consumer
+before the first take: producer must recover B and the channel owner
+must dispose of A. A pair of tasks waiting on each other's empty channels
+with no pending event is a simulated deadlock. The [virtual scheduler](systems.md#deterministic-simulation)
+records task paths, handoffs and timer decisions. No promise of identical
+interleaving on a native host.
+
+## Foreign interfaces
+
+Start with a versioned, generated C-compatible adapter for synchronous,
+first-order calls. Use the same descriptors for embedding a Tessera entry
+and importing an approved primitive. Keep Rust layouts, enum discriminants,
+allocator internals and unwinding out of the ABI. Negotiate major version,
+descriptor size, feature flags, element kind, byte order and target word
+size before accepting data. Reject unknown required features. Exact offsets,
+calling conventions and header generation require a platform prototype.
+
+| Boundary | Contract |
+|---|---|
+| Scalars | Fixed-width integers, Boolean 0/1 and declared IEEE precision. Validate ranges and finite policies on ingress and egress. |
+| Dense array | Host buffer with extent in bytes, element kind, rank, extents and strides in elements. Row-major contiguous initially. Input borrowed read-only until synchronous return. |
+| Text | UTF-8 pointer and byte length, no implicit NUL termination. Validate before constructing `String`. Arbitrary bytes use a distinct type. |
+| Output | Caller supplies capacity, or binding returns an opaque owned buffer with a release operation from the same allocator. Copy out before release. |
+| Failure | Tagged status plus bounded diagnostic fields and origin. Preserve `Err` versus checked failure. Contain exceptions and panics inside the side that raised them. |
+
+For a `2×3 F32` input require strides `[3,1]`, verified alignment and
+at least 24 accessible bytes. Reject a declared 20-byte buffer before
+calling. A transposed view needs an explicit contiguous copy. Check all
+products, rank limits, output capacities and prohibited overlap. For a zero
+extent permit an empty buffer without dereference. A descriptor cannot
+establish that an arbitrary native pointer is valid: require a trusted
+caller or copy across an isolated process boundary. On error do not
+publish partially filled output. Exercise allocation failure and exactly
+one release in both directions.
+
+Native imports declare effects, lifetime, threading, numerical guarantees
+and simulation support in a reviewed manifest. A foreign wall-clock
+function requires `clock.wall` and a virtual implementation for DST.
+Reject an unmodeled call before simulation. Treat unknown bindings as
+unsupported in restricted runs. A declaration alone cannot enforce purity;
+require a trusted implementation before sharing, differentiating or
+reasoning about a native call. Include library and adapter identities
+in build and replay records. Native code never acquires privileges from
+a source-level annotation.
+
+No arbitrary callbacks in the first ABI. A later callback needs an
+explicit context, stable lifetime, thread and reentrancy contract, effect
+bound, cancellation handshake and final release. Test callback-after-close
+rejection before enabling it. Do not unwind through foreign frames or let
+a borrowed buffer escape into asynchronous work.
+
+## Compile-time evaluation and reflection
+
+Start with required constant contexts such as fixed shape expressions
+and pattern limits. Permit pure, closed, typed expressions, immutable
+bindings and bounded iteration. Evaluate with reference checked semantics
+and target widths; no host clock, filesystem, entropy, network, native
+plugins or capability reads. A cross-build must not substitute build-host
+floating behavior for an unspecified target operation. Reject unsupported
+constant operations explicitly. Include evaluator version, limits, target
+and all referenced definitions in cache keys.
+
+`4 × 64` fixes extent 256. `12 ÷ 5` is a real result, so cannot bind an
+integer axis: require checked exact integer division. `0 × n = 0` does
+not infer `n`. A required overflowing constant fails at its source with
+the evaluation chain. For optional folding, leave the original runtime
+expression when folding fails or exceeds budget. Never turn an unreachable
+division by zero into an unconditional diagnostic. Bound steps, memory,
+expansion depth and specialization count. Test deterministic exhaustion
+on two hosts using identical inputs and quotas.
+
+Prefer read-only typed metadata over text substitution. A first derivation
+can consume an ordered public record schema to build a codec or documentation
+page. Preserve declaration order, field classifications and definition
+spans. Reject an inaccessible field or missing codec at that field, with a
+secondary span at the derivation request. Do not silently omit a private
+field and claim a round trip. Generic derivation cannot expose a `Secret`.
+An opaque type must provide an explicit public representation.
+
+Runtime inspection requires the observation grant; compile-time metadata
+does not reveal runtime values. Defer general macros, arbitrary compiler
+plugins and runtime evaluation of strings. Before reconsidering macros,
+require hygienic binding, bounded deterministic expansion, formatter and
+editor support, provenance and an example that ordinary generics cannot
+express. Verify that renaming a caller's local cannot capture a generated
+binding.
+
+## Editions, dependencies and locks
+
+Use package-local `edition` for source grammar and name resolution.
+For the first edition default an omitted field to `"1"`; standalone files
+use the documented toolchain default with an explicit override. Record
+the effective edition in diagnostics and artifacts. A package selects its
+own edition; a consumer cannot reinterpret a dependency. Support mixed
+editions only when the compiler understands both and can represent the
+resolved interface without semantic loss. Reject unknown editions before
+lowering. The initial `.spec` migration is deliberately one-way.
+
+```toml
+[dependencies]
+stats = { path = "../stats" }
+signal = { git = "https://github.com/example/signal", tag = "v1.0.0" }
+```
+
+Exactly one of `path` and `git`; at most one of `branch`, `tag` and `rev`
+for Git. A bare Git URL selects its default branch at initial fetch.
+Restrict initial remote transport to HTTPS and allow explicit local Git
+fixtures for tests. Resolve tags to commits. Reject credentials embedded
+in manifests. Keep credential management with the operator's Git provider.
+
+* Resolve local paths relative to the owning manifest. Store relative
+  logical identity and dependency edges in `tessera.lock`; recompute
+  content identities for mutable local sources at build time. Moving an
+  intact workspace must preserve resolution. A lock is not a snapshot of
+  uncommitted path source.
+* `tessera fetch` materializes missing locked commits and resolves new
+  edges. `tessera update signal` explicitly advances the selected edge
+  and necessary transitive edges; show collateral changes for review.
+  Store lock format version, root manifest dependency identity and each
+  resolved package's source, selector, exact full commit, subpath, edition
+  and outgoing aliases. Sort deterministically, validate the entire graph,
+  write atomically and leave the old lock intact on failure.
+* Normal build and editor operations perform no remote I/O. A path-only
+  project may resolve locally with no lock; require a current lock for Git.
+  `--locked` forbids any required lock change. `--offline` forbids network
+  including during fetch. A missing cached commit reports dependency chain,
+  revision and the explicit fetch command. A moved tag never changes a
+  locked build. Never execute checkout scripts, recursively install
+  submodules or search the parent filesystem for undeclared dependencies.
+* Same canonical source and revision in a diamond share an instance.
+  Separate revisions may coexist under separate aliases. Reject a cycle
+  with the full chain. Reject incompatible nominal values crossing revisions
+  even when displayed names coincide. Registry version solving is deferred.
+
+Test with a temporary Git repository: fetch branch A, advance to B, build
+offline twice from A, update explicitly, build from B. Delete only the test
+cache and require a precise miss. Change a manifest selector, request
+`--locked` and compare the original lock bytes after rejection. Change a
+local dependency body and require plan and proof invalidation even when the
+lock does not change.
+
+### Interface change review
+
+Diff resolved public interfaces, including inferred types, ordered fields,
+contract clauses, possible failures, effects, precision and serialized
+schemas. Classify removal, narrower input, changed output kind, stronger
+precondition, weaker guarantee, added authority, changed field ordering
+and different rounding policy as potentially breaking. Weakening a
+precondition or strengthening a promise needs evidence that the body
+meets it. Extra exports can conflict with explicit wildcards, and added
+variants can break exhaustive matches. Show affected sites rather than
+asserting compatibility from a version string.
+
+A toolchain change may invalidate compiled objects and evidence even when
+the API is unchanged. Keep data-format versions independent of editions.
+Migration produces a reviewable diff, formats, re-resolves, compares
+expanded interfaces and reruns examples, tests and applicable proofs.
+Fail without overwriting on ambiguous edits. No automatic registry publish.
+
+## Executable documentation
+
+Build CLI `exports`, editor hover and reference pages from one resolved
+interface. Preserve source documentation, alias and origin, signature,
+inferred requirements, effects, checked failures, target support and
+evidence status. Include private helpers only in internal views. Reject a
+public signature leaking a private representation unless a public opaque
+type hides it. An inaccessible implementation detail must not turn a
+conditional result into a proved claim.
+
+```text
+analytics.average                  re-export of stats.basic.mean
+Arithmetic mean.
+Vec Real n → Real                  effects: {}
+requires n > 0                     checked at entry
+possible failure: nonfinite sum    proof: unresolved
+example [1, 2, 3] ⇒ 2              passed on reference CPU (illustrative)
+```
+
+Derive usage from public examples and table rows. For `← ?` display
+`implementation missing`, contract and dependent assumptions; no invented
+output. Follow re-exports for prose without duplicating example runs.
+Keep aliases searchable and link to the exact source snapshot where
+authorized.
+
+Extract `tes` examples from `##` documentation fences into isolated
+external-consumer modules. Explicitly mark fragments as `illustration`
+or `compile-fail` with a required diagnostic class. Check ordinary examples
+for actual output or assertions. Fail an unexpected pass of a negative
+case. Attribute failures to original doc lines. Default to no host grants;
+require simulated fixtures for effectful examples. Reject secret output
+before rendering and escape generated markup.
+
+Rendering alone never runs examples. A separate test step attaches results
+keyed by source, dependency closure, environment model and toolchain.
+Show stale evidence after edits. Publishing requires fresh mandatory checks
+and an explicit destination grant. Test a renamed alias, stale output,
+unreachable private name, denied read and redacted error. Initial delivery
+is a local interface view and doc-test extraction; hosting and search
+services can wait.

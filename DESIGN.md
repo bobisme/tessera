@@ -18,6 +18,12 @@ together.
   and behavior are open to revision.
 - **Open questions** identify choices that matter to the next design pass.
 
+The [language design index](notes/language/README.md) maps each design
+task to worked examples, rejected alternatives and acceptance checks.
+The [seven application reviews](notes/language/programs.md) show where
+these choices interact. New choices in those notes are proposals for
+review; completing a design task does not imply compiler support.
+
 ## What a complete program should be able to do
 
 Today [the batched decoder](examples/batched.tes) expresses a Transformer
@@ -223,11 +229,11 @@ For example, `stats/regression.tes` could use
 the same files from different working directories. Unsaved documents
 take precedence in the editor.
 
-**Open:** finalize directory interfaces, unqualified local lookup versus
-dependency names, standalone entry selection, import cycles, unused
-definitions and how `--use` and `--learn` interact with modules. Specify
-Git selectors, conflicting revisions and offline cache misses before
-shipping dependency resolution.
+**Proposed resolution.** Reject ambiguous sibling and dependency names
+and import cycles. Check all definitions in a loaded module. Packages run
+`main` in `src/main.tes`; standalone files prefer `main` and otherwise
+run the last local value definition. See [module and synthesis rules](notes/language/modules.md)
+and [editions and locks](notes/language/expansion.md#editions-dependencies-and-locks).
 
 ## Values and computation
 
@@ -244,8 +250,10 @@ smallestThree ← sort → take 3
 scaleBy(k) ← x ↦ x × k
 ```
 
-The closure syntax is a proposal. Settle capture, partial application,
-rank, broadcasting and specialization together. Sharing requires compatible
+The proposed [application rules](notes/language/foundations.md#application)
+place pipeline input last: `x → apply(square)` calls `apply(square,x)`.
+Evaluate the pipe input first. Capture immutable bindings lexically and
+instantiate dimensions afresh per call. Sharing requires compatible
 arguments, instantiations and effects. Calling an imported helper twice
 with different shapes must not accidentally equate its local dimensions.
 
@@ -258,7 +266,8 @@ Show which constraints were proved statically and which survive as guards.
 Named records should let a decoder group related parameters. A structured
 gradient request should expose which leaves are trainable, how shared
 weights accumulate gradients and where each leaf lives in optimizer state.
-This is a design target; the rules for aliases and record identity are open.
+Use transparent aliases and ordered structural records. Keep parameter
+identity independent of [physical storage](notes/language/execution.md#memory-and-differentiation).
 
 ### Text and collections
 
@@ -280,12 +289,11 @@ contain several runes. Expose grapheme segmentation explicitly. Document
 indexing cost and define how invalid byte sequences are handled.
 
 `["Alice", "Bob"]` illustrates why variable-length sequences matter.
-Choosing a representation for ragged values affects `words`, tokenization,
-indexing and `map`. Preserve rectangular shape guarantees when every
-element has the same shape. Decide how sequences, tuples, records, sets,
-dictionaries and tagged variants compose before adding separate syntax
-for each. String lexing must also account for `#` inside literals,
-escaping, interpolation and multiline source locations.
+Use `Seq String` here. Keep dense arrays rectangular; require an explicit
+sequence context for ragged numeric rows. Decode UTF-8 strictly and
+distinguish bytes from rune offsets. The [source and value rules](notes/language/foundations.md)
+cover `#` in literals, escaping, interpolation, multiline locations,
+nominal variants, collection order and equality.
 
 ### Control flow and failure
 
@@ -298,9 +306,10 @@ longer observable.
 
 Use explicit recoverable results for expected errors such as a missing
 file. Keep contract violations, numerical failures, resource exhaustion
-and unresolved implementations distinguishable in diagnostics. Decide how
-`Result`, `Option`, pattern matching and propagation work together. A
-possible postfix `?` for propagation must remain distinct from `← ?`.
+and unresolved implementations distinguishable in diagnostics. Use
+`Option` for absence, `Result` for recoverable errors and postfix `?`
+to propagate `Err`. A missing body remains `← ?`. The [execution design](notes/language/execution.md)
+specifies cleanup, failure order and scoped authority.
 
 ## Effects and the system boundary
 
@@ -313,10 +322,13 @@ should bound what the implementation may do.
 ```tessera
 use std.fs (readText)
 use std.io (print)
+use std.text (words)
+
+type CountError ← Read(IOError) | Write(IOError)
 
 main() ←
-  text ← readText("alice.txt")?
-  text → words → frequencies → print
+  text ← (readText("alice.txt") → mapErr(Read))?
+  text → words → frequencies → print → mapErr(Write)
 ```
 
 For this proposed program the interface would report `fs.read` and
@@ -353,7 +365,8 @@ Keep three sources distinct:
    must be explicitly test-only and isolated from production use.
 
 **Proposal:** opaque `Secret` values with redacted inspection, diagnostics
-and traces. Decide which operations may reveal or serialize them. A replay
+and traces. Forbid generic serialization and require reviewed provider
+interfaces for public outputs. A replay
 that needs unavailable sensitive input must identify that limitation.
 
 Write as much of `std` in Tessera as practical. Start with arrays,
@@ -583,11 +596,12 @@ test mean
 
 property "sorting is idempotent"
   for xs : Vec Int n
-    sort (sort xs) = sort xs
+    assert sort (sort xs) = sort xs
 ```
 
-`⇒` pairs example inputs with expected outputs. Compare this shorthand
-with ordinary iteration over rows before committing to table syntax.
+`⇒` pairs example inputs with expected outputs. Use ordinary iteration
+for more involved cases. The [testing proposal](notes/language/systems.md#native-tests)
+defines discovery, isolation, generation, shrinking and CI evidence.
 Give failing rows stable identities and show expected and actual values.
 
 Use a common case format for generation, shrinking, replay and regression
@@ -674,13 +688,16 @@ tessera replay failures/config.trace
 **First milestone: modules, packages and unified source** (`bn-mop6`).
 Demonstrate a checked library and consumer, transitive edit invalidation,
 an offline locked build and a synthesis edit that preserves surrounding
-source. Settle the remaining resolution rules before implementing them.
+source. Review the [worked resolution cases](notes/language/modules.md)
+before implementing them.
 
-**Next design pass:** work through the value model, function application,
-error propagation and effects together. Use a text-processing application
-and a simulated filesystem failure to test the interfaces before expanding
-the standard library. Preserve source and event identities from the start
-so testing and coverage can share them.
+**Following milestones:** implement the value and function rules needed
+for a word counter. Then test resource lifetimes, error propagation and
+effects through a simulated filesystem failure. Preserve source and event
+identities from the start so testing and coverage can share them.
+The [systems design](notes/language/systems.md) covers the library and
+simulator. The [expansion design](notes/language/expansion.md) covers
+concurrency, foreign interfaces, compile-time evaluation and documentation.
 
 **Observability design** (`bn-55uc`): the [design review and CPU
 proposal](notes/observability/README.md) connect [identity and privacy](notes/observability/semantics.md),

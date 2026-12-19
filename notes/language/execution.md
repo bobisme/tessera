@@ -1,0 +1,258 @@
+# Execution, failure and ownership
+
+Proposed semantics for control flow (`bn-2znc`), errors (`bn-34la`),
+capabilities (`bn-3j80`), storage (`bn-67v7`) and resources (`bn-1b3n`).
+The examples describe future Tessera.
+
+## Control flow
+
+```tessera
+reciprocalOrZero(x) ← if x = 0 then 0.0 else 1.0 ÷ x
+
+firstOr(fallback, xs) ←
+  match first(xs)
+    Some(x) → x
+    None → fallback
+```
+
+`if` requires one Boolean. Check both branches against a common result
+type but evaluate exactly one. `where(mask,a,b)` is an ordinary strict
+array operation: both values are evaluated in source order. On input zero,
+`reciprocalOrZero` succeeds; `where(x = 0, 0.0, 1.0 ÷ x)` fails. Do not
+lower the former to the latter without proving speculation safe. `and`
+and `or` short-circuit; mask operations are separate.
+
+Evaluate a match subject once. Try patterns in source order. Bindings live
+only in the selected arm and its guard. Require exhaustive variants,
+Boolean and product patterns; guards do not count toward exhaustiveness.
+Reject unreachable arms and repeated bindings. Integer ranges and opaque
+types need a catch-all unless exhaustiveness is established. Adding a new
+public variant can break downstream matches.
+
+Initially reject recursive call cycles with their call paths, as the
+current graph expansion requires. Use folds or an explicit work stack
+for parsers. A later runtime may admit annotated first-order recursion
+with a depth budget; a termination argument is separate from a depth
+limit. Neither a successful sample nor a time limit proves termination.
+
+### State transitions
+
+```tessera
+advance(total, item) ← total + item
+total(xs) ← xs → fold(advance, 0)
+prefixes(xs) ← xs → scan(advance, 0)
+```
+
+`fold(step,init,xs)` traverses logical order and calls `step(state,item)`.
+The state type is invariant. `scan` returns successive states excluding
+the seed. On `[2,3]` expect `5` and `[2,5]`; on `[]` expect `0` and
+`[]`. A checked fold stops at its first failure. `tryFold` stops on `Err`
+too. Use `foldWhile` with `Continue(state)` or `Stop(state)` for early
+success. `iterate(step,n,state)` requires a nonnegative count and returns
+the final state. `for x in xs` executes a `Unit` body sequentially.
+General mutation and unbounded implicit fixed-point iteration are deferred.
+
+Arrays and sequences are strict. `Stream a e` is an explicit, single-use
+producer with latent effects `e`. Pull returns a result containing either
+end or one element and the continuation. Each downstream request advances
+at most as far as needed. `takeUpTo(0,stream)` issues no reads; taking two
+from `[1,2,failing third read]` succeeds without forcing the error. This
+differs from checked `take` on a short array. Dropping the continuation
+releases it through the owning scope. No implicit memoization, speculative
+prefetch or second traversal of a file stream. Require an explicit bound
+to collect an unknown-length stream. Blocking and cancellation points are
+part of the producer interface.
+
+## Error boundaries
+
+Use `Option a = None | Some(a)` for ordinary absence and
+`Result a e = Ok(a) | Err(e)` for expected failure with information.
+Both are ordinary values. Ignoring a result requires explicit handling or
+discard with a lint. Postfix `?` unwraps `Ok` or returns `Err` from the
+nearest enclosing result-returning function or lambda. Require the same
+error type or an explicit `mapErr`. No implicit conversion from `Option`.
+`?` never catches a checked failure. A whole-body `← ?` remains a hole.
+
+```tessera
+type LoadError ← Read(IOError) | Decode(JsonError)
+
+load(path) ←
+  text ← readText(path) → mapErr(Read)
+  value ← text?
+  decodeJson(value) → mapErr(Decode)
+```
+
+Recover defaults only on the intended error. A missing optional config
+may select defaults; a denied read or malformed file must stay visible.
+An unhandled `Err` from `main` gives a nonzero exit and structured error.
+Stable exported variants and fields form the API; localized OS strings
+are display data. Adding a variant requires compatibility review.
+
+| Case | Classification and action |
+|---|---|
+| Absent map key | `None`; no exceptional exit. |
+| Invalid bytes, denied path, partial file write | `Err` with stable class and permitted position or count. |
+| Checked overflow, bounds, nonfinite result | Execution failure at the operation. Use a named checked-to-result primitive where recovery is intended. |
+| False precondition / postcondition | Caller / implementation violation, with declaration and invocation spans. A predicate that fails evaluation is reported separately. |
+| Missing implementation | Static reachable-hole diagnostic; no host effects start. |
+| Exceeded memory, step or depth quota | Resource limit with observed and permitted quantities where safe. A host abort may yield only an incomplete run. |
+| Unsupported backend | Planning diagnostic before dispatch. Never silently change precision or target. |
+
+`ensures` on a `Result` applies to the **returned variant**, including
+`Err`. State success-specific guarantees by matching `Ok`; track vacuous
+cases. Ordinary `Err` does not roll back prior effects. Specify transactions
+explicitly. Check outer postconditions after scoped cleanup determines the
+actual return value.
+
+### Failure order
+
+Sequence strict bindings, argument evaluations, field construction and
+contract clauses in source order. Within a primitive use its documented
+logical index order. If `sum xs` overflows before a later division by zero,
+report overflow and do not attempt a following print. Compare optimization
+against that outcome, including committed effects. A parallel kernel may
+compute ahead only when later work has no observable effect and the same
+first failure can be recovered. A single unordered failure flag cannot
+justify a precise first index. Report the supported granularity or reject
+that lowering when precision is required. Explicit approximate numerical
+policies carry their own contract; preserve the [existing array rules](../../ARRAYS.md).
+
+## Effects and authority
+
+Use inferred sets of **possible** operational effects. Track checked
+failure separately so a pure numeric helper can still overflow. Combine
+effects by union over calls and reachable arms. A stated `effects` list
+is an upper bound. An empty list requires purity. Interface output shows
+inferred effects, declared bound and remaining callback variables.
+
+```tessera
+use std.fs (readText)
+
+pub loadIf(enabled, path)
+  effects
+    fs.read
+  ← if enabled then readText(path) else Ok("")
+```
+
+`loadIf` has `fs.read` even when one call passes false. Calling
+`map(loadIf(true),paths)` instantiates the callback effect variable with
+`fs.read`. Partial application itself only evaluates captured arguments.
+`loadIf(readFlag(),path)` also has the effects of `readFlag`. Reject
+an enclosing `effects` bound that omits them and show the import-to-call
+chain. A sequential `map` may call effectful functions; parallel lifting
+requires purity. Contracts and compile-time expressions require purity.
+An unresolved callback cannot be assumed pure for optimization. Do not
+common-subexpression eliminate reads or reorder them around failures.
+
+### Enforcement
+
+1. Describe possible effects before launch, including dynamic targets.
+   A missing capability implementation is a setup error. A modeled
+   denial is an ordinary operation result, so conditional programs can
+   still run with a restrictive policy.
+2. Intersect operator grants, package restrictions and delegated task
+   permissions. Default to no ambient filesystem, network, environment,
+   process or entropy grants. Bind CLI input and output streams explicitly
+   in the launcher. Never infer authority from an import or annotation.
+3. Check each operation at use. Anchor file operations to authorized
+   directory handles, constrain resolution through the final open and
+   reject escapes, including symlink races. Require both source and
+   destination rights for rename. Fail closed on platforms unable to
+   provide the promised restriction.
+4. Network grants distinguish listen, connect, name resolution and
+   destination. Recheck actual endpoint and every redirect, including
+   changes of scheme or port. A grant for one host cannot authorize
+   arbitrary redirects. No implicit shell invocation. Pass an explicit
+   argument vector and environment for any future process operation.
+5. Simulated runs use virtual providers only. Collector permissions are
+   independent. Native code is a trust boundary: reject unapproved native
+   calls in restricted mode. For untrusted agent code require OS isolation,
+   quotas and a restricted host protocol; an effect checker alone cannot
+   confine a native process. Treat compilation and package fetch as
+   separate host operations.
+
+Acceptance: run the same conditional helper with a denied path and false
+flag (no access), true flag (`Err(Denied)`), simulated file (virtual text)
+and imported callback under a pure bound (compile error). No test requires
+real network access.
+
+## Memory and differentiation
+
+Immutable values have value semantics. Scalars copy; arrays and large
+records may share backing storage. Represent a view by owner, element
+type, offset, extents and strides. Validate reachable addresses with
+checked arithmetic, including empty axes. Retain owners while slices,
+closures, gradient tapes, pending kernels or inspection snapshots refer
+to them. `compact` explicitly copies a small retained view out of a large
+backing allocation. Do not promise zero-copy reshape of a transpose.
+
+Prefer static lifetime planning in dense graphs and reference counting
+for escaping immutable data. No strong cycles of mutable containers,
+self-referential closures or unrestricted interior mutation in the first
+version. A recursive type can represent a finite tree without a cycle.
+Defer tracing GC until cyclic values have a concrete use case.
+
+**Reuse criterion:** the old value has no further observable reads,
+layout and element type permit the new write, no unfinished operation
+borrows it and failure leaves required prior state intact. A fold may
+reuse its accumulator. A scan retaining every state cannot overwrite a
+previous result. If `prefix` is a view of `x` captured in a closure,
+`x + 1` must preserve the old prefix. On a 1,024-element F32 input a
+second full buffer adds 4,096 bytes to the 4,096-byte live payload,
+excluding metadata. Ten views of that owner do not count as ten copies.
+
+Check element products, bytes, strides and addressability before allocation.
+Track live and peak bytes separately for host, device, temporary workspace
+and transfers. Charge each backing allocation once, including staging,
+pending frees and allocator reservations where known. Reject a 6 KiB
+payload budget for the two-buffer example before allocating the second.
+`[2⁶²,4]` must fail checked element arithmetic. Distinguish budget denial
+from host allocation failure. Inspection should explain why reuse failed.
+
+For a named parameter group, differentiate selected floating leaves in
+declaration order. Preserve paths, shapes and precision in the gradient
+record. Exclude token IDs and metadata through explicit selection. A
+parameter used twice accumulates both contributions to one logical leaf.
+Two distinct parameters with equal contents or shared physical storage
+remain distinct. Require explicit tying to share an optimizer slot.
+An AdamW step commits weights, moments and step together after validation.
+Retain originals or stage replacements until commit. Compare with the
+[current rollback behavior](../../GPU.md) under injected numerical failure.
+
+## Resources and durability
+
+Separate values from owned handles. A handle is affine: move once, borrow
+within a scope, no implicit duplication, hashing, serialization or capture
+by an escaping closure. Provide higher-order `withFile` first; reserve
+special syntax until ordinary callbacks prove inadequate.
+
+```tessera
+copyHeader(path) ←
+  withFile(path, ReadOnly, file ↦ readUpTo(80, file))
+```
+
+Acquire once. On normal return, `Err`, propagation, checked failure or
+cooperative cancellation, stop new operations, cancel or join outstanding
+work, release in reverse acquisition order exactly once. A failed acquire
+does not register a release. Reject returning `file` or a stream borrowing
+it. A delayed device transfer keeps its host buffer alive until completion.
+No user code in a nondeterministic finalizer. Process death and hard abort
+do not guarantee cleanup.
+
+| Body | Release | Result |
+|---|---|---|
+| `Ok(x)` | succeeds | `Ok(x)` |
+| `Ok(x)` | fails | release error |
+| error or checked failure | fails | original class and location remain primary, ordered cleanup failures attached |
+| nested acquire fails | outer release fails | acquisition primary, outer release secondary |
+
+`write` reports committed byte count; `writeAll` loops on progress,
+reports short failure and rejects zero progress. Closing, flushing to the
+OS and syncing for durability are separate. For replacement create an
+exclusive temporary in the same directory, write all, sync file, close,
+atomically rename and sync the directory where supported. Before rename
+failure preserve the old file and attempt temporary cleanup. After rename,
+a directory-sync error means **commit durability unknown**; never claim
+the old file is intact. Require explicit model support for atomic rename
+and durability. Test every boundary with a restarted reader and distinguish
+ordinary restart from power loss.
