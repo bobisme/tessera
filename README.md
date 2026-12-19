@@ -8,7 +8,7 @@ Tessera is an experimental **array programming language for humans and AI agents
 
 **Direction:** a general-purpose array language in which you can write that driver too, inspect its effects and reproduce failures in a simulated environment. [Modules, packages and unified specifications](#where-tessera-is-going) come first.
 
-[Run an example](#run-it) · [Command guide](GUIDE.md) · [Types](TYPES.md) · [Arrays](ARRAYS.md) · [Agent and editor API](verification/session.md) · [Proofs](verification/README.md) · [Performance](performance/README.md) · [Design](DESIGN.md)
+[Run an example](#run-it) · [Current language features](#current-language-features) · [Command guide](GUIDE.md) · [Types](TYPES.md) · [Arrays](ARRAYS.md) · [Agent and editor API](verification/session.md) · [Proofs](verification/README.md) · [Performance](performance/README.md) · [Design](DESIGN.md)
 
 ## What Tessera looks like
 
@@ -49,6 +49,106 @@ Why `30`? The two most frequent numbers are `3` and `5`. Three numbers tie for t
 - **Measure performance reproducibly.** Compare against strong baselines on frozen and unseen inputs. Report losses alongside wins and separate single-core results from parallel speedups. In one [fresh trial](performance/discovery/README.md), specialized Rust won 38 of 48 cases.
 - **Make execution inspectable.** Follow a result back to its inputs, see where it can fail and ask why the compiler chose a plan. The goal is to make the same evidence available in the terminal, editor and agent API.
 - **Make verification affordable on every edit.** Find counterexamples, check guarantees and reuse proofs when their assumptions still hold. Keep a successful sample, an exhaustive bounded test and a general proof distinguishable.
+
+## Current language features
+
+These features run in the current toolchain. Support varies by program kind: integer-vector pipelines, typed array programs and synthesis each accept different subsets of the language. In particular, a typed signature and a `requires`/`ensures` contract cannot yet appear in the same program.
+
+### Functions and notation
+
+- Left-to-right pipelines: `xs → sort → take 3 → product`.
+- Right-to-left glyph notation for [compact frequency queries](examples/day1-glyph.tes).
+- Named functions and indented local bindings with `←`.
+- Implicit input for point-free definitions such as `mean ← sum ÷ length`.
+- Three ways to call a unary helper: `mean xs`, `mean(xs)` and `xs → mean`.
+- Shared results when the same helper receives the same graph input.
+- [Generic helpers](TYPES.md#generic-helpers-and-local-values) specialized at their call sites.
+- Named functions as arguments: `x → apply(square)` calls `apply(square, x)`.
+- Multiple array parameters in a typed entry function, as in [matrix multiplication](examples/matmul.tes).
+- Ordered, named results: `⟨mean: μ ∥ variance: v⟩`.
+- Local records and field access such as `stats.rows`.
+- Pairs with `pair(a, b)`, `.first` and `.second`.
+- Static optional values with `some`, `none` and `getOr`. The fallback is evaluated even when a value is present.
+- Line comments with `#` and documentation comments with `##`, visible on editor hover.
+
+### Numbers, types and shapes
+
+- Checked 64-bit integer arithmetic with overflow diagnostics.
+- Inclusive integer ranges such as `Int[-12..12]` and the `UInt8` shorthand for `Int[0..255]`.
+- Finite double-precision `Real` (`F64`) and single-precision `F32` array programs.
+- Decimal and scientific notation in real array expressions.
+- Arithmetic with `+`, `-`, `×`, `÷`, ASCII `*` and `/`, and postfix `²`.
+- Elementwise `abs`, `sign`, `sqrt` and `exp` on supported numeric types.
+- Optional [type signatures](examples/typed.tes) with input and output checks.
+- Inferred integer ranges, vector lengths and outstanding runtime checks.
+- Vectors, matrices and higher-rank arrays: `Vec Int n`, `Matrix Real m k`, `Array F32 [b,t,d]`.
+- Fixed and symbolic dimensions in the same shape, as in [three-channel images](examples/channels.tes).
+- Shared dimension names that require matching extents across inputs.
+- Runtime dimension bindings with `--dims` and inference of a uniquely determined missing dimension.
+- Wildcard output extents with `_` and shape-preserving inspection of empty arrays.
+
+### Vector operations and statistics
+
+- `sum`, `product` and `length`, including empty sum and product identities.
+- Sorting, reversing and taking a checked prefix with `sort`, `reverse` and `take N`.
+- Filtering positive integers with `positive`.
+- Ordered frequency tables with `frequencies` and the `Counts` type.
+- Ascending and descending frequency rankings with first-appearance tie breaking.
+- [Fractional rank selection](GUIDE.md#synthesize-an-order-statistic), including lower and upper medians.
+- Prefix sums with `scanSum` and sums of fixed-width rows with `rowSum`.
+- [Sliding sums and lagged differences](examples/trends.tes) with `windowSum` and `lagDiff`.
+- Indexed sums over elements, such as `∑i x[i]²`.
+- Sums over pairs, such as `∑i,j (x[i] - x[j])²`.
+- [Mixed reports](examples/analyze.tes) combining filtering, statistics, indexed reductions and ranked vectors.
+
+### Multidimensional arrays and linear algebra
+
+- Scalar broadcasting and trailing-axis broadcasting with singleton dimensions.
+- Axis reductions such as `image → sumAxis 2`.
+- Flattening and reshaping in logical row-major order, with one inferred extent in `reshape [_,3]`.
+- Transposing the last two axes or exchanging arbitrary axes with `swapAxes`.
+- Matrix products with `@`, including [batched products](examples/batches.tes) with matching batch axes.
+- One- and two-operand `einsum` with explicit output axes.
+- Diagonals, [traces](examples/trace.tes) and axis permutations through index labels.
+- [Batched query–key scores](examples/scores.tes) and multi-head projections through tensor contractions.
+
+### Differentiation and machine learning
+
+- Reverse-mode differentiation of scalar objectives with `grad(loss, w)`.
+- Gradients with the same shape as the differentiated input.
+- [Loss, gradient and updated weights](examples/gradient.tes) returned together.
+- Inspection of forward values and derivatives in the same calculation.
+- Softmax and layer normalization along a selected axis.
+- [Scaled dot-product attention](examples/attention.tes) and [multi-head self-attention](examples/self-attention.tes).
+- F32 embeddings, causal attention and cross-entropy in [character language models](examples/char-lm.tes).
+- [Stacked decoder blocks](examples/stacked.tes) and [batched Transformer training graphs](examples/batched.tes).
+
+### Contracts, synthesis and verification
+
+- Input requirements with `requires` and successful-return guarantees with `ensures`.
+- Predicates for length, sign, ordering, distinctness and membership.
+- [Relationships between output fields](examples/relations.spec), including references to fields declared later.
+- Runtime contract checks and inference of additional guarantees with `suggest`.
+- Bounded searches for failing inputs and [behavior changes between programs](GUIDE.md#find-a-behavior-change).
+- [Specification completeness checks](GUIDE.md#does-a-contract-determine-the-answer) with examples of competing legal answers.
+- Suggested repairs for ambiguous specifications and interactive refinement by example.
+- Synthesis of selection pipelines, frequency rankings, order statistics and scalar reports.
+- Joint synthesis of multiple outputs with shared calculations.
+- [Reusable synthesis helpers](GUIDE.md#compose-reusable-helpers) and learning parameterized patterns from example programs.
+- Lean certificates for supported contracts and graph transformations, with [proof reuse across edits](GUIDE.md#see-which-proofs-survive-an-edit).
+
+### Compiler, runtime and developer tools
+
+- `type`, `inspect` and `plan` for inferred facts, reference values and optimization decisions.
+- Stable bounded selection in place of a full ranking when only a prefix is needed.
+- Guarded linear-time rewrites of supported pairwise sums, with [integer safety diagnostics](GUIDE.md#inspect-integer-safety-on-an-input).
+- [Sliding-window plans](GUIDE.md#derive-a-sliding-calculation) chosen using input length and magnitude.
+- Native CPU compilation for supported reports and shape-polymorphic arrays.
+- [Optional NVIDIA backends](GPU.md#numerical-choices) with ordered PTX, tree reductions and cuBLAS matrix products.
+- [Persistent GPU sessions](GPU.md#persistent-sessions) with SGD, AdamW, checkpoint restore and rollback on numerical failure.
+- `fmt` for source formatting and `rename` for scope-aware renaming.
+- `lsp` for editor diagnostics, hover, navigation and code actions.
+- [JSON-RPC sessions](verification/session.md) for speculative edits, graph inspection, plan comparisons and proof-gated promotion.
 
 ## What works today
 
