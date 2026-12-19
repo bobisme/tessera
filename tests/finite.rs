@@ -1,0 +1,107 @@
+use tessera::indexed::{Program, Representation::*};
+const ENERGY: &str = "f(x) ← ∑i,j x[i]²*x[j]²";
+const SPREAD: &str = "f(x) ← ∑i,j (x[i]-x[j])²";
+const EIGHTH: &str = include_str!("../performance/state/b/3.tes");
+
+#[test]
+fn projection_collides_only_when_scores_agree() {
+    let p = Program::parse(ENERGY).unwrap();
+    let plan = p.domain_windows(-3, 3, 23).unwrap();
+    assert_eq!(plan.classes(), 4);
+    assert_eq!(plan.table_len(), Some(208));
+    assert_eq!(plan.preferred(), Lookup);
+    let spread = Program::parse(SPREAD).unwrap();
+    let plan = spread.domain_windows(-1, 1, 3).unwrap();
+    // Equal sums do not determine spread. The planner must reject a
+    // projection which confuses [-1,0,1] and [0,0,0].
+    assert_ne!(
+        plan.run(Lookup, &[-1, 0, 1]).unwrap(),
+        plan.run(Lookup, &[0, 0, 0]).unwrap()
+    );
+    assert_eq!(
+        spread.domain_windows(-3, 3, 23).unwrap().preferred(),
+        Moments
+    );
+    let p = Program::parse(EIGHTH).unwrap();
+    assert_eq!(p.domain_windows(-3, 3, 23).unwrap().table_len(), None);
+}
+
+#[test]
+fn all_paths_agree_including_asymmetry_and_errors() {
+    for src in [
+        SPREAD,
+        ENERGY,
+        EIGHTH,
+        "f(x) ← ∑i,j x[i]²*x[j]-x[i]*x[j]",
+        "f(x) ← ∑i,j x[i]-x[j]",
+    ] {
+        let p = Program::parse(src).unwrap();
+        for w in [1, 2, 3, 5, 23] {
+            let plan = p.domain_windows(-2, 2, w).unwrap();
+            for xs in [
+                vec![],
+                vec![1],
+                vec![0, 1, 2, 3, i64::MAX],
+                vec![i64::MIN; 24],
+                (0..137).map(|i| i * i * 17 % 5 - 2).collect(),
+            ] {
+                let want = xs
+                    .windows(w)
+                    .enumerate()
+                    .map(|(i, x)| {
+                        p.reference(x)
+                            .map(|v| v[0])
+                            .map_err(|e| format!("window {i}: {e}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>();
+                for rep in plan.candidates() {
+                    assert_eq!(plan.run(rep, &xs), want, "{src} {rep:?} {w}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn exhaustive_small_windows() {
+    for src in [ENERGY, SPREAD, "f(x) ← ∑i,j x[i]*x[j]²+x[i]"] {
+        let p = Program::parse(src).unwrap();
+        let plan = p.domain_windows(-1, 1, 4).unwrap();
+        for mut k in 0..729 {
+            let xs = (0..6)
+                .map(|_| {
+                    let v = k % 3 - 1;
+                    k /= 3;
+                    v
+                })
+                .collect::<Vec<i64>>();
+            let expected = xs
+                .windows(4)
+                .map(|x| p.reference(x).unwrap()[0])
+                .collect::<Vec<_>>();
+            for rep in plan.candidates() {
+                assert_eq!(plan.run(rep, &xs).unwrap(), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn refuse_unbounded_and_failing_tables() {
+    let p = Program::parse("f(x) ← ∑i,j x[i]*x[j]-x[i]*x[j]").unwrap();
+    for (lo, hi, w) in [
+        (1, 0, 1),
+        (-100, 100, 2),
+        (0, 0, 0),
+        (i64::MIN, i64::MAX, 2),
+        (i64::MAX, i64::MAX, 2),
+    ] {
+        assert!(p.domain_windows(lo, hi, w).is_none());
+    }
+    let plan = p.domain_windows(-1, 1, 2).unwrap();
+    assert!(
+        plan.windows(&[0, 0, i64::MAX])
+            .unwrap_err()
+            .starts_with("window 1:")
+    );
+}

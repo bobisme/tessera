@@ -1,4 +1,6 @@
 //! Experimental, integer-only reductions over one input. No selection certificates.
+mod finite;
+pub use finite::{DomainPlan, Representation};
 mod incremental;
 pub(crate) mod parser;
 pub(crate) mod plan;
