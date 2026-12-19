@@ -226,5 +226,6 @@ Tessera is a research prototype. The verified programming workflow covers suppor
 - [Agent programming pilot](performance/agents/README.md) — first attempts, tokens, certification and runtime for Rust, Tessera pipelines and synthesized programs.
 - [Learning shift circuits](performance/agents/circuits.md) — discover cancellation across branches, reuse factors and compile the resulting plan.
 - [Rolling state and the blind exam](performance/state/README.md) — learn which sums to combine, check the updates and measure transfer to six independently designed problems.
+- [Finite-domain discovery](performance/domain/README.md) — compare rolling lookup tables, class histograms and polynomial moments on the same programs.
 - [Performance experiments](performance/README.md) — indexed reductions, native compilation and [50 programs paired with Rust implementations](performance/frozen/README.md).
 - [Language design](notes/brainstorm.md) and [ergonomics corpus](corpus/README.md) — the original questions and the tasks shaping the language.

@@ -1,5 +1,7 @@
 # Native execution experiments
 
+**[Finite-domain search: lookup tables, histograms and moments](domain/README.md)**
+
 **[Rolling-state discovery and blind exam](state/README.md)**
 
 **[Agent programming pilot](agents/README.md) · [Shift circuit discovery, reuse and native timings](agents/circuits.md)**
