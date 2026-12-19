@@ -36,6 +36,47 @@ impl Backend for &Recorder {
 const DAY: &str = include_str!("../examples/day1.tes");
 
 #[test]
+fn shared_frequency_receipts_follow_actual_table_identity() {
+    let recorder = Recorder::default();
+    let mut session = Session::new(&recorder);
+    let s = tessera::synthesize(include_str!("../examples/frequency-summary.spec")).unwrap();
+    let first = session.check(&s.graph).unwrap();
+    assert_eq!(first.checked, 5);
+    let split = s.source.replace("rare: counts", "rare: xs → frequencies");
+    let separate = session.check(&parse(&split).unwrap()).unwrap();
+    assert_eq!(separate.inactive, [Claim::SharedFrequency]);
+    assert_eq!(separate.retained, 4);
+    let changed = s
+        .source
+        .replace("rare length = 3", "rare length = 2")
+        .replace("asc) → take 3", "asc) → take 2");
+    let next = session.check(&parse(&changed).unwrap()).unwrap();
+    assert_eq!((next.retained, next.restored, next.checked), (3, 1, 1));
+    for edit in [
+        s.source
+            .replace("ensures rare ties-by-first-occurrence", ""),
+        s.source.replace(
+            "rare: counts → keysByCount(asc)",
+            "rare: counts → keysByCount(desc)",
+        ),
+        s.source.replace("rare length = 3", "rare length = 2"),
+    ] {
+        let g = parse(&edit).unwrap();
+        let report = session.check(&g).unwrap();
+        assert_eq!(report.contracts.len(), 1);
+        assert_eq!(report.contracts[0].name, "entry.popular");
+        assert!(
+            !report
+                .receipts
+                .iter()
+                .any(|r| r.claim == Claim::SharedFrequency)
+        );
+    }
+    assert_eq!(session.check(&s.graph).unwrap().checked, 0);
+    assert_eq!(recorder.calls.borrow().len(), 2);
+}
+
+#[test]
 fn certify_once_across_quotas_and_revalidate_on_edits() {
     let recorder = Recorder::default();
     let mut session = Session::new(&recorder);

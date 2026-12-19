@@ -23,6 +23,7 @@ pub enum VectorOp {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Claim {
+    SharedFrequency,
     FrequencyContract {
         descending: bool,
         most: bool,
@@ -163,11 +164,76 @@ impl Graph {
         (site.quota == Some(k) && Some(k) == len).then_some(site)
     }
 
+    // Project only the declarations belonging to this field. The common
+    // domain may guarantee a larger quota than this branch consumes.
+    fn field_site(&self, name: &str, slot: usize) -> Option<ContractSite> {
+        use Predicate::*;
+        let ops = self.branch(slot);
+        let mut promises = vec![];
+        let mut len = None;
+        for c in self
+            .contracts
+            .iter()
+            .filter(|c| c.output.as_deref() == Some(name))
+        {
+            match c.predicate {
+                Length(k) if len.is_none() => len = Some(k),
+                p => promises.push(p),
+            }
+        }
+        let k = len?;
+        let frequency = ops.contains(&Op::Frequencies);
+        let filtered = ops.contains(&Op::Positive);
+        let enough = self.contracts.iter().any(|c| {
+            c.output.is_none()
+                && match c.predicate {
+                    DistinctCount(n) if frequency => n >= k,
+                    PositiveCount(n) if filtered => n >= k,
+                    AtLeast(n) if !frequency && !filtered => n >= k,
+                    _ => false,
+                }
+        });
+        if !enough {
+            return None;
+        }
+        let field = format!("entry.{name}");
+        let site = if frequency {
+            ContractSite::frequency(&field, &ops, &promises, false)?
+        } else {
+            ContractSite::selection(&field, &ops, &promises, false, filtered)?
+        };
+        (site.quota == Some(k)).then_some(site)
+    }
+
     pub fn contract_sites(&self) -> Vec<ContractSite> {
-        self.selection_site("entry")
-            .into_iter()
-            .chain(self.helper_selections.iter().cloned())
-            .collect()
+        let mut sites = vec![];
+        if self.outputs.len() > 1 {
+            let mut tables = BTreeMap::<usize, Vec<&str>>::new();
+            for (name, slot) in &self.outputs {
+                if let Some(site) = self.field_site(name, *slot) {
+                    if matches!(site.claim, Claim::FrequencyContract { .. }) {
+                        // The exact matcher established take ← rank ← table.
+                        let rank = self.nodes[*slot - 1].source;
+                        let table = self.nodes[rank - 1].source;
+                        tables.entry(table).or_default().push(name);
+                    }
+                    sites.push(site);
+                }
+            }
+            for (id, fields) in tables {
+                if fields.len() > 1 {
+                    sites.push(ContractSite {
+                        name: format!("%{id} → {}", fields.join(", ")),
+                        quota: None,
+                        claim: Claim::SharedFrequency,
+                    });
+                }
+            }
+        } else {
+            sites.extend(self.selection_site("entry"));
+        }
+        sites.extend(self.helper_selections.iter().cloned());
+        sites
     }
 }
 
@@ -319,7 +385,10 @@ impl Claim {
     pub fn is_contract(self) -> bool {
         matches!(
             self,
-            Self::SelectionContract { .. } | Self::Composed(_) | Self::FrequencyContract { .. }
+            Self::SelectionContract { .. }
+                | Self::Composed(_)
+                | Self::FrequencyContract { .. }
+                | Self::SharedFrequency
         )
     }
 }
@@ -328,6 +397,7 @@ impl fmt::Display for Claim {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (reference, candidate) = match self {
             Self::Composed(c) => return c.fmt(f),
+            Self::SharedFrequency => return f.write_str("shared frequency table ∀ requests"),
             Self::FrequencyContract { descending, most } => {
                 return write!(
                     f,
@@ -414,6 +484,7 @@ pub mod lean {
     pub fn theorem(claim: Claim) -> &'static str {
         match claim {
             Claim::Composed(_) => "composed selection proof",
+            Claim::SharedFrequency => "StableTop.Flow.sharedRanks",
             Claim::FrequencyContract { .. } => "composed frequency proof",
             Claim::SelectionContract { .. } => "StableTop.selection_contract",
             Claim::StablePrefix { .. } => "StableTop.correct",
@@ -428,6 +499,7 @@ pub mod lean {
     pub fn example(claim: Claim) -> String {
         match claim {
             Claim::Composed(c) => c.example(),
+            Claim::SharedFrequency=>"example (xs : List Int) (qs : List (Bool × Nat)) :\n    let rows := frequencyRows xs\n    qs.map (Flow.answer rows) = qs.map (fun q => Flow.answer (frequencyRows xs) q) ∧\n    ∀ q ∈ qs, q.2 ≤ (firstKeys xs).length →\n      ∃ ys, Flow.answer rows q = some ys ∧ ys.length = q.2 ∧ FrequencyResult q.1 xs ys :=\n  Flow.sharedRanks (Flow.frequencies xs) qs".into(),
             Claim::FrequencyContract { descending, most } => format!(
                 "example (k : Nat) (xs : List Int) (h : k ≤ (firstKeys xs).length) :\n    let sorted := (frequencyRows xs).mergeSort (rank {descending})\n    let ys := (sorted.take k).map Prod.fst\n    strictKeys k sorted = some ys ∧ ys.length = k ∧ FrequencyResult {most} xs ys := by\n  have table := Flow.frequencies xs\n  have ranked := Flow.rankKeys {descending} table\n  exact Flow.takeKeys ranked h"
             ),

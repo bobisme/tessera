@@ -346,6 +346,20 @@ theorem takeKeys {desc : Bool} {xs : List Int} {sorted : List Row} {k : Nat}
   rw [stable n]
   exact (List.take_prefix k sorted).filter _
 
+-- Each request specifies a direction and a strict quota. All consumers read
+-- the same immutable table, including when a request is too large.
+def answer (rows : List Row) (q : Bool × Nat) :=
+  strictKeys q.2 (rows.mergeSort (rank q.1))
+
+theorem sharedRanks {xs : List Int} {rows : List Row} (table : Table xs rows)
+    (qs : List (Bool × Nat)) :
+    qs.map (answer rows) = qs.map (fun q => answer (frequencyRows xs) q) ∧
+    ∀ q ∈ qs, q.2 ≤ (firstKeys xs).length →
+      ∃ ys, answer rows q = some ys ∧ ys.length = q.2 ∧ FrequencyResult q.1 xs ys := by
+  refine ⟨by rw [table.1], ?_⟩
+  intro q _ h
+  exact ⟨_, takeKeys (rankKeys q.1 table) h⟩
+
 end Flow
 
 end StableTop

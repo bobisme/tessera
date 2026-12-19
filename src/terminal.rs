@@ -284,8 +284,13 @@ impl Terminal {
             } else {
                 "reused"
             };
+            let scope = if receipt.claim == tessera::verification::Claim::SharedFrequency {
+                "all ranking requests"
+            } else {
+                "all k"
+            };
             self.success(&format!(
-                "{} {action} {} for all k (list model): {}.",
+                "{} {action} {} for {scope} (list model): {}.",
                 receipt.evidence.checker,
                 receipt.evidence.rule,
                 scopes.join(", ")
@@ -341,8 +346,13 @@ impl Terminal {
                     if receipt.claim.is_contract() {
                         continue;
                     }
+                    let detail = if r.sites.len() > 1 {
+                        format!(" · {}", receipt.claim)
+                    } else {
+                        String::new()
+                    };
                     self.success(&format!(
-                        "{} checked {} (prefix list model).",
+                        "{} checked {} (prefix list model){detail}.",
                         receipt.evidence.checker, receipt.evidence.rule
                     ));
                 }

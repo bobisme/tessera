@@ -98,7 +98,10 @@ impl Worker {
         let mut composed = 0;
         let mut keys = Vec::new();
         for &claim in claims {
-            if matches!(claim, Claim::Composed(_) | Claim::FrequencyContract { .. }) {
+            if matches!(
+                claim,
+                Claim::Composed(_) | Claim::FrequencyContract { .. } | Claim::SharedFrequency
+            ) {
                 let name = format!("tesseraProof{composed}");
                 composed += 1;
                 body.push_str(&example(claim).replacen("example ", &format!("theorem {name} "), 1));
@@ -214,6 +217,22 @@ fn composed_laws_and_mutations() {
         assert!(err.to_string().contains("Lean did not confirm"), "{err}");
     }
     assert_eq!(worker.submit(&claims[..1]).unwrap().len(), 1);
+    let shared = format!("open StableTop\n{}", example(Claim::SharedFrequency));
+    worker.elaborate(&shared).unwrap();
+    for (from, to) in [
+        (
+            "let rows := frequencyRows xs",
+            "let rows := frequencyRows xs.reverse",
+        ),
+        ("FrequencyResult q.1", "FrequencyResult (!q.1)"),
+    ] {
+        assert!(shared.contains(from));
+        let err = worker.elaborate(&shared.replace(from, to)).unwrap_err();
+        assert!(
+            err.to_string().to_lowercase().contains("type mismatch"),
+            "{err}"
+        );
+    }
 }
 
 #[derive(Default)]
