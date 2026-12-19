@@ -64,3 +64,6 @@
 1797653481887555	tessera-dni	itc:AQ		item.assign	bn-2x5	{"action":"assign","agent":"tessera-dni"}	blake3:oPyA6HDp8K24UsKOhUKfLnxtVRMKpe4CfDKD3OnAIdc
 1797653565106284	tessera-dni	itc:AQ		item.move	bn-2x5	{"reason":"Measured 5 edits and four distinct obligations. Lean rejected wrong direction. Full 4673ms, selective 1520ms, offline batch 472ms. Recorded boundaries and next experiment.","state":"done"}	blake3:CslLA4alMvO7AQIo1Q11-IXmRr29Xc1vEDTE8RtY7Zc
 1797653565127255	tessera-dni	itc:AQ		item.move	bn-16y	{"reason":"auto-completed: all children of bn-16y are done","state":"done"}	blake3:66ird3xFm8K0c-jnSAK-pp4x4VgRGypkDd-3mAHZc8w
+1797654132560600	tessera-dni	itc:AQ		item.create	bn-k45	{"description":"Check the same generated Day 1 obligations on a shared import snapshot. Compare cold and warm latency, repeated edits, a deliberately invalid edit and recovery. Distinguish failure of a proof from a concrete counterexample.","kind":"goal","labels":["spike2"],"size":"m","title":"Measure interactive verification with one persistent Lean worker"}	blake3:nI2_wK1kgIx1dbIJYjOFabQCWeEGIlP4n-yVHRcA2AU
+1797654141175990	tessera-dni	itc:AQ		item.move	bn-k45	{"state":"doing"}	blake3:mHhKiq-KnjyFJJRaXiom_pl5_XY0oDaruewQBU5fphE
+1797654141179720	tessera-dni	itc:AQ		item.assign	bn-k45	{"action":"assign","agent":"tessera-dni"}	blake3:nO4CnryPNeFi8rAR8FinrTKRYtvST9eWnxHA-NeK_w4
