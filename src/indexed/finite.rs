@@ -69,12 +69,23 @@ impl Program {
         if xs.len() < width {
             return Ok(vec![]);
         }
+        // Avoid building a class matrix for short runs and cheap moment
+        // updates. A failed magnitude guard can still admit a finite plan.
+        let moments = self.plan();
+        if let Some(p) = &moments
+            && (xs.len() - width < 256 || p.max_power <= 2)
+            && p.safe(width, plan::magnitude(xs))
+        {
+            return Ok(p.pair_windows(xs, width));
+        }
         let fuel = xs.len().min(2_000_000);
         if let Some(plan) = self.observed_windows(xs, width, fuel) {
             return plan.windows(xs);
         }
-        if let Some(state) = self.discover_windows(0) {
-            return state.windows(xs, width);
+        if let Some(p) = moments
+            && p.safe(width, plan::magnitude(xs))
+        {
+            return Ok(p.pair_windows(xs, width));
         }
         self.ordered_windows(xs, width)
     }
@@ -89,12 +100,7 @@ impl Program {
             })
             .collect()
     }
-    pub(super) fn observed_windows(
-        &self,
-        xs: &[i64],
-        width: usize,
-        fuel: usize,
-    ) -> Option<DomainPlan<'_>> {
+    fn observed_windows(&self, xs: &[i64], width: usize, fuel: usize) -> Option<DomainPlan<'_>> {
         if width > xs.len()
             || !(1..=4096).contains(&width)
             || self.fields.len() != 1
@@ -180,6 +186,29 @@ impl Program {
             table,
             moments: self.discover_windows(256),
         })
+    }
+}
+
+impl Plan<'_> {
+    // Caller checked one pair field, a complete window and the source
+    // bound. Share the power ladder across all terms and emit flat scores.
+    fn pair_windows(&self, xs: &[i64], width: usize) -> Vec<i64> {
+        let mut sums = self.build(&xs[..width]);
+        let score = |s: &[i64]| {
+            self.fields[0]
+                .terms
+                .iter()
+                .map(|(&(i, j), &c)| c * s[i] * s[j])
+                .sum::<i64>()
+        };
+        let mut out = Vec::with_capacity(xs.len() - width + 1);
+        out.push(score(&sums));
+        for (&old, &new) in xs.iter().zip(&xs[width..]) {
+            plan::adjust(&mut sums, old, -1);
+            plan::adjust(&mut sums, new, 1);
+            out.push(score(&sums));
+        }
+        out
     }
 }
 
