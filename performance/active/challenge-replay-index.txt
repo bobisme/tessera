@@ -1,0 +1,4 @@
+A: 87 patterns in 75193 ns
+B: 15 patterns in 11087 ns
+A opening and ranking: 2862138 ns
+B opening and ranking: 839882 ns
