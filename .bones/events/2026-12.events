@@ -1094,3 +1094,23 @@
 1797718349040052	tessera-dni	itc:AQ		item.move	bn-3t86	{"reason":"Bounded nearest-neighbor timing library, cost predictions, guarded dispatch, persistence, late-outlier and corruption tests.","state":"done"}	blake3:NYXKDfVLQ7TyXPRCuG0T1_wOw2RfosoCSy4ce3-dkHA
 1797718529672157	tessera-dni	itc:AQ		item.move	bn-7go0	{"reason":"Frozen 127d918: 44/45 within 5% of best standalone strategy. Learned execution won 10 and lost 1 against heuristic; 2 wins, 43 ties against shared powers.","state":"done"}	blake3:3ivu_shUUA5bPdgCyXzq3Jl2H6PHvxDBXn7vVluWci8
 1797718529679586	tessera-dni	itc:AQ		item.move	bn-3sdn	{"reason":"auto-completed: all children of bn-3sdn are done","state":"done"}	blake3:0Rv-J7Ax1JilL0mstHXuHBgf79W0RJAtwSnCkDpw4qM
+1797719630281083	tessera-dni	itc:AQ		item.create	bn-iyk1	{"kind":"goal","title":"Spikes 56–59: discover mathematical identities from observations, prove and transfer them in a blind exam"}	blake3:6MlfN2c1TLHkbtl2SNEd67YGQ-6N2wpqrRn6_-0TeZA
+1797719645593023	tessera-dni	itc:AQ		item.move	bn-iyk1	{"state":"doing"}	blake3:CbA7s-wJh0WWX9KATXDwKKiDDEq6SdSaH6YIhnW7CYU
+1797719645597265	tessera-dni	itc:AQ		item.assign	bn-iyk1	{"action":"assign","agent":"tessera-dni"}	blake3:0dyCjqS69FuJh-8W2pAp0hHJpW3WdsIhgIR6ajhwQZ4
+1797719645707574	tessera-dni	itc:AQ		item.create	bn-1p1c	{"kind":"task","parent":"bn-iyk1","title":"57 Refute candidates and prove generalized identities and behavioral uniqueness in Lean"}	blake3:-1Zu0y4bAOscfE92A0KmPSLkPY1oRshjW8HE42dm6Ro
+1797719645762168	tessera-dni	itc:AQ		item.create	bn-3tkt	{"kind":"task","parent":"bn-iyk1","title":"58 Persist normalized laws, instantiate and recheck each target with checked execution"}	blake3:ZO3FcxnCXA0R2FQS1gIqWKiCCvtkMCi3hsod7XyzAs4
+1797719645767603	tessera-dni	itc:AQ		item.create	bn-1ufc	{"kind":"task","parent":"bn-iyk1","title":"56 Discover sparse moment laws from observations and expose property ambiguity"}	blake3:GmAgxeK9FJ0E4fS65iePLDquVPDUjzzjRGONwWZx81s
+1797719645842648	tessera-dni	itc:AQ		item.create	bn-ied5	{"kind":"task","parent":"bn-iyk1","title":"59 Freeze, commission independent problems and compare cold and experienced synthesis"}	blake3:wuiFvTJNxdblfQ6XWzpNrGcOSRkGQzfVo5Y_S8FhvvE
+1797719663624629	tessera-dni	itc:AQ		item.move	bn-1ufc	{"state":"doing"}	blake3:E0rtekf5DMZBaOOFPyQFKBY3aqXibEzW3JgI3xrgUKs
+1797719663628740	tessera-dni	itc:AQ		item.assign	bn-1ufc	{"action":"assign","agent":"tessera-dni"}	blake3:I7ijPOM90RlDwOUSZ38LtaGl5DNOkIs4ZfeYiNObDFg
+1797719663683990	tessera-dni	itc:AQ		item.move	bn-1p1c	{"state":"doing"}	blake3:MHPtEdbBf2kOjdfwroVncygoNnd6LwDPheWcncTPjA8
+1797719663687861	tessera-dni	itc:AQ		item.assign	bn-1p1c	{"action":"assign","agent":"tessera-dni"}	blake3:6WhVkTQdF0v0D3KqgOqLgt_PXD020WO24RThVD0y6D4
+1797719758171149	tessera-dni	itc:AQ		item.move	bn-1ufc	{"reason":"Black-box observations recover integer moment identities; tests distinguish ambiguous spread scores with the same two-point responses.","state":"done"}	blake3:NNMCW6U6jqIEqj0DHC6Eht_9cEGLWYqBZKHT4vKdG10
+1797719911777355	tessera-dni	itc:AQ		item.move	bn-3tkt	{"state":"doing"}	blake3:93HZMkwzfOfRXy_di-t2rw2UfOoEhjWrO0x7m_YBLMA
+1797719911780934	tessera-dni	itc:AQ		item.assign	bn-3tkt	{"action":"assign","agent":"tessera-dni"}	blake3:Td9jIgXVvpCNDSMEXlKBaE9ldF1JAyTqhYHoe8IxBSk
+1797719922019512	tessera-dni	itc:AQ		item.move	bn-1p1c	{"reason":"Lean checked both answers to the initial spec, uniqueness with explicit pair interactions, generated spread identity and rejected a wrong source.","state":"done"}	blake3:I2sGpxPbXnY7FLGikWdzAATtAH3AqxZRAfh_37t9X2c
+1797719970739981	tessera-dni	itc:AQ		item.move	bn-ied5	{"state":"doing"}	blake3:e2HTwwBaS3dm0p7D0-HAfPhaM04QXRghvdO5E0PZ65k
+1797719970744155	tessera-dni	itc:AQ		item.assign	bn-ied5	{"action":"assign","agent":"tessera-dni"}	blake3:42gKOqD3Rg58xazR8kYQ1o23RQo8ImglUrP0f0B6ZbU
+1797719994708920	tessera-dni	itc:AQ		item.move	bn-3tkt	{"reason":"Persist normalized templates, infer exponent offset, stride and coefficient scale from new observations, independently check before lowering.","state":"done"}	blake3:e4b07o9EGFSGIlxecWVJpoEuOGkOOUbd0s1vh2mUnTs
+1797720454581021	tessera-dni	itc:AQ		item.move	bn-ied5	{"reason":"Independent fresh tasks at frozen e9a2960: both books 0/6 at 16 and 6/6 at 64, all six Lean proofs accepted, zero transfer. Replay kept separate.","state":"done"}	blake3:3ZsB5ijb-u3Qy4elUfwlzsB6lXCOtIDU8JT9yHyYv78
+1797720454585629	tessera-dni	itc:AQ		item.move	bn-iyk1	{"reason":"auto-completed: all children of bn-iyk1 are done","state":"done"}	blake3:7ZJB8qi0ScfqedOZWJ2ntlWiYuT1wj-m9eam7h_i3GI

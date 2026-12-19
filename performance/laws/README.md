@@ -1,5 +1,7 @@
 # Discovering identities from observations
 
+**The blind exam found six correct identities and zero successful transfers.** Discovery worked on new expressions. Trying the saved patterns increased median discovery time. The earlier replay showed a benefit on three familiar tasks.
+
 ## A specification with two answers
 
 ```sh
@@ -29,6 +31,21 @@ For indexed sources, `Conjecture::compile` independently expands the original sy
 
 `LawBook::learn` requires a matching expansion. It divides out the common coefficient factor, subtracts the smallest exponent and divides exponent differences by their common divisor. On a new task it tries `k ↦ offset + stride·k` and fits a signed integer multiplier. A [test](../../tests/laws.rs) transfers squared distance to a product-weighted squared difference of squares in six observations. Loaded templates are untrusted suggestions; every application needs its own check. The exam also requires Lean acceptance before adding a training example. The library API itself does not launch Lean.
 
+## Blind exam
+
+The [runner](../../examples/law_trial.rs), [protocol](protocol.md), [training set](training.txt) and [book](book.json) were frozen at `e9a2960`. Two independent agents each supplied three new expressions without inspecting the repository or seeing training examples. The [six original submissions](blind.txt) were committed at `8bc8a94` before scoring. Cases 1–3 are from author A and 4–6 from author B. Neither author supplied proofs or hints. No task was edited or dropped. We did not record author token counts, so this comparison measures oracle calls and machine time, with no estimate of author effort.
+
+| Observation limit | Empty book | Experienced book | Median search, empty | Median search, experienced |
+|---|---:|---:|---:|---:|
+| 16 | 0/6 | 0/6 | 3.83 µs | 15.16 µs |
+| 64 | 6/6 | 6/6 | 18.36 µs | 29.98 µs |
+
+At the smaller budget every search stopped without a candidate. At the larger budget both arms consumed 260 observations across the six tasks. The four degree-eight cases took 39 observations each and the two degree-ten cases took 52 each. Each pair of successful runs produced the same formula. Lean accepted all six distinct exports in 874–2,076 ms each. Execution on 256 readings took 560–698 ns per call. [Every outcome, formula and timing](blind.tsv).
+
+For example, case 6 gave the search only array evaluations. It recovered `2·S0·S10 − 22·S2·S8 + 52·S4·S6`. The independent source check and Lean proof connected this to the original nested expression. The source's ordered pair loop takes quadratic work; the recovered formula uses a fixed set of linear sums.
+
+The library can move exponents and rescale coefficients, but cannot change their relative ratios or combine several templates. None of the six new formulas matched its stored patterns. The extra attempts slowed discovery on five cases at the larger budget. These results support testing whether learned structural properties can reduce the number of observations even when a whole formula fails to transfer. They do not demonstrate that accumulating more templates improves generalization.
+
 ## Replay of earlier independent submissions
 
 The [frozen runner](../../examples/law_trial.rs) at `e9a2960` trained on [six sources](training.txt) and exported a [book](book.json) after [six successful Lean checks](train.tsv). The [protocol](protocol.md) limits observations, including probes. The [replay inputs](replay.txt) are the previous [rolling exam](../state/README.md) in A1–B3 order. They were already known during development.
@@ -46,6 +63,8 @@ mise x lean@4.36.0 -- taskset -c 8 target/release/examples/law_trial train \
   performance/laws/training.txt target/law-training
 mise x lean@4.36.0 -- taskset -c 8 target/release/examples/law_trial exam \
   performance/laws/replay.txt target/law-replay performance/laws/book.json
+mise x lean@4.36.0 -- taskset -c 8 target/release/examples/law_trial exam \
+  performance/laws/blind.txt target/law-blind performance/laws/book.json
 ```
 
 Use fresh output directories. The runner stores generated Lean files there and prints TSV to stdout. A dash means no measurement. `same` means that the judge reused a byte-identical statement's result. `rejected` counts probe counterexamples, excluding shapes discarded before testing and nonintegral interpolants.
