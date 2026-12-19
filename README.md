@@ -498,3 +498,14 @@ The [prefix example](examples/prefixes.tes) exercises four rules in one graph. W
 The first two rules apply only for `k ≤ 16`, a provisional cost heuristic. `take` still fails when there are too few qualifying elements. A second consumer or output disables the rewrite for that vector. `inspect` always runs the reference graph to show every value.
 
 `plan --lean` prints supported universal contract proofs and local optimization obligations. The [mixed-rule trial](verification/README.md#spike-4-mixed-prefix-rules) exercises the optimization rules. Ordinary runs require only Rust and do not invoke Lean. The theorems cover a list model; the Rust implementations and the translation from the graph are tested separately.
+
+### Certify a graph transformation
+
+```sh
+cargo run -q -- certify examples/prefixes.tes
+cargo run -q -- plan examples/prefixes.tes --certificate
+```
+
+`certify` asks Lean to check one theorem comparing the original and optimized graphs, including all four rewrites in this example. It checks that ordered output fields and success or failure agree for every input in the graph model. Lean checks each reader of a shortened vector, including both inputs of binary operators. A graph with no eligible rewrites gets an identity proof.
+
+`plan --certificate` exports the theorem and its proof as Lean source without invoking Lean. `certify --fresh` uses a private worker and rebuilds the library. The default can reuse a warm worker, but checks the concrete graph theorem again each time. Use `check` for contracts and `--against` comparisons. [Scope and replay instructions](verification/README.md#spike-23-graph-certificates).

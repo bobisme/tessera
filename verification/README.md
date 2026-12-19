@@ -609,6 +609,38 @@ As a policy control, a separate module declared an axiom `unexpected` and used i
 
 **Decision:** retain upstream Lean for interactive checks and receipt issuance. The native frontend can cross-check these generated declarations, and compiled replay can support periodic audits. Neither path currently supplies all the evidence and latency Tessera requires for interactive use.
 
+## Spike 23: graph certificates
+
+```sh
+cargo run -q -- certify examples/prefixes.tes --fresh
+cargo test --release --bin tessera graph_certificates_and_mutations -- --ignored --nocapture
+cargo test --release --test certificate -- --include-ignored
+```
+
+To replay an export independently of Tessera's worker and receipt cache:
+
+```sh
+work=$(mktemp -d)
+cargo run -q -- plan examples/prefixes.tes --certificate > "$work/Prefixes.lean"
+mise x lean@4.36.0 -- lean -DwarningAsError=true -R verification \
+  -o "$work/StableTop.olean" verification/StableTop.lean
+LEAN_PATH="$work" mise x lean@4.36.0 -- lean -DwarningAsError=true "$work/Prefixes.lean"
+```
+
+The [exporter](../src/verification/certificate.rs) serializes the original producer from each graph node and the optimized producer from the executable prefix choice. Both sides of the theorem include the literal edges, quotas and ordered field names (UTF-8 bytes) with their slots. The proof supplies one constructor per paired node and one for the outputs. The worker checks the actual theorem's axiom list. Independent exports of Day 1 and the four-prefix example both compiled with `propext`, `Classical.choice` and `Quot.sound`.
+
+### What Lean checks
+
+[`Graph.equivalent`](StableTop.lean) proves equality of two eager executions for any initial store and any shared interpretation of unchanged operations. Each slot starts with a full equality guarantee. A bounded sort, stable key ranking, reverse or positive filter replaces that guarantee with equality under strict `take k`. The four local list laws prove this step. A matching take restores full equality for its result, including short-input failure. The proof checks each remaining read against the slot's guarantee, including both operands of an unchanged operation and every returned field. Two takes at the same quota would be safe under these rules, even though Rust conservatively requires a single reader.
+
+Unchanged operations are arbitrary deterministic functions that may fail, indexed by tags for frequencies, product, sum, length and the four arithmetic operations. Thus the theorem handles downstream failure without assuming arithmetic is total. It preserves success versus failure, without comparing diagnostics or internal traces. It does not establish well-typedness, contract validity, the Rust-to-Lean translation, machine-level execution, or the synthesis pass that chose a source program. The statement covers the exported graph pair. Ordinary `run` stays independent of Lean.
+
+### Controls
+
+The [worker trial](../src/worker.rs) certified 35 graphs containing 33 prefix rewrites. A warm check took a median of 9.0 ms over 25 single-pipeline graphs with cutoffs 0, 1, 3, 16 and 17. This measures proof generation, worker exchange and evidence checking after startup. The named and glyph Day 1 programs exported identical certificates.
+
+Lean rejected nine modifications to the optimized graph's direction, quota, wiring, operation or outputs. Five additional tests forced a rewrite that Rust had declined. Both graphs retained the same extra reader: a returned field, either binary operand, a different take or a reversal. The proof failed for each and a subsequent unmodified certificate succeeded. Only compiler-generated proofs enter the worker. No graph verdict is stored under an operation receipt.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
