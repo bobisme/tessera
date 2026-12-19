@@ -1,0 +1,70 @@
+import Std
+
+namespace StableTop
+variable {α : Type} (le : α → α → Bool)
+
+-- A right fold visits later rows first, so the incoming row wins ties.
+def place (x : α) : List α → List α
+  | [] => [x]
+  | y :: ys => if le x y then x :: y :: ys else y :: place x ys
+
+def bounded (k : Nat) : List α → List α
+  | [] => []
+  | x :: xs => (place le x (bounded k xs)).take k
+
+private theorem truncate (x : α) (xs : List α) (k : Nat) :
+    (place le x (xs.take k)).take k = (place le x xs).take k := by
+  induction k generalizing xs with
+  | zero => simp
+  | succ k ih =>
+    cases xs with
+    | nil => rfl
+    | cons y ys =>
+      cases h : le x y with
+      | true => cases k <;> simp [place, h, List.take_take]
+      | false => simp [place, h, ih]
+
+private theorem place_split (x : α) (pre post : List α)
+    (before : ∀ b ∈ pre, (!le x b) = true)
+    (after : ∀ b ∈ post, le x b = true) :
+    place le x (pre ++ post) = pre ++ x :: post := by
+  induction pre with
+  | nil =>
+    cases post with
+    | nil => rfl
+    | cons y ys => simp [place, after y (by simp)]
+  | cons y ys ih =>
+    have h : le x y = false := by simpa using before y (by simp)
+    simp [place, h, ih (fun b hb => before b (by simp [hb]))]
+
+theorem prefix_eq (trans : ∀ a b c, le a b → le b c → le a c)
+    (total : ∀ a b, (le a b || le b a) = true) (k : Nat) (xs : List α) :
+    bounded le k xs = (xs.mergeSort le).take k := by
+  induction xs with
+  | nil => simp [bounded]
+  | cons x xs ih =>
+    obtain ⟨pre,post,full,tail,before⟩ := List.mergeSort_cons trans total x xs
+    have sorted := List.pairwise_mergeSort trans total (x :: xs)
+    rw [full] at sorted
+    have after := (List.pairwise_cons.mp (List.pairwise_append.mp sorted).2.1).1
+    rw [bounded, ih, truncate, tail, place_split le x pre post before after, full]
+
+abbrev Row := Int × Nat
+def rank (desc : Bool) (a b : Row) : Bool :=
+  if desc then decide (b.2 ≤ a.2) else decide (a.2 ≤ b.2)
+
+-- None models a strict take failure. Keep the ordered keys, not just a product.
+def strictKeys (k : Nat) (rows : List Row) : Option (List Int) :=
+  if k ≤ rows.length then some ((rows.take k).map Prod.fst) else none
+
+theorem correct (desc : Bool) (k : Nat) (rows : List Row) :
+    strictKeys k (bounded (rank desc) k rows) =
+    strictKeys k (rows.mergeSort (rank desc)) := by
+  have trans : ∀ a b c, rank desc a b → rank desc b c → rank desc a c := by
+    cases desc <;> simp [rank] <;> intros <;> omega
+  have total : ∀ a b, (rank desc a b || rank desc b a) = true := by
+    cases desc <;> simp [rank] <;> intros <;> omega
+  rw [prefix_eq _ trans total]
+  simp [strictKeys, List.take_take, Nat.le_min]
+
+end StableTop
