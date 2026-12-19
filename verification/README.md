@@ -255,6 +255,33 @@ The Spike 11 sweep ran again with two components per target: a full ordering and
 
 For quotas 2, 3 and 16, the [integration test](../tests/composition.rs) checked direct, one-helper and two-helper versions in a single session. Nine bounded smallest plans required three new Lean checks and six receipt reuses. Lean certifies the prefix rewrite in the list model. Component validation, call-site inference and graph matching remain Rust checks.
 
+## Spike 13: library learning
+
+```sh
+cargo run -q -- learn examples
+cargo run -q -- learn corpus/learning
+cargo test --release --test learn
+cargo test --release --lib learned_selection_sweep -- --nocapture
+```
+
+The [learner](../src/inference/spec/program/learning.rs) scans contiguous chains of 2–16 `sort`, `reverse`, `positive` and strict `take` nodes in each lowered graph. Every internal node must have exactly one use, counting output fields and both operands of arithmetic. The final result can be shared. Each corpus entry contributes independently, including duplicate programs. Invalid programs that fail parsing or abstract propagation stop discovery.
+
+For each distinct chain, `suggest` infers requirements and promises on a fresh vector argument. The learner parses the resulting definition and checks the contract independently. A use counts only when facts **before** that chain establish all its requirements. The learner never adds requirements to corpus programs. Arithmetic and other surrounding operations can still have runtime conditions. The learner checks extracted components, leaving whole-program verification to `check`.
+
+### Description cost
+
+This is a minimum-description-length heuristic with fixed weights. Charge one unit per graph operation plus one per `take` argument. Replacing a chain of width *w* by one call saves *w − 1* per occurrence. A helper costs *w* for the body, one unit per inferred clause, one for its definition and one for validation. The validation charge is a proxy. The score omits unchanged entry contracts, identifiers and graph wiring; it does not measure serialized bytes, proof time or execution speed.
+
+For each chain, earliest finish selects the maximum number of disjoint eligible occurrences. Choose the largest positive net saving, mark its nodes occupied and rescore until no gain remains or eight helpers are selected. Retry excluding each initial winner in turn and keep the cheapest result. Ties use lexical pipeline order within a pass and retain the first equal-cost library across passes. This bounded search can miss a global optimum.
+
+### Results
+
+The six existing `.tes` files in `examples` yielded no savings (43 → 43). The six deliberately related programs in `corpus/learning` yielded one helper (25 → 22). Six calls save 12 units before the 9-unit definition and checking cost. On the separate descending task, `learned1 → reverse` produced `[0, -1, -2]` on `examples/prefixes.txt`. Lean checked `StableTop.smallest_correct` for the selected prefix. Rust checks the extracted contract and call boundaries.
+
+The [larger trial](../src/inference/spec/trial.rs) generated 48 programs: smallest and largest prefixes of lengths 2–5, each followed by six different operations. Eight held-out targets requested the same selections in the opposite presentation order. Greedy selection initially chose a common descending sort and four smallest prefixes (224 → 194). Excluding that common prefix uncovered eight quota-specific helpers (224 → 180, a 19.6% reduction). One local release run spent 274 µs on discovery and library loading from parsed graphs.
+
+All eight targets used learned helpers. Direct and learned search each checked 164 candidates in total after pruning calls with unmet requirements or insufficient output length. Both generated versions matched sorted slices in reference and optimized execution on 8,712 admitted cases, and excluded 3,728 short inputs. These constructed cases demonstrate reuse with familiar quotas. They give no evidence of a search speedup or generalization to unseen quotas.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

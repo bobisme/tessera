@@ -1,4 +1,4 @@
-//! Greedy description-length selection over linear regions of the typed DAG.
+//! Description-length selection over linear regions of the typed DAG.
 use super::{Graph, Library, MAX_HELPERS, MAX_OPS, Op, State, parse, spelling};
 use std::collections::BTreeMap;
 
@@ -133,34 +133,63 @@ pub fn learn(corpus: &[Graph]) -> Result<Discovery, String> {
         }
         offset += g.nodes.len();
     }
-    let mut used = vec![false; offset];
+    // A popular short prefix can hide several more valuable long chains.
+    // Retry without each initial winner, at most eight extra passes.
+    let pool: Vec<_> = candidates
+        .into_values()
+        .flatten()
+        .filter(|c| c.starts.len() * (c.width - 1) > c.cost)
+        .collect();
+    let (mut best, initial) = select(&pool, offset, before, None);
+    for id in initial {
+        let (alternate, _) = select(&pool, offset, before, Some(id));
+        if alternate.after < best.after {
+            best = alternate;
+        }
+    }
+    Ok(best)
+}
+
+fn select(
+    pool: &[Candidate],
+    nodes: usize,
+    before: usize,
+    exclude: Option<usize>,
+) -> (Discovery, Vec<usize>) {
+    let mut used = vec![false; nodes];
+    let mut selected = vec![];
     let mut result = Discovery {
         before,
         after: before,
         helpers: vec![],
     };
     for rank in 1..=MAX_HELPERS {
-        let Some((key, (saved, starts))) = candidates
+        let Some((id, (saved, starts))) = pool
             .iter()
+            .enumerate()
             .rev()
-            .filter_map(|(k, c)| Some((k, c.as_ref()?.score(&used)?)))
+            .filter(|(i, _)| Some(*i) != exclude)
+            .filter_map(|(i, c)| Some((i, c.score(&used)?)))
             .max_by_key(|(_, (gain, _))| *gain)
         else {
             break;
         };
-        let key = key.clone();
-        let c = candidates.remove(&key).unwrap().unwrap();
+        selected.push(id);
+        let c = &pool[id];
         for &i in &starts {
             used[i..i + c.graph.nodes.len()].fill(true);
         }
         result.after -= saved;
+        let name = format!("learned{rank}");
         result.helpers.push(Learned {
-            name: format!("learned{rank}"),
-            source: c.source,
+            source: c
+                .source
+                .replacen("component(xs)", &format!("{name}(xs)"), 1),
+            name,
             uses: starts.len(),
             cost: c.cost,
             saved,
         });
     }
-    Ok(result)
+    (result, selected)
 }

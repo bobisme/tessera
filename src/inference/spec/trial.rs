@@ -173,6 +173,81 @@ fn selection_repairs() {
 }
 
 #[test]
+fn learned_selection_sweep() {
+    let mut corpus = vec![];
+    let mut targets = vec![];
+    for k in [2, 3, 4, 5] {
+        for (kind, chain, order) in [
+            ("smallest", "sort", "nonincreasing"),
+            ("largest", "sort → reverse", "nondecreasing"),
+        ] {
+            for tail in [
+                "sum",
+                "product",
+                "positive",
+                "frequencies",
+                "take 1",
+                "length",
+            ] {
+                let src =
+                    format!("requires input length ≥ {k}\nf(x) ← x → {chain} → take {k} → {tail}");
+                corpus.push(crate::parse(&src).unwrap());
+            }
+            targets.push((k,kind,format!("requires input length ≥ {k}\nensures result length = {k}\nensures result {kind}-of input\nensures result {order}")));
+        }
+    }
+    let start = std::time::Instant::now();
+    let d = learn(&corpus).unwrap();
+    let lib = d.library().unwrap();
+    // Greedy selection alone chooses the common descending sort prefix,
+    // leaving a cost of 194 instead of the eight quota-specific helpers.
+    assert_eq!((d.before, d.after, d.helpers.len()), (224, 180, 8));
+    println!(
+        "{} helpers, {} → {} units, discovery + loading {:?}",
+        d.helpers.len(),
+        d.before,
+        d.after,
+        start.elapsed()
+    );
+    for h in &d.helpers {
+        println!("{} uses: {}", h.uses, h.source.lines().last().unwrap());
+    }
+    let mut counts = [0; 2];
+    let mut admitted = 0;
+    let mut excluded = 0;
+    for (k, kind, header) in targets {
+        let direct = synthesize(&header).unwrap();
+        let composed = lib.synthesize(&header).unwrap();
+        assert!(!composed.helpers.is_empty(), "{}", composed.source);
+        counts[0] += direct.candidates;
+        counts[1] += composed.candidates;
+        let graphs = [direct.graph, crate::parse(&composed.source).unwrap()];
+        for xs in crate::check::failure_inputs() {
+            if xs.len() < k {
+                for g in &graphs {
+                    assert!(g.admit(&xs).is_err());
+                }
+                excluded += 1;
+                continue;
+            }
+            let mut expected = xs.clone();
+            expected.sort_unstable();
+            if kind == "largest" {
+                expected.reverse();
+            }
+            expected.truncate(k);
+            expected.reverse();
+            for g in &graphs {
+                replay(g, &xs, &expected);
+            }
+            admitted += 1;
+        }
+    }
+    assert_eq!((admitted, excluded), (8712, 3728));
+    println!("direct vs learned candidates {counts:?}, {admitted} admitted, {excluded} excluded");
+}
+
+#[test]
 fn synthesis_sweep() {
     sweep(false);
 }

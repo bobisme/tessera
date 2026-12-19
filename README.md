@@ -63,6 +63,24 @@ f(xs) ← xs → ordered → first
 
 Add `--source` to emit a standalone file with the entry contract, scoped contracts and selected definitions. You can pass that file to another `--use`. Each helper is optional during search, but every supplied file must pass validation. See [search limits and measurements](verification/README.md#spike-12-composition).
 
+### Learn helpers from programs
+
+```sh
+cargo run -q -- learn corpus/learning
+cargo run -q -- synth examples/smallest-three-desc.spec --learn corpus/learning --input examples/prefixes.txt
+```
+
+The [six example programs](corpus/learning) all use `sort → take 3`. Tessera infers a standalone contract for that pipeline, checks where it can safely be called, and estimates whether those calls save enough to justify the helper. On the separate descending-order task, it generates:
+
+```tessera
+learned1(xs) ← xs → sort → take 3
+f(xs) ← xs → learned1 → reverse
+```
+
+The sample returns `[0, -1, -2]`. Use `learn corpus/learning --source learned1` for the full helper with its contract. Names reflect the current ranking and can change when the corpus changes. Save the source outside the corpus to pin a particular definition for `--use`.
+
+`learn DIR` reads regular `.tes` files directly in the directory, without rewriting them or saving state. `synth --learn DIR` repeats discovery and falls back to primitive search if nothing qualifies. Learned and explicit helpers share the eight-helper limit. The [cost model](verification/README.md#spike-13-library-learning) estimates repeated operations and library overhead; actual search time can increase.
+
 ## Check a program
 
 ```sh

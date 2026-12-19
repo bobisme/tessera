@@ -259,3 +259,7 @@
 1797660477407906	tessera-dni	itc:AQ		item.move	bn-1mx	{"state":"doing"}	blake3:Zku899BaU3dg9NEcrAb5QCBkxZYJPxGiaFKK6PhQ-C0
 1797660477411101	tessera-dni	itc:AQ		item.assign	bn-1mx	{"action":"assign","agent":"tessera-dni"}	blake3:s3dQBgoxbsX9VPCXepojInZzVmaw3mmEWFfbPkq_QRE
 1797660544739024	tessera-dni	itc:AQ		item.move	bn-1mx	{"reason":"learn DIR reports savings or emits a checked helper; synth --learn DIR composes it automatically. TTY and pipe tests passed, including a live Lean-checked held-out descending result [0,-1,-2].","state":"done"}	blake3:1CPRdny9mxLndZxsrtZqkRkX7TQew1lpaWdYb_BaWxk
+1797660558099791	tessera-dni	itc:AQ		item.move	bn-26l	{"state":"doing"}	blake3:iLS49_vdFrmNKvaDEtBImHRWve_FfFjP3sfS6LI83i0
+1797660558103237	tessera-dni	itc:AQ		item.assign	bn-26l	{"action":"assign","agent":"tessera-dni"}	blake3:Y_90Ct2TyjUYntstq9jluGuWwBEVE6qrcfSgmc00Uq8
+1797660727003832	tessera-dni	itc:AQ		item.move	bn-26l	{"reason":"48-program trial selected eight helpers, cost 224 to 180. Direct and learned search each visited 164 candidates on eight held-out targets. 8,712 admitted, 3,728 rejected cases agreed. 73 release tests including Lean, formatting, Clippy and diff checks passed.","state":"done"}	blake3:hyMzIje-Qulz-K0vmy85c3Cob9KYj6U2VZNhKedVnOQ
+1797660727015922	tessera-dni	itc:AQ		item.move	bn-2kq	{"reason":"auto-completed: all children of bn-2kq are done","state":"done"}	blake3:1shjUhja54gsnhhgWwL2n-i3DqGD8eAbUa47c5NEDLw

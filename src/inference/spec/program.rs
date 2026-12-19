@@ -130,13 +130,6 @@ impl Library {
                 let mut slot = 0;
                 for &id in &path {
                     let stage = stages[id];
-                    if stage
-                        .clauses
-                        .iter()
-                        .any(|c| c.output.is_none() && !state.establishes(slot, c.predicate))
-                    {
-                        continue 'search;
-                    }
                     for op in &stage.ops {
                         slot = graph.push(slot, op.clone(), 1)?;
                         // A later stage cannot prevent an earlier strict take from failing.
@@ -177,6 +170,18 @@ impl Library {
                 }
                 for (i, s) in stages.iter().enumerate() {
                     if s.ops.is_empty() {
+                        continue;
+                    }
+                    // Check the call boundary before enqueueing a path. Every
+                    // extension in this grammar preserves or reduces length.
+                    if s.clauses
+                        .iter()
+                        .any(|c| match (c.output.as_ref(), c.predicate) {
+                            (None, p) => !state.establishes(slot, p),
+                            (Some(_), Predicate::Length(n)) => quota.is_some_and(|k| n < k),
+                            _ => false,
+                        })
+                    {
                         continue;
                     }
                     if i >= self.stages.len()
