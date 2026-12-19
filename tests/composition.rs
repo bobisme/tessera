@@ -1,5 +1,53 @@
 use tessera::parse;
 
+const TARGET: &str = include_str!("../examples/smallest-three.spec");
+const FIRST: &str = include_str!("../examples/first-three.spec");
+const SORT: &str = include_str!("../examples/sort.tes");
+
+#[test]
+fn compose_and_reimport() {
+    let mut lib = tessera::Library::default();
+    lib.add("first", FIRST).unwrap();
+    lib.add("ordered", SORT).unwrap();
+    lib.add("restricted", include_str!("../examples/contract.tes"))
+        .unwrap();
+    let s = lib.synthesize(TARGET).unwrap();
+    assert_eq!(s.helpers, ["first", "ordered"]);
+    assert!(
+        s.source.ends_with("f(xs) ← xs → ordered → first"),
+        "{}",
+        s.source
+    );
+    assert!(!s.source.contains("restricted"));
+    assert!(s.source.contains("requires first.input nondecreasing"));
+    assert!(parse(&s.source.replace("ordered → first", "first")).is_err());
+    assert!(s.graph.plan(false).contains("StableTop.smallest_correct"));
+    let mut next = tessera::Library::default();
+    next.add("three", &s.source).unwrap();
+    let t = next
+        .synthesize(&TARGET.replace("nondecreasing", "nonincreasing"))
+        .unwrap();
+    assert!(t.source.ends_with("xs → three → reverse"));
+}
+
+#[test]
+fn invalid_components_are_rejected() {
+    let mut lib = tessera::Library::default();
+    for name in ["f", "sort", "take", "a b", "1bad", "xs", "keysByCount"] {
+        assert!(lib.add(name, SORT).is_err());
+    }
+    for bad in [
+        "f(x) ← x",
+        "ensures result positive\nf(x) ← x",
+        "ensures result length = 3\nf(x) ← x → take 3",
+        include_str!("../examples/smallest-pair.spec"),
+    ] {
+        assert!(lib.add("bad", bad).is_err());
+    }
+    lib.add("a", SORT).unwrap();
+    assert!(lib.add("a", SORT).is_err());
+}
+
 const SCOPED: &str = "requires input length ≥ 3
 ensures result largest-of input
 requires first.input length ≥ 3

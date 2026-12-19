@@ -232,6 +232,9 @@ impl Terminal {
 
     pub fn synthesis(&self, s: &tessera::Synthesis, report: Option<&Report>) {
         self.success(&format!("Complete: {}", s.reason));
+        if !s.helpers.is_empty() {
+            self.success(&format!("Checked helpers: {}", s.helpers.join(", ")));
+        }
         if self.pretty {
             println!(
                 "{}  {}",

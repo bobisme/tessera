@@ -1,119 +1,238 @@
 //! Bounded, shortest-first program search. Completeness admits the request;
 //! only inferred postconditions and guard freedom admit a candidate.
 use super::{Graph, Predicate, Specification, State, classify, interface};
+use crate::contract::Clause;
 use crate::{Op, Safety, parse};
-use std::collections::VecDeque;
 
 pub struct Synthesis {
     pub source: String,
     pub graph: Graph,
     pub reason: &'static str,
     pub candidates: usize,
+    pub helpers: Vec<String>,
 }
 
 const MAX_STAGES: usize = 4;
 
 pub fn synthesize(header: &str) -> Result<Synthesis, String> {
-    if header.contains('←') {
-        return Err("synth expects a standalone contract header without an implementation".into());
+    Library::default().synthesize(header)
+}
+
+struct Stage {
+    name: String,
+    ops: Vec<Op>,
+    clauses: Vec<Clause>,
+}
+
+fn spelling(op: &Op) -> String {
+    match op {
+        Op::Sort => "sort".into(),
+        Op::Reverse => "reverse".into(),
+        Op::Positive => "positive".into(),
+        Op::Take(k) => format!("take {k}"),
+        _ => unreachable!("linear vector stage"),
     }
-    let spec = interface(header)?;
-    let reason = match classify(&spec)? {
-        Specification::Complete(reason) => reason,
-        Specification::Ambiguous {
-            input,
-            first,
-            second,
-        } => {
+}
+
+#[derive(Default)]
+pub struct Library {
+    stages: Vec<Stage>,
+}
+
+impl Library {
+    pub fn add(&mut self, name: &str, source: &str) -> Result<(), String> {
+        if !crate::parser::helper_name(name) || self.stages.iter().any(|s| s.name == name) {
             return Err(format!(
-                "Ambiguous: {input:?} permits both {first:?} and {second:?}. Review alternatives with spec --repair."
+                "invalid, reserved or duplicate helper name: {name}"
             ));
         }
-        Specification::NoOutput { input, reason } => {
-            return Err(format!("No valid output for input {input:?}. {reason}"));
+        if self.stages.len() >= 8 {
+            return Err("synthesis supports up to eight helpers".into());
         }
-        Specification::Inconclusive { tested } => {
-            return Err(format!(
-                "Completeness inconclusive after {tested} admitted test cases."
-            ));
+        let g = if source.contains('←') {
+            interface(source)?
+        } else {
+            synthesize(source)?.graph
+        };
+        if !g.contracts.iter().any(|c| c.output.is_some()) {
+            return Err(format!("helper {name} needs at least one output promise"));
         }
-    };
-    // The quota comes only from a declared exact output length. Input
-    // requirements are never invented to make a partial candidate work.
-    let quota = spec.contracts.iter().find_map(|c| match c.predicate {
-        Predicate::Length(n) if c.output.is_some() => Some(n),
-        _ => None,
-    });
-    let mut queue = VecDeque::from([Vec::<Op>::new()]);
-    let mut candidates = 0;
-    'search: while let Some(ops) = queue.pop_front() {
-        candidates += 1;
-        let mut graph = Graph::default();
-        let mut state = State::new();
-        state.assume(&spec)?;
-        let mut slot = 0;
-        for op in &ops {
-            slot = graph.push(slot, op.clone(), 1)?;
-            // A later stage cannot prevent an earlier strict take from failing.
-            if state.step(&graph, slot - 1).is_err() || !state.guards.is_empty() {
-                continue 'search;
+        let ops = g.pipeline_ops(0, g.outputs[0].1, 0, g.nodes.len())?;
+        if ops.len() > 16 {
+            return Err(format!("helper {name} exceeds 16 primitive stages"));
+        }
+        g.validate_component()?;
+        self.stages.push(Stage {
+            name: name.into(),
+            ops,
+            clauses: g.contracts,
+        });
+        Ok(())
+    }
+
+    pub fn synthesize(&self, header: &str) -> Result<Synthesis, String> {
+        if header.contains('←') {
+            return Err(
+                "synth expects a standalone contract header without an implementation".into(),
+            );
+        }
+        let spec = interface(header)?;
+        let reason = match classify(&spec)? {
+            Specification::Complete(reason) => reason,
+            Specification::Ambiguous {
+                input,
+                first,
+                second,
+            } => {
+                return Err(format!(
+                    "Ambiguous: {input:?} permits both {first:?} and {second:?}. Review alternatives with spec --repair."
+                ));
             }
-        }
-        if spec
-            .contracts
-            .iter()
-            .filter(|c| c.output.is_some())
-            .all(|c| state.establishes(slot, c.predicate))
-        {
-            let mut source = format!("{}\n\nf(xs) ← xs", header.trim_end());
-            for op in ops {
-                match op {
-                    Op::Sort => source.push_str(" → sort"),
-                    Op::Reverse => source.push_str(" → reverse"),
-                    Op::Take(k) => source.push_str(&format!(" → take {k}")),
-                    _ => unreachable!("synthesis grammar"),
+            Specification::NoOutput { input, reason } => {
+                return Err(format!("No valid output for input {input:?}. {reason}"));
+            }
+            Specification::Inconclusive { tested } => {
+                return Err(format!(
+                    "Completeness inconclusive after {tested} admitted test cases."
+                ));
+            }
+        };
+        // The quota comes only from a declared exact output length. Input
+        // requirements are never invented to make a partial candidate work.
+        let quota = spec.contracts.iter().find_map(|c| match c.predicate {
+            Predicate::Length(n) if c.output.is_some() => Some(n),
+            _ => None,
+        });
+        let primitives = quota
+            .map(Op::Take)
+            .into_iter()
+            .chain([Op::Reverse, Op::Sort])
+            .map(|op| Stage {
+                name: spelling(&op),
+                ops: vec![op],
+                clauses: vec![],
+            })
+            .collect::<Vec<_>>();
+        let stages = self.stages.iter().chain(&primitives).collect::<Vec<_>>();
+        let mut frontier = vec![Vec::<usize>::new()];
+        let mut candidates = 0;
+        while !frontier.is_empty() {
+            let mut next = Vec::new();
+            'search: for path in frontier {
+                candidates += 1;
+                let mut graph = Graph::default();
+                let mut state = State::new();
+                state.assume(&spec)?;
+                let mut slot = 0;
+                for &id in &path {
+                    let stage = stages[id];
+                    if stage
+                        .clauses
+                        .iter()
+                        .any(|c| c.output.is_none() && !state.establishes(slot, c.predicate))
+                    {
+                        continue 'search;
+                    }
+                    for op in &stage.ops {
+                        slot = graph.push(slot, op.clone(), 1)?;
+                        // A later stage cannot prevent an earlier strict take from failing.
+                        if state.step(&graph, slot - 1).is_err() || !state.guards.is_empty() {
+                            continue 'search;
+                        }
+                    }
                 }
-            }
-            // Check the actual emitted program through the normal parser
-            // and analyzer before returning its graph to the planner.
-            let graph = parse(&source)?;
-            let unchanged = graph.contracts.len() == spec.contracts.len()
-                && graph
+                if spec
                     .contracts
                     .iter()
-                    .zip(&spec.contracts)
-                    .all(|(a, b)| a.output == b.output && a.predicate == b.predicate);
-            if !unchanged || graph.analyze().safety != Safety::Safe {
-                return Err("Generated source failed contract rechecking".into());
+                    .filter(|c| c.output.is_some())
+                    .all(|c| state.establishes(slot, c.predicate))
+                {
+                    let (source, helpers) = self.emit(header, &path, &stages);
+                    // Check the actual emitted program through the normal parser
+                    // and analyzer before returning its graph to the planner.
+                    let graph = parse(&source)?;
+                    let unchanged = graph.contracts.len() == spec.contracts.len()
+                        && graph
+                            .contracts
+                            .iter()
+                            .zip(&spec.contracts)
+                            .all(|(a, b)| a.output == b.output && a.predicate == b.predicate);
+                    if !unchanged || graph.analyze().safety != Safety::Safe {
+                        return Err("Generated source failed contract rechecking".into());
+                    }
+                    return Ok(Synthesis {
+                        source,
+                        graph,
+                        reason,
+                        candidates,
+                        helpers,
+                    });
+                }
+                if path.len() == MAX_STAGES {
+                    continue;
+                }
+                for (i, s) in stages.iter().enumerate() {
+                    if s.ops.is_empty() {
+                        continue;
+                    }
+                    if i >= self.stages.len()
+                        && match s.ops[0] {
+                            Op::Reverse => path.last() == Some(&i),
+                            _ => path.contains(&i),
+                        }
+                    {
+                        continue;
+                    }
+                    let mut extended = path.clone();
+                    extended.push(i);
+                    next.push(extended);
+                }
             }
-            return Ok(Synthesis {
-                source,
-                graph,
-                reason,
-                candidates,
-            });
+            // At equal call depth prefer shorter expansions, then more helper calls.
+            if !self.stages.is_empty() {
+                next.sort_by_key(|p| {
+                    (
+                        p.iter().map(|&i| stages[i].ops.len()).sum::<usize>(),
+                        p.iter().filter(|&&i| i >= self.stages.len()).count(),
+                    )
+                });
+            }
+            frontier = next;
         }
-        if ops.len() == MAX_STAGES {
-            continue;
-        }
-        let mut extend = |op| {
-            let mut next = ops.clone();
-            next.push(op);
-            queue.push_back(next);
-        };
-        if let Some(k) = quota
-            && !ops.contains(&Op::Take(k))
-        {
-            extend(Op::Take(k));
-        }
-        if ops.last() != Some(&Op::Reverse) {
-            extend(Op::Reverse);
-        }
-        if !ops.contains(&Op::Sort) {
-            extend(Op::Sort);
-        }
+        Err(format!(
+            "No guard-free implementation found in {candidates} candidates (limit {MAX_STAGES} stages)."
+        ))
     }
-    Err(format!(
-        "No guard-free implementation found in {candidates} candidates (limit {MAX_STAGES} stages)."
-    ))
+
+    fn emit(&self, header: &str, path: &[usize], stages: &[&Stage]) -> (String, Vec<String>) {
+        let mut source = header.trim_end().to_string();
+        let mut definitions = String::new();
+        let mut helpers = Vec::new();
+        for (_, s) in self
+            .stages
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| path.contains(i))
+        {
+            helpers.push(s.name.clone());
+            for c in &s.clauses {
+                let (kind, target) = if c.output.is_some() {
+                    ("ensures", "result")
+                } else {
+                    ("requires", "input")
+                };
+                source.push_str(&format!("\n{kind} {}.{target} {}", s.name, c.predicate));
+            }
+            definitions.push_str(&format!("{}(xs) ← xs", s.name));
+            for op in &s.ops {
+                definitions.push_str(&format!(" → {}", spelling(op)));
+            }
+            definitions.push('\n');
+        }
+        source.push_str(&format!("\n\n{definitions}f(xs) ← xs"));
+        for &id in path {
+            source.push_str(&format!(" → {}", stages[id].name));
+        }
+        (source, helpers)
+    }
 }

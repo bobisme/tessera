@@ -414,6 +414,15 @@ impl<'a> Parser<'a> {
     }
 }
 
+pub(crate) fn helper_name(name: &str) -> bool {
+    name.starts_with(char::is_alphabetic)
+        && name
+            .chars()
+            .all(|c| c == '_' || (c.is_alphanumeric() && c != '²'))
+        && primitive(name).is_none()
+        && !matches!(name, "f" | "xs" | "take" | "keysByCount")
+}
+
 fn primitive(name: &str) -> Option<Op> {
     Some(match name {
         "frequencies" => Op::Frequencies,
