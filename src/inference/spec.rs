@@ -1,0 +1,239 @@
+//! Analyze the declared relation only. In particular, an output which
+//! aliases %0 in the implementation must still be free to vary here.
+use super::{Bounds, Graph, Predicate, State, Ty};
+use crate::Value;
+use Predicate::*;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Specification {
+    Complete(&'static str),
+    Ambiguous {
+        input: Vec<i64>,
+        first: Vec<i64>,
+        second: Vec<i64>,
+    },
+    NoOutput {
+        input: Vec<i64>,
+        reason: &'static str,
+    },
+    Inconclusive {
+        tested: usize,
+    },
+}
+
+pub fn specification(source: &str) -> Result<Specification, String> {
+    let g = if source.contains('←') {
+        crate::parse(source)?
+    } else {
+        // Bare headers use the default Int[] → Int[] signature.
+        let mut g = Graph::default();
+        g.outputs.push(("result".into(), 0));
+        for (i, line) in source.lines().enumerate() {
+            if !line.trim().is_empty() {
+                g.add_clause(i + 1, line)?;
+            }
+        }
+        if g.contracts.is_empty() {
+            return Err("expected a contract header or program".into());
+        }
+        g
+    };
+    if g.outputs.len() != 1 || g.ty(g.outputs[0].1) != Ty::Vector {
+        return Err("spec requires a single Int[] output".into());
+    }
+    let mut state = State::new();
+    state
+        .assume(&g)
+        .map_err(|e| format!("Empty input domain: {e}"))?;
+    let domain = state.dims[0];
+    let mut post = Promises::default();
+    for c in g.contracts.iter().filter(|c| c.output.is_some()) {
+        post.add(c.predicate);
+    }
+    let mut tested = 0;
+    let complete = post.complete(&state, &g);
+    // A small alphabet gives short witnesses first. Add larger shapes at
+    // the input and output bounds, without allocating user-sized vectors.
+    let sizes = [
+        domain.min,
+        domain.min.saturating_add(1),
+        post.min,
+        post.min.saturating_add(1),
+    ];
+    let boundary = sizes.into_iter().filter(|&n| n <= LIMIT).flat_map(|n| {
+        let up = (1..=n as i64).collect::<Vec<_>>();
+        let mut down = up.clone();
+        down.reverse();
+        [up, down, vec![1; n], vec![0; n], vec![-1; n]]
+    });
+    for xs in crate::check::inputs(&[0, 1, -1, 2], 4).chain(boundary) {
+        if g.admit(&xs).is_err() {
+            continue;
+        }
+        tested += 1;
+        // Require a domain witness before reporting a universal result.
+        if let Some(reason) = complete {
+            return Ok(Specification::Complete(reason));
+        }
+        let candidates = match post.candidates(&xs) {
+            Err(reason) => return Ok(Specification::NoOutput { input: xs, reason }),
+            Ok(ys) => ys,
+        };
+        let input = Value::Vector(xs.clone());
+        let mut valid = candidates.into_iter().filter(|ys| {
+            let output = Value::Vector(ys.clone());
+            g.contracts
+                .iter()
+                .filter(|c| c.output.is_some())
+                .all(|c| c.accepts(&input, &output))
+        });
+        if let Some(first) = valid.next()
+            && let Some(second) = valid.find(|ys| ys != &first)
+        {
+            return Ok(Specification::Ambiguous {
+                input: xs,
+                first,
+                second,
+            });
+        }
+    }
+    Ok(Specification::Inconclusive { tested })
+}
+
+const LIMIT: usize = 64;
+
+#[cfg(test)]
+mod trial;
+
+#[derive(Default)]
+struct Promises {
+    min: usize,
+    max: Option<usize>,
+    same_length: bool,
+    included: bool,
+    asc: bool,
+    desc: bool,
+    distinct: bool,
+    floor: Option<i64>,
+}
+
+impl Promises {
+    fn add(&mut self, p: Predicate) {
+        match p {
+            Length(n) => {
+                self.min = self.min.max(n);
+                self.max = Some(self.max.unwrap_or(n).min(n));
+            }
+            AtLeast(n) => self.min = self.min.max(n),
+            InputLength => self.same_length = true,
+            Permutation => {
+                self.same_length = true;
+                self.included = true;
+            }
+            Submultiset => self.included = true,
+            Asc => self.asc = true,
+            Desc => self.desc = true,
+            Distinct => self.distinct = true,
+            Positive => self.floor = Some(1),
+            Nonnegative => self.floor = Some(self.floor.unwrap_or(0)),
+            PositiveCount(_) | DistinctCount(_) => unreachable!("input predicate"),
+        }
+    }
+
+    fn complete(&self, state: &State, g: &Graph) -> Option<&'static str> {
+        let Bounds { min, max } = state.dims[0];
+        if self.min == 0 && self.max == Some(0) && (!self.same_length || max == 0) {
+            return Some("The empty vector is the only allowed result.");
+        }
+        // Equal multiplicities give existence by sorting. Every extra
+        // clause must hold for that result on the entire admitted domain.
+        if !self.included
+            || !(self.same_length || self.min == max)
+            || self.min > min
+            || self.max.is_some_and(|n| n < max)
+            || (self.distinct && !state.establishes(0, Distinct))
+            || self
+                .floor
+                .is_some_and(|n| !state.establishes(0, if n == 1 { Positive } else { Nonnegative }))
+        {
+            return None;
+        }
+        let required = |p| {
+            g.contracts
+                .iter()
+                .any(|c| c.output.is_none() && c.predicate == p)
+        };
+        if max <= 1 || (required(Asc) && required(Desc)) {
+            return Some("All admitted inputs have only one permutation.");
+        }
+        match (self.asc, self.desc) {
+            (true, false) => {
+                Some("Equal multiplicities and nondecreasing order specify ascending sort.")
+            }
+            (false, true) => {
+                Some("Equal multiplicities and nonincreasing order specify descending sort.")
+            }
+            _ => None,
+        }
+    }
+
+    fn candidates(&self, xs: &[i64]) -> Result<Vec<Vec<i64>>, &'static str> {
+        let mut min = self.min;
+        let mut max = self.max.unwrap_or(usize::MAX);
+        if self.same_length {
+            min = min.max(xs.len());
+            max = max.min(xs.len());
+        }
+        if self.asc && self.desc && self.distinct {
+            max = max.min(1);
+        }
+        if min > max {
+            return Err("The length, order or distinctness constraints conflict.");
+        }
+        let mut pool = if self.included {
+            xs.iter()
+                .copied()
+                .filter(|&v| self.floor.is_none_or(|n| v >= n))
+                .collect::<Vec<_>>()
+        } else {
+            let start = self.floor.unwrap_or(0);
+            (start..start + min.min(LIMIT) as i64 + 2).collect()
+        };
+        pool.sort_unstable();
+        if self.distinct {
+            pool.dedup();
+        }
+        if self.included && min > pool.len() {
+            return Err("Too few eligible input occurrences for the required length.");
+        }
+        if min > LIMIT {
+            return Ok(vec![]);
+        }
+        let mut results = Vec::new();
+        for n in min..=max.min(min + 1).min(LIMIT).min(pool.len()) {
+            if self.asc && self.desc && n > 0 {
+                // Both orders force a constant vector.
+                for &v in &pool {
+                    if !self.included || pool.iter().filter(|&&x| x == v).count() >= n {
+                        results.push(vec![v; n]);
+                    }
+                }
+                if results.is_empty() {
+                    return Err(
+                        "No eligible input value occurs often enough for a constant result.",
+                    );
+                }
+            } else {
+                for part in [&pool[..n], &pool[pool.len() - n..]] {
+                    if !self.desc {
+                        results.push(part.to_vec());
+                    }
+                    if !self.asc {
+                        results.push(part.iter().rev().copied().collect());
+                    }
+                }
+            }
+        }
+        Ok(results)
+    }
+}

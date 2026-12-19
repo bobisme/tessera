@@ -137,16 +137,19 @@ impl Clause {
     }
 
     pub fn holds(&self, values: &[Value]) -> bool {
-        let value = &values[self.slot];
+        self.accepts(&values[0], &values[self.slot])
+    }
+
+    pub fn accepts(&self, input: &Value, value: &Value) -> bool {
         if matches!(self.predicate, Permutation | Submultiset) {
-            let (Value::Vector(input), Value::Vector(output)) = (&values[0], value) else {
+            let (Value::Vector(input), Value::Vector(output)) = (input, value) else {
                 unreachable!("integer relation")
             };
             return (self.predicate == Submultiset || input.len() == output.len())
                 && submultiset(input, output);
         }
         if self.predicate == InputLength {
-            return value.len() == values[0].len();
+            return value.len() == input.len();
         }
         match value {
             Value::Vector(xs) => self.integers(xs),

@@ -178,3 +178,12 @@
 1797657977554225	tessera-dni	itc:AQ		item.assign	bn-1e5	{"action":"assign","agent":"tessera-dni"}	blake3:Dpk56Hvj848rggA6BFSwIdl6XvUgJrpaKUqVvzqz9K8
 1797658111025820	tessera-dni	itc:AQ		item.move	bn-1e5	{"reason":"Lean 4.36 proved existence and uniqueness of integer sort under multiplicity and adjacent order predicates. Independent Rust checks on 609,961 pairs accepted one result per input. All 45 release tests, Clippy, formatting and diff checks passed.","state":"done"}	blake3:YmqG2FdCLijxfSaEVQa0CtObamJEQEK0u6MZPiUYo0E
 1797658111029404	tessera-dni	itc:AQ		item.move	bn-9pj	{"reason":"auto-completed: all children of bn-9pj are done","state":"done"}	blake3:V9C2zRdrMsbzOLTxobqj9xd9AFH4OjVE5qFPWWRaEF0
+1797658428042201	tessera-dni	itc:AQ		item.create	bn-1ff	{"kind":"goal","labels":["spike9"],"size":"m","title":"Classify integer vector specifications and exhibit ambiguity witnesses"}	blake3:ujlXdRJ0UGopRGBpsXqdvU4r3Igr-TZlHWUbwrWAkt4
+1797658441502546	tessera-dni	itc:AQ		item.create	bn-311	{"kind":"task","labels":["spike9"],"parent":"bn-1ff","size":"m","title":"Classify one integer vector contract independently of its body and validate witnesses"}	blake3:dseipEr6_HQd9emkIPYDwkY4e_RvtpL14M0iCkrhEP8
+1797658441522919	tessera-dni	itc:AQ		item.move	bn-1ff	{"state":"doing"}	blake3:k0WZRXlsDvRVjwAoaoQ4gOEDi6Tm8FAYmTJljIVVpos
+1797658441525939	tessera-dni	itc:AQ		item.assign	bn-1ff	{"action":"assign","agent":"tessera-dni"}	blake3:Tr4b-JpEBn22o5ofGXxv3VubiQJ-AqA9urrS8dSIrFU
+1797658441526538	tessera-dni	itc:AQ		item.move	bn-311	{"state":"doing"}	blake3:vYV8bTsphkJ-z4mVs-XUhRx8HMF18HkyUCB7Oka1fSI
+1797658441527037	tessera-dni	itc:AQ		item.assign	bn-311	{"action":"assign","agent":"tessera-dni"}	blake3:qZp5JVnUDn71mxb1DNah86kP9uSPR_47d_swpoaLXUw
+1797658441613737	tessera-dni	itc:AQ		item.create	bn-f2k	{"kind":"task","labels":["spike9"],"parent":"bn-1ff","size":"m","title":"Expose spec for standalone headers and programs, exercise terminal output and document limits"}	blake3:Gv3UpxTiSEi-SR03x_dNRtn75sRco2nlJaELhYo7XEI
+1797658441634854	tessera-dni	itc:AQ		item.link	bn-f2k	{"link_type":"blocks","target":"bn-311"}	blake3:1c10odrNTcY3_m90JUAStkoMBilM5dhGMtHEJYU5W24
+1797658588761076	tessera-dni	itc:AQ		item.move	bn-311	{"reason":"Header-only and body-independent analysis with constructive ambiguity and no-output witnesses, conservative unique families and inconclusive fallback. Exhaustive output comparison for 640 bounded specifications passed.","state":"done"}	blake3:lD2Fk3GFsEDN5njMgm3VcChD3hrYvd5DCp08oTnhu9M

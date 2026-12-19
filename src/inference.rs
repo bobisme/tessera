@@ -4,6 +4,7 @@ use crate::{
     Binary, Graph, Op, Ty,
     contract::{Clause, Predicate},
 };
+pub(crate) mod spec;
 mod synthesis;
 pub use synthesis::Suggestions;
 
