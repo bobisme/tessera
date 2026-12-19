@@ -141,7 +141,7 @@ impl Server {
             self.initialized = true;
             return Ok(
                 json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2},
-                "positionEncoding":"utf-16","hoverProvider":true,"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]}},
+                "positionEncoding":"utf-16","hoverProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]}},
                 "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
         }
@@ -222,6 +222,23 @@ impl Server {
                     .map_or(String::new(), |d| format!("{}\n\n", d.text));
                 Ok(
                     json!({"contents":{"kind":"plaintext","value":format!("{note}Revision {id}\n{}{}",g.requirements(),g.plan(false))}}),
+                )
+            }
+            "textDocument/formatting" if !notification => {
+                // Formatting is whitespace-only, so it works on buffers that
+                // do not parse yet. Replace the whole document in one edit.
+                let doc = self.document(text(item, "uri")?)?;
+                let formatted =
+                    tessera::format::format(&doc.source).map_err(|e| Error(-32603, e))?;
+                if formatted == doc.source {
+                    return Ok(json!([]));
+                }
+                let line = doc.source.matches('\n').count();
+                let tail = doc.source.rsplit('\n').next().unwrap_or("");
+                let end = json!({"line":line,"character":tail.encode_utf16().count()});
+                Ok(
+                    json!([{"range":{"start":{"line":0,"character":0},"end":end},
+                    "newText":formatted}]),
                 )
             }
             "textDocument/codeAction" if !notification => {

@@ -11,6 +11,7 @@ pub use inference::spec::{
     learn, refinement, repair, report_header, specification, synthesize,
 };
 pub use inference::{Analysis, Safety, Suggestions};
+pub mod format;
 mod numeric;
 mod parser;
 mod plan;

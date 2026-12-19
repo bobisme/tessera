@@ -543,7 +543,7 @@ fn execute() -> Result<String, String> {
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera (serve|lsp)"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera (serve|lsp)"
     );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
@@ -698,6 +698,51 @@ fn read_input(file: &str) -> Result<Vec<i64>, String> {
     Ok(input)
 }
 
+// Rewrite files in canonical layout, or with --check list the ones that differ.
+fn fmt(args: &[String]) -> Result<ExitCode, String> {
+    const USAGE: &str = "usage: tessera fmt [--check] (FILE... | -)";
+    let check = args.iter().any(|a| a == "--check");
+    let files: Vec<&String> = args.iter().filter(|a| *a != "--check").collect();
+    if files.is_empty() || (files.len() > 1 && files.iter().any(|f| *f == "-")) {
+        return Err(USAGE.into());
+    }
+    if let [f] = files.as_slice()
+        && *f == "-"
+    {
+        let text = io::read_to_string(io::stdin()).map_err(|e| format!("-: {e}"))?;
+        let formatted = tessera::format::format(&text).map_err(|e| format!("-: {e}"))?;
+        if check {
+            return Ok(if formatted == text {
+                ExitCode::SUCCESS
+            } else {
+                println!("-");
+                ExitCode::FAILURE
+            });
+        }
+        print!("{formatted}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut differs = false;
+    for path in files {
+        let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let formatted = tessera::format::format(&text).map_err(|e| format!("{path}: {e}"))?;
+        if formatted == text {
+            continue;
+        }
+        differs = true;
+        if check {
+            println!("{path}");
+        } else {
+            fs::write(path, formatted).map_err(|e| format!("{path}: {e}"))?;
+        }
+    }
+    Ok(if check && differs {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
 fn main() -> ExitCode {
     let result = match env::args().nth(1).as_deref() {
         Some(mode @ ("serve" | "lsp")) if env::args().len() == 2 => {
@@ -710,6 +755,7 @@ fn main() -> ExitCode {
         Some("learn") => learn(&env::args().skip(2).collect::<Vec<_>>()),
         Some("synth") => synth(&env::args().skip(2).collect::<Vec<_>>()),
         Some("spec") => spec(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("fmt") => fmt(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check") => {
             check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)
         }

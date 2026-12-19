@@ -631,6 +631,18 @@ variance(xs) ←
 
 [Neovim support](editors/nvim/README.md) highlights programs, contracts and comments.
 
+## Format source
+
+```sh
+tessera fmt examples/*.tes examples/*.spec   # rewrite in place
+tessera fmt --check src.tes                  # list files that differ, exit 1
+tessera fmt - < src.tes                      # stdin to stdout
+```
+
+The formatter changes whitespace only. It puts single spaces around `←`, `→` and binary operators and after commas. Brackets, indexing, `einsum` subscripts, `∑i,j` index lists, `↑3`, `⊕⧻`, `²` and field access stay tight. Local bindings get two spaces of indentation, plus two more for each bracket still open from an earlier line. A record that spans lines is written `⟨ a: …` through `… ⟩`; a one-line record stays tight. Whether a name and its opening parenthesis are separated (`sum (x²)` or `abs(x)`) is kept as written. Trailing comments on consecutive lines align, and runs of blank lines collapse to one.
+
+Contract clauses are only trimmed, with runs of blanks collapsed, because several contract readers compare words. The formatter checks that its output has the same tokens on the same lines, the same comments and the same definition and binding lines as the input. If any of that differs it leaves the file unchanged and reports an error. `tessera lsp` offers the same formatting to editors, including for buffers that do not parse yet.
+
 ## Two ways to write Day 1
 
 ```tessera
