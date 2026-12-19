@@ -386,12 +386,14 @@ inductive Value where
 
 inductive Producer where
   | sort | rev | pos | keys (desc : Bool)
+  deriving DecidableEq
 
 inductive Node where
   | full (p : Producer) (src : Nat)
   | limit (p : Producer) (src k : Nat)
   | take (src k : Nat)
   | op (tag lhs rhs : Nat)
+  deriving DecidableEq
 
 abbrev Store := Nat → Value
 abbrev Mask := Nat → Option Nat
@@ -508,6 +510,52 @@ theorem sound (ops : Ops) (c : Cert out n m xs ys) (r : Related m a b) :
 theorem equivalent (cert : Cert out 1 (fun _ => none) xs ys) (ops : Ops) (s : Store) :
     run ops out 1 s xs = run ops out 1 s ys :=
   sound ops cert (fun _ => rfl)
+
+-- The optimized node selects a rule. Check the entire reference node,
+-- including both opaque operands, before continuing with the updated mask.
+def check (out : Fields) (n : Nat) (m : Mask) : List Node → List Node → Bool
+  | [], [] => out.all fun f => (m f.2).isNone
+  | x :: as, .op t i j :: bs =>
+    decide (x = .op t i j) && (m i).isNone && (m j).isNone && check out (n+1) m as bs
+  | x :: as, .full p i :: bs =>
+    decide (x = .full p i) && (m i).isNone && check out (n+1) m as bs
+  | x :: as, .limit p i k :: bs =>
+    decide (x = .full p i) && (m i).isNone && check out (n+1) (put m n (some k)) as bs
+  | x :: as, .take i k :: bs =>
+    decide (x = .take i k) && decide (m i = none ∨ m i = some k) && check out (n+1) m as bs
+  | _, _ => false
+
+theorem check_cert (h : check out n m xs ys = true) : Cert out n m xs ys := by
+  induction xs generalizing n m ys with
+  | nil =>
+    cases ys with
+    | nil => exact .done h
+    | cons => simp [check] at h
+  | cons x xs ih =>
+    cases ys with
+    | nil => simp [check] at h
+    | cons y ys =>
+      cases y <;> simp only [check, Bool.and_eq_true, decide_eq_true_eq,
+        Option.isNone_iff_eq_none] at h
+      · obtain ⟨⟨rfl, hi⟩, tail⟩ := h
+        exact .full hi (ih tail)
+      · obtain ⟨⟨rfl, hi⟩, tail⟩ := h
+        exact .limit hi (ih tail)
+      · obtain ⟨⟨rfl, hi⟩, tail⟩ := h
+        exact .take hi (ih tail)
+      · obtain ⟨⟨⟨rfl, hi⟩, hj⟩, tail⟩ := h
+        exact .op hi hj (ih tail)
+
+theorem check_complete (c : Cert out n m xs ys) : check out n m xs ys = true := by
+  induction c with
+  | done h => exact h
+  | op hi hj _ ih => simp [check, hi, hj, ih]
+  | full hi _ ih | limit hi _ ih => simp [check, hi, ih]
+  | take hi _ ih => simp [check, hi, ih]
+
+theorem checked (ops : Ops) (s : Store) (h : check out 1 (fun _ => none) xs ys = true) :
+    run ops out 1 s xs = run ops out 1 s ys :=
+  equivalent (check_cert h) ops s
 
 -- The selection fragment uses exactly one opaque operation: frequencies.
 -- All other tags fail, so a successful run cannot hide an unsupported step.
