@@ -6,7 +6,8 @@ fn main() -> Result<(), String> {
     let args = env::args().collect::<Vec<_>>();
     let train = args[1] == "train";
     let structural = args[1] == "structure";
-    let active = args[1] == "active";
+    let challenge = args[1] == "challenge";
+    let active = args[1] == "active" || challenge;
     let compose = args[1] == "compose" || active;
     assert!(train || structural || compose || args[1] == "exam");
     let out = Path::new(&args[3]);
@@ -76,6 +77,13 @@ fn main() -> Result<(), String> {
         let expected = p.reference(&xs)?;
         let arms = if train {
             &[("train", 64)][..]
+        } else if challenge {
+            &[
+                ("activeA", 6),
+                ("challengeA", 6),
+                ("activeB", 6),
+                ("challengeB", 6),
+            ][..]
         } else if active {
             &[
                 ("pairA", 6),
@@ -135,6 +143,8 @@ fn main() -> Result<(), String> {
                     let oracle = |x: &[i64]| p.reference(x).map(|v| v[0]);
                     if arm.starts_with("active") {
                         e.active(budget, oracle)
+                    } else if arm.starts_with("challenge") {
+                        e.challenged(budget, oracle)
                     } else {
                         e.fixed(budget, oracle)
                     }

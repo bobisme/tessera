@@ -180,6 +180,33 @@ impl Experiment<'_> {
     ) -> Result<ExperimentResult, String> {
         self.run(budget, read, false)
     }
+    /// Challenge a unique opening fit on the highest-ranked unused input.
+    /// Withhold the conjecture if the budget cannot cover this third probe.
+    /// A passing challenge is still only observational evidence.
+    pub fn challenged(
+        &self,
+        budget: usize,
+        mut read: impl FnMut(&[i64]) -> Result<i64, String>,
+    ) -> Result<ExperimentResult, String> {
+        let mut result = self.active(budget, &mut read)?;
+        if result.probes.len() == 2
+            && let Some(law) = result.conjecture.take()
+        {
+            if budget < 3 {
+                return Ok(result);
+            }
+            let input = &self.inputs[2];
+            let answer = read(input)?;
+            let agrees = law.predict(input) == Some(answer.into());
+            result.probes.push(Probe {
+                input: input.clone(),
+                answer,
+                remaining: Some(usize::from(agrees)),
+            });
+            result.conjecture = agrees.then_some(law);
+        }
+        Ok(result)
+    }
     fn run(
         &self,
         budget: usize,

@@ -3,6 +3,39 @@ const A: &str = include_str!("../performance/laws/book.json");
 const B: &str = include_str!("../performance/composition/book-b.json");
 
 #[test]
+fn opening_fit_needs_an_unused_third_answer() {
+    let book = LawBook::load(A).unwrap();
+    let pairs = book.pairs();
+    let e = pairs.experiment().unwrap();
+    let mut calls = 0;
+    let short = e
+        .challenged(2, |_| {
+            calls += 1;
+            Ok(0)
+        })
+        .unwrap();
+    assert_eq!(calls, 2);
+    assert!(short.conjecture.is_none());
+    assert_eq!(short.probes[1].remaining, Some(1));
+    let zero = e.challenged(3, |_| Ok(0)).unwrap();
+    assert!(zero.conjecture.is_some());
+    let third = &zero.probes[2].input;
+    assert!(short.probes.iter().all(|p| &p.input != third));
+    let refuted = e.challenged(3, |x| Ok(i64::from(x == third))).unwrap();
+    assert_eq!(refuted.probes[2].remaining, Some(0));
+    assert!(refuted.conjecture.is_none());
+    assert_eq!(
+        e.challenged(3, |x| if x == third {
+            Err("overflow".into())
+        } else {
+            Ok(0)
+        })
+        .unwrap_err(),
+        "overflow"
+    );
+}
+
+#[test]
 fn recover_combinations_in_both_books() {
     let tasks = include_str!("../performance/composition/first.txt");
     for (n, json) in [A, B].into_iter().enumerate() {
