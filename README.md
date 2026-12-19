@@ -75,6 +75,26 @@ cargo run -q -- check examples/day1.tes --no-lean
 
 Tessera infers `Int[] → ⟨most: Int, least: Int⟩` and reports what can still go wrong: the input needs at least three distinct keys, and each product must fit in a signed 64-bit integer. You can also [declare contracts, search for failures and compare an edit against a reference](GUIDE.md#check-a-program).
 
+### Find a program from properties
+
+Pick a value from the input with at most half the elements on either side. The [specification](examples/median.spec) gives no instructions for finding it:
+
+```tessera
+requires input nonempty
+ensures result ∈ input
+ensures count(input < result) ≤ length(input) ÷ 2
+ensures count(input > result) ≤ length(input) ÷ 2
+```
+
+For `[0, 1]`, both answers work. The [interactive demo](examples/median.py) asks which you want, proposes a stricter bound and waits for approval.
+
+```sh
+cargo build --release
+python examples/median.py
+```
+
+Choose `0` and Tessera generates `f(xs) ← xs → selectRank(1/2, lower)`. On `[8, 2, 6, 4]` it returns `4`. Choosing `1` gives the upper median, `6`. Lean proves the approved properties determine exactly one value on every nonempty input. The interpreter uses partitioning to find it. [Other fractional ranks and proof scope](GUIDE.md#synthesize-an-order-statistic)
+
 ### Generate a program from guarantees
 
 The entire [smallest-three specification](examples/smallest-three.spec) is four lines:
@@ -174,6 +194,14 @@ cargo run -q -- synth examples/distance.spec --certify --input examples/stats.tx
 
 See the [supported equations](GUIDE.md#relate-report-fields) and [proof](verification/README.md#spike-36-verified-pair-distance).
 
+### Discover a faster way to sum pairs
+
+```tessera
+dispersion(xs) ← ∑i,j ((xs[i] - xs[j])² + (xs[j] - xs[i])²²)
+```
+
+Tessera expands the polynomial and checks whether shifting every value by the same amount changes it. Here the shift cancels. Even for inputs near the integer limit, Tessera can work with small offsets and combine four power sums in linear time when its overflow checks permit. [Inspect the derived algorithm and its proof](verification/README.md#spike-38-centered-polynomial-sums)
+
 ### Compile a native report
 
 The experimental native compiler uses `rustc` to build [mixed reports](examples/analyze.tes) for the local CPU:
@@ -186,7 +214,7 @@ target/analyze-report < examples/stats.txt
 
 ## Scope and further reading
 
-Tessera is a research prototype. The verified programming workflow covers supported integer-vector selections, frequency rankings and [scalar reports](GUIDE.md#generate-a-scalar-report). The Lean proofs cover the graph model; the Rust interpreter, translation to Lean and native code generator are tested separately. A bounded search can expose a counterexample, and finding none leaves the question open.
+Tessera is a research prototype. The verified programming workflow covers supported integer-vector selections, frequency rankings, fractional ranks and [scalar reports](GUIDE.md#generate-a-scalar-report). The Lean proofs cover the graph model; the Rust interpreter, translation to Lean and native code generator are tested separately. A bounded search can expose a counterexample, and finding none leaves the question open.
 
 - [Command guide](GUIDE.md) — syntax, contracts, helper learning, execution plans and proof reuse.
 - [Session protocol](verification/session.md) — speculative revisions, example-guided refinement, runtime measurements and proof-gated promotion.

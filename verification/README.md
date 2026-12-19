@@ -872,6 +872,29 @@ Single-core release measurements on this machine, using `i64::MAX − (397i mod 
 
 The [trial](../src/indexed/mod.rs) reports the median of nine warm rounds, batching 512 calls per centered measurement. It compares the existing quadratic interpreter with the specialized Rust loop. The times include interpreter dispatch on the direct side and exclude parsing, contract replay, Lean and I/O. These figures illustrate scaling; they do not compare against a hand-optimized Rust baseline.
 
+## Spike 37: property-driven rank synthesis
+
+The [solver](../src/quantile.rs) uses input membership and independent bounds on the number of smaller and larger elements. A zero-based sorted position `k` has at most `k` smaller and `n-1-k` larger elements. Both bounds are attained when all values are distinct. At a fraction `p/q`, the two possible positions are `floor((pn-1)/q)` and `floor(pn/q)`. When `pn` is divisible by `q`, distinct inputs expose the ambiguity. One strict inequality determines which position survives.
+
+`Graph.Quantile.Holds` in [StableTop.lean](StableTop.lean) states only membership and the count bounds. `ranked` proves the chosen sorted value satisfies them. For uniqueness, if `a < b`, every input element is above `a` or below `b`. The two complementary bounds with one strict side make that impossible for two valid answers. `certified` checks the concrete graph and proves existence and uniqueness for every nonempty integer list.
+
+Rust parses and normalizes the bounds, and uses `select_nth_unstable` in ordinary execution. The partition routine is outside the proof. [Tests](../tests/quantile.rs) compare both execution modes with independent enumeration across 72 coefficient and boundary choices, including duplicate values. The [service trial](../tests/service/program.rs) accepts each median decision, rejects an altered fraction and replays the exported proof.
+
+## Spike 38: centered polynomial sums
+
+For a two-index polynomial `P(x,y)`, the [planner](../src/indexed/plan.rs) computes `∂P/∂x + ∂P/∂y` on expanded coefficients before folding symmetric terms. A zero derivative means that `P(x-c,y-c)` is constant in `c`. The planner can then factor the shifted polynomial into products of power sums. The [example](../examples/dispersion.tes) yields `2n S₂ + 2n S₄ − 2 S₁² − 8 S₁ S₃ + 6 S₂²`, where `Sₖ` sums the kth powers of the offsets.
+
+```sh
+cargo run -q -- plan examples/dispersion.tes
+cargo run -q -- plan examples/dispersion.tes --lean | lean --stdin
+printf '9223372036854775805 9223372036854775806 9223372036854775807\n' | cargo run -q -- run examples/dispersion.tes
+# ⟨result: 48⟩
+```
+
+When the ordinary magnitude guard fails, the interpreter computes an interval for every operation of the original expression and bounds every partial sum by `n²` times the maximum absolute term. Only then does it try checked `i128` moments around the input range midpoint. Any failed check falls back to reference execution. This preserves failures even when an overflowing intermediate cancels algebraically.
+
+The optional Lean export proves the derived identity over integers for every center. It does not verify Rust interval propagation or the compiled native backend. This optimization runs in the indexed and composite interpreters and is separate from `tessera/program` certification. [Tests](../tests/indexed.rs) include changed coefficients, large offsets and unsafe cancellation.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

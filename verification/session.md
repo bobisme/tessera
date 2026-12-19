@@ -158,6 +158,12 @@ Send `action:"cancel"` instead of any pending decision to stop. A stale `turn` r
 
 The final step creates a fresh revision family. It promotes an improvement only after proving equivalence to the certified baseline and checking the winner's own selection or report theorem. Other families, open documents and source files stay unchanged. See [validation and limits](README.md#spike-33-resumable-programming).
 
+### Order statistics
+
+Submit [the median header](../examples/median.spec) to `tessera/program`. For input `[0,1]`, reply with `output:[0]` or `output:[1]`. The example protocol wraps a scalar in a singleton array. Review the additional strict bound before approving. The final `run` response contains a scalar, for example `fields:[["result",4]]`.
+
+`refine` exposes `quantileEligible` on alternatives. Use `certify:"quantile"` on `open`, `edit` or `synthesize`, or `scope:"quantile"` on `certify`. `inspectGraph` reports `quantileCertified`. [Example client](../examples/median.py) · [Supported properties](../GUIDE.md#synthesize-an-order-statistic)
+
 ### Scalar reports
 
 ```json

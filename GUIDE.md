@@ -72,6 +72,30 @@ cargo run -q -- synth examples/positive-three.spec --no-lean --enumerate
 
 The guided search checks 8 forward candidates and applies 56 backward rules. Enumeration checks 51 candidates. Both produce the same program. Omit `--no-lean` to verify the winning program with Lean.
 
+### Synthesize an order statistic
+
+```sh
+cargo run -q -- spec examples/median.spec --repair
+```
+
+The command exits with status 1 for ambiguity. It shows two possible additions. The [interactive demo](examples/median.py) asks for the boundary decision and certifies the selected program. Use Python 3 and Lean 4.36.0 after `cargo build --release`.
+
+To specify the lower first quartile directly:
+
+```sh
+cargo run -q -- synth - --certify --input examples/stats.txt <<'EOF'
+requires input nonempty
+ensures result ∈ input
+ensures 4 × count(input < result) < 1 × length(input)
+ensures 4 × count(input > result) ≤ 3 × length(input)
+EOF
+# Sample passed: ⟨result: 2⟩
+```
+
+The counts include duplicates. Use complementary proportions `p/q` and `(q-p)/q` with `0 < p < q ≤ 9`. The shorthand `count(input < result) ≤ length(input) ÷ q` uses integer floor division in this property. Leave both bounds non-strict to see a distinguishing input. A strict bound on smaller elements chooses the lower value at an integral boundary; a strict bound on larger elements chooses the upper one. Two strict bounds can exclude every value. Membership rules out averaging the two middle elements.
+
+This fragment supports a single `Int` output named `result` and an explicit nonempty requirement. `run` partitions a copy of the input. `inspect` sorts the copy and reads the corresponding index. The [quantile theorem](verification/README.md#spike-37-property-driven-rank-synthesis) applies to the sorted list model.
+
 ### Generate a scalar report
 
 ```tessera
