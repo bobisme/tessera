@@ -33,8 +33,11 @@ impl State {
                 let b = self.dims[d];
                 if b.fixed() {
                     offer(Length(b.min));
-                } else if b.min > 0 {
-                    offer(AtLeast(b.min));
+                } else {
+                    offer(InputLength);
+                    if b.min > 0 {
+                        offer(AtLeast(b.min));
+                    }
                 }
                 // Suppress vacuous order, uniqueness and element predicates.
                 if b.max == 0 {

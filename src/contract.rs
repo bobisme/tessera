@@ -4,6 +4,7 @@ use std::collections::HashSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Predicate {
     Length(usize),
+    InputLength,
     AtLeast(usize),
     DistinctCount(usize),
     PositiveCount(usize),
@@ -27,6 +28,7 @@ impl std::fmt::Display for Predicate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Length(n) => return write!(f, "length = {n}"),
+            InputLength => "length = input",
             AtLeast(1) => "nonempty",
             AtLeast(n) => return write!(f, "length ≥ {n}"),
             PositiveCount(n) => return write!(f, "positive-count ≥ {n}"),
@@ -44,6 +46,7 @@ impl Clause {
     fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
         match self.predicate {
             Length(n) => xs.len() == n,
+            InputLength => unreachable!("relational output predicate"),
             AtLeast(n) => xs.len() >= n,
             Positive => xs.iter().all(|&x| x > zero),
             Nonnegative => xs.iter().all(|&x| x >= zero),
@@ -68,8 +71,12 @@ impl Clause {
         }
     }
 
-    pub fn holds(&self, v: &Value) -> bool {
-        match v {
+    pub fn holds(&self, values: &[Value]) -> bool {
+        let value = &values[self.slot];
+        if self.predicate == InputLength {
+            return value.len() == values[0].len();
+        }
+        match value {
             Value::Vector(xs) => self.integers(xs),
             Value::Reals(xs) => self.test(xs, 0.0),
             Value::Int(x) => self.test(&[*x], 0),
@@ -96,7 +103,7 @@ impl Graph {
             returned += 1;
             pending.retain(|c| {
                 let value = &values[c.slot];
-                if c.holds(value) {
+                if c.holds(&values) {
                     return true;
                 }
                 report.push(format!("refuted: {} on {xs:?}, got {value}", c.text));
@@ -137,6 +144,7 @@ impl Graph {
                 .map_err(|_| format!("line {line}: invalid length {s}"))
         };
         let predicate = match rest {
+            ["length", "=", "input"] if output.is_some() => InputLength,
             ["length", "=", k] => Length(n(k)?),
             ["length", ">=" | "≥", k] => AtLeast(n(k)?),
             ["distinct-count", ">=" | "≥", k] if output.is_none() => DistinctCount(n(k)?),

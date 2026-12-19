@@ -17,7 +17,7 @@ pub(super) fn finite(x: f64) -> Result<f64, String> {
 }
 
 impl Value {
-    fn len(&self) -> Option<usize> {
+    pub(crate) fn len(&self) -> Option<usize> {
         match self {
             Self::Vector(xs) => Some(xs.len()),
             Self::Reals(xs) => Some(xs.len()),

@@ -108,7 +108,7 @@ fn contract_matrix() {
                     };
                     checked += 1;
                     let c = &g.contracts[1];
-                    violation |= !c.holds(&values[c.slot]);
+                    violation |= !c.holds(&values);
                 }
                 if report.unresolved == 0 {
                     inferred += 1;

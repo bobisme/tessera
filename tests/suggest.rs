@@ -1,6 +1,33 @@
 use tessera::parse;
 
 #[test]
+fn length_relation_is_checked_on_actual_values() {
+    let clause = "ensures result length = input";
+    for body in ["reverse(x)", "x / length(x)", "x + x"] {
+        let source = format!("f(x) ← {body}");
+        assert!(
+            parse(&source)
+                .unwrap()
+                .suggest()
+                .unwrap()
+                .promises
+                .iter()
+                .any(|s| s == clause)
+        );
+        let g = parse(&format!("{clause}\n{source}")).unwrap();
+        assert_eq!(g.analyze().unresolved, 0);
+        for xs in [vec![], vec![0, 1, 2]] {
+            assert!(g.run(xs, false).is_ok());
+        }
+    }
+    let filter = parse(&format!("{clause}\nf(x) ← positive(x)")).unwrap();
+    assert!(filter.analyze().to_string().contains("refuted:"));
+    assert!(filter.run(vec![1, 0], true).unwrap_err().contains(clause));
+    assert!(parse(&format!("{clause}\nf ← sum")).is_err());
+    assert!(parse("requires input length = input\nf ← sum").is_err());
+}
+
+#[test]
 fn header_is_additive_and_read_only() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("example.tes");

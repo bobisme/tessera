@@ -101,6 +101,7 @@ impl State {
             .filter(|c| c.output.is_none())
         {
             match c.predicate {
+                InputLength => unreachable!("output-only promise"),
                 Length(n) => *b = b.intersect(Bounds::exact(n)),
                 AtLeast(n) => b.min = b.min.max(n),
                 DistinctCount(n) => distinct.min = distinct.min.max(n),
@@ -149,6 +150,9 @@ impl State {
         match predicate {
             DistinctCount(_) | PositiveCount(_) => unreachable!("input-only requirement"),
             Length(n) => b.fixed() && b.min == n,
+            InputLength => {
+                x.dim == Some(0) || (b.fixed() && self.dims[0].fixed() && b.min == self.dims[0].min)
+            }
             AtLeast(n) => b.min >= n,
             Positive => {
                 b.max == 0

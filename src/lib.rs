@@ -259,7 +259,7 @@ impl Graph {
         self.admit(&input)?;
         let values = self.body(input, optimize)?;
         for c in &self.contracts {
-            if c.output.is_some() && !c.holds(&values[c.slot]) {
+            if c.output.is_some() && !c.holds(&values) {
                 return Err(format!("{} failed: got {}", c.text, values[c.slot]));
             }
         }

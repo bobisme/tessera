@@ -162,3 +162,4 @@
 1797657644565833	tessera-dni	itc:AQ		item.create	bn-3p6	{"kind":"task","labels":["spike7"],"parent":"bn-pyr","size":"s","title":"Express and synthesize vector length equality with the entry input"}	blake3:k0RR-wxFx50Z3MpMFVmpPsa9yVHef-k_xZfprkYz3iI
 1797657648684716	tessera-dni	itc:AQ		item.move	bn-3p6	{"state":"doing"}	blake3:7ob3v9oGWmpI-6xzpmLtrv4ZJJlufTbnbJe9aIrfpCA
 1797657648696649	tessera-dni	itc:AQ		item.assign	bn-3p6	{"action":"assign","agent":"tessera-dni"}	blake3:xlEXFYAFlpodaz1den7FWVyrjWjn-G4qHOYqoRBB9O0
+1797657698323753	tessera-dni	itc:AQ		item.move	bn-3p6	{"reason":"Added length = input for integer and real vectors. Corpus promise coverage rose from 15 to 17; generated promises from 423 to 607. Runtime and inference reject shrinking filter counterexample.","state":"done"}	blake3:RL09q-hcNFaR2YdDh8Fr-H7L7fQB8_dNGXKlZUUw-NY
