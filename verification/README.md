@@ -741,6 +741,31 @@ The [paired trial](../src/worker.rs) varied quotas over 21 graphs per case and a
 
 Both paths also certified the 26 graphs from Spike 24. All 15 altered certificates passed graph equivalence alone and failed selection checking. Controls included mismatched bounds, missing or renamed fields, changed goals, an unused failing take, an unsupported operation and reversal before projection. Independent positive and projected frequency exports reported only `propext`, `Classical.choice` and `Quot.sound`.
 
+## Spike 28: direct kernel replay
+
+`certify` and the default `synth --certify` now send concrete graph data to the [Lean worker](Worker.lean). The graph request is a compact JSON array of ordered fields, reference nodes and optimized nodes. Selection requests append input bounds and ordered output goals. The same [Rust lowering](../src/verification/certificate.rs) feeds the portable source exports. The worker accepts only the supported data constructors on this path. Field names become lists of UTF-8 bytes.
+
+The worker builds the expected proposition separately from the proof expression. For graph equivalence it constructs a universally quantified equality and applies `Graph.checked` to both graphs and a reflexivity proof. For selection it constructs `Graph.Selection.Certified` and applies `Graph.Selection.certified` to the first theorem and reflexivity. `Environment.addDeclCore` checks each declaration with kernel checking enabled. Acceptance requires the corresponding checker to reduce to `true`. Each request starts in the original imported environment. The driver validates the response path, Lean version, theorem presence and axiom dependencies.
+
+The two certificate requests skip source elaboration. The worker itself still needs to start and load the library. `synth` still performs ordinary claim checks, which can elaborate Lean source on a receipt miss. `--branch-proofs` retains the earlier source path. Both `--certificate` exports remain portable Lean source. The Rust translation and the mapping from data into Lean expressions remain trusted; comparison tests exercise that boundary.
+
+```sh
+mise x lean@4.36.0 -- cargo test --release --bin tessera worker::direct -- --ignored --nocapture --test-threads=1
+```
+
+The [comparison](Compare.lean) uses `Kernel.isDefEq` on the actual theorem types produced by both paths for seven graph requests and four selection requests. All matched. Strengthening the distinct-count requirement from seven to eight produced a different proposition even though both certificates passed independently. [Rejection tests](../src/worker/direct.rs) exercise malformed payloads, altered nodes, bounds and goals, a missing theorem and isolation after failure.
+
+The paired trial alternates request order for 21 quota edits per case on one warm local worker. It checks version, request path and allowed dependencies and compares axiom reports. Times include communication, checking and dependency collection. Sizes measure the request bodies before transport framing. These measurements exclude source or data generation, CLI startup, search and separate claim checks.
+
+| Case | Source median | Direct median | Mean bytes, source → direct |
+| --- | ---: | ---: | ---: |
+| Sort and take | 5.85 ms | 0.72 ms | 339 → 85 |
+| Positive selection | 15.10 ms | 2.51 ms | 694 → 211 |
+| Two projected rankings | 20.28 ms | 3.15 ms | 954 → 237 |
+| Most and least frequent | 19.84 ms | 3.59 ms | 904 → 264 |
+
+Separately, twelve release CLI launches of `tessera synth examples/top-three-seven.spec --certify` with an initially empty private cache took 2.34 s for the first launch and a median of 68.4 ms for the remaining eleven. These repeat the same specification and include process startup and ordinary receipt lookup. They do not measure a sequence of edits.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
