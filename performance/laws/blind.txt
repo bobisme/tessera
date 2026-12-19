@@ -1,0 +1,6 @@
+f(x) ← ∑i,j ((x[i]-x[j])²)²*(x[i]+x[j])²*x[i]*x[j]
+f(x) ← ∑i,j (x[i]²+x[i]*x[j]+x[j]²)²*(x[i]²-x[i]*x[j]+x[j]²)²
+f(x) ← ∑i,j ((x[i]²+x[j])²-(x[j]²-x[i])²)²*(x[i]+x[j])²
+f(x) ← ∑i,j x[i]*x[j]*(x[i]-x[j])²*(x[i]²+x[j]²-x[i]*x[j])²
+f(x) ← ∑i,j (x[i]-x[j])²*(x[i]²+x[i]*x[j]+x[j]²)²*(x[i]+x[j])²
+f(x) ← ∑i,j ((x[i]²-x[j]²)²-(x[i]*x[j]+x[i]*x[j])²)²*(x[i]²+x[j]²)
