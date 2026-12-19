@@ -36,6 +36,23 @@ impl Backend for &Recorder {
 const DAY: &str = include_str!("../examples/day1.tes");
 
 #[test]
+fn projections_recheck_bounds_and_reuse_universal_laws() {
+    let recorder = Recorder::default();
+    let mut session = Session::new(&recorder);
+    let header = include_str!("../examples/top-three-seven.spec");
+    let run = |src: &str| tessera::synthesize(src).unwrap().graph;
+    let first = session.check(&run(header)).unwrap();
+    assert_eq!(first.checked, 4);
+    let inner = session.check(&run(&header.replace('3', "4"))).unwrap();
+    assert_eq!((inner.retained, inner.checked), (4, 0));
+    let outer = session.check(&run(&header.replace('7', "9"))).unwrap();
+    assert_eq!((outer.retained, outer.checked), (3, 1));
+    let full = session.check(&run(&header.replace('7', "17"))).unwrap();
+    assert!(!full.receipts.iter().any(|r| r.claim.is_projection()));
+    assert_eq!(session.check(&run(header)).unwrap().restored, 2);
+}
+
+#[test]
 fn shared_frequency_receipts_follow_actual_table_identity() {
     let recorder = Recorder::default();
     let mut session = Session::new(&recorder);

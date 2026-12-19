@@ -472,6 +472,32 @@ The [example](../examples/frequency-summary.spec) used 8 forward candidates and 
 
 The [trial](../src/inference/spec/trial.rs) varied equal and opposite directions over eight quota pairs from 1 through 17. Both searches emitted identical source on all 16 requests (128 guided versus 1,208 enumerated forward candidates). Shared optimized and reference executions agreed with two independent reference pipelines on 9,960 admitted cases. Both forms excluded 12,392 cases. The test bank includes duplicate values, integer extremes, and inputs spanning the bounded rank threshold.
 
+## Spike 20: joint prefix planning
+
+```sh
+cargo run -q -- synth examples/top-three-seven.spec --input examples/ranking.txt
+cargo run -q -- synth examples/top-three-seven.spec --no-joint --input examples/ranking.txt
+cargo test --release --lib joint_rank -- --nocapture
+cargo test --release --test joint --test reuse
+cargo test --release --bin tessera projected_prefix_laws -- --ignored
+```
+
+### Search space and cost
+
+The [joint pass](../src/inference/spec/program/joint.rs) starts with the record graph from Spike 19. At each sort or count ranking consumed exclusively by multiple strict takes, it considers moving the largest take directly after the producer and feeding the smaller takes from that result. The largest existing take moves earlier even when the smallest field was declared first. The compiler preserves output order and all input and output declarations. `--no-joint` keeps the original graph. `--enumerate` controls the earlier per-field search and still runs joint planning.
+
+`RankCost` scores the executable plan lexicographically: minimize the number of full rankings, then the sum of bounded ranking capacities. Costs come from the same eligibility checks used during execution. Only strict improvements with safe forward analysis and proof coverage for every changed path qualify. A maximum quota above 16 gives no improvement. An exposed rank or a non-take consumer blocks this rewrite.
+
+The supported choices are independent: each changes the consumers of one rank and leaves other rank producers' costs unchanged. Two choices per group therefore need one baseline score and one additional score per group. An exhaustive [three-group test](../tests/joint.rs) compared all eight combinations and confirmed the minimum. This result is restricted to those alternatives. The pass does not search all equivalent programs, predict latency, or minimize total process memory. Reference inspection intentionally materializes full intermediate values.
+
+### Verification and trials
+
+The [Lean laws](StableTop.lean) `projectPrefix` and `projectKeys` prove that a strict take of `cap` followed by a strict take of `k` agrees with taking `k` directly when `k ≤ cap ≤ available`. The second inequality matters: a short input may satisfy the smaller request alone. For frequency ranking, availability counts distinct keys; for positive selection, it counts positive entries. The matcher checks the literal inequalities and the appropriate declared input bound on each edit. The worker checks a universal projected contract, independently of the concrete bounded rewrite at `cap`. Changing only the inner quota retained all four sample receipts; changing the cap from seven to nine required one new optimization check.
+
+Lean accepted six generated variants (two frequency directions and ascending sort with optional positive filtering and optional final reversal). It rejected twelve mutations that reversed the cutoff inequality or weakened the input bound. The exported sample plan also compiled independently with Lean 4.36.0 and warnings as errors. Rust graph surgery, proof eligibility and the cost model remain outside the list proof.
+
+The [sweep](../src/inference/spec/trial.rs) tried 42 records across those six variants and seven ordered quota pairs. Thirty graphs used projection; twelve retained a full rank at the threshold boundary. Optimized and reference executions matched the original graph on 13,248 admitted cases. Both excluded 45,426 undersized cases. On a separate 98,297-element input with 16,384 distinct keys, the stored rank vector shrank from 16,384 keys to seven. Both graphs retained the original count table and returned identical fields.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

@@ -98,6 +98,26 @@ cargo run -q -- plan summary.tes --lean
 
 [Multi-output synthesis](verification/README.md#spike-19-multi-output-synthesis) currently supports independent integer-vector fields with primitive stages. Each field must have a complete specification. Field order follows first declaration. Imported helpers, learned libraries and `spec --repair` remain single-output features.
 
+### Share the largest requested prefix
+
+When two outputs request the same ranking at different cutoffs, Tessera compares the cost of retaining the full ranking with taking the larger prefix once. Try the [top-three and top-seven contract](examples/top-three-seven.spec):
+
+```sh
+cargo run -q -- synth examples/top-three-seven.spec --input examples/ranking.txt
+cargo run -q -- synth examples/top-three-seven.spec --input examples/ranking.txt --no-joint
+```
+
+The default plan generates:
+
+```tessera
+f(xs) ←
+  top7 ← xs → frequencies → keysByCount(desc) → take 7
+  ⟨ shortlist: top7 → take 3
+    extended: top7 ⟩
+```
+
+`--no-joint` keeps the shared full ranking and takes each prefix separately. Both programs have four operations. Only the first lets the bounded ranker retain seven keys. The frequency table still counts every distinct key. [Joint search](verification/README.md#spike-20-joint-prefix-planning) compares ranking storage, and keeps the original plan when the maximum quota exceeds 16 or another output needs the full rank.
+
 ### Compose reusable helpers
 
 Give `synth` an [existing sort](examples/sort.tes) and a [header for sorted inputs](examples/first-three.spec):

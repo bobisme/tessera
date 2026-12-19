@@ -371,3 +371,7 @@
 1797665473736467	tessera-dni	itc:AQ		item.move	bn-1su	{"state":"doing"}	blake3:QuxTr4HL2AUSAokzapqN-oDKqukDfZLZE4MHnemqsUM
 1797665473742173	tessera-dni	itc:AQ		item.assign	bn-1su	{"action":"assign","agent":"tessera-dni"}	blake3:o2ZEDPt9l-zEjwY98jPzE5dbnBJCQAEQMN7iN3t91G0
 1797665581693883	tessera-dni	itc:AQ		item.move	bn-1su	{"reason":"Joint pass scores record rank alternatives using executable plan eligibility. The top-3/top-7 example replaces a full rank with seven retained entries, both branches checked by Lean and equal to --no-joint control.","state":"done"}	blake3:Pt4SWJka_ul0bFWJ_PsjfE516lt8OZ2XlAJmlveV7NA
+1797665599976376	tessera-dni	itc:AQ		item.move	bn-2pg	{"state":"doing"}	blake3:64C0hvNcAKaDcMwXWk7OQxCN5wZSIj2CP799Gf82OEs
+1797665599982696	tessera-dni	itc:AQ		item.assign	bn-2pg	{"action":"assign","agent":"tessera-dni"}	blake3:PbQnK6MeJm1rj7ghww32bwGGgfy9eaU8-46ajVtOFxM
+1797665766496689	tessera-dni	itc:AQ		item.move	bn-2pg	{"reason":"All eight combinations of three rank groups confirmed minimum cost. 42 records: 30 projected, 12 full, 13248 admitted and 45426 excluded cases. Rank slot 16384 → 7 keys on 98297 values. Export compiled independently. All 111 release tests including Lean passed, as did Clippy, formatting and diff checks.","state":"done"}	blake3:0dpPk5UAVnhU9BeE7WgHmnF2Vrya9uAStqpSLimMOhQ
+1797665766502837	tessera-dni	itc:AQ		item.move	bn-110	{"reason":"auto-completed: all children of bn-110 are done","state":"done"}	blake3:82t1KWmOUVBukKbJWtD7MThiQQ3k6dTCg_vNGwZlq9g

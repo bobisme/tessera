@@ -194,6 +194,134 @@ fn selection_corpus() -> Vec<Graph> {
 }
 
 #[test]
+fn joint_rank_sweep() {
+    let mut admitted = 0;
+    let mut excluded = 0;
+    let mut changed = 0;
+    let mut targets = 0;
+    for (bound, relation, order) in [
+        (
+            "distinct-count",
+            "most-frequent-of input",
+            "frequency-nonincreasing",
+        ),
+        (
+            "distinct-count",
+            "least-frequent-of input",
+            "frequency-nondecreasing",
+        ),
+        ("length", "smallest-of input", "nondecreasing"),
+        ("length", "smallest-of input", "nonincreasing"),
+        (
+            "positive-count",
+            "smallest-of positive-input",
+            "nondecreasing",
+        ),
+        (
+            "positive-count",
+            "smallest-of positive-input",
+            "nonincreasing",
+        ),
+    ] {
+        for (a, b) in [(2, 3), (3, 2), (3, 7), (7, 3), (7, 16), (16, 17), (17, 16)] {
+            let cap = a.max(b);
+            let mut header = format!("requires input {bound} ≥ {cap}\n");
+            for (field, k) in [("first", a), ("second", b)] {
+                header.push_str(&format!("ensures {field} length = {k}\nensures {field} {relation}\nensures {field} {order}\n"));
+                if bound == "distinct-count" {
+                    header.push_str(&format!("ensures {field} ties-by-first-occurrence\n"));
+                }
+            }
+            let joint = synthesize(&header).unwrap();
+            let local = Library::default().local(&header).unwrap();
+            assert_eq!(
+                joint.source,
+                Library::default().enumerate(&header).unwrap().source
+            );
+            assert_eq!(joint.search.before, local.graph.rank_cost());
+            let projected = joint
+                .graph
+                .contract_sites()
+                .iter()
+                .filter(|s| s.claim.is_projection())
+                .count();
+            assert_eq!(projected, usize::from(cap <= 16), "{}", joint.source);
+            if cap <= 16 {
+                assert!(joint.search.after < joint.search.before);
+                assert_eq!(joint.search.after.bounded_entries, cap);
+                changed += 1;
+            } else {
+                assert_eq!(joint.source, local.source);
+            }
+            targets += 1;
+            let extra = (0..32).map(|seed| {
+                (0..128)
+                    .map(|i| ((i * i + seed * i + seed) % 83) as i64 - 21)
+                    .collect::<Vec<_>>()
+            });
+            for xs in crate::check::inputs(&[i64::MIN, 0, 1, i64::MAX], 5).chain(extra) {
+                let available = match bound {
+                    "distinct-count" => xs.iter().collect::<std::collections::HashSet<_>>().len(),
+                    "positive-count" => xs.iter().filter(|&&x| x > 0).count(),
+                    _ => xs.len(),
+                };
+                if available < cap {
+                    assert!(local.graph.admit(&xs).is_err() && joint.graph.admit(&xs).is_err());
+                    excluded += 1;
+                    continue;
+                }
+                let expected = local.graph.execute(xs.clone(), false).unwrap();
+                for optimize in [false, true] {
+                    let actual = joint.graph.execute(xs.clone(), optimize).unwrap();
+                    for ((name, i), (field, j)) in
+                        local.graph.outputs.iter().zip(&joint.graph.outputs)
+                    {
+                        assert_eq!(name, field);
+                        assert_eq!(expected[*i], actual[*j]);
+                    }
+                }
+                admitted += 1;
+            }
+        }
+    }
+    println!("{targets} records, {changed} projected, {admitted} admitted, {excluded} excluded");
+}
+
+#[test]
+fn joint_rank_storage() {
+    let header = include_str!("../../../examples/top-three-seven.spec");
+    let baseline = Library::default().local(header).unwrap();
+    let selected = synthesize(header).unwrap();
+    let xs = (0..16384)
+        .flat_map(|key| std::iter::repeat_n(key, 1 + (key as usize * 37) % 11))
+        .collect::<Vec<i64>>();
+    let mut sizes = vec![];
+    let mut outputs = vec![];
+    for g in [&baseline.graph, &selected.graph] {
+        let values = g.execute(xs.clone(), true).unwrap();
+        let rank = g
+            .nodes
+            .iter()
+            .position(|n| matches!(n.op, crate::Op::KeysByCount { .. }))
+            .unwrap()
+            + 1;
+        sizes.push(values[rank].len().unwrap());
+        outputs.push(
+            g.outputs
+                .iter()
+                .map(|(_, id)| values[*id].clone())
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(sizes, [16384, 7]);
+    println!(
+        "{} inputs, stored rank lengths (local, joint): {sizes:?}",
+        xs.len()
+    );
+}
+
+#[test]
 fn record_sweep() {
     let mut admitted = 0;
     let mut excluded = 0;
