@@ -1,0 +1,221 @@
+case	arm	budget	observations	transfer	rejected	parts	search_ns	status	lean_ms	run_ns	formula
+1	forced	16	16	false	4	-	4302	none	-	-	-
+1	singleA	16	16	false	16	-	13524	none	-	-	-
+1	singleB	16	16	false	4	-	6123	none	-	-	-
+1	pairA	16	6	false	0	2*30,1*74	2336	pass	1090	442	2·S0·S4 + -8·S1·S3 + 7·S2·S2 + -2·S2·S3 + 1·S3·S3
+1	pairB	16	16	false	4	-	6803	none	-	-	-
+1	forced	64	28	false	6	-	11145	pass	same	432	2·S0·S4 + -8·S1·S3 + 7·S2·S2 + -2·S2·S3 + 1·S3·S3
+1	singleA	64	28	false	18	-	20361	pass	same	435	2·S0·S4 + -8·S1·S3 + 7·S2·S2 + -2·S2·S3 + 1·S3·S3
+1	singleB	64	28	false	6	-	13097	pass	same	433	2·S0·S4 + -8·S1·S3 + 7·S2·S2 + -2·S2·S3 + 1·S3·S3
+1	pairA	64	6	false	0	2*30,1*74	2349	pass	same	432	2·S0·S4 + -8·S1·S3 + 7·S2·S2 + -2·S2·S3 + 1·S3·S3
+1	pairB	64	28	false	6	-	13452	pass	same	433	2·S0·S4 + -8·S1·S3 + 7·S2·S2 + -2·S2·S3 + 1·S3·S3
+2	forced	16	16	false	4	-	3958	none	-	-	-
+2	singleA	16	16	false	26	-	27531	none	-	-	-
+2	singleB	16	16	false	4	-	5903	none	-	-	-
+2	pairA	16	6	false	0	2*17,1*74	2297	pass	1011	437	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + 3·S3·S3
+2	pairB	16	16	false	4	-	6427	none	-	-	-
+2	forced	64	28	false	6	-	10685	pass	same	433	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + 3·S3·S3
+2	singleA	64	28	false	28	-	20260	pass	same	437	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + 3·S3·S3
+2	singleB	64	28	false	6	-	12694	pass	same	437	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + 3·S3·S3
+2	pairA	64	6	false	0	2*17,1*74	2280	pass	same	436	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + 3·S3·S3
+2	pairB	64	28	false	6	-	12866	pass	same	434	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + 3·S3·S3
+3	forced	16	16	false	4	-	3447	none	-	-	-
+3	singleA	16	16	false	15	-	12767	none	-	-	-
+3	singleB	16	16	false	4	-	5452	none	-	-	-
+3	pairA	16	6	false	0	-2*15,1*44	1404	pass	860	552	-2·S0·S2 + -2·S1·S1 + 1·S2·S3
+3	pairB	16	16	false	4	-	5287	none	-	-	-
+3	forced	64	24	false	5	-	6207	pass	same	550	-2·S0·S2 + -2·S1·S1 + 1·S2·S3
+3	singleA	64	24	false	16	-	14540	pass	same	556	-2·S0·S2 + -2·S1·S1 + 1·S2·S3
+3	singleB	64	24	false	5	-	7911	pass	same	551	-2·S0·S2 + -2·S1·S1 + 1·S2·S3
+3	pairA	64	6	false	0	-2*15,1*44	1294	pass	same	550	-2·S0·S2 + -2·S1·S1 + 1·S2·S3
+3	pairB	64	24	false	5	-	8210	pass	same	549	-2·S0·S2 + -2·S1·S1 + 1·S2·S3
+4	forced	16	16	false	4	-	3632	none	-	-	-
+4	singleA	16	16	false	28	-	13144	none	-	-	-
+4	singleB	16	16	false	4	-	19335	none	-	-	-
+4	pairA	16	6	false	0	2*2,1*74	2260	pass	922	398	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + -1·S3·S3
+4	pairB	16	16	false	4	-	5676	none	-	-	-
+4	forced	64	28	false	6	-	9460	pass	same	393	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + -1·S3·S3
+4	singleA	64	28	false	30	-	18119	pass	same	396	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + -1·S3·S3
+4	singleB	64	28	false	6	-	10946	pass	same	392	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + -1·S3·S3
+4	pairA	64	6	false	0	2*2,1*74	1964	pass	same	396	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + -1·S3·S3
+4	pairB	64	28	false	6	-	11336	pass	same	397	1·S2·S2 + -2·S2·S3 + 2·S2·S4 + -1·S3·S3
+5	forced	16	10	false	0	-	3036	pass	876	443	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+5	singleA	16	10	false	0	-	2921	pass	same	440	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+5	singleB	16	10	false	0	-	2861	pass	same	438	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+5	pairA	16	6	false	0	-2*17,2*31	1544	pass	same	439	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+5	pairB	16	10	false	0	-	3139	pass	same	440	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+5	forced	64	10	false	0	-	2778	pass	same	438	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+5	singleA	64	10	false	0	-	2784	pass	same	439	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+5	singleB	64	10	false	0	-	2787	pass	same	438	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+5	pairA	64	6	false	0	-2*17,2*31	1528	pass	same	439	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+5	pairB	64	10	false	0	-	3113	pass	same	439	2·S1·S5 + -10·S2·S4 + 4·S3·S3
+6	forced	16	16	false	4	-	3293	none	-	-	-
+6	singleA	16	16	false	15	-	11714	none	-	-	-
+6	singleB	16	16	false	4	-	4932	none	-	-	-
+6	pairA	16	6	false	0	-1*37,1*74	1813	pass	911	555	-1·S1·S1 + 1·S2·S2 + -2·S2·S3 + 1·S3·S3
+6	pairB	16	16	false	4	-	5403	none	-	-	-
+6	forced	64	28	false	6	-	8895	pass	same	551	-1·S1·S1 + 1·S2·S2 + -2·S2·S3 + 1·S3·S3
+6	singleA	64	28	false	17	-	17126	pass	same	552	-1·S1·S1 + 1·S2·S2 + -2·S2·S3 + 1·S3·S3
+6	singleB	64	28	false	6	-	10557	pass	same	551	-1·S1·S1 + 1·S2·S2 + -2·S2·S3 + 1·S3·S3
+6	pairA	64	6	false	0	-1*37,1*74	1797	pass	same	550	-1·S1·S1 + 1·S2·S2 + -2·S2·S3 + 1·S3·S3
+6	pairB	64	28	false	6	-	10905	pass	same	7827	-1·S1·S1 + 1·S2·S2 + -2·S2·S3 + 1·S3·S3
+7	forced	16	16	false	4	-	3035	none	-	-	-
+7	singleA	16	16	false	16	-	11504	none	-	-	-
+7	singleB	16	16	false	4	-	4869	none	-	-	-
+7	pairA	16	6	false	0	2*0,1*44	1229	pass	854	557	2·S0·S2 + -2·S1·S1 + 1·S2·S3
+7	pairB	16	16	false	4	-	5374	none	-	-	-
+7	forced	64	24	false	5	-	6316	pass	same	554	2·S0·S2 + -2·S1·S1 + 1·S2·S3
+7	singleA	64	24	false	17	-	14498	pass	same	554	2·S0·S2 + -2·S1·S1 + 1·S2·S3
+7	singleB	64	24	false	5	-	7925	pass	same	554	2·S0·S2 + -2·S1·S1 + 1·S2·S3
+7	pairA	64	6	false	0	2*0,1*44	1223	pass	same	554	2·S0·S2 + -2·S1·S1 + 1·S2·S3
+7	pairB	64	24	false	5	-	8240	pass	same	554	2·S0·S2 + -2·S1·S1 + 1·S2·S3
+8	forced	16	16	false	4	-	3258	none	-	-	-
+8	singleA	16	16	false	15	-	11537	none	-	-	-
+8	singleB	16	16	false	4	-	5076	none	-	-	-
+8	pairA	16	6	false	0	-2*2,1*38	12382	pass	857	393	1·S2·S2 + -2·S2·S4 + 2·S3·S3
+8	pairB	16	16	false	4	-	5531	none	-	-	-
+8	forced	64	28	false	6	-	8788	pass	same	392	1·S2·S2 + -2·S2·S4 + 2·S3·S3
+8	singleA	64	28	false	17	-	17135	pass	same	389	1·S2·S2 + -2·S2·S4 + 2·S3·S3
+8	singleB	64	28	false	6	-	10415	pass	same	389	1·S2·S2 + -2·S2·S4 + 2·S3·S3
+8	pairA	64	6	false	0	-2*2,1*38	1469	pass	same	389	1·S2·S2 + -2·S2·S4 + 2·S3·S3
+8	pairB	64	28	false	6	-	11007	pass	same	389	1·S2·S2 + -2·S2·S4 + 2·S3·S3
+9	forced	16	16	false	4	-	21665	none	-	-	-
+9	singleA	16	16	false	26	-	30500	none	-	-	-
+9	singleB	16	16	false	4	-	23424	none	-	-	-
+9	pairA	16	16	false	26	-	31652	none	-	-	-
+9	pairB	16	6	false	0	1*8,1*9	10960	pass	1244	589	1·S0·S8 + 1·S1·S8 + 1·S2·S6 + -1·S2·S7 + 3·S3·S5 + -1·S3·S6 + -1·S4·S4
+9	forced	64	45	false	9	-	67397	pass	same	665	1·S0·S8 + 1·S1·S8 + 1·S2·S6 + -1·S2·S7 + 3·S3·S5 + -1·S3·S6 + -1·S4·S4
+9	singleA	64	45	false	31	-	89933	pass	same	589	1·S0·S8 + 1·S1·S8 + 1·S2·S6 + -1·S2·S7 + 3·S3·S5 + -1·S3·S6 + -1·S4·S4
+9	singleB	64	45	false	9	-	69062	pass	same	591	1·S0·S8 + 1·S1·S8 + 1·S2·S6 + -1·S2·S7 + 3·S3·S5 + -1·S3·S6 + -1·S4·S4
+9	pairA	64	45	false	31	-	76407	pass	same	587	1·S0·S8 + 1·S1·S8 + 1·S2·S6 + -1·S2·S7 + 3·S3·S5 + -1·S3·S6 + -1·S4·S4
+9	pairB	64	6	false	0	1*8,1*9	9844	pass	same	594	1·S0·S8 + 1·S1·S8 + 1·S2·S6 + -1·S2·S7 + 3·S3·S5 + -1·S3·S6 + -1·S4·S4
+10	forced	16	16	false	4	-	14134	none	-	-	-
+10	singleA	16	16	false	26	-	22736	none	-	-	-
+10	singleB	16	16	false	4	-	16447	none	-	-	-
+10	pairA	16	16	false	26	-	24385	none	-	-	-
+10	pairB	16	6	false	0	-1*1,-1*12	7217	pass	1206	567	-1·S1·S6 + -1·S1·S7 + 1·S2·S5 + -1·S2·S6 + 2·S3·S4 + -1·S3·S5 + -3·S4·S4
+10	forced	64	39	false	8	-	45495	pass	same	566	-1·S1·S6 + -1·S1·S7 + 1·S2·S5 + -1·S2·S6 + 2·S3·S4 + -1·S3·S5 + -3·S4·S4
+10	singleA	64	39	false	30	-	53992	pass	same	590	-1·S1·S6 + -1·S1·S7 + 1·S2·S5 + -1·S2·S6 + 2·S3·S4 + -1·S3·S5 + -3·S4·S4
+10	singleB	64	39	false	8	-	48053	pass	same	574	-1·S1·S6 + -1·S1·S7 + 1·S2·S5 + -1·S2·S6 + 2·S3·S4 + -1·S3·S5 + -3·S4·S4
+10	pairA	64	39	false	30	-	54682	pass	same	565	-1·S1·S6 + -1·S1·S7 + 1·S2·S5 + -1·S2·S6 + 2·S3·S4 + -1·S3·S5 + -3·S4·S4
+10	pairB	64	6	false	0	-1*1,-1*12	7616	pass	same	602	-1·S1·S6 + -1·S1·S7 + 1·S2·S5 + -1·S2·S6 + 2·S3·S4 + -1·S3·S5 + -3·S4·S4
+11	forced	16	16	false	4	-	14750	none	-	-	-
+11	singleA	16	16	false	15	-	23133	none	-	-	-
+11	singleB	16	16	false	4	-	16540	none	-	-	-
+11	pairA	16	16	false	15	-	24209	none	-	-	-
+11	pairB	16	6	false	0	1*8,-1*12	7271	pass	1131	591	-1·S1·S6 + 1·S1·S8 + 1·S2·S5 + -1·S2·S7 + 2·S3·S4 + -1·S3·S6
+11	forced	64	45	false	9	-	50296	pass	same	650	-1·S1·S6 + 1·S1·S8 + 1·S2·S5 + -1·S2·S7 + 2·S3·S4 + -1·S3·S6
+11	singleA	64	45	false	20	-	59066	pass	same	615	-1·S1·S6 + 1·S1·S8 + 1·S2·S5 + -1·S2·S7 + 2·S3·S4 + -1·S3·S6
+11	singleB	64	45	false	9	-	51542	pass	same	597	-1·S1·S6 + 1·S1·S8 + 1·S2·S5 + -1·S2·S7 + 2·S3·S4 + -1·S3·S6
+11	pairA	64	45	false	20	-	58325	pass	same	589	-1·S1·S6 + 1·S1·S8 + 1·S2·S5 + -1·S2·S7 + 2·S3·S4 + -1·S3·S6
+11	pairB	64	6	false	0	1*8,-1*12	6588	pass	same	587	-1·S1·S6 + 1·S1·S8 + 1·S2·S5 + -1·S2·S7 + 2·S3·S4 + -1·S3·S6
+12	forced	16	16	false	4	-	18523	none	-	-	-
+12	singleA	16	16	false	15	-	26509	none	-	-	-
+12	singleB	16	16	false	4	-	20207	none	-	-	-
+12	pairA	16	16	false	15	-	28421	none	-	-	-
+12	pairB	16	6	false	0	1*5,1*9	9233	pass	1327	592	1·S0·S7 + 1·S0·S8 + 1·S1·S6 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 3·S3·S5 + -1·S4·S4
+12	forced	64	39	false	8	-	63699	pass	same	588	1·S0·S7 + 1·S0·S8 + 1·S1·S6 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 3·S3·S5 + -1·S4·S4
+12	singleA	64	39	false	19	-	65490	pass	same	612	1·S0·S7 + 1·S0·S8 + 1·S1·S6 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 3·S3·S5 + -1·S4·S4
+12	singleB	64	39	false	8	-	57699	pass	same	592	1·S0·S7 + 1·S0·S8 + 1·S1·S6 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 3·S3·S5 + -1·S4·S4
+12	pairA	64	39	false	19	-	71243	pass	same	588	1·S0·S7 + 1·S0·S8 + 1·S1·S6 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 3·S3·S5 + -1·S4·S4
+12	pairB	64	6	false	0	1*5,1*9	9970	pass	same	589	1·S0·S7 + 1·S0·S8 + 1·S1·S6 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 3·S3·S5 + -1·S4·S4
+13	forced	16	16	false	4	-	18131	none	-	-	-
+13	singleA	16	16	false	15	-	26688	none	-	-	-
+13	singleB	16	16	false	4	-	20135	none	-	-	-
+13	pairA	16	16	false	15	-	28007	none	-	-	-
+13	pairB	16	6	false	0	1*1,-1*8	9127	pass	1217	597	1·S1·S7 + -1·S1·S8 + 1·S2·S6 + 1·S2·S7 + 1·S3·S5 + 1·S3·S6 + 3·S4·S4
+13	forced	64	45	false	9	-	57642	pass	same	596	1·S1·S7 + -1·S1·S8 + 1·S2·S6 + 1·S2·S7 + 1·S3·S5 + 1·S3·S6 + 3·S4·S4
+13	singleA	64	45	false	20	-	65807	pass	same	664	1·S1·S7 + -1·S1·S8 + 1·S2·S6 + 1·S2·S7 + 1·S3·S5 + 1·S3·S6 + 3·S4·S4
+13	singleB	64	45	false	9	-	59627	pass	same	599	1·S1·S7 + -1·S1·S8 + 1·S2·S6 + 1·S2·S7 + 1·S3·S5 + 1·S3·S6 + 3·S4·S4
+13	pairA	64	45	false	20	-	88656	pass	same	594	1·S1·S7 + -1·S1·S8 + 1·S2·S6 + 1·S2·S7 + 1·S3·S5 + 1·S3·S6 + 3·S4·S4
+13	pairB	64	6	false	0	1*1,-1*8	8267	pass	same	595	1·S1·S7 + -1·S1·S8 + 1·S2·S6 + 1·S2·S7 + 1·S3·S5 + 1·S3·S6 + 3·S4·S4
+14	forced	16	16	false	4	-	15529	none	-	-	-
+14	singleA	16	16	false	16	-	23861	none	-	-	-
+14	singleB	16	16	false	4	-	17224	none	-	-	-
+14	pairA	16	16	false	16	-	25222	none	-	-	-
+14	pairB	16	6	false	0	1*1,1*5	7483	pass	1306	567	1·S0·S7 + 1·S1·S6 + 1·S1·S7 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 1·S3·S5 + 3·S4·S4
+14	forced	64	39	false	8	-	44849	pass	same	562	1·S0·S7 + 1·S1·S6 + 1·S1·S7 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 1·S3·S5 + 3·S4·S4
+14	singleA	64	39	false	20	-	72143	pass	same	592	1·S0·S7 + 1·S1·S6 + 1·S1·S7 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 1·S3·S5 + 3·S4·S4
+14	singleB	64	39	false	8	-	44999	pass	same	563	1·S0·S7 + 1·S1·S6 + 1·S1·S7 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 1·S3·S5 + 3·S4·S4
+14	pairA	64	39	false	20	-	53493	pass	same	570	1·S0·S7 + 1·S1·S6 + 1·S1·S7 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 1·S3·S5 + 3·S4·S4
+14	pairB	64	6	false	0	1*1,1*5	7417	pass	same	571	1·S0·S7 + 1·S1·S6 + 1·S1·S7 + -1·S2·S5 + 1·S2·S6 + 2·S3·S4 + 1·S3·S5 + 3·S4·S4
+15	forced	16	11	false	0	-	17712	pass	1010	586	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+15	singleA	16	11	false	0	-	19814	pass	same	585	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+15	singleB	16	11	false	0	-	19723	pass	same	586	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+15	pairA	16	11	false	0	-	25143	pass	same	599	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+15	pairB	16	6	false	0	-1*1,1*9	12282	pass	same	600	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+15	forced	64	11	false	0	-	20028	pass	same	620	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+15	singleA	64	11	false	0	-	19734	pass	same	600	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+15	singleB	64	11	false	0	-	19760	pass	same	598	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+15	pairA	64	11	false	0	-	20782	pass	same	604	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+15	pairB	64	6	false	0	-1*1,1*9	11953	pass	same	599	1·S0·S8 + -1·S1·S7 + 2·S3·S5 + -4·S4·S4
+16	forced	16	10	false	0	-	10935	pass	904	565	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+16	singleA	16	10	false	0	-	10424	pass	same	562	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+16	singleB	16	10	false	0	-	10163	pass	same	578	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+16	pairA	16	10	false	0	-	11365	pass	same	561	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+16	pairB	16	6	false	0	-1*5,-1*12	6660	pass	same	560	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+16	forced	64	10	false	0	-	10148	pass	same	560	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+16	singleA	64	10	false	0	-	10141	pass	same	574	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+16	singleB	64	10	false	0	-	10329	pass	same	575	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+16	pairA	64	10	false	0	-	11757	pass	same	588	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+16	pairB	64	6	false	0	-1*5,-1*12	6924	pass	same	588	-1·S0·S7 + -2·S1·S6 + 2·S2·S5
+17	forced	16	16	false	4	-	10263	none	-	-	-
+17	singleA	16	16	false	15	-	18900	none	-	-	-
+17	singleB	16	16	false	4	-	11950	none	-	-	-
+17	pairA	16	16	false	15	-	20349	none	-	-	-
+17	pairB	16	16	false	4	-	12107	none	-	-	-
+17	forced	64	33	false	7	-	25212	pass	993	566	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+17	singleA	64	33	false	18	-	33734	pass	same	563	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+17	singleB	64	33	false	7	-	26668	pass	same	612	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+17	pairA	64	33	false	18	-	34946	pass	same	581	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+17	pairB	64	33	false	7	-	28164	pass	same	582	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+18	forced	16	16	false	4	-	17260	none	-	-	-
+18	singleA	16	16	false	15	-	22631	none	-	-	-
+18	singleB	16	16	false	4	-	15954	none	-	-	-
+18	pairA	16	16	false	15	-	23771	none	-	-	-
+18	pairB	16	16	false	4	-	16880	none	-	-	-
+18	forced	64	39	false	8	-	42336	pass	1038	590	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+18	singleA	64	39	false	19	-	50026	pass	same	591	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+18	singleB	64	39	false	8	-	48401	pass	same	614	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+18	pairA	64	39	false	19	-	51863	pass	same	642	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+18	pairB	64	39	false	8	-	56853	pass	same	586	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+19	forced	16	16	false	4	-	9302	none	-	-	-
+19	singleA	16	16	false	16	-	20488	none	-	-	-
+19	singleB	16	16	false	4	-	11135	none	-	-	-
+19	pairA	16	16	false	16	-	18957	none	-	-	-
+19	pairB	16	16	false	4	-	11315	none	-	-	-
+19	forced	64	33	false	7	-	23738	pass	943	567	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+19	singleA	64	33	false	19	-	31008	pass	same	565	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+19	singleB	64	33	false	7	-	24175	pass	same	569	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+19	pairA	64	33	false	19	-	48136	pass	same	565	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+19	pairB	64	33	false	7	-	24379	pass	same	567	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+20	forced	16	16	false	4	-	17006	none	-	-	-
+20	singleA	16	16	false	26	-	25769	none	-	-	-
+20	singleB	16	16	false	4	-	18884	none	-	-	-
+20	pairA	16	16	false	26	-	26989	none	-	-	-
+20	pairB	16	16	false	4	-	19161	none	-	-	-
+20	forced	64	45	false	9	-	57426	pass	1137	591	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+20	singleA	64	45	false	31	-	72423	pass	same	604	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+20	singleB	64	45	false	9	-	65765	pass	same	611	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+20	pairA	64	45	false	31	-	73341	pass	same	597	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+20	pairB	64	45	false	9	-	64040	pass	same	595	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+21	forced	16	16	false	4	-	31056	none	-	-	-
+21	singleA	16	16	false	15	-	39377	none	-	-	-
+21	singleB	16	16	false	4	-	32661	none	-	-	-
+21	pairA	16	16	false	15	-	40599	none	-	-	-
+21	pairB	16	16	false	4	-	33675	none	-	-	-
+21	forced	64	52	false	10	-	112993	pass	1649	695	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+21	singleA	64	52	false	21	-	118397	pass	same	717	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+21	singleB	64	52	false	10	-	118585	pass	same	693	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+21	pairA	64	52	false	21	-	114839	pass	same	694	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+21	pairB	64	52	false	10	-	115810	pass	same	693	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+22	forced	16	16	false	4	-	19549	none	-	-	-
+22	singleA	16	16	false	16	-	28361	none	-	-	-
+22	singleB	16	16	false	4	-	21615	none	-	-	-
+22	pairA	16	16	false	16	-	29611	none	-	-	-
+22	pairB	16	16	false	4	-	22086	none	-	-	-
+22	forced	64	52	false	10	-	77627	pass	1046	694	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+22	singleA	64	52	false	22	-	92623	pass	same	736	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+22	singleB	64	52	false	10	-	83972	pass	same	690	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+22	pairA	64	52	false	22	-	107781	pass	same	689	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+22	pairB	64	52	false	10	-	82804	pass	same	689	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
