@@ -28,6 +28,46 @@ fn check_tables_and_corruptions() {
 }
 const ENERGY: &str = "f(x) ← ∑i,j x[i]²*x[j]²";
 const SPREAD: &str = "f(x) ← ∑i,j (x[i]-x[j])²";
+#[test]
+fn compiled_finite_kernels_preserve_guards() {
+    let p = Program::parse(ENERGY).unwrap();
+    let plan = p.domain_windows(-3, 3, 23).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("kernels.rs");
+    let bin = dir.path().join("kernels");
+    let xs = (0..99).map(|i| i % 7 - 3).collect::<Vec<_>>();
+    let answers = plan.windows(&xs).unwrap();
+    let h = plan.rust_for(Histogram).unwrap();
+    let lookup = plan.rust_for(Lookup).unwrap();
+    std::fs::write(
+        &src,
+        format!(
+            r#"
+mod hist{{{h}}}
+mod lut{{{lookup}}}
+fn main(){{
+    for f in [hist::sliding,lut::sliding]{{
+        assert_eq!(f(&{xs:?},23),Some(vec!{answers:?}));
+        assert_eq!(f(&[4;23],23),None);
+        assert_eq!(f(&[i64::MIN;23],23),None);
+        assert_eq!(f(&[0;23],22),None);
+        assert_eq!(f(&[i64::MAX;3],23),Some(vec![]));
+    }}
+}}"#
+        ),
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new("rustc")
+            .arg(&src)
+            .arg("-o")
+            .arg(&bin)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(std::process::Command::new(bin).status().unwrap().success());
+}
 const EIGHTH: &str = include_str!("../performance/state/b/3.tes");
 
 #[test]

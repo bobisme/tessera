@@ -1,6 +1,87 @@
 use super::*;
 
 impl DomainPlan<'_> {
+    /// Emit the selected guarded kernel. None at runtime requests ordered
+    /// replay, not an inference about the source result.
+    pub fn rust(&self) -> String {
+        self.rust_for(self.preferred()).unwrap()
+    }
+    pub fn rust_for(&self, rep: Representation) -> Option<String> {
+        if rep == Moments {
+            return Some(self.moments.as_ref()?.rust());
+        }
+        let mut out = format!(
+            r#"pub fn sliding(xs:&[i64],w:usize)->Option<Vec<i64>>{{
+    if w!={}{{return None;}}
+    if xs.len()<w{{return Some(vec![]);}}
+    let idx=|x:i64|x.wrapping_sub({}i64) as usize;
+    if xs.iter().any(|&x|idx(x)>={}){{return None;}}
+    let mut result=Vec::with_capacity(xs.len()-w+1);
+"#,
+            self.width,
+            self.lo,
+            self.classes.len()
+        );
+        if rep == Lookup {
+            let t = self.table.as_ref()?;
+            let weights = self
+                .classes
+                .iter()
+                .map(|&i| t.weights[i])
+                .collect::<Vec<_>>();
+            writeln!(
+                out,
+                r#"
+    const WEIGHTS:[usize;{}]={weights:?};
+    const VALUES:[i64;{}]={:?};
+    let code=|x:i64|WEIGHTS[idx(x)];
+    let mut k=xs[..w].iter().map(|&x|code(x)).sum::<usize>();
+    result.push(VALUES[k]);
+    for (&x,&y) in xs.iter().zip(&xs[w..]){{
+        k=k-code(x)+code(y);
+        result.push(VALUES[k]);
+    }}"#,
+                weights.len(),
+                t.values.len(),
+                t.values
+            )
+            .unwrap();
+        } else {
+            let n = self.classes();
+            writeln!(
+                out,
+                r#"
+    const CLASSES:[usize;{}]={:?};
+    const H:[[i64;{n}];{n}]={:?};
+    let class=|x:i64|CLASSES[idx(x)];
+    let term=|a:usize,c:&[i64;{n}]|H[a][a]/2+(0..{n}).map(|j|H[a][j]*c[j]).sum::<i64>();
+    let mut counts=[0i64;{n}];
+    let mut score=0i64;
+    for &x in &xs[..w]{{
+        let a=class(x);
+        score+=term(a,&counts);
+        counts[a]+=1;
+    }}
+    result.push(score);
+    for (&x,&y) in xs.iter().zip(&xs[w..]){{
+        let (a,b)=(class(x),class(y));
+        if a!=b{{
+            counts[a]-=1;
+            score-=term(a,&counts);
+            score+=term(b,&counts);
+            counts[b]+=1;
+        }}
+        result.push(score);
+    }}"#,
+                self.classes.len(),
+                self.classes,
+                self.h
+            )
+            .unwrap();
+        }
+        out.push_str("\n    Some(result)\n}\n");
+        Some(out)
+    }
     // Check the *full* alphabet, not just representatives. The diagonal
     // is included, since cancelling off-diagonal terms do not determine it.
     pub fn lean(&self) -> Result<String, String> {
