@@ -1,0 +1,129 @@
+case	arm	budget	observations	transfer	rejected	degree	search_ns	status	lean_ms	run_ns	formula
+1	cold	16	15	false	4	0	8242	none	-	-	-
+1	warm	16	16	false	28	0	19359	none	-	-	-
+1	forced	16	11	false	0	8	8450	pass	1084	630	1·S1·S7 + 1·S2·S6 + 1·S3·S5 + 3·S4·S4
+1	structure	16	11	false	0	8	8483	pass	same	626	1·S1·S7 + 1·S2·S6 + 1·S3·S5 + 3·S4·S4
+1	cold	64	39	false	8	0	30618	pass	same	627	1·S1·S7 + 1·S2·S6 + 1·S3·S5 + 3·S4·S4
+1	warm	64	39	false	32	0	46923	pass	same	628	1·S1·S7 + 1·S2·S6 + 1·S3·S5 + 3·S4·S4
+1	forced	64	11	false	0	8	8318	pass	same	628	1·S1·S7 + 1·S2·S6 + 1·S3·S5 + 3·S4·S4
+1	structure	64	11	false	0	8	8429	pass	same	627	1·S1·S7 + 1·S2·S6 + 1·S3·S5 + 3·S4·S4
+2	cold	16	15	false	4	0	8120	none	-	-	-
+2	warm	16	16	false	16	0	18432	none	-	-	-
+2	forced	16	11	false	0	8	8081	pass	1051	653	1·S0·S8 + -1·S2·S6 + 2·S3·S5 + -1·S4·S4
+2	structure	16	11	false	0	8	7801	pass	same	657	1·S0·S8 + -1·S2·S6 + 2·S3·S5 + -1·S4·S4
+2	cold	64	39	false	8	0	29736	pass	same	658	1·S0·S8 + -1·S2·S6 + 2·S3·S5 + -1·S4·S4
+2	warm	64	39	false	20	0	39041	pass	same	652	1·S0·S8 + -1·S2·S6 + 2·S3·S5 + -1·S4·S4
+2	forced	64	11	false	0	8	7895	pass	same	652	1·S0·S8 + -1·S2·S6 + 2·S3·S5 + -1·S4·S4
+2	structure	64	11	false	0	8	7625	pass	same	652	1·S0·S8 + -1·S2·S6 + 2·S3·S5 + -1·S4·S4
+3	cold	16	15	false	4	0	7173	none	-	-	-
+3	warm	16	16	false	16	0	17295	none	-	-	-
+3	forced	16	10	false	0	7	6149	pass	949	565	1·S0·S7 + 1·S1·S6 + -1·S2·S5 + 2·S3·S4
+3	structure	16	10	false	0	7	6020	pass	same	612	1·S0·S7 + 1·S1·S6 + -1·S2·S5 + 2·S3·S4
+3	cold	64	33	false	7	0	20539	pass	same	562	1·S0·S7 + 1·S1·S6 + -1·S2·S5 + 2·S3·S4
+3	warm	64	33	false	19	0	28952	pass	same	564	1·S0·S7 + 1·S1·S6 + -1·S2·S5 + 2·S3·S4
+3	forced	64	10	false	0	7	6172	pass	same	576	1·S0·S7 + 1·S1·S6 + -1·S2·S5 + 2·S3·S4
+3	structure	64	10	false	0	7	6057	pass	same	576	1·S0·S7 + 1·S1·S6 + -1·S2·S5 + 2·S3·S4
+4	cold	16	15	false	4	0	8093	none	-	-	-
+4	warm	16	16	false	28	0	27646	none	-	-	-
+4	forced	16	11	false	0	9	7947	pass	892	592	-1·S1·S8 + 1·S2·S7 + 1·S3·S6
+4	structure	16	11	false	0	9	7216	pass	same	592	-1·S1·S8 + 1·S2·S7 + 1·S3·S6
+4	cold	64	45	false	9	0	34279	pass	same	587	-1·S1·S8 + 1·S2·S7 + 1·S3·S6
+4	warm	64	45	false	33	0	43832	pass	same	609	-1·S1·S8 + 1·S2·S7 + 1·S3·S6
+4	forced	64	11	false	0	9	7618	pass	same	619	-1·S1·S8 + 1·S2·S7 + 1·S3·S6
+4	structure	64	11	false	0	9	7631	pass	same	620	-1·S1·S8 + 1·S2·S7 + 1·S3·S6
+5	cold	16	15	false	4	0	13037	none	-	-	-
+5	warm	16	16	false	15	0	19667	none	-	-	-
+5	forced	16	11	false	0	8	10034	pass	959	590	1·S0·S8 + 1·S2·S6 + 3·S3·S5 + -1·S4·S4
+5	structure	16	11	false	0	8	10185	pass	same	583	1·S0·S8 + 1·S2·S6 + 3·S3·S5 + -1·S4·S4
+5	cold	64	39	false	8	0	35548	pass	same	583	1·S0·S8 + 1·S2·S6 + 3·S3·S5 + -1·S4·S4
+5	warm	64	39	false	19	0	53299	pass	same	671	1·S0·S8 + 1·S2·S6 + 3·S3·S5 + -1·S4·S4
+5	forced	64	11	false	0	8	10751	pass	same	627	1·S0·S8 + 1·S2·S6 + 3·S3·S5 + -1·S4·S4
+5	structure	64	11	false	0	8	10505	pass	same	612	1·S0·S8 + 1·S2·S6 + 3·S3·S5 + -1·S4·S4
+6	cold	16	15	false	4	0	6185	none	-	-	-
+6	warm	16	16	false	26	0	15147	none	-	-	-
+6	forced	16	10	false	0	7	5035	pass	898	558	-1·S1·S6 + 1·S2·S5 + 2·S3·S4
+6	structure	16	10	false	0	7	5023	pass	same	557	-1·S1·S6 + 1·S2·S5 + 2·S3·S4
+6	cold	64	33	false	7	0	17542	pass	same	557	-1·S1·S6 + 1·S2·S5 + 2·S3·S4
+6	warm	64	33	false	29	0	26044	pass	same	631	-1·S1·S6 + 1·S2·S5 + 2·S3·S4
+6	forced	64	10	false	0	7	4842	pass	same	557	-1·S1·S6 + 1·S2·S5 + 2·S3·S4
+6	structure	64	10	false	0	7	5028	pass	same	568	-1·S1·S6 + 1·S2·S5 + 2·S3·S4
+7	cold	16	15	false	4	0	9691	none	-	-	-
+7	warm	16	16	false	18	0	19787	none	-	-	-
+7	forced	16	11	false	0	9	13089	pass	982	687	1·S0·S9 + -1·S1·S8 + 1·S3·S6 + -1·S4·S5
+7	structure	16	11	false	0	9	9661	pass	same	639	1·S0·S9 + -1·S1·S8 + 1·S3·S6 + -1·S4·S5
+7	cold	64	45	false	9	0	45667	pass	same	640	1·S0·S9 + -1·S1·S8 + 1·S3·S6 + -1·S4·S5
+7	warm	64	45	false	23	0	56070	pass	same	679	1·S0·S9 + -1·S1·S8 + 1·S3·S6 + -1·S4·S5
+7	forced	64	11	false	0	9	11004	pass	same	667	1·S0·S9 + -1·S1·S8 + 1·S3·S6 + -1·S4·S5
+7	structure	64	11	false	0	9	10988	pass	same	665	1·S0·S9 + -1·S1·S8 + 1·S3·S6 + -1·S4·S5
+8	cold	16	15	false	4	0	7853	none	-	-	-
+8	warm	16	16	false	16	0	17465	none	-	-	-
+8	forced	16	10	false	0	6	6664	pass	891	559	2·S0·S6 + 1·S2·S4 + 1·S3·S3
+8	structure	16	10	false	0	6	7004	pass	same	555	2·S0·S6 + 1·S2·S4 + 1·S3·S3
+8	cold	64	28	false	6	0	28111	pass	same	555	2·S0·S6 + 1·S2·S4 + 1·S3·S3
+8	warm	64	28	false	18	0	27290	pass	same	558	2·S0·S6 + 1·S2·S4 + 1·S3·S3
+8	forced	64	10	false	0	6	6876	pass	same	559	2·S0·S6 + 1·S2·S4 + 1·S3·S3
+8	structure	64	10	false	0	6	6886	pass	same	560	2·S0·S6 + 1·S2·S4 + 1·S3·S3
+9	cold	16	15	false	4	0	6043	none	-	-	-
+9	warm	16	16	false	22	0	15344	none	-	-	-
+9	forced	16	10	false	0	6	5055	pass	876	439	1·S1·S5 + -2·S2·S4 + 1·S3·S3
+9	structure	16	10	false	0	6	4974	pass	same	438	1·S1·S5 + -2·S2·S4 + 1·S3·S3
+9	cold	64	28	false	6	0	13143	pass	same	488	1·S1·S5 + -2·S2·S4 + 1·S3·S3
+9	warm	64	28	false	24	0	21908	pass	same	440	1·S1·S5 + -2·S2·S4 + 1·S3·S3
+9	forced	64	10	false	0	6	4636	pass	same	440	1·S1·S5 + -2·S2·S4 + 1·S3·S3
+9	structure	64	10	false	0	6	4775	pass	same	440	1·S1·S5 + -2·S2·S4 + 1·S3·S3
+10	cold	16	15	false	4	0	6149	none	-	-	-
+10	warm	16	16	false	26	0	16008	none	-	-	-
+10	forced	16	9	false	0	5	4070	pass	831	439	1·S0·S5 + 2·S2·S3
+10	structure	16	9	false	0	5	3838	pass	same	434	1·S0·S5 + 2·S2·S3
+10	cold	64	23	false	5	0	10127	pass	same	510	1·S0·S5 + 2·S2·S3
+10	warm	64	23	false	27	0	18567	pass	same	435	1·S0·S5 + 2·S2·S3
+10	forced	64	9	false	0	5	3797	pass	same	436	1·S0·S5 + 2·S2·S3
+10	structure	64	9	false	0	5	3822	pass	same	438	1·S0·S5 + 2·S2·S3
+11	cold	16	15	false	4	0	9348	none	-	-	-
+11	warm	16	16	false	15	0	18848	none	-	-	-
+11	forced	16	16	false	4	0	10387	none	-	-	-
+11	structure	16	16	false	15	0	18826	none	-	-	-
+11	cold	64	33	false	7	0	25049	pass	1003	569	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+11	warm	64	33	false	18	0	31710	pass	same	563	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+11	forced	64	33	false	7	0	23478	pass	same	563	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+11	structure	64	33	false	18	0	33467	pass	same	600	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+12	cold	16	15	false	4	0	11375	none	-	-	-
+12	warm	16	16	false	15	0	21784	none	-	-	-
+12	forced	16	16	false	4	0	13511	none	-	-	-
+12	structure	16	16	false	15	0	21758	none	-	-	-
+12	cold	64	39	false	8	0	38440	pass	1043	590	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+12	warm	64	39	false	19	0	50064	pass	same	711	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+12	forced	64	39	false	8	0	43204	pass	same	641	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+12	structure	64	39	false	19	0	59746	pass	same	602	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+13	cold	16	15	false	4	0	7441	none	-	-	-
+13	warm	16	16	false	16	0	16724	none	-	-	-
+13	forced	16	16	false	4	0	8546	none	-	-	-
+13	structure	16	16	false	16	0	17082	none	-	-	-
+13	cold	64	33	false	7	0	22370	pass	937	563	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+13	warm	64	33	false	19	0	29372	pass	same	561	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+13	forced	64	33	false	7	0	21453	pass	same	565	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+13	structure	64	33	false	19	0	31263	pass	same	609	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+14	cold	16	15	false	4	0	13871	none	-	-	-
+14	warm	16	16	false	26	0	24602	none	-	-	-
+14	forced	16	16	false	4	0	17180	none	-	-	-
+14	structure	16	16	false	26	0	25907	none	-	-	-
+14	cold	64	45	false	9	0	57566	pass	1144	590	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+14	warm	64	45	false	31	0	68233	pass	same	610	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+14	forced	64	45	false	9	0	62074	pass	same	617	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+14	structure	64	45	false	31	0	82964	pass	same	647	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+15	cold	16	15	false	4	0	23098	none	-	-	-
+15	warm	16	16	false	15	0	35385	none	-	-	-
+15	forced	16	16	false	4	0	29954	none	-	-	-
+15	structure	16	16	false	15	0	38333	none	-	-	-
+15	cold	64	52	false	10	0	107852	pass	1654	691	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+15	warm	64	52	false	21	0	116213	pass	same	724	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+15	forced	64	52	false	10	0	107559	pass	same	708	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+15	structure	64	52	false	21	0	113533	pass	same	696	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+16	cold	16	15	false	4	0	15517	none	-	-	-
+16	warm	16	16	false	16	0	26383	none	-	-	-
+16	forced	16	16	false	4	0	19773	none	-	-	-
+16	structure	16	16	false	16	0	27966	none	-	-	-
+16	cold	64	52	false	10	0	77890	pass	1051	690	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+16	warm	64	52	false	22	0	85062	pass	same	740	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+16	forced	64	52	false	10	0	91514	pass	same	690	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+16	structure	64	52	false	22	0	80477	pass	same	707	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
