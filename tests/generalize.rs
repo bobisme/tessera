@@ -1,3 +1,4 @@
+use std::process::Command;
 use tessera::{Library, parse};
 
 const FAMILY: &str = "requires input length ≥ k
@@ -85,4 +86,58 @@ fn rejects_mismatched_parameters_and_false_contracts() {
     ] {
         assert!(Library::default().add("bad", &bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn exported_template_checks_new_claims_and_reuses_only_matching_quotas() {
+    let cli = || Command::new(env!("CARGO_BIN_EXE_tessera"));
+    let dir = tempfile::tempdir().unwrap();
+    let template = dir.path().join("family.template");
+    let out = cli()
+        .args(["learn", "corpus/quotas", "--source", "learned1"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        FAMILY.replace("smallest(", "learned1(")
+    );
+    std::fs::write(&template, out.stdout).unwrap();
+    let mut check = cli();
+    check.args(["check", "--explain-reuse"]);
+    for k in [7, 13] {
+        let goal = dir.path().join(format!("low{k}.spec"));
+        std::fs::write(
+            &goal,
+            include_str!("../examples/smallest-seven.spec").replace('7', &k.to_string()),
+        )
+        .unwrap();
+        for (flag, arg, name) in [
+            ("--learn", "corpus/quotas".to_string(), "learned1"),
+            ("--use", format!("low={}", template.display()), "low"),
+        ] {
+            let out = cli()
+                .arg("synth")
+                .arg(&goal)
+                .args([flag, &arg, "--source", "--no-lean"])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(text.contains(&format!("{name}(xs) ← xs → sort → take {k}\n")));
+            let path = dir.path().join(format!("{name}{k}.tes"));
+            std::fs::write(&path, text).unwrap();
+            check.arg(path);
+        }
+    }
+    let out = check.output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert_eq!(text.matches(" / StableTop.smallest_correct,").count(), 4);
+    assert_eq!(text.matches("list model only; 1 reused").count(), 2);
 }

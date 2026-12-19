@@ -81,6 +81,35 @@ The sample returns `[0, -1, -2]`. Use `learn corpus/learning --source learned1` 
 
 `learn DIR` reads regular `.tes` files directly in the directory, without rewriting them or saving state. `synth --learn DIR` repeats discovery and falls back to primitive search if nothing qualifies. Learned and explicit helpers share the eight-helper limit. The [cost model](verification/README.md#spike-13-library-learning) estimates repeated operations and library overhead; actual search time can increase.
 
+### Learn a parameter from different quotas
+
+```sh
+cargo run -q -- learn corpus/quotas
+cargo run -q -- synth examples/smallest-seven.spec --learn corpus/quotas --input examples/prefixes.txt
+```
+
+The [training programs](corpus/quotas) use `take 2`, `take 3`, `take 4` and `take 5`. Tessera finds one parameter shared by the operation and two contract clauses:
+
+```tessera
+requires input length ≥ k
+ensures result length = k
+ensures result smallest-of input
+ensures result nondecreasing
+
+learned1(k, xs) ← xs → sort → take k
+```
+
+The [new specification](examples/smallest-seven.spec) requests exactly seven results. Tessera substitutes `7` throughout the template and checks the concrete helper before using it. The sample returns `[-2, -1, 0, 3, 3, 5, 5]`.
+
+`k` is a compile-time parameter. To save the template for `synth --use`, keep the exported formatting:
+
+```sh
+cargo run -q -- learn corpus/quotas --source learned1 > smallest.template
+cargo run -q -- synth examples/smallest-seven.spec --use low=smallest.template
+```
+
+Use `synth --source` to get a runnable `.tes` program. The template itself is a library input. [How the parameter is inferred and tested](verification/README.md#spike-14-parameterized-helpers).
+
 ## Check a program
 
 ```sh

@@ -172,15 +172,10 @@ fn selection_repairs() {
     println!("{checks} repaired selection checks");
 }
 
-#[test]
-fn learned_selection_sweep() {
+fn selection_corpus() -> Vec<Graph> {
     let mut corpus = vec![];
-    let mut targets = vec![];
     for k in [2, 3, 4, 5] {
-        for (kind, chain, order) in [
-            ("smallest", "sort", "nonincreasing"),
-            ("largest", "sort → reverse", "nondecreasing"),
-        ] {
+        for chain in ["sort", "sort → reverse"] {
             for tail in [
                 "sum",
                 "product",
@@ -193,6 +188,96 @@ fn learned_selection_sweep() {
                     format!("requires input length ≥ {k}\nf(x) ← x → {chain} → take {k} → {tail}");
                 corpus.push(crate::parse(&src).unwrap());
             }
+        }
+    }
+    corpus
+}
+
+#[test]
+fn unseen_quotas() {
+    let corpus = selection_corpus();
+    let fixed = program::discover(&corpus, false)
+        .unwrap()
+        .library()
+        .unwrap();
+    let d = learn(&corpus).unwrap();
+    assert_eq!((d.before, d.after, d.helpers.len()), (224, 173, 2));
+    for h in &d.helpers {
+        assert_eq!(h.quotas, [2, 3, 4, 5]);
+    }
+    let lib = d.library().unwrap();
+    let mut candidates = [0; 2];
+    let (mut admitted, mut excluded) = (0, 0);
+    for k in [7, 13, 16, 17, 64] {
+        for kind in ["smallest", "largest"] {
+            for order in ["nondecreasing", "nonincreasing"] {
+                let goal = format!(
+                    "requires input length ≥ {k}\nensures result length = {k}\nensures result {kind}-of input\nensures result {order}"
+                );
+                let baseline = fixed.synthesize(&goal).unwrap();
+                let s = lib.synthesize(&goal).unwrap();
+                assert!(baseline.helpers.is_empty());
+                assert_eq!(s.helpers.len(), 1, "{}", s.source);
+                let helper = &s.helpers[0];
+                assert!(
+                    s.source
+                        .contains(&format!("ensures {helper}.result {kind}-of input"))
+                );
+                assert!(
+                    s.source
+                        .contains(&format!("requires {helper}.input length ≥ {k}"))
+                );
+                assert!(s.source.contains(&format!("→ take {k}\n")));
+                candidates[0] += baseline.candidates;
+                candidates[1] += s.candidates;
+                let graphs = [baseline.graph, crate::parse(&s.source).unwrap()];
+                for n in [k - 1, k, k + 1, k + 17] {
+                    for seed in 0..64 {
+                        let mut code = (seed + 1) as u64;
+                        let xs = (0..n)
+                            .map(|_| {
+                                code = code.wrapping_mul(6364136223846793005).wrapping_add(1);
+                                [i64::MIN, -2, -1, 0, 1, 2, 2, i64::MAX][(code >> 61) as usize]
+                            })
+                            .collect::<Vec<_>>();
+                        if n < k {
+                            for g in &graphs {
+                                assert!(g.admit(&xs).is_err());
+                            }
+                            excluded += 1;
+                            continue;
+                        }
+                        let mut sorted = xs.clone();
+                        sorted.sort_unstable();
+                        let mut expected = if kind == "smallest" {
+                            sorted[..k].to_vec()
+                        } else {
+                            sorted[n - k..].to_vec()
+                        };
+                        if order == "nonincreasing" {
+                            expected.reverse();
+                        }
+                        for g in &graphs {
+                            replay(g, &xs, &expected);
+                        }
+                        admitted += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!((admitted, excluded), (3840, 1280));
+    println!(
+        "unseen quotas: fixed vs parameterized candidates {candidates:?}, {admitted} admitted, {excluded} excluded"
+    );
+}
+
+#[test]
+fn learned_selection_sweep() {
+    let corpus = selection_corpus();
+    let mut targets = vec![];
+    for k in [2, 3, 4, 5] {
+        for (kind, order) in [("smallest", "nonincreasing"), ("largest", "nondecreasing")] {
             targets.push((k,kind,format!("requires input length ≥ {k}\nensures result length = {k}\nensures result {kind}-of input\nensures result {order}")));
         }
     }

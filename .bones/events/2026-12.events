@@ -277,3 +277,7 @@
 1797661108188984	tessera-dni	itc:AQ		item.move	bn-rbo	{"state":"doing"}	blake3:lSxCImZw8WhTk7iGszMIgqzhr0ZUtgWRDWJ9gF-M5QY
 1797661108197551	tessera-dni	itc:AQ		item.assign	bn-rbo	{"action":"assign","agent":"tessera-dni"}	blake3:4zznnxKnD_iBN8NEjPW6T7Lm3hb2AxhjcmjcTrE_iHI
 1797661184088387	tessera-dni	itc:AQ		item.move	bn-rbo	{"reason":"Pool independently checked chains by typed quota abstraction. Require multiple distinct nonoverlapping bindings and charge both the parameter and per-call arguments. Four-program corpus inferred k across 12 sites and selected a checked k=7 specialization.","state":"done"}	blake3:9xBWXdCTdwwFcXE_kaRgmwIr26_B4Q8g_EB0fFIUhg8
+1797661200328595	tessera-dni	itc:AQ		item.move	bn-axu	{"state":"doing"}	blake3:yPxCU-D2pr5JGC2IE_AGld1RZh0tfZY3uiS69UxdrfY
+1797661200331778	tessera-dni	itc:AQ		item.assign	bn-axu	{"action":"assign","agent":"tessera-dni"}	blake3:4s8TMgFYlMqqYPq2MgdCWAeXBEJ1mBMew3GpQ7ooIfM
+1797661431081377	tessera-dni	itc:AQ		item.move	bn-axu	{"reason":"Two learned families covered 20 unseen quota targets. Fixed vs parameterized candidate counts 340 vs 260; 3,840 admitted and 1,280 excluded cases agreed. Verified distinct Lean claims and matching reuse at 7 and 13. All 78 release tests including Lean, fmt, Clippy and diff passed.","state":"done"}	blake3:4mawlJbW-u90HcAFeufmX9g2siQQ83v8WMgYDHyvzKg
+1797661431095075	tessera-dni	itc:AQ		item.move	bn-2sv	{"reason":"auto-completed: all children of bn-2sv are done","state":"done"}	blake3:uptKD2rFx7sgANt0F3_l5nIHLWUZgQC8bMGK8FA6FKw

@@ -282,6 +282,31 @@ The [larger trial](../src/inference/spec/trial.rs) generated 48 programs: smalle
 
 All eight targets used learned helpers. Direct and learned search each checked 164 candidates in total after pruning calls with unmet requirements or insufficient output length. Both generated versions matched sorted slices in reference and optimized execution on 8,712 admitted cases, and excluded 3,728 short inputs. These constructed cases demonstrate reuse with familiar quotas. They give no evidence of a search speedup or generalization to unseen quotas.
 
+## Spike 14: parameterized helpers
+
+```sh
+cargo run -q -- learn corpus/quotas
+cargo run -q -- synth examples/smallest-seven.spec --learn corpus/quotas --input examples/prefixes.txt
+cargo test --release --lib unseen_quotas -- --nocapture
+cargo test --release --test generalize -- --include-ignored
+```
+
+The [template implementation](../src/inference/spec/program/template.rs) performs a restricted form of anti-unification. For each independently validated chain of sorts, reversals and exactly one strict take, it checks that the input length lower bound, output length and take argument all contain the same number. It replaces these three positions with one variable `k`. Grouping by the resulting canonical template preserves every other operation and promise. A change in membership direction, order or another predicate separates groups. Filters, multiple takes and independently varying parameters fall outside this grammar.
+
+The [learner](../src/inference/spec/program/learning.rs) scores fixed and parameterized definitions together. A family costs one extra unit for the binder and one extra unit per call for its argument. At least two distinct bindings must survive call-domain and overlap checks. Fixed definitions win equal gains against families. In the four-file demonstration, twelve eligible calls save one unit each and the definition costs ten, reducing estimated cost from 48 to 46.
+
+`--learn` and `--use` share the same template loader. It decodes the canonical text with a quota-2 probe and checks that printing the abstraction reproduces the source. This checks the template format and a single instance. Whenever a complete target declares an exact output length, the synthesizer substitutes that length and independently validates the concrete helper, including guards. Without an exact length the family stays inactive. The emitted program contains ordinary scoped helper contracts and literal takes. No runtime parameter handling or universal correctness proof is assumed.
+
+### Unseen quota trial
+
+The [trial](../src/inference/spec/trial.rs) uses the same 48 constructed programs as Spike 13, with training quotas 2–5. A fixed-only control retained eight helpers at estimated cost 180. Allowing anti-unification produced two families (smallest and largest) at cost 173. Both start from 224 units. The earlier `learned_selection_sweep` keeps the fixed-only control for reproducibility.
+
+For each unseen quota in `{7, 13, 16, 17, 64}`, the trial requested both selection directions in both presentation orders. All 20 targets used a specialized helper. The fixed-only control solved the same targets through primitives. Candidate counts were 260 with templates and 340 with fixed helpers. These counts exclude discovery and specialization, so they do not establish a wall-clock speedup.
+
+For each target, 64 deterministic seeds generated vectors at lengths `k−1`, `k`, `k+1` and `k+17`, including ties and integer extremes. Direct and specialized execution, both optimized and reference, matched independently sorted slices on all 3,840 admitted cases. Both rejected all 1,280 shorter inputs.
+
+The [Lean integration test](../tests/generalize.rs) checks four programs in one session: automatic discovery and exported-template import at each of 7 and 13. It observes two new bounded-smallest claims and two receipt reuses. Lean verifies the prefix optimization's list model. The learner, Rust contract inference and template specialization remain empirically tested. The experiment generalizes the quota within a fixed pipeline shape.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
