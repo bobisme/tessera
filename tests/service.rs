@@ -447,3 +447,5 @@ fn session_round_trips() {
     }
     c.finish();
 }
+#[path = "service/optimizer.rs"]
+mod optimizer;
