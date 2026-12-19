@@ -104,3 +104,7 @@
 1797655624047871	tessera-dni	itc:AQ		item.move	bn-2ob	{"state":"doing"}	blake3:wQpJ3BXiUZpPnxJC2d4WBtP8ejzJ9Eprn3PjWdQcaMI
 1797655624051448	tessera-dni	itc:AQ		item.assign	bn-2ob	{"action":"assign","agent":"tessera-dni"}	blake3:zi-gF-AGesRNWPzXZLTmd-WkUt2OLkiMnf9zHrpZEd4
 1797655799531599	tessera-dni	itc:AQ		item.move	bn-2ob	{"reason":"Four rewrite families now share single-use planning. Mixed receipts bind separate axiom sets, reject incomplete batches, and preserve strict failure. 163,830 exhaustive comparisons plus extreme values and wrong-limit controls passed.","state":"done"}	blake3:he289QyILLjufB-sutDxEsKprx2rX8cxjau_8IzWVn4
+1797655816048225	tessera-dni	itc:AQ		item.move	bn-kj4	{"state":"doing"}	blake3:kkHxaUsgs8i1OrDb5MNgSM2ZFzx4HVDJhmG0PVas-PQ
+1797655816060269	tessera-dni	itc:AQ		item.assign	bn-kj4	{"action":"assign","agent":"tessera-dni"}	blake3:V3n7QfVMnExlvnzBNHEDNVds0jFhIdxZL1CfGytuOYc
+1797655892767681	tessera-dni	itc:AQ		item.move	bn-kj4	{"reason":"62 mixed revisions: median 1.390 ms for one fresh claim, 5.181 ms for four, 0.011–0.013 ms reusing. All 26 release tests, both verification experiments, Clippy and Ruff passed. Added examples and documented evidence boundaries.","state":"done"}	blake3:4bx4MNK-Se287FQbg304qSpciU46CLmLDKu5vxN65E0
+1797655892779824	tessera-dni	itc:AQ		item.move	bn-1ki	{"reason":"auto-completed: all children of bn-1ki are done","state":"done"}	blake3:hllQPLRknekFS0rAFB6NwiRQIhcsPpmmB_Who6aybdI

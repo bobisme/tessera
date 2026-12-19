@@ -70,17 +70,44 @@ def replay(process, path):
               f"range {min(times):.3f}–{max(times):.3f} ms")
 
 
+def mixed(process, path, changes):
+    source = (ROOT / "examples/prefixes.tes").read_text()
+    counts, cold = request(process, path, source)
+    if counts != (0, 0, 4, 0):
+        raise RuntimeError(counts)
+    print(f"mixed, {changes} cutoff(s) changing: first check {cold:.3f} ms")
+    sweep = [source.replace("take 3", f"take {k}", changes) for k in range(1, 17) if k != 3]
+    for label, expected in [
+        ("fresh", (4 - changes, 0, changes, changes)),
+        ("restore", (4 - changes, changes, 0, changes)),
+    ]:
+        times = []
+        for edit in sweep:
+            counts, elapsed = request(process, path, edit)
+            if counts != expected:
+                raise RuntimeError((label, counts, expected))
+            times.append(elapsed)
+        print(f"{label}: {len(times)} edits, median {statistics.median(times):.3f} ms, "
+              f"range {min(times):.3f}–{max(times):.3f} ms")
+
+
+def session(exe, experiment, *args):
+    with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+        [exe, "check", "--batch", "--explain-reuse"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    ) as child:
+        experiment(child, Path(tmp) / "edit.tes", *args)
+        child.stdin.close()
+        if child.wait():
+            raise RuntimeError("batch check failed")
+
+
 if __name__ == "__main__":
     subprocess.run(["cargo", "build", "--release", "-q"], cwd=ROOT, check=True)
     metadata = subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT
     )
     exe = Path(json.loads(metadata)["target_directory"]) / "release" / "tessera"
-    with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
-        [exe, "check", "--batch", "--explain-reuse"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-    ) as child:
-        replay(child, Path(tmp) / "edit.tes")
-        child.stdin.close()
-        if child.wait():
-            raise RuntimeError("batch check failed")
+    session(exe, replay)
+    for changes in (1, 4):
+        session(exe, mixed, changes)

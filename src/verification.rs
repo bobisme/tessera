@@ -50,10 +50,10 @@ pub struct Evidence {
     pub axioms: Vec<String>,
 }
 
-/// One fixed prover environment per session. Only return success if *all*
-/// claims passed. A failed batch issues no receipts.
 pub type Batch = BTreeMap<Claim, Evidence>;
 
+/// One fixed prover environment per session. Only return success if *all*
+/// claims passed. A failed batch issues no receipts.
 pub trait Backend {
     fn check(&mut self, claims: &[Claim]) -> Result<Batch, String>;
 }

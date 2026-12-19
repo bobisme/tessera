@@ -87,6 +87,25 @@ Every graph is parsed and scanned again, including output references and both bi
 
 The driver then changes the descending cutoff through the remaining 14 values in 1–16 and repeats the sweep. The median for a warm request with one new claim was **1.554 ms** (1.323–2.188); the same edits reusing receipts took **0.009 ms** (0.009–0.014). The 36 revisions needed 18 distinct theorem applications in 17 backend calls. None required a manual proof edit. This scripted trial exercises a single existing rule on tiny graphs; it does not estimate proof discovery costs, agent tokens or latency on large programs.
 
+## Spike 4: mixed prefix rules
+
+The [prefix example](../examples/prefixes.tes) uses four families of claims at the same cutoff. Run `cargo run -- check examples/prefixes.tes --input examples/prefixes.txt --explain-reuse` to see the selected sites and per-claim dependencies. The command for Spike 3 now also runs both mixed trials.
+
+All four transformations preserve ordered results and strict failure. The three new [Lean proofs](StableTop.lean) factor out one observation: taking a possibly short prefix of length `k` before applying strict take leaves its result unchanged. `smallest_correct` reuses bounded insertion versus merge sort; `reverse_correct` identifies the reversed suffix; `positive_correct` inducts over the input with a changing quota. The two sorting rules depend on `Classical.choice`, `propext` and `Quot.sound` in Lean 4.36.0. The suffix and filter rules depend only on the latter two.
+
+The [backend](../src/worker.rs) returns evidence keyed by the entire claim, with a separate theorem and axiom list per rule. The session requires the exact requested set before issuing any receipts. Tests cover a partial batch, an undersized candidate for each vector rule, a changed rank direction, edits to one branch, and restoring a previous cutoff. The Rust differential test checks 163,830 input/plan combinations (5,461 inputs × six cutoffs × five producers including both rank directions), plus 30 cases with integer extremes. These tests compare results and error messages. The Lean proofs model failure as `none`; they do not verify Rust execution or error text.
+
+### Mixed edit timings
+
+Each session starts with `take 3` in all four branches. The driver then sweeps 1–16 except 3, and repeats those 15 edits in the same order. The first session changes only the frequency ranking; the second changes all four cutoffs together. Both start with an empty receipt cache. One local release build gave these wall times:
+
+| Scope of edit | Initial check | New claims per edit | First sweep median | Repeat median |
+| --- | ---: | ---: | ---: | ---: |
+| Ranking alone | 1,254 ms | 1 | 1.390 ms | 0.013 ms |
+| All four branches | 1,241 ms | 4 | 5.181 ms | 0.011 ms |
+
+The 62 revisions required no changes to the four established proofs. Adding the three rules did require writing new theorems and implementing and testing the corresponding Rust operations. These numbers measure the cost of applying existing rules to a small graph. They exclude new proof development, sample execution, and any runtime savings from the optimized plans.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

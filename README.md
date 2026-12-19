@@ -21,7 +21,7 @@ cargo run -- check examples/day1-glyph.tes --against examples/day1.tes
 
 `check` reports the input and output types, then lists conditions that remain for execution, such as having three distinct keys or avoiding integer overflow. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
 
-For eligible ranking optimizations, `check` also asks Lean to confirm the generated ordered-prefix and short-input claims. It builds the embedded proof library in a temporary directory on first use. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible ranking claims need no Lean installation. To run the Lean integration test, use `cargo test --test check -- --include-ignored`.
+For eligible prefix optimizations, `check` also asks Lean to confirm the generated ordered-prefix and short-input claims. It builds the embedded proof library in a temporary directory on first use. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
 
 ### Find a behavior change
 
@@ -58,7 +58,7 @@ The first command checks two ranking claims on the named program. Switching nota
 
 `--explain-reuse` lists the issuing revision, checker version, theorem and its axiom dependencies. The operation count compares graph slots and their inputs with the preceding checked graph. Claim counts are **distinct mathematical statements**: two sites can use one proof. The timer covers the verification session's work, including first-use Lean startup, excluding parsing, sample execution, bounded comparisons and printing.
 
-Tessera rebuilds the typed graph and checks optimization eligibility on every edit. A receipt covers the list rule for arbitrary count rows. Changing the input can change the answer while leaving that rule valid. Use `--against` to check for behavior changes. [Experiment and limitations](verification/README.md#spike-3-reusing-checked-claims).
+Tessera rebuilds the typed graph and checks optimization eligibility on every edit. A receipt covers its rule for arbitrary count rows or integer lists. Changing the input can change the answer while leaving that rule valid. Use `--against` to check for behavior changes. [Experiment and limitations](verification/README.md#spike-3-reusing-checked-claims).
 
 ## Run and inspect
 
@@ -110,8 +110,18 @@ The compact form supports a chain or a single fork with an optional shared chain
 ```sh
 cargo run -- plan examples/day1.tes
 cargo run -- plan examples/day1.tes --lean
+cargo run -- check examples/prefixes.tes --input examples/prefixes.txt --explain-reuse
 ```
 
-`run` keeps just the best `k` entries when a ranking feeds only one strict `take k` and `k ≤ 16`. A second consumer or output can observe the full ranking, so the interpreter retains the full sort in that case. `inspect` always runs the reference graph to show every value. The cutoff is a provisional cost heuristic.
+The [prefix example](examples/prefixes.tes) exercises four rules in one graph. When the only use of an intermediate vector is `take k`, `run` can avoid building the rest:
 
-`plan --lean` prints local proof obligations. The [verification trial](verification/README.md#spike-2-stable-bounded-ranking) checks them against a Lean theorem. Ordinary runs require only Rust and do not invoke Lean. The theorem covers a list model; the Rust kernel and the translation from the graph are tested separately.
+| Stage before `take k` | Execution plan |
+| --- | --- |
+| `keysByCount(asc)` or `keysByCount(desc)` | Keep the best `k` keys, with first-seen ties |
+| `sort` | Keep the smallest `k` integers, including duplicates |
+| `reverse` | Read at most `k` elements from the end |
+| `positive` | Stop after finding `k` positive elements |
+
+The first two rules apply only for `k ≤ 16`, a provisional cost heuristic. `take` still fails when there are too few qualifying elements. A second consumer or output disables the rewrite for that vector. `inspect` always runs the reference graph to show every value.
+
+`plan --lean` prints local proof obligations. The [mixed-rule trial](verification/README.md#spike-4-mixed-prefix-rules) checks them against Lean theorems. Ordinary runs require only Rust and do not invoke Lean. The theorems cover a list model; the Rust implementations and the translation from the graph are tested separately.
