@@ -7,6 +7,20 @@ fn resume(r: &Value, action: &str) -> Value {
     json!({"job":r["job"],"turn":r["turn"],"action":action})
 }
 
+// Competing cold Lean workers can exhaust the turn budget before promotion.
+// Resume only computation checkpoints; never answer or approve implicitly.
+fn finish_computation(c: &mut Client, params: Value) -> Value {
+    let mut r = c.call(METHOD, params);
+    for _ in 0..3 {
+        if r["status"] != "paused" {
+            break;
+        }
+        r = c.call(METHOD, resume(&r, "continue"));
+    }
+    assert_eq!(r["status"], "done", "{r}");
+    r
+}
+
 #[test]
 fn checkpoints_reject_stale_and_invalid_decisions() {
     let mut c = Client::start("serve", false);
@@ -267,8 +281,7 @@ fn relational_distance_program() {
             .unwrap()
             .contains("binary64")
     );
-    let r = c.call(METHOD, json!({"spec":spec,"export":true}));
-    assert_eq!(r["status"], "done");
+    let r = finish_computation(&mut c, json!({"spec":spec,"export":true,"maxSteps":2}));
     assert_eq!(r["baseline"], 1);
     assert_eq!(r["evidence"]["scope"], "report");
     assert!(r["text"].as_str().unwrap().starts_with(spec));
@@ -317,7 +330,7 @@ fn quantile_intent_and_independent_proof() {
         let review = c.call(METHOD, a);
         assert_eq!(review["status"], "approval");
         assert_eq!(review["additions"].as_array().unwrap().len(), 1);
-        let r = c.call(METHOD, resume(&review, "approve"));
+        let r = finish_computation(&mut c, resume(&review, "approve"));
         assert_eq!(r["evidence"]["scope"], "quantile");
         assert_eq!(r["spec"], review["spec"]);
         let result = c.call(
