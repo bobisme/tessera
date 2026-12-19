@@ -1,5 +1,38 @@
 # Checks behind `notes/brainstorm.md`
 
+## Spike 2: stable bounded ranking
+
+```sh
+mise x lean@4.36.0 -- uv run --python 3.12 verification/20_proof_reuse.py
+cargo test plan::tests
+```
+
+[StableTop.lean](StableTop.lean) proves that inserting from right to left, placing the incoming row before ties and retaining only the first `k` rows after each insertion produces the prefix of Lean's stable merge sort. The key lemma: truncating the existing list to `k` before insertion cannot change the first `k` positions afterward. `correct` specializes this to either count direction and strict take. It preserves ordered keys on success and `none` on short input, including the boundary `k = 0` where take always succeeds.
+
+The Rust implementation uses binary search and a bounded vector. It retains the original take node for diagnostics. For `n` distinct keys this uses O(k) auxiliary ranking storage and O(nk) worst-case work for positive `k`; the frequency table still costs O(n) space. The threshold 16 has not been tuned. The differential test enumerates every input of lengths 0–6 over four keys, both directions and cutoffs 0–5: 65,532 comparisons of ordered values or errors. Separate tests cover observable ranks, binary consumers, large cutoffs and glyph equivalence.
+
+**Boundary:** `plan --lean` emits one theorem application per selected pair. The generated claim compares the proposed direction and bound with those of the reference graph for arbitrary ordered count rows. A negative control changes just the candidate direction and requires Lean to reject the proof. This checks local mathematical claims. It trusts graph translation, use counting, the implementation of both Rust algorithms and the correspondence between `none` and runtime errors. It does not prove source semantics, performance or executable correctness.
+
+### Edit experiment
+
+The [driver](20_proof_reuse.py) builds a fresh Lean module once, then reuses it. It times separate Lean processes for all claims, for only unseen claims, and for the union in a single offline batch. The in-memory cache lives only for this experiment with a fixed module and checker. It keys on exact generated claim text including node comments. Normal `run` does no checking or caching.
+
+One local run, wall milliseconds, excluding Cargo build and file creation:
+
+| Edit | New claims | Replay both | Check unseen |
+| --- | ---: | ---: | ---: |
+| Original Day 1 | 2 | 515 | 476 |
+| Switch to glyphs | 0 | 1355 | 0 |
+| Most frequent: take 5 | 1 | 1063 | 546 |
+| Least frequent: take 5 too | 1 | 714 | 499 |
+| Restore original | 0 | 1027 | 0 |
+
+The initial library build took 1,899 ms. Median generation including CLI startup was 4.8 ms. Lean replay totaled 4,673 ms across edits, selective replay 1,520 ms, and a single batch of four distinct claims 472 ms. Importing the module alone took 585 ms. Process timings varied substantially; zero means no Lean invocation. The batch has access to future edits and is only a throughput comparison.
+
+**Decision:** keep fresh Lean processes off the interactive path. Changing `k` required no edits to the proof, yet checking even one new application incurred substantial startup cost. Try a persistent checker next and measure time to the first counterexample as well as total compute. This trial measures replay latency, not the initial human or agent cost of inventing the theorem.
+
+## Earlier mathematical experiments
+
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
 
 ## Checks behind part two

@@ -52,4 +52,15 @@ solve ← ⟨most: ∏ ↑3 ⍖ ∥ least: ∏ ↑3 ⍏⟩ ⊕⧻
 
 Read right to left. `⊕⧻` computes ordered frequencies once. Both branches of `⟨… ∥ …⟩` receive those counts. `⍖` ranks keys by descending count and `⍏` by ascending count. `↑3` takes three keys and `∏` multiplies them. Try `cargo run -- inspect examples/day1-glyph.tes examples/day1.txt` for the same trace as the named program.
 
-The compact form supports a chain or a single fork with an optional shared chain. `⊕⧻` is currently one operation. Optimization and automatic proofs are future work. [Verification experiments](verification/README.md) check separate mathematical models.
+The compact form supports a chain or a single fork with an optional shared chain. `⊕⧻` is currently one operation.
+
+## Inspect an optimization
+
+```sh
+cargo run -- plan examples/day1.tes
+cargo run -- plan examples/day1.tes --lean
+```
+
+`run` keeps just the best `k` entries when a ranking feeds only one strict `take k` and `k ≤ 16`. A second consumer or output can observe the full ranking, so the interpreter retains the full sort in that case. `inspect` always runs the reference graph to show every value. The cutoff is a provisional cost heuristic.
+
+`plan --lean` prints local proof obligations. The [verification trial](verification/README.md#spike-2-stable-bounded-ranking) checks them against a Lean theorem. Ordinary runs require only Rust and do not invoke Lean. The theorem covers a list model; the Rust kernel and the translation from the graph are tested separately.

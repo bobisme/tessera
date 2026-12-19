@@ -60,3 +60,7 @@
 1797653402973473	tessera-dni	itc:AQ		item.move	bn-2bp	{"state":"doing"}	blake3:Wdg9h-BUZiEhWXZq9xdRKU74_dBIBBIwu85tT43FrLs
 1797653402976594	tessera-dni	itc:AQ		item.assign	bn-2bp	{"action":"assign","agent":"tessera-dni"}	blake3:llJk8CYUIZkBcixXaL8j-CR_0bisXPu6EEnPrIuqoBI
 1797653469577259	tessera-dni	itc:AQ		item.move	bn-2bp	{"reason":"run uses bounded insertion for sole strict takes up to 16. plan emits local theorem applications. 65,532 exhaustive graph comparisons and real Day 1 answers passed.","state":"done"}	blake3:XtZy0d3Xtj70KD644Z66oYVwkmyUP2ZQmh79JTem9qI
+1797653481789154	tessera-dni	itc:AQ		item.move	bn-2x5	{"state":"doing"}	blake3:UUMGbDPnleIYZNe0LeYEpHDjfpMmuLCF8ldOcrjkmpA
+1797653481887555	tessera-dni	itc:AQ		item.assign	bn-2x5	{"action":"assign","agent":"tessera-dni"}	blake3:oPyA6HDp8K24UsKOhUKfLnxtVRMKpe4CfDKD3OnAIdc
+1797653565106284	tessera-dni	itc:AQ		item.move	bn-2x5	{"reason":"Measured 5 edits and four distinct obligations. Lean rejected wrong direction. Full 4673ms, selective 1520ms, offline batch 472ms. Recorded boundaries and next experiment.","state":"done"}	blake3:CslLA4alMvO7AQIo1Q11-IXmRr29Xc1vEDTE8RtY7Zc
+1797653565127255	tessera-dni	itc:AQ		item.move	bn-16y	{"reason":"auto-completed: all children of bn-16y are done","state":"done"}	blake3:66ird3xFm8K0c-jnSAK-pp4x4VgRGypkDd-3mAHZc8w
