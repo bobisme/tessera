@@ -1191,3 +1191,7 @@
 1797721430604598	tessera-ib5	itc:AQ		item.move	bn-55uc	{"reason":"auto-completed: all children of bn-55uc are done","state":"done"}	blake3:7NKmjmgE0CLkb75W9SubwkCUAfd1b3WetAD2ULb2lIU
 1797721546823520	tessera-dni	itc:AQ		item.move	bn-2f6j	{"reason":"Frozen 07c006e: structural and forced arms both solved 10/16 fresh and 5/6 replay cases within 16 observations; 22 proofs accepted at 64. No independent training gain.","state":"done"}	blake3:mLr0NkuGRfeMymXluGyN6A6_E8_6xdx1LjmH5ZEvIJM
 1797721546830154	tessera-dni	itc:AQ		item.move	bn-n697	{"reason":"auto-completed: all children of bn-n697 are done","state":"done"}	blake3:xRyuA5bTeZqtLlwL3fnoywfY0XKKU0RzNFWJ1qrfkIs
+1797721604529346	tessera-dni	itc:AQ		item.create	bn-hvw2	{"kind":"task","title":"Compose pairs of verified laws and measure the effect of relevant versus unrelated experience"}	blake3:w1ElQf9jFXE2NvqmIpXaf2oVpAt9UTrwF-JMnlN2L-8
+1797721617101476	tessera-dni	itc:AQ		item.move	bn-hvw2	{"state":"doing"}	blake3:gaYa37XdhB72zkLj1vKR4jQEMcAnLCtnpxXymMls7fc
+1797721617114102	tessera-dni	itc:AQ		item.assign	bn-hvw2	{"action":"assign","agent":"tessera-dni"}	blake3:bC51o_U9qQ6McU8rN8sUrooMR7OKHyBnHH6D9QoIdTY
+1797721854961344	tessera-dni	itc:AQ		item.move	bn-hvw2	{"reason":"Same search with relevant book solved 16/16 new combinations in six observations each, crossed books 5/16 within 16. Six unrelated controls remained unsolved at 16. All 22 Lean checks passed at 64.","state":"done"}	blake3:44VX7LbfSzwPAhcja_YeYQsQr2u7fSP5KVBtY_olIH8
