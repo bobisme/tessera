@@ -1,0 +1,549 @@
+# Tessera command guide
+
+[Language overview](README.md) · [Run and inspect](#run-and-inspect) · [Functions](#functions-and-shared-values) · [Glyphs](#two-ways-to-write-day-1) · [Synthesis](#generate-a-program-from-a-contract) · [Checking](#check-a-program) · [Optimization](#inspect-an-optimization) · [Session API](verification/session.md)
+
+Run these commands from the repository root with a current stable Rust toolchain. Ordinary execution needs only Rust and Cargo. For proof checks, install Lean 4.36.0 and make `lean` available on `PATH` or set `TESSERA_LEAN` to its executable.
+
+```sh
+cargo run -- run examples/day1.tes examples/day1.txt
+# ⟨most: 186276, least: 193050⟩
+cargo run -- inspect examples/day1.tes examples/day1.txt
+cargo test
+```
+
+The [ergonomics corpus](corpus/README.md) lists 24 tasks and the edge cases driving the next additions.
+
+The [frozen performance corpus](performance/frozen/README.md) pairs 50 short
+programs with Rust implementations. Its experimental pipeline stages include
+`windowSum`, `lagDiff`, `scanSum`, `rowSum`, `sign` and `abs`.
+
+For persistent sessions, use `tessera serve` for JSON-RPC agents or `tessera lsp` for editors. Both support graph inspection, speculative edits, execution and certification over stdio. [Protocol guide](verification/session.md) · [Example client](examples/session.py)
+
+Try the [end-to-end programming demo](verification/session.md#spike-33-resumable-programming): run `cargo build --release` and `python examples/program.py`. Decide which keys belong on a shortlist and review the new promises. Tessera synthesizes a report, certifies it with Lean, searches for a cheaper equivalent and runs the result.
+
+To [refine an ambiguous specification by example](verification/session.md#spike-32-refine-a-specification-by-example), run `cargo build --release` and `python examples/refine.py`. Choose an output for `[0, 1, 2]`, review the proposed guarantees, then decide whether to certify the program.
+
+Try the experimental [indexed reductions](performance/indexed.md): `cargo run -- plan examples/moments.tes` shows how three functions share one summary. `run` uses the guarded plan; `inspect` evaluates the original sums.
+
+To try [native compilation of a mixed report](performance/composite.md), choose a fresh output path. The experimental `build` command invokes `rustc` for the local CPU.
+
+```sh
+cargo run -- build examples/analyze.tes -o target/analyze-report
+target/analyze-report < examples/stats.txt
+# ⟨count: 5, mean: 3, variance: 2, distance: 100, largest: [5, 4, 3]⟩
+```
+
+On a terminal, Tessera uses aligned fields, colored headings and text glyphs. Set `NO_COLOR=1` for the same layout without color, or `TERM=dumb` for plain output. Pipes and redirected streams stay plain. `plan --lean`, `suggest --header` and `synth --source` always emit undecorated source.
+
+## Generate a program from a contract
+
+Start with [four declarations](examples/smallest-three.spec) and no function body:
+
+```tessera
+requires input length ≥ 3
+ensures result length = 3
+ensures result smallest-of input
+ensures result nondecreasing
+```
+
+```sh
+cargo run -- synth examples/smallest-three.spec --input examples/prefixes.txt
+```
+
+Tessera finds `f(xs) ← xs → sort → take 3`, checks that the declarations hold and selects bounded smallest-three execution. The sample returns `[-2, -1, 0]`. Lean 4.36.0 checks the universal selection contract and the prefix optimization. Use `--no-lean` to skip those steps. The sample is optional and plays no role in choosing the program.
+
+To save and run the complete program, including its original contract:
+
+```sh
+cargo run -q -- synth examples/smallest-three.spec --source > generated.tes
+cargo run -q -- run generated.tes examples/prefixes.txt
+```
+
+`synth -` reads a standalone header from stdin. `--source` writes only after all requested checks succeed. Use a fresh output path because shell redirection truncates an existing file before Tessera starts.
+
+The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. Positive selection adds `positive` and allows a fifth stage. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
+
+For [supported selection contracts](verification/README.md#spike-17-backward-search), `synth` works backward from the requested order and membership to rule out impossible paths. It then checks the remaining candidates forward. Compare the two searches on the same specification:
+
+```sh
+cargo run -q -- synth examples/positive-three.spec --no-lean
+cargo run -q -- synth examples/positive-three.spec --no-lean --enumerate
+```
+
+The guided search checks 8 forward candidates and applies 56 backward rules. Enumeration checks 51 candidates. Both produce the same program. Omit `--no-lean` to verify the winning program with Lean.
+
+### Rank distinct keys by frequency
+
+```sh
+cargo run -q -- synth examples/frequent-three.spec --input examples/prefixes.txt
+```
+
+The [specification](examples/frequent-three.spec) asks for three different keys, most frequent first:
+
+```tessera
+requires input distinct-count ≥ 3
+ensures result length = 3
+ensures result most-frequent-of input
+ensures result frequency-nonincreasing
+ensures result ties-by-first-occurrence
+```
+
+Tessera generates `f(xs) ← xs → frequencies → keysByCount(desc) → take 3`. For `[5, -1, 0, 3, 5, -2, 3, 7]` the answer is `[5, 3, -1]`. The two keys with count two appear in first-seen order. Of the four keys with count one, `-1` gets the last place because it appeared first.
+
+Use `least-frequent-of input` and `frequency-nondecreasing` for the reverse frequency priority. First occurrence still wins ties. The [proof](verification/README.md#spike-18-stable-frequency-ranking) covers every quota with enough distinct input keys.
+
+### Certify a synthesized program
+
+```sh
+cargo run -q -- synth examples/top-three-seven.spec --certify --input examples/ranking.txt
+cargo run -q -- synth examples/top-three-seven.spec --certify --source > ranking.tes
+cargo run -q -- synth examples/top-three-seven.spec --certificate > Ranking.lean
+```
+
+`--certify` requires Lean to prove that the optimized graph succeeds and satisfies every entry promise for every admitted input in the list model. Here, seven distinct input keys suffice for both the three-key shortlist and the seven-key extended ranking. Lean checks the shared computation, output lengths, frequency order and first-occurrence ties together.
+
+Use `--certify --source` to emit Tessera only after verification succeeds. A missing checker or unsupported clause leaves stdout empty. `--certificate` exports Lean source for [independent replay](verification/README.md#spike-24-certified-synthesis) without running Lean. The supported contracts cover smallest/largest selections from all or positive inputs and stable most/least frequent rankings, with matching input count bounds. Ordinary `synth` remains available for other contracts.
+
+By default, Lean computes whether each operation succeeds under the declared input bounds and whether each output satisfies its contract. The exported proof contains the graph, bounds and named goals. [How the checker works and what it costs](verification/README.md#spike-27-verified-selection-checker).
+
+For comparison, add `--branch-proofs` to `synth --certify` or `synth --certificate` to use the earlier execution trace and reusable selection lemmas. In that mode, `Selection proofs reused: 1/2` means Lean reused one of two distinct selection proofs. `--fresh` starts with no reused terms. [Incremental certification measurements](verification/README.md#spike-25-incremental-certification).
+
+### Synthesize several outputs together
+
+Name each output in its `ensures` clauses. All fields share the same `requires input` clauses. The [frequency summary](examples/frequency-summary.spec) requests both the most and least frequent keys:
+
+```sh
+cargo run -q -- spec examples/frequency-summary.spec
+cargo run -q -- synth examples/frequency-summary.spec --input examples/prefixes.txt
+```
+
+Tessera discovers a common count table and emits a local binding:
+
+```tessera
+f(xs) ←
+  counts ← xs → frequencies
+  ⟨ popular: counts → keysByCount(desc) → take 3
+    rare: counts → keysByCount(asc) → take 3 ⟩
+```
+
+The sample returns `⟨popular: [5, 3, -1], rare: [-1, 0, -2]⟩`. To see both branches reading the same slot, save the emitted program to a fresh file and inspect it:
+
+```sh
+cargo run -q -- synth examples/frequency-summary.spec --source > summary.tes
+cargo run -q -- inspect summary.tes examples/prefixes.txt
+cargo run -q -- plan summary.tes --lean
+```
+
+[Multi-output synthesis](verification/README.md#spike-19-multi-output-synthesis) currently supports independent integer-vector fields with primitive stages. Each field must have a complete specification. Field order follows first declaration. Imported helpers, learned libraries and `spec --repair` remain single-output features.
+
+### Share the largest requested prefix
+
+When two outputs request the same ranking at different cutoffs, Tessera compares the cost of retaining the full ranking with taking the larger prefix once. Try the [top-three and top-seven contract](examples/top-three-seven.spec):
+
+```sh
+cargo run -q -- synth examples/top-three-seven.spec --input examples/ranking.txt
+cargo run -q -- synth examples/top-three-seven.spec --input examples/ranking.txt --no-joint
+```
+
+The default plan generates:
+
+```tessera
+f(xs) ←
+  top7 ← xs → frequencies → keysByCount(desc) → take 7
+  ⟨ shortlist: top7 → take 3
+    extended: top7 ⟩
+```
+
+`--no-joint` keeps the shared full ranking and takes each prefix separately. Both programs have four operations. Only the first lets the bounded ranker retain seven keys. The frequency table still counts every distinct key. [Joint search](verification/README.md#spike-20-joint-prefix-planning) compares ranking storage, and keeps the original plan when the maximum quota exceeds 16 or another output needs the full rank.
+
+### Compose reusable helpers
+
+Give `synth` an [existing sort](examples/sort.tes) and a [header for sorted inputs](examples/first-three.spec):
+
+```sh
+cargo run -- synth examples/smallest-three.spec \
+  --use ordered=examples/sort.tes --use first=examples/first-three.spec \
+  --input examples/prefixes.txt
+```
+
+Tessera synthesizes `first` from its header and discovers this call order:
+
+```tessera
+ordered(xs) ← xs → sort
+first(xs) ← xs → take 3
+f(xs) ← xs → ordered → first
+```
+
+`requires first.input nondecreasing` applies to the argument of `first`. Sorting satisfies that requirement, so the caller can still pass unsorted data. In `ensures first.result smallest-of input`, `input` also refers to the helper's argument. Tessera checks these clauses at compile time. The planner can still combine the sort and take across the calls.
+
+Add `--source` to emit a standalone file with the entry contract, scoped contracts and selected definitions. You can pass that file to another `--use`. Each helper is optional during search, but every supplied file must pass validation. See [search limits and measurements](verification/README.md#spike-12-composition).
+
+### Learn helpers from programs
+
+```sh
+cargo run -q -- learn corpus/learning
+cargo run -q -- synth examples/smallest-three-desc.spec --learn corpus/learning --input examples/prefixes.txt
+```
+
+The [six example programs](corpus/learning) all use `sort → take 3`. Tessera infers a standalone contract for that pipeline, checks where it can safely be called, and estimates whether those calls save enough to justify the helper. On the separate descending-order task, it generates:
+
+```tessera
+learned1(xs) ← xs → sort → take 3
+f(xs) ← xs → learned1 → reverse
+```
+
+The sample returns `[0, -1, -2]`. Use `learn corpus/learning --source learned1` for the full helper with its contract. Names reflect the current ranking and can change when the corpus changes. Save the source outside the corpus to pin a particular definition for `--use`.
+
+`learn DIR` reads regular `.tes` files directly in the directory, without rewriting them or saving state. `synth --learn DIR` repeats discovery and falls back to primitive search if nothing qualifies. Learned and explicit helpers share the eight-helper limit. The [cost model](verification/README.md#spike-13-library-learning) estimates repeated operations and library overhead; actual search time can increase.
+
+### Learn a parameter from different quotas
+
+```sh
+cargo run -q -- learn corpus/quotas
+cargo run -q -- synth examples/smallest-seven.spec --learn corpus/quotas --input examples/prefixes.txt
+```
+
+The [training programs](corpus/quotas) use `take 2`, `take 3`, `take 4` and `take 5`. Tessera finds one parameter shared by the operation and two contract clauses:
+
+```tessera
+requires input length ≥ k
+ensures result length = k
+ensures result smallest-of input
+ensures result nondecreasing
+
+learned1(k, xs) ← xs → sort → take k
+```
+
+The [new specification](examples/smallest-seven.spec) requests exactly seven results. Tessera substitutes `7` throughout the template and checks the concrete helper before using it. The sample returns `[-2, -1, 0, 3, 3, 5, 5]`.
+
+`k` is a compile-time parameter. To save the template for `synth --use`, keep the exported formatting:
+
+```sh
+cargo run -q -- learn corpus/quotas --source learned1 > smallest.template
+cargo run -q -- synth examples/smallest-seven.spec --use low=smallest.template
+```
+
+Use `synth --source` to get a runnable `.tes` program. The template itself is a library input. [How the parameter is inferred and tested](verification/README.md#spike-14-parameterized-helpers).
+
+### Certify a learned contract for every quota
+
+```sh
+cargo run -q -- learn corpus/quotas
+cargo run -q -- learn corpus/quotas --lean learned1
+```
+
+The first command asks Lean to check the template's contract before you choose a quota. The second prints the generated theorem for inspection. In the integer-list model, for every `k` and input of length at least `k`, the strict take succeeds, returns exactly `k` elements, preserves the required multiplicities and puts the values in the promised order. The proof covers both smallest and largest selection, with either output order.
+
+`synth` and `check` match this rule against entry programs and scoped helpers. Each report names the covered definitions. Changing only `k` can reuse the contract proof across CLI invocations. A bounded optimization still has its own quota-specific obligation. Exported source carries no trusted receipt.
+
+For templates outside the [supported shapes](verification/README.md#spike-15-universal-selection-contracts), compiler inference still checks specializations. `learn --no-lean` skips certification. `learn --lean NAME` emits Lean source without invoking the prover.
+
+### Compose a proof from operation laws
+
+The [positive selection example](examples/positive-three.spec) asks for the three smallest strictly positive values, in descending order:
+
+```tessera
+requires input positive-count ≥ 3
+ensures result length = 3
+ensures result smallest-of positive-input
+ensures result nonincreasing
+```
+
+```sh
+cargo run -q -- synth examples/positive-three.spec --input examples/prefixes.txt
+```
+
+Tessera generates `f(xs) ← xs → positive → sort → take 3 → reverse`. The sample returns `[5, 3, 3]`. The `positive-input` qualifier restricts the eligible values to those greater than zero. Both `smallest-of` and `largest-of` count repeated occurrences.
+
+Lean checks one proof assembled from the filter, sort, strict take and reversal laws. The last reversal changes presentation while preserving the selected values. A separate proof checks the bounded execution plan. To inspect both obligations:
+
+```sh
+cargo run -q -- synth examples/positive-three.spec --source > positive.tes
+cargo run -q -- plan positive.tes --lean
+```
+
+The [compositional proof generator](verification/README.md#spike-16-compositional-proofs) handles a single sorted selection in a linear integer-vector pipeline. `check --explain-reuse` shows which proofs were checked or reused.
+
+## Check a program
+
+```sh
+cargo run -- check examples/day1.tes --input examples/day1.txt
+cargo run -- check examples/stats.tes
+cargo run -- check examples/day1-glyph.tes --against examples/day1.tes
+```
+
+`check` infers output properties and lists conditions that remain for execution, such as having three distinct keys or avoiding integer overflow. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
+
+### What can the compiler infer?
+
+```sh
+cargo run -- check examples/prefixes.tes --no-lean
+```
+
+```text
+Inferred on success:
+  frequent: length = 3, nonempty, distinct, submultiset of input
+  smallest: length = 3, nonempty, nondecreasing, smallest values of input
+  latest: length = 3, nonempty, submultiset of input
+  gains: length = 3, nonempty, elements > 0, submultiset of input
+```
+
+Three distinct keys imply at least three input elements. That settles the length checks for `smallest` and `latest`. The input still needs at least three positive entries for `gains`. The interpreter retains all its runtime checks.
+
+`check` fails if the compiler detects that no input can succeed, as in `x → take 2 → take 3`. Unresolved runtime guards alone do not fail a check. To look for an actual failure, try:
+
+```sh
+cargo run -- check examples/stats.tes --find-failure
+```
+
+This intentionally exits nonzero: the empty vector causes division by zero in `mean`. The search tries up to 1,555 inputs, shortest first, including zeros and integer extremes. A successful search for a failing input demonstrates that some inputs are outside the program's domain. Exhausting the search leaves any unresolved conditions open.
+
+These [compiler inferences](verification/README.md#spike-5-program-guarantees) are independent of the Lean checks below.
+
+### Discover a contract
+
+```sh
+cargo run -- suggest examples/prefixes.tes
+cargo run -- suggest examples/stats.tes --header
+```
+
+`suggest` reads a program and separates existing declarations, new promises on successful return, input requirements for review, and runtime checks that would remain after adding those requirements. It uses compiler inference and needs neither sample data nor Lean. It never edits the file.
+
+For `stats.tes`, `--header` prints just:
+
+```tessera
+ensures variance nonnegative
+```
+
+Prepend the lines you want to keep to the existing source, then run `check`. `--header` emits only **new promises**. It emits nothing when there are none. The full report also suggests `requires input nonempty` for statistics, because the mean divides by the input length. Adding that clause changes which inputs the caller may submit, so it needs separate review. Arithmetic overflow remains possible.
+
+`suggest` refuses detected contradictions and unconfirmed existing promises. It describes properties of the current implementation; a bug can also satisfy those properties. Keep independent examples and review the [synthesis limits](verification/README.md#spike-7-contract-synthesis).
+
+### Declare an entry contract
+
+```tessera
+requires input length ≥ 3
+requires input positive
+ensures result length = 3
+ensures result nondecreasing
+ensures result positive
+
+smallest(xs) ← xs → sort → take 3
+```
+
+```sh
+cargo run -- check examples/contract.tes --no-lean --find-failure
+```
+
+Place one clause per line before all definitions. `input` refers to the entry argument. Use `result` for a single unnamed result or a field name such as `variance` for a record. All requirements apply together. Both `run` and `inspect` enforce requirements before execution and promises on return.
+
+Vectors support `length = N`, `length ≥ N` (also `>=`), `nonempty`, `nondecreasing`, and `nonincreasing`. Integer vectors also support `distinct`. `positive` and `nonnegative` apply to numeric scalars or every element of a vector. An empty vector satisfies element predicates; add `nonempty` when required. Count tables and helper functions have no contract syntax yet.
+
+`ensures result length = input` says the result has as many elements as the entry input. Two input-only clauses count distinct values or positive entries: `requires input distinct-count ≥ 3` and `requires input positive-count ≥ 3`. For example, `[1, 1, 2, 0]` satisfies both: it has three distinct values and three positive entries.
+
+`check` uses the requirements to infer each promise. Change `sort` to `reverse` above and it finds `[1, 1, 2] → [2, 1, 1]`, violating `nondecreasing`. Both refuted and unconfirmed promises fail `check`, even with `--no-lean`. An inferred promise describes successful returns; arithmetic can still fail. `--find-failure` searches only admitted inputs and reports an inconclusive search if none qualify. [Validation and limits](verification/README.md#spike-6-executable-contracts).
+
+### Specify sorting
+
+```tessera
+ensures result permutation-of input
+ensures result nondecreasing
+
+ascending(xs) ← xs → sort
+```
+
+Run `cargo run -- check examples/sort.tes --find-failure`. With the two declarations removed, `suggest --header` recovers them from the body.
+
+`permutation-of input` preserves every integer and its multiplicity. Reversing the input satisfies that clause but can violate the ordering clause. Filtering before sorting can preserve order while discarding values. Together the two clauses [uniquely determine the sorted result](verification/README.md#spike-8-relational-contracts) on return.
+
+For filters and prefixes, `ensures result submultiset-of input` allows dropping entries. Given `[3, 1, 3]`, it accepts `[3, 3]` and rejects `[1, 1]`. Both relations apply to integer vectors and allow reordering.
+
+### Does a contract determine the answer?
+
+```sh
+cargo run -- spec examples/sort.tes
+cargo run -- spec examples/smallest-pair.spec
+```
+
+`spec` examines declarations alone. It accepts integer-vector results, including records of named vectors. A standalone header uses `result` for a single output or two or more distinct names for a record. Use `spec -` to read from stdin. You can write the header before choosing an implementation:
+
+```tessera
+requires input length ≥ 2
+ensures result length = 2
+ensures result submultiset-of input
+ensures result nondecreasing
+```
+
+```text
+Ambiguous: both outputs satisfy every promise.
+     input     │  [0, 0, 1]
+     output A  │  [0, 0]
+     output B  │  [0, 1]
+```
+
+The header allows any two input entries in sorted order. It leaves open which entries to select. The full sort contract above determines exactly one result.
+
+Only `Complete` exits successfully. The other outcomes include `Ambiguous`, `No valid output` for an admitted input, and `Inconclusive` when [the rules and search](verification/README.md#spike-9-specification-completeness) cannot decide. `check` separately examines whether a program keeps its promises on return. A complete specification can have a broken implementation.
+
+### Repair an ambiguous specification
+
+```sh
+cargo run -- spec examples/smallest-pair.spec --repair
+cargo run -- spec examples/contract.tes --repair
+```
+
+For the pair above, Tessera offers two **alternatives**:
+
+```text
+Option 1  keeps A, rejects B
+  +  ensures result smallest-of input
+
+Option 2  keeps B, rejects A
+  +  ensures result largest-of input
+```
+
+Choose the clause that matches your intent. `smallest-of input` means that a result of length *k* contains exactly the *k* smallest input entries, including repeated values. `largest-of input` selects from the other end. These clauses allow any presentation order and leave *k* open. The length and ordering clauses in the example settle those choices.
+
+The [repair search](verification/README.md#spike-10-specification-repair) adds promises only, checks the full revised specification and leaves the file untouched. Each proposal keeps one displayed output and rules out the other. When a body is present, Tessera also reports whether it can infer the revised promises on return and looks for a failing execution if needed. An ambiguous original still exits nonzero, even when a repair is available.
+
+### Check contract and optimization proofs
+
+For eligible prefix optimizations, `check` verifies the generated ordered-prefix and short-input claims. The first claim needing a fresh proof triggers a build of the embedded proof library in a temporary directory. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible contract or prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
+
+### Find a behavior change
+
+Copy `examples/day1.tes` to `edited.tes`, change `desc` to `asc`, and run:
+
+```sh
+cargo run -- check edited.tes --against examples/day1.tes
+```
+
+```text
+Counterexample: [2, 2, 3, 5, 7]
+  reference: ⟨most: Int(30), least: Int(105)⟩
+  candidate: ⟨most: Int(105), least: Int(105)⟩
+```
+
+The local Lean proof can still pass: ascending selection implements ascending ranking correctly. The comparison fails because the edit changed the requested ranking.
+
+`--against` first flags any new requirement or missing reference promise for review. It compares parsed clauses, so even a logically stronger replacement promise can require review. Keep the reference under separate review to protect accepted guarantees.
+
+It then compares the two unoptimized graphs on the optional sample first, then on all 5,461 vectors of length 0–6 over `[2, 3, 5, 7]`. It compares ordered, typed output fields and success versus failure. When both fail it ignores differences in diagnostics. A search with no successful cases is inconclusive and exits unsuccessfully. Agreement on a finite set cannot establish equivalence on other inputs, particularly negative values, zeros or longer vectors.
+
+### Reuse proofs across processes
+
+```sh
+cargo run -q -- check examples/day1.tes --fresh --explain-reuse
+cargo run -q -- check examples/day1-glyph.tes --explain-reuse
+```
+
+The first command asks Lean to check both claims and refreshes their local receipts. The second rebuilds the graph, identifies Lean and authenticates the same two claims from disk. A full hit skips building the proof library and starting the worker. A partial hit sends only missing claims to Lean. Samples, input checks and `--against` comparisons still run when requested.
+
+`check`, `synth` and `learn` enable [local proof reuse](verification/README.md#spike-21-persistent-lean-receipts) by default on Unix. `--fresh` starts a private worker and rebuilds the library when there are claims to prove. It bypasses existing evidence while retaining reuse within the invocation and refreshing successful receipts. `TESSERA_CACHE_DIR=off` disables persistence and worker sharing. `--no-lean` skips verification entirely.
+
+The default directory is `$XDG_CACHE_HOME/tessera/proofs-v1`, falling back to `~/.cache/tessera/proofs-v1`. You can set `TESSERA_CACHE_DIR` to a trusted absolute path outside the checkout. Keep the directory private to your account. Receipts record earlier Lean checks; anyone with access to the local key can issue them. Use `--fresh` for independent replay or after modifying the installed Lean libraries in place. Removing the cache simply forces new checks.
+
+### Keep Lean warm
+
+On a receipt miss, Tessera automatically starts or contacts a [shared local worker](verification/README.md#spike-22-lean-startup). New claims still go through Lean. The worker handles one batch at a time, starting each from the same imported environment, then exits after 60 idle seconds. Later workers can reuse an authenticated compiled library. Set `TESSERA_WORKER=local` to keep receipt and compiled-library reuse while limiting the worker to one invocation.
+
+For example, run these within a minute of each other. With an empty cache, the second process submits a new bounded ranking claim to the first worker:
+
+```sh
+cargo run -q --release -- synth examples/smallest-three.spec
+cargo run -q --release -- synth examples/smallest-seven.spec
+```
+
+Pass several program paths to `check` or start `cargo run -- check --batch` and enter one path per line. Repeat a path after saving an edit; each request reloads that source. The optional reference and sample are loaded once. Lean reuses the imported library, and Tessera remembers successful claims for this invocation. Each report ends with a `Status:` line. EOF ends the session. A parse error, failed sample, counterexample, inconclusive comparison or unconfirmed requested proof makes the final exit status nonzero, even if subsequent edits pass.
+
+`--input -` reads a sample from stdin outside batch mode. In batch mode use a sample file.
+
+### See which proofs survive an edit
+
+```sh
+cargo run -- check --fresh --explain-reuse examples/day1.tes examples/day1-glyph.tes
+cargo run -- check --fresh --batch --explain-reuse
+```
+
+The first command checks two ranking claims on the named program. Switching notation retains both. In batch mode, try changing just the first `take 3` to `take 5` and resubmitting the path. One claim stays active, one becomes inactive and Lean checks one new claim. Undo the edit and Tessera restores the earlier receipt without calling Lean.
+
+`--explain-reuse` lists the issuing revision, checker version, theorem and its axiom dependencies. The operation count compares graph slots and their inputs with the preceding checked graph. Claim counts are **distinct mathematical statements**: two sites can use one proof. The timer covers the verification session's work, including first-use Lean startup, excluding parsing, sample execution, bounded comparisons and printing.
+
+Tessera rebuilds the typed graph and checks optimization eligibility on every edit. A receipt covers its rule for arbitrary count rows or integer lists. Changing the input can change the answer while leaving that rule valid. Use `--against` to check for behavior changes. [Experiment and limitations](verification/README.md#spike-3-reusing-checked-claims).
+
+## Run and inspect
+
+For `run` and `inspect`, omit the input path to read whitespace-separated signed 64-bit integers from stdin. `inspect` shows each graph node, its source, shape and full value. Both Day 1 branches read the same ordered counts. Ties retain first appearance in either direction.
+
+Try saving this as `pair.tes`:
+
+```tessera
+pair(values) ← values → take 2 → product
+```
+
+Integer vector stages: `frequencies` (follow with `keysByCount(asc)` or `keysByCount(desc)`), `take N`, `product`, `reverse`, `sort`, `positive` (keep values > 0). `sum` and `length` also accept real vectors. The graph checks stage types before reading input. Length checks happen at runtime: `take` requires at least N elements. Input is numeric, so `01` and `1` are the same key.
+
+Arithmetic supports `+`, `-`, `×` (`*`), `÷` (`/`) and postfix `²`. Multiplication and division bind before addition and subtraction; pipelines come last. Scalars broadcast, but two vectors must have equal lengths. Integers use checked i64 arithmetic. Division and mixed operations use f64, so large integers can lose precision. Division by zero and nonfinite results fail. Empty sums and products are 0 and 1; mean on an empty input fails at division.
+
+## Functions and shared values
+
+```tessera
+mean ← sum ÷ length
+
+variance(xs) ←
+  μ ← mean xs
+  mean ((xs - μ)²)
+
+stats ← ⟨mean: mean ∥ variance: variance⟩
+```
+
+```sh
+cargo run -- inspect examples/stats.tes examples/stats.txt
+# ... ⟨mean: 3, variance: 2⟩
+```
+
+Start each definition in column one and indent local bindings. The last definition runs on the input. With no explicit parameter, bare functions receive that input: `mean` divides its sum by its length. With an explicit parameter, write `mean xs`, `mean(xs)` or `xs → mean`. Repeated calls to the same helper on the same graph node share the result. The population variance above reuses the input mean.
+
+This spike expands reachable, nonrecursive unary helpers with single numeric or counts results. Only the entry point supports record outputs and the compact glyph form. Unused helper bodies are not checked. Inputs are still integer vectors; real values arise during computation.
+
+## Two ways to write Day 1
+
+```tessera
+solve ← ⟨most: ∏ ↑3 ⍖ ∥ least: ∏ ↑3 ⍏⟩ ⊕⧻
+```
+
+Read right to left. `⊕⧻` computes ordered frequencies once. Both branches of `⟨… ∥ …⟩` receive those counts. `⍖` ranks keys by descending count and `⍏` by ascending count. `↑3` takes three keys and `∏` multiplies them. Try `cargo run -- inspect examples/day1-glyph.tes examples/day1.txt` for the same trace as the named program.
+
+The compact form supports a chain or a single fork with an optional shared chain. `⊕⧻` is currently one operation.
+
+## Inspect an optimization
+
+```sh
+cargo run -- plan examples/day1.tes
+cargo run -- plan examples/day1.tes --lean
+cargo run -- check examples/prefixes.tes --input examples/prefixes.txt --explain-reuse
+```
+
+The [prefix example](examples/prefixes.tes) exercises four rules in one graph. When the only use of an intermediate vector is `take k`, `run` can avoid building the rest:
+
+| Stage before `take k` | Execution plan |
+| --- | --- |
+| `keysByCount(asc)` or `keysByCount(desc)` | Keep the best `k` keys, with first-seen ties |
+| `sort` | Keep the smallest `k` integers, including duplicates |
+| `reverse` | Read at most `k` elements from the end |
+| `positive` | Stop after finding `k` positive elements |
+
+The first two rules apply only for `k ≤ 16`, a provisional cost heuristic. `take` still fails when there are too few qualifying elements. A second consumer or output disables the rewrite for that vector. `inspect` always runs the reference graph to show every value.
+
+`plan --lean` prints supported universal contract proofs and local optimization obligations. The [mixed-rule trial](verification/README.md#spike-4-mixed-prefix-rules) exercises the optimization rules. Ordinary runs require only Rust and do not invoke Lean. The theorems cover a list model; the Rust implementations and the translation from the graph are tested separately.
+
+### Certify a graph transformation
+
+```sh
+cargo run -q -- certify examples/prefixes.tes
+cargo run -q -- plan examples/prefixes.tes --certificate
+```
+
+`certify` asks Lean to check one theorem comparing the original and optimized graphs, including all four rewrites in this example. It checks that ordered output fields and success or failure agree for every input in the graph model. Lean checks each reader of a shortened vector, including both inputs of binary operators. A graph with no eligible rewrites gets an identity proof.
+
+`plan --certificate` exports the theorem and its proof as Lean source without invoking Lean. `certify --fresh` uses a private worker and rebuilds the library. The default can reuse a warm worker, but checks the concrete graph theorem again each time. Use `check` for contracts and `--against` comparisons. [Scope and replay instructions](verification/README.md#spike-23-graph-certificates).
