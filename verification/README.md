@@ -29,7 +29,26 @@ One local run, wall milliseconds, excluding Cargo build and file creation:
 
 The initial library build took 1,899 ms. Median generation including CLI startup was 4.8 ms. Lean replay totaled 4,673 ms across edits, selective replay 1,520 ms, and a single batch of four distinct claims 472 ms. Importing the module alone took 585 ms. Process timings varied substantially; zero means no Lean invocation. The batch has access to future edits and is only a throughput comparison.
 
-**Decision:** keep fresh Lean processes off the interactive path. Changing `k` required no edits to the proof, yet checking even one new application incurred substantial startup cost. Try a persistent checker next and measure time to the first counterexample as well as total compute. This trial measures replay latency, not the initial human or agent cost of inventing the theorem.
+Changing `k` required no edits to the proof, yet checking even one new application incurred substantial startup cost. This trial measures replay latency; the initial human or agent cost of inventing the theorem remains unmeasured.
+
+### Persistent checker
+
+The same command now also starts [Worker.lean](Worker.lean) through [a local Python client](lean_worker.py). The worker imports the theorem once. Each request starts from that immutable environment and elaborates both generated examples anew. No verdict cache or cross-edit batching is involved. The driver checks that a temporary declaration disappears between requests, `sorry` fails, and a valid edit succeeds after rejection. Use only with trusted generated Lean commands: this process is not a sandbox. Restart after changing the library or toolchain.
+
+The following timings come from **one follow-up run** on Linux. Use the fresh-process baseline from this run for comparison; load varied between runs. The shared library build took 345 ms and median plan generation took 0.92 ms. Both are excluded from the check timings.
+
+| Work | Wall time |
+| --- | ---: |
+| Five edits, fresh process each | 998.2 ms |
+| Worker startup | 923.5 ms |
+| First five edits on the worker | 57.1 ms |
+| Per request across 50 checks (ten passes over five edits) | 3.26 ms median, 4.72 ms p95 |
+
+Counting startup, the worker took 980.6 ms through the fifth edit. This is close to the fresh-process total. Its advantage appears during a longer session. Child CPU time (user + system) was 996 ms for the five fresh checks and 1,291 ms for the **entire** worker including startup, 50 checks and the controls. These totals cover different workloads.
+
+**What does rejection buy us?** Flipping the candidate direction broke the supplied proof at 9.47 ms. The driver searched small inputs and found `[2 2 3 5 7]` at 9.71 ms: the reference chooses `[2 3 5]` (product 30), the edited plan `[3 5 7]` (105). At 18.81 ms Lean had proved the two ordered key lists unequal on the corresponding count rows. These are cumulative times from submitting the bad claim. Python supplied the frequency table and products; Lean checked the inequality on rows. This targeted search handles the Day 1 direction error only.
+
+**Decision:** prestart a worker for repeated edits; retain the simple one-shot path for isolated checks. The warm times cover local proof applications and pipe communication. They do not measure finding new proofs or verifying Rust. This is still a driver experiment, separate from `tessera run`.
 
 ## Earlier mathematical experiments
 
