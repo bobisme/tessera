@@ -140,6 +140,26 @@ Only requirements seed inference. For unresolved promises, the checker evaluates
 
 The [matrix test](../src/inference/trial.rs) combines seven input predicates, eight bodies and seven promises. For each combination it checks the inference and search outcomes against runtime predicates on all admitted returns. Of 392 contracts, 116 were inferred and 276 had counterexamples. Across 151,200 admitted returns no inferred promise failed. The initial run missed positivity of `x²` on positive inputs; the final pass propagates strict positivity through checked integer addition and multiplication while retaining overflow guards. The test shares the interpreter and predicate implementation with the checker. It is bounded regression evidence, and the predicate definitions and inference rules remain trusted Rust code.
 
+## Spike 7: contract synthesis
+
+```sh
+cargo run -- suggest examples/day1.tes
+cargo run -- suggest examples/prefixes.tes --header
+cargo test --release --test suggest
+cargo test --release --lib generated_graphs -- --nocapture
+cargo test --release --test corpus trial -- --nocapture
+```
+
+[Synthesis](../src/inference/synthesis.rs) first runs the normal abstract interpreter with only the declared requirements. It checks existing promises before offering new ones. Candidates come from structured facts such as a fixed output length, a dimension shared with the input, or the sign of a scalar. Declared clauses are compared by field and parsed predicate. Exact lengths take precedence over lower bounds, strict positivity over nonnegativity. Known empty vectors yield only a length promise. The source header mode emits these new promises alone.
+
+The second pass compares input bounds at entry with bounds necessary for a successful return. For instance, `take 3` after frequency ranking requires three distinct keys. Sorting and reversal preserve the original counts. Filtering, arithmetic and truncation generally break that relationship. Count bounds imply a minimum input length, so [the prefix example](../examples/prefixes.tes) needs only `distinct-count ≥ 3` and `positive-count ≥ 3`. Replaying with those assumptions resolves all four strict takes. For Day 1, both product overflow guards remain. A requirement can move a failure to the entry boundary and change the diagnostic. The reference comparison still flags newly added requirements.
+
+### Replay results
+
+The [generated trial](../src/inference/trial.rs) rejected synthesis for 17 detected impossible graphs. For the other 526 graphs it parsed and rechecked the 607 suggested promises independently of the 149 proposed requirements, then added both and reran 1,555 inputs per graph. All 817,930 comparisons agreed on success versus failure and all successful slot values, including 500,538 successful executions. Failure text was excluded. The new shared count dimensions also resolved one additional graph compared with the original Spike 5 run (130 classified safe).
+
+On the 24-task corpus, 17 programs yielded new promises, 10 yielded input requirements and 10 had no remaining runtime guards after replay (seven before). Adding `length = input` raised promise coverage from 15 to 17. The experiment uses the same Rust interpreter and inference rules for generation and checking. It provides bounded regression evidence. It cannot establish soundness, the weakest possible input domain, existence of successful inputs, or agreement with the author's intent. Lean's optimization theorems are separate.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

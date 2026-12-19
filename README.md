@@ -49,6 +49,25 @@ This intentionally exits nonzero: the empty vector causes division by zero in `m
 
 These [compiler inferences](verification/README.md#spike-5-program-guarantees) are independent of the Lean checks below.
 
+### Discover a contract
+
+```sh
+cargo run -- suggest examples/prefixes.tes
+cargo run -- suggest examples/stats.tes --header
+```
+
+`suggest` reads a program and separates existing declarations, new promises on successful return, input requirements for review, and runtime checks that would remain after adding those requirements. It uses compiler inference and needs neither sample data nor Lean. It never edits the file.
+
+For `stats.tes`, `--header` prints just:
+
+```tessera
+ensures variance nonnegative
+```
+
+Prepend the lines you want to keep to the existing source, then run `check`. `--header` emits only **new promises**. It emits nothing when there are none. The full report also suggests `requires input nonempty` for statistics, because the mean divides by the input length. Adding that clause changes which inputs the caller may submit, so it needs separate review. Arithmetic overflow remains possible.
+
+`suggest` refuses detected contradictions and unconfirmed existing promises. It describes properties of the current implementation; a bug can also satisfy those properties. Keep independent examples and review the [synthesis limits](verification/README.md#spike-7-contract-synthesis).
+
 ### Declare an entry contract
 
 ```tessera
@@ -68,6 +87,8 @@ cargo run -- check examples/contract.tes --no-lean --find-failure
 Place one clause per line before all definitions. `input` refers to the entry argument. Use `result` for a single unnamed result or a field name such as `variance` for a record. All requirements apply together. Both `run` and `inspect` enforce requirements before execution and promises on return.
 
 Vectors support `length = N`, `length ≥ N` (also `>=`), `nonempty`, `nondecreasing`, and `nonincreasing`. Integer vectors also support `distinct`. `positive` and `nonnegative` apply to numeric scalars or every element of a vector. An empty vector satisfies element predicates; add `nonempty` when required. Count tables and helper functions have no contract syntax yet.
+
+`ensures result length = input` says the result has as many elements as the entry input. Two input-only clauses count distinct values or positive entries: `requires input distinct-count ≥ 3` and `requires input positive-count ≥ 3`. For example, `[1, 1, 2, 0]` satisfies both: it has three distinct values and three positive entries.
 
 `check` uses the requirements to infer each promise. Change `sort` to `reverse` above and it finds `[1, 1, 2] → [2, 1, 1]`, violating `nondecreasing`. Both refuted and unconfirmed promises fail `check`, even with `--no-lean`. An inferred promise describes successful returns; arithmetic can still fail. `--find-failure` searches only admitted inputs and reports an inconclusive search if none qualify. [Validation and limits](verification/README.md#spike-6-executable-contracts).
 

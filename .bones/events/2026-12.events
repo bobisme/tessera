@@ -163,3 +163,5 @@
 1797657648684716	tessera-dni	itc:AQ		item.move	bn-3p6	{"state":"doing"}	blake3:7ob3v9oGWmpI-6xzpmLtrv4ZJJlufTbnbJe9aIrfpCA
 1797657648696649	tessera-dni	itc:AQ		item.assign	bn-3p6	{"action":"assign","agent":"tessera-dni"}	blake3:xlEXFYAFlpodaz1den7FWVyrjWjn-G4qHOYqoRBB9O0
 1797657698323753	tessera-dni	itc:AQ		item.move	bn-3p6	{"reason":"Added length = input for integer and real vectors. Corpus promise coverage rose from 15 to 17; generated promises from 423 to 607. Runtime and inference reject shrinking filter counterexample.","state":"done"}	blake3:RL09q-hcNFaR2YdDh8Fr-H7L7fQB8_dNGXKlZUUw-NY
+1797657741664203	tessera-dni	itc:AQ		item.move	bn-r9u	{"reason":"TTY and plain suggest plus raw promise header tested. 607 promises and 149 requirements; 817,930 behavior replays agreed. 41 release tests, Lean integration, session replay, formatting, Clippy and diff checks passed.","state":"done"}	blake3:BLS12ej43pxtdvPvHF14qHId1nwA6RJ2Kx6JuOkdAEw
+1797657741676888	tessera-dni	itc:AQ		item.move	bn-pyr	{"reason":"auto-completed: all children of bn-pyr are done","state":"done"}	blake3:KyWEkp_C58DYNYCaXq2X_ei0y2sa2hRWS-l37PJTIqM
