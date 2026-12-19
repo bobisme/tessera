@@ -7,6 +7,7 @@ use std::fmt;
 use std::time::{Duration, Instant};
 mod certificate;
 mod composition;
+pub mod search;
 pub use composition::Composition;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]

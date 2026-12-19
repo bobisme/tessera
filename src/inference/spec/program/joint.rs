@@ -39,7 +39,12 @@ impl Graph {
 
     // Rebuild in topological order. Emit the largest existing take first,
     // even when the shortest field was requested first.
-    fn project(&self, producer: usize, cap: usize, header: &str) -> Result<Self, String> {
+    pub(crate) fn project(
+        &self,
+        producer: usize,
+        cap: usize,
+        header: &str,
+    ) -> Result<Self, String> {
         let mut out = Self::default();
         let mut slots = vec![0];
         let mut shared = 0;
@@ -51,7 +56,11 @@ impl Graph {
                     out.push(shared, node.op.clone(), 1)?
                 }
             } else {
-                out.push(slots[node.source], node.op.clone(), 1)?
+                let mut op = node.op.clone();
+                if let Op::Binary(_, rhs) = &mut op {
+                    *rhs = slots[*rhs];
+                }
+                out.push(slots[node.source], op, 1)?
             };
             slots.push(id);
             if i + 1 == producer {
