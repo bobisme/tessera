@@ -16,6 +16,7 @@ fn synthesis_export_and_atomic_failure() {
     assert!(export.status.success());
     let text = String::from_utf8(export.stdout).unwrap();
     assert!(text.starts_with("import StableTop\n"));
+    assert_eq!(text.matches("-- tessera:branch ").count(), 1);
     assert!(text.contains("y0.length = 3 ∧ FrequencyResult true xs y0"));
     assert!(text.contains("y1.length = 7 ∧ FrequencyResult true xs y1"));
     for args in [
@@ -27,6 +28,38 @@ fn synthesis_export_and_atomic_failure() {
     ] {
         let out = run(args);
         assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn synthesis_reuses_terms_across_clients_only_in_shared_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    for (file, fresh, expected) in [
+        ("examples/frequency-summary.spec", false, "0/2"),
+        ("examples/top-three-seven.spec", false, "1/1"),
+        ("examples/top-three-seven.spec", true, "0/1"),
+        ("examples/frequency-summary.spec", false, "2/2"),
+    ] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        cmd.args(["synth", file, "--certify"])
+            .env_remove("TESSERA_WORKER")
+            .env("TESSERA_CACHE_DIR", dir.path().join("cache"));
+        if fresh {
+            cmd.arg("--fresh");
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            text.contains(&format!("Selection proofs reused: {expected}.")),
+            "{text}"
+        );
     }
 }
 

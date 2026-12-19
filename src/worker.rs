@@ -195,6 +195,87 @@ impl Worker {
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
+fn incremental_selection_edits() {
+    let graph = |header: &str| tessera::synthesize(header).unwrap().graph;
+    let mut backend = LeanBackend::default();
+    let header = include_str!("../examples/frequency-summary.spec");
+    let both = graph(header);
+    assert_eq!(backend.certify_selection(&both).unwrap(), (0, 2));
+    let renamed = graph(&header.replace("rare", "other").replace('3', "5"));
+    assert_eq!(backend.certify_selection(&renamed).unwrap(), (2, 2));
+    let joint = graph(include_str!("../examples/top-three-seven.spec"));
+    assert_eq!(backend.certify_selection(&joint).unwrap(), (1, 1));
+    let mixed = format!(
+        "requires input length ≥ 3\n{}\nensures small length = 3\nensures small smallest-of input\nensures small nondecreasing",
+        include_str!("../examples/frequent-three.spec")
+    );
+    let edited = graph(&mixed);
+    let body = edited.incremental_certificate().unwrap();
+    // A failed link must not commit the new selection theorem.
+    for (old, new) in [
+        ("y0.length = 3", "y0.length = 4"),
+        ("Flow.sort (", "Flow.reverse ("),
+        (
+            "Flow.Pick xs y1 3 false false",
+            "Flow.Pick xs y1 3 true false",
+        ),
+    ] {
+        assert!(body.contains(old), "{old}");
+        let error = backend
+            .check_selection(&body.replace(old, new))
+            .unwrap_err();
+        assert!(error.contains("Lean did not confirm"), "{error}");
+    }
+    assert_eq!(backend.certify_selection(&edited).unwrap(), (1, 2));
+    // A name hit alone is insufficient. A subsequent plain request sees no branches.
+    assert!(
+        backend
+            .check_selection(&body.replace("Flow.sort (", "Flow.reverse ("))
+            .is_err()
+    );
+    let link = body.split_once("-- tessera:link\n").unwrap().1;
+    assert!(backend.elaborate(link).is_err());
+    assert_eq!(backend.certify_selection(&edited).unwrap(), (2, 2));
+    let mut full = vec![];
+    let mut misses = vec![];
+    let mut reused = vec![];
+    for k in 3..24 {
+        let g = graph(&mixed.replace('3', &k.to_string()));
+        for path in [k % 3, (k + 1) % 3, (k + 2) % 3] {
+            let start = std::time::Instant::now();
+            if path == 0 {
+                assert_eq!(backend.certify_selection(&g).unwrap(), (2, 2));
+                reused.push(start.elapsed());
+            } else if path == 1 {
+                // Vary only a comment in each block to force exact-source misses.
+                let body = g.incremental_certificate().unwrap().replace(
+                    "open StableTop\n",
+                    &format!("open StableTop\n-- trial {k}\n"),
+                );
+                assert_eq!(backend.check_selection(&body).unwrap(), (0, 2));
+                misses.push(start.elapsed());
+            } else {
+                assert_eq!(
+                    backend
+                        .check_selection(&g.selection_certificate().unwrap())
+                        .unwrap(),
+                    (0, 0)
+                );
+                full.push(start.elapsed());
+            }
+        }
+    }
+    full.sort();
+    misses.sort();
+    reused.sort();
+    println!(
+        "21 quota edits: full {:?}, misses {:?}, reused {:?} median",
+        full[10], misses[10], reused[10]
+    );
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
 fn certified_synthesis_links() {
     let mut backend = LeanBackend::default();
     let joint = tessera::synthesize(include_str!("../examples/top-three-seven.spec"))
@@ -220,7 +301,7 @@ fn certified_synthesis_links() {
             .unwrap_or_else(|e| panic!("{header}: {e}"));
         times.push(start.elapsed());
     }
-    let body = joint.selection_certificate().unwrap();
+    let body = joint.incremental_certificate().unwrap();
     let (lemma, goal) = body.split_once("theorem tesseraProof1").unwrap();
     let changes = [
         ("7 ≤ (firstKeys xs).length", "6 ≤ (firstKeys xs).length"),

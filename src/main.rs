@@ -337,7 +337,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
     }
     .map_err(|e| format!("{path}: {e}"))?;
     if export {
-        let script = s.graph.selection_certificate()?;
+        let script = s.graph.incremental_certificate()?;
         println!("import StableTop\n{script}#print axioms tesseraProof1");
         return Ok(ExitCode::SUCCESS);
     }
@@ -346,11 +346,15 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         .transpose()
         .map_err(|e| format!("Sample failed: {e}"))?;
     let mut backend = worker::LeanBackend::persistent(fresh);
-    if certify {
-        backend
-            .certify_selection(&s.graph)
-            .map_err(|e| format!("Selection certificate unconfirmed: {e}"))?;
-    }
+    let reuse = if certify {
+        Some(
+            backend
+                .certify_selection(&s.graph)
+                .map_err(|e| format!("Selection certificate unconfirmed: {e}"))?,
+        )
+    } else {
+        None
+    };
     let report = if proof {
         Some(Session::new(backend).check(&s.graph).map_err(|e| {
             format!("Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip.")
@@ -365,8 +369,9 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         let ui = Terminal::stdout();
         ui.file(if path == "-" { "stdin" } else { path });
         ui.synthesis(&s, report.as_ref());
-        if certify {
+        if let Some((hits, total)) = reuse {
             ui.success("Lean 4.36.0 certified optimized execution and every output promise for all admitted inputs (list model).");
+            ui.note(&format!("Selection proofs reused: {hits}/{total}. Lean rechecked the proof terms and graph connections."));
         }
         if let Some(result) = output {
             ui.sample(&result);

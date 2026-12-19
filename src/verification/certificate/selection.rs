@@ -233,7 +233,16 @@ impl Graph {
                     } else {
                         format!("{rule} p{src}")
                     };
-                    writeln!(proof,"  obtain ⟨ok{i}, p{i}⟩ := {call} (Nat.le_trans (by decide : {k} ≤ {n}) {h})").unwrap();
+                    let bound_proof = if incremental && k == n {
+                        h
+                    } else {
+                        format!("(Nat.le_trans (by decide : {k} ≤ {n}) {h})")
+                    };
+                    if incremental {
+                        writeln!(proof,"  have pair{i} := {call} {bound_proof}\n  have ok{i} := pair{i}.1\n  have p{i} := pair{i}.2").unwrap();
+                    } else {
+                        writeln!(proof, "  obtain ⟨ok{i}, p{i}⟩ := {call} {bound_proof}").unwrap();
+                    }
                     ok = if let Taken(_, cap) = previous {
                         format!(
                             "(Graph.observed (Graph.nested (by decide : {k} ≤ {cap}) ok{j} ok{i}))"
@@ -257,9 +266,17 @@ impl Graph {
             } else {
                 "vec"
             };
-            writeln!(trace, "  refine Graph.advance (v := .{kind} v{i}) {ok} ?_").unwrap();
+            if incremental {
+                if trace.is_empty() {
+                    trace.push_str("  exact\n");
+                }
+                writeln!(trace, "    Graph.advance (v := .{kind} v{i}) {ok} <|").unwrap();
+            } else {
+                writeln!(trace, "  refine Graph.advance (v := .{kind} v{i}) {ok} ?_").unwrap();
+            }
         }
         let mut prelude = String::new();
+        trace.push_str(if incremental { "    rfl\n" } else { "  rfl\n" });
         if incremental {
             for (name, body) in branches {
                 writeln!(
@@ -272,7 +289,7 @@ impl Graph {
         }
         prelude.push_str(&plan.equivalence());
         Ok(format!(
-            "{}\ntheorem tesseraProof1 (xs : List Int){assumptions} :\n    ∃ {} : List Int,\n      Graph.run Graph.selectionOps [{}] 1 (Graph.initial xs) [{}] =\n        some [{}] ∧\n      {} := by\n{proof}  refine ⟨{}, ?_, {}⟩\n{trace}  rfl\n",
+            "{}\ntheorem tesseraProof1 (xs : List Int){assumptions} :\n    ∃ {} : List Int,\n      Graph.run Graph.selectionOps [{}] 1 (Graph.initial xs) [{}] =\n        some [{}] ∧\n      {} := by\n{proof}  refine ⟨{}, ?_, {}⟩\n{trace}",
             prelude,
             vars.join(" "),
             plan.fields,
