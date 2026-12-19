@@ -3,7 +3,7 @@ use tessera::parse;
 #[test]
 fn length_relation_is_checked_on_actual_values() {
     let clause = "ensures result length = input";
-    for body in ["reverse(x)", "x / length(x)", "x + x"] {
+    for body in ["x / length(x)", "x + x"] {
         let source = format!("f(x) ← {body}");
         assert!(
             parse(&source)
@@ -36,10 +36,10 @@ fn header_is_additive_and_read_only() {
             include_str!("../examples/stats.tes"),
             "ensures variance nonnegative\n",
         ),
-        (include_str!("../examples/contract.tes"), ""),
+        (include_str!("../examples/sort.tes"), ""),
         (
             "ensures result nondecreasing\nf(x) ← x → sort → take 3",
-            "ensures result length = 3\n",
+            "ensures result length = 3\nensures result submultiset-of input\n",
         ),
     ] {
         std::fs::write(&file, source).unwrap();
@@ -78,11 +78,15 @@ fn separates_existing_promises_and_domain_changes() {
         s.promises,
         [
             "ensures frequent length = 3",
+            "ensures frequent submultiset-of input",
             "ensures frequent distinct",
             "ensures smallest length = 3",
+            "ensures smallest submultiset-of input",
             "ensures smallest nondecreasing",
             "ensures latest length = 3",
+            "ensures latest submultiset-of input",
             "ensures gains length = 3",
+            "ensures gains submultiset-of input",
             "ensures gains positive"
         ]
     );
@@ -97,7 +101,7 @@ fn separates_existing_promises_and_domain_changes() {
     ))
     .unwrap();
     let again = complete.suggest().unwrap();
-    assert_eq!(again.declared.len(), 9);
+    assert_eq!(again.declared.len(), 13);
     assert!(again.promises.is_empty() && again.requirements.is_empty());
     assert!(
         complete

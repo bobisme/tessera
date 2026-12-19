@@ -54,8 +54,8 @@ enum Sign {
 
 #[derive(Default, Clone, Copy, Debug)]
 struct Facts {
-    // Equal length alone cannot justify using the original input counts.
-    input_permutation: bool,
+    // Each value occurs at most as often as in the entry input.
+    input_submultiset: bool,
     // Shared dimensions express equality even when the length is unknown.
     dim: Option<usize>,
     length_of: Option<usize>,
@@ -101,7 +101,7 @@ impl State {
             .filter(|c| c.output.is_none())
         {
             match c.predicate {
-                InputLength => unreachable!("output-only promise"),
+                InputLength | Permutation | Submultiset => unreachable!("output-only promise"),
                 Length(n) => *b = b.intersect(Bounds::exact(n)),
                 AtLeast(n) => b.min = b.min.max(n),
                 DistinctCount(n) => distinct.min = distinct.min.max(n),
@@ -143,11 +143,21 @@ impl State {
         self.establishes(c.slot, c.predicate)
     }
 
+    fn permutation(&self, x: Facts) -> bool {
+        x.input_submultiset
+            && (x.dim == Some(0)
+                || (self.dims[0].fixed()
+                    && self.length(x).fixed()
+                    && self.length(x).min == self.dims[0].min))
+    }
+
     fn establishes(&self, slot: usize, predicate: Predicate) -> bool {
         use Predicate::*;
         let x = self.slots[slot];
         let b = x.dim.map_or(Bounds::exact(1), |d| self.dims[d]);
         match predicate {
+            Permutation => self.permutation(x),
+            Submultiset => x.input_submultiset,
             DistinctCount(_) | PositiveCount(_) => unreachable!("input-only requirement"),
             Length(n) => b.fixed() && b.min == n,
             InputLength => {
@@ -176,7 +186,7 @@ impl State {
                 3
             ],
             slots: vec![Facts {
-                input_permutation: true,
+                input_submultiset: true,
                 dim: Some(0),
                 ..Facts::default()
             }],
@@ -225,7 +235,6 @@ impl State {
                     self.dims[0].min = self.dims[0].min.max(k);
                 }
                 out = Facts {
-                    input_permutation: false,
                     dim: Some(self.dim(Bounds::exact(k))),
                     ..x
                 };
@@ -254,12 +263,11 @@ impl State {
                     } else {
                         self.length(x).max
                     };
-                    out.dim = Some(if x.input_permutation {
+                    out.dim = Some(if self.permutation(x) {
                         POSITIVE
                     } else {
                         self.dim(Bounds { min: 0, max })
                     });
-                    out.input_permutation = false;
                 }
                 out.sign = Sign::Positive;
             }
@@ -267,7 +275,7 @@ impl State {
                 let b = self.length(x);
                 out.dim = if x.unique {
                     x.dim
-                } else if x.input_permutation {
+                } else if self.permutation(x) {
                     let d = &mut self.dims[DISTINCT];
                     d.min = d.min.max(usize::from(b.min > 0));
                     Some(DISTINCT)
@@ -278,6 +286,7 @@ impl State {
                     }))
                 };
                 out.sign = x.sign; // sign of the keys
+                out.input_submultiset = x.input_submultiset;
                 out.unique = true;
             }
             Op::KeysByCount { .. } => out = x,
@@ -443,6 +452,16 @@ impl State {
                 Sign::Any => {}
             }
         }
+        if x.input_submultiset && self.length(x).max > 0 {
+            facts.push(
+                if self.permutation(x) {
+                    "permutation of input"
+                } else {
+                    "submultiset of input"
+                }
+                .into(),
+            );
+        }
         facts
     }
 }
@@ -524,7 +543,7 @@ mod tests {
         assert_eq!(report.guards.len(), 1);
         assert_eq!(
             report.guarantees,
-            ["result: length = 2, nonempty, nonincreasing, elements > 0"]
+            ["result: length = 2, nonempty, nonincreasing, elements > 0, submultiset of input"]
         );
         let day = crate::parse(include_str!("../examples/day1.tes"))
             .unwrap()

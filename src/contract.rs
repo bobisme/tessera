@@ -1,10 +1,12 @@
 use crate::{Graph, Ty, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Predicate {
     Length(usize),
     InputLength,
+    Permutation,
+    Submultiset,
     AtLeast(usize),
     DistinctCount(usize),
     PositiveCount(usize),
@@ -29,6 +31,8 @@ impl std::fmt::Display for Predicate {
         f.write_str(match self {
             Length(n) => return write!(f, "length = {n}"),
             InputLength => "length = input",
+            Permutation => "permutation-of input",
+            Submultiset => "submultiset-of input",
             AtLeast(1) => "nonempty",
             AtLeast(n) => return write!(f, "length ≥ {n}"),
             PositiveCount(n) => return write!(f, "positive-count ≥ {n}"),
@@ -42,11 +46,38 @@ impl std::fmt::Display for Predicate {
     }
 }
 
+// Count the requested output, so checking a short prefix uses space
+// proportional to the number of distinct output elements.
+fn submultiset(input: &[i64], output: &[i64]) -> bool {
+    if output.len() > input.len() {
+        return false;
+    }
+    if output.is_empty() {
+        return true;
+    }
+    let mut needed = HashMap::new();
+    for &v in output {
+        *needed.entry(v).or_insert(0usize) += 1;
+    }
+    for v in input {
+        if let Some(n) = needed.get_mut(v) {
+            *n -= 1;
+            if *n == 0 {
+                needed.remove(v);
+                if needed.is_empty() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 impl Clause {
     fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
         match self.predicate {
             Length(n) => xs.len() == n,
-            InputLength => unreachable!("relational output predicate"),
+            InputLength | Permutation | Submultiset => unreachable!("relational output predicate"),
             AtLeast(n) => xs.len() >= n,
             Positive => xs.iter().all(|&x| x > zero),
             Nonnegative => xs.iter().all(|&x| x >= zero),
@@ -73,6 +104,13 @@ impl Clause {
 
     pub fn holds(&self, values: &[Value]) -> bool {
         let value = &values[self.slot];
+        if matches!(self.predicate, Permutation | Submultiset) {
+            let (Value::Vector(input), Value::Vector(output)) = (&values[0], value) else {
+                unreachable!("integer relation")
+            };
+            return (self.predicate == Submultiset || input.len() == output.len())
+                && submultiset(input, output);
+        }
         if self.predicate == InputLength {
             return value.len() == values[0].len();
         }
@@ -144,6 +182,8 @@ impl Graph {
                 .map_err(|_| format!("line {line}: invalid length {s}"))
         };
         let predicate = match rest {
+            ["permutation-of", "input"] if output.is_some() => Permutation,
+            ["submultiset-of", "input"] if output.is_some() => Submultiset,
             ["length", "=", "input"] if output.is_some() => InputLength,
             ["length", "=", k] => Length(n(k)?),
             ["length", ">=" | "≥", k] => AtLeast(n(k)?),
@@ -165,7 +205,7 @@ impl Graph {
         let ty = self.ty(slot);
         let valid = match ty {
             Ty::Vector => true,
-            Ty::Reals => predicate != Distinct,
+            Ty::Reals => !matches!(predicate, Distinct | Permutation | Submultiset),
             Ty::Int | Ty::Real => matches!(predicate, Positive | Nonnegative),
             Ty::Counts => false,
         };

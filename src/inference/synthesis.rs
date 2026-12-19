@@ -34,7 +34,9 @@ impl State {
                 if b.fixed() {
                     offer(Length(b.min));
                 } else {
-                    offer(InputLength);
+                    if !self.permutation(self.slots[id]) {
+                        offer(InputLength);
+                    }
                     if b.min > 0 {
                         offer(AtLeast(b.min));
                     }
@@ -42,6 +44,11 @@ impl State {
                 // Suppress vacuous order, uniqueness and element predicates.
                 if b.max == 0 {
                     continue;
+                }
+                if self.permutation(self.slots[id]) {
+                    offer(Permutation);
+                } else {
+                    offer(Submultiset);
                 }
                 if b.max > 1 {
                     if g.ty(id) == Ty::Vector {

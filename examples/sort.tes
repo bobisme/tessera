@@ -1,0 +1,4 @@
+ensures result permutation-of input
+ensures result nondecreasing
+
+ascending(xs) ← xs → sort
