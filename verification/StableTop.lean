@@ -375,4 +375,140 @@ theorem sharedRanks {xs : List Int} {rows : List Row} (table : Table xs rows)
 
 end Flow
 
+-- Forward simulation of a pair of eager, slot-numbered graphs. A changed
+-- slot carries only a strict-prefix guarantee; every reader must discharge it.
+namespace Graph
+
+inductive Value where
+  | vec (xs : List Int)
+  | rows (xs : List Row)
+  | other (id : Nat)
+
+inductive Producer where
+  | sort | rev | pos | keys (desc : Bool)
+
+inductive Node where
+  | full (p : Producer) (src : Nat)
+  | limit (p : Producer) (src k : Nat)
+  | take (src k : Nat)
+  | op (tag lhs rhs : Nat)
+
+abbrev Store := Nat → Value
+abbrev Mask := Nat → Option Nat
+abbrev Fields := List (List Nat × Nat)
+-- Unchanged operations may fail. Quantify over their interpretation, so
+-- no laws about machine arithmetic or the frequency implementation are needed.
+abbrev Ops := Nat → Value → Value → Option Value
+
+def produce (cap : Option Nat) : Producer → Value → Value
+  | .sort, .vec xs => .vec (match cap with
+    | none => xs.mergeSort ascending | some k => bounded ascending k xs)
+  | .rev, .vec xs => .vec (match cap with
+    | none => xs.reverse | some k => reversedSuffix k xs)
+  | .pos, .vec xs => .vec (match cap with
+    | none => xs.filter positive | some k => matchesUpTo k xs)
+  | .keys d, .rows xs => .vec ((match cap with
+    | none => xs.mergeSort (rank d) | some k => bounded (rank d) k xs).map Prod.fst)
+  | _, _ => .other 0
+
+def observe (k : Nat) : Value → Option Value
+  | .vec xs => (strict k xs).map Value.vec
+  | _ => none
+
+theorem limited (k : Nat) (p : Producer) (v : Value) :
+    observe k (produce (some k) p v) = observe k (produce none p v) := by
+  cases p <;> cases v <;> try rfl
+  · exact congrArg (Option.map Value.vec) (smallest_correct _ _)
+  · exact congrArg (Option.map Value.vec) (reverse_correct _ _)
+  · exact congrArg (Option.map Value.vec) (positive_correct _ _)
+  · rename_i d rows
+    simpa [observe, produce, strict, strictKeys, List.map_take] using
+      congrArg (Option.map Value.vec) (correct d k rows)
+
+def step (ops : Ops) (s : Store) : Node → Option Value
+  | .full p i => some (produce none p (s i))
+  | .limit p i k => some (produce (some k) p (s i))
+  | .take i k => observe k (s i)
+  | .op tag i j => ops tag (s i) (s j)
+
+def put {α : Type} (s : Nat → α) (i : Nat) (v : α) : Nat → α :=
+  fun j => if j = i then v else s j
+
+def run (ops : Ops) (out : Fields) (n : Nat) (s : Store) :
+    List Node → Option (List (List Nat × Value))
+  | [] => some (out.map fun f => (f.1, s f.2))
+  | x :: xs => (step ops s x).bind fun v => run ops out (n+1) (put s n v) xs
+
+def Related (m : Mask) (a b : Store) : Prop :=
+  ∀ i, match m i with
+    | none => a i = b i
+    | some k => observe k (a i) = observe k (b i)
+
+-- The constructors unify both graphs. The certificate cannot redirect
+-- edges or skip a node, including nodes whose results are never returned.
+inductive Cert (out : Fields) : Nat → Mask → List Node → List Node → Prop where
+  | done (h : out.all (fun f => (m f.2).isNone) = true) : Cert out n m [] []
+  | op (hi : m i = none) (hj : m j = none)
+      (tail : Cert out (n+1) m xs ys) :
+      Cert out n m (.op t i j :: xs) (.op t i j :: ys)
+  | full (hi : m i = none) (tail : Cert out (n+1) m xs ys) :
+      Cert out n m (.full p i :: xs) (.full p i :: ys)
+  | limit (hi : m i = none) (tail : Cert out (n+1) (put m n (some k)) xs ys) :
+      Cert out n m (.full p i :: xs) (.limit p i k :: ys)
+  | take (hi : m i = none ∨ m i = some k) (tail : Cert out (n+1) m xs ys) :
+      Cert out n m (.take i k :: xs) (.take i k :: ys)
+
+variable {m : Mask} {a b : Store} {i n : Nat} {xs ys : List Node} {out : Fields}
+
+theorem Related.eq (r : Related m a b) (h : m i = none) : a i = b i := by
+  simpa [h] using r i
+
+theorem Related.same (r : Related m a b) (v : Value) :
+    Related m (put a n v) (put b n v) := by
+  intro j
+  by_cases h : j = n
+  · subst j; cases e : m n <;> simp [put]
+  · simpa [put, h] using r j
+
+theorem Related.take (r : Related m a b) (h : m i = none ∨ m i = some k) :
+    observe k (a i) = observe k (b i) := by
+  rcases h with h | h
+  · rw [r.eq h]
+  · simpa [h] using r i
+
+theorem sound (ops : Ops) (c : Cert out n m xs ys) (r : Related m a b) :
+    run ops out n a xs = run ops out n b ys := by
+  induction c generalizing a b with
+  | done h =>
+    simp only [run]
+    congr 1
+    apply List.map_congr_left
+    intro f hf
+    have clear := List.all_eq_true.mp h f hf
+    simp only [Option.isNone_iff_eq_none] at clear
+    rw [r.eq clear]
+  | op hi hj _ ih =>
+    simp only [run, step, r.eq hi, r.eq hj]
+    exact congrArg (Option.bind _) (funext fun v => ih (r.same v))
+  | full hi _ ih =>
+    simp only [run, step, r.eq hi, Option.bind_some]
+    exact ih (r.same _)
+  | limit hi _ ih =>
+    simp only [run, step, r.eq hi, Option.bind_some]
+    apply ih
+    intro j
+    rename_i _ n' _ _ _ _ _ _
+    by_cases h : j = n'
+    · subst j; simp [put, limited]
+    · simpa [put, h] using r j
+  | take hi _ ih =>
+    simp only [run, step, r.take hi]
+    exact congrArg (Option.bind _) (funext fun v => ih (r.same v))
+
+theorem equivalent (cert : Cert out 1 (fun _ => none) xs ys) (ops : Ops) (s : Store) :
+    run ops out 1 s xs = run ops out 1 s ys :=
+  sound ops cert (fun _ => rfl)
+
+end Graph
+
 end StableTop
