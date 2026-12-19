@@ -842,6 +842,36 @@ mise x lean@4.36.0 -- cargo test --release --test service arithmetic_report_prog
 
 The kernel rejected seven altered cases, including a changed goal, field label, slot, operation and an extra failing computation. The [session test](../tests/service/program.rs) replays both portable certificates in separate Lean processes. Across 31 warm requests varying the input lower bound from 1 to 31, synthesis through promotion took **58.21 ms median**, **73.32 ms p95**. This includes stdio, baseline verification, search, equivalence and winner verification. It excludes startup, exports and sample execution.
 
+## Spike 35: relational scalar reports
+
+The [resolver](../src/inference/spec/equations.rs) repeatedly substitutes fields whose dependencies are known, preserving declaration order. For example, `average = total ÷ count` becomes the mean goal only when `total` and `count` resolve to the input sum and length. Resolution stops with an error on unsupported arithmetic, cycles or undefined names. The [tests](../tests/report.rs) compare the resulting theorem request with the explicit metric version.
+
+This is a bounded vocabulary of [equations](../GUIDE.md#relate-report-fields). Rust resolves them and checks contract preservation on normalized formulas. Lean checks the resulting closed report goals against the graph. The parser and equation resolver remain outside the proof.
+
+## Spike 36: verified pair distance
+
+For [the distance specification](../examples/distance.spec), let `c` be the first element (zero for empty input), `s = ∑ᵢ (xᵢ − c)` and `q = ∑ᵢ (xᵢ − c)²`. The sum over all ordered pairs equals `2(nq − s²)`. Centering lets a constant vector of maximal integers return zero. The energy `q` is one entire row of the nonnegative pair sum, so exceeding the signed 64-bit maximum while accumulating it implies failure of the reference.
+
+In [StableTop.lean](StableTop.lean), `Graph.Report.Distance.identity` proves the algebra for any center. `Distance.loop` proves that the ordered subtraction, square and addition checks succeed exactly when the total fits, for a valid starting accumulator. `Distance.checked` connects that loop to the guarded linear formula. `Report.certified` applies this equality to optimized execution before comparing against the declared goals.
+
+Rust matches the indexed operation tree, computes checked differences and energy, and uses `i128` for the sum and final expression. The bound `s² ≤ nq` and the maximum length of an addressable slice keep the wider intermediates in range. Lean uses mathematical integers for these intermediates. The Rust implementation and tree matcher are tested separately. The proof covers values and failure, excluding error messages.
+
+```sh
+mise x lean@4.36.0 -- cargo test --release --test service relational_distance_program -- --ignored
+cargo test --release --test report
+cargo test --release --lib distance_trial -- --ignored --nocapture
+```
+
+Single-core release measurements on this machine, using `i64::MAX − (397i mod 811)` to exercise large offsets:
+
+| Elements | Direct indexed interpreter | Centered loop |
+| ---: | ---: | ---: |
+| 256 | 206.44 µs | 141 ns |
+| 1,024 | 3.30 ms | 543 ns |
+| 4,096 | 52.48 ms | 2.18 µs |
+
+The [trial](../src/indexed/mod.rs) reports the median of nine warm rounds, batching 512 calls per centered measurement. It compares the existing quadratic interpreter with the specialized Rust loop. The times include interpreter dispatch on the direct side and exclude parsing, contract replay, Lean and I/O. These figures illustrate scaling; they do not compare against a hand-optimized Rust baseline.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

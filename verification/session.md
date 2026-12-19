@@ -29,7 +29,7 @@ The result contains `fields` as ordered `[name,value]` pairs. Integers, real num
 
 ## Semantic methods
 
-All methods have the `tessera/` prefix. `revision` refers to an immutable program. For an open editor buffer, substitute `uri` and optionally the expected `version`. URIs never trigger file reads. Programs use the standard `tessera::parse` graph; indexed and composite report commands remain separate CLI operations.
+All methods have the `tessera/` prefix. `revision` refers to an immutable program. For an open editor buffer, substitute `uri` and optionally the expected `version`. URIs never trigger file reads. Programs use the standard `tessera::parse` graph, including the certified pair-distance expression. General indexed and composite report commands remain separate CLI operations.
 
 | Method | Parameters | Result or effect |
 | --- | --- | --- |
@@ -167,6 +167,8 @@ The final step creates a fresh revision family. It promotes an improvement only 
 Each [scalar field](../GUIDE.md#generate-a-scalar-report) specifies an exact formula, so the job begins at synthesis. `maxSteps:2` pauses after baseline certification. Resume with `continue` to search for shared expressions. The [demo](../examples/report.py) does this for six fields.
 
 `tessera/spec` returns `status:"report"`. A finished job has `evidence.scope:"report"`; `inspectGraph` exposes `reportCertified` separately from `selectionCertified`. A report can fail on admitted inputs, including when the integer sum used for a mean overflows. A runtime optimization sample must execute successfully. See [the report theorem](README.md#spike-34-checked-arithmetic-reports).
+
+`program` also accepts [equations with forward references](../GUIDE.md#relate-report-fields). Original equations remain in the returned source. Unsupported or cyclic dependencies produce an error before publication. The pair-distance optimization applies inside the operation even when `maxCandidates:0` disables graph search. The graph node count therefore does not measure its asymptotic improvement.
 
 ## Editor behavior
 

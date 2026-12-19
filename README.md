@@ -152,7 +152,31 @@ python examples/report.py
 # count: 5, total: 15, product: 120, energy: 55, mean: 3.0, variance: 2.0
 ```
 
-Tessera can also recognize [indexed sums](examples/moments.tes) such as `∑i,j (xs[i] - xs[j])²` and replace a quadratic calculation with a guarded linear pass. The experimental native compiler uses `rustc` to build [mixed reports](examples/analyze.tes) for the local CPU:
+### Specify relationships between outputs
+
+An [equation](examples/relations.spec) can refer to a field declared later. Tessera resolves the dependencies and returns the fields in the order you wrote them.
+
+```tessera
+requires input nonempty
+ensures average = total ÷ count
+ensures count = length input
+ensures total = sum input
+ensures energy = ∑i input[i]²
+ensures spread = mean ((input - average)²)
+```
+
+You can also ask for the sum of squared differences over all ordered pairs. Tessera recognizes [this equation](examples/distance.spec) and computes it in **one linear pass**. Lean checks that it agrees with the quadratic loop, including overflow.
+
+```sh
+cargo run -q -- synth examples/distance.spec --certify --input examples/stats.txt
+# Sample passed: ⟨distance: 100⟩
+```
+
+See the [supported equations](GUIDE.md#relate-report-fields) and [proof](verification/README.md#spike-36-verified-pair-distance).
+
+### Compile a native report
+
+The experimental native compiler uses `rustc` to build [mixed reports](examples/analyze.tes) for the local CPU:
 
 ```sh
 cargo run -q -- build examples/analyze.tes -o target/analyze-report

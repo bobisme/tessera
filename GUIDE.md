@@ -93,6 +93,28 @@ cargo run -q -- synth examples/report.spec --certify --input examples/stats.txt
 
 Use `--no-lean --source` for executable source alone or `--certificate` for a Lean module. The [resumable workflow](verification/session.md#scalar-reports) can also prove that sharing arithmetic preserves behavior. Reports support up to 16 scalar fields and 32 operations, with input length lower bounds. Vector fields, custom formulas, learned helpers and branch proofs are outside this mode.
 
+### Relate report fields
+
+```sh
+cargo run -q -- synth examples/relations.spec --certify --input examples/stats.txt
+# Sample passed: ⟨average: 3, count: 5, total: 15, energy: 55, spread: 2⟩
+```
+
+Use one declaration per field, with spaces around operators as in [the example](examples/relations.spec). Fields may refer to later declarations. Aliases such as `ensures copied = total` inherit the referenced formula. The resolver rejects unknown fields, duplicate definitions and cycles.
+
+| Equation form | Meaning |
+| --- | --- |
+| `ensures n = length input` | Input count |
+| `ensures s = sum input` or `ensures p = product input` | Ordered checked fold |
+| `ensures e = ∑i input[i]²` | Checked sum of squares |
+| `ensures m = s ÷ n` | Rounded mean; `s` must resolve to the sum and `n` to the count |
+| `ensures v = mean ((input - m)²)` | Population variance centered on the declared mean |
+| `ensures d = ∑i,j (input[i] - input[j])²` | Squared distance over all ordered pairs, including both directions |
+
+The quotient and variance require an explicit positive length bound. `ensures m × n = s` is a stronger request than rounded division can guarantee: `(1 ÷ 49) × 49` evaluates to `0.9999999999999999` in binary64. Tessera rejects that inversion. Choose `m = s ÷ n` explicitly if rounding is intended.
+
+The distance equation also accepts `ensures d pair-distance-of input`. For this field, `inspect` runs the quadratic reference, while `run` uses a linear calculation. Empty and singleton inputs yield zero. The result for `[1, 2, 3, 4, 5]` is 100. [How overflow is preserved](verification/README.md#spike-36-verified-pair-distance).
+
 ### Rank distinct keys by frequency
 
 ```sh
