@@ -94,7 +94,7 @@ exec "$TEST_LEAN" "$@"
     };
     let cold = run(3, "shared");
     assert_eq!(launches(), (1, 1));
-    // A truncated unauthenticated request must not reach the Lean worker.
+    // An unauthenticated request must not reach the Lean worker.
     UnixStream::connect(file("sock"))
         .unwrap()
         .write_all(&[0; 36])
@@ -108,6 +108,11 @@ exec "$TEST_LEAN" "$@"
     run(16, "local");
     assert_eq!(launches(), (2, 3));
     let fresh = run(3, "fresh");
+    assert_eq!(launches(), (3, 4));
+    std::thread::scope(|scope| {
+        scope.spawn(|| run(1, "shared"));
+        scope.spawn(|| run(2, "shared"));
+    });
     assert_eq!(launches(), (3, 4));
     println!(
         "cold {cold:?}, compiled module {module:?}, unseen median {:?} (11 processes), fresh {fresh:?}",

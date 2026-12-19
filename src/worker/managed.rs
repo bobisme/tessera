@@ -82,7 +82,10 @@ fn connect(cache: &Cache) -> io::Result<UnixStream> {
 
 // An authenticated rejection is final. Only transport failures fall back.
 pub(super) fn request(cache: &Cache, body: &str) -> io::Result<io::Result<Value>> {
-    let mut stream = connect(cache)?;
+    exchange(connect(cache)?, cache, body)
+}
+
+fn exchange(mut stream: UnixStream, cache: &Cache, body: &str) -> io::Result<io::Result<Value>> {
     let mut nonce = [0; 16];
     getrandom::fill(&mut nonce).map_err(io::Error::other)?;
     let data = [nonce.as_slice(), body.as_bytes()].concat();
@@ -95,6 +98,29 @@ pub(super) fn request(cache: &Cache, body: &str) -> io::Result<io::Result<Value>
             Ok(Ok(v))
         }
         _ => Err(io::Error::other("invalid Lean verdict")),
+    }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn rejection_is_final_and_declarations_do_not_leak() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = lean();
+    let cache = Cache::open(tmp.path().join("cache"), &bin).unwrap();
+    let mut worker = Worker::start_with(&bin, Some(&cache)).unwrap();
+    for (body, valid) in [
+        ("theorem privateTest : True := by trivial", true),
+        ("example : True := privateTest", false),
+        ("example : False := by sorry", false),
+        ("example : True := by trivial", true),
+    ] {
+        let (client, server) = UnixStream::pair().unwrap();
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| handle(server, &cache, &mut worker));
+            let verdict = exchange(client, &cache, body).unwrap();
+            assert_eq!(verdict.is_ok(), valid, "{verdict:?}");
+            server.join().unwrap().unwrap();
+        });
     }
 }
 

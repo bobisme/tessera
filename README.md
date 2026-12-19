@@ -401,11 +401,20 @@ cargo run -q -- check examples/day1-glyph.tes --explain-reuse
 
 The first command asks Lean to check both claims and refreshes their local receipts. The second rebuilds the graph, identifies Lean and authenticates the same two claims from disk. A full hit skips building the proof library and starting the worker. A partial hit sends only missing claims to Lean. Samples, input checks and `--against` comparisons still run when requested.
 
-`check`, `synth` and `learn` enable [local proof reuse](verification/README.md#spike-21-persistent-lean-receipts) by default on Unix. `--fresh` bypasses disk reads for proofs while retaining reuse within the invocation. `TESSERA_CACHE_DIR=off` disables disk reads and writes. `--no-lean` skips verification entirely.
+`check`, `synth` and `learn` enable [local proof reuse](verification/README.md#spike-21-persistent-lean-receipts) by default on Unix. `--fresh` starts a private worker and rebuilds the library when there are claims to prove. It bypasses existing evidence while retaining reuse within the invocation and refreshing successful receipts. `TESSERA_CACHE_DIR=off` disables persistence and worker sharing. `--no-lean` skips verification entirely.
 
 The default directory is `$XDG_CACHE_HOME/tessera/proofs-v1`, falling back to `~/.cache/tessera/proofs-v1`. You can set `TESSERA_CACHE_DIR` to a trusted absolute path outside the checkout. Keep the directory private to your account. Receipts record earlier Lean checks; anyone with access to the local key can issue them. Use `--fresh` for independent replay or after modifying the installed Lean libraries in place. Removing the cache simply forces new checks.
 
 ### Keep Lean warm
+
+On a receipt miss, Tessera automatically starts or contacts a [shared local worker](verification/README.md#spike-22-lean-startup). New claims still go through Lean. The worker handles one batch at a time, starting each from the same imported environment, then exits after 60 idle seconds. Later workers can reuse an authenticated compiled library. Set `TESSERA_WORKER=local` to keep receipt and compiled-library reuse while limiting the worker to one invocation.
+
+For example, run these within a minute of each other. With an empty cache, the second process submits a new bounded ranking claim to the first worker:
+
+```sh
+cargo run -q --release -- synth examples/smallest-three.spec
+cargo run -q --release -- synth examples/smallest-seven.spec
+```
 
 Pass several program paths to `check` or start `cargo run -- check --batch` and enter one path per line. Repeat a path after saving an edit; each request reloads that source. The optional reference and sample are loaded once. Lean reuses the imported library, and Tessera remembers successful claims for this invocation. Each report ends with a `Status:` line. EOF ends the session. A parse error, failed sample, counterexample, inconclusive comparison or unconfirmed requested proof makes the final exit status nonzero, even if subsequent edits pass.
 

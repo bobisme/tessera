@@ -515,7 +515,7 @@ The [CLI trial](../tests/persistent.rs) uses an empty temporary cache and launch
 | Change one cutoff to five | 1 | 1 | 1,855 ms |
 | Named syntax, `--fresh` | 0 | 2 | 2,056 ms |
 
-The full hit avoided starting a worker. A single miss still incurs the cost of compiling and importing the library. For frequent edits with new claims, `check --batch` keeps that worker alive. The other three timings are single observations.
+The full hit avoided starting a worker. In Spike 21 a single miss still incurred the cost of compiling and importing the library. [Spike 22](#spike-22-lean-startup) addresses that cost. The other three timings are single observations.
 
 ### What a receipt establishes
 
@@ -526,6 +526,34 @@ Each JSON file contains the expected statement, environment digest, rule, versio
 The cache assumes a trusted account, cache location and Lean installation. Its private local key authenticates records of prior checks. It provides no protection against a writer with access to that key. Installed shared libraries and imported system modules are not individually hashed. After in-place toolchain changes, use a new cache directory or clear the old one. For independent checking, use `--fresh` or export the current obligations with `plan --lean`. `TESSERA_CACHE_DIR=off` disables persistence. Failure to identify Lean prevents a disk hit; failure to open the cache falls back to live checking.
 
 Tests cover tampered evidence, copied records under another address, changed environment or key, forbidden axioms, an unavailable checker, failed mixed batches, and reuse by `synth` and `learn`. The cache never replaces runtime checks, baseline comparisons or inference.
+
+## Spike 22: Lean startup
+
+```sh
+cargo test --release --test startup -- --ignored --nocapture
+cargo test --release --bin tessera rejection_is_final -- --ignored
+```
+
+The [startup trial](../tests/startup.rs) logs the actual Lean compiler and worker launches. Each process checks Day 1 with a different descending quota, leaving the ascending quota at three. Each warm launch must report exactly one new check and one disk receipt. The first twelve processes together invoked the module compiler once and started one Lean worker.
+
+| Separate release processes, Lean 4.36.0 | Wall time |
+|---|---:|
+| Empty cache, two new claims | 1,560 ms |
+| Shared worker, one new claim, median of quotas 4–14 | 61 ms |
+| Private worker, cached module, one new claim at 15 | 1,142 ms |
+| `--fresh`, rebuild and check both original claims | 1,565 ms |
+
+These are local wall times including discovery, hashing and process startup. Only the eleven warm launches contribute to the median. The other rows are single observations. The compiled module saves a build; sharing the worker also avoids importing the library for each request. A first invocation with an empty cache still pays both costs.
+
+### Isolation and recovery
+
+The [compiled module](../src/worker/cache.rs) uses the Spike 21 environment digest and a separate authentication domain. Tessera validates the bytes before copying them into a private import directory. The cache directory stays outside `LEAN_PATH`. The trial corrupts the stored module and verifies that a private worker rebuilds it. `--fresh` bypasses module reuse as well as shared workers and proof reads.
+
+The [Unix worker](../src/worker/managed.rs) uses a socket inside the private cache directory. Its address depends on the environment and local key. File locks serialize startup and prevent duplicate owners. Requests contain compiler-generated Lean and a random nonce; the keyed response covers the specific request. The client validates the resulting dependencies before publishing receipts. A failed connection falls back to an invocation-local worker. An authenticated Lean rejection fails verification. No worker starts on an all-receipt hit.
+
+The worker serves one request at a time and exits after 60 idle seconds. Each request starts from the immutable import environment. Tests cover concurrent clients, unauthenticated input, temporary declarations, rejected `sorry`, and successful verification after rejection. The trusted account and installation assumptions from Spike 21 remain in force. Anyone with the local key can authorize Lean commands; the worker is not a sandbox. Set `TESSERA_WORKER=local` to avoid a background process.
+
+Upstream Lean 4.36.0 remains the only checker measured here. A proposed FrankenLean comparison was deferred due to its [license rider](https://github.com/Dicklesworthstone/franken_lean/blob/main/LICENSE). No compatibility or performance claim about that backend follows from this experiment.
 
 ## Earlier mathematical experiments
 
