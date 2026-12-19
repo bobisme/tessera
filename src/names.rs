@@ -511,6 +511,55 @@ mod tests {
     }
 
     #[test]
+    fn every_example_binding_and_parameter_has_a_type() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/examples");
+        let mut typed = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("tes") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            let code = crate::source::strip(&src).unwrap();
+            if crate::types::describe(&code).is_err() {
+                continue;
+            }
+            let types = crate::types::bindings(&code).unwrap();
+            let lines: Vec<&str> = src.lines().collect();
+            for s in symbols(&src) {
+                let line = lines[s.declaration.line];
+                // Record and option bindings have no single slot; a function
+                // parameter such as apply(g, x)'s g has no value type.
+                let structured = s.kind == Kind::Binding
+                    && ["⟨", "pair(", "some(", "none("]
+                        .iter()
+                        .any(|c| line.contains(c));
+                let functional = s.kind == Kind::Parameter
+                    && symbols(&src).iter().any(|u| {
+                        u.declaration.line == s.declaration.line
+                            && u.declaration.start > s.declaration.start
+                            && u.kind == Kind::Parameter
+                    })
+                    && line.contains(&format!("{}(", s.name));
+                if !matches!(s.kind, Kind::Binding | Kind::Parameter) || structured || functional {
+                    continue;
+                }
+                assert!(
+                    types
+                        .iter()
+                        .any(|(n, l, _)| *n == s.name && *l == s.declaration.line + 1),
+                    "{}: no type for {} on line {}",
+                    path.display(),
+                    s.name,
+                    s.declaration.line + 1
+                );
+                typed += 1;
+            }
+        }
+        assert!(typed > 40, "{typed}");
+    }
+
+    #[test]
     fn refusals() {
         let (l, c) = find(STATS, "μ", 0);
         for bad in ["sum", "xs", "variance", "2x", "a b"] {

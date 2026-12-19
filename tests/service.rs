@@ -562,3 +562,65 @@ fn editor_navigates_and_renames_names() {
     assert_eq!(c.rpc("textDocument/rename", p)["error"]["code"], -32803);
     c.finish();
 }
+
+#[test]
+fn editor_shows_inferred_types_of_names() {
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let uri = "file:///typed.tes";
+    let text = "f : Matrix Real n d × Matrix Real d h → Matrix Real n h\nf(x, w) ←\n  z ← x @ w\n  z / ((1.0 + z²) → sqrt)\n";
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
+    );
+    c.read();
+    let hints = c.call(
+        "textDocument/inlayHint",
+        json!({"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":4,"character":0}}}),
+    );
+    let labels: Vec<(u64, u64, &str)> = hints
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            (
+                h["position"]["line"].as_u64().unwrap(),
+                h["position"]["character"].as_u64().unwrap(),
+                h["label"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(labels.contains(&(1, 3, ": Matrix Real n d")), "{hints}");
+    assert!(labels.contains(&(1, 6, ": Matrix Real d h")), "{hints}");
+    assert!(labels.contains(&(2, 3, ": Matrix Real n h")), "{hints}");
+    let hover = c.call(
+        "textDocument/hover",
+        json!({"textDocument":{"uri":uri},"position":{"line":3,"character":2}}),
+    );
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .starts_with("z : Matrix Real n h"),
+        "{hover}"
+    );
+    let uri = "file:///ranges.tes";
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":"f(xs) ←\n  ys ← xs → positive\n  sum ys\n"}}),
+    );
+    c.read();
+    let hover = c.call(
+        "textDocument/hover",
+        json!({"textDocument":{"uri":uri},"position":{"line":2,"character":7}}),
+    );
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .starts_with("ys : Vec Int[1..] positive(xs)"),
+        "{hover}"
+    );
+    c.finish();
+}

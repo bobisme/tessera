@@ -560,6 +560,20 @@ impl Plan {
             .map(|s| (s.src, s.line, s.rule()))
             .collect()
     }
+    /// The type of every slot, as `describe` prints it.
+    pub(crate) fn labels(&self) -> Vec<String> {
+        let ty = if self.inputs[0].single {
+            "F32"
+        } else if self.inputs[0].real {
+            "Real"
+        } else {
+            "Int"
+        };
+        self.slots
+            .iter()
+            .map(|d| label(d).replacen("Int", ty, 1))
+            .collect()
+    }
     pub fn describe(&self, plan: bool) -> String {
         let real = self.inputs[0].real;
         let label = |d: &Shape| {

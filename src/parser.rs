@@ -602,9 +602,14 @@ impl<'a> Parser<'a> {
         self.function = function;
         self.pos = start;
         self.active.push(name);
+        let header = self.tokens[start - 1].1;
+        if let Some(p) = param {
+            self.graph.names.push((p.into(), header, arg));
+        }
         self.bind(param, arg)?;
         let result = self.pipeline()?;
         self.end()?;
+        self.graph.names.push((name.into(), header, result));
         self.active.pop();
         (self.pos, self.names, self.implicit) = saved;
         (self.products, self.options, self.function) = scope;
@@ -629,7 +634,7 @@ impl<'a> Parser<'a> {
 
     fn program(mut self) -> Result<Self, String> {
         // Index definitions first. A call lowers its body for a specific input node.
-        let (entry, param, params) = loop {
+        let (entry, param, params, header) = loop {
             let line = self.current().1;
             let name = self.name()?;
             let mut params = vec![];
@@ -666,7 +671,7 @@ impl<'a> Parser<'a> {
                 return Err(format!("line {line}: empty definition {name}"));
             }
             if end + 1 == self.tokens.len() {
-                break (name, param, params);
+                break (name, param, params, line);
             }
             if params.len() > 1 {
                 return Err(format!(
@@ -688,7 +693,11 @@ impl<'a> Parser<'a> {
                 let mut slot = 0;
                 for (i, p) in params.into_iter().enumerate() {
                     self.names.insert(p, slot);
+                    self.graph.names.push((p.into(), header, slot));
                     slot = self.array(0, ArrayOp::Argument(i + 1), line)?;
+                }
+                if let Some(p) = param {
+                    self.graph.names.push((p.into(), header, slot));
                 }
                 self.bind(param, slot)?;
                 self.named_body()?;
@@ -706,6 +715,9 @@ impl<'a> Parser<'a> {
         if param.is_none() && matches!(first, "∏" | "↑" | "⍖" | "⍏" | "⊕") {
             self.glyph_body()?;
         } else {
+            if let Some(p) = param {
+                self.graph.names.push((p.into(), header, 0));
+            }
             self.bind(param, 0)?;
             self.named_body()?;
         }
@@ -783,6 +795,7 @@ impl<'a> Parser<'a> {
             if self.names.insert(name, id).is_some() {
                 return Err(format!("line {line}: duplicate binding {name}"));
             }
+            self.graph.names.push((name.into(), line, id));
         }
         Ok(())
     }

@@ -84,6 +84,10 @@ impl Program {
             "-- Integer identities only. No certificate for the composite graph or executable.\n{lean}"
         ))
     }
+    /// Slot types of an array program, in slot order.
+    pub(crate) fn array_labels(&self) -> Option<(Vec<String>, &Graph)> {
+        Some((self.arrays.as_ref()?.labels(), &self.graph))
+    }
     pub fn uses_extensions(source: &str) -> bool {
         types::signature(source).is_some()
             || source.contains('∑')

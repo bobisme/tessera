@@ -654,6 +654,8 @@ Rename works on definitions, parameters, local bindings and `∑` index variable
 
 The new name must be a valid name that is not a builtin and is not already declared anywhere in the file. Rename then checks that the program infers the same types and plan as before. If anything differs, it renames nothing and reports an error. `tessera lsp` offers the same rename, plus go to definition, references and highlighting of every use of the name under the cursor.
 
+In an editor, `tessera lsp` also shows the inferred type of every parameter, local binding and helper as an inlay hint and in hover. Element bounds use `Int[lo..hi]` and leave out a side that is unbounded, and lengths name the values they depend on: `ys: Vec Int[1..] positive(xs)`. A helper called with different types shows each, separated by `|`.
+
 ## Two ways to write Day 1
 
 ```tessera

@@ -14,6 +14,8 @@ struct Document {
     // Hover text for documents the revision engine does not hold: composite
     // and array programs, and specifications.
     summary: Option<String>,
+    // Inferred types of named values: (name, one-based line, type).
+    bindings: Vec<(String, usize, String)>,
 }
 
 /// Which frontend reads a document. Mirrors the CLI's dispatch.
@@ -145,6 +147,15 @@ fn range(source: &str, span: tessera::names::Span) -> Value {
         "end":{"line":span.line,"character":units(span.end)}})
 }
 
+// The inferred type of a declared name, when the parser recorded it.
+fn binding_type(doc: &Document, symbol: &tessera::names::Symbol) -> Option<String> {
+    let line = symbol.declaration.line + 1;
+    doc.bindings
+        .iter()
+        .find(|(n, l, _)| *n == symbol.name && *l == line)
+        .map(|(_, _, t)| t.clone())
+}
+
 fn diagnostics(uri: &str, version: i64, issues: Vec<Value>) -> Value {
     json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
         "params":{"uri":uri,"version":version,"diagnostics":issues}})
@@ -172,6 +183,7 @@ impl Server {
             valid: false,
             synced: true,
             summary: None,
+            bindings: vec![],
         };
         let code = match tessera::source::strip(&doc.source) {
             Ok(code) => code,
@@ -185,7 +197,10 @@ impl Server {
             Frontend::Graph => {}
             Frontend::Composite => {
                 match tessera::composite::Program::parse(&code) {
-                    Ok(_) => doc.summary = Some(types(&code).unwrap_or_default()),
+                    Ok(_) => {
+                        doc.summary = Some(types(&code).unwrap_or_default());
+                        doc.bindings = tessera::types::bindings(&code).unwrap_or_default();
+                    }
                     Err(e) => issues.push(issue(&doc.source, e, 1)),
                 }
                 self.docs.insert(uri.into(), doc);
@@ -223,6 +238,7 @@ impl Server {
                 doc.last = Some(id);
                 doc.valid = true;
                 doc.summary = types(&code);
+                doc.bindings = tessera::types::bindings(&code).unwrap_or_default();
                 // Document snapshots are transient. Keep the accepted head
                 // and explicit speculative branches, retire the old buffer.
                 if let Some(old) = previous {
@@ -267,7 +283,7 @@ impl Server {
             return Ok(
                 json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2},
                 "positionEncoding":"utf-16","hoverProvider":true,"documentFormattingProvider":true,
-                "definitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,
+                "definitionProvider":true,"inlayHintProvider":true,"referencesProvider":true,"documentHighlightProvider":true,
                 "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]}},
                 "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
@@ -341,10 +357,16 @@ impl Server {
                 let docs = tessera::source::split(&doc.source)
                     .map(|s| s.docs)
                     .unwrap_or_default();
-                let note = docs
+                let mut note = docs
                     .iter()
                     .find(|d| word == Some(d.name.as_str()))
                     .map_or(String::new(), |d| format!("{}\n\n", d.text));
+                let (line, col) = byte_column(&doc.source, &p["position"])?;
+                if let Some(ty) =
+                    tessera::names::at(&doc.source, line, col).and_then(|s| binding_type(doc, &s))
+                {
+                    note = format!("{} : {ty}\n\n{note}", word.unwrap_or(""));
+                }
                 let summary = doc.summary.as_deref().unwrap_or("");
                 let body = if doc.valid {
                     let id = doc.last.unwrap();
@@ -425,6 +447,29 @@ impl Server {
                         json!({"range":range(src, here),"placeholder":symbol.name})
                     }
                 })
+            }
+            "textDocument/inlayHint" if !notification => {
+                let doc = self.document(text(item, "uri")?)?;
+                let lines: Vec<&str> = doc.source.lines().collect();
+                let mut hints = vec![];
+                for symbol in tessera::names::symbols(&doc.source) {
+                    let Some(ty) = binding_type(doc, &symbol) else {
+                        continue;
+                    };
+                    let d = symbol.declaration;
+                    // Parameters: `f(xs: T)`. Bindings and definitions: `name: T ←`
+                    // or `f(xs): T ←`, just before the arrow.
+                    let col = if symbol.kind == tessera::names::Kind::Parameter {
+                        d.end
+                    } else {
+                        let text = lines[d.line];
+                        text.find('←').map_or(d.end, |a| text[..a].trim_end().len())
+                    };
+                    let character = lines[d.line][..col].encode_utf16().count();
+                    hints.push(json!({"position":{"line":d.line,"character":character},
+                        "label":format!(": {ty}"),"kind":1,"paddingRight":true}));
+                }
+                Ok(json!(hints))
             }
             "textDocument/rename" if !notification => {
                 let uri = text(item, "uri")?;

@@ -211,6 +211,9 @@ pub struct Graph {
     // %0 is the input. Each node reads a previously computed slot.
     nodes: Vec<Arc<Node>>,
     outputs: Vec<(String, usize)>,
+    // Source names and the slots they denote: (name, one-based line of the
+    // declaration, slot). A helper inlined at several calls has several.
+    names: Vec<(String, usize, usize)>,
 }
 
 pub struct TraceRow {

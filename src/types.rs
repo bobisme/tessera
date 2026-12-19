@@ -412,6 +412,76 @@ pub(crate) fn domain(g: &Graph, input: Input) -> Option<(usize, i128, i128, Stri
     ))
 }
 
+/// The inferred type of each named value: (name, one-based declaration
+/// line, type). A helper inlined at calls with different types lists each.
+pub fn bindings(source: &str) -> Result<Vec<(String, usize, String)>, String> {
+    let program;
+    let parsed;
+    let (labels, g): (Vec<String>, &Graph) = if composite::arrays::recognized(source) {
+        program = composite::Program::parse(source)?;
+        program.array_labels().ok_or("missing array plan")?
+    } else {
+        let (g, input) = if composite::Program::uses_extensions(source) {
+            parse(source)?
+        } else {
+            (crate::parse(source)?, Input::default())
+        };
+        let report = infer(&g, input)?;
+        let labels = report
+            .slots
+            .iter()
+            .map(|s| {
+                // Element bounds use the language's own Int[lo..hi], leaving
+                // out a side that is the full i64 range.
+                let label = s.label();
+                let bounds = match s.range {
+                    None | Some((i64::MIN, i64::MAX)) => return label,
+                    Some((i64::MIN, h)) => format!("Int[..{h}]"),
+                    Some((l, i64::MAX)) => format!("Int[{l}..]"),
+                    Some((l, h)) => format!("Int[{l}..{h}]"),
+                };
+                label.replacen("Int", &bounds, 1)
+            })
+            .collect();
+        parsed = g;
+        (labels, &parsed)
+    };
+    // Lengths such as `positive(%0)` refer to slots; name them where the
+    // source does.
+    let named = |label: &str| {
+        let mut text = String::new();
+        let mut rest = label;
+        while let Some(at) = rest.find('%') {
+            text.push_str(&rest[..at]);
+            let digits = rest[at + 1..]
+                .find(|c: char| !c.is_ascii_digit())
+                .map_or(rest.len(), |n| at + 1 + n);
+            let id: Option<usize> = rest[at + 1..digits].parse().ok();
+            match id.and_then(|id| g.names.iter().find(|(_, _, s)| *s == id)) {
+                Some((name, _, _)) => text.push_str(name),
+                None => text.push('…'),
+            }
+            rest = &rest[digits..];
+        }
+        text + rest
+    };
+    let mut out: Vec<(String, usize, String)> = vec![];
+    for (name, line, id) in &g.names {
+        let Some(label) = labels.get(*id).map(|l| named(l)) else {
+            continue;
+        };
+        let label = &label;
+        if let Some(seen) = out.iter_mut().find(|(n, l, _)| n == name && l == line) {
+            if !seen.2.split(" | ").any(|t| t == label) {
+                seen.2 = format!("{} | {label}", seen.2);
+            }
+        } else {
+            out.push((name.clone(), *line, label.clone()));
+        }
+    }
+    Ok(out)
+}
+
 pub fn describe(source: &str) -> Result<String, String> {
     if composite::arrays::recognized(source) {
         return composite::Program::parse(source)?.array_types();
