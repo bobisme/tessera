@@ -408,6 +408,44 @@ A path counts one forward candidate, including empty and partial paths. A backwa
 
 The unseen-quota test additionally compares source for 20 targets with both fixed and parameterized learned libraries. A restricted helper test checks that an unavailable one-call solution cannot bypass its input requirement. Lean checked both helper and entry proofs for a three-stage caller expanding to 16 operations, including 12 deliberately redundant reversals. This exercises expansion at the proof limit. Caller depth and the primitive vocabulary are unchanged.
 
+## Spike 18: stable frequency ranking
+
+```sh
+cargo run -q -- synth examples/frequent-three.spec --input examples/prefixes.txt
+cargo run -q -- synth examples/frequent-three.spec --enumerate --no-lean
+cargo test --release --lib frequency_sweep -- --nocapture
+cargo test --release --test frequency -- --include-ignored
+cargo test --release --bin tessera independently_check -- --ignored
+```
+
+The [runtime](../src/contract.rs) checks three independent promises:
+
+- `most-frequent-of input` requires distinct input keys and forbids an omitted key with a higher count than any retained key. `least-frequent-of input` reverses the comparison.
+- `frequency-nonincreasing` or `frequency-nondecreasing` compares the input counts of adjacent output keys.
+- `ties-by-first-occurrence` requires the output for each count to be a prefix of the input's first-seen keys at that count. It resolves both presentation and membership at a tied cutoff.
+
+Together with an exact length and enough distinct keys these clauses determine a unique result: take the count groups in priority order, consuming each in encounter order until the quota is filled. A length bound alone could admit an input made entirely of one repeated key. Removing the tie clause admits multiple outputs on an all-distinct input.
+
+### Search and proofs
+
+The [backward guide](../src/inference/spec/program/backwards.rs) regresses an exact ranked prefix to ranked keys, then an input count table, then the original vector. It checks the requested direction at the key projection. Forward search checks types at each boundary, including the intermediate `Counts` value. The entry inference rule requires the table to be built directly from the input: even a permutation can change first occurrence. The same pipeline can be packaged in a scoped helper or learned with a quota linking `distinct-count`, result length and `take`.
+
+The [Lean model](StableTop.lean) defines first-seen keys recursively, removing later copies of each head, and pairs each key with its count in the original integer list. The compiler emits these steps for descending rank:
+
+```lean
+have table := Flow.frequencies xs
+have ranked := Flow.rankKeys true table
+exact Flow.takeKeys ranked h
+```
+
+`rankKeys` proves that stable sorting preserves every equal-count subsequence. `takeKeys` splits the sorted rows at the quota, proving strict success, exact length, key uniqueness, pairwise rank order, dominance over omitted rows and the prefix property for every tied group. The worker checks the generated theorem's dependencies. `StableTop.correct` separately covers the bounded optimization on rows at eligible concrete quotas. The universal matcher accepts the exact three-operation pipeline and matching five clauses. The Rust hash table, graph translation, uniqueness classifier and execution remain outside Lean.
+
+### Evidence
+
+The [sweep](../src/inference/spec/trial.rs) tested both directions at quotas 1, 2, 3, 4, 7, 16 and 17. Guided and enumerating searches emitted identical source, checking 56 and 539 forward candidates respectively. Optimized and reference results matched an independent ranking by count and first index on 8,456 admitted cases; 11,102 were excluded. The bounded oracle checked 31,040 candidate outputs, including repeated keys and integer extremes.
+
+The [integration tests](../tests/frequency.rs) learned a family at quotas 2–5 and specialized it at 7 and 17. A separate Lean session reused one universal proof across 3, 7 and 17, with two concrete optimization proofs. Lean rejected both mismatched direction claims. The exported example also compiled independently under Lean 4.36.0 with warnings treated as errors.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

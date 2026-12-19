@@ -343,3 +343,7 @@
 1797663987793872	tessera-dni	itc:AQ		item.move	bn-3jq	{"state":"doing"}	blake3:1oUaDayGZpDRgoBNn1gqg5AljP5yLZ4jC0_TlFUX45s
 1797663987797126	tessera-dni	itc:AQ		item.assign	bn-3jq	{"action":"assign","agent":"tessera-dni"}	blake3:LvSO0rcx6Eo_H3LjIoKKEeGy2Qn24rpPRgXHH9MFPVI
 1797664135826893	tessera-dni	itc:AQ		item.move	bn-3jq	{"reason":"Both frequency directions synthesize through a typed Counts intermediate. Stable bucket prefix, membership and order are separately enforced. Sample guided 4 vs 37 forward checks. Library, suggestion and frequency tests pass.","state":"done"}	blake3:-Jn1NjAEXobenIdN-jB3aUZ8GEMap4dtDfNGo9Z7uQ8
+1797664144208162	tessera-dni	itc:AQ		item.move	bn-b1u	{"state":"doing"}	blake3:X_dV4iDez3x-Vl64TrfAdDiN14dy8GEUdtv3qxAotNs
+1797664144211610	tessera-dni	itc:AQ		item.assign	bn-b1u	{"action":"assign","agent":"tessera-dni"}	blake3:Ayqwbbx8YStZarnNFRywvNas0UPo8M-qOrDZpCnKKGU
+1797664428310981	tessera-dni	itc:AQ		item.move	bn-b1u	{"reason":"Lean checked composed table, stable ranking and strict prefix laws, rejected reversed claims and reused evidence at 3/7/17. Export independently compiled. 14 targets, 8456 admitted, 11102 excluded, 31040 output candidates; all 95 release tests including Lean passed, plus Clippy and formatting.","state":"done"}	blake3:e2kOyo3qJN2IDjM25n36uS0l-hOzBbNUDUHd6KKdk84
+1797664428323797	tessera-dni	itc:AQ		item.move	bn-3dh	{"reason":"auto-completed: all children of bn-3dh are done","state":"done"}	blake3:yX1a4VSvS7UtpMlBp5VdhZbdYqjn18mKc-vYZCLdSXk

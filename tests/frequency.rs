@@ -2,6 +2,62 @@ use tessera::{Library, Specification, parse, specification, synthesize};
 const TOP: &str = include_str!("../examples/frequent-three.spec");
 
 #[test]
+#[ignore = "requires Lean 4.36.0"]
+fn universal_frequency_receipt_across_quotas() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
+    cmd.args(["check", "--explain-reuse"]);
+    for k in [3, 7, 17] {
+        let s = synthesize(&TOP.replace('3', &k.to_string())).unwrap();
+        let path = dir.path().join(format!("rank{k}.tes"));
+        std::fs::write(&path, s.source).unwrap();
+        cmd.arg(path);
+    }
+    let out = cmd.output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert_eq!(
+        text.matches("/ composed frequency proof, checked on revision 1")
+            .count(),
+        3,
+        "{text}"
+    );
+    assert_eq!(text.matches("/ StableTop.correct,").count(), 2);
+}
+
+#[test]
+fn learn_and_specialize_frequency_ranking() {
+    let mut corpus = vec![];
+    for k in 2..=5 {
+        for tail in ["sum", "product", "length"] {
+            corpus.push(parse(&format!("requires input distinct-count ≥ {k}\nf(x) ← x → frequencies → keysByCount(desc) → take {k} → {tail}")).unwrap());
+        }
+    }
+    let d = tessera::learn(&corpus).unwrap();
+    let lib = d.library().unwrap();
+    let sites = lib.contract_sites();
+    assert_eq!(
+        sites.len(),
+        1,
+        "{:?}",
+        d.helpers.iter().map(|h| &h.source).collect::<Vec<_>>()
+    );
+    for k in [7, 17] {
+        let header = TOP.replace('3', &k.to_string());
+        let s = lib.synthesize(&header).unwrap();
+        assert_eq!(s.source, lib.enumerate(&header).unwrap().source);
+        assert_eq!(s.search.stages, 1);
+        let concrete = s.graph.contract_sites();
+        assert_eq!(concrete.len(), 2);
+        assert!(
+            concrete
+                .iter()
+                .all(|c| c.claim == sites[0].claim && c.quota == Some(k))
+        );
+    }
+}
+
+#[test]
 fn typed_search_and_calls() {
     let mut lib = Library::default();
     for (header, expected) in [

@@ -50,6 +50,26 @@ cargo run -q -- synth examples/positive-three.spec --no-lean --enumerate
 
 The guided search checks 8 forward candidates and applies 56 backward rules. Enumeration checks 51 candidates. Both produce the same program. Omit `--no-lean` to verify the winning program with Lean.
 
+### Rank distinct keys by frequency
+
+```sh
+cargo run -q -- synth examples/frequent-three.spec --input examples/prefixes.txt
+```
+
+The [specification](examples/frequent-three.spec) asks for three different keys, most frequent first:
+
+```tessera
+requires input distinct-count ≥ 3
+ensures result length = 3
+ensures result most-frequent-of input
+ensures result frequency-nonincreasing
+ensures result ties-by-first-occurrence
+```
+
+Tessera generates `f(xs) ← xs → frequencies → keysByCount(desc) → take 3`. For `[5, -1, 0, 3, 5, -2, 3, 7]` the answer is `[5, 3, -1]`. The two keys with count two appear in first-seen order. Of the four keys with count one, `-1` gets the last place because it appeared first.
+
+Use `least-frequent-of input` and `frequency-nondecreasing` for the reverse frequency priority. First occurrence still wins ties. The [proof](verification/README.md#spike-18-stable-frequency-ranking) covers every quota with enough distinct input keys.
+
 ### Compose reusable helpers
 
 Give `synth` an [existing sort](examples/sort.tes) and a [header for sorted inputs](examples/first-three.spec):

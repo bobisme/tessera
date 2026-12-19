@@ -194,6 +194,75 @@ fn selection_corpus() -> Vec<Graph> {
 }
 
 #[test]
+fn frequency_sweep() {
+    let mut admitted = 0;
+    let mut excluded = 0;
+    let mut pairs = 0;
+    let mut paths = [0; 2];
+    for k in [1, 2, 3, 4, 7, 16, 17] {
+        for desc in [true, false] {
+            let mut header =
+                include_str!("../../../examples/frequent-three.spec").replace('3', &k.to_string());
+            if !desc {
+                header = header
+                    .replace("most-", "least-")
+                    .replace("nonincreasing", "nondecreasing");
+            }
+            let s = synthesize(&header).unwrap();
+            let control = Library::default().enumerate(&header).unwrap();
+            assert_eq!(s.source, control.source);
+            paths[0] += s.candidates;
+            paths[1] += control.candidates;
+            let spec = interface(&header).unwrap();
+            let extra = (0..32).map(|seed| {
+                (0..64)
+                    .map(|i| ((i * i + seed * i + seed) % 43) as i64 - 21)
+                    .collect::<Vec<_>>()
+            });
+            for xs in crate::check::inputs(&[i64::MIN, 0, 1, i64::MAX], 5).chain(extra) {
+                // Independent oracle: sort distinct keys by a total tuple,
+                // rescanning the original input for each count and position.
+                let mut keys = xs.clone();
+                keys.sort_unstable();
+                keys.dedup();
+                if keys.len() < k {
+                    assert!(s.graph.admit(&xs).is_err());
+                    excluded += 1;
+                    continue;
+                }
+                keys.sort_unstable_by_key(|v| {
+                    let count = xs.iter().filter(|x| *x == v).count();
+                    (
+                        if desc { xs.len() - count } else { count },
+                        xs.iter().position(|x| x == v).unwrap(),
+                    )
+                });
+                replay(&s.graph, &xs, &keys[..k]);
+                admitted += 1;
+                if xs.len() <= 4 {
+                    let input = Value::Vector(xs.clone());
+                    for ys in crate::check::inputs(&keys, k as u32).filter(|y| y.len() == k) {
+                        let expected = ys == keys[..k];
+                        let output = Value::Vector(ys);
+                        assert_eq!(
+                            spec.contracts
+                                .iter()
+                                .filter(|c| c.output.is_some())
+                                .all(|c| c.accepts(&input, &output)),
+                            expected
+                        );
+                        pairs += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "frequency: {admitted} admitted, {excluded} excluded, {pairs} candidate outputs, guided/control {paths:?}"
+    );
+}
+
+#[test]
 fn positive_selection_sweep() {
     let mut admitted = 0;
     let mut excluded = 0;
