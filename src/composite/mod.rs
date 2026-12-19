@@ -51,6 +51,17 @@ impl Program {
         lean.push_str(
             include_str!("../../verification/Streams.lean").trim_start_matches("import Std"),
         );
+        if programs.iter().any(|p| p.recurrences.is_some()) {
+            lean.push_str(
+                include_str!("../../verification/Recurrence.lean")
+                    .trim_start_matches("import Streams"),
+            );
+            for (i, p) in programs.iter().enumerate() {
+                if let Some(plans) = &p.recurrences {
+                    plans.export(i, &mut lean)?;
+                }
+            }
+        }
         Ok(format!(
             "-- Integer identities only. No certificate for the composite graph or executable.\n{lean}"
         ))
@@ -148,6 +159,24 @@ impl Program {
                     c.order,
                     c.taps.len(),
                     c.order
+                )
+                .unwrap();
+            }
+            let n = self.input.len.unwrap_or(1024);
+            if let Some(c) = plans.best(n) {
+                writeln!(
+                    text,
+                    "  At n={n}: order {} after magnitude check; ordered fallback on failure.",
+                    c.order
+                )
+                .unwrap();
+                if c.taps.len() <= 12 {
+                    writeln!(text, "  (offset, weight): {:?}", c.taps).unwrap();
+                }
+            } else {
+                writeln!(
+                    text,
+                    "  At n={n}: direct evaluation has lower or equal estimated cost."
                 )
                 .unwrap();
             }

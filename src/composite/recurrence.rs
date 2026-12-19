@@ -3,6 +3,9 @@
 //! the output with d suffix scans, starting at the zero-extended tail.
 use super::{Graph, Op, Workload, stages::Stage};
 use Stage::{Lag, Window};
+mod evidence;
+#[cfg(test)]
+mod trial;
 
 const MAX_ORDER: usize = 6;
 
@@ -100,6 +103,7 @@ impl Plans {
             stages.push(s);
         }
         let shrink = kernel.len() - 1;
+        let expected = evidence::response(&stages, shrink);
         let mut candidates = vec![];
         for order in 0..=MAX_ORDER {
             let taps = kernel
@@ -108,7 +112,10 @@ impl Plans {
                 .enumerate()
                 .filter(|&(_, c)| c != 0)
                 .collect();
-            candidates.push(Candidate { order, taps });
+            let candidate = Candidate { order, taps };
+            if candidate.valid(&expected) {
+                candidates.push(candidate);
+            }
             if scale > (i64::MAX as u64 >> (order + 1)) {
                 break;
             }
@@ -116,6 +123,9 @@ impl Plans {
             for i in (1..kernel.len()).rev() {
                 kernel[i] -= kernel[i - 1];
             }
+        }
+        if candidates.is_empty() {
+            return None;
         }
         Some(Self {
             stages,

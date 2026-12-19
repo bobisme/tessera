@@ -3,6 +3,68 @@ use tessera::composite::Workload;
 const SMOOTH: &str = include_str!("../examples/smooth.tes");
 
 #[test]
+fn workload_changes_the_selected_representation() {
+    let p = Program::parse(SMOOTH).unwrap();
+    let hints = Workload {
+        reads: 10000,
+        edits: 1,
+        bytes: 8192,
+    };
+    assert_eq!(p.live(vec![1; 512], hints).recurrence(), Some((0, 91)));
+    let read_once = Workload {
+        reads: 1,
+        edits: 0,
+        ..hints
+    };
+    assert_eq!(p.live(vec![1; 512], read_once).recurrence(), None);
+    let mixed = Program::parse("f(x) ← x → lagDiff 2 → windowSum 19 → windowSum 17").unwrap();
+    let mut xs = vec![0; 256];
+    let mut live = mixed.live(
+        xs.clone(),
+        Workload {
+            reads: 5,
+            edits: 500,
+            ..hints
+        },
+    );
+    assert!(live.recurrence().is_some());
+    for (i, x) in xs.iter_mut().enumerate() {
+        *x = i as i64 - 128;
+        live.edit(i, *x).unwrap();
+    }
+    assert_eq!(live.values(), mixed.reference(&xs));
+}
+
+#[test]
+#[ignore = "needs Lean 4.36 on PATH"]
+fn kernel_checks_every_order_and_rejects_a_changed_tap() {
+    let programs = [SMOOTH, "f(x) ← x → lagDiff 3 → windowSum 9 → lagDiff 1"]
+        .map(|s| Program::parse(s).unwrap());
+    let proof = Program::algebra(&programs).unwrap();
+    let wrong = proof.replacen(
+        "def weights3 : Kernel := [1,",
+        "def weights3 : Kernel := [2,",
+        1,
+    );
+    assert_ne!(proof, wrong);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Replay.lean");
+    for (text, valid) in [(proof, true), (wrong, false)] {
+        std::fs::write(&path, text).unwrap();
+        let output = std::process::Command::new("lean")
+            .arg("-DwarningAsError=true")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.success(), valid, "{log}");
+        if valid {
+            assert_eq!(log.matches("depends on axioms").count(), 14);
+        }
+    }
+}
+
+#[test]
 fn sparse_edits_and_guard_recovery() {
     let p = Program::parse(SMOOTH).unwrap();
     let mut xs = vec![1; 512];
