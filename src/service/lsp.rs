@@ -10,6 +10,7 @@ struct Document {
     // to a query about a broken buffer.
     last: Option<u64>,
     valid: bool,
+    synced: bool,
 }
 
 pub struct Server {
@@ -64,6 +65,7 @@ impl Server {
             version,
             last: previous,
             valid: false,
+            synced: true,
         };
         match self.engine.parse(previous, doc.source.clone(), None) {
             Ok(id) => {
@@ -124,7 +126,7 @@ impl Server {
             self.initialized = true;
             return Ok(
                 json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2},
-                "positionEncoding":"utf-16","hoverProvider":true},
+                "positionEncoding":"utf-16","hoverProvider":true,"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]}},
                 "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
         }
@@ -153,7 +155,25 @@ impl Server {
                     if version <= doc.version {
                         return Ok(Value::Null);
                     }
-                    edits::apply(&doc.source, &p["contentChanges"])?
+                    let changes = &p["contentChanges"];
+                    let update = if !doc.synced && changes[0].get("range").is_some() {
+                        Err(Error::params(
+                            "send a full document change to resynchronize",
+                        ))
+                    } else {
+                        edits::apply(&doc.source, changes)
+                    };
+                    match update {
+                        Ok(s) => s,
+                        Err(e) => {
+                            let doc = self.docs.get_mut(uri).unwrap();
+                            doc.valid = false;
+                            doc.synced = false;
+                            doc.version = version;
+                            events.push(diagnostics(uri, version, vec![issue("", e.1, 1)]));
+                            return Ok(Value::Null);
+                        }
+                    }
                 };
                 events.push(self.update(uri, source, version));
                 Ok(Value::Null)
@@ -170,14 +190,49 @@ impl Server {
             }
             "textDocument/hover" if !notification => {
                 let doc = self.document(text(item, "uri")?)?;
-                edits::offset(&doc.source, &p["position"])?;
                 if !doc.valid {
                     return Ok(Value::Null);
                 }
+                edits::offset(&doc.source, &p["position"])?;
                 let id = doc.last.unwrap();
                 let g = &self.engine.get(id)?.graph;
                 Ok(
                     json!({"contents":{"kind":"plaintext","value":format!("Revision {id}\n{}{}",g.requirements(),g.plan(false))}}),
+                )
+            }
+            "textDocument/codeAction" if !notification => {
+                let uri = text(item, "uri")?;
+                let doc = self.document(uri)?;
+                if !doc.valid
+                    || p["context"]["only"].as_array().is_some_and(|kinds| {
+                        !kinds
+                            .iter()
+                            .any(|k| k == "refactor" || k == "refactor.rewrite")
+                    })
+                {
+                    return Ok(json!([]));
+                }
+                let graph = &self.engine.get(doc.last.unwrap())?.graph;
+                let Ok(s) = graph.suggest() else {
+                    return Ok(json!([]));
+                };
+                if s.promises.is_empty() {
+                    return Ok(json!([]));
+                }
+                let newline = if doc.source.contains("\r\n") {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
+                let header = s.promises.join(newline) + newline;
+                // Keep the edit versioned and previewable; never add input guards.
+                let candidate = tessera::parse(&format!("{header}{}", doc.source))?;
+                candidate.preserve(graph)?;
+                let zero = json!({"line":0,"character":0});
+                Ok(
+                    json!([{"title":"Add inferred output promises","kind":"refactor.rewrite",
+                    "edit":{"documentChanges":[{"textDocument":{"uri":uri,"version":doc.version},
+                        "edits":[{"range":{"start":zero,"end":zero},"newText":header}]}]}}]),
                 )
             }
             m if m.starts_with("tessera/") => {

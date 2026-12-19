@@ -1,8 +1,21 @@
 use super::{Error, Result, edits, number, text};
 use crate::worker::LeanBackend;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
-use tessera::{Graph, Library, Safety, verification::Session};
+use std::collections::{BTreeMap, BTreeSet};
+use tessera::{Graph, Library, Safety, Specification, verification::Session};
+
+fn input(value: &Value) -> Result<Vec<i64>> {
+    serde_json::from_value(value.clone()).map_err(|_| Error::params("expected i64 input array"))
+}
+
+fn claims(graph: &Graph) -> BTreeSet<tessera::verification::Claim> {
+    graph
+        .obligations()
+        .into_iter()
+        .map(|site| site.claim)
+        .chain(graph.contract_sites().into_iter().map(|site| site.claim))
+        .collect()
+}
 
 pub(super) struct Revision {
     pub source: String,
@@ -30,7 +43,7 @@ impl Revision {
                     .map(|_| ())
                     .map_err(|e| e.to_string())
             };
-            verdict.map_err(|message| Error(-32002, message))?;
+            verdict.map_err(|message| Error(-32010, message))?;
             self.graph_checked = true;
             self.selection_checked = scope == "selection";
         }
@@ -147,7 +160,31 @@ impl Engine {
 
     pub fn call(&mut self, method: &str, p: &Value) -> Result<Value> {
         let scope = p.get("certify").map(|_| text(p, "certify")).transpose()?;
+        if scope.is_some()
+            && !matches!(
+                method,
+                "tessera/open" | "tessera/edit" | "tessera/synthesize"
+            )
+        {
+            return Err(Error::params("certify applies to open, edit or synthesize"));
+        }
         match method {
+            "tessera/spec" => {
+                return Ok(match tessera::specification(text(p, "spec")?)? {
+                    Specification::Complete(reason) => json!({"status":"complete","reason":reason}),
+                    Specification::NoOutput { input, reason } => {
+                        json!({"status":"noOutput","input":input,"reason":reason})
+                    }
+                    Specification::Ambiguous {
+                        input,
+                        first,
+                        second,
+                    } => json!({"status":"ambiguous","input":input,"first":first,"second":second}),
+                    Specification::Inconclusive { tested } => {
+                        json!({"status":"inconclusive","tested":tested})
+                    }
+                });
+            }
             "tessera/open" => {
                 let id = self.parse(None, text(p, "text")?.into(), scope)?;
                 return self.describe(id);
@@ -196,14 +233,12 @@ impl Engine {
             | "tessera/check"
             | "tessera/promote"
             | "tessera/comparePlans"
+            | "tessera/explainInvalidation"
             | "tessera/findCounterexample"
             | "tessera/suggest"
             | "tessera/release"
             | "tessera/close" => {}
             _ => return Err(Error::method(method)),
-        }
-        if scope.is_some() {
-            return Err(Error::params("certify applies to open, edit or synthesize"));
         }
         let id = number(p, "revision")?;
         let r = self.get(id)?;
@@ -224,8 +259,7 @@ impl Engine {
                 Ok(info)
             }
             "tessera/run" => {
-                let xs = serde_json::from_value::<Vec<i64>>(p["input"].clone())
-                    .map_err(|_| Error::params("expected i64 input array"))?;
+                let xs = input(&p["input"])?;
                 let inspect = match p.get("inspect") {
                     None => false,
                     Some(Value::Bool(b)) => *b,
@@ -256,12 +290,14 @@ impl Engine {
                 Ok(evidence)
             }
             "tessera/check" => {
+                let a = graph.analyze();
                 let report = self
                     .claims
                     .check(&self.revisions[&id].graph)
-                    .map_err(|e| Error(-32002, e))?;
+                    .map_err(|e| Error(-32010, e))?;
                 Ok(
                     json!({"revision":id,"checkSequence":report.revision,"checked":report.checked,
+                    "safety":format!("{:?}",a.safety),"unresolved":a.unresolved,"guards":a.guards,
                     "retained":report.retained,"restored":report.restored,"disk":report.cached,
                     "inactive":report.inactive.len(),"changedNodes":report.changed,
                     "rules":report.receipts.iter().map(|r|r.evidence.rule).collect::<Vec<_>>()}),
@@ -275,15 +311,33 @@ impl Engine {
                 };
                 Ok(json!({"bounded":true,"found":found,"message":message}))
             }
+            "tessera/explainInvalidation" => {
+                let old = &self.get(number(p, "against")?)?.graph;
+                let before = claims(old);
+                let after = claims(graph);
+                Ok(json!({"revision":id,
+                    "removed":before.difference(&after).map(ToString::to_string).collect::<Vec<_>>(),
+                    "added":after.difference(&before).map(ToString::to_string).collect::<Vec<_>>(),
+                    "retained":before.intersection(&after).map(ToString::to_string).collect::<Vec<_>>(),
+                    "contractReview":graph.preserve(old).err(),
+                    "graphCertified":r.graph_checked,"selectionCertified":r.selection_checked}))
+            }
             "tessera/comparePlans" => {
                 let old = &self.get(number(p, "against")?)?.graph;
                 let cost = |g: &Graph| {
                     let c = g.rank_cost();
                     json!({"fullRankings":c.full,"boundedEntries":c.bounded_entries,"rewrites":g.obligations().len()})
                 };
-                let result = graph.compare(old, None);
+                let sample = p.get("input").map(input).transpose()?;
+                let result = graph.compare(old, sample.as_deref());
+                let status = match &result {
+                    Ok(_) => "agree",
+                    Err(e) if e.starts_with("Counterexample:") => "different",
+                    Err(e) if e.starts_with("Comparison inconclusive:") => "inconclusive",
+                    Err(_) => "review",
+                };
                 Ok(
-                    json!({"bounded":true,"passed":result.is_ok(),"message":result.unwrap_or_else(|s|s),
+                    json!({"bounded":true,"status":status,"passed":result.is_ok(),"message":result.unwrap_or_else(|s|s),
                     "candidate":cost(graph),"reference":cost(old)}),
                 )
             }
@@ -305,7 +359,7 @@ impl Engine {
                     || analysis.unresolved != 0
                 {
                     return Err(Error(
-                        -32002,
+                        -32010,
                         "promotion requires certification covering the candidate's guarantees"
                             .into(),
                     ));

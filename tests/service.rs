@@ -1,0 +1,338 @@
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    process::{Child, ChildStdout, Command, Stdio},
+    time::Instant,
+};
+
+struct Client {
+    child: Child,
+    stdout: BufReader<ChildStdout>,
+    _cache: tempfile::TempDir,
+}
+
+impl Client {
+    fn start(mode: &str, lean: bool) -> Self {
+        let cache = tempfile::tempdir().unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        cmd.arg(mode)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .env("TESSERA_CACHE_DIR", cache.path().join("proofs"))
+            .env("TESSERA_WORKER", "local");
+        if !lean {
+            cmd.env("TESSERA_LEAN", "/missing");
+        }
+        let mut child = cmd.spawn().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            stdout,
+            _cache: cache,
+        }
+    }
+    fn write(&mut self, s: &str) {
+        let input = self.child.stdin.as_mut().unwrap();
+        write!(input,"Content-Length: {}\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n{s}",s.len()).unwrap();
+        input.flush().unwrap();
+    }
+    fn read(&mut self) -> Value {
+        let mut header = String::new();
+        self.stdout.read_line(&mut header).unwrap();
+        let n = header
+            .strip_prefix("Content-Length: ")
+            .unwrap()
+            .trim()
+            .parse::<usize>()
+            .unwrap();
+        header.clear();
+        self.stdout.read_line(&mut header).unwrap();
+        assert_eq!(header, "\r\n");
+        let mut buffer = vec![0; n];
+        self.stdout.read_exact(&mut buffer).unwrap();
+        serde_json::from_slice(&buffer).unwrap()
+    }
+    fn notify(&mut self, m: &str, p: Value) {
+        self.write(&json!({"jsonrpc":"2.0","method":m,"params":p}).to_string());
+    }
+    fn rpc(&mut self, m: &str, p: Value) -> Value {
+        self.write(&json!({"jsonrpc":"2.0","id":"abc","method":m,"params":p}).to_string());
+        let reply = self.read();
+        assert_eq!(reply["id"], "abc", "{reply}");
+        reply
+    }
+    fn call(&mut self, m: &str, p: Value) -> Value {
+        let mut reply = self.rpc(m, p);
+        assert!(reply.get("result").is_some(), "{reply}");
+        reply["result"].take()
+    }
+    fn finish(&mut self) {
+        self.call("shutdown", Value::Null);
+        self.notify("exit", Value::Null);
+        self.child.stdin.take();
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.child.stdin.take();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn rpc_recovery_and_forks() {
+    let mut c = Client::start("serve", false);
+    c.write("{");
+    assert_eq!(c.read()["error"]["code"], -32700);
+    c.write(
+        r#"[{"jsonrpc":"2.0","method":"unknown"},{"jsonrpc":"2.0","method":"unknown","id":0},{}]"#,
+    );
+    let batch = c.read();
+    assert_eq!(batch[0]["error"]["code"], -32601);
+    assert_eq!(batch[1]["error"]["code"], -32600);
+    let first = c.call("tessera/open", json!({"text":"f(x) ← x → sort → take 2"}));
+    assert_eq!(first["revision"], 1);
+    assert!(
+        c.rpc("tessera/edit", json!({"revision":1,"text":"invalid"}))
+            .get("error")
+            .is_some()
+    );
+    assert_eq!(
+        c.rpc(
+            "tessera/edit",
+            json!({"revision":1,"text":"f(x) ← x","certify":"graph"})
+        )["error"]["code"],
+        -32010
+    );
+    let next = c.call(
+        "tessera/edit",
+        json!({"revision":1,"text":"f(x) ← x → sort → take 3"}),
+    );
+    assert_eq!(next["revision"], 2);
+    assert_eq!(next["head"], 1);
+    assert_eq!(next["sharedNodes"], 1);
+    let result = c.call("tessera/run", json!({"revision":1,"input":[4,1,2]}));
+    assert_eq!(result["fields"][0][1], "[1, 2]");
+    let result = c.call(
+        "tessera/run",
+        json!({"revision":2,"input":[4,1,2],"inspect":true}),
+    );
+    assert_eq!(result["fields"][0][1], "[1, 2, 4]");
+    assert_eq!(result["trace"].as_array().unwrap().len(), 3);
+    let change = c.call(
+        "tessera/explainInvalidation",
+        json!({"revision":2,"against":1}),
+    );
+    assert_eq!(change["removed"].as_array().unwrap().len(), 1);
+    assert_eq!(change["added"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        c.call("tessera/findCounterexample", json!({"revision":1}))["found"],
+        true
+    );
+    assert_eq!(
+        c.call("tessera/comparePlans", json!({"revision":2,"against":1}))["status"],
+        "different"
+    );
+    assert!(
+        c.rpc("tessera/promote", json!({"revision":2,"expectedHead":1}))
+            .get("error")
+            .is_some()
+    );
+    c.call("tessera/release", json!({"revision":2}));
+    assert_eq!(
+        c.rpc("tessera/inspectGraph", json!({"revision":2}))["error"]["code"],
+        -32001
+    );
+    c.call("tessera/close", json!({"revision":1}));
+    assert!(
+        c.rpc("tessera/inspectGraph", json!({"revision":1}))
+            .get("error")
+            .is_some()
+    );
+    c.finish();
+}
+
+#[test]
+fn editor_and_agent_share_the_same_document() {
+    let mut c = Client::start("lsp", false);
+    let uri = "untitled:α";
+    assert_eq!(
+        c.rpc("tessera/open", json!({"text":"f(x) ← x"}))["error"]["code"],
+        -32002
+    );
+    let capabilities = c.call("initialize", json!({"capabilities":{}}));
+    assert_eq!(
+        capabilities["capabilities"]["textDocumentSync"]["change"],
+        2
+    );
+    c.notify("initialized", json!({}));
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":"𝑓(x) ← x → sort\r\n"}}),
+    );
+    let diag = c.read();
+    assert_eq!(diag["params"]["diagnostics"], json!([]), "{diag}");
+    let hover = c.call(
+        "textDocument/hover",
+        json!({"textDocument":{"uri":uri},"position":{"line":0,"character":0}}),
+    );
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("Int[]")
+    );
+    let actions = c.call(
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":uri},"context":{}}),
+    );
+    let edit = &actions[0]["edit"]["documentChanges"][0];
+    assert_eq!(edit["textDocument"]["version"], 1, "{actions}");
+    assert!(
+        edit["edits"][0]["newText"]
+            .as_str()
+            .unwrap()
+            .starts_with("ensures ")
+    );
+    let change = |version, changes: Value| json!({"textDocument":{"uri":uri,"version":version},"contentChanges":changes});
+    let range =
+        |start, end| json!({"start":{"line":0,"character":start},"end":{"line":0,"character":end}});
+    c.notify(
+        "textDocument/didChange",
+        change(
+            2,
+            json!([
+                {"range":range(12,16),"text":"reverse"},
+                {"range":range(19,19),"text":" → take 2"}
+            ]),
+        ),
+    );
+    let diag = c.read();
+    assert_eq!(diag["params"]["diagnostics"], json!([]), "{diag}");
+    c.notify(
+        "textDocument/didChange",
+        change(1, json!([{"text":"stale"}])),
+    );
+    let g = c.call("tessera/inspectGraph", json!({"uri":uri,"version":2}));
+    assert_eq!(g["text"], "𝑓(x) ← x → reverse → take 2\r\n");
+    assert_eq!(
+        c.rpc("tessera/inspectGraph", json!({"uri":uri,"version":1}))["error"]["code"],
+        -32801
+    );
+    c.notify(
+        "textDocument/didChange",
+        change(3, json!([{"text":"f(x) ← bogus"}])),
+    );
+    assert_eq!(c.read()["params"]["diagnostics"][0]["severity"], 1);
+    assert!(
+        c.rpc("tessera/inspectGraph", json!({"uri":uri}))
+            .get("error")
+            .is_some()
+    );
+    c.notify(
+        "textDocument/didChange",
+        change(4, json!([{"text":"f(x) ← x"}])),
+    );
+    assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+    let info = c.call("tessera/inspectGraph", json!({"uri":uri}));
+    c.notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}));
+    assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+    assert!(
+        c.rpc("tessera/inspectGraph", json!({"revision":info["revision"]}))
+            .get("error")
+            .is_some()
+    );
+    c.finish();
+}
+
+const SPEC: &str = include_str!("../examples/top-three-seven.spec");
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn certified_branch_promotion() {
+    let mut c = Client::start("serve", true);
+    assert_eq!(
+        c.call("tessera/spec", json!({"spec":SPEC}))["status"],
+        "complete"
+    );
+    let local = c.call(
+        "tessera/synthesize",
+        json!({"spec":SPEC,"strategy":"local","certify":"selection"}),
+    );
+    let joint = c.call(
+        "tessera/synthesize",
+        json!({"spec":SPEC,"revision":1,"certify":"selection"}),
+    );
+    assert_ne!(local["text"], joint["text"]);
+    assert_eq!(joint["head"], 1);
+    assert_eq!(
+        c.call("tessera/certify", json!({"revision":2,"scope":"selection"}))["reused"],
+        true
+    );
+    let compare = c.call(
+        "tessera/comparePlans",
+        json!({"against":1,"revision":2,"input":[2,7,3,6,4,5,1,2]}),
+    );
+    assert_eq!(compare["status"], "agree", "{compare}");
+    assert_eq!(compare["reference"]["fullRankings"], 1);
+    assert_eq!(compare["candidate"]["fullRankings"], 0);
+    let changed = c.call(
+        "tessera/synthesize",
+        json!({"spec":SPEC.replace('7',"8"),"revision":1,"certify":"selection"}),
+    );
+    assert_eq!(changed["revision"], 3);
+    assert!(
+        c.rpc("tessera/promote", json!({"revision":3,"expectedHead":1}))["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Contract review")
+    );
+    assert_eq!(
+        c.call("tessera/promote", json!({"revision":2,"expectedHead":1}))["head"],
+        2
+    );
+    assert_eq!(
+        c.rpc("tessera/promote", json!({"revision":1,"expectedHead":1}))["error"]["code"],
+        -32003
+    );
+    let check = c.call("tessera/check", json!({"revision":2}));
+    assert!(check["checked"].as_u64().unwrap() > 0);
+    assert_eq!(c.call("tessera/check", json!({"revision":2}))["checked"], 0);
+    c.finish();
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn session_round_trips() {
+    let mut c = Client::start("serve", true);
+    let start = Instant::now();
+    let first = c.call(
+        "tessera/synthesize",
+        json!({"spec":SPEC,"certify":"selection"}),
+    );
+    println!("first certification {:?}", start.elapsed());
+    let mut id = first["revision"].as_u64().unwrap();
+    for mode in ["edit", "synthesize"] {
+        let mut times = vec![];
+        for k in 8..39 {
+            let start = Instant::now();
+            let result = if mode == "edit" {
+                c.call("tessera/edit",json!({"revision":id,"text":first["text"].as_str().unwrap().replace('7',&k.to_string()),"certify":"selection"}))
+            } else {
+                c.call("tessera/synthesize",json!({"revision":id,"spec":SPEC.replace('7',&k.to_string()),"certify":"selection"}))
+            };
+            times.push(start.elapsed());
+            id += 1;
+            assert_eq!(result["revision"], id);
+            assert_eq!(result["selectionCertified"], true);
+            assert!(result["sharedNodes"].as_u64().unwrap() >= 2);
+        }
+        times.sort();
+        println!(
+            "{mode}: 31 round trips, median {:?}, p95 {:?}",
+            times[15], times[29]
+        );
+    }
+    c.finish();
+}
