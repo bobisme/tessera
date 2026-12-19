@@ -31,10 +31,10 @@ cargo run -- check examples/prefixes.tes --no-lean
 
 ```text
 Inferred on success:
-  frequent: length = 3, nonempty, distinct
-  smallest: length = 3, nonempty, nondecreasing
-  latest: length = 3, nonempty
-  gains: length = 3, nonempty, elements > 0
+  frequent: length = 3, nonempty, distinct, submultiset of input
+  smallest: length = 3, nonempty, nondecreasing, submultiset of input
+  latest: length = 3, nonempty, submultiset of input
+  gains: length = 3, nonempty, elements > 0, submultiset of input
 ```
 
 Three distinct keys imply at least three input elements. That settles the length checks for `smallest` and `latest`. The input still needs at least three positive entries for `gains`. The interpreter retains all its runtime checks.
@@ -91,6 +91,21 @@ Vectors support `length = N`, `length ≥ N` (also `>=`), `nonempty`, `nondecrea
 `ensures result length = input` says the result has as many elements as the entry input. Two input-only clauses count distinct values or positive entries: `requires input distinct-count ≥ 3` and `requires input positive-count ≥ 3`. For example, `[1, 1, 2, 0]` satisfies both: it has three distinct values and three positive entries.
 
 `check` uses the requirements to infer each promise. Change `sort` to `reverse` above and it finds `[1, 1, 2] → [2, 1, 1]`, violating `nondecreasing`. Both refuted and unconfirmed promises fail `check`, even with `--no-lean`. An inferred promise describes successful returns; arithmetic can still fail. `--find-failure` searches only admitted inputs and reports an inconclusive search if none qualify. [Validation and limits](verification/README.md#spike-6-executable-contracts).
+
+### Specify sorting
+
+```tessera
+ensures result permutation-of input
+ensures result nondecreasing
+
+ascending(xs) ← xs → sort
+```
+
+Run `cargo run -- check examples/sort.tes --find-failure`. With the two declarations removed, `suggest --header` recovers them from the body.
+
+`permutation-of input` preserves every integer and its multiplicity. Reversing the input satisfies that clause but can violate the ordering clause. Filtering before sorting can preserve order while discarding values. Together the two clauses [uniquely determine the sorted result](verification/README.md#spike-8-relational-contracts) on return.
+
+For filters and prefixes, `ensures result submultiset-of input` allows dropping entries. Given `[3, 1, 3]`, it accepts `[3, 3]` and rejects `[1, 1]`. Both relations apply to integer vectors and allow reordering.
 
 ### Check optimization proofs
 

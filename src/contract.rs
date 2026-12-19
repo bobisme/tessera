@@ -26,6 +26,40 @@ pub(crate) struct Clause {
 
 use Predicate::*;
 
+#[test]
+fn relational_oracle() {
+    let graph = crate::parse(include_str!("../examples/sort.tes")).unwrap();
+    let bank = crate::check::inputs(&[i64::MIN, -1, 0, 1, i64::MAX], 4).collect::<Vec<_>>();
+    let mut accepted = 0;
+    for xs in &bank {
+        let mut sorted = xs.clone();
+        sorted.sort_unstable();
+        let mut slots = [Value::Vector(xs.clone()), Value::Vector(vec![])];
+        for ys in &bank {
+            // Independent oracle: compare sorted lists or remove one
+            // matching element at a time, without a frequency table.
+            let mut candidate = ys.clone();
+            candidate.sort_unstable();
+            let mut available = xs.clone();
+            let included = ys.iter().all(|y| {
+                let Some(i) = available.iter().position(|x| x == y) else {
+                    return false;
+                };
+                available.swap_remove(i);
+                true
+            });
+            assert_eq!(submultiset(xs, ys), included);
+            slots[1] = Value::Vector(ys.clone());
+            assert_eq!(graph.contracts[0].holds(&slots), sorted == candidate);
+            let ok = graph.contracts.iter().all(|c| c.holds(&slots));
+            assert_eq!(ok, *ys == sorted, "{xs:?} → {ys:?}");
+            accepted += usize::from(ok);
+        }
+    }
+    assert_eq!(accepted, bank.len());
+    println!("{} pairs, {accepted} accepted", bank.len() * bank.len());
+}
+
 impl std::fmt::Display for Predicate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {

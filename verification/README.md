@@ -160,6 +160,23 @@ The [generated trial](../src/inference/trial.rs) rejected synthesis for 17 detec
 
 On the 24-task corpus, 17 programs yielded new promises, 10 yielded input requirements and 10 had no remaining runtime guards after replay (seven before). Adding `length = input` raised promise coverage from 15 to 17. The experiment uses the same Rust interpreter and inference rules for generation and checking. It provides bounded regression evidence. It cannot establish soundness, the weakest possible input domain, existence of successful inputs, or agreement with the author's intent. Lean's optimization theorems are separate.
 
+## Spike 8: relational contracts
+
+```sh
+cargo run -- check examples/sort.tes --find-failure
+cargo test --release --lib relational_oracle -- --nocapture
+cargo test --release --test relations
+mise x lean@4.36.0 -- lean -DwarningAsError=true verification/SortLaws.lean
+```
+
+For integer lists, `submultiset-of input` means that for every integer the output count is at most the input count. A permutation also requires equal lengths. The [runtime checker](../src/contract.rs) counts the output values and uses the input to discharge each occurrence once. Its auxiliary storage scales with the number of distinct output values. Ordering compares adjacent elements.
+
+The compiler tracks multiplicity bounds from the input through sort, reverse, take, positive filtering and extraction of frequency keys. Equal length upgrades inclusion to a permutation. For example, `requires input distinct` lets the compiler establish that ranking the frequency keys returns a permutation. Elementwise arithmetic loses the multiplicity guarantee even if it preserves length. Synthesis prefers permutation over the weaker length and inclusion promises. The Spike 7 replay now generates 728 promises and 149 requirements, with the same outcomes across 817,930 comparisons.
+
+The [Lean theorem `IntegerContract.specifies_sort`](SortLaws.lean) shows that for every integer list there exists exactly one output accepted by equal length, count inclusion and adjacent nondecreasing order. It connects these predicates to `List.Perm` and `List.Pairwise`, then specializes the earlier result about observations on ties. Lean 4.36 reports `propext`, `Classical.choice` and `Quot.sound`. The theorem is checked separately by the integration suite. It establishes the meaning of the specification; the compiler's inference, termination of a given program and the Rust implementation remain outside that proof. Ordinary `check` invokes Lean only for eligible optimization sites.
+
+The Rust trial enumerates all 609,961 pairs of vectors of length 0–4 over `i64::MIN, -1, 0, 1, i64::MAX`. It checks inclusion against removing one matching occurrence at a time, permutation against sorting both lists, and the combined contract against sorting the input alone. Exactly 781 pairs passed the combined contract, one per input.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

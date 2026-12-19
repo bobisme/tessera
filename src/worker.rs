@@ -140,6 +140,24 @@ impl Worker {
 #[derive(Default)]
 pub struct LeanBackend(Option<Worker>);
 
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn integer_contract_specification() {
+    let output = Command::new(lean())
+        .args(["-DwarningAsError=true", "verification/SortLaws.lean"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{text} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("'IntegerContract.specifies_sort' depends on axioms:"));
+    assert!(!text.contains("sorryAx"));
+}
+
 impl Backend for LeanBackend {
     fn check(&mut self, claims: &[Claim]) -> Result<Batch, String> {
         if self.0.is_none() {

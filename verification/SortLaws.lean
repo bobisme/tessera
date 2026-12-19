@@ -104,3 +104,78 @@ example : ¬ Determines Prod.fst Prod.snd rows := by
 #print axioms replacePlan
 
 end SortLaws
+
+namespace IntegerContract
+
+-- Model the two checks used by Tessera's integer-vector sorting contract.
+def Included (ys xs : List Int) : Prop := ∀ a, ys.count a ≤ xs.count a
+
+theorem permutation_iff (ys xs : List Int) :
+    ys.Perm xs ↔ ys.length = xs.length ∧ Included ys xs := by
+  constructor
+  · exact fun p => ⟨p.length_eq, fun a => Nat.le_of_eq (p.count_eq a)⟩
+  induction ys generalizing xs with
+  | nil =>
+    intro h
+    have : xs = [] := List.length_eq_zero_iff.mp h.1.symm
+    simp [this]
+  | cons y ys ih =>
+    rintro ⟨len, sub⟩
+    have mem : y ∈ xs := List.count_pos_iff.mp
+      (Nat.lt_of_lt_of_le (List.count_pos_iff.mpr (by simp)) (sub y))
+    apply List.Perm.trans _ (List.perm_cons_erase mem).symm
+    apply List.Perm.cons
+    apply ih
+    constructor
+    · rw [List.length_erase_of_mem mem, ← len]
+      simp
+    · intro a
+      have h := sub a
+      rw [List.count_cons] at h
+      rw [List.count_erase]
+      cases e : y == a <;> simp [e] at h ⊢ <;> omega
+
+def Adjacent : List Int → Prop
+  | [] | [_] => True
+  | a :: b :: rest => a ≤ b ∧ Adjacent (b :: rest)
+
+theorem adjacent_iff (ys : List Int) :
+    Adjacent ys ↔ ys.Pairwise (· ≤ ·) := by
+  induction ys with
+  | nil => simp [Adjacent]
+  | cons a ys ih =>
+    cases ys with
+    | nil => simp [Adjacent]
+    | cons b rest =>
+      rw [List.pairwise_cons, Adjacent, ih]
+      constructor
+      · rintro ⟨ab, tail⟩
+        refine ⟨?_, tail⟩
+        intro c hc
+        rcases List.mem_cons.mp hc with rfl | h
+        · exact ab
+        · exact Int.le_trans ab ((List.pairwise_cons.mp tail).1 c h)
+      · exact fun h => ⟨h.1 b (by simp), h.2⟩
+
+def Accepts (xs ys : List Int) : Prop :=
+  (ys.length = xs.length ∧ Included ys xs) ∧ Adjacent ys
+
+theorem legal_iff (xs ys : List Int) :
+    Accepts xs ys ↔ SortLaws.Legal id xs ys := by
+  simp [Accepts, ← permutation_iff, adjacent_iff, SortLaws.Legal]
+
+-- Every input admits exactly one accepted output, including repeated keys.
+theorem specifies_sort (xs : List Int) :
+    ∃ result, ∀ ys, Accepts xs ys ↔ ys = result := by
+  obtain ⟨result, ok⟩ := SortLaws.realizable id xs
+  refine ⟨result, fun ys => ?_⟩
+  rw [legal_iff]
+  constructor
+  · intro h
+    have same := SortLaws.sufficient id id xs (fun _ _ _ _ eq => eq) ys result h ok
+    simpa using same
+  · rintro rfl
+    exact ok
+
+#print axioms specifies_sort
+end IntegerContract
