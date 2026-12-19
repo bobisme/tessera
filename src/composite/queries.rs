@@ -78,6 +78,7 @@ impl Cache {
 }
 
 pub struct Live<'a> {
+    linear: Option<recurrence::Index<'a>>,
     program: &'a Program,
     xs: Vec<i64>,
     hints: Workload,
@@ -123,6 +124,10 @@ impl Program {
             cache.update(x, 1);
         }
         Live {
+            linear: self.recurrences.as_ref().and_then(|p| {
+                self.input.check(&xs).ok()?;
+                p.index(&xs, Workload { bytes, ..hints })
+            }),
             program: self,
             xs,
             hints,
@@ -208,16 +213,50 @@ impl Live<'_> {
         self.cache.ranks.len()
     }
     pub fn values(&self) -> Result<String, String> {
+        if let Some(index) = &self.linear {
+            return Ok(self.program.render_linear(index.values()));
+        }
         self.program.evaluate(&self.xs, Some(&self.cache))
     }
+    /// Difference order and maximum rows touched per point edit, when indexed.
+    pub fn recurrence(&self) -> Option<(usize, usize)> {
+        self.linear.as_ref().map(|index| index.shape())
+    }
+    /// Commit one checked edit without requesting the entire output vector.
+    pub fn edit(&mut self, i: usize, x: i64) -> Result<(), String> {
+        if let Some(index) = &mut self.linear
+            && self.program.recurrences.as_ref().unwrap().admits(x)
+            && self
+                .program
+                .input
+                .range
+                .is_none_or(|(lo, hi)| (lo..=hi).contains(&x))
+        {
+            let old = self.xs.get_mut(i).ok_or("edit index out of bounds")?;
+            index.change(i, *old, x);
+            *old = x;
+            return Ok(());
+        }
+        self.replay_edit(i, x).map(drop)
+    }
     pub fn replace(&mut self, i: usize, x: i64) -> Result<String, String> {
+        if self.linear.is_some() {
+            self.edit(i, x)?;
+            return self.values();
+        }
+        self.replay_edit(i, x)
+    }
+    fn replay_edit(&mut self, i: usize, x: i64) -> Result<String, String> {
         let old = *self.xs.get(i).ok_or("edit index out of bounds")?;
+        self.linear = None;
         self.xs[i] = x;
         self.cache.update(old, -1);
         self.cache.update(x, 1);
         let result = self.values();
-        if result.is_err() {
-            self.xs[i] = old;
+        if result.is_err() || self.program.recurrences.is_some() {
+            if result.is_err() {
+                self.xs[i] = old;
+            }
             *self = self.program.live(std::mem::take(&mut self.xs), self.hints);
         }
         result

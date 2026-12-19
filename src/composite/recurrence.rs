@@ -1,7 +1,7 @@
 //! Compile a linear chain into a polynomial in the forward shift E.
 //! Multiplying by (1-E)^d can make a dense polynomial sparse. Recover
 //! the output with d suffix scans, starting at the zero-extended tail.
-use super::{Graph, Op, stages::Stage};
+use super::{Graph, Op, Workload, stages::Stage};
 use Stage::{Lag, Window};
 
 const MAX_ORDER: usize = 6;
@@ -17,6 +17,32 @@ pub(super) struct Plans {
     pub candidates: Vec<Candidate>,
     pub shrink: usize,
     limit: u64,
+}
+
+pub(super) struct Index<'a> {
+    plan: &'a Candidate,
+    rows: Vec<i128>,
+    len: usize,
+}
+
+impl Index<'_> {
+    pub fn shape(&self) -> (usize, usize) {
+        (self.plan.order, self.plan.taps.len())
+    }
+    pub fn values(&self) -> Vec<i64> {
+        self.plan.decode(self.len, self.rows.iter().copied())
+    }
+    // Input j occurs in row j-k with multiplier c, once for each tap (k,c).
+    pub fn change(&mut self, j: usize, old: i64, new: i64) {
+        let delta = new as i128 - old as i128;
+        for &(k, c) in &self.plan.taps {
+            if let Some(i) = j.checked_sub(k)
+                && let Some(row) = self.rows.get_mut(i)
+            {
+                *row += delta * c as i128;
+            }
+        }
+    }
 }
 
 impl Plans {
@@ -105,7 +131,7 @@ impl Plans {
         x.unsigned_abs() <= self.limit
     }
 
-    pub fn best(&self, n: usize) -> Option<&Candidate> {
+    fn direct_cost(&self, n: usize) -> u128 {
         let mut len = n;
         let mut direct = 0u128;
         for &s in &self.stages {
@@ -117,10 +143,44 @@ impl Plans {
             len = len.saturating_sub(loss);
             direct += len as u128 * work as u128;
         }
+        direct
+    }
+
+    pub fn best(&self, n: usize) -> Option<&Candidate> {
+        let len = n.saturating_sub(self.shrink);
         self.candidates
             .iter()
             .min_by_key(|c| c.cost(n, len))
-            .filter(|c| c.cost(n, len) < direct)
+            .filter(|c| c.cost(n, len) < self.direct_cost(n))
+    }
+
+    pub fn index(&self, xs: &[i64], h: Workload) -> Option<Index<'_>> {
+        let n = xs.len();
+        let len = n.saturating_sub(self.shrink);
+        if len == 0 || h.reads == 0 {
+            return None;
+        }
+        let rebuild = self
+            .best(n)
+            .map_or_else(|| self.direct_cost(n), |c| c.cost(n, len));
+        let baseline = rebuild.saturating_mul(h.reads as u128 + h.edits as u128);
+        let cost = |c: &Candidate| {
+            let rows = c.rows(n, len) as u128;
+            let setup = n as u128 + rows * 2 * c.taps.len() as u128;
+            let edits = h.edits as u128 * 2 * c.taps.len() as u128;
+            let reads = (rows * (1 + c.order) as u128).saturating_mul(h.reads as u128);
+            (setup + edits).saturating_add(reads)
+        };
+        let plan = self
+            .candidates
+            .iter()
+            .filter(|c| c.rows(n, len) <= h.bytes / size_of::<i128>())
+            .min_by_key(|c| cost(c))?;
+        if cost(plan) >= baseline || !xs.iter().all(|&x| self.admits(x)) {
+            return None;
+        }
+        let rows = (0..plan.rows(n, len)).map(|i| plan.dot(xs, i)).collect();
+        Some(Index { plan, rows, len })
     }
 
     pub fn run(&self, xs: &[i64]) -> Option<Vec<i64>> {
