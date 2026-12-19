@@ -1,0 +1,2 @@
+multiply : Matrix Real m k × Matrix Real k n → Matrix Real m n
+multiply(a,b) ← einsum[ik,kj→ij](a,b)

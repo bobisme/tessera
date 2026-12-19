@@ -448,6 +448,9 @@ fn build_native(args: &[String]) -> Result<String, String> {
     let text = fs::read_to_string(source).map_err(|e| format!("{source}: {e}"))?;
     let graph = tessera::composite::Program::parse(&text).map_err(|e| format!("{source}: {e}"))?;
     let code = if let Some(file) = profile {
+        if graph.real_inputs() {
+            return Err("training requires integer inputs".into());
+        }
         let xs = read_input(file)?;
         let plan = tessera::composite::Program::train(&[(&graph, &xs)])?[0];
         eprintln!("Selected {plan:?} for {} training elements", xs.len());
@@ -491,6 +494,14 @@ fn execute() -> Result<String, String> {
     {
         let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
         let program = tessera::composite::Program::parse(&source)?;
+        if program.real_inputs() {
+            return real_input(
+                &program,
+                rest.first().map_or("-", String::as_str),
+                dims,
+                cmd == "inspect",
+            );
+        }
         let xs = read_input(rest.first().map_or("-", String::as_str))?;
         return if cmd == "inspect" {
             program.inspect_dims(&xs, dims)
@@ -539,6 +550,9 @@ fn execute() -> Result<String, String> {
             ("plan", None) => Ok(mixed.explain()),
             ("plan", Some("--rust")) => mixed.rust(),
             ("plan", Some("--lean")) => tessera::composite::Program::algebra(&[mixed]),
+            (cmd @ ("run" | "inspect"), _) if mixed.real_inputs() => {
+                real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect")
+            }
             ("run", _) => mixed.run(&read_input(arg.unwrap_or("-"))?),
             ("inspect", _) => mixed.inspect(&read_input(arg.unwrap_or("-"))?),
             _ => Err("unsupported command for composite graph".into()),
@@ -597,6 +611,31 @@ fn execute() -> Result<String, String> {
         .map_err(|e| format!("{path}: {e}"))
 }
 
+fn real_input(
+    p: &tessera::composite::Program,
+    file: &str,
+    dims: &str,
+    inspect: bool,
+) -> Result<String, String> {
+    let raw = if file == "-" {
+        io::read_to_string(io::stdin())
+    } else {
+        fs::read_to_string(file)
+    }
+    .map_err(|e| format!("input {file}: {e}"))?;
+    let xs = raw
+        .split_whitespace()
+        .map(|s| {
+            s.parse::<f64>()
+                .map_err(|_| format!("expected Real, got '{s}'"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if inspect {
+        p.inspect_real(&xs, dims)
+    } else {
+        p.run_real(&xs, dims)
+    }
+}
 fn read_input(file: &str) -> Result<Vec<i64>, String> {
     let raw = match file {
         "-" => io::read_to_string(io::stdin()),

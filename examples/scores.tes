@@ -1,0 +1,2 @@
+scores : Array Real [b,q,d] × Array Real [b,k,d] → Array Real [b,q,k]
+scores(query, key) ← einsum[bqd,bkd→bqk](query, key)

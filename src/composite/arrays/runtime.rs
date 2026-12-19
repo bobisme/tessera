@@ -81,10 +81,136 @@ fn bind(inputs: &[&[&str]], count: usize, bindings: &str) -> ResultOf<Bindings> 
 }
 
 #[derive(Clone)]
-struct Tensor {
+struct Tensor<T> {
     shape: Vec<usize>,
     strides: Vec<usize>,
-    data: Rc<Vec<i64>>,
+    data: Rc<Vec<T>>,
+}
+
+trait Element: Copy + Default + fmt::Display {
+    const NAME: &'static str;
+    fn validate(xs: &[Self], range: Option<(i64, i64)>) -> ResultOf<()>;
+    fn checked_add(self, b: Self) -> Option<Self>;
+    fn checked_sub(self, b: Self) -> Option<Self>;
+    fn checked_mul(self, b: Self) -> Option<Self>;
+    fn checked_abs(self) -> Option<Self>;
+    fn signum(self) -> Self;
+    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> ResultOf<Tensor<Self>>;
+}
+impl Element for i64 {
+    const NAME: &'static str = "Int";
+    fn validate(xs: &[Self], range: Option<(i64, i64)>) -> ResultOf<()> {
+        if let Some((l, h)) = range
+            && xs.iter().any(|x| !(l..=h).contains(x))
+        {
+            return Err(format!("input outside [{l}, {h}]"));
+        }
+        Ok(())
+    }
+    fn checked_add(self, b: Self) -> Option<Self> {
+        self.checked_add(b)
+    }
+    fn checked_sub(self, b: Self) -> Option<Self> {
+        self.checked_sub(b)
+    }
+    fn checked_mul(self, b: Self) -> Option<Self> {
+        self.checked_mul(b)
+    }
+    fn checked_abs(self) -> Option<Self> {
+        self.checked_abs()
+    }
+    fn signum(self) -> Self {
+        self.signum()
+    }
+    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> ResultOf<Tensor<Self>> {
+        a.integer_product(b, fast)
+    }
+}
+fn finite(x: f64) -> Option<f64> {
+    x.is_finite().then_some(x)
+}
+impl Element for f64 {
+    const NAME: &'static str = "Real";
+    fn validate(xs: &[Self], _: Option<(i64, i64)>) -> ResultOf<()> {
+        if xs.iter().all(|x| x.is_finite()) {
+            Ok(())
+        } else {
+            Err("non-finite Real input".into())
+        }
+    }
+    fn checked_add(self, b: Self) -> Option<Self> {
+        finite(self + b)
+    }
+    fn checked_sub(self, b: Self) -> Option<Self> {
+        finite(self - b)
+    }
+    fn checked_mul(self, b: Self) -> Option<Self> {
+        finite(self * b)
+    }
+    fn checked_abs(self) -> Option<Self> {
+        Some(self.abs())
+    }
+    fn signum(self) -> Self {
+        if self == 0.0 { 0.0 } else { self.signum() }
+    }
+    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> ResultOf<Tensor<Self>> {
+        let axis = a.shape.len() - 2;
+        let (m, k, n) = (a.shape[axis], a.shape[axis + 1], b.shape[axis + 1]);
+        let mut d = a.shape.clone();
+        d[axis + 1] = n;
+        let mut out = vec![0.; volume(&d)?];
+        if k == 0 || out.is_empty() {
+            return Tensor::new(d, out);
+        }
+        for batch in 0..volume(&d[..axis])? {
+            let left = a.offset(batch * m * k);
+            let right = b.offset(batch * k * n);
+            if fast && a.strides[axis..] == [k, 1] && b.strides[axis..] == [n, 1] {
+                let lhs = &a.data[left..left + m * k];
+                let rhs = &b.data[right..right + k * n];
+                let block = &mut out[batch * m * n..(batch + 1) * m * n];
+                for (row, dst) in lhs.chunks_exact(k).zip(block.chunks_exact_mut(n)) {
+                    for (&x, src) in row.iter().zip(rhs.chunks_exact(n)) {
+                        for (v, &y) in dst.iter_mut().zip(src) {
+                            *v += x * y;
+                        }
+                    }
+                }
+                if block.iter().any(|v| !v.is_finite()) {
+                    return Err("non-finite matrix product".into());
+                }
+                continue;
+            }
+            for i in 0..m {
+                let row = left + i * a.strides[axis];
+                let start = (batch * m + i) * n;
+                let dst = &mut out[start..start + n];
+                if fast && b.strides[axis + 1] == 1 {
+                    // Independent columns, sequential terms. Infinity or NaN
+                    // cannot become finite again through further additions.
+                    for t in 0..k {
+                        let x = a.data[row + t * a.strides[axis + 1]];
+                        let base = right + t * b.strides[axis];
+                        for (v, &y) in dst.iter_mut().zip(&b.data[base..base + n]) {
+                            *v += x * y;
+                        }
+                    }
+                    if dst.iter().any(|v| !v.is_finite()) {
+                        return Err("non-finite matrix product".into());
+                    }
+                } else {
+                    for (j, v) in dst.iter_mut().enumerate() {
+                        for t in 0..k {
+                            let x = a.data[row + t * a.strides[axis + 1]];
+                            let y = b.data[right + t * b.strides[axis] + j * b.strides[axis + 1]];
+                            *v = finite(*v + x * y).ok_or("non-finite matrix product")?;
+                        }
+                    }
+                }
+            }
+        }
+        Tensor::new(d, out)
+    }
 }
 
 fn strides(d: &[usize]) -> Vec<usize> {
@@ -142,8 +268,8 @@ fn dense_product(a: &[i64], b: &[i64], dst: &mut [i64], k: usize, n: usize, _nar
         }
     }
 }
-impl Tensor {
-    fn new(shape: Vec<usize>, data: Vec<i64>) -> ResultOf<Self> {
+impl<T: Element> Tensor<T> {
+    fn new(shape: Vec<usize>, data: Vec<T>) -> ResultOf<Self> {
         if volume(&shape)? != data.len() {
             return Err(format!(
                 "shape {shape:?} incompatible with {} elements",
@@ -157,7 +283,7 @@ impl Tensor {
         })
     }
     fn input(
-        xs: &[i64],
+        xs: &[T],
         start: &mut usize,
         d: &[&str],
         env: &Bindings,
@@ -166,11 +292,7 @@ impl Tensor {
         let shape = resolve(d, env)?;
         let end = *start + volume(&shape)?;
         let slice = xs.get(*start..end).ok_or("missing array data")?;
-        if let Some((l, h)) = range
-            && slice.iter().any(|x| !(l..=h).contains(x))
-        {
-            return Err(format!("input outside [{l}, {h}]"));
-        }
+        T::validate(slice, range)?;
         *start = end;
         Self::new(shape, slice.to_vec())
     }
@@ -182,7 +304,7 @@ impl Tensor {
         }
         off
     }
-    fn values(&self) -> impl Iterator<Item = i64> + '_ {
+    fn values(&self) -> impl Iterator<Item = T> + '_ {
         let dense = self.strides == strides(&self.shape);
         (0..self.data.len()).map(move |i| self.data[if dense { i } else { self.offset(i) }])
     }
@@ -284,7 +406,7 @@ impl Tensor {
     fn sum(&self) -> ResultOf<Self> {
         let s = self
             .values()
-            .try_fold(0i64, i64::checked_add)
+            .try_fold(T::default(), T::checked_add)
             .ok_or("sum overflow")?;
         Self::new(vec![], vec![s])
     }
@@ -294,7 +416,7 @@ impl Tensor {
         let mut steps = self.strides.clone();
         let stride = steps.remove(axis);
         let n = volume(&d)?;
-        let mut out = vec![0i64; n];
+        let mut out = vec![T::default(); n];
         if fast && self.strides == strides(&self.shape) && k > 0 && n > 0 {
             let inner = volume(&self.shape[axis + 1..])?;
             for (block, acc) in self
@@ -326,6 +448,114 @@ impl Tensor {
         Self::new(d, out)
     }
     fn matmul(&self, r: &Self, fast: bool) -> ResultOf<Self> {
+        T::product(self, r, fast)
+    }
+}
+// Output axes first, then reduced axes in first-occurrence order.
+// Repeated labels share one coordinate, including diagonals.
+fn layout<D: Clone + Eq>(
+    labels: &[&str],
+    shapes: &[&[D]],
+    out: &str,
+) -> ResultOf<(Vec<u8>, Vec<D>)> {
+    let mut keys = out.as_bytes().to_vec();
+    for (i, key) in keys.iter().enumerate() {
+        if keys[..i].contains(key) || !labels.iter().any(|s| s.as_bytes().contains(key)) {
+            return Err("einsum output labels must be unique and present in inputs".into());
+        }
+    }
+    let mut dims = vec![None; keys.len()];
+    for (s, d) in labels.iter().zip(shapes) {
+        if s.len() != d.len() {
+            return Err(format!("einsum labels {s} do not match rank {}", d.len()));
+        }
+        for (c, k) in s.bytes().zip(*d) {
+            if let Some(i) = keys.iter().position(|&x| x == c) {
+                if dims[i].as_ref().is_some_and(|v| v != k) {
+                    return Err(format!("einsum dimension mismatch for {}", c as char));
+                }
+                dims[i] = Some(k.clone());
+            } else {
+                keys.push(c);
+                dims.push(Some(k.clone()));
+            }
+        }
+    }
+    Ok((keys, dims.into_iter().flatten().collect()))
+}
+impl<T: Element> Tensor<T> {
+    fn contract(&self, r: Option<&Self>, labels: &[&str], out: &str, fast: bool) -> ResultOf<Self> {
+        let mut operands = vec![self];
+        operands.extend(r);
+        let shapes = operands
+            .iter()
+            .map(|x| x.shape.as_slice())
+            .collect::<Vec<_>>();
+        let (keys, d) = layout(labels, &shapes, out)?;
+        let mut steps = vec![[0usize; 2]; keys.len()];
+        for (j, (v, s)) in operands.iter().zip(labels).enumerate() {
+            for (c, step) in s.bytes().zip(&v.strides) {
+                steps[keys.iter().position(|&k| k == c).unwrap()][j] += step;
+            }
+        }
+        let (shape, red) = d.split_at(out.len());
+        let mut data = vec![T::default(); volume(shape)?];
+        if data.is_empty() || red.contains(&0) {
+            return Self::new(shape.to_vec(), data);
+        }
+        let terms = volume(red)?;
+        let mut coord = vec![0; keys.len()];
+        let mut pos = [0usize, 0];
+        let dot = r.filter(|_| fast && red.len() == 1 && steps[out.len()] == [1, 1]);
+        for acc in &mut data {
+            if let Some(y) = dot {
+                let lhs = &self.data[pos[0]..pos[0] + terms];
+                let rhs = &y.data[pos[1]..pos[1] + terms];
+                for (&a, &b) in lhs.iter().zip(rhs) {
+                    *acc = acc
+                        .checked_add(a.checked_mul(b).ok_or("einsum product overflow")?)
+                        .ok_or("einsum sum overflow")?;
+                }
+                advance(&mut coord[..out.len()], shape, &steps, &mut pos);
+                continue;
+            }
+            for _ in 0..terms {
+                let x = self.data[pos[0]];
+                let term = if let Some(y) = r {
+                    x.checked_mul(y.data[pos[1]])
+                        .ok_or("einsum product overflow")?
+                } else {
+                    x
+                };
+                *acc = if red.is_empty() {
+                    term
+                } else {
+                    acc.checked_add(term).ok_or("einsum sum overflow")?
+                };
+                advance(&mut coord, &d, &steps, &mut pos);
+            }
+        }
+        Self::new(shape.to_vec(), data)
+    }
+}
+// Advance one mixed-radix index without building the outer product.
+fn advance(coord: &mut [usize], d: &[usize], steps: &[[usize; 2]], pos: &mut [usize; 2]) {
+    for i in (0..d.len()).rev() {
+        coord[i] += 1;
+        if coord[i] < d[i] {
+            for (p, s) in pos.iter_mut().zip(steps[i]) {
+                *p += s
+            }
+            break;
+        }
+        coord[i] = 0;
+        for (p, s) in pos.iter_mut().zip(steps[i]) {
+            *p -= (d[i] - 1) * s
+        }
+    }
+}
+impl Tensor<i64> {
+    fn integer_product(&self, r: &Self, fast: bool) -> ResultOf<Self> {
         let a = self.shape.len() - 2;
         if r.shape.len() != a + 2
             || self.shape[..a] != r.shape[..a]
@@ -390,9 +620,14 @@ impl Tensor {
         Self::new(d, out)
     }
 }
-impl fmt::Display for Tensor {
+impl<T: Element> fmt::Display for Tensor<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fn show(v: &Tensor, f: &mut fmt::Formatter<'_>, axis: usize, at: usize) -> fmt::Result {
+        fn show<T: Element>(
+            v: &Tensor<T>,
+            f: &mut fmt::Formatter<'_>,
+            axis: usize,
+            at: usize,
+        ) -> fmt::Result {
             if axis == v.shape.len() {
                 return write!(f, "{}", v.data[at]);
             }

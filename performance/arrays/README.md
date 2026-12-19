@@ -50,3 +50,27 @@ rectangular products, plus empty axes, overflow and stride cases. This
 experiment is separate from the [frozen vector trial](../frozen/PROTOCOL.md).
 In a [single regression run](vector-regression.tsv) all 50 vector programs
 matched and stayed within 2× of Rust, with 31 wins and median ratio 0.897.
+
+## Real contractions, spikes 67–70
+
+`taskset -c 8 cargo run -q --example array_bench -- --real` uses the same
+seven shapes and timing protocol, with inputs divided by seven in `f64`.
+It computes `sum (einsum[ik,kj→ij](a,b))`. The compiler recognizes the
+matrix product. These numbers cover that schedule only. The general
+strided contraction and query–key scores have separate correctness tests.
+
+| m × k × n | Rust µs | Native Tessera µs | Native / Rust |
+|---|---:|---:|---:|
+| 8 × 8 × 8 | 0.247 | 0.814 | 3.291 |
+| 32 × 32 × 32 | 4.141 | 6.464 | 1.561 |
+| 48 × 127 × 64 | 35.862 | 41.078 | 1.145 |
+| 128 × 128 × 128 | 122.369 | 235.544 | 1.925 |
+| 192 × 128 × 256 | 359.039 | 600.715 | 1.673 |
+| 65 × 97 × 79 | 43.352 | 61.442 | 1.417 |
+| 80 × 95 × 112 | 66.867 | 82.944 | 1.240 |
+
+In this [single trial](tensor-dense.tsv), Rust won every shape. Tessera
+includes dimension binding, input copies and finite checks. Both use
+ordered multiplication and addition. The [integer rerun](real-integer.tsv)
+retained five wins. The [frozen regression](real-vector-regression.tsv)
+retained 50/50 within 2×, with 32 wins and a median ratio of 0.900.

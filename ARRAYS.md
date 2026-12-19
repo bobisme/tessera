@@ -44,7 +44,8 @@ the count, input ranges and dimension names. For file input use
 
 The signature determines rank at compile time. `Array Int [b,m,n]` has three
 axes, `Matrix Int m n` abbreviates rank two, and `Vec Int n` has one axis.
-Inputs can also use `UInt8` or `Int[lo..hi]`. Results use `Int` elements.
+Inputs can also use `UInt8` or `Int[lo..hi]` and produce `Int` results.
+Use `Real` throughout a signature for finite double-precision arrays.
 Use `_` for any extent in an output annotation. All axes are zero-based.
 
 | Expression | Effect |
@@ -58,6 +59,7 @@ Use `_` for any extent in an output annotation. All axes are zero-based.
 | `x + y`, `x - y`, `x × y` | Elementwise arithmetic. Align trailing axes, expanding missing axes and literal singleton axes. |
 | `x²`, `x → sign`, `x → abs` | Elementwise integer operations. |
 | `x @ y` | Matrix product on the final two axes. Any leading batch dimensions must match. |
+| `einsum[ij,jk→ik](x,y)` | Multiply and sum over `j`. Axis labels specify alignment and output order. |
 
 `@` shares multiplication precedence. Use parentheses around pipeline
 operands. Shape equalities use the same symbol or integer in corresponding
@@ -67,7 +69,57 @@ count and can infer a single `_` by exact division. Empty axes are legal:
 their sums are zero, and empty arrays print as `[]`. `inspect` preserves
 the dimensions when the printed values alone are ambiguous.
 
-### Examples
+## Real arrays and contractions
+
+The [scores example](examples/scores.tes) takes a batch of queries and keys.
+Each query has `d` features. The result contains one dot product for each
+query–key pair in the same batch.
+
+```tessera
+scores : Array Real [b,q,d] × Array Real [b,k,d] → Array Real [b,q,k]
+scores(query, key) ← einsum[bqd,bkd→bqk](query, key)
+```
+
+```sh
+echo '1 2 3 4 5 6 7 8' | cargo run -q -- run examples/scores.tes --dims b=1,q=2,k=2
+# ⟨result: [[[17, 23], [39, 53]]]⟩
+echo '1.5 3 4 -0.25' | cargo run -q -- run examples/trace.tes --dims n=2
+# ⟨result: 1.25⟩
+```
+
+`einsum` accepts one or two array expressions. Each ASCII letter names one
+axis locally, independent of the dimension names in the signature. Matching
+letters must have equal extents. The output lists distinct input labels in
+the desired order. Omit a label to sum over it. An empty output gives a
+scalar. Both integer and real arrays support these forms:
+
+| Expression | Calculation |
+|---|---|
+| `einsum[ii→i](a)` | Diagonal |
+| `einsum[ii→](a)` | Trace |
+| `einsum[i,j→ij](a,b)` | Outer product |
+| `einsum[ijk,kjl→li](a,b)` | Sum products over `j`, then `k` as the inner loop |
+| `einsum[ik,kj→ij](a,b)` | Matrix multiplication, lowered to the same kernel as `@` |
+
+Reduction axes run in first-appearance order from outermost to innermost,
+with increasing indices and a zero initial accumulator. With no reduction
+the term is returned directly, preserving signed zero. Empty sums give zero.
+Real arithmetic uses `f64` with separate multiplication and addition, without
+reassociation. Non-finite inputs and arithmetic results fail. Dense matrix
+products can check for non-finite values after accumulation because further
+additions cannot restore a finite result. Underflow follows IEEE rounding.
+
+Use `Program::run_real`, `reference_real` or `inspect_real` with `&[f64]`
+and the dimension string. Generated real kernels take `&[f64]` too.
+`build --train` currently requires integer inputs.
+
+[Lean](verification/Tensors.lean) checks the row schedule for an arbitrary
+ordered update, diagonal stride arithmetic and a conditional theorem for
+persistent failures. The floating-point premise and Rust code are outside
+the proof. Run `mise x lean@4.36.0 -- cargo test --test tensors -- --include-ignored`
+for differential tests, standalone builds and a reversed-order mutation.
+
+### More examples
 
 - [Gram matrix](examples/gram.tes): `(x → transpose) @ x` computes all
   column dot products. The [batched form](examples/batches.tes) computes
@@ -95,7 +147,7 @@ uses shared storage with per-axis strides. Swaps are views; reshape copies
 when the logical order differs from the stored order. Reference execution
 materializes swaps and checks each dot product one term at a time.
 
-The faster matrix paths require `k × maxAbs(a) × maxAbs(b) ≤ Int.max`.
+The faster integer matrix paths require `k × maxAbs(a) × maxAbs(b) ≤ Int.max`.
 This covers products and every partial sum. If the bound fails, execution
 replays checked arithmetic, which can still succeed. On AVX-512F, contiguous
 matrices with signed 32-bit magnitudes and complete 4×16 output tiles can
@@ -109,8 +161,9 @@ implementation, dimension solver and SIMD instructions remain outside
 these proofs. Run the [tests](tests/arrays.rs) including a rejected
 mutation with `mise x lean@4.36.0 -- cargo test --test arrays -- --include-ignored`.
 
-This experimental fragment accepts one or two integer arrays, up to eight
+This experimental fragment accepts one or two arrays of the same numeric kind, up to eight
 axes and 16,777,216 elements per array (zero extents count as one for the
 allocation limit). The operation table above defines the supported subset.
-Real tensors, general shape equations, arbitrary-rank polymorphism, graph
+Contractions limit the product of reduced extents to 16,777,216 terms per
+output. Mixed integer/real operations, general shape equations, arbitrary-rank polymorphism, graph
 certification and training on explicitly bound dimensions remain open.

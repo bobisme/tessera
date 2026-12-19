@@ -14,12 +14,14 @@ pub(crate) enum ArrayOp {
     Flatten,
     Reshape(Shape),
     Matmul(usize),
+    Contract(Vec<String>, String, Option<usize>),
     Binary(&'static str, usize),
     Unary(&'static str),
     Sum,
 }
 use ArrayOp::*;
 struct Input {
+    real: bool,
     shape: Shape,
     range: Option<(i64, i64)>,
 }
@@ -38,6 +40,10 @@ pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(_, _, sig)| {
         let lhs = sig.split('→').next().unwrap();
         lhs.contains('×')
+            || lhs.split_whitespace().nth(1) == Some("Real")
+            || source
+                .split_once("einsum")
+                .is_some_and(|(_, tail)| tail.trim_start().starts_with('['))
             || matches!(lhs.split_whitespace().next(), Some("Array" | "Matrix"))
             || source.split('→').skip(1).any(|s| {
                 matches!(
@@ -60,8 +66,9 @@ fn axis(s: &str) -> Result<String, String> {
     Err(format!("invalid extent '{s}'"))
 }
 fn shape(s: &str, output: bool) -> Result<Input, String> {
-    if output && s.trim() == "Int" {
+    if output && matches!(s.trim(), "Int" | "Real") {
         return Ok(Input {
+            real: s.trim() == "Real",
             shape: vec![],
             range: None,
         });
@@ -74,10 +81,10 @@ fn shape(s: &str, output: bool) -> Result<Input, String> {
         .trim()
         .split_once(char::is_whitespace)
         .ok_or("expected array dimensions")?;
-    let range = if el == "Int" {
+    let range = if matches!(el, "Int" | "Real") {
         None
     } else if output {
-        return Err("array outputs require Int elements".into());
+        return Err("array outputs require Int or Real elements".into());
     } else {
         Some(types::interval(el).ok_or("expected integer element type")?)
     };
@@ -108,7 +115,11 @@ fn shape(s: &str, output: bool) -> Result<Input, String> {
         })
         .collect::<Result<Shape, _>>()?;
     validate(&shape)?;
-    Ok(Input { shape, range })
+    Ok(Input {
+        shape,
+        range,
+        real: el == "Real",
+    })
 }
 fn validate(d: &Shape) -> Result<(), String> {
     if d.len() > 8 {
@@ -145,6 +156,32 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
     let rank = d.len();
     match op {
         Second => d = inputs[1].shape.clone(),
+        Contract(labels, out, b) => {
+            let mut shapes = vec![a.as_slice()];
+            if let Some(id) = *b {
+                shapes.push(&slots[id]);
+            }
+            let names = labels.iter().map(String::as_str).collect::<Vec<_>>();
+            let (keys, axes) = layout(&names, &shapes, out)?;
+            d = axes[..out.len()].to_vec();
+            // Bijective renamings of a batched matrix product.
+            if let Some(id) = *b
+                && rank >= 2
+                && labels[1].len() == rank
+                && out.len() == rank
+                && keys.len() == rank + 1
+            {
+                let (l, r, o) = (labels[0].as_bytes(), labels[1].as_bytes(), out.as_bytes());
+                let h = rank - 2;
+                if l[..h] == r[..h]
+                    && l[..=h] == o[..=h]
+                    && l[h + 1] == r[h]
+                    && r[h + 1] == o[h + 1]
+                {
+                    *op = Matmul(id);
+                }
+            }
+        }
         Transpose => {
             if rank < 2 {
                 return Err("transpose needs at least two axes".into());
@@ -269,6 +306,10 @@ impl Plan {
         if inputs.len() > 2 {
             return Err("expected one or two array inputs".into());
         }
+        let real = inputs[0].real;
+        if inputs.iter().any(|i| i.real != real) {
+            return Err("mixed Int and Real inputs require an explicit conversion".into());
+        }
         let body = source.lines().skip(line).collect::<Vec<_>>().join("\n");
         if body
             .lines()
@@ -330,9 +371,11 @@ impl Plan {
             return Err("wrong array output count".into());
         }
         for ((name, t), (key, id)) in fields.iter().zip(&outputs) {
-            let expected = shape(t, true)?.shape;
+            let annotation = shape(t, true)?;
+            let expected = annotation.shape;
             let actual = &slots[*id];
             if name.trim() != key
+                || annotation.real != real
                 || expected.len() != actual.len()
                 || expected.iter().zip(actual).any(|(l, r)| l != "_" && l != r)
             {
@@ -340,7 +383,7 @@ impl Plan {
                     "expected {}: {}, inferred {key}: {}",
                     name.trim(),
                     t.trim(),
-                    label(actual)
+                    label(actual).replacen("Int", if real { "Real" } else { "Int" }, 1)
                 ));
             }
         }
@@ -355,6 +398,8 @@ impl Plan {
         ))
     }
     pub fn describe(&self, plan: bool) -> String {
+        let real = self.inputs[0].real;
+        let label = |d: &Shape| label(d).replacen("Int", if real { "Real" } else { "Int" }, 1);
         let args = self
             .inputs
             .iter()
@@ -364,7 +409,11 @@ impl Plan {
                     len: None,
                 }
                 .element();
-                label(&x.shape).replacen("Int", &ty, 1)
+                if real {
+                    label(&x.shape)
+                } else {
+                    label(&x.shape).replacen("Int", &ty, 1)
+                }
             })
             .collect::<Vec<_>>()
             .join(" × ");
@@ -386,6 +435,8 @@ impl Plan {
         for (i, s) in self.steps.iter().enumerate() {
             let note = match s.op {
                 Swap(..) if plan => " (stride view)",
+                Matmul(_) if plan && real => " (ordered f64 row updates or dot products)",
+                Contract(..) if plan => " (ordered strided contraction)",
                 Matmul(_) if plan => {
                     " (guarded AVX-512 4×16 tiles, row updates or checked dot products)"
                 }
@@ -395,6 +446,12 @@ impl Plan {
             };
             let op = match &s.op {
                 Second => "input 2".into(),
+                Contract(labels, out, b) => format!(
+                    "einsum[{}→{out}](%{}{})",
+                    labels.join(","),
+                    s.src,
+                    b.map_or(String::new(), |i| format!(", %{i}"))
+                ),
                 Matmul(b) => format!("%{} @ %{b}", s.src),
                 Binary(op, b) => format!("%{} {op} %{b}", s.src),
                 other => format!("{other:?} %{}", s.src),
@@ -409,7 +466,19 @@ impl Plan {
         }
         text
     }
-    pub fn eval(&self, xs: &[i64], dims: &str, fast: bool, trace: bool) -> Result<String, String> {
+    pub(super) fn eval(&self, xs: &[i64], dims: &str, fast: bool, trace: bool) -> ResultOf<String> {
+        self.evaluate(xs, dims, fast, trace)
+    }
+    fn evaluate<T: Element>(
+        &self,
+        xs: &[T],
+        dims: &str,
+        fast: bool,
+        trace: bool,
+    ) -> Result<String, String> {
+        if self.inputs[0].real != (T::NAME == "Real") {
+            return Err("array input element type mismatch".into());
+        }
         fn refs(s: &Shape) -> Vec<&str> {
             s.iter().map(String::as_str).collect()
         }
@@ -431,6 +500,9 @@ impl Plan {
             let x = &slots[step.src];
             let v = match &step.op {
                 Second => input(1),
+                Contract(labels, out, b) => {
+                    x.contract(b.map(|i| &slots[i]), &refs(labels), out, fast)
+                }
                 Swap(a, b) => x.swap(*a, *b, fast),
                 Reduce(k) => x.reduce(*k, fast),
                 Matmul(b) => x.matmul(&slots[*b], fast),
@@ -447,7 +519,7 @@ impl Plan {
         let mut out = String::new();
         if trace {
             for (i, v) in slots.iter().enumerate() {
-                writeln!(out, "%{i} : Int{:?} = {v}", v.shape).unwrap()
+                writeln!(out, "%{i} : {}{:?} = {v}", T::NAME, v.shape).unwrap()
             }
         }
         let fields = self
@@ -463,6 +535,8 @@ impl Plan {
 impl Plan {
     pub fn rust(&self, fast: bool) -> String {
         let mut code = String::from("#![allow(dead_code,unused_variables)]\nmod array_runtime{\n");
+        let elem = if self.inputs[0].real { "f64" } else { "i64" };
+        writeln!(code, "pub type Scalar={elem};").unwrap();
         code.push_str(include_str!("arrays/runtime.rs"));
         let dims = self
             .inputs
@@ -470,7 +544,7 @@ impl Plan {
             .map(|i| format!("&{:?}", i.shape))
             .collect::<Vec<_>>()
             .join(",");
-        writeln!(code,"pub fn run(xs:&[i64],dims:&str)->ResultOf<String>{{let env=bind(&[{dims}],xs.len(),dims)?;let mut pos=0;").unwrap();
+        writeln!(code,"pub fn run(xs:&[Scalar],dims:&str)->ResultOf<String>{{let env=bind(&[{dims}],xs.len(),dims)?;let mut pos=0;").unwrap();
         for (i, input) in self.inputs.iter().enumerate() {
             writeln!(
                 code,
@@ -483,6 +557,10 @@ impl Plan {
             let x = format!("v{}", s.src);
             let expr = match &s.op {
                 Second => continue,
+                Contract(labels, out, b) => format!(
+                    "contract({},&{labels:?},{out:?},{fast})",
+                    b.map_or("None".into(), |i| format!("Some(&v{i})"))
+                ),
                 Swap(a, b) => format!("swap({a},{b},{fast})"),
                 Reduce(k) => format!("reduce({k},{fast})"),
                 Matmul(b) => format!("matmul(&v{b},{fast})"),
@@ -509,13 +587,14 @@ impl Plan {
             .join(", ");
         writeln!(code, "Ok(format!({:?}))}}}}", format!("⟨{fields}⟩")).unwrap();
         code.push_str(r#"
-pub fn kernel(xs:&[i64])->Option<String>{array_runtime::run(xs,"").ok()}
-pub fn kernel_dims(xs:&[i64],dims:&str)->Result<String,String>{array_runtime::run(xs,dims)}
+use array_runtime::Scalar;
+pub fn kernel(xs:&[Scalar])->Option<String>{array_runtime::run(xs,"").ok()}
+pub fn kernel_dims(xs:&[Scalar],dims:&str)->Result<String,String>{array_runtime::run(xs,dims)}
 fn main()->Result<(),String>{
     let args=std::env::args().skip(1).collect::<Vec<_>>();
     let dims=match args.as_slice(){[]=>"",[flag,d] if flag=="--dims"=>d,_=>return Err("expected --dims m=2,n=3".into())};
     let raw=std::io::read_to_string(std::io::stdin()).map_err(|e|e.to_string())?;
-    let xs=raw.split_whitespace().map(|w|w.parse::<i64>()).collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+    let xs=raw.split_whitespace().map(|w|w.parse::<Scalar>()).collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
     println!("{}",kernel_dims(&xs,dims)?);Ok(())
 }
 "#);
@@ -524,6 +603,24 @@ fn main()->Result<(),String>{
 }
 
 impl Program {
+    pub fn real_inputs(&self) -> bool {
+        self.arrays.as_ref().is_some_and(|p| p.inputs[0].real)
+    }
+    pub fn run_real(&self, xs: &[f64], dims: &str) -> Result<String, String> {
+        self.real_plan()?.evaluate(xs, dims, true, false)
+    }
+    pub fn reference_real(&self, xs: &[f64], dims: &str) -> Result<String, String> {
+        self.real_plan()?.evaluate(xs, dims, false, false)
+    }
+    pub fn inspect_real(&self, xs: &[f64], dims: &str) -> Result<String, String> {
+        self.real_plan()?.evaluate(xs, dims, false, true)
+    }
+    fn real_plan(&self) -> Result<&Plan, String> {
+        self.arrays
+            .as_ref()
+            .filter(|p| p.inputs[0].real)
+            .ok_or("expected Real array signature".into())
+    }
     pub(crate) fn array_types(&self) -> Result<String, String> {
         Ok(self
             .arrays

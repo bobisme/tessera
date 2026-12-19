@@ -2,9 +2,13 @@ mod direct;
 mod native;
 use std::{hint::black_box, time::Instant};
 
-fn rust(xs: &[i64], m: usize, k: usize, n: usize) -> String {
+#[cfg(real)]
+type Scalar = f64;
+#[cfg(not(real))]
+type Scalar = i64;
+fn rust(xs: &[Scalar], m: usize, k: usize, n: usize) -> String {
     let (a, b) = xs.split_at(m * k);
-    let mut result = vec![0i64; m * n];
+    let mut result = vec![Scalar::default(); m * n];
     for (row, out) in a.chunks_exact(k).zip(result.chunks_exact_mut(n)) {
         for (&x, right) in row.iter().zip(b.chunks_exact(n)) {
             for (z, &y) in out.iter_mut().zip(right) {
@@ -12,7 +16,7 @@ fn rust(xs: &[i64], m: usize, k: usize, n: usize) -> String {
             }
         }
     }
-    format!("⟨result: {}⟩", result.iter().sum::<i64>())
+    format!("⟨result: {}⟩", result.iter().sum::<Scalar>())
 }
 fn main() {
     for (m, k, n) in [
@@ -27,7 +31,17 @@ fn main() {
     ] {
         let dims = format!("m={m},k={k},n={n}");
         let xs = (0..m * k + k * n)
-            .map(|i| ((i * 137 + 5) % 61) as i64 - 30)
+            .map(|i| {
+                let x = ((i * 137 + 5) % 61) as i64 - 30;
+                #[cfg(real)]
+                {
+                    x as f64 / 7.
+                }
+                #[cfg(not(real))]
+                {
+                    x
+                }
+            })
             .collect::<Vec<_>>();
         let run = |j| match j {
             0 => rust(black_box(&xs), black_box(m), black_box(k), black_box(n)),

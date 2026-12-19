@@ -4,9 +4,12 @@ use tessera::composite::{NativePlan, Program};
 
 fn main() {
     let dir = tempfile::tempdir().unwrap();
-    let p = Program::parse(
-        "checksum : Matrix Int m k × Matrix Int k n → Int\nchecksum(a,b) ← sum (a @ b)",
-    )
+    let real = std::env::args().nth(1).as_deref() == Some("--real");
+    let p = Program::parse(if real{
+        "checksum : Matrix Real m k × Matrix Real k n → Real\nchecksum(a,b) ← sum (einsum[ik,kj→ij](a,b))"
+    }else{
+        "checksum : Matrix Int m k × Matrix Int k n → Int\nchecksum(a,b) ← sum (a @ b)"
+    })
     .unwrap();
     for (file, plan) in [
         ("direct.rs", NativePlan::Materialized),
@@ -19,8 +22,12 @@ fn main() {
         include_str!("../performance/arrays/bench.rs"),
     )
     .unwrap();
+    let mut rustc = Command::new("rustc");
+    if real {
+        rustc.args(["--cfg", "real"]);
+    }
     assert!(
-        Command::new("rustc")
+        rustc
             .current_dir(dir.path())
             .args(["--edition=2024", "-O", "-Ctarget-cpu=native", "bench.rs"])
             .status()

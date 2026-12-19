@@ -194,6 +194,36 @@ impl<'a> Parser<'a> {
             self.name()?;
             if let Some(&id) = self.names.get(name) {
                 id
+            } else if self.arrays.is_some() && name == "einsum" && self.eat("[") {
+                let mut labels = vec![self.name()?.to_owned()];
+                if self.eat(",") {
+                    labels.push(self.name()?.to_owned());
+                }
+                self.expect("→")?;
+                let output = if self.eat("]") {
+                    String::new()
+                } else {
+                    let s = self.name()?.to_owned();
+                    self.expect("]")?;
+                    s
+                };
+                if !labels
+                    .iter()
+                    .chain([&output])
+                    .all(|s| s.bytes().all(|b| b.is_ascii_alphabetic()))
+                {
+                    return Err(format!("line {line}: einsum labels must be ASCII letters"));
+                }
+                self.expect("(")?;
+                let a = self.pipeline()?;
+                let b = if labels.len() == 2 {
+                    self.expect(",")?;
+                    Some(self.pipeline()?)
+                } else {
+                    None
+                };
+                self.expect(")")?;
+                self.array(a, ArrayOp::Contract(labels, output, b), line)?
             } else if self.products.contains_key(name) {
                 self.expect(".")?;
                 let key = self.name()?;

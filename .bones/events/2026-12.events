@@ -819,5 +819,25 @@
 1797707734143384	tessera-dni	itc:AQ		item.move	bn-2pel	{"reason":"Forward references, named aliases, mean and variance dependencies; reject cycles, missing names and exact inverse rounding. Live Lean session optimized with original equations preserved.","state":"done"}	blake3:L7Hmxub2koy_2iM3DN_ykcFMJ9NWj5Uc6awprB-NtXk
 1797707743138935	tessera-dni	itc:AQ		item.move	bn-14wv	{"state":"doing"}	blake3:fSOl4X0Nxy3Jaclz1_fhrv34hNnKyfNZ6LkOshQK7uo
 1797707743145145	tessera-dni	itc:AQ		item.assign	bn-14wv	{"action":"assign","agent":"tessera-dni"}	blake3:ePzCewenll619X8c75VPdYdMfCNG-lORhkdZ467fYtE
+1797707820757472	tessera-ib5	itc:AQ		item.create	bn-3vnh	{"kind":"goal","labels":["tensors"],"title":"67–70: strict real tensors, general axis contractions, native execution and evidence"}	blake3:kRMSkKDMNA2iebWgnu06Cg3Vf0JXzbdtTsiB-5vRFqU
+1797707834560580	tessera-ib5	itc:AQ		item.create	bn-39dv	{"kind":"task","labels":["tensors"],"parent":"bn-3vnh","title":"67 Strict finite f64 tensor execution"}	blake3:3Flzb_cPoHUhr38iZM_A00za2OVfXMxadI3iIlhFJ8U
+1797707834673919	tessera-ib5	itc:AQ		item.create	bn-ouu1	{"kind":"task","labels":["tensors"],"parent":"bn-3vnh","title":"68 Labelled einsum inference and contractions"}	blake3:jCJcNZg2CKg6Vt6s2LSquz8boRgva029u0V3n9HJ-dw
+1797707834781809	tessera-ib5	itc:AQ		item.create	bn-ykf0	{"kind":"task","labels":["tensors"],"parent":"bn-3vnh","title":"69 Native tensor schedules and CLI"}	blake3:1Vx9wDEGV_eb6CgtRjawUZMlGGAKywQcRcmG7XzR1_8
+1797707834886862	tessera-ib5	itc:AQ		item.create	bn-ttt9	{"kind":"task","labels":["tensors"],"parent":"bn-3vnh","title":"70 Differential tests, proof and measurements"}	blake3:DrT6QHEyzghKcbiJupEFQNEyXZouLQYpt7Vc7fwhRxM
+1797707841010235	tessera-ib5	itc:AQ		item.move	bn-3vnh	{"state":"doing"}	blake3:RN91RCN2idpMwxb6sS7Qdye07Jn6ZQP-vV06-oN4UVE
+1797707841016377	tessera-ib5	itc:AQ		item.assign	bn-3vnh	{"action":"assign","agent":"tessera-ib5"}	blake3:T3zlZ8EAxriYAk8nZr9CM3hCjNds9Q347DbDPmfrLF0
+1797707841017432	tessera-ib5	itc:AQ		item.move	bn-39dv	{"state":"doing"}	blake3:O7rZ0-mUUJaA1pbOo0adRQIe2h8uXThLmln0hSyY684
+1797707841018246	tessera-ib5	itc:AQ		item.assign	bn-39dv	{"action":"assign","agent":"tessera-ib5"}	blake3:0XR8CnKk-PceJ80w6FYQrQmtMy3GW_p8jxBfGfbG0pc
+1797707841018906	tessera-ib5	itc:AQ		item.move	bn-ouu1	{"state":"doing"}	blake3:kDoIKb2VNEcjNs8bxbx8N6bvDrix2XStyfUd_TjwxFM
+1797707841019543	tessera-ib5	itc:AQ		item.assign	bn-ouu1	{"action":"assign","agent":"tessera-ib5"}	blake3:FExIJWA5FVBNKFXb7mW8K4zzXWIGbtaIjJ6-AJ9KI14
+1797707841020139	tessera-ib5	itc:AQ		item.move	bn-ykf0	{"state":"doing"}	blake3:Pr2mWjb4xqYhQOjg1qVKmCp_DAiev3gyjbAqtMPJ9G0
+1797707841020800	tessera-ib5	itc:AQ		item.assign	bn-ykf0	{"action":"assign","agent":"tessera-ib5"}	blake3:DGb2E3kR68LCj7TcM0tVGg4XmKOE5-dfaVZAsCPHD7Y
+1797707841021346	tessera-ib5	itc:AQ		item.move	bn-ttt9	{"state":"doing"}	blake3:1ksJT-kgDgpvI-SxOI6Qi84h3litLxupkMhNaU1RfJk
+1797707841021907	tessera-ib5	itc:AQ		item.assign	bn-ttt9	{"action":"assign","agent":"tessera-ib5"}	blake3:-aAC7dQaogmIu7bTSxm2Z0wIPL_D_2Yp-DNhvpiUcKM
 1797708174855650	tessera-dni	itc:AQ		item.move	bn-14wv	{"reason":"Lean checked linear distance against all reference arithmetic checks; both exports replayed. Isolated release suite 289 passed including nested suites. Clippy and formatting clean.","state":"done"}	blake3:sxr7tn9dUMVvP_FaqDQBlFUzysyM88CaqKMCa1ex6UI
 1797708174858984	tessera-dni	itc:AQ		item.move	bn-s88w	{"reason":"auto-completed: all children of bn-s88w are done","state":"done"}	blake3:Gii-JGiySq_878ldH0ZE79t3LfysUeRNWiaMgohKCcs
+1797708208660362	tessera-ib5	itc:AQ		item.move	bn-39dv	{"reason":"Finite Real tensors and ordered unary/binary einsum implemented. Independent loops, seven generated kernels and Lean schedule laws checked. Measurements in performance/arrays.","state":"done"}	blake3:Zh8ztuYmavzJSAakwQgLR1Mfu08toDZNBcmM-JvtHUk
+1797708208673455	tessera-ib5	itc:AQ		item.move	bn-ouu1	{"reason":"Finite Real tensors and ordered unary/binary einsum implemented. Independent loops, seven generated kernels and Lean schedule laws checked. Measurements in performance/arrays.","state":"done"}	blake3:GuCvqjtA8hLR0vAlFIb1OEAGxNNoyF3lV6YxqREk79U
+1797708208674390	tessera-ib5	itc:AQ		item.move	bn-ykf0	{"reason":"Finite Real tensors and ordered unary/binary einsum implemented. Independent loops, seven generated kernels and Lean schedule laws checked. Measurements in performance/arrays.","state":"done"}	blake3:yGWUtCWvyPs_SJRwWf2bxbgQEOO8Xk0DSqdUo8R6FqU
+1797708208675224	tessera-ib5	itc:AQ		item.move	bn-ttt9	{"reason":"Finite Real tensors and ordered unary/binary einsum implemented. Independent loops, seven generated kernels and Lean schedule laws checked. Measurements in performance/arrays.","state":"done"}	blake3:OGUHWd3b7LnBUpZK66n-NPzWyFCI2KRCFeSkrkL5Aqc
+1797708208676001	tessera-ib5	itc:AQ		item.move	bn-3vnh	{"reason":"auto-completed: all children of bn-3vnh are done","state":"done"}	blake3:0P8wSpDJEiH0-9sLauFFvmvJOEFSX6QmelypFfDzlu0
