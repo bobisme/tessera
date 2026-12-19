@@ -41,9 +41,9 @@ pub struct Worker {
 impl Worker {
     #[cfg(test)]
     pub fn start() -> io::Result<Self> {
-        Self::start_with(&lean())
+        Self::start_with(&lean(), None)
     }
-    fn start_with(bin: &std::path::Path) -> io::Result<Self> {
+    fn start_with(bin: &std::path::Path, cache: Option<&cache::Cache>) -> io::Result<Self> {
         let dir = tempfile::tempdir()?;
         fs::write(
             dir.path().join("StableTop.lean"),
@@ -69,20 +69,30 @@ impl Worker {
                 .env("LEAN_SYSROOT", root.trim());
             cmd
         };
-        let build = command()
-            .args([
-                "-DwarningAsError=true",
-                "-o",
-                "StableTop.olean",
-                "StableTop.lean",
-            ])
-            .output()?;
-        if !build.status.success() {
-            return Err(io::Error::other(format!(
-                "building StableTop: {}{}",
-                String::from_utf8_lossy(&build.stdout),
-                String::from_utf8_lossy(&build.stderr)
-            )));
+        let module = dir.path().join("StableTop.olean");
+        if let Some(bytes) = cache.and_then(cache::Cache::module) {
+            fs::write(&module, bytes)?;
+        } else {
+            let build = command()
+                .args([
+                    "-DwarningAsError=true",
+                    "-o",
+                    "StableTop.olean",
+                    "StableTop.lean",
+                ])
+                .output()?;
+            if !build.status.success() {
+                return Err(io::Error::other(format!(
+                    "building StableTop: {}{}",
+                    String::from_utf8_lossy(&build.stdout),
+                    String::from_utf8_lossy(&build.stderr)
+                )));
+            }
+            if let Some(cache) = cache
+                && let Err(err) = cache.publish_module(&module)
+            {
+                eprintln!("Cannot cache compiled Lean library: {err}");
+            }
         }
         let mut child = command()
             .args(["--run", "Worker.lean"])
@@ -347,7 +357,12 @@ impl Backend for LeanBackend {
         }
         if !missing.is_empty() {
             if self.worker.is_none() {
-                self.worker = Some(Worker::start_with(bin).map_err(|e| e.to_string())?);
+                let modules = if self.fresh {
+                    None
+                } else {
+                    self.cache.as_ref()
+                };
+                self.worker = Some(Worker::start_with(bin, modules).map_err(|e| e.to_string())?);
             }
             let checked = self
                 .worker

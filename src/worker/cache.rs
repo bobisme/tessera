@@ -1,5 +1,5 @@
-//! Local attestations only. Never deserialize a graph, a claim or executable
-//! Lean from disk. The compiler reconstructs the entire expected statement.
+//! The compiler reconstructs each statement. Only authenticated module
+//! bytes from this exact environment may enter a private import directory.
 use super::{Claim, Evidence, allowed_axioms, example, theorem};
 use serde_json::{Value, json};
 use std::{
@@ -23,6 +23,14 @@ fn receipts_bind_the_statement_environment_and_dependencies() {
     };
     assert_eq!(cache.key, local_key(dir.path()).unwrap());
     let claim = Claim::SharedFrequency;
+    let input = dir.path().join("test.olean");
+    fs::write(&input, b"compiled module").unwrap();
+    cache.publish_module(&input).unwrap();
+    assert_eq!(cache.module().unwrap(), b"compiled module");
+    let mut bytes = fs::read(cache.module_path()).unwrap();
+    bytes[32] ^= 1;
+    fs::write(cache.module_path(), bytes).unwrap();
+    assert!(cache.module().is_none());
     let mut e = Evidence {
         checker: CHECKER.into(),
         rule: theorem(claim),
@@ -150,6 +158,41 @@ fn local_key(dir: &Path) -> io::Result<[u8; 32]> {
 }
 
 impl Cache {
+    pub(super) fn authenticate(&self, domain: &str, data: &[u8]) -> blake3::Hash {
+        let mut mac = blake3::Hasher::new_keyed(&self.key);
+        mac.update(self.environment.as_bytes())
+            .update(domain.as_bytes())
+            .update(data)
+            .finalize()
+    }
+
+    fn module_path(&self) -> PathBuf {
+        self.dir.join(format!("{}.module", self.environment))
+    }
+
+    // Authenticate the exact bytes copied to the private import directory.
+    // A directory containing cached files is never added to LEAN_PATH.
+    pub(super) fn module(&self) -> Option<Vec<u8>> {
+        let path = self.module_path();
+        let meta = path.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
+            return None;
+        }
+        let bytes = fs::read(path).ok()?;
+        let (tag, data) = bytes.split_at_checked(32)?;
+        let tag = blake3::Hash::from_bytes(tag.try_into().ok()?);
+        (self.authenticate("module", data) == tag).then(|| data.to_vec())
+    }
+
+    pub(super) fn publish_module(&self, path: &Path) -> io::Result<()> {
+        let bytes = fs::read(path)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.dir)?;
+        tmp.write_all(self.authenticate("module", &bytes).as_bytes())?;
+        tmp.write_all(&bytes)?;
+        tmp.persist(self.module_path())?;
+        Ok(())
+    }
+
     pub(super) fn open(dir: PathBuf, bin: &Path) -> io::Result<Self> {
         let probe = |flag: &str| -> io::Result<String> {
             let output = Command::new(bin).arg(flag).output()?;
