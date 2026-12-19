@@ -3,6 +3,83 @@ use tessera::composite::Program;
 const OVERLAP: &str = include_str!("../examples/overlap.tes");
 const OTHER: &str = "f(x) ←\n  a ← x → windowSum 8\n  a + a";
 
+fn compile(source: &str, extra: &str) -> std::process::Output {
+    let p = Program::parse(source).unwrap();
+    let code = p.rust().unwrap();
+    assert!(code.contains("fn shift_values"));
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("native.rs");
+    let bin = dir.path().join("native");
+    std::fs::write(&src, format!("{code}\n{extra}")).unwrap();
+    let build = std::process::Command::new("rustc")
+        .args(["--edition=2024", "--test", "-O"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let out = std::process::Command::new(bin)
+        .args(["--nocapture", "--test-threads=1"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+#[test]
+fn compiled_circuits_agree_with_checked_graph() {
+    for source in [
+        OVERLAP,
+        &OVERLAP.replace("total + change", "total - change"),
+        "f(x) ←\n  a ← x → windowSum 8\n  a - a",
+    ] {
+        compile(
+            source,
+            r#"
+#[test]
+fn compare(){
+    for n in 0..100{
+        let xs=(0..n).map(|i|(i*31%47) as i64-21).collect::<Vec<_>>();
+        assert_eq!(kernel(&xs),checked(&xs));
+        assert_eq!(kernel(&vec![i64::MIN;n]),checked(&vec![i64::MIN;n]));
+    }
+    let mut xs=[0;32];
+    xs[0]=i64::MAX;
+    assert_eq!(kernel(&xs),checked(&xs));
+    xs[1]=1;
+    assert!(kernel(&xs).is_none());
+}
+"#,
+        );
+    }
+    compile(
+        &format!("f : Vec UInt8 n → Vec Int _\n{OVERLAP}"),
+        r#"
+#[test]
+fn typed(){assert!(kernel(&[256;32]).is_none()); assert!(kernel(&[3;32]).is_some());}
+"#,
+    );
+}
+
+#[test]
+#[ignore = "single CPU native benchmark"]
+fn circuit_trial() {
+    let out = compile(
+        OVERLAP,
+        include_str!("../performance/agents/native_trial.rs"),
+    );
+    print!("{}", String::from_utf8(out.stdout).unwrap());
+}
+
 #[test]
 fn transfer_without_search() {
     let mut lib = CircuitLibrary::default();

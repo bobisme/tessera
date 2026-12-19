@@ -251,6 +251,28 @@ impl Circuit {
             self.limit
         )
     }
+    pub fn native(&self, slot: usize, fmt: &str) -> String {
+        let width = self.shrink + 1 - self.factors.iter().map(|p| p.0).sum::<usize>();
+        let mut code = format!(
+            "pub fn kernel(xs:&[i64])->Option<String>{{\n\
+          if let Some(v{slot})=shift_values(xs){{return Some(format!({fmt:?}));}}\n\
+          checked(xs)\n}}\n\
+          fn shift_values(xs:&[i64])->Option<Vec<i64>>{{\n\
+          if xs.iter().map(|x|x.unsigned_abs()).max().unwrap_or(0)>{}u64{{return None;}}\n\
+          let mut v:Vec<i64>=xs.windows({width}).map(|x|0i64",
+            self.limit
+        );
+        for (k, c) in &self.taps {
+            write!(code, "+({c}i64)*x[{k}]").unwrap();
+        }
+        code.push_str(").collect();\n");
+        for &(d, s) in &self.factors {
+            let op = if s == 1 { "+" } else { "-" };
+            writeln!(code,"let n=v.len().saturating_sub({d});\nfor i in 0..n{{v[i]=v[i]{op}v[i+{d}];}}\nv.truncate(n);").unwrap();
+        }
+        code.push_str("Some(v)\n}\n");
+        code
+    }
     pub fn export(&self, g: &Graph, id: usize, out: &mut String) {
         writeln!(out,"\nnamespace Recurrence.C{id}\nopen Streams\nset_option maxHeartbeats 4000000\nset_option maxRecDepth 4096\ndef k0 : Kernel := [1]").unwrap();
         for (i, node) in g.nodes.iter().enumerate() {

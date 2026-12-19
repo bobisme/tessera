@@ -144,6 +144,11 @@ if use{src} {{for &x in v{src}.iter() {{
         code.push_str(include_str!("prefix.rs"));
         if choice == NativePlan::Materialized {
             code.push_str("\npub fn kernel(v0:&[i64])->Option<String>{");
+        } else if choice == NativePlan::Auto
+            && let Some(c) = &self.circuit
+        {
+            code.push_str(&c.native(self.graph.nodes.len(), &self.output_format()));
+            code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
         } else if choice != NativePlan::Separate
             && let Some(keys) = self.packed_keys()
         {
