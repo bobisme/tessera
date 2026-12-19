@@ -11,6 +11,7 @@ mod train;
 pub use specialize::NativePlan;
 mod prefix;
 mod queries;
+mod recurrence;
 mod schedule;
 pub(crate) mod stages;
 mod stream;
@@ -19,6 +20,7 @@ pub use queries::{Live, Workload};
 use schedule::{Moments, Route, Schedule};
 
 pub struct Program {
+    recurrences: Option<recurrence::Plans>,
     graph: Graph,
     schedule: Schedule,
     input: types::Input,
@@ -81,6 +83,7 @@ impl Program {
             let (graph, arrays) = arrays::Plan::parse(source)?;
             let schedule = Schedule::new(&graph);
             return Ok(Self {
+                recurrences: None,
                 graph,
                 schedule,
                 input: types::Input::default(),
@@ -90,6 +93,7 @@ impl Program {
         let (graph, input) = types::parse(source)?;
         let schedule = Schedule::new(&graph);
         Ok(Self {
+            recurrences: recurrence::Plans::derive(&graph),
             graph,
             schedule,
             input,
@@ -129,6 +133,25 @@ impl Program {
             return p.describe(true);
         }
         let mut text = self.schedule.explain(&self.graph);
+        if let Some(plans) = &self.recurrences {
+            writeln!(
+                text,
+                "Linear pipeline: {} stages, output length max(n − {}, 0)",
+                plans.stages.len(),
+                plans.shrink
+            )
+            .unwrap();
+            for c in &plans.candidates {
+                writeln!(
+                    text,
+                    "  order {}: {} taps, {} suffix scans",
+                    c.order,
+                    c.taps.len(),
+                    c.order
+                )
+                .unwrap();
+            }
+        }
         if !self.input.guard().is_empty() {
             writeln!(text, "\nEntry: {:?}; validated before use", self.input).unwrap();
         }
@@ -153,6 +176,11 @@ impl Program {
             return p.eval(xs, "", true, false);
         }
         self.input.check(xs)?;
+        if let Some(plans) = &self.recurrences
+            && let Some(out) = plans.run(xs)
+        {
+            return Ok(self.render_linear(out));
+        }
         if let Some(saved) = cache
             && let Some(answer) = saved.only(self)
         {
@@ -216,5 +244,8 @@ impl Program {
             slots.push(value)
         }
         Ok(self.render(&slots))
+    }
+    fn render_linear(&self, out: Vec<i64>) -> String {
+        format!("⟨{}: {}⟩", self.graph.outputs[0].0, Value::Vector(out))
     }
 }

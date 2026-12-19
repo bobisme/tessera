@@ -1,0 +1,168 @@
+//! Compile a linear chain into a polynomial in the forward shift E.
+//! Multiplying by (1-E)^d can make a dense polynomial sparse. Recover
+//! the output with d suffix scans, starting at the zero-extended tail.
+use super::{Graph, Op, stages::Stage};
+use Stage::{Lag, Window};
+
+const MAX_ORDER: usize = 6;
+
+#[derive(Debug)]
+pub(super) struct Candidate {
+    pub order: usize,
+    pub taps: Vec<(usize, i64)>,
+}
+
+pub(super) struct Plans {
+    pub stages: Vec<Stage>,
+    pub candidates: Vec<Candidate>,
+    pub shrink: usize,
+    limit: u64,
+}
+
+impl Plans {
+    pub fn derive(g: &Graph) -> Option<Self> {
+        let [(_, slot)] = g.outputs.as_slice() else {
+            return None;
+        };
+        if *slot != g.nodes.len() || !(1..=32).contains(slot) {
+            return None;
+        }
+        let mut stages = Vec::new();
+        let mut kernel = vec![1i64];
+        let mut scale = 1u64;
+        for (i, node) in g.nodes.iter().enumerate() {
+            let Op::Stage(s @ (Window(_) | Lag(_))) = node.op else {
+                return None;
+            };
+            if node.source != i {
+                return None;
+            }
+            let (extra, factor) = match s {
+                Window(w) => (w.checked_sub(1)?, w),
+                Lag(k) => (k, 2),
+                _ => unreachable!(),
+            };
+            let len = kernel.len().checked_add(extra)?;
+            if len > 4096 {
+                return None;
+            }
+            scale = scale.checked_mul(factor as u64)?;
+            if scale > i64::MAX as u64 {
+                return None;
+            }
+            let mut next = vec![0; len];
+            match s {
+                Window(w) => {
+                    let mut acc = 0;
+                    for (j, c) in next.iter_mut().enumerate() {
+                        if j >= w {
+                            acc -= kernel[j - w];
+                        }
+                        acc += kernel.get(j).copied().unwrap_or(0);
+                        *c = acc;
+                    }
+                }
+                Lag(k) => {
+                    for (j, c) in kernel.iter().enumerate() {
+                        next[j] -= c;
+                        next[j + k] += c;
+                    }
+                }
+                _ => unreachable!(),
+            }
+            kernel = next;
+            stages.push(s);
+        }
+        let shrink = kernel.len() - 1;
+        let mut candidates = vec![];
+        for order in 0..=MAX_ORDER {
+            let taps = kernel
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(_, c)| c != 0)
+                .collect();
+            candidates.push(Candidate { order, taps });
+            if scale > (i64::MAX as u64 >> (order + 1)) {
+                break;
+            }
+            kernel.push(0);
+            for i in (1..kernel.len()).rev() {
+                kernel[i] -= kernel[i - 1];
+            }
+        }
+        Some(Self {
+            stages,
+            candidates,
+            shrink,
+            limit: i64::MAX as u64 / scale,
+        })
+    }
+
+    // The product bounds every original partial sum, even outside the
+    // final valid region. Differencing costs at most another 2^6 in i128.
+    pub fn admits(&self, x: i64) -> bool {
+        x.unsigned_abs() <= self.limit
+    }
+
+    pub fn best(&self, n: usize) -> Option<&Candidate> {
+        let mut len = n;
+        let mut direct = 0u128;
+        for &s in &self.stages {
+            let (loss, work) = match s {
+                Window(w) => (w - 1, w),
+                Lag(k) => (k, 1),
+                _ => unreachable!(),
+            };
+            len = len.saturating_sub(loss);
+            direct += len as u128 * work as u128;
+        }
+        self.candidates
+            .iter()
+            .min_by_key(|c| c.cost(n, len))
+            .filter(|c| c.cost(n, len) < direct)
+    }
+
+    pub fn run(&self, xs: &[i64]) -> Option<Vec<i64>> {
+        let len = xs.len().saturating_sub(self.shrink);
+        let c = self.best(xs.len())?;
+        if !xs.iter().all(|&x| self.admits(x)) {
+            return None;
+        }
+        Some(c.decode(len, (0..c.rows(xs.len(), len)).map(|i| c.dot(xs, i))))
+    }
+}
+
+impl Candidate {
+    pub fn rows(&self, n: usize, len: usize) -> usize {
+        if self.order == 0 { len } else { n }
+    }
+    fn cost(&self, n: usize, len: usize) -> u128 {
+        n as u128 + self.rows(n, len) as u128 * (self.taps.len() * 2 + self.order) as u128
+    }
+    pub fn dot(&self, xs: &[i64], i: usize) -> i128 {
+        self.taps
+            .iter()
+            .take_while(|&&(k, _)| k < xs.len() - i)
+            .map(|&(k, c)| xs[i + k] as i128 * c as i128)
+            .sum()
+    }
+    pub fn decode(
+        &self,
+        len: usize,
+        rows: impl DoubleEndedIterator<Item = i128> + ExactSizeIterator,
+    ) -> Vec<i64> {
+        let mut sums = [0i128; MAX_ORDER];
+        let mut out = vec![0; len];
+        for (i, mut value) in rows.enumerate().rev() {
+            for sum in &mut sums[..self.order] {
+                *sum += value;
+                value = *sum;
+            }
+            if i < len {
+                out[i] = i64::try_from(value).expect("guarded linear output");
+            }
+        }
+        out
+    }
+}
