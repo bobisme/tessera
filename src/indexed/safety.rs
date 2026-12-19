@@ -31,6 +31,7 @@ pub enum PrefixRule {
     Uniform,
     Monotone,
     SignedMass { lower: i128, upper: i128 },
+    OrderedRows { lower: i128, upper: i128 },
 }
 #[derive(Debug)]
 pub struct Decision {
@@ -64,6 +65,9 @@ impl Plan<'_> {
                         }
                         PrefixRule::SignedMass { lower, upper } => {
                             format!("signed mass bounds [{lower}, {upper}]")
+                        }
+                        PrefixRule::OrderedRows { lower, upper } => {
+                            format!("ordered row bounds [{lower}, {upper}]")
                         }
                     };
                     writeln!(text, "{name} = {v} · i64 prefixes safe: {reason}.").unwrap();
@@ -210,6 +214,7 @@ impl Plan<'_> {
                     PrefixRule::Monotone
                 } else {
                     r.mass(xs, center, result)
+                        .or_else(|| r.rows(xs, center, result))
                         .ok_or_else(|| format!("{name}: ordered prefixes may overflow i64"))?
                 },
             );
@@ -225,6 +230,53 @@ impl Plan<'_> {
 }
 
 impl Reduction {
+    // For P(x,y)=sum_j a_j(x)y^j, each partial row is a linear
+    // combination of prefixes of y^j. Compute their extrema in input
+    // order, before folding symmetric terms. The enclosure is exact for
+    // a single inner power; several powers may attain extrema at different
+    // positions, in which case replay remains available.
+    fn rows(&self, xs: &[i64], center: i128, total: i128) -> Option<PrefixRule> {
+        if self.axes.len() != 2 {
+            return None;
+        }
+        let terms = self.expand()?.terms;
+        let mut columns = std::collections::BTreeMap::<usize, Vec<(usize, i128)>>::new();
+        for ((i, j), c) in terms {
+            columns.entry(j).or_default().push((i, c as i128));
+        }
+        let mut bounds = Vec::with_capacity(columns.len());
+        for (j, coefficients) in columns {
+            let (mut sum, mut lo, mut hi) = (0i128, 0, 0);
+            for &y in xs {
+                let power = (y as i128 - center).checked_pow(j as u32)?;
+                sum = sum.checked_add(power)?;
+                lo = lo.min(sum);
+                hi = hi.max(sum);
+            }
+            bounds.push((coefficients, lo, hi, sum));
+        }
+        let (mut base, mut lower, mut upper) = (0i128, 0, 0);
+        for &x in xs {
+            let (mut l, mut h) = (base, base);
+            for (poly, lo, hi, sum) in &bounds {
+                let a = poly.iter().try_fold(0i128, |a, &(i, c)| {
+                    a.checked_add(c.checked_mul((x as i128 - center).checked_pow(i as u32)?)?)
+                })?;
+                let u = a.checked_mul(*lo)?;
+                let v = a.checked_mul(*hi)?;
+                l = l.checked_add(u.min(v))?;
+                h = h.checked_add(u.max(v))?;
+                base = base.checked_add(a.checked_mul(*sum)?)?;
+            }
+            lower = lower.min(l);
+            upper = upper.max(h);
+            if lower < i64::MIN as i128 || upper > i64::MAX as i128 {
+                return None;
+            }
+        }
+        (base == total).then_some(PrefixRule::OrderedRows { lower, upper })
+    }
+
     // A bounds sum |term|. Every prefix p satisfies |p|+|total-p| ≤ A.
     // Use the pointwise expansion before symmetry folding: x-y sums to
     // zero over pairs but a prefix can still overflow.

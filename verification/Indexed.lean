@@ -144,7 +144,44 @@ theorem uniformPrefixes (xs : List Int) (lo hi : Int)
   unfold Fits
   omega
 
+-- One scaled column of a partial row. Signed coefficients may reverse
+-- the order of its endpoints.
+theorem scaledColumn (a l h p : Int) (lo : l ≤ p) (hi : p ≤ h) :
+    min (a*l) (a*h) ≤ a*p ∧ a*p ≤ max (a*l) (a*h) := by
+  by_cases s : 0 ≤ a
+  · have := Int.mul_le_mul_of_nonneg_left lo s
+    have := Int.mul_le_mul_of_nonneg_left hi s
+    omega
+  · have := Int.mul_le_mul_of_nonpos_left (show a ≤ 0 by omega) lo
+    have := Int.mul_le_mul_of_nonpos_left (show a ≤ 0 by omega) hi
+    omega
+
+def RowsFit (a : Int) : List (List Int) → Prop
+  | [] => True
+  | row::rs => (∀ p q : List Int, row = p ++ q → Fits (a + p.sum)) ∧
+      RowsFit (a + row.sum) rs
+termination_by rs => rs.length
+
+theorem appendChecked (p q : List Int) (a b : Int) (h : checkedSum a p = some b) :
+    checkedSum a (p ++ q) = checkedSum b q := by
+  induction p generalizing a with
+  | nil => simp [checkedSum] at h; simp [h]
+  | cons x p ih =>
+    rw [checkedSum] at h
+    rw [List.cons_append,checkedSum]
+    split at h <;> simp_all
+
+theorem checkedRows (rows : List (List Int)) (a : Int) (h : RowsFit a rows) :
+    checkedSum a rows.flatten = some (a + rows.flatten.sum) := by
+  induction rows generalizing a with
+  | nil => simp [checkedSum]
+  | cons row rs ih =>
+    rw [RowsFit] at h
+    rw [List.flatten_cons,appendChecked _ _ _ _ (checkedPrefixes row a h.1),
+        ih _ h.2,List.sum_append,Int.add_assoc]
+
 inductive PrefixEvidence (xs : List Int) : Prop where
+  | rows (blocks : List (List Int)) (eq : xs = blocks.flatten) (h : RowsFit 0 blocks)
   | uniform (lo hi : Int) (terms : ∀ x ∈ xs, lo ≤ x ∧ x ≤ hi)
       (l : -9223372036854775808 ≤ min lo 0 * xs.length)
       (h : max hi 0 * xs.length ≤ 9223372036854775807)
@@ -156,6 +193,7 @@ inductive PrefixEvidence (xs : List Int) : Prop where
 theorem safeSum {xs : List Int} (e : PrefixEvidence xs) :
     checkedSum 0 xs = some xs.sum := by
   cases e with
+  | rows blocks eq h => rw [eq]; simpa using checkedRows blocks 0 h
   | uniform lo hi t l h => exact uniformPrefixes xs lo hi t l h
   | monotone s f => exact monotonePrefixes xs s f
   | signed b c l h => exact signedPrefixes xs b c l h

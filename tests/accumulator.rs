@@ -4,6 +4,26 @@ const PRODUCT: &str = include_str!("../examples/interaction.tes");
 const DIST: &str = include_str!("../examples/distance.tes");
 
 #[test]
+fn order_sensitive_enclosures_preserve_first_overflow() {
+    for (src, v) in [
+        (PRODUCT, 2_000_000_000),
+        ("f(x) ← ∑i,j x[i]²*x[j]", 1_500_000),
+        ("f(x) ← ∑i,j (x[i]²+x[i])*x[j]", 1_500_000),
+        ("f(x) ← ∑i,j x[i]*x[j]+x[j]²-x[j]²", 1_500_000_000),
+    ] {
+        let p = Program::parse(src).unwrap();
+        let mut xs = [v, -v].repeat(20);
+        let d = p.plan().unwrap().adaptive(&xs).unwrap();
+        assert!(matches!(d.rules[0], PrefixRule::OrderedRows { .. }));
+        assert_eq!(Ok(d.values), p.reference(&xs));
+        xs.sort_unstable();
+        assert!(p.plan().unwrap().adaptive(&xs).is_err());
+        assert!(p.reference(&xs).is_err());
+        assert_eq!(p.run(&xs), p.reference(&xs));
+    }
+}
+
+#[test]
 fn exhaustive_boundary_triples() {
     let values = [
         i64::MIN,
