@@ -9,6 +9,7 @@ deriving instance ToExpr for StableTop.Graph.Node
 deriving instance ToExpr for StableTop.Graph.Value
 deriving instance ToExpr for StableTop.Graph.Selection.Domain
 deriving instance ToExpr for StableTop.Graph.Selection.Goal
+deriving instance ToExpr for StableTop.Graph.Report.Goal
 
 namespace Direct
 open StableTop.Graph StableTop.Graph.Selection
@@ -45,6 +46,19 @@ def goal : Json → Except String (List Nat × Nat × StableTop.Graph.Selection.
     return (label s, ← k.getNat?, .pick f l d)
   | _ => throw "invalid goal"
 
+def metric : Json → Except String (List Nat × StableTop.Graph.Report.Goal)
+  | .arr #[.str s, .str op] => do
+    let g : StableTop.Graph.Report.Goal ← match op with
+      | "count" => pure .count
+      | "sum" => pure .sum
+      | "product" => pure .product
+      | "energy" => pure .energy
+      | "mean" => pure .mean
+      | "variance" => pure .variance
+      | _ => throw "invalid report formula"
+    return (label s, g)
+  | _ => throw "invalid report goal"
+
 def quoteList {α : Type} [ToExpr α] (read : Json → Except String α) (j : Json) :
     Except String Expr := do
   return toExpr (← (← j.getArr?).toList.mapM read)
@@ -57,7 +71,8 @@ def addProof (env : Environment) (name : Name) (type value : Expr) : Except Stri
 -- type true = true, forcing kernel reduction of each concrete checker.
 def replay (env : Environment) (data : Array Json) : Except String Environment := do
   let pair := data.size == 7 && data[6]! == .str "pair"
-  unless data.size == 3 || data.size == 5 || pair do throw "invalid graph request"
+  let report := data.size == 6 && data[5]! == .str "report"
+  unless data.size == 3 || data.size == 5 || pair || report do throw "invalid graph request"
   let out ← quoteList field data[0]!
   let xs ← quoteList node data[1]!
   let ys ← quoteList node data[2]!
@@ -81,6 +96,12 @@ def replay (env : Environment) (data : Array Json) : Except String Environment :
   let proof := mkApp6 (mkConst ``StableTop.Graph.checked) xs ys out ops store refl
   let checked ← addProof env `tesseraProof0 (bind mkForall eq) (bind mkLambda proof)
   if data.size == 3 then return checked
+  if report then
+    let n := toExpr (← data[3]!.getNat?)
+    let gs ← quoteList metric data[4]!
+    let spec := mkApp4 (mkConst ``Report.Certified) n gs out ys
+    let result := mkApp7 (mkConst ``Report.certified) out xs ys gs n (mkConst `tesseraProof0) refl
+    return ← addProof checked `tesseraProof1 spec result
   let bs ← quoteList bound data[3]!
   let gs ← quoteList goal data[4]!
   let spec := mkApp4 (mkConst ``Certified) bs gs out ys
@@ -175,6 +196,7 @@ def main : IO Unit := do
     let diagnostics ← messages.toList.mapM (·.toString)
     output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
       ("pair", toJson pair),
+      ("report", toJson (match request with | .ok (.arr a) => a.size == 6 | _ => false)),
       ("rules", Json.mkObj rules), ("direct", toJson direct),
       ("reused", toJson hits), ("branches", toJson total),
       ("diagnostics", toJson diagnostics)]).compress

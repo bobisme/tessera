@@ -383,6 +383,9 @@ inductive Value where
   | vec (xs : List Int)
   | rows (xs : List Row)
   | other (id : Nat)
+  | integer (x : Int)
+  | real (bits : Nat)
+  | reals (bits : List Nat)
 
 inductive Producer where
   | sort | rev | pos | keys (desc : Bool)
@@ -983,6 +986,82 @@ theorem checked {left right : Fields} {l l' r r' : List Node} (o : Ops) (s : Sto
   exact same o s h
 
 end Pair
+
+namespace Report
+open Pair
+
+inductive Goal where
+  | count | sum | product | energy | mean | variance
+
+abbrev Goals := List (List Nat × Goal)
+
+def checkedInt (x : Int) : Option Int :=
+  if -9223372036854775808 ≤ x ∧ x ≤ 9223372036854775807 then some x else none
+
+-- Store the binary64 representation, preserving signed zero. Use Lean's
+-- primitive Float operations in source order; no algebraic reassociation.
+def unpack (n : Nat) : Float := Float.ofBits (UInt64.ofNat n)
+def pack (x : Float) : Option Nat := if x.isFinite then some x.toBits.toNat else none
+def cast (x : Int) : Float := (Int64.ofInt x).toFloat
+
+def divide (x : Float) (n : Int) : Option Value :=
+  if n == 0 then none else (pack (x / cast n)).map Value.real
+
+def ops : Ops
+  | 1, .vec xs, _ => (xs.foldlM (fun p x => checkedInt (p * x)) 1).map Value.integer
+  | 2, .vec xs, _ => (xs.foldlM (fun s x => checkedInt (s + x)) 0).map Value.integer
+  | 3, .vec xs, _ => (checkedInt xs.length).map Value.integer
+  | 6, .vec xs, .vec ys =>
+    if xs.length = ys.length then
+      ((xs.zip ys).mapM fun (x,y) => checkedInt (x * y)).map Value.vec
+    else none
+  | 7, .integer s, .integer n => divide (cast s) n
+  | 5, .vec xs, .real m => (xs.mapM fun x => pack (cast x - unpack m)).map Value.reals
+  | 6, .reals xs, .reals ys =>
+    if xs.length = ys.length then
+      ((xs.zip ys).mapM fun (x,y) => pack (unpack x * unpack y)).map Value.reals
+    else none
+  | 2, .reals xs, _ =>
+    (pack (xs.foldl (fun s x => s + unpack x) (-0.0 : Float))).map Value.real
+  | 7, .real s, .integer n => divide (unpack s) n
+  | _, _, _ => none
+
+def unary (t : Nat) (x : Term) := Term.call t x x
+def formula : Goal → Term
+  | .count => unary 3 (.read 0)
+  | .sum => unary 2 (.read 0)
+  | .product => unary 1 (.read 0)
+  | .energy => unary 2 (unary 6 (.read 0))
+  | .mean => .call 7 (unary 2 (.read 0)) (unary 3 (.read 0))
+  | .variance =>
+    let n := unary 3 (.read 0)
+    let m := Term.call 7 (unary 2 (.read 0)) n
+    let d := Term.call 5 (.read 0) m
+    .call 7 (unary 2 (unary 6 d)) n
+
+-- Generate the reference obligations from the requested formulas alone.
+-- Include every subexpression that can fail; sharing does not affect them.
+def needs : Term → List Term
+  | .call t x y => .call t x y :: (needs x ++ needs y)
+  | _ => []
+
+def expected (gs : Goals) : Summary :=
+  (gs.flatMap fun g => needs (formula g.2), gs.map fun g => (g.1, formula g.2))
+
+def Certified (minLength : Nat) (gs : Goals) (out : Fields) (nodes : List Node) : Prop :=
+  ∀ xs : List Int, minLength ≤ xs.length →
+    run ops out 1 (initial xs) nodes =
+      result ops (initial xs) (expected gs)
+
+theorem certified {out : Fields} {xs ys : List Node} {gs : Goals} (minLength : Nat)
+    (eq : ∀ o s, run o out 1 s xs = run o out 1 s ys)
+    (h : agree (trace out 1 Term.read xs) (expected gs) = true) :
+    Certified minLength gs out ys := by
+  intro input _
+  rw [← eq, Pair.correct ops _ out xs 1 Term.read _ (fun _ => rfl)]
+  exact same _ _ h
+
+end Report
 end Graph
 
 end StableTop
