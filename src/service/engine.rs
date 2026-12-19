@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tessera::{Graph, Library, Safety, Specification, verification::Session};
 mod optimize;
+mod refine;
 
 fn input(value: &Value) -> Result<Vec<i64>> {
     serde_json::from_value(value.clone()).map_err(|_| Error::params("expected i64 input array"))
@@ -218,21 +219,9 @@ impl Engine {
         match method {
             "tessera/optimize" => return self.optimize(p),
             "tessera/spec" => {
-                return Ok(match tessera::specification(text(p, "spec")?)? {
-                    Specification::Complete(reason) => json!({"status":"complete","reason":reason}),
-                    Specification::NoOutput { input, reason } => {
-                        json!({"status":"noOutput","input":input,"reason":reason})
-                    }
-                    Specification::Ambiguous {
-                        input,
-                        first,
-                        second,
-                    } => json!({"status":"ambiguous","input":input,"first":first,"second":second}),
-                    Specification::Inconclusive { tested } => {
-                        json!({"status":"inconclusive","tested":tested})
-                    }
-                });
+                return Ok(refine::verdict(tessera::specification(text(p, "spec")?)?));
             }
+            "tessera/refine" => return refine::request(p),
             "tessera/open" => {
                 let id = self.parse(None, text(p, "text")?.into(), scope)?;
                 return self.describe(id);
