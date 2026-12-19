@@ -403,3 +403,12 @@
 1797667163749033	tessera-dni	itc:AQ		item.move	bn-1tz	{"reason":"Authenticated module reuse, lazy Unix socket worker with 60-second idle exit and local fallback. Counted one build and one Lean worker for 12 distinct launches; fresh bypassed both. Clippy clean.","state":"done"}	blake3:NY1WpJkLvH880miMU-PQuvX8nsj0jegEWNZULQHJCQQ
 1797667237654631	tessera-dni	itc:AQ		item.move	bn-n5b	{"reason":"Upstream Lean: 1560 ms cold, 1142 ms compiled module only, 61 ms median across 11 unseen cutoffs. Verified isolated declarations, rejection recovery, concurrent requests, corruption handling. All 117 release tests passed. FrankenLean comparison deferred due to license rider; no benchmark or compatibility verdict.","state":"done"}	blake3:aPuRp9R9xK4bCCZXCtyUVHxU_4MtzR-zWWS6eMbFo_o
 1797667237667022	tessera-dni	itc:AQ		item.move	bn-2pk	{"reason":"auto-completed: all children of bn-2pk are done","state":"done"}	blake3:XNlp5qjqhKMQggOl6u71m-rmDZM6Ix7KFwYlJ9oi3lw
+1797667743797450	tessera-dni	itc:AQ		item.create	bn-2kt	{"kind":"goal","labels":["backend"],"title":"Compare alternative Lean checking against Tessera source, edits and proof mutations"}	blake3:jY-D1Bv5gs7uEi4fFAmlK7AYzfuB_2kIOWsoUXbhBOs
+1797667752033855	tessera-dni	itc:AQ		item.move	bn-2kt	{"state":"doing"}	blake3:0uAZrMOntwIUQFYH-ByAuiGCNlX4e5STmfUm4cqkWWY
+1797667752037494	tessera-dni	itc:AQ		item.assign	bn-2kt	{"action":"assign","agent":"tessera-dni"}	blake3:hrdg8UD-umkITLXQSQR7pXMAGZ4IjOqkxHBeAjzEk2o
+1797667758297587	tessera-dni	itc:AQ		item.create	bn-2al	{"kind":"task","parent":"bn-2kt","title":"Build isolated candidate and probe source and compiled-module support"}	blake3:AaqYwtYORki9g_N-uOtsTc6FTexBpctAU9I1pf6uFRs
+1797667758345133	tessera-dni	itc:AQ		item.create	bn-36v	{"kind":"task","parent":"bn-2kt","title":"Replay plans and mutations with upstream controls and record decision"}	blake3:V-sX_q0uxCo_bF8Pb5-CSHtlbPfpGHNwTzx6Uy5PnnU
+1797667774260621	tessera-dni	itc:AQ		item.move	bn-2al	{"state":"doing"}	blake3:5MVIueOg1XhTNDhUk-vwClMtSFiRcN1ajg1x17h8VLo
+1797667774273174	tessera-dni	itc:AQ		item.assign	bn-2al	{"action":"assign","agent":"tessera-dni"}	blake3:5JjHT7NRKxp9VWJG1zSz3PuWneZdVrSYn9VBJIRJ3vo
+1797667799490262	tessera-dni	itc:AQ		item.move	bn-36v	{"state":"doing"}	blake3:4KwFF4x2NcKMk-g-Lt6ykwJr0t_n36F5qnr4Jr4FMQQ
+1797667799502968	tessera-dni	itc:AQ		item.assign	bn-36v	{"action":"assign","agent":"tessera-dni"}	blake3:LI5PcVGy5yU4p-AeyGuzxWssD3G3PF0sM3ng1JE9QTA
