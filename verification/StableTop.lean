@@ -183,4 +183,77 @@ theorem selection_contract (largest flip : Bool) (k : Nat) (xs : List Int)
   · cases largest <;> cases flip <;>
       simpa [Ordered, orient, List.pairwise_reverse, sorted] using order
 
+-- Local laws for proof generation. Before take, track a permutation of
+-- the eligible input pool and an optional order. After take, keep the
+-- selection direction independent of presentation.
+namespace Flow
+
+def Pool (base ys : List Int) (order : Option Bool) : Prop :=
+  ys.Perm base ∧ ∀ d, order = some d → Ordered d ys
+
+def Pick (base ys : List Int) (k : Nat) (largest desc : Bool) : Prop :=
+  ys.length = k ∧ Selects largest base ys ∧ Ordered desc ys
+
+variable {base ys : List Int} {o : Option Bool} {d largest : Bool} {k : Nat}
+
+theorem start (xs : List Int) : Pool xs xs none := by
+  exact ⟨List.Perm.refl _, by simp⟩
+
+private theorem sorted (xs : List Int) : Ordered false (xs.mergeSort ascending) := by
+  have trans : ∀ a b c, ascending a b → ascending b c → ascending a c := by
+    simp [ascending]; intros; omega
+  have total : ∀ a b, (ascending a b || ascending b a) = true := by
+    simp [ascending]; intros; omega
+  simpa [ascending, Ordered] using List.pairwise_mergeSort trans total xs
+
+private theorem reversed (h : Ordered d ys) : Ordered (!d) ys.reverse := by
+  cases d <;> simpa [Ordered, List.pairwise_reverse] using h
+
+theorem sort (p : Pool base ys o) :
+    Pool base (ys.mergeSort ascending) (some false) := by
+  refine ⟨(List.mergeSort_perm _ _).trans p.1, ?_⟩
+  intro b eq
+  rw [← Option.some.inj eq]
+  exact sorted _
+
+theorem reverse (p : Pool base ys o) :
+    Pool base ys.reverse (o.map Bool.not) := by
+  refine ⟨(List.reverse_perm _).trans p.1, ?_⟩
+  cases o with
+  | none => simp
+  | some b =>
+    intro a eq
+    have : (!b) = a := Option.some.inj eq
+    rw [← this]
+    exact reversed (p.2 b rfl)
+
+theorem filter (p : Pool base ys o) :
+    Pool (base.filter positive) (ys.filter positive) o :=
+  ⟨p.1.filter positive, fun b eq => List.Pairwise.filter positive (p.2 b eq)⟩
+
+theorem take (p : Pool base ys (some d)) (h : k ≤ base.length) :
+    strict k ys = some (ys.take k) ∧ Pick base (ys.take k) k d d := by
+  exact ⟨by simp [strict, p.1.length_eq, h],
+    prefix_contract d k base ys h p.1 (p.2 d rfl)⟩
+
+private theorem reorder {zs : List Int} {e : Bool} (p : Pick base ys k largest d)
+    (perm : zs.Perm ys) (ord : Ordered e zs) : Pick base zs k largest e := by
+  refine ⟨perm.length_eq.trans p.1, ⟨?_, ?_⟩, ord⟩
+  · intro a
+    rw [perm.count_eq a]
+    exact p.2.1.1 a
+  · intro bound mem
+    rw [perm.countP_eq]
+    exact p.2.1.2 bound (perm.subset mem)
+
+theorem sortPick (p : Pick base ys k largest d) :
+    Pick base (ys.mergeSort ascending) k largest false :=
+  reorder p (List.mergeSort_perm _ _) (sorted _)
+
+theorem reversePick (p : Pick base ys k largest d) :
+    Pick base ys.reverse k largest (!d) :=
+  reorder p (List.reverse_perm _) (reversed p.2.2)
+
+end Flow
+
 end StableTop
