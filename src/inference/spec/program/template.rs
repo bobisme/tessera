@@ -8,6 +8,9 @@ pub(super) struct Template {
 }
 
 impl Template {
+    pub(super) fn contract_site(&self, name: &str) -> Option<crate::verification::ContractSite> {
+        crate::verification::ContractSite::selection(name, &self.ops, &self.promises, true)
+    }
     // Only erase a literal when all three typed positions agree. Other
     // predicates and the entire operator spine must match across examples.
     pub(super) fn abstract_graph(g: &Graph) -> Option<(Self, usize)> {

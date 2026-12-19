@@ -155,6 +155,7 @@ struct Node {
 pub struct Graph {
     contracts: Vec<contract::Clause>,
     helper_contracts: Vec<(String, contract::Clause)>,
+    helper_selections: Vec<verification::ContractSite>,
     // %0 is the input. Each node reads a previously computed slot.
     nodes: Vec<Node>,
     outputs: Vec<(String, usize)>,

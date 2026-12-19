@@ -49,6 +49,12 @@ pub struct Library {
 }
 
 impl Library {
+    pub fn contract_sites(&self) -> Vec<crate::verification::ContractSite> {
+        self.templates
+            .iter()
+            .filter_map(|(name, t)| t.contract_site(name))
+            .collect()
+    }
     pub fn add(&mut self, name: &str, source: &str) -> Result<(), String> {
         if !crate::parser::helper_name(name)
             || self.stages.iter().any(|s| s.name == name)

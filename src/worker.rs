@@ -187,6 +187,27 @@ fn independently_check_candidate_and_reference() {
         k: 3,
     };
     let mut backend = LeanBackend::default();
+    for largest in [false, true] {
+        for flip in [false, true] {
+            let claim = |promises_largest, descending| Claim::SelectionContract {
+                largest,
+                flip,
+                promises_largest,
+                descending,
+            };
+            let good = claim(largest, largest ^ flip);
+            for bad in [
+                claim(!largest, largest ^ flip),
+                claim(largest, !(largest ^ flip)),
+            ] {
+                let err = backend.check(&[good, bad]).unwrap_err();
+                assert!(err.to_lowercase().contains("type mismatch"), "{err}");
+            }
+            let proof = backend.check(&[good]).unwrap();
+            assert_eq!(proof[&good].rule, "StableTop.selection_contract");
+            assert!(!proof[&good].axioms.is_empty());
+        }
+    }
     for candidate in [
         Ranking {
             descending: false,

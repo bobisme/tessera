@@ -86,6 +86,9 @@ impl Graph {
             }
         }
         for (name, (_, helper)) in validated {
+            if let Some(site) = helper.selection_site(name) {
+                self.helper_selections.push(site);
+            }
             self.helper_contracts
                 .extend(helper.contracts.into_iter().map(|c| (name.to_owned(), c)));
         }

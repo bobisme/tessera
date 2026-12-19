@@ -1,7 +1,7 @@
 //! Claims are independent of source locations, graph numbering and prover syntax.
 //! A site must be rediscovered on every graph, even when its claim is reusable.
 
-use crate::{Graph, Op};
+use crate::{Graph, Library, Op, contract::Predicate};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -21,6 +21,14 @@ pub enum VectorOp {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Claim {
+    /// The body switches and promised directions are encoded independently.
+    /// The quota is universally quantified, never part of this receipt key.
+    SelectionContract {
+        largest: bool,
+        flip: bool,
+        promises_largest: bool,
+        descending: bool,
+    },
     /// For all first-seen (integer key, natural count) rows, compare the
     /// ordered keys or short failure. The reference k sets the strict take;
     /// the candidate k bounds the number of rows retained by selection.
@@ -34,6 +42,84 @@ pub enum Claim {
         k: usize,
         limit: usize,
     },
+}
+
+#[derive(Clone, Debug)]
+pub struct ContractSite {
+    pub name: String,
+    pub quota: Option<usize>,
+    pub claim: Claim,
+}
+
+impl ContractSite {
+    pub(crate) fn selection(
+        name: &str,
+        ops: &[Op],
+        promises: &[Predicate],
+        template: bool,
+    ) -> Option<Self> {
+        use Op::*;
+        use Predicate::*;
+        let (largest, flip, k) = match ops {
+            [Sort, Take(k)] => (false, false, *k),
+            [Sort, Take(k), Reverse] => (false, true, *k),
+            [Sort, Reverse, Take(k)] => (true, false, *k),
+            [Sort, Reverse, Take(k), Reverse] => (true, true, *k),
+            _ => return None,
+        };
+        let promises_largest = promises.contains(&Largest);
+        let descending = promises.contains(&Desc);
+        // A degenerate concrete case (e.g. k=1) can satisfy both orders.
+        // Only admit the contract that holds for the whole family.
+        if promises.len() != 2
+            || !promises.contains(if largest { &Largest } else { &Smallest })
+            || !promises.contains(if largest ^ flip { &Desc } else { &Asc })
+        {
+            return None;
+        }
+        Some(Self {
+            name: name.into(),
+            quota: (!template).then_some(k),
+            claim: Claim::SelectionContract {
+                largest,
+                flip,
+                promises_largest,
+                descending,
+            },
+        })
+    }
+}
+
+impl Graph {
+    pub(crate) fn selection_site(&self, name: &str) -> Option<ContractSite> {
+        let [(_, out)] = self.outputs.as_slice() else {
+            return None;
+        };
+        if self.contracts.len() != 4 {
+            return None;
+        }
+        let ops = self.pipeline_ops(0, *out, 0, self.nodes.len()).ok()?;
+        let mut req = None;
+        let mut len = None;
+        let mut promises = vec![];
+        for c in &self.contracts {
+            match (&c.output, c.predicate) {
+                (None, Predicate::AtLeast(n)) => req = Some(n),
+                (Some(_), Predicate::Length(n)) => len = Some(n),
+                (Some(_), p) => promises.push(p),
+                _ => return None,
+            }
+        }
+        let site = ContractSite::selection(name, &ops, &promises, false)?;
+        (site.quota == req && req == len).then_some(site)
+    }
+
+    pub fn contract_sites(&self) -> Vec<ContractSite> {
+        self.selection_site("entry")
+            .into_iter()
+            .chain(self.helper_selections.iter().cloned())
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +155,7 @@ pub struct Receipt {
 pub struct Report {
     pub revision: usize,
     pub sites: Vec<Site>,
+    pub contracts: Vec<ContractSite>,
     pub receipts: Vec<Receipt>,
     pub retained: usize,
     pub restored: usize,
@@ -101,9 +188,22 @@ impl<B: Backend> Session<B> {
     }
 
     pub fn check(&mut self, graph: &Graph) -> Result<Report, String> {
+        self.verify(graph, graph.contract_sites())
+    }
+
+    /// Certify supported templates before any caller or quota is known.
+    pub fn certify(&mut self, library: &Library) -> Result<Report, String> {
+        self.verify(&Graph::default(), library.contract_sites())
+    }
+
+    fn verify(&mut self, graph: &Graph, contracts: Vec<ContractSite>) -> Result<Report, String> {
         let start = Instant::now();
         let sites = graph.obligations();
-        let active: BTreeSet<_> = sites.iter().map(|s| s.claim).collect();
+        let active: BTreeSet<_> = sites
+            .iter()
+            .map(|s| s.claim)
+            .chain(contracts.iter().map(|s| s.claim))
+            .collect();
         let pending: Vec<_> = active
             .iter()
             .copied()
@@ -153,6 +253,7 @@ impl<B: Backend> Session<B> {
         Ok(Report {
             revision,
             sites,
+            contracts,
             receipts,
             retained,
             restored,
@@ -168,6 +269,17 @@ impl<B: Backend> Session<B> {
 impl fmt::Display for Claim {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (reference, candidate) = match self {
+            Self::SelectionContract {
+                largest,
+                flip,
+                promises_largest,
+                descending,
+            } => {
+                return write!(
+                    f,
+                    "selection ∀ k (largest={largest}, flip={flip}, promises largest={promises_largest}, descending={descending})"
+                );
+            }
             Self::VectorPrefix { op, k, limit } => {
                 let operation = match op {
                     VectorOp::Sort => "bounded smallest",
@@ -236,6 +348,7 @@ pub mod lean {
 
     pub fn theorem(claim: Claim) -> &'static str {
         match claim {
+            Claim::SelectionContract { .. } => "StableTop.selection_contract",
             Claim::StablePrefix { .. } => "StableTop.correct",
             Claim::VectorPrefix { op, .. } => match op {
                 VectorOp::Sort => "StableTop.smallest_correct",
@@ -247,6 +360,14 @@ pub mod lean {
 
     pub fn example(claim: Claim) -> String {
         match claim {
+            Claim::SelectionContract {
+                largest,
+                flip,
+                promises_largest,
+                descending,
+            } => format!(
+                "example (k : Nat) (xs : List Int) (h : k ≤ xs.length) :\n    let sorted := orient {largest} (xs.mergeSort ascending)\n    let ys := orient {flip} (sorted.take k)\n    (strict k sorted).map (orient {flip}) = some ys ∧\n      ys.length = k ∧ Selects {promises_largest} xs ys ∧ Ordered {descending} ys :=\n  selection_contract {largest} {flip} k xs h"
+            ),
             Claim::StablePrefix {
                 reference:
                     Ranking {

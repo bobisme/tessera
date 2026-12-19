@@ -36,6 +36,61 @@ impl Backend for &Recorder {
 const DAY: &str = include_str!("../examples/day1.tes");
 
 #[test]
+fn certify_once_across_quotas_and_revalidate_on_edits() {
+    let recorder = Recorder::default();
+    let mut session = Session::new(&recorder);
+    let mut lib = tessera::Library::default();
+    let header = include_str!("../examples/smallest-three.spec");
+    lib.add(
+        "low",
+        &format!(
+            "{}\nlow(k, xs) ← xs → sort → take k",
+            header.replace('3', "k")
+        ),
+    )
+    .unwrap();
+    let initial = session.certify(&lib).unwrap();
+    assert_eq!((initial.checked, initial.contracts.len()), (1, 1));
+    assert_eq!(initial.contracts[0].quota, None);
+    for k in [7, 13, 17, 64] {
+        let s = lib
+            .synthesize(&header.replace('3', &k.to_string()))
+            .unwrap();
+        let r = session.check(&s.graph).unwrap();
+        assert_eq!(r.contracts.len(), 2);
+        assert!(r.contracts.iter().all(|c| c.quota == Some(k)));
+        assert_eq!((r.retained, r.checked), (1, usize::from(k <= 16)));
+        assert!(
+            r.receipts
+                .iter()
+                .any(|r| r.issued_on == 1 && r.claim == initial.contracts[0].claim)
+        );
+    }
+    assert_eq!(recorder.calls.borrow().len(), 3);
+    let src = format!("{header}\nf(xs) ← xs → sort → take 3");
+    for edited in [
+        src.replace("sort → ", ""),
+        src.replace("≥ 3", "≥ 4"),
+        src.replace("= 3", "= 4"),
+        src.replace("smallest-of", "largest-of"),
+        src.replace("nondecreasing", "nonincreasing"),
+        src.replace("take 3", "take 4"),
+        src.replace("f(xs)", "ensures result positive\nf(xs)"),
+    ] {
+        let r = session.check(&parse(&edited).unwrap()).unwrap();
+        assert!(r.contracts.is_empty(), "{edited}");
+    }
+    let restored = session.check(&parse(&src).unwrap()).unwrap();
+    assert_eq!(restored.restored, 1);
+    let opposite = src
+        .replace("take 3", "take 3 → reverse")
+        .replace("nondecreasing", "nonincreasing");
+    let changed = session.check(&parse(&opposite).unwrap()).unwrap();
+    assert_eq!(changed.checked, 1);
+    assert_ne!(changed.contracts[0].claim, initial.contracts[0].claim);
+}
+
+#[test]
 fn mixed_rules_with_one_cutoff_are_distinct() {
     let source = include_str!("../examples/prefixes.tes");
     let graph = parse(source).unwrap();
