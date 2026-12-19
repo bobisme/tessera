@@ -3,6 +3,34 @@ use tessera::{parse, synthesize, verification::Claim};
 const SPEC: &str = include_str!("../examples/positive-three.spec");
 
 #[test]
+fn learned_filtered_templates_specialize_and_compose() {
+    let mut corpus = vec![];
+    for k in [2, 3, 4, 5] {
+        for tail in ["sum", "product", "length"] {
+            corpus.push(parse(&format!("requires input positive-count ≥ {k}\nf(x) ← x → positive → sort → take {k} → {tail}")).unwrap());
+        }
+    }
+    let d = tessera::learn(&corpus).unwrap();
+    let h = &d.helpers[0];
+    assert!(
+        h.source.contains("requires input positive-count ≥ k"),
+        "{}",
+        h.source
+    );
+    assert!(h.source.contains("smallest-of positive-input"));
+    let lib = d.library().unwrap();
+    assert!(matches!(lib.contract_sites()[0].claim, Claim::Composed(_)));
+    let s = lib.synthesize(&SPEC.replace('3', "7")).unwrap();
+    assert!(
+        s.source.ends_with("xs → learned1 → reverse"),
+        "{}",
+        s.source
+    );
+    assert_eq!(s.graph.contract_sites().len(), 2);
+    assert!(s.graph.contract_sites().iter().all(|c| c.quota == Some(7)));
+}
+
+#[test]
 fn positive_pool_contract_drives_search() {
     let s = synthesize(SPEC).unwrap();
     assert!(s.source.ends_with("positive → sort → take 3 → reverse"));

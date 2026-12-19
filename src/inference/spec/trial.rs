@@ -194,6 +194,50 @@ fn selection_corpus() -> Vec<Graph> {
 }
 
 #[test]
+fn positive_selection_sweep() {
+    let mut admitted = 0;
+    let mut excluded = 0;
+    for k in [1, 2, 3, 7, 13, 17] {
+        for kind in ["smallest", "largest"] {
+            for order in ["nondecreasing", "nonincreasing"] {
+                let header = format!(
+                    "requires input positive-count ≥ {k}\nensures result length = {k}\nensures result {kind}-of positive-input\nensures result {order}"
+                );
+                let s = synthesize(&header).unwrap();
+                if k > 1 {
+                    assert_eq!(s.graph.contract_sites().len(), 1, "{}", s.source);
+                }
+                let extra = (0..32).map(|seed| {
+                    (0..4 * k + 8)
+                        .map(|i| [0, -1, 2, 2, 1, i64::MIN, i64::MAX, 3][(i + seed) % 8])
+                        .collect::<Vec<_>>()
+                });
+                for xs in crate::check::failure_inputs().chain(extra) {
+                    let mut values = xs.iter().copied().filter(|&v| v > 0).collect::<Vec<_>>();
+                    if values.len() < k {
+                        assert!(s.graph.admit(&xs).is_err());
+                        excluded += 1;
+                        continue;
+                    }
+                    values.sort_unstable();
+                    if kind == "largest" {
+                        values.reverse();
+                    }
+                    values.truncate(k);
+                    values.sort_unstable();
+                    if order == "nonincreasing" {
+                        values.reverse();
+                    }
+                    replay(&s.graph, &xs, &values);
+                    admitted += 1;
+                }
+            }
+        }
+    }
+    println!("positive selection: {admitted} admitted, {excluded} excluded");
+}
+
+#[test]
 fn unseen_quotas() {
     let corpus = selection_corpus();
     let fixed = program::discover(&corpus, false)

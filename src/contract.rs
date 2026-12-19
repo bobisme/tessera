@@ -34,13 +34,14 @@ use Predicate::*;
 fn relational_oracle() {
     let graph = crate::parse(include_str!("../examples/sort.tes")).unwrap();
     let extremes =
-        crate::parse("ensures result smallest-of input\nensures result largest-of input\nf(x) ← x")
+        crate::parse("ensures result smallest-of input\nensures result largest-of input\nensures result smallest-of positive-input\nensures result largest-of positive-input\nf(x) ← x")
             .unwrap();
     let bank = crate::check::inputs(&[i64::MIN, -1, 0, 1, i64::MAX], 4).collect::<Vec<_>>();
     let mut accepted = 0;
     for xs in &bank {
         let mut sorted = xs.clone();
         sorted.sort_unstable();
+        let positives = &sorted[sorted.partition_point(|v| *v <= 0)..];
         let mut slots = [Value::Vector(xs.clone()), Value::Vector(vec![])];
         for ys in &bank {
             // Independent oracle: compare sorted lists or remove one
@@ -66,6 +67,14 @@ fn relational_oracle() {
             assert_eq!(
                 extremes.contracts[1].accepts(&slots[0], &slots[1]),
                 n <= xs.len() && sorted[xs.len() - n..] == candidate
+            );
+            assert_eq!(
+                extremes.contracts[2].accepts(&slots[0], &slots[1]),
+                n <= positives.len() && positives[..n] == candidate
+            );
+            assert_eq!(
+                extremes.contracts[3].accepts(&slots[0], &slots[1]),
+                n <= positives.len() && positives[positives.len() - n..] == candidate
             );
             let ok = graph.contracts.iter().all(|c| c.holds(&slots));
             assert_eq!(ok, *ys == sorted, "{xs:?} → {ys:?}");

@@ -39,7 +39,7 @@ cargo run -q -- run generated.tes examples/prefixes.txt
 
 `synth -` reads a standalone header from stdin. `--source` writes only after all requested checks succeed. Use a fresh output path because shell redirection truncates an existing file before Tessera starts.
 
-The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
+The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. Positive selection adds `positive` and allows a fifth stage. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
 
 ### Compose reusable helpers
 
@@ -122,6 +122,32 @@ The first command asks Lean to check the template's contract before you choose a
 `synth` and `check` match this rule against entry programs and scoped helpers. Each report names the covered definitions. Changing only `k` reuses the contract proof within one `check` session. A bounded optimization still has its own quota-specific obligation. Separate CLI processes start fresh; exported source carries no trusted receipt.
 
 For templates outside the [supported shapes](verification/README.md#spike-15-universal-selection-contracts), compiler inference still checks specializations. `learn --no-lean` skips certification. `learn --lean NAME` emits Lean source without invoking the prover.
+
+### Compose a proof from operation laws
+
+The [positive selection example](examples/positive-three.spec) asks for the three smallest strictly positive values, in descending order:
+
+```tessera
+requires input positive-count ≥ 3
+ensures result length = 3
+ensures result smallest-of positive-input
+ensures result nonincreasing
+```
+
+```sh
+cargo run -q -- synth examples/positive-three.spec --input examples/prefixes.txt
+```
+
+Tessera generates `f(xs) ← xs → positive → sort → take 3 → reverse`. The sample returns `[5, 3, 3]`. The `positive-input` qualifier restricts the eligible values to those greater than zero. Both `smallest-of` and `largest-of` count repeated occurrences.
+
+Lean checks one proof assembled from the filter, sort, strict take and reversal laws. The last reversal changes presentation while preserving the selected values. A separate proof checks the bounded execution plan. To inspect both obligations:
+
+```sh
+cargo run -q -- synth examples/positive-three.spec --source > positive.tes
+cargo run -q -- plan positive.tes --lean
+```
+
+The [compositional proof generator](verification/README.md#spike-16-compositional-proofs) handles a single sorted selection in a linear integer-vector pipeline. `check --explain-reuse` shows which proofs were checked or reused.
 
 ## Check a program
 
@@ -372,4 +398,4 @@ The [prefix example](examples/prefixes.tes) exercises four rules in one graph. W
 
 The first two rules apply only for `k ≤ 16`, a provisional cost heuristic. `take` still fails when there are too few qualifying elements. A second consumer or output disables the rewrite for that vector. `inspect` always runs the reference graph to show every value.
 
-`plan --lean` prints local proof obligations. The [mixed-rule trial](verification/README.md#spike-4-mixed-prefix-rules) checks them against Lean theorems. Ordinary runs require only Rust and do not invoke Lean. The theorems cover a list model; the Rust implementations and the translation from the graph are tested separately.
+`plan --lean` prints supported universal contract proofs and local optimization obligations. The [mixed-rule trial](verification/README.md#spike-4-mixed-prefix-rules) exercises the optimization rules. Ordinary runs require only Rust and do not invoke Lean. The theorems cover a list model; the Rust implementations and the translation from the graph are tested separately.

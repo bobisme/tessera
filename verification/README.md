@@ -343,6 +343,44 @@ The [worker trial](../src/worker.rs) certified a template once and checked 1,000
 
 In the separate four-program [integration test](../tests/generalize.rs), quotas 7 and 13 each appeared twice. One universal selection claim was checked once and reused three times. The two quota-specific optimization claims were each checked once and reused once. The [edit tests](../tests/reuse.rs) cover body, requirement, quota, ordering and membership changes, and restoration after an intervening edit.
 
+## Spike 16: compositional proofs
+
+```sh
+cargo run -q -- synth examples/positive-three.spec --input examples/prefixes.txt
+cargo test --release --test flow
+cargo test --release --lib positive_selection_sweep -- --nocapture
+cargo test --release --lib relational_oracle -- --nocapture
+cargo test --release --bin tessera composed_laws_and_mutations -- --ignored
+```
+
+The [compiler](../src/verification/composition.rs) builds a proof term for each eligible pipeline from the [`Flow` laws](StableTop.lean). Before selection, `Pool base ys order` records that the current list permutes the eligible input and optionally has a known order. `filter` applies the positive predicate to both lists, preserving permutation and order. `sort` establishes ascending order. `reverse` flips a known order. At `take`, the count requirement and permutation establish strict success. The prefix lemma gives `Pick`: exact length, selection with multiplicities, and current order. `sortPick` and `reversePick` change the presentation order while retaining the selected multiset.
+
+For `positive → sort → take k → reverse`, the generated proof is:
+
+```lean
+  have p0 := Flow.start xs
+  have p1 := Flow.filter p0
+  have p2 := Flow.sort p1
+  rw [List.countP_eq_length_filter] at h
+  obtain ⟨ok, p3⟩ := Flow.take p2 h
+  have p4 := Flow.reversePick p3
+  exact ⟨ok, p4⟩
+```
+
+The proposition quantifies over `k` and `xs` with `k ≤ xs.countP positive`. It asserts that the strict take succeeds, then states the final length, membership relative to `xs.filter positive`, and descending order. Runtime membership checks use inclusion plus the strict cutoff count, ignoring nonpositive inputs and rejecting any nonpositive output. An ordinary `smallest-of input` promise still ranges over every input occurrence.
+
+### Eligibility and evidence
+
+The compiler accepts a linear chain of up to 16 operations with exactly one take, a known order from sorting before that take, and at most one positive filter before selection. Sorting and reversing can recur. The contract needs exactly the matching length or positive-count bound, exact result length, membership direction and final order. A singleton can satisfy either order at runtime; only the direction justified for every quota qualifies for universal evidence. Templates and scoped helpers use the same rules. Spike 15's four canonical unfiltered shapes retain their direct proof rule. Other supported shapes use local laws.
+
+The session key includes the full ordered operation sequence and contract directions, abstracting over the linked quota. Optimization claims remain separate. The [worker](Worker.lean) names each composed theorem in a temporary batch environment and collects the axiom dependencies of that declaration. A failure rejects the whole batch. `plan --lean` exports the generated contracts and optimization examples. Rust graph extraction, contract inference and execution remain outside the list proof.
+
+### Trials
+
+- Lean accepted 40 distinct compositions covering five input pipelines, two selection directions and four presentation sequences. It rejected five mutations to the filter law, final operation, selection direction, count premise or promised order. A valid proof then succeeded in the same worker.
+- The Rust selection trial synthesized 24 targets across quotas 1, 2, 3, 7, 13 and 17. Optimized and reference execution matched filtered sorted slices on 12,264 admitted cases; 25,824 cases had too few positives. The bank includes repeated cases. The separate predicate oracle checked both filtered relations on 609,961 input/output pairs, including integer extremes.
+- The [learning test](../tests/flow.rs) extracted a positive-count template from quotas 2–5 and used it at 7 with a final reversal. The entry and helper had distinct proof sequences. The sample's exported Lean file also compiled independently with warnings treated as errors.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

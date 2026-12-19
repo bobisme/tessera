@@ -109,19 +109,7 @@ impl Worker {
             }
             body.push('\n');
         }
-        serde_json::to_writer(&mut self.input, &body)?;
-        self.input.write_all(b"\n")?;
-        self.input.flush()?;
-        let mut line = String::new();
-        if self.output.read_line(&mut line)? == 0 {
-            return Err(io::Error::other("worker stopped without a verdict"));
-        }
-        let reply: serde_json::Value = serde_json::from_str(&line)?;
-        if reply["ok"] != true || !reply["diagnostics"].is_array() {
-            return Err(io::Error::other(format!(
-                "Lean did not confirm the proof: {reply}"
-            )));
-        }
+        let reply = self.elaborate(&body)?;
         let version = reply["version"]
             .as_str()
             .ok_or_else(|| io::Error::other("missing checker version"))?;
@@ -145,6 +133,87 @@ impl Worker {
         }
         Ok(batch)
     }
+
+    fn elaborate(&mut self, body: &str) -> io::Result<serde_json::Value> {
+        serde_json::to_writer(&mut self.input, body)?;
+        self.input.write_all(b"\n")?;
+        self.input.flush()?;
+        let mut line = String::new();
+        if self.output.read_line(&mut line)? == 0 {
+            return Err(io::Error::other("worker stopped without a verdict"));
+        }
+        let reply: serde_json::Value = serde_json::from_str(&line)?;
+        if reply["ok"] != true || !reply["diagnostics"].is_array() {
+            return Err(io::Error::other(format!(
+                "Lean did not confirm the proof: {reply}"
+            )));
+        }
+        Ok(reply)
+    }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn composed_laws_and_mutations() {
+    let mut worker = Worker::start().unwrap();
+    let header = include_str!("../examples/positive-three.spec");
+    let mut claims = vec![];
+    for before in [
+        "positive → sort",
+        "sort → positive",
+        "reverse → positive → sort",
+        "sort → reverse → positive → reverse",
+        "reverse → sort → sort",
+    ] {
+        for largest in [false, true] {
+            for (suffix, descending) in [
+                ("", largest),
+                (" → reverse", !largest),
+                (" → sort", false),
+                (" → sort → reverse", true),
+            ] {
+                let mut target = header.to_owned();
+                if !before.contains("positive") {
+                    target = target
+                        .replace("positive-count", "length")
+                        .replace("positive-input", "input");
+                }
+                if largest {
+                    target = target.replace("smallest-of", "largest-of");
+                }
+                if !descending {
+                    target = target.replace("nonincreasing", "nondecreasing");
+                }
+                let direction = if largest { " → reverse" } else { "" };
+                let src = format!("{target}\nf(x) ← x → {before}{direction} → take 3{suffix}");
+                let g = tessera::parse(&src).unwrap();
+                assert_eq!(g.analyze().safety, tessera::Safety::Safe, "{src}");
+                let claim = g.contract_sites()[0].claim;
+                assert!(matches!(claim, Claim::Composed(_)));
+                claims.push(claim);
+            }
+        }
+    }
+    let proofs = worker.submit(&claims).unwrap();
+    assert_eq!(proofs.len(), 40);
+    assert!(
+        proofs
+            .values()
+            .all(|e| e.axioms.iter().any(|a| a == "Quot.sound"))
+    );
+    let proof = format!("open StableTop\n{}", example(claims[1]));
+    for (from, to) in [
+        ("Flow.filter", "Flow.reverse"),
+        ("Flow.reversePick", "Flow.sortPick"),
+        ("Selects false", "Selects true"),
+        ("xs.countP positive", "xs.length"),
+        ("Ordered true", "Ordered false"),
+    ] {
+        assert!(proof.contains(from));
+        let err = worker.elaborate(&proof.replace(from, to)).unwrap_err();
+        assert!(err.to_string().contains("Lean did not confirm"), "{err}");
+    }
+    assert_eq!(worker.submit(&claims[..1]).unwrap().len(), 1);
 }
 
 #[derive(Default)]
