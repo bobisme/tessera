@@ -1,4 +1,23 @@
 use tessera::indexed::Program;
+use tessera::indexed::WindowRules;
+#[test]
+fn generalize_exponent_offsets() {
+    let p = Program::parse("f(x) ← ∑i,j (x[i]²-x[i])*(x[j]²-x[j])").unwrap();
+    let mut rules = WindowRules::default();
+    rules.learn(&p.discover_windows(64).unwrap());
+    let saved = rules.save();
+    let rules = WindowRules::load(&saved).unwrap();
+    let other = Program::parse("f(x) ← ∑i,j x[i]*x[j]*(x[i]-x[i]²)*(x[j]-x[j]²)").unwrap();
+    let cold = other.discover_windows(1).unwrap();
+    let warm = other.search_windows(1, &rules).unwrap();
+    assert_eq!((cold.trials(), warm.trials()), (1, 1));
+    assert_eq!((cold.lanes(), warm.lanes()), (2, 1));
+    let xs = [2, -3, 4, -5, 6, 7];
+    assert_eq!(warm.windows(&xs, 3), cold.windows(&xs, 3));
+    for bad in ["[[1,3,2]]", "[[0,1,4]]", "[[1,1,2],[1,1,1]]"] {
+        assert!(WindowRules::load(bad).is_err());
+    }
+}
 #[test]
 #[ignore = "requires Lean"]
 fn certified_state_and_mutation() {

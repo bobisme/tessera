@@ -84,11 +84,57 @@ pub struct WindowState<'a> {
     plan: Plan<'a>,
     basis: Basis,
     trials: usize,
+    steps: Vec<(i32, i64, usize)>,
+}
+
+/// Scores describe estimated work saved by an accepted substitution.
+/// Only relative positions and multipliers transfer, never source facts.
+#[derive(Default, Clone)]
+pub struct WindowRules(BTreeMap<(i32, i64), usize>);
+
+impl WindowRules {
+    pub fn save(&self) -> String {
+        serde_json::to_string(
+            &self
+                .0
+                .iter()
+                .map(|(&(gap, c), &gain)| (gap, c, gain))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    }
+    pub fn load(text: &str) -> Result<Self, String> {
+        if text.len() > 16384 {
+            return Err("window library too large".into());
+        }
+        let entries: Vec<(i32, i64, usize)> =
+            serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let mut rules = Self::default();
+        for (gap, c, gain) in entries {
+            if !(1..32).contains(&gap.unsigned_abs())
+                || ![1, -1, 2, -2].contains(&c)
+                || gain == 0
+                || rules.0.insert((gap, c), gain).is_some()
+            {
+                return Err("invalid window rule".into());
+            }
+        }
+        Ok(rules)
+    }
+    pub fn learn(&mut self, state: &WindowState<'_>) {
+        for &(gap, c, saving) in &state.steps {
+            let score = self.0.entry((gap, c)).or_default();
+            *score = score.saturating_add(saving);
+        }
+    }
 }
 
 impl Program {
     /// One ordered pair sum. The budget counts attempted coordinate changes.
     pub fn discover_windows(&self, budget: usize) -> Option<WindowState<'_>> {
+        self.search_windows(budget, &WindowRules::default())
+    }
+    pub fn search_windows(&self, budget: usize, rules: &WindowRules) -> Option<WindowState<'_>> {
         let plan = self.plan()?;
         let [field] = plan.fields.as_slice() else {
             return None;
@@ -98,36 +144,43 @@ impl Program {
         }
         let mut basis = Basis::original(&field.terms);
         let mut trials = 0;
+        let mut steps = vec![];
         while trials < budget.min(4096) {
             let mut best = basis.clone();
-            'round: for &a in basis.features.keys() {
-                for &b in basis.features.keys() {
-                    if a == b {
-                        continue;
-                    }
-                    for c in [-2, -1, 1, 2] {
-                        if trials == budget.min(4096) {
-                            break 'round;
+            let mut choice = None;
+            let mut candidates = vec![];
+            for c in [1, -1, 2, -2] {
+                for &a in basis.features.keys() {
+                    for &b in basis.features.keys() {
+                        if a == b {
+                            continue;
                         }
-                        trials += 1;
-                        if let Some(next) = basis.change(a, b, c)
-                            && next.cost() < best.cost()
-                            && next.agrees(&field.terms)
-                        {
-                            best = next;
-                        }
+                        let gap = b as i32 - a as i32;
+                        let priority = rules.0.get(&(gap, c)).copied().unwrap_or_default();
+                        candidates.push((priority, a, b, c, gap));
                     }
                 }
             }
-            if best.cost() >= basis.cost() {
-                break;
+            candidates.sort_by_key(|x| std::cmp::Reverse(x.0));
+            for (_, a, b, c, gap) in candidates.into_iter().take(budget.min(4096) - trials) {
+                trials += 1;
+                if let Some(next) = basis.change(a, b, c)
+                    && next.cost() < best.cost()
+                    && next.agrees(&field.terms)
+                {
+                    choice = Some((gap, c, basis.cost() - next.cost()));
+                    best = next;
+                }
             }
+            let Some(step) = choice else { break };
+            steps.push(step);
             basis = best;
         }
         Some(WindowState {
             plan,
             basis,
             trials,
+            steps,
         })
     }
 }
@@ -165,6 +218,9 @@ impl WindowState<'_> {
     pub fn cost(&self) -> usize {
         self.basis.cost()
     }
+    pub fn substitutions(&self) -> &[(i32, i64, usize)] {
+        &self.steps
+    }
     pub fn explain(&self) -> String {
         let mut s = format!(
             "{} rolling sums, {} trials, cost {}\nS0 = width\n",
@@ -179,6 +235,9 @@ impl WindowState<'_> {
                 .collect::<Vec<_>>()
                 .join(" + ");
             writeln!(s, "S{k} = sum({expr})").unwrap();
+        }
+        if self.basis.readout.is_empty() {
+            return s + "0";
         }
         s + self
             .basis

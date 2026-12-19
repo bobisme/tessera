@@ -8,7 +8,7 @@ mod state;
 pub use incremental::Live;
 pub use plan::Plan;
 pub use safety::{Accumulator, Decision, PrefixRule};
-pub use state::WindowState;
+pub use state::{WindowRules, WindowState};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
