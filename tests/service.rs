@@ -318,10 +318,28 @@ fn certified_branch_promotion() {
             .unwrap()
             .contains("Contract review")
     );
-    assert_eq!(
-        c.call("tessera/promote", json!({"revision":2,"expectedHead":1}))["head"],
-        2
+    let proof = c.call(
+        "tessera/equivalent",
+        json!({"revision":2,"against":1,"export":true}),
     );
+    assert_eq!(proof["status"], "equivalent", "{proof}");
+    assert_eq!(proof["reused"], false);
+    assert!(
+        proof["certificate"]
+            .as_str()
+            .unwrap()
+            .contains("Graph.Pair.checked")
+    );
+    assert_eq!(
+        c.call("tessera/equivalent", json!({"revision":2,"against":3}))["status"],
+        "inconclusive"
+    );
+    let promoted = c.call(
+        "tessera/promote",
+        json!({"revision":2,"expectedHead":1,"preserve":"equivalent"}),
+    );
+    assert_eq!(promoted["head"], 2);
+    assert_eq!(promoted["equivalence"]["reused"], true);
     assert_eq!(
         c.rpc("tessera/promote", json!({"revision":1,"expectedHead":1}))["error"]["code"],
         -32003

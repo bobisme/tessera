@@ -195,6 +195,9 @@ impl Worker {
             return Err(io::Error::other("worker stopped without a verdict"));
         }
         let reply: serde_json::Value = serde_json::from_str(&line)?;
+        if reply["ok"] == false && reply["pairRejected"] == true {
+            return Err(io::Error::other(PairRejected));
+        }
         if reply["ok"] != true
             || !reply["diagnostics"].is_array()
             || reply["direct"] != body.starts_with('[')
@@ -206,6 +209,15 @@ impl Worker {
         Ok(reply)
     }
 }
+
+#[derive(Debug)]
+struct PairRejected;
+impl std::fmt::Display for PairRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Lean did not confirm graph equivalence")
+    }
+}
+impl std::error::Error for PairRejected {}
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
@@ -803,10 +815,25 @@ impl LeanBackend {
     // A graph theorem binds concrete slots and outputs. Never look it up
     // under a reusable, location-independent operation receipt.
     pub fn certify_graph(&mut self, graph: &tessera::Graph) -> io::Result<Vec<String>> {
+        self.graph_verdict(&graph.graph_request(), false)
+    }
+
+    pub fn certify_pair(&mut self, body: &str) -> io::Result<Option<Vec<String>>> {
+        match self.graph_verdict(body, true) {
+            Err(e) if e.get_ref().is_some_and(|cause| cause.is::<PairRejected>()) => Ok(None),
+            other => other.map(Some),
+        }
+    }
+
+    fn graph_verdict(&mut self, body: &str, pair: bool) -> io::Result<Vec<String>> {
         self.initialize();
-        let reply = self.elaborate(&graph.graph_request())?;
+        let reply = self.elaborate(body)?;
         let deps: Vec<String> = serde_json::from_value(reply["rules"]["tesseraProof0"].clone())?;
-        if reply["direct"] != true || reply["version"] != "4.36.0" || !allowed_axioms(&deps) {
+        if reply["direct"] != true
+            || reply["pair"] != pair
+            || reply["version"] != "4.36.0"
+            || !allowed_axioms(&deps)
+        {
             return Err(io::Error::other(
                 "unexpected Lean version or graph theorem axioms",
             ));

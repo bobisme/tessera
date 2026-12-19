@@ -4,6 +4,7 @@ use super::{Claim, Graph, Op, VectorOp};
 use crate::numeric::Binary;
 use serde_json::{Value, json};
 use std::fmt::{self, Write};
+mod pair;
 mod selection;
 
 struct Plan {

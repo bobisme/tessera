@@ -25,6 +25,8 @@ pub(super) struct Revision {
     shared: usize,
     graph_checked: bool,
     selection_checked: bool,
+    // Only the last exact comparison is retained. IDs are never recycled.
+    equivalent_to: Option<(u64, Vec<String>)>,
 }
 
 impl Revision {
@@ -121,6 +123,7 @@ impl Engine {
             shared,
             graph_checked: false,
             selection_checked: false,
+            equivalent_to: None,
         };
         // Atomically publish: a failed request cannot create a revision.
         if let Some(scope) = scope {
@@ -156,6 +159,45 @@ impl Engine {
         }
         self.revisions.remove(&id);
         Ok(())
+    }
+
+    fn equivalent(&mut self, id: u64, against: u64, export: bool) -> Result<Value> {
+        let reference = &self.get(against)?.graph;
+        let candidate = self.get(id)?;
+        let unknown = |reason: String| json!({"revision":id,"against":against,"status":"inconclusive","reason":reason});
+        let cached = candidate
+            .equivalent_to
+            .as_ref()
+            .filter(|(old, _)| *old == against);
+        let reused = cached.is_some();
+        let deps = if let Some((_, deps)) = cached {
+            deps.clone()
+        } else {
+            let body = match candidate.graph.pair_request(reference) {
+                Ok(body) => body,
+                Err(reason) => return Ok(unknown(reason)),
+            };
+            let Some(deps) = self
+                .kernel
+                .certify_pair(&body)
+                .map_err(|e| Error(-32010, e.to_string()))?
+            else {
+                return Ok(unknown("symbolic equivalence was not established".into()));
+            };
+            self.revisions.get_mut(&id).unwrap().equivalent_to = Some((against, deps.clone()));
+            deps
+        };
+        let mut result = json!({"revision":id,"against":against,"status":"equivalent","reused":reused,
+            "checker":"Lean 4.36.0","model":"list","axioms":deps,"contracts":"matched",
+            "observations":["successOrFailure","orderedFields"]});
+        if export {
+            result["certificate"] = json!(
+                self.get(id)?
+                    .graph
+                    .pair_certificate(&self.get(against)?.graph)?
+            );
+        }
+        Ok(result)
     }
 
     pub fn call(&mut self, method: &str, p: &Value) -> Result<Value> {
@@ -233,6 +275,7 @@ impl Engine {
             | "tessera/check"
             | "tessera/promote"
             | "tessera/comparePlans"
+            | "tessera/equivalent"
             | "tessera/explainInvalidation"
             | "tessera/findCounterexample"
             | "tessera/suggest"
@@ -331,6 +374,14 @@ impl Engine {
                     "contractReview":graph.preserve(old).err(),
                     "graphCertified":r.graph_checked,"selectionCertified":r.selection_checked}))
             }
+            "tessera/equivalent" => {
+                let export = match p.get("export") {
+                    Some(Value::Bool(b)) => *b,
+                    None => false,
+                    _ => return Err(Error::params("expected boolean export")),
+                };
+                self.equivalent(id, number(p, "against")?, export)
+            }
             "tessera/comparePlans" => {
                 let old = &self.get(number(p, "against")?)?.graph;
                 let cost = |g: &Graph| {
@@ -373,8 +424,27 @@ impl Engine {
                             .into(),
                     ));
                 }
-                self.heads.insert(r.root, id);
-                self.describe(id)
+                let root = r.root;
+                let proof = match p.get("preserve") {
+                    None => None,
+                    Some(v) if v == "equivalent" => {
+                        let evidence = self.equivalent(id, head, false)?;
+                        if evidence["status"] != "equivalent" {
+                            return Err(Error(
+                                -32010,
+                                format!("equivalence required: {}", evidence["reason"]),
+                            ));
+                        }
+                        Some(evidence)
+                    }
+                    _ => return Err(Error::params("expected preserve: equivalent")),
+                };
+                self.heads.insert(root, id);
+                let mut result = self.describe(id)?;
+                if let Some(proof) = proof {
+                    result["equivalence"] = proof;
+                }
+                Ok(result)
             }
             "tessera/release" => {
                 self.forget(id)?;

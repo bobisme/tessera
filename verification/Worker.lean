@@ -148,6 +148,7 @@ def main : IO Unit := do
     if line.isEmpty then break
     let request := Json.parse line
     let direct := match request with | .ok (.arr _) => true | _ => false
+    let pair := match request with | .ok (.arr a) => a.size == 7 && a[6]! == .str "pair" | _ => false
     let batch ← match request with
       | .ok (.str source) => Except.ok <$> processBatch source env opts cache
       | .ok (.arr data) => pure <| (Direct.replay env data).map fun e => (e, {}, cache, 0, 0)
@@ -155,7 +156,8 @@ def main : IO Unit := do
     let .ok (checked, messages, next, hits, total) := batch
       | do
         let diagnostic := match batch with | .error msg => msg | _ => "invalid request"
-        output.putStrLn (Json.mkObj [("ok",toJson false), ("diagnostics",toJson [diagnostic])]).compress
+        output.putStrLn (Json.mkObj [("ok",toJson false), ("diagnostics",toJson [diagnostic]),
+          ("pairRejected", toJson (pair && diagnostic == "kernel rejected tesseraProof0"))]).compress
         output.flush
         continue
     -- Composed proofs have no single imported theorem. Inspect each
@@ -171,7 +173,6 @@ def main : IO Unit := do
         rules := (name.toString, toJson (axioms.map (·.toString))) :: rules
         i := i + 1
     let diagnostics ← messages.toList.mapM (·.toString)
-    let pair := match request with | .ok (.arr a) => a.size == 7 | _ => false
     output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
       ("pair", toJson pair),
       ("rules", Json.mkObj rules), ("direct", toJson direct),
