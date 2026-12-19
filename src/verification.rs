@@ -306,10 +306,15 @@ pub type Batch = BTreeMap<Claim, Evidence>;
 /// claims passed. A failed batch issues no receipts.
 pub trait Backend {
     fn check(&mut self, claims: &[Claim]) -> Result<Batch, String>;
+    /// Origin of evidence in the last successful batch, if loaded from disk.
+    fn cached_id(&self, _claim: Claim) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Receipt {
+    pub cached_id: Option<String>,
     pub claim: Claim,
     pub evidence: Evidence,
     pub issued_on: usize,
@@ -317,6 +322,7 @@ pub struct Receipt {
 
 #[derive(Debug)]
 pub struct Report {
+    pub cached: usize,
     pub revision: usize,
     pub sites: Vec<Site>,
     pub contracts: Vec<ContractSite>,
@@ -330,7 +336,7 @@ pub struct Report {
     pub elapsed: Duration,
 }
 
-/// Receipts never leave this backend's lifetime for reuse. A graph with no
+/// Session reuse is local; backends may supply persistent evidence. A graph with no
 /// eligible sites still updates the active set. A rejected batch commits nothing.
 pub struct Session<B> {
     backend: B,
@@ -374,15 +380,19 @@ impl<B: Backend> Session<B> {
             .filter(|c| !self.receipts.contains_key(c))
             .collect();
         let revision = self.revision + 1;
+        let mut cached = 0;
         if !pending.is_empty() {
             let evidence = self.backend.check(&pending)?;
             if !evidence.keys().copied().eq(pending.iter().copied()) {
                 return Err("checker returned evidence for a different set of claims".into());
             }
             for (claim, evidence) in evidence {
+                let cached_id = self.backend.cached_id(claim);
+                cached += usize::from(cached_id.is_some());
                 self.receipts.insert(
                     claim,
                     Receipt {
+                        cached_id,
                         claim,
                         evidence,
                         issued_on: revision,
@@ -421,7 +431,8 @@ impl<B: Backend> Session<B> {
             receipts,
             retained,
             restored,
-            checked: pending.len(),
+            cached,
+            checked: pending.len() - cached,
             inactive,
             operations: graph.nodes.len(),
             changed: dirty.into_iter().filter(|x| *x).count(),
@@ -521,20 +532,24 @@ impl fmt::Display for Report {
         )?;
         writeln!(
             f,
-            "Claims: {} retained, {} restored, {} checked, {} inactive ({:.3} ms)",
+            "Claims: {} retained, {} restored, {} checked, {} inactive, {} from disk ({:.3} ms)",
             self.retained,
             self.restored,
             self.checked,
             self.inactive.len(),
+            self.cached,
             self.elapsed.as_secs_f64() * 1000.0
         )?;
         for r in &self.receipts {
             writeln!(
                 f,
-                "  {}: {} / {}, checked on revision {} (axioms: {})",
+                "  {}: {} / {}, {} on revision {} (axioms: {})",
                 r.claim,
                 r.evidence.checker,
                 r.evidence.rule,
+                r.cached_id
+                    .as_ref()
+                    .map_or_else(|| "checked".into(), |id| format!("loaded {id} from disk")),
                 r.issued_on,
                 r.evidence.axioms.join(", ")
             )?;

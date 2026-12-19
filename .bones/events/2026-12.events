@@ -375,3 +375,14 @@
 1797665599982696	tessera-dni	itc:AQ		item.assign	bn-2pg	{"action":"assign","agent":"tessera-dni"}	blake3:PbQnK6MeJm1rj7ghww32bwGGgfy9eaU8-46ajVtOFxM
 1797665766496689	tessera-dni	itc:AQ		item.move	bn-2pg	{"reason":"All eight combinations of three rank groups confirmed minimum cost. 42 records: 30 projected, 12 full, 13248 admitted and 45426 excluded cases. Rank slot 16384 → 7 keys on 98297 values. Export compiled independently. All 111 release tests including Lean passed, as did Clippy, formatting and diff checks.","state":"done"}	blake3:0dpPk5UAVnhU9BeE7WgHmnF2Vrya9uAStqpSLimMOhQ
 1797665766502837	tessera-dni	itc:AQ		item.move	bn-110	{"reason":"auto-completed: all children of bn-110 are done","state":"done"}	blake3:82t1KWmOUVBukKbJWtD7MThiQQ3k6dTCg_vNGwZlq9g
+1797666267497023	tessera-dni	itc:AQ		item.create	bn-1q1	{"kind":"goal","labels":["spike21"],"size":"l","title":"Persist content-addressed Lean receipts across processes with explicit trust and invalidation"}	blake3:01reoHBqbRWadjge98DtthvKtvcmHBz_FMkGGKlMRjw
+1797666280088523	tessera-dni	itc:AQ		item.move	bn-1q1	{"state":"doing"}	blake3:HzG9XmNHSXTcHK2cJBWoc177mxkER8izKch_Iu6CbWM
+1797666280091665	tessera-dni	itc:AQ		item.assign	bn-1q1	{"action":"assign","agent":"tessera-dni"}	blake3:DUfoM3O-mxVWzJbgUsOYJrQegPUZZIT7qxMEXuV_FU0
+1797666280144479	tessera-dni	itc:AQ		item.create	bn-2m1	{"kind":"task","labels":["spike21"],"parent":"bn-1q1","title":"Bind authenticated local receipts to toolchain, compiler, proposition and axiom evidence"}	blake3:iUQUWWxNUqWQaqr8FmZ7dotpTpD0IBW2UqWEB4B7PFc
+1797666280187944	tessera-dni	itc:AQ		item.create	bn-1lj	{"kind":"task","labels":["spike21"],"parent":"bn-1q1","title":"Integrate cross-process reuse, explicit replay and evidence reporting into CLI sessions"}	blake3:3iDDKokLeh_MXV_TvNY0lHDOuBKTSGFNMBkePbKvzRc
+1797666280211815	tessera-dni	itc:AQ		item.create	bn-8ep	{"kind":"task","labels":["spike21"],"parent":"bn-1q1","title":"Exercise cold, warm, invalidated and mixed batches and document trust boundaries"}	blake3:o_jbm5BDrV31n8M_9uydZqSRffaiIpqKCHOHgJsRRBI
+1797666298468855	tessera-dni	itc:AQ		item.move	bn-2m1	{"state":"doing"}	blake3:kV6QMPZRhyAloRv4qpe3oBdJfBUsx4U979tWV0ztMw0
+1797666298472614	tessera-dni	itc:AQ		item.assign	bn-2m1	{"action":"assign","agent":"tessera-dni"}	blake3:yg-Xhm58z8r-GBRjeKTXhFOaPO_sPEDtq6YRKiMbuak
+1797666437093295	tessera-dni	itc:AQ		item.move	bn-1lj	{"state":"doing"}	blake3:6I8SI8uwf_V2wZMmdIZj584cOFoxgxpORf8FKYEu_t4
+1797666437108301	tessera-dni	itc:AQ		item.assign	bn-1lj	{"action":"assign","agent":"tessera-dni"}	blake3:y9gielBBpQiUVUTXuclzTziAQDKlP5jkPU431q-X5zw
+1797666443364583	tessera-dni	itc:AQ		item.move	bn-2m1	{"reason":"Keyed local evidence binds both binaries, version, sysroot, embedded sources and generated Lean. Tested wrong key, environment, statement and disallowed axioms.","state":"done"}	blake3:8KqR5j_rV0g2k5fq-aWjxSTA5zs1qTOU_TnT9c9kcPo

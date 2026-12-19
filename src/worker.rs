@@ -5,6 +5,13 @@ use tessera::verification::{
     Backend, Batch, Claim, Evidence,
     lean::{example, theorem},
 };
+mod cache;
+
+fn allowed_axioms(axioms: &[String]) -> bool {
+    axioms
+        .iter()
+        .all(|dep| matches!(dep.as_str(), "propext" | "Quot.sound" | "Classical.choice"))
+}
 
 fn lean() -> PathBuf {
     if let Some(path) = env::var_os("TESSERA_LEAN") {
@@ -15,7 +22,13 @@ fn lean() -> PathBuf {
     {
         return PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()).join("bin/lean");
     }
-    "lean".into()
+    env::var_os("PATH")
+        .and_then(|paths| {
+            env::split_paths(&paths)
+                .map(|p| p.join("lean"))
+                .find(|p| p.is_file())
+        })
+        .unwrap_or_else(|| "lean".into())
 }
 
 pub struct Worker {
@@ -26,7 +39,11 @@ pub struct Worker {
 }
 
 impl Worker {
+    #[cfg(test)]
     pub fn start() -> io::Result<Self> {
+        Self::start_with(&lean())
+    }
+    fn start_with(bin: &std::path::Path) -> io::Result<Self> {
         let dir = tempfile::tempdir()?;
         fs::write(
             dir.path().join("StableTop.lean"),
@@ -36,10 +53,9 @@ impl Worker {
             dir.path().join("Worker.lean"),
             include_str!("../verification/Worker.lean"),
         )?;
-        let bin = lean();
         // Worker.lean calls findSysroot; a plain `lean` on PATH may be a
         // different version or an unconfigured toolchain shim.
-        let prefix = Command::new(&bin).arg("--print-prefix").output()?;
+        let prefix = Command::new(bin).arg("--print-prefix").output()?;
         if !prefix.status.success() {
             return Err(io::Error::other(
                 String::from_utf8_lossy(&prefix.stderr).into_owned(),
@@ -47,7 +63,7 @@ impl Worker {
         }
         let root = String::from_utf8_lossy(&prefix.stdout);
         let command = || {
-            let mut cmd = Command::new(&bin);
+            let mut cmd = Command::new(bin);
             cmd.current_dir(dir.path())
                 .env("LEAN_PATH", dir.path())
                 .env("LEAN_SYSROOT", root.trim());
@@ -122,10 +138,10 @@ impl Worker {
         for (&claim, key) in claims.iter().zip(keys) {
             let rule = theorem(claim);
             let axioms: Vec<String> = serde_json::from_value(reply["rules"][&key].clone())?;
-            for dep in &axioms {
-                if !matches!(dep.as_str(), "propext" | "Quot.sound" | "Classical.choice") {
-                    return Err(io::Error::other(format!("unexpected {rule} axiom: {dep}")));
-                }
+            if !allowed_axioms(&axioms) {
+                return Err(io::Error::other(format!(
+                    "unexpected {rule} axioms: {axioms:?}"
+                )));
             }
             batch.insert(
                 claim,
@@ -265,7 +281,24 @@ fn composed_laws_and_mutations() {
 }
 
 #[derive(Default)]
-pub struct LeanBackend(Option<Worker>);
+pub struct LeanBackend {
+    worker: Option<Worker>,
+    bin: Option<PathBuf>,
+    directory: Option<PathBuf>,
+    cache: Option<cache::Cache>,
+    fresh: bool,
+    hits: std::collections::BTreeMap<Claim, String>,
+}
+
+impl LeanBackend {
+    pub fn persistent(fresh: bool) -> Self {
+        Self {
+            directory: cache::directory(),
+            fresh,
+            ..Self::default()
+        }
+    }
+}
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
@@ -286,15 +319,53 @@ fn integer_contract_specification() {
 }
 
 impl Backend for LeanBackend {
+    fn cached_id(&self, claim: Claim) -> Option<String> {
+        self.hits.get(&claim).cloned()
+    }
+
     fn check(&mut self, claims: &[Claim]) -> Result<Batch, String> {
-        if self.0.is_none() {
-            self.0 = Some(Worker::start().map_err(|e| e.to_string())?);
+        let bin = self.bin.get_or_insert_with(lean);
+        if let Some(dir) = self.directory.take() {
+            match cache::Cache::open(dir, bin) {
+                Ok(cache) => self.cache = Some(cache),
+                Err(e) => eprintln!("Proof cache unavailable ({e}); checking with Lean."),
+            }
         }
-        self.0
-            .as_mut()
-            .unwrap()
-            .submit(claims)
-            .map_err(|e| e.to_string())
+        self.hits.clear();
+        let mut batch = Batch::new();
+        let mut missing = vec![];
+        for &claim in claims {
+            if !self.fresh
+                && let Some(cache) = &self.cache
+                && let Some(e) = cache.load(claim)
+            {
+                batch.insert(claim, e);
+                self.hits.insert(claim, cache.id(claim));
+            } else {
+                missing.push(claim);
+            }
+        }
+        if !missing.is_empty() {
+            if self.worker.is_none() {
+                self.worker = Some(Worker::start_with(bin).map_err(|e| e.to_string())?);
+            }
+            let checked = self
+                .worker
+                .as_mut()
+                .unwrap()
+                .submit(&missing)
+                .map_err(|e| e.to_string())?;
+            // Worker validates every axiom list before any publication.
+            if let Some(cache) = &self.cache {
+                for (&claim, e) in &checked {
+                    if let Err(err) = cache.save(claim, e) {
+                        eprintln!("Cannot save Lean receipt: {err}");
+                    }
+                }
+            }
+            batch.extend(checked);
+        }
+        Ok(batch)
     }
 }
 
