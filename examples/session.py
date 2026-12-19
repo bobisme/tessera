@@ -29,25 +29,22 @@ def main():
         )
         base = reference["revision"]
         candidate = request(
-            server, "tessera/synthesize", revision=base, spec=spec, certify="selection"
+            server, "tessera/optimize", revision=base, objective="workspace",
+            preserve="equivalent", maxCandidates=8,
         )
+        if candidate["status"] != "improved":
+            print(candidate)
+            return
+        print(candidate["before"], "→", candidate["after"])
+        print(candidate["text"])
+        print(candidate["equivalence"])
         revision = candidate["revision"]
         sample = [8, 2, 9, 3, 6, 7, 1, 8, 2]
-        comparison = request(
-            server, "tessera/comparePlans", revision=revision, against=base, input=sample
+        head = request(
+            server, "tessera/promote", revision=revision, expectedHead=base,
+            preserve="equivalent",
         )
-        print(comparison)
-        if (comparison["passed"] and comparison["candidate"]["fullRankings"]
-                < comparison["reference"]["fullRankings"]):
-            proof = request(server, "tessera/equivalent", revision=revision, against=base)
-            print(proof)
-            if proof["status"] != "equivalent":
-                return
-            head = request(
-                server, "tessera/promote", revision=revision, expectedHead=base,
-                preserve="equivalent",
-            )
-            print(request(server, "tessera/run", revision=head["head"], input=sample))
+        print(request(server, "tessera/run", revision=head["head"], input=sample))
 
 
 if __name__ == "__main__":

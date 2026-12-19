@@ -787,6 +787,20 @@ mise x lean@4.36.0 -- cargo test --release --test service pair_round_trips -- --
 
 The [worker tests](../src/worker/direct.rs) replay a standalone export and compare its theorem type with direct replay using `Kernel.isDefEq`. They mutate both graph encodings, including reference and optimized nodes, output slots and UTF-8 labels. The [session trial](../tests/service.rs) opens 31 distinct pairs of programs with the larger quota varying from 7 to 37. One uses two direct takes, the other projects the shorter result from the longer. The warm JSON-RPC equivalence request took a median **4.40 ms** and p95 **4.81 ms**. This includes request and reply handling and proof checking. Opening the programs, Lean startup and exporting source are excluded. No pair reused a verdict.
 
+## Spike 31: verified optimization search
+
+[`tessera/optimize`](session.md#spike-31-search-for-a-verified-improvement) works on parsed program revisions. The [proposal generator](../src/verification/search.rs) tries common subexpression elimination and sharing the largest strict take across consumers of a sort, frequency ranking, reversal or positive filter. Every read of the producer must be a take, including reads through binary operands and returned fields. The generator considers joint projections first, plain sharing and subsets, subject to the candidate limit. It preserves unused partial operations, remaps both operands, emits source, reparses it and checks contract preservation in both directions.
+
+The [service](../src/service/engine/optimize.rs) scores the reparsed alternatives, then tries strictly cheaper candidates in cost order. Only the first one with a confirmed pair theorem and the ordinary standalone certificate is published. Contracted programs require selection certification. The head remains unchanged and promotion can reuse the exact pair proof. Neither search completeness nor global optimality is claimed. Scoped helper contracts, more than 32 fields and graphs outside the symbolic checker budget are unsupported.
+
+```sh
+mise x lean@4.36.0 -- cargo test --release --test service optimizer -- --include-ignored --nocapture --test-threads=1
+```
+
+In a [release trial](../tests/service/optimizer.rs), 33 warm workspace requests on frequency rankings with quotas 1–3 and 6–16 took **7.34 ms median, 7.84 ms p95**. Each request eliminated one full ranking. Timings include the stdio round trip, search, pair proof and selection proof. Starting revisions were synthesized before timing.
+
+Separately, the runtime objective measured a sort feeding takes of 3 and 7 on 10,000 integers `i * 7919 % 10007` for `i` from 0 to 9,999. Median execution fell from **74.23 µs to 17.67 µs** on this sample. Those times exclude search and verification. The kernel establishes the modeled behavior across inputs; runtime measurements make no universal performance guarantee.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

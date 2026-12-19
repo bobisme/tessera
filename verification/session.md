@@ -5,7 +5,7 @@ cargo build --release
 python examples/session.py
 ```
 
-The [example client](../examples/session.py) synthesizes two versions of a frequency report, certifies both, compares their ranking costs and behavior, then promotes and executes the cheaper version. It keeps one process open for the entire exchange.
+The [example client](../examples/session.py) synthesizes a certified frequency report, asks the optimizer to reduce ranking workspace, then promotes and executes a proven equivalent. It keeps one process open for the entire exchange.
 
 ## Transport
 
@@ -46,6 +46,7 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `findCounterexample` | `revision` | Bounded failure search. `found:null` means inconclusive. |
 | `comparePlans` | `revision`, `against`, optional `input` | Ranking costs and bounded behavior comparison: `agree`, `different`, `review` or `inconclusive`. Supply an admitted input when built-in samples are too short. |
 | `equivalent` | `revision`, `against`, optional `export:true` | Prove equality of the optimized graph bodies under matching contracts, or return `inconclusive`. |
+| `optimize` | `revision`, optional `objective`, `input`, `maxCandidates`, `budgetMs`, `preserve` | Search for a cheaper equivalent child. Leaves the head unchanged. |
 | `promote` | `revision`, `expectedHead`, optional `preserve:"equivalent"` | Move this family's head if the old head still matches and the checks below pass. |
 | `release` | `revision` | Drop a non-head snapshot. Children remain usable; parent IDs can refer to released snapshots. |
 | `close` | `revision` | Drop the entire revision family. Editor families use `didClose`. |
@@ -73,6 +74,23 @@ You can compare any two live revisions, including independently opened programs.
 This option adds a proof against the **current head** to the existing promotion checks. The service retains only the most recent successful comparison per candidate, keyed by the exact reference revision. If needed it checks the pair during promotion. An inconclusive comparison blocks promotion with `-32010`. Omitting `preserve` retains the original contract-based policy. Neither operation edits files or editor buffers.
 
 For the scope, failure semantics, limits and measurements see [the equivalence checker](README.md#spike-30-equivalence-between-revisions).
+
+### Spike 31: search for a verified improvement
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"tessera/optimize","params":{"revision":1,"objective":"workspace","preserve":"equivalent","maxCandidates":8,"budgetMs":100}}
+```
+
+Use `open` or `synthesize` to create the starting revision. The optimizer always requires equivalence. Choose an objective:
+
+- `workspace` (default): minimize the number of full rankings, then bounded rank entries, then total nodes. This is a static cost estimate for the executable plan. Omit `input`.
+- `runtime`: provide one integer `input` that runs successfully. Tessera measures the reference revision and candidates with the optimized interpreter. After one warmup it rotates their order over nine timed rounds, including runtime contract checks and excluding input copying and JSON encoding. A candidate must reduce median time by more than 5%. Results depend on the sample and machine load. An execution error aborts the timing request.
+
+`maxCandidates` defaults to 8 and accepts 0–32. `budgetMs` defaults to 5,000 and accepts 0–60,000. Zero disables search. The time budget is soft: checked between timing runs and before each candidate's proof attempt. Proposal generation, a running evaluation, or a proof including cold Lean startup can finish after the deadline.
+
+`status:"improved"` returns the winning child `revision`, its parent `against`, generated `text`, `before` and `after` costs, `certificateScope` and `equivalence` evidence. `trials` lists costs, merged node counts and projections as `[producerSlot,quota]` in each proposal's starting graph. `proofAttempts` counts pair checks. `unchanged` covers no alternatives, no measured or estimated improvement, and exhausted budgets. `inconclusive` covers unsupported graphs and unconfirmed improvements. Both retain the original revision. Worker errors also leave the session head unchanged.
+
+Use `tessera/equivalent` with `export:true` on the returned pair to obtain the portable proof. To accept it, pass the child and the expected head to `promote` with `preserve:"equivalent"`. See [search scope and trials](README.md#spike-31-verified-optimization-search).
 
 Semantic errors include `-32000` for program errors or contract review, `-32001` for unknown or invalid snapshots, `-32003` for a stale head, `-32004` for the revision limit and `-32010` for unconfirmed proofs. Invalid parameters use `-32602`. A stale editor version returns `-32801`.
 
