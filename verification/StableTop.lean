@@ -67,4 +67,52 @@ theorem correct (desc : Bool) (k : Nat) (rows : List Row) :
   rw [prefix_eq _ trans total]
   simp [strictKeys, List.take_take, Nat.le_min]
 
+-- Other producers share the same observation: ordered values or short failure.
+def strict (k : Nat) (xs : List Int) : Option (List Int) :=
+  if k ≤ xs.length then some (xs.take k) else none
+
+private theorem strict_take (k : Nat) (xs : List Int) :
+    strict k (xs.take k) = strict k xs := by
+  simp [strict, List.take_take, Nat.le_min]
+
+def ascending (x y : Int) : Bool := decide (x ≤ y)
+
+theorem smallest_correct (k : Nat) (xs : List Int) :
+    strict k (bounded ascending k xs) = strict k (xs.mergeSort ascending) := by
+  have trans : ∀ a b c, ascending a b → ascending b c → ascending a c := by
+    simp [ascending]
+    intros
+    omega
+  have total : ∀ a b, (ascending a b || ascending b a) = true := by
+    simp [ascending]
+    intros
+    omega
+  rw [prefix_eq _ trans total, strict_take]
+
+def reversedSuffix (k : Nat) (xs : List Int) := (xs.drop (xs.length - k)).reverse
+
+theorem reverse_correct (k : Nat) (xs : List Int) :
+    strict k (reversedSuffix k xs) = strict k xs.reverse := by
+  rw [reversedSuffix, ← List.take_reverse, strict_take]
+
+def positive (x : Int) := decide (0 < x)
+
+-- Stop as soon as the quota is filled, even when more input remains.
+def matchesUpTo : Nat → List Int → List Int
+  | 0, _ => []
+  | _ + 1, [] => []
+  | k + 1, x :: xs =>
+    if positive x then x :: matchesUpTo k xs else matchesUpTo (k + 1) xs
+
+theorem positive_correct (k : Nat) (xs : List Int) :
+    strict k (matchesUpTo k xs) = strict k (xs.filter positive) := by
+  have eq : matchesUpTo k xs = (xs.filter positive).take k := by
+    induction xs generalizing k with
+    | nil => cases k <;> simp [matchesUpTo]
+    | cons x xs ih =>
+      cases k with
+      | zero => simp [matchesUpTo]
+      | succ k => cases h : positive x <;> simp [matchesUpTo, h, ih]
+  rw [eq, strict_take]
+
 end StableTop

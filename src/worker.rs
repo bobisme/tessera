@@ -112,7 +112,7 @@ impl Worker {
         let version = reply["version"]
             .as_str()
             .ok_or_else(|| io::Error::other("missing checker version"))?;
-        let axioms: Vec<String> = serde_json::from_value(reply["axioms"].clone())?;
+        let axioms: Vec<String> = serde_json::from_value(reply["rules"]["StableTop.correct"].clone())?;
         for dep in &axioms {
             if !matches!(dep.as_str(), "propext" | "Quot.sound" | "Classical.choice") {
                 return Err(io::Error::other(format!(

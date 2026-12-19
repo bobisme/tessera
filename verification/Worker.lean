@@ -10,9 +10,13 @@ def main : IO Unit := do
   unsafe enableInitializersExecution
   let opts := ({} : Options).setBool `warningAsError true
   let env ← importModules #[{ module := `StableTop }] opts (loadExts := true)
-  let (axioms, _) ← (collectAxioms `StableTop.correct : CoreM (Array Name)).toIO
-    { fileName := "StableTop.lean", fileMap := default } { env }
-  let dependencies := axioms.map (·.toString)
+  let rules := [`StableTop.correct, `StableTop.smallest_correct,
+    `StableTop.reverse_correct, `StableTop.positive_correct]
+  let dependencies ← rules.mapM fun name => do
+    unless env.contains name do throw (IO.userError s!"missing theorem {name}")
+    let (axioms, _) ← (collectAxioms name : CoreM (Array Name)).toIO
+      { fileName := "StableTop.lean", fileMap := default } { env }
+    pure (name.toString, toJson (axioms.map (·.toString)))
   let input ← IO.getStdin
   let output ← IO.getStdout
   output.putStrLn "ready"
@@ -25,6 +29,6 @@ def main : IO Unit := do
     let (_, messages) ← Elab.process source env opts
     let diagnostics ← messages.toList.mapM (·.toString)
     output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
-      ("axioms", toJson dependencies),
+      ("rules", Json.mkObj dependencies),
       ("diagnostics", toJson diagnostics)]).compress
     output.flush
