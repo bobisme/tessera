@@ -1,5 +1,5 @@
 //! Infer identities from evaluations without access to syntax or coefficients.
-use super::{Program, plan::Terms};
+use super::{Plan, Program, plan::Terms};
 use std::collections::BTreeMap;
 mod evidence;
 
@@ -126,14 +126,80 @@ impl Conjecture {
         })
     }
     pub fn matches(&self, p: &Program) -> bool {
-        p.plan()
-            .is_some_and(|q| matches!(q.fields.as_slice(),[f] if f.axes==2 && f.terms==self.terms))
+        self.compile(p).is_some()
+    }
+    /// Independently expand the original expression. Keep the source
+    /// plan's failure guards; no guarantee travels with a learned shape.
+    pub fn compile<'a>(&self, p: &'a Program) -> Option<Plan<'a>> {
+        let q = p.plan()?;
+        matches!(q.fields.as_slice(),[f] if f.axes==2 && f.terms==self.terms).then_some(q)
     }
 }
 
 const PROBES: &[&[i64]] = &[&[-2, 3], &[1, -3, 2], &[0, 1], &[-1], &[2, 2, -1, 0], &[]];
 
 impl LawBook {
+    /// Forget the coefficient scale and common offset and stride of
+    /// exponents. Only exact matches may contribute a new template.
+    pub fn learn(&mut self, law: &Conjecture, p: &Program) -> Result<bool, String> {
+        if !law.matches(p) {
+            return Err("conjecture differs from source".into());
+        }
+        let Some(offset) = law.terms.keys().map(|k| k.0).min() else {
+            return Ok(false);
+        };
+        let gcd = |mut a: u64, mut b: u64| {
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            a
+        };
+        let step = law
+            .terms
+            .keys()
+            .flat_map(|&(i, j)| [(i - offset) as u64, (j - offset) as u64])
+            .fold(0, gcd)
+            .max(1) as usize;
+        let scale = law.terms.values().map(|c| c.unsigned_abs()).fold(0, gcd) as i64
+            * law.terms.first_key_value().unwrap().1.signum();
+        let shape = law
+            .terms
+            .iter()
+            .map(|(&(i, j), &c)| ((i - offset) / step, (j - offset) / step, c / scale))
+            .collect::<Shape>();
+        if self.0.contains(&shape) {
+            return Ok(false);
+        }
+        if self.0.len() >= 64 {
+            return Err("law book full".into());
+        }
+        self.0.push(shape);
+        Ok(true)
+    }
+    pub fn save(&self) -> String {
+        serde_json::to_string(&(1, &self.0)).unwrap()
+    }
+    pub fn load(text: &str) -> Result<Self, String> {
+        if text.len() > 131072 {
+            return Err("law book too large".into());
+        }
+        let (version, shapes): (u32, Vec<Shape>) =
+            serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if version != 1
+            || shapes.len() > 64
+            || shapes.iter().any(|s| {
+                s.is_empty()
+                    || s.len() > 36
+                    || s.iter().any(|&(i, j, c)| {
+                        i > j || j > DEGREE || i + j > DEGREE || c == 0 || c == i64::MIN
+                    })
+                    || s.windows(2).any(|p| (p[0].0, p[0].1) >= (p[1].0, p[1].1))
+            })
+        {
+            return Err("invalid law book".into());
+        }
+        Ok(Self(shapes))
+    }
     /// Each distinct input consumes one observation. The oracle can be
     /// an independent implementation or a behavioral specification.
     pub fn discover(
@@ -168,6 +234,50 @@ impl LawBook {
             }
             Ok(true)
         };
+        if !self.0.is_empty() && budget >= PROBES.len() {
+            for shape in &self.0 {
+                let degree = shape.iter().map(|(i, j, _)| i + j).max().unwrap();
+                for step in 1..=DEGREE / degree.max(1) {
+                    for offset in 0..=(DEGREE - degree * step) / 2 {
+                        let mut law = Conjecture {
+                            terms: shape
+                                .iter()
+                                .map(|&(i, j, c)| ((offset + step * i, offset + step * j), c))
+                                .collect(),
+                        };
+                        let mut scale = None;
+                        for &xs in PROBES {
+                            let guess = law.predict(xs).ok_or("template overflow")?;
+                            if guess != 0 {
+                                let actual = obs.get(xs)?;
+                                if actual != 0 && actual % guess == 0 {
+                                    scale = i64::try_from(actual / guess).ok();
+                                }
+                                break;
+                            }
+                        }
+                        let Some(scale) = scale else { continue };
+                        if law
+                            .terms
+                            .values_mut()
+                            .try_for_each(|c| {
+                                *c = c.checked_mul(scale)?;
+                                Some(())
+                            })
+                            .is_none()
+                        {
+                            continue;
+                        }
+                        if check(&law, &mut obs, &mut report)? {
+                            report.conjecture = Some(law);
+                            report.transferred = true;
+                            report.observations = obs.cache.len();
+                            return Ok(report);
+                        }
+                    }
+                }
+            }
+        }
         for d in 0..=DEGREE {
             // Preflight the new diagonal so a budget miss is distinct
             // from an error raised by the user's oracle.

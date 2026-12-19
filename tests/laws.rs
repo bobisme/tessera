@@ -1,4 +1,32 @@
 use tessera::indexed::{LawBook, Program};
+#[test]
+fn generalize_only_after_checking() {
+    let a = Program::parse("f(x) ← ∑i,j (x[i]-x[j])²").unwrap();
+    let b = Program::parse("f(x) ← ∑i,j x[i]*x[j]*(x[i]²-x[j]²)²").unwrap();
+    let mut book = LawBook::default();
+    let discover =
+        |b: &LawBook, p: &Program, n| b.discover(n, |x| p.reference(x).map(|v| v[0])).unwrap();
+    let law = discover(&book, &a, 64).conjecture.unwrap();
+    assert!(book.learn(&law, &b).is_err());
+    assert!(discover(&book, &b, 6).conjecture.is_none());
+    assert!(book.learn(&law, &a).unwrap());
+    let book = LawBook::load(&book.save()).unwrap();
+    let r = discover(&book, &b, 6);
+    assert!(r.transferred);
+    let transferred = r.conjecture.unwrap();
+    let q = transferred.compile(&b).unwrap();
+    assert!(transferred.compile(&a).is_none());
+    assert_eq!(
+        q.windows(&[0, 1, 2, 3], 3).unwrap()[0],
+        b.reference(&[0, 1, 2]).unwrap()
+    );
+    assert!(
+        q.windows(&[0, 1, 2, i64::MAX], 3)
+            .unwrap_err()
+            .starts_with("window 1:")
+    );
+    assert!(LawBook::load("[1,[[[0,100,2]]]]").is_err());
+}
 
 #[test]
 #[ignore = "requires Lean"]
