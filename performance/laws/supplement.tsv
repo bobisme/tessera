@@ -1,0 +1,25 @@
+case	arm	budget	observations	transfer	rejected	search_ns	status	lean_ms	run_ns	formula
+1	cold	16	15	false	4	3504	none	-	-	-
+1	warm	16	6	true	2	3297	pass	809	437	2·S0·S4 + -8·S1·S3 + 6·S2·S2
+1	cold	64	19	false	4	4169	pass	same	439	2·S0·S4 + -8·S1·S3 + 6·S2·S2
+1	warm	64	6	true	2	3282	pass	same	435	2·S0·S4 + -8·S1·S3 + 6·S2·S2
+2	cold	16	15	false	4	3409	none	-	-	-
+2	warm	16	6	true	2	1271	pass	720	393	2·S2·S4 + -2·S3·S3
+2	cold	64	28	false	6	7625	pass	same	392	2·S2·S4 + -2·S3·S3
+2	warm	64	6	true	2	1138	pass	same	391	2·S2·S4 + -2·S3·S3
+3	cold	16	15	false	4	3319	none	-	-	-
+3	warm	16	16	false	16	11354	none	-	-	-
+3	cold	64	39	false	8	14974	pass	820	584	2·S0·S8 + 16·S1·S7 + 56·S2·S6 + 112·S3·S5 + 70·S4·S4
+3	warm	64	39	false	20	23408	pass	same	587	2·S0·S8 + 16·S1·S7 + 56·S2·S6 + 112·S3·S5 + 70·S4·S4
+4	cold	16	15	false	3	2569	pass	680	537	2·S0·S3 + -2·S1·S2
+4	warm	16	15	false	17	10936	pass	same	540	2·S0·S3 + -2·S1·S2
+4	cold	64	15	false	3	2531	pass	same	537	2·S0·S3 + -2·S1·S2
+4	warm	64	15	false	17	10740	pass	same	541	2·S0·S3 + -2·S1·S2
+5	cold	16	15	false	4	3104	none	-	-	-
+5	warm	16	6	true	2	1157	pass	673	390	2·S2·S4 + -2·S3·S3
+5	cold	64	28	false	6	7566	pass	same	444	2·S2·S4 + -2·S3·S3
+5	warm	64	6	true	2	1149	pass	same	390	2·S2·S4 + -2·S3·S3
+6	cold	16	15	false	4	3392	none	-	-	-
+6	warm	16	16	false	26	11970	none	-	-	-
+6	cold	64	52	false	10	28390	pass	1598	562	2·S0·S6 + 8·S1·S5 + -8·S1·S6 + 14·S2·S4 + -24·S2·S5 + 12·S2·S6 + 8·S3·S3 + -32·S3·S4 + 24·S3·S5 + -8·S3·S6 + 12·S4·S4 + -8·S4·S5 + 2·S4·S6
+6	warm	64	52	false	32	36818	pass	same	561	2·S0·S6 + 8·S1·S5 + -8·S1·S6 + 14·S2·S4 + -24·S2·S5 + 12·S2·S6 + 8·S3·S3 + -32·S3·S4 + 24·S3·S5 + -8·S3·S6 + 12·S4·S4 + -8·S4·S5 + 2·S4·S6

@@ -46,6 +46,19 @@ For example, case 6 gave the search only array evaluations. It recovered `2·S0�
 
 The library can move exponents and rescale coefficients, but cannot change their relative ratios or combine several templates. None of the six new formulas matched its stored patterns. The extra attempts slowed discovery on five cases at the larger budget. These results support testing whether learned structural properties can reduce the number of observations even when a whole formula fails to transfer. They do not demonstrate that accumulating more templates improves generalization.
 
+## Supplemental submissions
+
+The [six additional expressions](supplement.txt) were recorded verbatim at `6257231` after the original blind run. The same frozen judge and unchanged book scored them separately. Repeated postfix squares mean repeated squaring. [All 24 outcomes](supplement.tsv) are included.
+
+| Observation limit | Empty book | Experienced book | Total observations, empty / experienced |
+|---|---:|---:|---:|
+| 16 | 1/6 | 4/6 | 90 / 65 |
+| 64 | 6/6 | 6/6 | 181 / 124 |
+
+At 16 observations both methods solved case 4. Templates also solved 1, 2 and 5 in six observations each. Case 1 is mathematically identical to training case 3. Cases 2 and 5 both reduce to `2·S2·S4 − 2·S3²`, also seen in replay A2: squaring `xy(x−y)` gives `x²y²(x−y)²`. The two source trees can overflow at different steps, so each retained its own guards and proof. The six submissions therefore represent five distinct mathematical answers. Among the three cases with answers absent from both training and replay (3, 4 and 6), neither method gained a solve over the other.
+
+At 64 observations both methods produced identical formulas for each case. All six source-specific Lean proofs passed (673–1,598 ms each), and every successful run matched ordered execution. The experienced book reduced observations by 31%, but the sum of mean search times rose from 65.3 to 76.5 µs. Failed template searches on cases 3, 4 and 6 outweighed the savings on the other three.
+
 ## Replay of earlier independent submissions
 
 The [frozen runner](../../examples/law_trial.rs) at `e9a2960` trained on [six sources](training.txt) and exported a [book](book.json) after [six successful Lean checks](train.tsv). The [protocol](protocol.md) limits observations, including probes. The [replay inputs](replay.txt) are the previous [rolling exam](../state/README.md) in A1–B3 order. They were already known during development.
@@ -65,6 +78,8 @@ mise x lean@4.36.0 -- taskset -c 8 target/release/examples/law_trial exam \
   performance/laws/replay.txt target/law-replay performance/laws/book.json
 mise x lean@4.36.0 -- taskset -c 8 target/release/examples/law_trial exam \
   performance/laws/blind.txt target/law-blind performance/laws/book.json
+mise x lean@4.36.0 -- taskset -c 8 target/release/examples/law_trial exam \
+  performance/laws/supplement.txt target/law-supplement performance/laws/book.json
 ```
 
 Use fresh output directories. The runner stores generated Lean files there and prints TSV to stdout. A dash means no measurement. `same` means that the judge reused a byte-identical statement's result. `rejected` counts probe counterexamples, excluding shapes discarded before testing and nonintegral interpolants.
