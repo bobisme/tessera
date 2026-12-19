@@ -21,7 +21,7 @@ fn translation_invariant(terms: &Terms) -> bool {
 impl Reduction {
     // Validate the original expression, not its simplified polynomial.
     // A cancelled product or sum can still fail in the reference program.
-    fn safe_interval(&self, lo: i64, hi: i64, n: usize) -> Option<()> {
+    pub(super) fn interval(&self, lo: i64, hi: i64) -> Option<(i64, i64)> {
         let mut ranges: Vec<(i64, i64)> = vec![];
         for &op in &self.nodes {
             let range = match op {
@@ -30,6 +30,12 @@ impl Reduction {
                     ranges[a].0.checked_add(ranges[b].0)?,
                     ranges[a].1.checked_add(ranges[b].1)?,
                 ),
+                Op::Sub(a, b)
+                    if a == b
+                        || matches!((self.nodes[a],self.nodes[b]),(Op::Read(i),Op::Read(j)) if i==j) =>
+                {
+                    (0, 0)
+                }
                 Op::Sub(a, b) => (
                     ranges[a].0.checked_sub(ranges[b].1)?,
                     ranges[a].1.checked_sub(ranges[b].0)?,
@@ -42,14 +48,21 @@ impl Reduction {
                         h.checked_mul(x)?,
                         h.checked_mul(y)?,
                     ];
-                    (*ends.iter().min()?, *ends.iter().max()?)
+                    let square = a == b
+                        || matches!((self.nodes[a],self.nodes[b]),(Op::Read(i),Op::Read(j)) if i==j);
+                    let min = if square && l <= 0 && h >= 0 {
+                        0
+                    } else if square {
+                        ends[0].min(ends[3])
+                    } else {
+                        *ends.iter().min()?
+                    };
+                    (min, *ends.iter().max()?)
                 }
             };
             ranges.push(range);
         }
-        let (l, h) = *ranges.last()?;
-        let bound = l.unsigned_abs().max(h.unsigned_abs()) as u128;
-        (bound.checked_mul(n as u128)?.checked_mul(n as u128)? <= i64::MAX as u128).then_some(())
+        ranges.last().copied()
     }
 }
 pub(super) struct Polynomial {
@@ -156,7 +169,7 @@ impl Program {
     pub fn run(&self, xs: &[i64]) -> Result<Vec<i64>, String> {
         match self
             .plan()
-            .and_then(|p| p.fast(xs).or_else(|| p.centered(xs)))
+            .and_then(|p| p.adaptive(xs).ok().map(|d| d.values))
         {
             Some(v) => Ok(v),
             None => self.reference(xs),
@@ -187,34 +200,7 @@ impl Plan<'_> {
         if !self.fields.iter().all(|f| f.centered) {
             return None;
         }
-        if xs.is_empty() {
-            return Some(vec![0; self.fields.len()]);
-        }
-        let (lo, hi) = xs
-            .iter()
-            .fold((xs[0], xs[0]), |(l, h), &x| (l.min(x), h.max(x)));
-        for (_, r) in &self.program.fields {
-            r.safe_interval(lo, hi, xs.len())?;
-        }
-        let center = (lo as i128 + hi as i128) / 2;
-        let mut sums = vec![0i128; self.max_power + 1];
-        sums[0] = xs.len() as i128;
-        for &x in xs {
-            let mut power = 1i128;
-            for sum in &mut sums[1..] {
-                power = power.checked_mul(x as i128 - center)?;
-                *sum = sum.checked_add(power)?;
-            }
-        }
-        self.fields
-            .iter()
-            .map(|f| {
-                let result = f.terms.iter().try_fold(0i128, |sum, (&(i, j), &c)| {
-                    sum.checked_add((c as i128).checked_mul(sums[i])?.checked_mul(sums[j])?)
-                })?;
-                i64::try_from(result).ok()
-            })
-            .collect()
+        self.adaptive(xs).ok().map(|d| d.values)
     }
     pub(crate) fn safe(&self, n: usize, m: u128) -> bool {
         self.fields.iter().all(|f| {
@@ -283,7 +269,7 @@ impl Plan<'_> {
             )
             .unwrap();
         }
-        out.push_str("M = max(1, max abs input); one range scan, one shared reduction. Failed guard: checked reference.");
+        out.push_str("M = max(1, max abs input). Interpreter: infer i32/i64/i128 moments and checked i64 prefixes; replay ordered source if unresolved.");
         out
     }
     /// Standalone, specialized Rust. None requests reference replay.

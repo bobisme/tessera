@@ -8,6 +8,7 @@ pub(super) enum Route {
 }
 #[derive(Default)]
 pub(super) struct Group {
+    pub reductions: usize,
     pub power: usize,
     pub linear: usize,
     pub quadratic: usize,
@@ -58,6 +59,7 @@ impl Schedule {
                 && let Some(reduction) = p.plan()
             {
                 let group = plan.groups.entry(src).or_default();
+                group.reductions += 1;
                 group.power = group.power.max(reduction.max_power);
                 let (axes, work) = p.work();
                 if axes == 2 {
@@ -90,6 +92,7 @@ impl Schedule {
         for (i, node) in g.nodes.iter().enumerate() {
             if matches!(node.op, Op::Sum | Op::Length) && g.ty(node.source) == Ty::Vector {
                 let group = plan.groups.entry(node.source).or_default();
+                group.reductions += 1;
                 if node.op == Op::Sum {
                     group.power = group.power.max(1);
                     group.linear += 1;

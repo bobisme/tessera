@@ -557,6 +557,7 @@ fn execute() -> Result<String, String> {
             && let Ok(program) = tessera::indexed::Program::parse(&source)
         {
             return match (program.plan(), arg) {
+                (Some(p), Some("--safety")) => Ok(p.safety(&read_input("-")?)),
                 (Some(p), Some("--rust")) => Ok(p.rust()),
                 (Some(p), Some("--lean")) => p.lean(),
                 _ => Err("no such indexed export for this program".into()),

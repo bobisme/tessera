@@ -3,8 +3,10 @@ mod incremental;
 pub(crate) mod parser;
 pub(crate) mod plan;
 mod proof;
+mod safety;
 pub use incremental::Live;
 pub use plan::Plan;
+pub use safety::{Accumulator, Decision, PrefixRule};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

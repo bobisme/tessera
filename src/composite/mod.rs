@@ -235,7 +235,14 @@ impl Program {
                 (Route::Summary, Value::Vector(v)) => {
                     let group = &self.schedule.groups[&src];
                     let saved = cache.and_then(|c| c.stats.get(&src));
-                    if saved.is_none() && !group.worthwhile(v.len()) {
+                    if saved.is_none()
+                        && group.reductions == 1
+                        && let Op::Indexed(p) = &node.op
+                    {
+                        p.plan()
+                            .and_then(|plan| plan.adaptive(v).ok())
+                            .map(|d| Value::Int(d.values[0]))
+                    } else if saved.is_none() && !group.worthwhile(v.len()) {
                         None
                     } else {
                         let stats = saved.unwrap_or_else(|| {
@@ -246,7 +253,9 @@ impl Program {
                         stats
                             .read(&node.op)
                             .or_else(|| match &node.op {
-                                Op::Indexed(p) => p.plan()?.centered(v)?.first().copied(),
+                                Op::Indexed(p) => {
+                                    p.plan()?.adaptive(v).ok()?.values.first().copied()
+                                }
                                 _ => None,
                             })
                             .map(Value::Int)
