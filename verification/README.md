@@ -801,6 +801,19 @@ In a [release trial](../tests/service/optimizer.rs), 33 warm workspace requests 
 
 Separately, the runtime objective measured a sort feeding takes of 3 and 7 on 10,000 integers `i * 7919 % 10007` for `i` from 0 to 9,999. Median execution fell from **74.23 µs to 17.67 µs** on this sample. Those times exclude search and verification. The kernel establishes the modeled behavior across inputs; runtime measurements make no universal performance guarantee.
 
+## Spike 32: executable specification refinement
+
+[`tessera/refine`](session.md#spike-32-refine-a-specification-by-example) extends the earlier declaration-only repair workflow. The [search](../src/inference/spec/refinement.rs) enumerates missing promises from templates for ordered permutations, smallest/largest selections, positive selections and frequency rankings with first-occurrence ties. It keeps existing clauses and adds only output promises. It never guesses a quota or restricts input admission. Each option must pass a general completeness rule and synthesis with all declarations present. A successful subset suppresses supersets within the template search. This establishes inclusion minimality within the supported search, with no claim about arbitrary specifications.
+
+Observed input/output pairs filter the implementations by actual execution. To ask the next question, Tessera runs remaining implementations on admitted inputs and groups identical outputs. It checks every displayed output against the starting clauses. It minimizes the largest group, then prefers more distinct answers and shorter inputs. The bank contains vectors up to length four over `0,1,2,-1`, plus boundary shapes at the inferred minimum input length and the next two lengths, capped at 64. Search stops early on a complete split. Failure to find a split does not establish equivalence.
+
+```sh
+cargo test --release --test refinement
+mise x lean@4.36.0 -- cargo test --release --test service refine -- --include-ignored --nocapture --test-threads=1
+```
+
+The [session trial](../tests/service/refine.rs) varied quotas from 2 to 32. Generating four competing implementations and a separating question took a median **0.23 ms**, p95 **0.55 ms**, including stdio. Certification is separate. All four choices for a two-element result and both frequency choices in a three-key example were individually resubmitted, certified by Lean and executed on their distinguishing input. [Library tests](../tests/refinement.rs) cover repeated observations, valid unmatched answers, inadmissible inputs and preservation of the original clauses.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

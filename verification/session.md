@@ -36,6 +36,7 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `open` | `text` | Parse a root revision and set its initial head. |
 | `edit` | `revision`, either `text` or `changes` | Create a child; `changes` uses LSP content changes in order. |
 | `spec` | `spec` (contract text) | Completeness verdict, with witnesses when available. |
+| `refine` | `spec`, optional `examples` | Read-only comparison of executable promise additions. See [the example loop](#spike-32-refine-a-specification-by-example). |
 | `synthesize` | `spec`, optional `revision`, `strategy` | Return a new root or child with generated `text` and candidate count. Strategies: `joint` (default), `local`, `enumerate`. |
 | `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan and certification state. |
 | `run` | `revision`, `input`, optional `inspect` | Execute with runtime contracts. |
@@ -93,6 +94,34 @@ Use `open` or `synthesize` to create the starting revision. The optimizer always
 Use `tessera/equivalent` with `export:true` on the returned pair to obtain the portable proof. To accept it, pass the child and the expected head to `promote` with `preserve:"equivalent"`. See [search scope and trials](README.md#spike-31-verified-optimization-search).
 
 Semantic errors include `-32000` for program errors or contract review, `-32001` for unknown or invalid snapshots, `-32003` for a stale head, `-32004` for the revision limit and `-32010` for unconfirmed proofs. Invalid parameters use `-32602`. A stale editor version returns `-32801`.
+
+### Spike 32: refine a specification by example
+
+Run `python examples/refine.py` after `cargo build --release`. The [interactive client](../examples/refine.py) begins with a length requirement and a two-element output, leaving both membership and order open.
+
+```json
+{"jsonrpc":"2.0","id":6,"method":"tessera/refine","params":{"spec":"requires input length ≥ 2\nensures result length = 2"}}
+```
+
+The service returns `status:"question"`. For `[0,1,2]`, the four synthesized programs produce `[0,1]`, `[1,0]`, `[1,2]` and `[2,1]`. To indicate the third result, repeat the original header and supply the observation:
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"tessera/refine","params":{"spec":"requires input length ≥ 2\nensures result length = 2","examples":[{"input":[0,1,2],"output":[1,2]}]}}
+```
+
+One candidate remains. Its `additions` are `ensures result largest-of input` and `ensures result nondecreasing`. Review the proposed `spec` before submitting it to `tessera/synthesize` with `certify:"selection"`. `selectionEligible` reports whether Tessera can encode that proof request. Only successful certification establishes the theorem.
+
+Every response includes `original` (the unmodified specification verdict), `generated` (alternative count before filtering), `tested` (admitted inputs tried for the next question), `options` and a nullable `question`. The `options` indices in each answer refer only to this response. Each candidate shows its complete header, additions, executable source and uniqueness rule. Send all observations on each call. Refinement has no session side effects and never starts Lean.
+
+| Status | Meaning |
+| --- | --- |
+| `question` | The displayed input separates at least two remaining implementations. |
+| `candidate` | One generated interpretation remains. Other possibilities outside the search may exist. |
+| `noMatch` | Valid observations eliminated every generated implementation. For example, `[0,2]` is allowed by the original header above. |
+| `inconclusive` | No supported executable completion or no separating input within the search. |
+| `complete`, `noOutput` | The original header already has a general uniqueness rule or a witnessed impossibility. |
+
+Use standalone single-vector headers with the default `result` output. Supply at most 64 observations with at most 1,024 integers per input or output. The service rejects conflicting observations, inputs outside the declared domain and outputs violating original promises. See [search limits and validation](README.md#spike-32-executable-specification-refinement).
 
 ## Editor behavior
 

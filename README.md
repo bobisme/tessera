@@ -17,6 +17,8 @@ programs with Rust implementations. Its experimental pipeline stages include
 
 For persistent sessions, use `tessera serve` for JSON-RPC agents or `tessera lsp` for editors. Both support graph inspection, speculative edits, execution and certification over stdio. [Protocol guide](verification/session.md) · [Example client](examples/session.py)
 
+To [refine an ambiguous specification by example](verification/session.md#spike-32-refine-a-specification-by-example), run `cargo build --release` and `python examples/refine.py`. Choose an output for `[0, 1, 2]`, review the proposed guarantees, then decide whether to certify the program.
+
 Try the experimental [indexed reductions](performance/indexed.md): `cargo run -- plan examples/moments.tes` shows how three functions share one summary. `run` uses the guarded plan; `inspect` evaluates the original sums.
 
 To try [native compilation of a mixed report](performance/composite.md), choose a fresh output path. The experimental `build` command invokes `rustc` for the local CPU.
