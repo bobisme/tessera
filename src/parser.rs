@@ -14,7 +14,15 @@ struct Parser<'a> {
 
 pub fn parse(source: &str) -> Result<Graph, String> {
     let mut tokens = Vec::new();
+    let mut header = Vec::new();
     for (i, line) in source.lines().enumerate() {
+        if tokens.is_empty()
+            && matches!(line.split_whitespace().next(), Some("requires" | "ensures"))
+            && !line.contains('←')
+        {
+            header.push((i + 1, line));
+            continue;
+        }
         if !tokens.is_empty() && line.starts_with(char::is_alphabetic) && line.contains('←') {
             tokens.push(("", i));
         }
@@ -29,7 +37,7 @@ pub fn parse(source: &str) -> Result<Graph, String> {
         }
     }
     tokens.push(("", source.lines().count().max(1)));
-    Parser {
+    let mut graph = Parser {
         tokens,
         pos: 0,
         names: HashMap::new(),
@@ -39,7 +47,11 @@ pub fn parse(source: &str) -> Result<Graph, String> {
         calls: HashMap::new(),
         implicit: None,
     }
-    .program()
+    .program()?;
+    for (line, text) in header {
+        graph.add_clause(line, text)?;
+    }
+    Ok(graph)
 }
 
 impl<'a> Parser<'a> {

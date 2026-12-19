@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
 mod check;
+mod contract;
 mod inference;
 pub use inference::{Analysis, Safety};
 mod numeric;
@@ -148,6 +149,7 @@ struct Node {
 
 #[derive(Default)]
 pub struct Graph {
+    contracts: Vec<contract::Clause>,
     // %0 is the input. Each node reads a previously computed slot.
     nodes: Vec<Node>,
     outputs: Vec<(String, usize)>,
@@ -215,6 +217,17 @@ impl Graph {
     }
 
     fn execute(&self, input: Vec<i64>, optimize: bool) -> Result<Vec<Value>, String> {
+        self.admit(&input)?;
+        let values = self.body(input, optimize)?;
+        for c in &self.contracts {
+            if c.output.is_some() && !c.holds(&values[c.slot]) {
+                return Err(format!("{} failed: got {}", c.text, values[c.slot]));
+            }
+        }
+        Ok(values)
+    }
+
+    fn body(&self, input: Vec<i64>, optimize: bool) -> Result<Vec<Value>, String> {
         let choices = optimize.then(|| {
             let mut slots = vec![None; self.nodes.len()];
             for site in self.obligations() {

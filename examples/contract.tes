@@ -1,0 +1,7 @@
+requires input length ≥ 3
+requires input positive
+ensures result length = 3
+ensures result nondecreasing
+ensures result positive
+
+smallest(xs) ← xs → sort → take 3

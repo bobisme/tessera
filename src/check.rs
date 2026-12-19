@@ -59,10 +59,16 @@ impl Graph {
     pub fn find_failure(&self) -> Result<String, String> {
         let mut tested = 0;
         for xs in inputs(&[0, 1, -1, 2, i64::MIN, i64::MAX], 4) {
+            if self.admit(&xs).is_err() {
+                continue;
+            }
             tested += 1;
             if let Err(e) = self.execute(xs.clone(), false) {
                 return Err(format!("Failure witness: {xs:?}\n  {e}"));
             }
+        }
+        if tested == 0 {
+            return Err("Failure search inconclusive: no admitted test inputs.".into());
         }
         Ok(format!(
             "No failure in {tested} test inputs; search is bounded."
@@ -97,6 +103,7 @@ impl Graph {
     }
 
     pub fn compare(&self, reference: &Graph, sample: Option<&[i64]>) -> Result<String, String> {
+        self.preserve(reference)?;
         const KEYS: [i64; 4] = [2, 3, 5, 7];
         let mut tested = 0;
         let mut failed = 0;

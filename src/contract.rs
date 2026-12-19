@@ -1,0 +1,146 @@
+use crate::{Graph, Ty, Value};
+use std::collections::HashSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Predicate {
+    Length(usize),
+    AtLeast(usize),
+    Positive,
+    Nonnegative,
+    Distinct,
+    Asc,
+    Desc,
+}
+
+pub(crate) struct Clause {
+    pub output: Option<String>,
+    pub slot: usize,
+    pub predicate: Predicate,
+    pub text: String,
+}
+
+use Predicate::*;
+
+impl Clause {
+    fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
+        match self.predicate {
+            Length(n) => xs.len() == n,
+            AtLeast(n) => xs.len() >= n,
+            Positive => xs.iter().all(|&x| x > zero),
+            Nonnegative => xs.iter().all(|&x| x >= zero),
+            Asc => xs.is_sorted(),
+            Desc => xs.windows(2).all(|w| w[0] >= w[1]),
+            Distinct => unreachable!("distinct requires integer vector"),
+        }
+    }
+
+    fn integers(&self, xs: &[i64]) -> bool {
+        if self.predicate == Distinct {
+            let mut seen = HashSet::new();
+            xs.iter().all(|x| seen.insert(x))
+        } else {
+            self.test(xs, 0)
+        }
+    }
+
+    pub fn holds(&self, v: &Value) -> bool {
+        match v {
+            Value::Vector(xs) => self.integers(xs),
+            Value::Reals(xs) => self.test(xs, 0.0),
+            Value::Int(x) => self.test(&[*x], 0),
+            Value::Real(x) => self.test(&[*x], 0.0),
+            Value::Counts(_) => unreachable!("unsupported contract target"),
+        }
+    }
+}
+
+impl Graph {
+    pub(crate) fn add_clause(&mut self, line: usize, text: &str) -> Result<(), String> {
+        let words = text.split_whitespace().collect::<Vec<_>>();
+        let (output, slot, rest) = match words.as_slice() {
+            ["requires", "input", rest @ ..] => (None, 0, rest),
+            ["ensures", name, rest @ ..] => {
+                let (_, slot) = self
+                    .outputs
+                    .iter()
+                    .find(|(s, _)| s == name)
+                    .ok_or_else(|| format!("line {line}: unknown output {name}"))?;
+                (Some(name.to_string()), *slot, rest)
+            }
+            _ => {
+                return Err(format!(
+                    "line {line}: expected requires input or ensures OUTPUT"
+                ));
+            }
+        };
+        let n = |s: &str| {
+            s.parse::<usize>()
+                .map_err(|_| format!("line {line}: invalid length {s}"))
+        };
+        let predicate = match rest {
+            ["length", "=", k] => Length(n(k)?),
+            ["length", ">=" | "≥", k] => AtLeast(n(k)?),
+            ["nonempty"] => AtLeast(1),
+            ["positive"] => Positive,
+            ["nonnegative"] => Nonnegative,
+            ["distinct"] => Distinct,
+            ["nondecreasing"] => Asc,
+            ["nonincreasing"] => Desc,
+            _ => {
+                return Err(format!(
+                    "line {line}: invalid contract predicate: {}",
+                    rest.join(" ")
+                ));
+            }
+        };
+        let ty = self.ty(slot);
+        let valid = match ty {
+            Ty::Vector => true,
+            Ty::Reals => predicate != Distinct,
+            Ty::Int | Ty::Real => matches!(predicate, Positive | Nonnegative),
+            Ty::Counts => false,
+        };
+        if !valid {
+            return Err(format!("line {line}: predicate incompatible with {ty:?}"));
+        }
+        self.contracts.push(Clause {
+            output,
+            slot,
+            predicate,
+            text: format!("line {line}: {}", text.trim()),
+        });
+        Ok(())
+    }
+
+    pub(crate) fn admit(&self, xs: &[i64]) -> Result<(), String> {
+        for c in &self.contracts {
+            if c.output.is_none() && !c.integers(xs) {
+                return Err(format!("{} failed", c.text));
+            }
+        }
+        Ok(())
+    }
+
+    // Conservative review gate: additions to requires or deletions from
+    // ensures need review even when the finite input bank cannot distinguish them.
+    pub(crate) fn preserve(&self, old: &Graph) -> Result<(), String> {
+        for (from, to, post) in [(self, old, false), (old, self, true)] {
+            for c in &from.contracts {
+                if c.output.is_some() == post
+                    && !to
+                        .contracts
+                        .iter()
+                        .any(|other| other.output == c.output && other.predicate == c.predicate)
+                {
+                    let change = if post {
+                        "missing reference promise"
+                    } else {
+                        "new input requirement"
+                    };
+                    return Err(format!("Contract review required ({change}): {}", c.text));
+                }
+            }
+        }
+        Ok(())
+    }
+}
