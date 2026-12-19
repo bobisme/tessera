@@ -9,6 +9,14 @@ pub(super) struct Template {
 
 impl Template {
     pub(super) fn contract_site(&self, name: &str) -> Option<crate::verification::ContractSite> {
+        if self.ops.contains(&Op::Frequencies) {
+            return crate::verification::ContractSite::frequency(
+                name,
+                &self.ops,
+                &self.promises,
+                true,
+            );
+        }
         crate::verification::ContractSite::selection(
             name,
             &self.ops,
@@ -34,7 +42,9 @@ impl Template {
         let mut clauses = g.contracts.iter();
         let req = clauses.next()?;
         let len = clauses.next()?;
-        let bound = if ops.contains(&Op::Positive) {
+        let bound = if ops.contains(&Op::Frequencies) {
+            Predicate::DistinctCount(k)
+        } else if ops.contains(&Op::Positive) {
             Predicate::PositiveCount(k)
         } else {
             Predicate::AtLeast(k)
@@ -55,6 +65,9 @@ impl Template {
                         | Predicate::Largest
                         | Predicate::SmallestPositive
                         | Predicate::LargestPositive
+                        | Predicate::Frequent(_)
+                        | Predicate::FrequencyOrder(_)
+                        | Predicate::FirstTies
                         | Predicate::Submultiset
                         | Predicate::Asc
                         | Predicate::Desc
@@ -70,7 +83,9 @@ impl Template {
     pub(super) fn render(&self, name: &str, quota: Option<usize>) -> String {
         let n = quota.map_or_else(|| "k".into(), |k| k.to_string());
         let args = if quota.is_some() { "xs" } else { "k, xs" };
-        let bound = if self.ops.contains(&Op::Positive) {
+        let bound = if self.ops.contains(&Op::Frequencies) {
+            "distinct-count"
+        } else if self.ops.contains(&Op::Positive) {
             "positive-count"
         } else {
             "length"
@@ -109,6 +124,7 @@ impl Template {
             .replace("(k, xs)", "(xs)")
             .replace("length ≥ k", "length ≥ 2")
             .replace("positive-count ≥ k", "positive-count ≥ 2")
+            .replace("distinct-count ≥ k", "distinct-count ≥ 2")
             .replace("length = k", "length = 2")
             .replace("take k", "take 2");
         let g = super::parse(&probe)?;

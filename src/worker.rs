@@ -98,7 +98,7 @@ impl Worker {
         let mut composed = 0;
         let mut keys = Vec::new();
         for &claim in claims {
-            if matches!(claim, Claim::Composed(_)) {
+            if matches!(claim, Claim::Composed(_) | Claim::FrequencyContract { .. }) {
                 let name = format!("tesseraProof{composed}");
                 composed += 1;
                 body.push_str(&example(claim).replacen("example ", &format!("theorem {name} "), 1));
@@ -315,6 +315,22 @@ fn independently_check_candidate_and_reference() {
         k: 3,
     };
     let mut backend = LeanBackend::default();
+    for descending in [false, true] {
+        let good = Claim::FrequencyContract {
+            descending,
+            most: descending,
+        };
+        let bad = Claim::FrequencyContract {
+            descending,
+            most: !descending,
+        };
+        let err = backend.check(&[good, bad]).unwrap_err();
+        assert!(err.to_lowercase().contains("type mismatch"), "{err}");
+        assert_eq!(
+            backend.check(&[good]).unwrap()[&good].rule,
+            "composed frequency proof"
+        );
+    }
     for largest in [false, true] {
         for flip in [false, true] {
             let claim = |promises_largest, descending| Claim::SelectionContract {

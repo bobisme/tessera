@@ -23,6 +23,10 @@ pub enum VectorOp {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Claim {
+    FrequencyContract {
+        descending: bool,
+        most: bool,
+    },
     Composed(Composition),
     /// The body switches and promised directions are encoded independently.
     /// The quota is universally quantified, never part of this receipt key.
@@ -55,6 +59,33 @@ pub struct ContractSite {
 }
 
 impl ContractSite {
+    pub(crate) fn frequency(
+        name: &str,
+        ops: &[Op],
+        promises: &[Predicate],
+        template: bool,
+    ) -> Option<Self> {
+        let [Op::Frequencies, Op::KeysByCount { descending }, Op::Take(k)] = ops else {
+            return None;
+        };
+        let most = promises.contains(&Predicate::Frequent(true));
+        if promises.len() != 3
+            || !promises.contains(&Predicate::FirstTies)
+            || !promises.contains(&Predicate::Frequent(*descending))
+            || !promises.contains(&Predicate::FrequencyOrder(*descending))
+        {
+            return None;
+        }
+        Some(Self {
+            name: name.into(),
+            quota: (!template).then_some(*k),
+            claim: Claim::FrequencyContract {
+                descending: *descending,
+                most,
+            },
+        })
+    }
+
     pub(crate) fn selection(
         name: &str,
         ops: &[Op],
@@ -102,21 +133,30 @@ impl Graph {
         let [(_, out)] = self.outputs.as_slice() else {
             return None;
         };
-        if self.contracts.len() != 4 {
+        if !matches!(self.contracts.len(), 4 | 5) {
             return None;
         }
         let ops = self.pipeline_ops(0, *out, 0, self.nodes.len()).ok()?;
         let mut req = None;
+        let mut distinct = None;
         let mut len = None;
         let mut promises = vec![];
         for c in &self.contracts {
             match (&c.output, c.predicate) {
                 (None, Predicate::AtLeast(n)) => req = Some((n, false)),
                 (None, Predicate::PositiveCount(n)) => req = Some((n, true)),
+                (None, Predicate::DistinctCount(n)) => distinct = Some(n),
                 (Some(_), Predicate::Length(n)) => len = Some(n),
                 (Some(_), p) => promises.push(p),
                 _ => return None,
             }
+        }
+        if let Some(k) = distinct {
+            let site = ContractSite::frequency(name, &ops, &promises, false)?;
+            return (site.quota == Some(k) && len == Some(k)).then_some(site);
+        }
+        if self.contracts.len() != 4 {
+            return None;
         }
         let (k, filtered) = req?;
         let site = ContractSite::selection(name, &ops, &promises, false, filtered)?;
@@ -277,7 +317,10 @@ impl<B: Backend> Session<B> {
 
 impl Claim {
     pub fn is_contract(self) -> bool {
-        matches!(self, Self::SelectionContract { .. } | Self::Composed(_))
+        matches!(
+            self,
+            Self::SelectionContract { .. } | Self::Composed(_) | Self::FrequencyContract { .. }
+        )
     }
 }
 
@@ -285,6 +328,12 @@ impl fmt::Display for Claim {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (reference, candidate) = match self {
             Self::Composed(c) => return c.fmt(f),
+            Self::FrequencyContract { descending, most } => {
+                return write!(
+                    f,
+                    "stable frequency ∀ k (descending={descending}, most={most})"
+                );
+            }
             Self::SelectionContract {
                 largest,
                 flip,
@@ -365,6 +414,7 @@ pub mod lean {
     pub fn theorem(claim: Claim) -> &'static str {
         match claim {
             Claim::Composed(_) => "composed selection proof",
+            Claim::FrequencyContract { .. } => "composed frequency proof",
             Claim::SelectionContract { .. } => "StableTop.selection_contract",
             Claim::StablePrefix { .. } => "StableTop.correct",
             Claim::VectorPrefix { op, .. } => match op {
@@ -378,6 +428,9 @@ pub mod lean {
     pub fn example(claim: Claim) -> String {
         match claim {
             Claim::Composed(c) => c.example(),
+            Claim::FrequencyContract { descending, most } => format!(
+                "example (k : Nat) (xs : List Int) (h : k ≤ (firstKeys xs).length) :\n    let sorted := (frequencyRows xs).mergeSort (rank {descending})\n    let ys := (sorted.take k).map Prod.fst\n    strictKeys k sorted = some ys ∧ ys.length = k ∧ FrequencyResult {most} xs ys := by\n  have table := Flow.frequencies xs\n  have ranked := Flow.rankKeys {descending} table\n  exact Flow.takeKeys ranked h"
+            ),
             Claim::SelectionContract {
                 largest,
                 flip,

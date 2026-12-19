@@ -167,7 +167,15 @@ pub(crate) fn discover(corpus: &[Graph], generalize: bool) -> Result<Discovery, 
             let mut chain = String::new();
             let mut width = 0;
             for (j, n) in g.nodes[i..].iter().take(MAX_OPS).enumerate() {
-                if !matches!(n.op, Op::Sort | Op::Reverse | Op::Positive | Op::Take(_)) {
+                if !matches!(
+                    n.op,
+                    Op::Sort
+                        | Op::Reverse
+                        | Op::Positive
+                        | Op::Take(_)
+                        | Op::Frequencies
+                        | Op::KeysByCount { .. }
+                ) {
                     break;
                 }
                 if j > 0 {
@@ -178,7 +186,7 @@ pub(crate) fn discover(corpus: &[Graph], generalize: bool) -> Result<Discovery, 
                 }
                 chain.push_str(&spelling(&n.op));
                 width += units(&n.op);
-                if j == 0 {
+                if j == 0 || g.ty(i + j + 1) != crate::Ty::Vector {
                     continue;
                 }
                 let Some(c) = candidates

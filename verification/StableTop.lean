@@ -256,4 +256,96 @@ theorem reversePick (p : Pick base ys k largest d) :
 
 end Flow
 
+-- Keep the first occurrence of each key, with its original multiplicity.
+def firstKeys : List Int → List Int
+  | [] => []
+  | x :: xs => x :: (firstKeys xs).filter (· != x)
+
+theorem firstKeys_nodup (xs : List Int) : (firstKeys xs).Nodup := by
+  induction xs with
+  | nil => simp [firstKeys]
+  | cons x xs ih =>
+    rw [firstKeys, List.nodup_cons]
+    exact ⟨by simp, ih.sublist List.filter_sublist⟩
+
+theorem firstKeys_mem (a : Int) (xs : List Int) : a ∈ firstKeys xs ↔ a ∈ xs := by
+  induction xs with
+  | nil => simp [firstKeys]
+  | cons x xs ih =>
+    by_cases h : a = x <;> simp [firstKeys, h, ih]
+
+def frequencyRows (xs : List Int) : List Row :=
+  (firstKeys xs).map fun a => (a, xs.count a)
+
+-- A certificate partitions the table into selected and omitted rows.
+-- Every selected row outranks or ties every omitted row. For each count
+-- separately, the selected rows form a prefix in original encounter order.
+def FrequencyResult (desc : Bool) (xs ys : List Int) : Prop :=
+  ys.Nodup ∧ ∃ kept rest : List Row,
+    ys = kept.map Prod.fst ∧
+    (kept ++ rest).Perm (frequencyRows xs) ∧
+    kept.Pairwise (fun a b => rank desc a b = true) ∧
+    (∀ a ∈ kept, ∀ b ∈ rest, rank desc a b = true) ∧
+    ∀ n : Nat, (kept.filter (fun r => r.2 == n)).IsPrefix
+      ((frequencyRows xs).filter (fun r => r.2 == n))
+
+namespace Flow
+
+def Table (xs : List Int) (rows : List Row) : Prop :=
+  rows = frequencyRows xs ∧ (rows.map Prod.fst).Nodup ∧ rows.length = (firstKeys xs).length
+
+theorem frequencies (xs : List Int) : Table xs (frequencyRows xs) := by
+  refine ⟨rfl, ?_, by simp [frequencyRows]⟩
+  simpa [frequencyRows, Function.comp_def] using firstKeys_nodup xs
+
+def Ranked (desc : Bool) (xs : List Int) (sorted : List Row) : Prop :=
+  sorted.Perm (frequencyRows xs) ∧ (sorted.map Prod.fst).Nodup ∧
+  sorted.length = (firstKeys xs).length ∧
+  sorted.Pairwise (fun a b => rank desc a b = true) ∧
+  ∀ n : Nat, (frequencyRows xs).filter (fun r => r.2 == n) =
+    sorted.filter (fun r => r.2 == n)
+
+theorem rankKeys (desc : Bool) {xs : List Int} {rows : List Row} (t : Table xs rows) :
+    Ranked desc xs (rows.mergeSort (rank desc)) := by
+  let sorted := rows.mergeSort (rank desc)
+  have trans : ∀ a b c, rank desc a b → rank desc b c → rank desc a c := by
+    cases desc <;> simp [rank] <;> intros <;> omega
+  have total : ∀ a b, (rank desc a b || rank desc b a) = true := by
+    cases desc <;> simp [rank] <;> intros <;> omega
+  have perm : sorted.Perm rows := List.mergeSort_perm _ _
+  refine ⟨by rw [← t.1]; exact perm, (perm.map Prod.fst).nodup_iff.mpr t.2.1,
+    perm.length_eq.trans t.2.2, List.pairwise_mergeSort trans total rows, ?_⟩
+  intro n
+  rw [← t.1]
+  let p := fun r : Row => r.2 == n
+  have tied : (rows.filter p).Pairwise (fun a b => rank desc a b = true) := by
+    apply List.pairwise_iff_getElem.mpr
+    intro i j hi hj _
+    have a := (List.mem_filter.mp (List.getElem_mem hi)).2
+    have b := (List.mem_filter.mp (List.getElem_mem hj)).2
+    simp only [p, beq_iff_eq] at a b
+    simp [rank, p, a, b]
+  have sub : (rows.filter p).Sublist sorted :=
+    List.sublist_mergeSort trans total tied List.filter_sublist
+  apply List.Sublist.eq_of_length _ (perm.filter p).length_eq.symm
+  simpa [List.filter_filter] using sub.filter p
+
+theorem takeKeys {desc : Bool} {xs : List Int} {sorted : List Row} {k : Nat}
+    (r : Ranked desc xs sorted) (h : k ≤ (firstKeys xs).length) :
+    let ys := (sorted.take k).map Prod.fst
+    strictKeys k sorted = some ys ∧ ys.length = k ∧ FrequencyResult desc xs ys := by
+  obtain ⟨perm, unique, len, ordered, stable⟩ := r
+  have enough : k ≤ sorted.length := by rw [len]; exact h
+  have split := List.take_append_drop k sorted
+  have both := List.pairwise_append.mp (split.symm ▸ ordered :
+    (sorted.take k ++ sorted.drop k).Pairwise (fun a b => rank desc a b = true))
+  refine ⟨ite_eq_left enough, (List.length_map _).trans (List.length_take_of_le enough),
+    unique.sublist ((List.take_sublist k sorted).map Prod.fst),
+    sorted.take k, sorted.drop k, rfl, by rw [split]; exact perm, both.1, both.2.2, ?_⟩
+  intro n
+  rw [stable n]
+  exact (List.take_prefix k sorted).filter _
+
+end Flow
+
 end StableTop
