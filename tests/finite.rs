@@ -172,3 +172,18 @@ fn refuse_unbounded_and_failing_tables() {
             .starts_with("window 1:")
     );
 }
+
+#[test]
+fn finite_search_works_beyond_the_moment_degree_limit() {
+    let mut body = "x[i]*x[j]".to_string();
+    for _ in 0..5 {
+        body = format!("({body})²");
+    }
+    let p = Program::parse(&format!("f(x) ← ∑i,j {body}")).unwrap();
+    assert!(p.plan().is_none());
+    let plan = p.domain_windows(-1, 1, 4).unwrap();
+    assert!(!plan.candidates().contains(&Moments));
+    let xs = [-1, 0, 1, 1, 0, -1];
+    assert_eq!(plan.windows(&xs).unwrap(), vec![9, 4, 9]);
+    assert_eq!(plan.run(Histogram, &xs), plan.windows(&xs));
+}

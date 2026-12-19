@@ -1,12 +1,41 @@
-//! cargo run --example domain [-- --lean | --rust]
+//! cargo run --example domain -- [FILE LO HI WIDTH] [--run | --lean | --rust]
 use tessera::indexed::Program;
 fn main() -> Result<(), String> {
-    let p = Program::parse("f(x) ← ∑i,j x[i]²*x[j]²")?;
-    let plan = p.domain_windows(-3, 3, 23).ok_or("unsupported domain")?;
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    let mode = if args.last().is_some_and(|s| s.starts_with("--")) {
+        args.pop()
+    } else {
+        None
+    };
+    let (source, lo, hi, width) = match args.as_slice() {
+        [] => ("f(x) ← ∑i,j x[i]²*x[j]²".into(), -3, 3, 23),
+        [file, lo, hi, w] => (
+            std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?,
+            lo.parse().map_err(|_| "invalid lower bound")?,
+            hi.parse().map_err(|_| "invalid upper bound")?,
+            w.parse().map_err(|_| "invalid width")?,
+        ),
+        _ => return Err("expected FILE LO HI WIDTH".into()),
+    };
+    let p = Program::parse(&source)?;
+    let plan = p
+        .domain_windows(lo, hi, width)
+        .ok_or("unsupported or unsafe domain")?;
+    match mode.as_deref() {
         Some("--lean") => print!("{}", plan.lean()?),
         Some("--rust") => print!("{}", plan.rust()),
-        None => {
+        Some("--run") => {
+            let input = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+            let xs = input
+                .split_whitespace()
+                .map(|s| {
+                    s.parse::<i64>()
+                        .map_err(|_| format!("invalid integer: {s}"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            println!("{:?}", plan.windows(&xs)?);
+        }
+        None if args.is_empty() => {
             println!("{}", plan.explain());
             let xs = (0..27).map(|i| i % 7 - 3).collect::<Vec<_>>();
             let expected = xs
@@ -19,7 +48,8 @@ fn main() -> Result<(), String> {
                 println!("{rep:?}: {answers:?}");
             }
         }
-        _ => return Err("expected --lean or --rust".into()),
+        None => println!("{}", plan.explain()),
+        _ => return Err("expected --run, --lean or --rust".into()),
     }
     Ok(())
 }
