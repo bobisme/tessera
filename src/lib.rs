@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
+mod check;
 mod numeric;
 mod parser;
 mod plan;
@@ -15,7 +16,7 @@ enum Ty {
     Reals,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Value {
     Vector(Vec<i64>),
     Counts(Vec<(i64, usize)>),

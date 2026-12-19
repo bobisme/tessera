@@ -1,14 +1,133 @@
 use std::{env, fs, io, process::ExitCode};
+mod worker;
+
+const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--no-lean]";
+
+fn load(path: &str) -> Result<tessera::Graph, String> {
+    let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    tessera::parse(&source).map_err(|e| format!("{path}: {e}"))
+}
+
+fn check(args: &[String]) -> Result<(), String> {
+    let mut files = Vec::new();
+    let mut batch = false;
+    let mut proof = true;
+    let mut input = None;
+    let mut reference = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--batch" => batch = true,
+            "--no-lean" => proof = false,
+            "--input" if input.is_none() => input = Some(args.next().ok_or(CHECK_USAGE)?),
+            "--against" if reference.is_none() => {
+                reference = Some(load(args.next().ok_or(CHECK_USAGE)?)?)
+            }
+            path if !path.starts_with('-') => files.push(path.to_owned()),
+            _ => return Err(CHECK_USAGE.into()),
+        }
+    }
+    if batch != files.is_empty() || (batch && input.is_some_and(|s| s == "-")) {
+        return Err(CHECK_USAGE.into());
+    }
+    let input = input.map(|s| read_input(s)).transpose()?;
+    let mut worker = None;
+    let mut failures = 0;
+    let mut one = |path: &str| {
+        println!("{path}");
+        let graph = match load(path) {
+            Ok(graph) => graph,
+            Err(e) => {
+                eprintln!("{e}");
+                println!("Status: failed");
+                failures += 1;
+                return;
+            }
+        };
+        print!("{}", graph.requirements());
+        let mut failed = false;
+        if let Some(xs) = &input {
+            match graph.run(xs.clone(), false) {
+                Ok(value) => println!("Sample passed: {value}"),
+                Err(e) => {
+                    println!("Sample failed: {e}");
+                    failed = true;
+                }
+            }
+        }
+        if let Some(other) = &reference {
+            match graph.compare(other, input.as_deref()) {
+                Ok(message) => println!("{message}"),
+                Err(e) => {
+                    println!("{e}");
+                    failed = true;
+                }
+            }
+        }
+        if !graph.has_ranking_claims() {
+            println!("Lean: no eligible ranking obligations.");
+        } else {
+            println!("{}", graph.plan(false));
+            if proof {
+                let result = (|| {
+                    if worker.is_none() {
+                        worker = Some(worker::Worker::start()?);
+                    }
+                    worker.as_mut().unwrap().check(&graph)
+                })();
+                match result {
+                    Ok(()) => println!(
+                        "Lean: checked ordered prefixes and strict failure (list model only)."
+                    ),
+                    Err(e) => {
+                        println!(
+                            "Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip."
+                        );
+                        worker = None;
+                        failed = true;
+                    }
+                }
+            } else {
+                println!("Lean: skipped (--no-lean).");
+            }
+        }
+        failures += usize::from(failed);
+        println!(
+            "Status: {}",
+            if failed {
+                "failed"
+            } else {
+                "requested checks passed"
+            }
+        );
+    };
+    if batch {
+        for line in io::stdin().lines() {
+            let path = line.map_err(|e| e.to_string())?;
+            if !path.is_empty() {
+                one(&path);
+            }
+        }
+    } else {
+        for path in files {
+            one(&path);
+        }
+    }
+    if failures == 0 {
+        Ok(())
+    } else {
+        Err(format!("{failures} program(s) failed checking"))
+    }
+}
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--no-lean]";
     if !(2..=3).contains(&args.len()) || !matches!(args[0].as_str(), "run" | "inspect" | "plan") {
         return Err(usage.into());
     }
     let path = &args[1];
-    let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let graph = tessera::parse(&source).map_err(|e| format!("{path}: {e}"))?;
+    let graph = load(path)?;
     if args[0] == "plan" {
         return match args.get(2).map(String::as_str) {
             None => Ok(graph.plan(false)),
@@ -17,6 +136,12 @@ fn execute() -> Result<String, String> {
         };
     }
     let file = args.get(2).map(String::as_str).unwrap_or("-");
+    graph
+        .run(read_input(file)?, args[0] == "inspect")
+        .map_err(|e| format!("{path}: {e}"))
+}
+
+fn read_input(file: &str) -> Result<Vec<i64>, String> {
     let raw = match file {
         "-" => io::read_to_string(io::stdin()),
         path => fs::read_to_string(path),
@@ -32,12 +157,19 @@ fn execute() -> Result<String, String> {
             );
         }
     }
-    graph
-        .run(input, args[0] == "inspect")
-        .map_err(|e| format!("{path}: {e}"))
+    Ok(input)
 }
 
 fn main() -> ExitCode {
+    if env::args().nth(1).as_deref() == Some("check") {
+        return match check(&env::args().skip(2).collect::<Vec<_>>()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match execute() {
         Ok(text) => {
             println!("{text}");
