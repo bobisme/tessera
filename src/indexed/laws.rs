@@ -3,6 +3,8 @@ use super::{Plan, Program, plan::Terms};
 use std::collections::BTreeMap;
 mod evidence;
 mod homogeneous;
+mod pairs;
+pub use pairs::LawPairs;
 
 const DEGREE: usize = 10;
 type Shape = Vec<(usize, usize, i64)>;
@@ -19,6 +21,8 @@ pub struct LawSearch {
     pub conjecture: Option<Conjecture>,
     pub observations: usize,
     pub transferred: bool,
+    /// Multipliers and zero-based positions in the expanded pattern index.
+    pub composition: Option<[(i64, usize); 2]>,
     /// Set only for a conjecture recovered by homogeneous interpolation.
     pub homogeneous_degree: Option<usize>,
     pub rejected: usize,
@@ -210,7 +214,7 @@ impl LawBook {
         budget: usize,
         read: impl FnMut(&[i64]) -> Result<i64, String>,
     ) -> Result<LawSearch, String> {
-        self.search(budget, read, false)
+        self.search(budget, read, false, None)
     }
     /// Prioritize the structure shared by a majority of stored laws.
     pub fn discover_structured(
@@ -218,7 +222,7 @@ impl LawBook {
         budget: usize,
         read: impl FnMut(&[i64]) -> Result<i64, String>,
     ) -> Result<LawSearch, String> {
-        self.search(budget, read, self.prefers_homogeneous())
+        self.search(budget, read, self.prefers_homogeneous(), None)
     }
     /// Control for measuring the same interpolation rule without training.
     pub fn discover_homogeneous_first(
@@ -226,13 +230,14 @@ impl LawBook {
         budget: usize,
         read: impl FnMut(&[i64]) -> Result<i64, String>,
     ) -> Result<LawSearch, String> {
-        self.search(budget, read, true)
+        self.search(budget, read, true, None)
     }
     fn search(
         &self,
         budget: usize,
         read: impl FnMut(&[i64]) -> Result<i64, String>,
         structure: bool,
+        pairs: Option<&LawPairs<'_>>,
     ) -> Result<LawSearch, String> {
         let mut obs = Observations {
             read,
@@ -243,6 +248,7 @@ impl LawBook {
             observations: 0,
             conjecture: None,
             transferred: false,
+            composition: None,
             homogeneous_degree: None,
             rejected: 0,
             witness: None,
@@ -262,6 +268,19 @@ impl LawBook {
             }
             Ok(true)
         };
+        if let Some(index) = pairs
+            && budget >= PROBES.len()
+        {
+            for &xs in PROBES {
+                obs.get(xs)?;
+            }
+            if let Some((law, parts)) = index.combine(&obs.cache) {
+                report.composition = Some(parts);
+                report.conjecture = Some(law);
+                report.observations = obs.cache.len();
+                return Ok(report);
+            }
+        }
         if structure
             && budget >= PROBES.len() + 3
             && let Some((degree, law)) = obs.homogeneous()?

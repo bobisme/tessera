@@ -1,4 +1,34 @@
 use tessera::indexed::{LawBook, Program};
+
+#[test]
+fn learned_pairs_compose_but_never_certify_themselves() {
+    let book = LawBook::load(include_str!("../performance/laws/book.json")).unwrap();
+    let index = book.pairs();
+    let p = Program::parse("f(x) ← ∑i,j (x[i]²-x[j]²)²-x[i]*x[j]").unwrap();
+    let oracle = |xs: &[i64]| p.reference(xs).map(|v| v[0]);
+    assert!(
+        book.discover_structured(6, oracle)
+            .unwrap()
+            .conjecture
+            .is_none()
+    );
+    let r = index.discover(6, oracle).unwrap();
+    let [(a, i), (b, j)] = r.composition.unwrap();
+    assert_eq!(r.observations, 6);
+    let law = r.conjecture.unwrap();
+    assert!(law.matches(&p));
+    let xs = [7, 3, -1, 5];
+    assert_eq!(
+        law.predict(&xs).unwrap(),
+        i128::from(a) * index.pattern(i).unwrap().predict(&xs).unwrap()
+            + i128::from(b) * index.pattern(j).unwrap().predict(&xs).unwrap()
+    );
+    let unrelated = Program::parse("f(x) ← ∑i,j x[i]+x[j]").unwrap();
+    assert!(law.compile(&unrelated).is_none());
+    for n in 0..=16 {
+        assert!(index.discover(n, oracle).unwrap().observations <= n);
+    }
+}
 #[test]
 fn symmetric_slice_recovers_all_degrees() {
     let book = LawBook::load(include_str!("../performance/laws/book.json")).unwrap();
