@@ -1,0 +1,247 @@
+//! Search for a smaller set of additive statistics for a rolling pair sum.
+//! Coordinate zero is the fixed width and never needs an update.
+use super::*;
+use plan::Terms;
+use std::collections::{BTreeMap, BTreeSet};
+
+type Feature = BTreeMap<usize, i64>;
+#[derive(Clone)]
+struct Basis {
+    features: BTreeMap<usize, Feature>,
+    readout: Terms,
+}
+
+fn accumulate<K: Ord>(p: &mut BTreeMap<K, i64>, k: K, c: i64) -> Option<()> {
+    let x = p.entry(k).or_default();
+    *x = x.checked_add(c)?;
+    Some(())
+}
+
+impl Basis {
+    fn original(terms: &Terms) -> Self {
+        let active = terms.keys().flat_map(|&(i, j)| [i, j]).filter(|&k| k != 0);
+        Self {
+            features: active.map(|i| (i, Feature::from([(i, 1)]))).collect(),
+            readout: terms.clone(),
+        }
+    }
+    // Introduce U = A + c B. Substitute A = U - c B throughout the
+    // quadratic readout; collect commuting products before dropping lanes.
+    fn change(&self, a: usize, b: usize, c: i64) -> Option<Self> {
+        let mut features = self.features.clone();
+        for (&k, &v) in &self.features[&b] {
+            accumulate(features.get_mut(&a)?, k, c.checked_mul(v)?)?;
+        }
+        features.get_mut(&a)?.retain(|_, x| *x != 0);
+        let mut readout = Terms::new();
+        let replace = |k| [(k, 1), (b, if k == a { -c } else { 0 })];
+        for (&(i, j), &v) in &self.readout {
+            for (r, x) in replace(i) {
+                for (s, y) in replace(j) {
+                    if x != 0 && y != 0 {
+                        accumulate(
+                            &mut readout,
+                            (r.min(s), r.max(s)),
+                            v.checked_mul(x)?.checked_mul(y)?,
+                        )?;
+                    }
+                }
+            }
+        }
+        readout.retain(|_, v| *v != 0);
+        let used: BTreeSet<_> = readout.keys().flat_map(|&(i, j)| [i, j]).collect();
+        features.retain(|i, _| used.contains(i));
+        Some(Self { features, readout })
+    }
+    fn cost(&self) -> usize {
+        3 * self.features.len()
+            + self.features.values().map(Feature::len).sum::<usize>()
+            + 2 * self.readout.len()
+    }
+    // Check the complete polynomial, independently of the inverse substitutions.
+    fn agrees(&self, original: &Terms) -> bool {
+        let unit = Feature::from([(0, 1)]);
+        let f = |k| self.features.get(&k).unwrap_or(&unit);
+        let mut p = Terms::new();
+        for (&(i, j), &v) in &self.readout {
+            for (&a, &x) in f(i) {
+                for (&b, &y) in f(j) {
+                    let Some(t) = v.checked_mul(x).and_then(|m| m.checked_mul(y)) else {
+                        return false;
+                    };
+                    if accumulate(&mut p, (a.min(b), a.max(b)), t).is_none() {
+                        return false;
+                    }
+                }
+            }
+        }
+        p.retain(|_, v| *v != 0);
+        p == *original
+    }
+}
+
+pub struct WindowState<'a> {
+    plan: Plan<'a>,
+    basis: Basis,
+    trials: usize,
+}
+
+impl Program {
+    /// One ordered pair sum. The budget counts attempted coordinate changes.
+    pub fn discover_windows(&self, budget: usize) -> Option<WindowState<'_>> {
+        let plan = self.plan()?;
+        let [field] = plan.fields.as_slice() else {
+            return None;
+        };
+        if field.axes != 2 {
+            return None;
+        }
+        let mut basis = Basis::original(&field.terms);
+        let mut trials = 0;
+        while trials < budget.min(4096) {
+            let mut best = basis.clone();
+            'round: for &a in basis.features.keys() {
+                for &b in basis.features.keys() {
+                    if a == b {
+                        continue;
+                    }
+                    for c in [-2, -1, 1, 2] {
+                        if trials == budget.min(4096) {
+                            break 'round;
+                        }
+                        trials += 1;
+                        if let Some(next) = basis.change(a, b, c)
+                            && next.cost() < best.cost()
+                            && next.agrees(&field.terms)
+                        {
+                            best = next;
+                        }
+                    }
+                }
+            }
+            if best.cost() >= basis.cost() {
+                break;
+            }
+            basis = best;
+        }
+        Some(WindowState {
+            plan,
+            basis,
+            trials,
+        })
+    }
+}
+
+impl WindowState<'_> {
+    pub fn lanes(&self) -> usize {
+        self.basis.features.len()
+    }
+    pub fn trials(&self) -> usize {
+        self.trials
+    }
+    pub fn cost(&self) -> usize {
+        self.basis.cost()
+    }
+    pub fn explain(&self) -> String {
+        let mut s = format!(
+            "{} rolling sums, {} trials, cost {}\nS0 = width\n",
+            self.lanes(),
+            self.trials,
+            self.cost()
+        );
+        for (k, f) in &self.basis.features {
+            let expr = f
+                .iter()
+                .map(|(i, c)| format!("{c}*x^{i}"))
+                .collect::<Vec<_>>()
+                .join(" + ");
+            writeln!(s, "S{k} = sum({expr})").unwrap();
+        }
+        s + self
+            .basis
+            .readout
+            .iter()
+            .map(|((i, j), c)| format!("{c}*S{i}*S{j}"))
+            .collect::<Vec<_>>()
+            .join(" + ")
+            .as_str()
+    }
+    // Prove sufficient bounds for every original partial result and
+    // every transformed operation. Removal happens before insertion.
+    fn safe(&self, width: usize, m: u128) -> bool {
+        if !self.plan.safe(width, m) {
+            return false;
+        }
+        let mut bounds = [0u128; plan::MAX_DEGREE + 1];
+        bounds[0] = width as u128;
+        for (&k, f) in &self.basis.features {
+            let mut b = 0u128;
+            for (&i, &c) in f {
+                b = b.saturating_add(
+                    (c.unsigned_abs() as u128).saturating_mul(m.saturating_pow(i as u32)),
+                );
+            }
+            bounds[k] = b.saturating_mul(width as u128);
+            if bounds[k] > i64::MAX as u128 {
+                return false;
+            }
+        }
+        self.basis.readout.iter().fold(0u128, |s, (&(i, j), &c)| {
+            s.saturating_add(
+                (c.unsigned_abs() as u128)
+                    .saturating_mul(bounds[i])
+                    .saturating_mul(bounds[j]),
+            )
+        }) <= i64::MAX as u128
+    }
+    pub fn guarded(&self, xs: &[i64], width: usize) -> bool {
+        width > 0 && width <= xs.len() && self.safe(width, plan::magnitude(xs))
+    }
+    pub fn windows(&self, xs: &[i64], width: usize) -> Result<Vec<i64>, String> {
+        if width == 0 {
+            return Err("window width must be positive".into());
+        }
+        if width > xs.len() {
+            return Ok(vec![]);
+        }
+        if !self.guarded(xs, width) {
+            return xs
+                .windows(width)
+                .enumerate()
+                .map(|(i, w)| {
+                    self.plan
+                        .program
+                        .reference(w)
+                        .map(|v| v[0])
+                        .map_err(|e| format!("window {i}: {e}"))
+                })
+                .collect();
+        }
+        let mut sums = [0i64; plan::MAX_DEGREE + 1];
+        sums[0] = width as i64;
+        let update = |s: &mut [i64], x: i64, sign: i64| {
+            for (&k, f) in &self.basis.features {
+                let value: i64 = f.iter().map(|(&i, &c)| c * x.pow(i as u32)).sum();
+                s[k] += sign * value;
+            }
+        };
+        for &x in &xs[..width] {
+            update(&mut sums, x, 1);
+        }
+        let mut out = Vec::with_capacity(xs.len() - width + 1);
+        for i in 0..=xs.len() - width {
+            if i > 0 {
+                update(&mut sums, xs[i - 1], -1);
+                update(&mut sums, xs[i + width - 1], 1);
+            }
+            out.push(
+                self.basis
+                    .readout
+                    .iter()
+                    .map(|(&(i, j), &c)| c * sums[i] * sums[j])
+                    .sum(),
+            );
+        }
+        Ok(out)
+    }
+}

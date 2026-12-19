@@ -4,9 +4,11 @@ pub(crate) mod parser;
 pub(crate) mod plan;
 mod proof;
 mod safety;
+mod state;
 pub use incremental::Live;
 pub use plan::Plan;
 pub use safety::{Accumulator, Decision, PrefixRule};
+pub use state::WindowState;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
