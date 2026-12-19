@@ -61,6 +61,75 @@ fn validate(state: &State, slots: &[Value], input_len: usize) {
 }
 
 #[test]
+fn contract_matrix() {
+    let inputs = crate::check::failure_inputs().collect::<Vec<_>>();
+    let mut inferred = 0;
+    let mut refuted = 0;
+    let mut unknown = 0;
+    let mut checked = 0;
+    for pre in [
+        "nonempty",
+        "length = 2",
+        "positive",
+        "nonnegative",
+        "distinct",
+        "nondecreasing",
+        "nonincreasing",
+    ] {
+        for body in [
+            "x",
+            "sort(x)",
+            "reverse(x)",
+            "positive(x)",
+            "x → frequencies → keysByCount(asc)",
+            "x → take 2",
+            "x - x",
+            "x²",
+        ] {
+            for post in [
+                "nonempty",
+                "length = 2",
+                "positive",
+                "nonnegative",
+                "distinct",
+                "nondecreasing",
+                "nonincreasing",
+            ] {
+                let program = format!("requires input {pre}\nensures result {post}\nf(x) ← {body}");
+                let g = crate::parse(&program).unwrap();
+                let report = g.analyze();
+                let mut violation = false;
+                for xs in &inputs {
+                    if g.admit(xs).is_err() {
+                        continue;
+                    }
+                    let Ok(values) = g.body(xs.clone(), false) else {
+                        continue;
+                    };
+                    checked += 1;
+                    let c = &g.contracts[1];
+                    violation |= !c.holds(&values[c.slot]);
+                }
+                if report.unresolved == 0 {
+                    inferred += 1;
+                    assert!(!violation, "{program}");
+                } else if violation {
+                    refuted += 1;
+                    assert!(report.to_string().contains("refuted:"), "{program}");
+                } else {
+                    unknown += 1;
+                    println!("Unconfirmed:\n{program}");
+                    assert!(report.to_string().contains("unconfirmed:"), "{program}");
+                }
+            }
+        }
+    }
+    println!(
+        "{inferred} inferred, {refuted} refuted, {unknown} unconfirmed; {checked} admitted returns"
+    );
+}
+
+#[test]
 fn generated_graphs() {
     let stages = [
         "positive",

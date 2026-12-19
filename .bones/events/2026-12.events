@@ -135,3 +135,7 @@
 1797656615643609	tessera-dni	itc:AQ		item.assign	bn-d6f	{"action":"assign","agent":"tessera-dni"}	blake3:UnJhS49BiSFz_C4tgRQpeRtSLm4EZDkcgFSiT48OQxs
 1797656660663289	tessera-dni	itc:AQ		item.link	bn-a52	{"link_type":"blocks","target":"bn-d6f"}	blake3:4fW8dFmOL5CDwpwjHjC_VGYv1JaEFSLWuYV8xktA9_w
 1797656667242222	tessera-dni	itc:AQ		item.move	bn-d6f	{"reason":"Typed header clauses enforced on optimized and reference paths. Baseline review gate and admitted-input search covered by contract tests.","state":"done"}	blake3:sj7alYs5EEXhJdzCW4i3tHlknN1bAW8u6knBser79Tw
+1797656678309292	tessera-dni	itc:AQ		item.move	bn-a52	{"state":"doing"}	blake3:tiA7EkP9oFtErkO82acTYsk3Bo5W6ZuxvEoqQsBvqqg
+1797656678312354	tessera-dni	itc:AQ		item.assign	bn-a52	{"action":"assign","agent":"tessera-dni"}	blake3:ozy6m3pKJ2Pq9pbiio7hyzq3x0flPKkb-Sj23r2Nebk
+1797656836884827	tessera-dni	itc:AQ		item.move	bn-a52	{"reason":"392 contracts: 116 inferred and 276 refuted; 151,200 admitted returns matched runtime predicates. Explicit inconclusive cases fail closed. All 35 release tests including Lean, session replay, Clippy and formatting passed.","state":"done"}	blake3:zw4qpRW6zZkG5lYr5RLGN-OI6EBBwVJViHYiQVUwSdo
+1797656836888681	tessera-dni	itc:AQ		item.move	bn-4b5	{"reason":"auto-completed: all children of bn-4b5 are done","state":"done"}	blake3:NXlPRGZeSQJdaHmkUBCI7a7pBHelsEWAL-HWZ2OMR6M

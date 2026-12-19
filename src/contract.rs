@@ -55,6 +55,40 @@ impl Clause {
 }
 
 impl Graph {
+    // Evaluate the body once per admitted input, without enforcing any
+    // postcondition: a false promise must never mask another counterexample.
+    pub(crate) fn search_promises(&self, mut pending: Vec<&Clause>, report: &mut Vec<String>) {
+        let mut admitted = 0;
+        let mut returned = 0;
+        for xs in crate::check::failure_inputs() {
+            if self.admit(&xs).is_err() {
+                continue;
+            }
+            admitted += 1;
+            let Ok(values) = self.body(xs.clone(), false) else {
+                continue;
+            };
+            returned += 1;
+            pending.retain(|c| {
+                let value = &values[c.slot];
+                if c.holds(value) {
+                    return true;
+                }
+                report.push(format!("refuted: {} on {xs:?}, got {value}", c.text));
+                false
+            });
+            if pending.is_empty() {
+                break;
+            }
+        }
+        for c in pending {
+            report.push(format!(
+                "unconfirmed: {} ({returned} returns from {admitted} admitted test inputs)",
+                c.text
+            ));
+        }
+    }
+
     pub(crate) fn add_clause(&mut self, line: usize, text: &str) -> Result<(), String> {
         let words = text.split_whitespace().collect::<Vec<_>>();
         let (output, slot, rest) = match words.as_slice() {

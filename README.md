@@ -37,7 +37,7 @@ Inferred on success:
 
 Three distinct keys imply at least three input elements. That settles the length checks for `smallest` and `latest`. The input still needs at least three positive entries for `gains`. The interpreter retains all its runtime checks.
 
-`check` fails if the compiler detects that no input can succeed, as in `x → take 2 → take 3`. Unresolved conditions alone do not fail a check. To look for an actual failure, try:
+`check` fails if the compiler detects that no input can succeed, as in `x → take 2 → take 3`. Unresolved runtime guards alone do not fail a check. To look for an actual failure, try:
 
 ```sh
 cargo run -- check examples/stats.tes --find-failure
@@ -46,6 +46,28 @@ cargo run -- check examples/stats.tes --find-failure
 This intentionally exits nonzero: the empty vector causes division by zero in `mean`. The search tries up to 1,555 inputs, shortest first, including zeros and integer extremes. A successful search for a failing input demonstrates that some inputs are outside the program's domain. Exhausting the search leaves any unresolved conditions open.
 
 These [compiler inferences](verification/README.md#spike-5-program-guarantees) are independent of the Lean checks below.
+
+### Declare an entry contract
+
+```tessera
+requires input length ≥ 3
+requires input positive
+ensures result length = 3
+ensures result nondecreasing
+ensures result positive
+
+smallest(xs) ← xs → sort → take 3
+```
+
+```sh
+cargo run -- check examples/contract.tes --no-lean --find-failure
+```
+
+Place one clause per line before all definitions. `input` refers to the entry argument. Use `result` for a single unnamed result or a field name such as `variance` for a record. All requirements apply together. Both `run` and `inspect` enforce requirements before execution and promises on return.
+
+Vectors support `length = N`, `length ≥ N` (also `>=`), `nonempty`, `nondecreasing`, and `nonincreasing`. Integer vectors also support `distinct`. `positive` and `nonnegative` apply to numeric scalars or every element of a vector. An empty vector satisfies element predicates; add `nonempty` when required. Count tables and helper functions have no contract syntax yet.
+
+`check` uses the requirements to infer each promise. Change `sort` to `reverse` above and it finds `[1, 1, 2] → [2, 1, 1]`, violating `nondecreasing`. Both refuted and unconfirmed promises fail `check`, even with `--no-lean`. An inferred promise describes successful returns; arithmetic can still fail. `--find-failure` searches only admitted inputs and reports an inconclusive search if none qualify. [Validation and limits](verification/README.md#spike-6-executable-contracts).
 
 ### Check optimization proofs
 
@@ -67,7 +89,9 @@ Counterexample: [2, 2, 3, 5, 7]
 
 The local Lean proof can still pass: ascending selection implements ascending ranking correctly. The comparison fails because the edit changed the requested ranking.
 
-`--against` compares the two unoptimized graphs on the optional sample first, then on all 5,461 vectors of length 0–6 over `[2, 3, 5, 7]`. It compares ordered, typed output fields and success versus failure. When both fail it ignores differences in diagnostics. A search with no successful cases is inconclusive and exits unsuccessfully. Agreement on a finite set cannot establish equivalence on other inputs, particularly negative values, zeros or longer vectors.
+`--against` first flags any new requirement or missing reference promise for review. It compares parsed clauses, so even a logically stronger replacement promise can require review. Keep the reference under separate review to protect accepted guarantees.
+
+It then compares the two unoptimized graphs on the optional sample first, then on all 5,461 vectors of length 0–6 over `[2, 3, 5, 7]`. It compares ordered, typed output fields and success versus failure. When both fail it ignores differences in diagnostics. A search with no successful cases is inconclusive and exits unsuccessfully. Agreement on a finite set cannot establish equivalence on other inputs, particularly negative values, zeros or longer vectors.
 
 ### Keep Lean warm
 

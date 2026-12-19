@@ -1,6 +1,9 @@
 //! Abstract interpretation of the eager logical graph. Facts hold only if
 //! execution reaches the next node. No runtime check is removed by this pass.
-use crate::{Binary, Graph, Op, Ty};
+use crate::{
+    Binary, Graph, Op, Ty,
+    contract::{Clause, Predicate},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Safety {
@@ -61,6 +64,8 @@ pub struct Analysis {
     pub safety: Safety,
     pub guards: Vec<String>,
     pub guarantees: Vec<String>,
+    pub contracts: Vec<String>,
+    pub unresolved: usize,
 }
 
 struct State {
@@ -70,6 +75,61 @@ struct State {
 }
 
 impl State {
+    fn assume(&mut self, g: &Graph) -> Result<(), String> {
+        use Predicate::*;
+        let b = &mut self.dims[0];
+        let x = &mut self.slots[0];
+        let (mut asc, mut desc) = (false, false);
+        for c in g.contracts.iter().filter(|c| c.output.is_none()) {
+            match c.predicate {
+                Length(n) => *b = b.intersect(Bounds::exact(n)),
+                AtLeast(n) => b.min = b.min.max(n),
+                Positive => x.sign = Sign::Positive,
+                Nonnegative if x.sign == Sign::Any => x.sign = Sign::Nonnegative,
+                Nonnegative => {}
+                Distinct => x.unique = true,
+                Asc => asc = true,
+                Desc => desc = true,
+            }
+            if asc && desc && x.unique {
+                b.max = b.max.min(1);
+            }
+            if b.min > b.max {
+                return Err(format!(
+                    "{} conflicts with earlier input requirements",
+                    c.text
+                ));
+            }
+        }
+        x.order = if asc {
+            Order::Asc
+        } else if desc {
+            Order::Desc
+        } else {
+            Order::Unknown
+        };
+        Ok(())
+    }
+
+    fn implies(&self, c: &Clause) -> bool {
+        use Predicate::*;
+        let x = self.slots[c.slot];
+        let b = x.dim.map_or(Bounds::exact(1), |d| self.dims[d]);
+        match c.predicate {
+            Length(n) => b.fixed() && b.min == n,
+            AtLeast(n) => b.min >= n,
+            Positive => {
+                b.max == 0
+                    || x.sign == Sign::Positive
+                    || x.length_of.is_some_and(|d| self.dims[d].min > 0)
+            }
+            Nonnegative => b.max == 0 || x.sign != Sign::Any,
+            Distinct => b.max <= 1 || x.unique,
+            Asc => b.max <= 1 || x.order == Order::Asc || x.sign == Sign::Zero,
+            Desc => b.max <= 1 || x.order == Order::Desc || x.sign == Sign::Zero,
+        }
+    }
+
     fn new() -> Self {
         Self {
             dims: vec![Bounds {
@@ -253,6 +313,13 @@ impl State {
                 }
                 out.sign = if cancels {
                     Sign::Zero
+                } else if matches!(node.ty, Ty::Int | Ty::Vector)
+                    && matches!(op, Binary::Add | Binary::Mul)
+                    && x.sign == Sign::Positive
+                    && y.sign == Sign::Positive
+                {
+                    // Checked integers cannot round a positive result to zero.
+                    Sign::Positive
                 } else if (src == rhs && op == Binary::Mul)
                     || (op != Binary::Sub && x.sign != Sign::Any && y.sign != Sign::Any)
                 {
@@ -333,14 +400,23 @@ fn numeric_range(ty: Ty) -> &'static str {
 impl Graph {
     pub fn analyze(&self) -> Analysis {
         let mut state = State::new();
-        for i in 0..self.nodes.len() {
-            if let Err(reason) = state.step(self, i) {
-                return Analysis {
-                    safety: Safety::Impossible,
-                    guards: vec![reason],
-                    guarantees: vec![],
-                };
-            }
+        let mut contracts = self
+            .contracts
+            .iter()
+            .filter(|c| c.output.is_none())
+            .map(|c| format!("assumed: {}", c.text))
+            .collect::<Vec<_>>();
+        if let Err(reason) = state
+            .assume(self)
+            .and_then(|()| (0..self.nodes.len()).try_for_each(|i| state.step(self, i)))
+        {
+            return Analysis {
+                safety: Safety::Impossible,
+                guards: vec![reason],
+                guarantees: vec![],
+                contracts,
+                unresolved: 0,
+            };
         }
         let mut guarantees = Vec::new();
         for (name, id) in &self.outputs {
@@ -349,8 +425,22 @@ impl Graph {
                 guarantees.push(format!("{name}: {}", properties.join(", ")));
             }
         }
+        let mut pending = Vec::new();
+        for c in self.contracts.iter().filter(|c| c.output.is_some()) {
+            if state.implies(c) {
+                contracts.push(format!("inferred on return: {}", c.text));
+            } else {
+                pending.push(c);
+            }
+        }
+        let unresolved = pending.len();
+        if unresolved > 0 {
+            self.search_promises(pending, &mut contracts);
+        }
         Analysis {
-            safety: if state.guards.is_empty() {
+            contracts,
+            unresolved,
+            safety: if state.guards.is_empty() && unresolved == 0 {
                 Safety::Safe
             } else {
                 Safety::Conditional

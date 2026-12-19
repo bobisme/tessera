@@ -54,7 +54,7 @@ fn check(args: &[String]) -> Result<(), String> {
         };
         let analysis = graph.analyze();
         print!("{}{analysis}", graph.signature());
-        let mut failed = analysis.safety == tessera::Safety::Impossible;
+        let mut failed = analysis.safety == tessera::Safety::Impossible || analysis.unresolved > 0;
         if find_failure {
             match graph.find_failure() {
                 Ok(message) => println!("{message}"),

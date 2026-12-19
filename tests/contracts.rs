@@ -3,6 +3,93 @@ use tessera::parse;
 const EX: &str = include_str!("../examples/contract.tes");
 
 #[test]
+fn inference_and_partiality() {
+    use tessera::Safety::*;
+    let g = parse(EX).unwrap();
+    assert_eq!(g.analyze().safety, Safe);
+    assert_eq!(g.analyze().unresolved, 0);
+    let stats = parse(&format!(
+        "requires input nonempty\nensures variance nonnegative\n{}",
+        include_str!("../examples/stats.tes")
+    ))
+    .unwrap();
+    let report = stats.analyze();
+    assert_eq!(report.safety, Conditional);
+    assert_eq!(report.unresolved, 0);
+    assert!(
+        !report
+            .guards
+            .iter()
+            .any(|g| g.contains("division by length"))
+    );
+    assert!(stats.find_failure().unwrap_err().contains("overflow"));
+    for extra in [
+        "requires input length = 2",
+        "requires input distinct\nrequires input nondecreasing\nrequires input nonincreasing",
+    ] {
+        assert_eq!(
+            parse(&format!("{extra}\n{EX}")).unwrap().analyze().safety,
+            Impossible
+        );
+    }
+}
+
+#[test]
+fn check_fails_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("contract.tes");
+    for (source, success, hints) in [
+        (
+            EX.to_string(),
+            true,
+            ["inferred on return", "no unresolved"],
+        ),
+        (
+            EX.replace("sort", "reverse"),
+            false,
+            ["refuted: line 4", "on [1, 1, 2], got [2, 1, 1]"],
+        ),
+        (
+            "ensures result positive\nensures result distinct\nf(x) ← x".into(),
+            false,
+            ["on [0], got [0]", "on [0, 0], got [0, 0]"],
+        ),
+        (
+            "requires input length ≥ 5\nensures result positive\nf(x) ← x".into(),
+            false,
+            ["unconfirmed", "0 returns from 0 admitted"],
+        ),
+        (
+            "ensures result positive\nf(x) ← x → take 5".into(),
+            false,
+            ["unconfirmed", "0 returns from 1555 admitted"],
+        ),
+        (
+            "requires input positive\nensures result positive\nf(x) ← x - (x - x)".into(),
+            false,
+            ["unconfirmed", "returns from 121 admitted"],
+        ),
+    ] {
+        std::fs::write(&file, &source).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["check", "--no-lean"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.success(),
+            success,
+            "{source}: {stdout} {:?}",
+            output.stderr
+        );
+        for hint in hints {
+            assert!(stdout.contains(hint), "{stdout}");
+        }
+    }
+}
+
+#[test]
 fn runtime_and_inspection() {
     let g = parse(EX).unwrap();
     let bad = parse(&EX.replace("sort", "reverse")).unwrap();

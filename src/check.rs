@@ -15,6 +15,9 @@ impl Ty {
 
 impl fmt::Display for Analysis {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.contracts.is_empty() {
+            writeln!(f, "Entry contract:\n  {}", self.contracts.join("\n  "))?;
+        }
         if self.safety == Safety::Impossible {
             return writeln!(
                 f,
@@ -29,7 +32,7 @@ impl fmt::Display for Analysis {
                 self.guarantees.join("\n  ")
             )?;
         }
-        if self.safety == Safety::Safe {
+        if self.guards.is_empty() {
             writeln!(f, "Inferred: no unresolved length or arithmetic checks.")
         } else {
             writeln!(
@@ -58,7 +61,7 @@ impl Graph {
 
     pub fn find_failure(&self) -> Result<String, String> {
         let mut tested = 0;
-        for xs in inputs(&[0, 1, -1, 2, i64::MIN, i64::MAX], 4) {
+        for xs in failure_inputs() {
             if self.admit(&xs).is_err() {
                 continue;
             }
@@ -124,6 +127,10 @@ impl Graph {
             "Bounded comparison: no difference in {tested} cases ({failed} both failed); not a proof."
         ))
     }
+}
+
+pub(crate) fn failure_inputs() -> impl Iterator<Item = Vec<i64>> {
+    inputs(&[0, 1, -1, 2, i64::MIN, i64::MAX], 4)
 }
 
 pub(crate) fn inputs(keys: &[i64], max_len: u32) -> impl Iterator<Item = Vec<i64>> {

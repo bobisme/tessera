@@ -126,6 +126,20 @@ The [generated trial](../src/inference/trial.rs) checks 216 three-stage pipeline
 
 On the [24-task corpus](../corpus/README.md), 18 programs yielded output facts beyond their types. Seven had no unresolved conditions. For each of the remaining 17 the search found a concrete failure, including intended failures such as asking for more keys than exist. A witness is evidence of partiality; whether an input should be accepted depends on the application.
 
+## Spike 6: executable contracts
+
+```sh
+cargo test --release --lib contract_matrix -- --nocapture
+cargo test --release --test contracts
+cargo run -- check examples/contract.tes --find-failure --explain-reuse
+```
+
+The [entry contract](../examples/contract.tes) restricts inputs to positive integers with at least three elements. The compiler infers all three promises. The failure search admits 108 of the 1,555 vectors from Spike 5. Lean separately checks the bounded sort transformation. Changing a requirement or promise reruns contract analysis even when the optimization claim has a reusable receipt.
+
+Only requirements seed inference. For unresolved promises, the checker evaluates the reference body once per admitted test input, skipping body failures and checking each outstanding promise independently. It stops when each has a witness or the bank runs out. An empty domain, zero successful returns or agreement on every sample cannot discharge an unresolved promise. For example, `x - (x - x)` preserves positive inputs but the sign analysis loses that fact at subtraction. The CLI reports it as unconfirmed. The runtime checks every clause regardless of the compiler's conclusions.
+
+The [matrix test](../src/inference/trial.rs) combines seven input predicates, eight bodies and seven promises. For each combination it checks the inference and search outcomes against runtime predicates on all admitted returns. Of 392 contracts, 116 were inferred and 276 had counterexamples. Across 151,200 admitted returns no inferred promise failed. The initial run missed positivity of `x²` on positive inputs; the final pass propagates strict positivity through checked integer addition and multiplication while retaining overflow guards. The test shares the interpreter and predicate implementation with the checker. It is bounded regression evidence, and the predicate definitions and inference rules remain trusted Rust code.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
