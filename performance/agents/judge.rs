@@ -58,7 +58,7 @@ fn main() {
         let task = i + 1;
         let answers: Vec<_> = inputs
             .iter()
-            .map(|xs| format!("{:?}", expected(task, xs)))
+            .map(|xs| format!("⟨result: {:?}⟩", expected(task, xs)))
             .collect();
         for arm in ["rust", "plain", "synth"] {
             let graph = if arm == "rust" {
@@ -81,7 +81,7 @@ fn main() {
                 }
             };
             let run = |xs: &[i64]| match &graph {
-                None => format!("{:?}", rust(xs)),
+                None => format!("⟨result: {:?}⟩", rust(xs)),
                 Some(g) => g.run(xs.to_vec(), false).unwrap_or_default(),
             };
             let passed = inputs[..128]

@@ -15,6 +15,7 @@ with (out/"certification.tsv").open("w") as log:
             print(task,attempt,(time.monotonic_ns()-start)//1000000,p.returncode,sep="\t",file=log)
             if attempt=="first" and not p.returncode:
                 (out/f"{task}.tes").write_bytes(p.stdout)
-subprocess.run(["rustc","--edition=2024","-O","judge.rs","--extern",f"tessera={release}/libtessera.rlib","-L",f"dependency={release}/deps","-o",out/"judge"],check=True)
+paths = [release/"deps", *release.glob("build/*/*/out")]
+subprocess.run(["rustc","--edition=2024","-O","judge.rs","--extern",f"tessera={release}/libtessera.rlib",*(f"-Ldependency={p}" for p in paths),"-o",out/"judge"],check=True)
 with (out/"scores.tsv").open("w") as scores:
     subprocess.run(["taskset","-c","8",out/"judge",str(seed),out],stdout=scores,check=True)
