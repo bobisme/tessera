@@ -936,4 +936,24 @@
 1797713108175779	tessera-ib5	itc:AQ		item.create	bn-3rbq	{"kind":"goal","labels":["gpu"],"title":"101–105: real-text decoder, multi-head attention, normalization, feed-forward layers and PyTorch comparison"}	blake3:oz8evepBuIEHWl35ZysXXgXchX5OpYCG3iYf_1BolG0
 1797713123320183	tessera-ib5	itc:AQ		item.move	bn-3rbq	{"state":"doing"}	blake3:2IzF_rZcIzxTnouck0tPdInL1qs9v-q_qrgK1_0HoP4
 1797713123328855	tessera-ib5	itc:AQ		item.assign	bn-3rbq	{"action":"assign","agent":"tessera-ib5"}	blake3:3c9Ql-52-b47WIqtOumjmjAQS2krc03Eflw2kJBeaXs
+1797713298746155	tessera-dni	itc:AQ		item.create	bn-iy8m	{"kind":"goal","title":"Spikes 44–47: agent comparison, discovery, verified reuse and native execution"}	blake3:8vHOGbjC71QdpJey6R1AE8WD4r0-aHwqrcyzVQMkWAg
+1797713317512069	tessera-dni	itc:AQ		item.move	bn-iy8m	{"state":"doing"}	blake3:dshUU3STW-qoLc6Fot3NlOVxVKtFfA4GyxJci2Q3VPA
+1797713317518902	tessera-dni	itc:AQ		item.assign	bn-iy8m	{"action":"assign","agent":"tessera-dni"}	blake3:bDYVRu_iv4-9YGM1kWNBcVSOt05O8cdptPLHXtXajTU
+1797713324749584	tessera-dni	itc:AQ		item.create	bn-oqq6	{"kind":"task","parent":"bn-iy8m","title":"46: reuse validated circuit fragments across different programs"}	blake3:n6Ix516dJZ2W3E0Sif9JOYW7W3E2-R94OAUxzSwHvKc
+1797713324761225	tessera-dni	itc:AQ		item.create	bn-2mwp	{"kind":"task","parent":"bn-iy8m","title":"45: search for shared shift circuits from observed coefficients"}	blake3:PpGI377AdRzsceM3Pt7p2MstLIz5b8b9HfU_Jmd5MVA
+1797713324775571	tessera-dni	itc:AQ		item.create	bn-1dkh	{"kind":"task","parent":"bn-iy8m","title":"44: controlled agent programming pilot with held-out checks"}	blake3:phJBzADLE017h3v5ww2FBFPRxvnTy6CZPgKyT9zPvNE
+1797713324779560	tessera-dni	itc:AQ		item.create	bn-37wh	{"kind":"task","parent":"bn-iy8m","title":"47: lower discovered circuits to native code and compare to Rust"}	blake3:EYwYQ1ID3oqOBj7OKAnRhLEJ-cx4TmFOVWaFjQQfX1o
+1797713332390446	tessera-dni	itc:AQ		item.move	bn-1dkh	{"state":"doing"}	blake3:eN2MurezGvV1QJ4UtbiNxMbddjQw6mQAkjoTlD1IL6Q
+1797713332396741	tessera-dni	itc:AQ		item.assign	bn-1dkh	{"action":"assign","agent":"tessera-dni"}	blake3:u-Q7t9uiw31_qJAG-MGHxu9-mgkLUdbLpgWe4IDWoJg
+1797713407894821	tessera-dni	itc:AQ		item.move	bn-2mwp	{"state":"doing"}	blake3:WE9NN2IC2J8e87D-SzusU14sGmn2VUPy0sVmkKUY78w
+1797713407898841	tessera-dni	itc:AQ		item.assign	bn-2mwp	{"action":"assign","agent":"tessera-dni"}	blake3:AIDFv0wYrlypt-Tb-NYmtN9h02cvHBDFoYooyZz6nVc
+1797713520154238	tessera-dni	itc:AQ		item.move	bn-1dkh	{"reason":"Three fresh agents, nine first submissions, 1152 checks; published token, runtime and proof costs including judge corrections.","state":"done"}	blake3:fIEDm62lTgFQoKLep2xFZ55V5bnpL8Q8yrsW3MQUFO4
 1797713576517032	tessera-ib5	itc:AQ		item.move	bn-3rbq	{"reason":"Trained 13,952-parameter two-head F32 decoder on Alice for 40k updates, final-chapter perplexity 5.5074. Forward-only logits, F32 layer normalization, 16 inputs, diagnostic timings, training driver and PyTorch parity/throughput comparison. 12 GPU tests and frozen 50/50 passed.","state":"done"}	blake3:4zWujlofrlcTDMejtcsxWezN4sjbLXeQEb5qldIwnoo
+1797713644559044	tessera-dni	itc:AQ		item.move	bn-oqq6	{"state":"doing"}	blake3:RTsyRfjEC1Q3SJKZDMuQpo8jFR7Si36JWEdVMSzWa3g
+1797713644571714	tessera-dni	itc:AQ		item.assign	bn-oqq6	{"action":"assign","agent":"tessera-dni"}	blake3:DQvLtz7K7aOKRRW8BvgUsX8MZaJZ6TWGbJZiRn_rmLk
+1797713674909783	tessera-dni	itc:AQ		item.move	bn-2mwp	{"reason":"Search from graph impulse outputs; independent coefficient replay, 62 branch variants and negative Lean mutation test.","state":"done"}	blake3:zUk-QiuRPhShgVqRA7Il2W1z58C5vrNMj1m67BqK1vU
+1797713729411047	tessera-dni	itc:AQ		item.move	bn-37wh	{"state":"doing"}	blake3:F31C_TZeA4RsC2laoao7p5hYBagQUnS0kKlHRVoxSZo
+1797713729416987	tessera-dni	itc:AQ		item.assign	bn-37wh	{"action":"assign","agent":"tessera-dni"}	blake3:fbdsNipohl_scFjFgvRvT2AkV7sb2kPYX6qfGWWcwJE
+1797713755083570	tessera-dni	itc:AQ		item.move	bn-oqq6	{"reason":"Explicit save/load of factor recipes; held search budget at zero for second program. Fresh guard and coefficient checks, Lean replay, invalid recipe tests.","state":"done"}	blake3:Vz-EBLEDczh8TkT9cii-fVqZwEXGxMd5NdWJnkCQGZQ
+1797714069171862	tessera-dni	itc:AQ		item.move	bn-37wh	{"reason":"Generated constant-offset native code with bounded inlining and ordered fallback; compared raw and rendered execution against specialized Rust, 99.72 vs 55.63 us raw at 131072.","state":"done"}	blake3:X3oppEg8Rm9lsVKltT0D1FhRxjUdlBKtRAvyfEMvBkA
+1797714069179767	tessera-dni	itc:AQ		item.move	bn-iy8m	{"reason":"auto-completed: all children of bn-iy8m are done","state":"done"}	blake3:GBjB2Dgd9bTUb_ZErzxdSWbyGaE0awZdzMKGrfCwmWo

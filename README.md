@@ -223,5 +223,7 @@ Tessera is a research prototype. The verified programming workflow covers suppor
 - [Session protocol](verification/session.md) — speculative revisions, example-guided refinement, runtime measurements and proof-gated promotion.
 - [Verification experiments](verification/README.md) — theorem statements, proof boundaries, independent replay and timings.
 - [Held-out discovery trials](performance/discovery/README.md) — optimized plans rose from 30/48 to 48/48 on replay. Specialized Rust won 38 of 48 cases on a fresh draw.
+- [Agent programming pilot](performance/agents/README.md) — first attempts, tokens, certification and runtime for Rust, Tessera pipelines and synthesized programs.
+- [Learning shift circuits](performance/agents/circuits.md) — discover cancellation across branches, reuse factors and compile the resulting plan.
 - [Performance experiments](performance/README.md) — indexed reductions, native compilation and [50 programs paired with Rust implementations](performance/frozen/README.md).
 - [Language design](notes/brainstorm.md) and [ergonomics corpus](corpus/README.md) — the original questions and the tasks shaping the language.
