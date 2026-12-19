@@ -913,7 +913,23 @@
 1797711778750839	tessera-dni	itc:AQ		item.assign	bn-2n27	{"action":"assign","agent":"tessera-dni"}	blake3:1E9pDSrGgOND5X29-b5feX0ZfXI9KxH4T1lEA0T1P44
 1797711905681651	tessera-dni	itc:AQ		item.move	bn-2n27	{"reason":"Seed 5325092514242400733: 48/48 cases agreed, 30 plans selected and replayed in Lean. Median 2.01x Rust time, one win on cancellation to zero. Published every source, ratio inputs, and limitations.","state":"done"}	blake3:RNKE51L8NJ-uJKuH-uTRwJi30ZI4Fz-lfznMclq4IXQ
 1797711905686610	tessera-dni	itc:AQ		item.move	bn-ze8a	{"reason":"auto-completed: all children of bn-ze8a are done","state":"done"}	blake3:bSGDbYdjFuRY3ciE7bkNSnbSaNKz_BHXAi3qrpYyegY
+1797712048236488	tessera-dni	itc:AQ		item.create	bn-1m8q	{"kind":"goal","title":"Improve order-sensitive bounds and rolling regions; rerun frozen and fresh discovery trials"}	blake3:-duCdr6XUQNiZ_g_RfH1xYORwzoGAcPiLSOJRcjgOJg
+1797712060068816	tessera-dni	itc:AQ		item.move	bn-1m8q	{"state":"doing"}	blake3:0pAzTOj-ybEMqw1mn_5kKFmmZw2CefBpdKVjo_VaBMQ
+1797712060074755	tessera-dni	itc:AQ		item.assign	bn-1m8q	{"action":"assign","agent":"tessera-dni"}	blake3:KZQkf2NkHIky0Z50TEFXhLQ7C3XECfTJLD1tqPUrENM
+1797712060169626	tessera-dni	itc:AQ		item.create	bn-1eku	{"kind":"task","parent":"bn-1m8q","title":"Derive ordered prefix extrema for separable polynomials and verify row composition"}	blake3:q5mwVdwIEoW_nx2UdT2OJKMF1-sUkjU9TQbIqQRkBdU
+1797712060189063	tessera-dni	itc:AQ		item.create	bn-1ewd	{"kind":"task","parent":"bn-1m8q","title":"Compete rolling and sparse plans and split nonlinear pipelines into regions"}	blake3:e2QpdRaJWkZ7UweYHh74DMXn_C-3gDYJTZyFaBbxvTM
+1797712060228701	tessera-dni	itc:AQ		item.create	bn-3r48	{"kind":"task","parent":"bn-1m8q","title":"Freeze changes, replay prior seed and evaluate fresh held-out programs"}	blake3:tBbGhraq6E8dkemLcrM1dAmTon74XMbXR3xOWQwd2Ek
+1797712069281514	tessera-dni	itc:AQ		item.move	bn-1eku	{"state":"doing"}	blake3:kOtf9-6OwqzVZGy1-aKmva77mWiNmnYY0GS5psI8KxQ
+1797712069285428	tessera-dni	itc:AQ		item.assign	bn-1eku	{"action":"assign","agent":"tessera-dni"}	blake3:qIJAnDBPp4ux8IObhnByM321QRwXT2ekvbcEu_jqU6k
+1797712069305436	tessera-dni	itc:AQ		item.move	bn-1ewd	{"state":"doing"}	blake3:DOpoou0av8B1sM7OIEhI9474HMTB2WX9HIZgCLxlN40
+1797712069311338	tessera-dni	itc:AQ		item.assign	bn-1ewd	{"action":"assign","agent":"tessera-dni"}	blake3:QsoaqLTp7zbgAG0VGHc4GsEzmUvqad1a9iaLq2ghmqE
+1797712140504307	tessera-dni	itc:AQ		item.move	bn-1eku	{"reason":"Order-sensitive polynomial row bounds accept alternating terms and replay grouped overflows. Lean proves scaled intervals and checked row composition.","state":"done"}	blake3:egXV9YrU7MOTclsjIBl8VIYureCd115ZeXFUpfSQMvM
 1797712209177326	tessera-ib5	itc:AQ		item.create	bn-1gyb	{"kind":"goal","labels":["gpu"],"title":"95–100: F32 differentiation, embeddings, causal attention, cross-entropy, AdamW and resumable character model"}	blake3:DEXc6b9UrT0WZLbmgc4ktWMOFKy8NDTM_AsnfCRJpk4
 1797712219566210	tessera-ib5	itc:AQ		item.move	bn-1gyb	{"state":"doing"}	blake3:18RroTx6WSyeScbTOTM3NHUD5AAPJ6W-YWsLDmJ9MP8
 1797712219581575	tessera-ib5	itc:AQ		item.assign	bn-1gyb	{"action":"assign","agent":"tessera-ib5"}	blake3:vvnCv1IttazXZTlaT2upjjnqSPxEZCclFuREPnsPXJ0
+1797712498359089	tessera-dni	itc:AQ		item.move	bn-1ewd	{"reason":"Added guard-aware rolling, cost comparison and independent linear sections across abs/sign, tested sparse and rolling routes and verified Lean exports.","state":"done"}	blake3:kxP5tZeUSnxzBNjWJkeTEgUDqtN1xyvdG9wDuXUMPOs
+1797712580926281	tessera-dni	itc:AQ		item.move	bn-3r48	{"state":"doing"}	blake3:FLnYyXoLQXyOAdT80anWZVOAUgij5kECzSOKkcRx7-0
+1797712580930591	tessera-dni	itc:AQ		item.assign	bn-3r48	{"action":"assign","agent":"tessera-dni"}	blake3:CARMDAdiNBlifgAbDvyi4XwUfeyUsm4ea2daaZqAOrs
 1797712815634491	tessera-ib5	itc:AQ		item.move	bn-1gyb	{"reason":"F32 reverse mode, embeddings, stable row/causal softmax, cross entropy, transactional GPU AdamW, checkpoint replay and 1,840-parameter language model. Held-out synthetic perplexity 20.7753 to 1.3219; restarted state byte-identical; 10 GPU tests and 50 frozen cases passed.","state":"done"}	blake3:kSDMpDX5H5dcA2Op4LeBKnUOxHsc9bz6VAkodZTdyyg
+1797712842723065	tessera-dni	itc:AQ		item.move	bn-3r48	{"reason":"Frozen 084fb26: original 48 IDs and sources matched. Both draws selected 48/48, Lean 96/96. Fresh median 1.232x Rust time; 10 wins, 38 losses. Reported 10 replay regressions.","state":"done"}	blake3:ipETeSrXnY9OOFGHwojf7Qk1J6mhu4b8F6aKk-Sv7OE
+1797712842727076	tessera-dni	itc:AQ		item.move	bn-1m8q	{"reason":"auto-completed: all children of bn-1m8q are done","state":"done"}	blake3:js5_DdpGwr270nDNX-Bmf1V2Swx92VRb_l34YqsFuLU

@@ -1,6 +1,8 @@
 # Spike 43: held-out algorithm discovery
 
-Tessera selected an optimized plan on **30 of 48 cases**. All 48 passed the output and failure comparisons. Lean accepted every selected plan's export. Against specialized Rust, Tessera won once, lost 47 times and took **2.01×** as long at the median. Even among the 30 selected plans, the median time ratio was 1.40.
+**[Follow-up results](followup.md#results):** after adding rolling updates and order-sensitive arithmetic checks, Tessera selected plans for every replay and fresh case. The fresh median time ratio was 1.23× Rust.
+
+In the original trial Tessera selected an optimized plan on **30 of 48 cases**. All 48 passed the output and failure comparisons. Lean accepted every selected plan's export. Against specialized Rust, Tessera won once, lost 47 times and took **2.01×** as long at the median. Even among the 30 selected plans, the median time ratio was 1.40.
 
 The [protocol](protocol.md), [generator and Rust baselines](trial.rs) and [runner](run.py) were committed at `1330472` before drawing the [seed](first/seed.txt). The first draw is the reported run. No cases were removed. There are 41 distinct source strings: the eight cancellation cases deliberately reuse one expression with different data. This measures generalization to new instances within known families. The benchmark authors knew the optimization rules.
 

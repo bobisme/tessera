@@ -924,11 +924,13 @@ The derived algorithm trailed fused rolling Rust by about 12% on the larger inpu
 
 The [indexed planner](../src/indexed/safety.rs) scans the input range, centers translation-invariant plans and infers two widths. A bound of `n × max(1, max |x−center|)^degree` covers every power and running moment. The combination step also accounts for each coefficient and product of moments. The planner chooses `i32`, `i64` or checked `i128` for each phase. If the widest arithmetic fails, execution returns to the ordered source.
 
-Separately, interval propagation checks the original expression tree in `i64`. Repeated reads of the same axis and squares preserve useful correlations. A simplified expression cannot erase a failing source operation. For each field, one of three rules must cover every ordered prefix:
+Separately, interval propagation checks the original expression tree in `i64`. Repeated reads of the same axis and squares preserve useful correlations. A simplified expression cannot erase a failing source operation. For each field, one of these rules must cover every ordered prefix:
 
 1. **Uniform:** multiply the negative and positive endpoints of the term interval by the number of terms, including zero as a possible prefix.
 2. **Monotone:** for terms of one sign, every prefix lies between zero and the exact total.
 3. **Signed mass:** let `T` be the exact total. Bound the sum of absolute term values by `A` using absolute coefficients and absolute power sums **before** combining symmetric terms. For any prefix `p`, `|p| + |T−p| ≤ A`, hence `(T−A)/2 ≤ p ≤ (T+A)/2`. Round inward to integer endpoints. Combining symmetric terms first would incorrectly give a zero bound for `∑i,j x[i]−x[j]`.
+
+4. **Ordered rows** (added after the [discovery trial](../performance/discovery/followup.md)): use prefix extrema per inner power and the exact starting sum of each row. Lean checks signed interval scaling and composition of rows given valid row-prefix bounds. Rust computes the bounds and checks the shortcut for zero row totals.
 
 [Indexed.lean](Indexed.lean) proves that these conditions suffice for the ordered checked fold. `plan --lean` connects each generated identity to that fold through `checkedField` and, where applicable, `checkedCentered`. These theorems assume the stated prefix evidence and exact input terms. Rust computes the intervals, mass bound and accumulator widths; Lean does not check the runtime implementation of those calculations. [Tests](../tests/accumulator.rs) compare 8,000 boundary cases with source evaluation and require Lean to reject a one-unit relaxation of the mass guard.
 

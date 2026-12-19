@@ -546,7 +546,7 @@ For a standalone indexed sum, `plan --safety` reads the input from stdin. It exp
 printf '2000000000 -2000000000\n' | cargo run -q -- plan examples/interaction.tes --safety
 # Indexed reduction · 2 inputs
 # Moments: i64, combine: i128, center = 0. Source intermediates fit i64.
-# result = 0 · i64 prefixes safe: signed mass bounds [-8000000000000000000, 8000000000000000000].
+# result = 0 · i64 prefixes safe: ordered row bounds [-4000000000000000000, 4000000000000000000].
 ```
 
 Change the input to three copies of each number, positive first. The mathematical sum is still zero. `--safety` requests replay because it cannot establish that every running sum fits. `run` reports the actual error at `(i=0, j=2)`.
@@ -564,7 +564,7 @@ cargo run -q -- plan examples/smooth.tes
 cargo run -q -- plan examples/smooth.tes --lean | lean --stdin
 ```
 
-Each output depends on 91 values. The third difference depends on just four, with weights `1, -3, 3, -1` at offsets `0, 31, 62, 93`. Three running sums from right to left reconstruct the output. `plan` lists the alternatives and shows the winner for the declared length or an illustrative 1,024 elements. `run` uses the actual length and checks the input magnitude. `inspect` retains the original steps.
+Each output depends on 91 values. The third difference depends on just four, with weights `1, -3, 3, -1` at offsets `0, 31, 62, 93`. Three running sums from right to left reconstruct the output. `plan` compares this candidate with rolling updates and direct execution for the declared length or an illustrative 1,024 elements. `run` uses the actual length and checks the input magnitude. It can choose different algorithms on either side of `abs` or `sign`. `inspect` retains the original steps.
 
 The Rust API can reuse these weights across edits:
 
