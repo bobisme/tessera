@@ -86,3 +86,7 @@
 1797655214546530	tessera-dni	itc:AQ		item.move	bn-24q	{"state":"doing"}	blake3:MtdjyKya5BaEfba906XdE5hDIIMSKLGsMxeJAqLH65U
 1797655214561420	tessera-dni	itc:AQ		item.assign	bn-24q	{"action":"assign","agent":"tessera-dni"}	blake3:PgRICUDgqScBwz3pizhM7YOpBcy16xEt1-jAoButBeM
 1797655332251837	tessera-dni	itc:AQ		item.move	bn-24q	{"reason":"Backend-scoped receipts track rule, version, actual theorem axioms and revision. Recompute site eligibility including outputs, restore prior receipts, report affected slots. Negative cases and live Lean tests passed.","state":"done"}	blake3:T-azhHxbQpQp5woA_KB6UeBmm7HRcbQE4uvJzpel-mI
+1797655342069842	tessera-dni	itc:AQ		item.move	bn-1cm	{"state":"doing"}	blake3:yEhLLz9uoKI72y4GLLsoK_Gbd8lQ_408xdxgTVa7Xeg
+1797655342082898	tessera-dni	itc:AQ		item.assign	bn-1cm	{"action":"assign","agent":"tessera-dni"}	blake3:9Fxb_kPrC3EbLfkKJmjjIiomFc-zB6uNEbbRKPgXvto
+1797655427173558	tessera-dni	itc:AQ		item.move	bn-1cm	{"reason":"36 CLI revisions, 18 distinct applications, 17 checker batches and no manual proof edits. Median 1.554 ms for one new warm claim, 0.009 ms reused. Documented scope. Both verification experiments and 24 release tests passed.","state":"done"}	blake3:CQ4MwhM-zpLx_CtjVPqW1qhUP2l-to-lWEh203c1Au4
+1797655427186919	tessera-dni	itc:AQ		item.move	bn-1m7	{"reason":"auto-completed: all children of bn-1m7 are done","state":"done"}	blake3:wyXgblgtb0hBX-aYT3VV4-xFe-t9FuK7uEbEwqxjXwg

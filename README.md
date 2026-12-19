@@ -43,9 +43,22 @@ The local Lean proof can still pass: ascending selection implements ascending ra
 
 ### Keep Lean warm
 
-Pass several program paths to `check` or start `cargo run -- check --batch` and enter one path per line. Repeat a path after saving an edit; each request reloads that source. The optional reference and sample are loaded once, and the worker shares only its imported library across requests. Each report ends with a `Status:` line. EOF ends the session. A parse error, failed sample, counterexample, inconclusive comparison or unconfirmed requested proof makes the final exit status nonzero, even if subsequent edits pass.
+Pass several program paths to `check` or start `cargo run -- check --batch` and enter one path per line. Repeat a path after saving an edit; each request reloads that source. The optional reference and sample are loaded once. Lean reuses the imported library, and Tessera remembers successful claims for this invocation. Each report ends with a `Status:` line. EOF ends the session. A parse error, failed sample, counterexample, inconclusive comparison or unconfirmed requested proof makes the final exit status nonzero, even if subsequent edits pass.
 
 `--input -` reads a sample from stdin outside batch mode. In batch mode use a sample file.
+
+### See which proofs survive an edit
+
+```sh
+cargo run -- check --explain-reuse examples/day1.tes examples/day1-glyph.tes
+cargo run -- check --batch --explain-reuse
+```
+
+The first command checks two ranking claims on the named program. Switching notation retains both. In batch mode, try changing just the first `take 3` to `take 5` and resubmitting the path. One claim stays active, one becomes inactive and Lean checks one new claim. Undo the edit and Tessera restores the earlier receipt without calling Lean.
+
+`--explain-reuse` lists the issuing revision, checker version, theorem and its axiom dependencies. The operation count compares graph slots and their inputs with the preceding checked graph. Claim counts are **distinct mathematical statements**: two sites can use one proof. The timer covers the verification session's work, including first-use Lean startup, excluding parsing, sample execution, bounded comparisons and printing.
+
+Tessera rebuilds the typed graph and checks optimization eligibility on every edit. A receipt covers the list rule for arbitrary count rows. Changing the input can change the answer while leaving that rule valid. Use `--against` to check for behavior changes. [Experiment and limitations](verification/README.md#spike-3-reusing-checked-claims).
 
 ## Run and inspect
 

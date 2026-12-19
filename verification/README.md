@@ -50,6 +50,43 @@ Counting startup, the worker took 980.6 ms through the fifth edit. This is close
 
 **Integration:** [`tessera check`](../README.md#check-a-program) starts this worker on the first eligible graph and reuses it for subsequent files in that invocation. `tessera run` remains independent. The warm times above cover the Python driver's local proof applications and pipe communication. They exclude finding new proofs, verifying Rust, building the module, and the CLI's optional bounded comparison. `--against` reports interpreter witnesses; the separate Lean confirmation of a witness above is specific to the experimental direction change.
 
+## Spike 3: reusing checked claims
+
+```sh
+uv run --python 3.12 verification/21_session_reuse.py
+cargo test -- --include-ignored
+```
+
+[The verification interface](../src/verification.rs) separates a graph site (rank and take positions) from its mathematical claim. The current claim compares stable selection and strict take with a stable full ranking on any list of integer keys and natural counts. Reference and candidate directions and bounds are separate fields. Both the Lean export and worker use the same renderer. Lean is the only production backend.
+
+The checker processes distinct missing claims as one batch. Only success issues receipts. Each records the claim, revision, checker version, rule and its actual axiom dependencies. The worker queries `Lean.collectAxioms` on `StableTop.correct`; the Rust adapter permits only `propext`, `Quot.sound` and `Classical.choice`. This covers the imported theorem. Graph translation, the use-count check and the Rust implementation remain trusted.
+
+The cache is owned by a single session with a fixed checker and embedded library. Receipts are in-memory records of past checks, not independently replayable proof objects. No receipt crosses a process restart. The CLI resets the session on checker errors. Parse errors do not advance the revision. A sample or comparison failure still allows an independent local proof to be checked and reused.
+
+- **Retained**: active on both the previous and current graph.
+- **Restored**: previously checked, absent from the last graph and needed again.
+- **Checked**: new this revision. A batch with zero new claims makes no backend call.
+- **Inactive**: previously active, now unnecessary. Its receipt stays available for undo.
+
+Every graph is parsed and scanned again, including output references and both binary edges. The positional diff propagates affected operations through both operands. It is a diagnostic: inserting an operation can renumber many slots, and exposing an existing result can remove eligibility without changing any slots. Eligibility comes from the current graph alone.
+
+### Live edit trial
+
+[The driver](21_session_reuse.py) edits one file between synchronous requests to a release build of `check --batch --explain-reuse`. It checks the reported counts and measures wall time from submitting the path to reading `Status:`, including file reads, parsing, checking, reporting and pipes. File writes, Cargo build, samples and `--against` are excluded. One local run:
+
+| Edit | Retained | Restored | Checked | Inactive | ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original, including Lean setup | 0 | 0 | 2 | 0 | 1227.323 |
+| Glyphs | 2 | 0 | 0 | 0 | 0.042 |
+| Most frequent: take 5 | 1 | 0 | 1 | 1 | 2.382 |
+| Least frequent: take 5 too | 1 | 0 | 1 | 1 | 2.351 |
+| Restore original | 0 | 2 | 0 | 2 | 0.021 |
+| Also return the full descending ranking | 1 | 0 | 0 | 1 | 0.020 |
+| Hide it again | 1 | 1 | 0 | 0 | 0.012 |
+| Reverse input before counting | 2 | 0 | 0 | 0 | 0.013 |
+
+The driver then changes the descending cutoff through the remaining 14 values in 1–16 and repeats the sweep. The median for a warm request with one new claim was **1.554 ms** (1.323–2.188); the same edits reusing receipts took **0.009 ms** (0.009–0.014). The 36 revisions needed 18 distinct theorem applications in 17 backend calls. None required a manual proof edit. This scripted trial exercises a single existing rule on tiny graphs; it does not estimate proof discovery costs, agent tokens or latency on large programs.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
