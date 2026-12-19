@@ -17,7 +17,24 @@ mod plan;
 pub mod types;
 pub mod verification;
 use numeric::Binary;
-pub use parser::parse;
+pub fn parse(source: &str) -> Result<Graph, String> {
+    if let Some(normalized) = inference::spec::equations(source)? {
+        let mut graph = parser::parse(&normalized)?;
+        graph.report_goals()?;
+        // Keep diagnostics and re-emitted candidates in the author's notation.
+        for (clause, (i, line)) in graph.contracts.iter_mut().zip(
+            source
+                .lines()
+                .enumerate()
+                .filter(|(_, s)| !s.trim().is_empty()),
+        ) {
+            clause.text = format!("line {}: {}", i + 1, line.trim());
+        }
+        Ok(graph)
+    } else {
+        parser::parse(source)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ty {

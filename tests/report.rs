@@ -3,6 +3,50 @@ use tessera::{Specification, parse, specification, synthesize};
 const REPORT: &str = include_str!("../examples/report.spec");
 
 #[test]
+fn equations_resolve_forward_dependencies_without_reordering_fields() {
+    let header = include_str!("../examples/relations.spec");
+    let s = synthesize(header).unwrap();
+    assert!(s.source.starts_with(header));
+    let merged = s.graph.proposals(1).unwrap().pop().unwrap();
+    assert!(merged.source.starts_with(header));
+    let explicit=synthesize("requires input nonempty\nensures average mean-of input\nensures count count-of input\nensures total sum-of input\nensures energy sum-of-squares-of input\nensures spread population-variance-of input").unwrap();
+    assert_eq!(
+        s.graph.contract_request().unwrap(),
+        explicit.graph.contract_request().unwrap()
+    );
+    assert_eq!(
+        merged.graph.run(vec![1, 2, 3, 4, 5], false).unwrap(),
+        "⟨average: 3, count: 5, total: 15, energy: 55, spread: 2⟩"
+    );
+    let changed = parse(
+        &s.source
+            .replace("total = sum input", "total = product input"),
+    );
+    assert!(changed.is_err());
+    let alias = synthesize("ensures a = b\nensures b = c\nensures c = sum input").unwrap();
+    assert_eq!(
+        alias.graph.run(vec![1, 2], false).unwrap(),
+        "⟨a: 3, b: 3, c: 3⟩"
+    );
+}
+
+#[test]
+fn equations_reject_unjustified_numeric_assumptions() {
+    let header = include_str!("../examples/relations.spec");
+    for (equation, reason) in [
+        ("average × count = total", "0.9999999999999999"),
+        ("average = count ÷ total", "sum ÷ length"),
+        ("average = other", "unknown field"),
+        ("average = spread", "cyclic"),
+        ("average = energy", "centered"),
+    ] {
+        let invalid = header.replace("average = total ÷ count", equation);
+        assert!(specification(&invalid).unwrap_err().contains(reason));
+        assert!(synthesize(&invalid).is_err());
+    }
+}
+
+#[test]
 fn scalar_declarations_and_formula_checks() {
     let s = synthesize(REPORT).unwrap();
     assert!(s.source.starts_with(REPORT));

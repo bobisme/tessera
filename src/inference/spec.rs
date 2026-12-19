@@ -219,8 +219,10 @@ const LIMIT: usize = 64;
 pub mod refinement;
 mod repair;
 pub use repair::{Kept, Repair, repair};
+mod equations;
 mod program;
 mod report;
+pub(crate) use equations::normalize as equations;
 pub use program::{
     Discovery, Learned, Library, RankCost, SearchStats, Synthesis, learn, synthesize,
 };

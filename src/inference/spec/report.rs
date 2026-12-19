@@ -9,10 +9,11 @@ use std::fmt::Write;
 type ReportGoals<'a> = (usize, Vec<(&'a str, Metric)>);
 
 pub fn report_header(header: &str) -> bool {
-    header.lines().any(|l| {
-        matches!(l.split_whitespace().collect::<Vec<_>>().as_slice(),
+    super::equations::present(header)
+        || header.lines().any(|l| {
+            matches!(l.split_whitespace().collect::<Vec<_>>().as_slice(),
         ["ensures",_,word,"input"] if Metric::parse(word).is_some())
-    })
+        })
 }
 
 impl Graph {
@@ -105,7 +106,8 @@ pub(super) fn synthesize(header: &str) -> Result<Synthesis, String> {
     }
     let mut source = format!("{}\n\nf(xs) ←\n", header.trim_end());
     let mut fields = vec![];
-    for l in header.lines() {
+    let normalized = super::equations(header)?;
+    for l in normalized.as_deref().unwrap_or(header).lines() {
         let words = l.split_whitespace().collect::<Vec<_>>();
         if words.is_empty() || words[0] == "requires" {
             continue;
