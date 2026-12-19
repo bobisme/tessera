@@ -129,15 +129,22 @@ impl Regions {
     }
     pub fn run(&self, xs: &[i64]) -> Option<Vec<i64>> {
         let mut v = xs.to_vec();
+        let mut bound = None;
         for r in &self.0 {
             match r {
-                Region::Linear(p) => v = p.apply(v)?,
+                Region::Linear(p) => v = p.apply(v, &mut bound)?,
+                Region::Abs if bound.is_some() => {
+                    for x in &mut v {
+                        *x = x.abs();
+                    }
+                }
                 Region::Abs => {
                     for x in &mut v {
                         *x = x.checked_abs()?;
                     }
                 }
                 Region::Sign => {
+                    bound = Some(1);
                     for x in &mut v {
                         *x = x.signum();
                     }

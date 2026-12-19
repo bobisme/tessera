@@ -117,6 +117,7 @@ impl Reduction {
 }
 
 pub(crate) struct Field {
+    pub(super) pointwise: Terms,
     pub(crate) centered: bool,
     pub(crate) terms: Terms,
     pub(crate) axes: usize,
@@ -138,7 +139,7 @@ impl Program {
             let p = r.expand()?;
             let centered = r.axes.len() == 2 && translation_invariant(&p.terms);
             let mut terms = Terms::new();
-            for ((i, j), c) in p.terms {
+            for (&(i, j), &c) in &p.terms {
                 let key = if r.axes.len() == 2 {
                     (i.min(j), i.max(j))
                 } else {
@@ -151,6 +152,7 @@ impl Program {
                 max_power = max_power.max(i.max(j));
             }
             fields.push(Field {
+                pointwise: p.terms,
                 centered,
                 axes: r.axes.len(),
                 terms,

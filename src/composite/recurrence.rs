@@ -36,6 +36,7 @@ pub(super) struct Plans {
     pub candidates: Vec<Candidate>,
     pub shrink: usize,
     limit: u64,
+    scale: u64,
 }
 
 pub(super) struct Index<'a> {
@@ -153,6 +154,7 @@ impl Plans {
             candidates,
             shrink,
             limit: i64::MAX as u64 / scale,
+            scale,
         })
     }
 
@@ -216,15 +218,18 @@ impl Plans {
         if self.cost(xs.len()) >= self.direct_cost(xs.len()) {
             return None;
         }
-        self.apply(xs.to_vec())
+        self.apply(xs.to_vec(), &mut None)
     }
-    fn apply(&self, mut input: Vec<i64>) -> Option<Vec<i64>> {
+    fn apply(&self, mut input: Vec<i64>, bound: &mut Option<u64>) -> Option<Vec<i64>> {
         let xs = &input;
         let len = xs.len().saturating_sub(self.shrink);
-        let magnitude = xs.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
+        let magnitude = bound
+            .filter(|&m| m <= self.limit)
+            .unwrap_or_else(|| xs.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0));
         if magnitude > self.limit {
             return None;
         }
+        *bound = Some(magnitude * self.scale);
         let Some(c) = self.chosen_sparse(xs.len()) else {
             self.roll(&mut input);
             return Some(input);

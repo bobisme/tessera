@@ -4,6 +4,25 @@ const PRODUCT: &str = include_str!("../examples/interaction.tes");
 const DIST: &str = include_str!("../examples/distance.tes");
 
 #[test]
+fn ordered_columns_include_previous_rows_and_multiple_powers() {
+    for (src, v) in [
+        (PRODUCT, 2_000_000_000),
+        ("f(x) ← ∑i,j x[i]*x[j]+x[j]²*x[j]", 1_000_000),
+    ] {
+        let p = Program::parse(src).unwrap();
+        let plan = p.plan().unwrap();
+        let mut xs = [v, -v].repeat(15);
+        xs.push(1);
+        let d = plan.adaptive(&xs).unwrap();
+        assert!(matches!(d.rules[0], PrefixRule::OrderedRows { .. }));
+        assert_eq!(Ok(d.values), p.reference(&xs));
+        xs.sort_unstable();
+        assert!(plan.adaptive(&xs).is_err());
+        assert_eq!(p.run(&xs), p.reference(&xs));
+    }
+}
+
+#[test]
 fn order_sensitive_enclosures_preserve_first_overflow() {
     for (src, v) in [
         (PRODUCT, 2_000_000_000),
@@ -160,9 +179,17 @@ fn selects_width_and_uses_signed_mass() {
     assert_eq!(d.values, [0]);
     assert_eq!(
         d.rules,
+        [PrefixRule::OrderedRows {
+            lower: -4_000_000_000_000_000_000,
+            upper: 4_000_000_000_000_000_000
+        }]
+    );
+    let d = plan.adaptive(&[2_000_000_000, -1_000_000_000]).unwrap();
+    assert_eq!(
+        d.rules,
         [PrefixRule::SignedMass {
-            lower: -8_000_000_000_000_000_000,
-            upper: 8_000_000_000_000_000_000
+            lower: -4_000_000_000_000_000_000,
+            upper: 5_000_000_000_000_000_000
         }]
     );
     let xs = [i64::MIN];

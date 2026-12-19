@@ -200,11 +200,16 @@ impl Plan<'_> {
         .ok_or("moment arithmetic exceeds accumulator")?;
         let mut values = vec![];
         let mut rules = vec![];
-        for (((name, r), (l, h)), result) in self.program.fields.iter().zip(intervals).zip(results)
+        for (((name, _), f), ((l, h), result)) in self
+            .program
+            .fields
+            .iter()
+            .zip(&self.fields)
+            .zip(intervals.into_iter().zip(results))
         {
             values
                 .push(i64::try_from(result).map_err(|_| format!("{name}: final sum outside i64"))?);
-            let count = (n as u128).pow(r.axes.len() as u32);
+            let count = (n as u128).pow(f.axes as u32);
             rules.push(
                 if (l.min(0).unsigned_abs() as u128).saturating_mul(count) <= 1u128 << 63
                     && (h.max(0) as u128).saturating_mul(count) <= i64::MAX as u128
@@ -213,8 +218,9 @@ impl Plan<'_> {
                 } else if l >= 0 || h <= 0 {
                     PrefixRule::Monotone
                 } else {
-                    r.mass(xs, center, result)
-                        .or_else(|| r.rows(xs, center, result))
+                    f.zero_rows(xs, center, m, &s, result)
+                        .or_else(|| f.mass(xs, center, result))
+                        .or_else(|| f.rows(xs, center, result))
                         .ok_or_else(|| format!("{name}: ordered prefixes may overflow i64"))?
                 },
             );
@@ -229,19 +235,65 @@ impl Plan<'_> {
     }
 }
 
-impl Reduction {
+impl plan::Field {
+    // If all inner totals vanish, every row starts at zero. Bound the
+    // outer coefficients once instead of evaluating them at every row.
+    fn zero_rows(
+        &self,
+        xs: &[i64],
+        center: i128,
+        m: u128,
+        sums: &[i128],
+        total: i128,
+    ) -> Option<PrefixRule> {
+        if self.axes != 2 || total != 0 {
+            return None;
+        }
+        let mut scales = [0u128; plan::MAX_DEGREE + 1];
+        for (&(i, j), &c) in &self.pointwise {
+            if *sums.get(j)? != 0 {
+                return None;
+            }
+            scales[j] = scales[j]
+                .checked_add((c.unsigned_abs() as u128).checked_mul(m.checked_pow(i as u32)?)?)?;
+        }
+        let mut bound = 0u128;
+        for (j, scale) in scales.into_iter().enumerate() {
+            if scale == 0 {
+                continue;
+            }
+            let mut peak = 0u128;
+            if j == 1 && m.checked_mul(xs.len() as u128)? <= i64::MAX as u128 {
+                let mut sum = 0i64;
+                for &v in xs {
+                    sum += v - center as i64;
+                    peak = peak.max(sum.unsigned_abs() as u128);
+                }
+            } else {
+                let mut sum = 0i128;
+                for &v in xs {
+                    sum = sum.checked_add((v as i128 - center).checked_pow(j as u32)?)?;
+                    peak = peak.max(sum.unsigned_abs());
+                }
+            }
+            bound = bound.checked_add(scale.checked_mul(peak)?)?;
+        }
+        (bound <= i64::MAX as u128).then(|| PrefixRule::OrderedRows {
+            lower: -(bound as i128),
+            upper: bound as i128,
+        })
+    }
     // For P(x,y)=sum_j a_j(x)y^j, each partial row is a linear
     // combination of prefixes of y^j. Compute their extrema in input
     // order, before folding symmetric terms. The enclosure is exact for
     // a single inner power; several powers may attain extrema at different
     // positions, in which case replay remains available.
     fn rows(&self, xs: &[i64], center: i128, total: i128) -> Option<PrefixRule> {
-        if self.axes.len() != 2 {
+        if self.axes != 2 {
             return None;
         }
-        let terms = self.expand()?.terms;
         let mut columns = std::collections::BTreeMap::<usize, Vec<(usize, i128)>>::new();
-        for ((i, j), c) in terms {
+        for (&(i, j), &c) in &self.pointwise {
             columns.entry(j).or_default().push((i, c as i128));
         }
         let mut bounds = Vec::with_capacity(columns.len());
@@ -281,7 +333,7 @@ impl Reduction {
     // Use the pointwise expansion before symmetry folding: x-y sums to
     // zero over pairs but a prefix can still overflow.
     fn mass(&self, xs: &[i64], center: i128, total: i128) -> Option<PrefixRule> {
-        let terms = self.expand()?.terms;
+        let terms = &self.pointwise;
         let degree = terms.keys().map(|&(i, j)| i.max(j)).max().unwrap_or(0);
         let mut sums = vec![0i128; degree + 1];
         sums[0] = xs.len() as i128;
@@ -294,7 +346,7 @@ impl Reduction {
         }
         let a = terms.iter().try_fold(0i128, |sum, (&(i, j), &c)| {
             let v = (c as i128).abs().checked_mul(sums[i])?;
-            sum.checked_add(if self.axes.len() == 2 {
+            sum.checked_add(if self.axes == 2 {
                 v.checked_mul(sums[j])?
             } else {
                 v
