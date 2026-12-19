@@ -1,6 +1,58 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+// util-linux script gives the child a real tty even under cargo test.
+#[cfg(target_os = "linux")]
+#[test]
+fn terminal_and_pipe_formats() {
+    let tty = |args: &str, term: &str, no_color: &str| {
+        let output = Command::new("script")
+            .env("TESSERA_BIN", env!("CARGO_BIN_EXE_tessera"))
+            .env("TERM", term)
+            .env("NO_COLOR", no_color)
+            .env("SHELL", "/bin/sh")
+            .args(["-qec", &format!("\"$TESSERA_BIN\" {args}"), "/dev/null"])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .replace("\r\n", "\n")
+    };
+    let pipe = |args: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .env("TERM", "xterm")
+            .env_remove("NO_COLOR")
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(!output.stdout.contains(&27));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    for (args, heading) in [
+        ("check examples/contract.tes --no-lean", "Entry contract"),
+        (
+            "inspect examples/day1.tes examples/day1.txt",
+            "%1 → keysByCount(desc)",
+        ),
+        ("plan examples/day1.tes", "Execution plan"),
+        ("run examples/day1.tes examples/day1.txt", "Result"),
+    ] {
+        let colored = tty(args, "xterm", "");
+        assert!(
+            colored.contains("\x1b[1;36m") && colored.contains(heading),
+            "{colored}"
+        );
+        let mono = tty(args, "xterm", "1");
+        assert!(!mono.contains('\x1b') && mono.contains(heading), "{mono}");
+        assert_eq!(tty(args, "dumb", ""), pipe(args));
+    }
+    let lean = "plan examples/day1.tes --lean";
+    assert_eq!(tty(lean, "xterm", ""), pipe(lean));
+    let error = tty("check examples/stats.tes --find-failure", "xterm", "");
+    assert!(error.contains("\x1b[1;31m✗") && error.contains("Failure witness: []"));
+}
+
 #[test]
 fn control_and_trace() {
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))

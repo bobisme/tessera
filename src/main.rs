@@ -1,5 +1,7 @@
 use std::{env, fs, io, process::ExitCode};
+mod terminal;
 mod worker;
+use terminal::Terminal;
 use tessera::verification::Session;
 
 const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
@@ -41,86 +43,80 @@ fn check(args: &[String]) -> Result<(), String> {
     let input = input.map(|s| read_input(s)).transpose()?;
     let mut session = Session::new(worker::LeanBackend::default());
     let mut failures = 0;
+    let ui = Terminal::stdout();
     let mut one = |path: &str| {
-        println!("{path}");
+        ui.file(path);
         let graph = match load(path) {
             Ok(graph) => graph,
             Err(e) => {
-                eprintln!("{e}");
-                println!("Status: failed");
+                terminal::error(&e);
+                ui.status(true);
                 failures += 1;
                 return;
             }
         };
         let analysis = graph.analyze();
-        print!("{}{analysis}", graph.signature());
+        ui.analysis(&graph, &analysis);
         let mut failed = analysis.safety == tessera::Safety::Impossible || analysis.unresolved > 0;
         if find_failure {
             match graph.find_failure() {
-                Ok(message) => println!("{message}"),
+                Ok(message) => ui.success(&message),
                 Err(message) => {
-                    println!("{message}");
+                    ui.failure(&message);
                     failed = true;
                 }
             }
         }
         if let Some(xs) = &input {
-            match graph.run(xs.clone(), false) {
-                Ok(value) => println!("Sample passed: {value}"),
+            match graph.run_output(xs.clone(), false) {
+                Ok(value) => ui.sample(&value),
                 Err(e) => {
-                    println!("Sample failed: {e}");
+                    ui.failure(&format!("Sample failed: {e}"));
                     failed = true;
                 }
             }
         }
         if let Some(other) = &reference {
             match graph.compare(other, input.as_deref()) {
-                Ok(message) => println!("{message}"),
+                Ok(message) => ui.success(&message),
                 Err(e) => {
-                    println!("{e}");
+                    ui.failure(&e);
                     failed = true;
                 }
             }
         }
         let eligible = !graph.obligations().is_empty();
         if !eligible {
-            println!("Lean: no eligible prefix obligations.");
+            ui.note("Lean: no eligible prefix obligations.");
         } else {
-            println!("{}", graph.plan(false));
+            println!("{}", ui.plan(&graph));
         }
         if proof {
             match session.check(&graph) {
                 Ok(report) => {
                     if eligible {
-                        println!(
+                        ui.success(&format!(
                             "Lean: checked ordered prefixes and strict failure (list model only; {} reused).",
                             report.retained + report.restored
-                        );
+                        ));
                     }
                     if explain {
-                        print!("{report}");
+                        ui.reuse(&report);
                     }
                 }
                 Err(e) => {
-                    println!(
+                    ui.failure(&format!(
                         "Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip."
-                    );
+                    ));
                     session = Session::new(worker::LeanBackend::default());
                     failed = true;
                 }
             }
         } else if eligible {
-            println!("Lean: skipped (--no-lean).");
+            ui.note("Lean: skipped (--no-lean).");
         }
         failures += usize::from(failed);
-        println!(
-            "Status: {}",
-            if failed {
-                "failed"
-            } else {
-                "requested checks passed"
-            }
-        );
+        ui.status(failed);
     };
     if batch {
         for line in io::stdin().lines() {
@@ -149,16 +145,18 @@ fn execute() -> Result<String, String> {
     }
     let path = &args[1];
     let graph = load(path)?;
+    let ui = Terminal::stdout();
     if args[0] == "plan" {
         return match args.get(2).map(String::as_str) {
-            None => Ok(graph.plan(false)),
+            None => Ok(ui.plan(&graph)),
             Some("--lean") => Ok(graph.plan(true)),
             _ => Err(usage.into()),
         };
     }
     let file = args.get(2).map(String::as_str).unwrap_or("-");
     graph
-        .run(read_input(file)?, args[0] == "inspect")
+        .run_output(read_input(file)?, args[0] == "inspect")
+        .map(|result| ui.output(&result, "Result"))
         .map_err(|e| format!("{path}: {e}"))
 }
 
@@ -186,7 +184,7 @@ fn main() -> ExitCode {
         return match check(&env::args().skip(2).collect::<Vec<_>>()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("{e}");
+                terminal::error(&e);
                 ExitCode::FAILURE
             }
         };
@@ -197,7 +195,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("{err}");
+            terminal::error(&err);
             ExitCode::FAILURE
         }
     }

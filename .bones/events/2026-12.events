@@ -139,3 +139,7 @@
 1797656678312354	tessera-dni	itc:AQ		item.assign	bn-a52	{"action":"assign","agent":"tessera-dni"}	blake3:ozy6m3pKJ2Pq9pbiio7hyzq3x0flPKkb-Sj23r2Nebk
 1797656836884827	tessera-dni	itc:AQ		item.move	bn-a52	{"reason":"392 contracts: 116 inferred and 276 refuted; 151,200 admitted returns matched runtime predicates. Explicit inconclusive cases fail closed. All 35 release tests including Lean, session replay, Clippy and formatting passed.","state":"done"}	blake3:zw4qpRW6zZkG5lYr5RLGN-OI6EBBwVJViHYiQVUwSdo
 1797656836888681	tessera-dni	itc:AQ		item.move	bn-4b5	{"reason":"auto-completed: all children of bn-4b5 are done","state":"done"}	blake3:NXlPRGZeSQJdaHmkUBCI7a7pBHelsEWAL-HWZ2OMR6M
+1797657188942802	tessera-dni	itc:AQ		item.create	bn-17m	{"kind":"task","size":"m","title":"Style interactive CLI reports while preserving pipes and Lean source"}	blake3:dt3YMi8VsLCmlIv0P5KTmYpJUNNTAmmQ1SAJRGJBWa0
+1797657194576193	tessera-dni	itc:AQ		item.move	bn-17m	{"state":"doing"}	blake3:xiLsRIAb5NtlTPAfc8dOtUjHOxZgwO7A1exEq2xCSyg
+1797657194589127	tessera-dni	itc:AQ		item.assign	bn-17m	{"action":"assign","agent":"tessera-dni"}	blake3:_IeI8UD65IJjRnlcw7VxdCNzlC3acEr67ojLk5n6KS4
+1797657337075168	tessera-dni	itc:AQ		item.move	bn-17m	{"reason":"Styled all interactive commands with independent TTY detection, NO_COLOR, plain pipes and raw Lean source. All 36 release tests including pseudo-terminal checks, session replay, formatting and Clippy passed.","state":"done"}	blake3:n4OlGPfXqcZ49TanUab1PLogX8DAMQHhJRd7jmiBQkU

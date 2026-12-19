@@ -11,6 +11,8 @@ cargo test
 
 The [ergonomics corpus](corpus/README.md) lists 24 tasks and the edge cases driving the next additions.
 
+On a terminal, `run`, `inspect`, `plan` and `check` use aligned fields, colored headings and text glyphs. Set `NO_COLOR=1` for the same layout without color, or `TERM=dumb` for plain output. Pipes and redirected streams stay plain. `plan --lean` always emits undecorated Lean source.
+
 ## Check a program
 
 ```sh

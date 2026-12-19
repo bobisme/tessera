@@ -155,11 +155,42 @@ pub struct Graph {
     outputs: Vec<(String, usize)>,
 }
 
+pub struct TraceRow {
+    pub expression: String,
+    pub pipeline: String,
+    pub ty: String,
+    pub value: String,
+}
+
+pub struct RunOutput {
+    pub trace: Vec<TraceRow>,
+    pub fields: Vec<(String, String)>,
+}
+
+impl fmt::Display for RunOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (id, row) in self.trace.iter().enumerate() {
+            writeln!(f, "%{id} = {} : {} = {}", row.expression, row.ty, row.value)?;
+        }
+        write!(f, "⟨")?;
+        for (i, (name, value)) in self.fields.iter().enumerate() {
+            if i > 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{name}: {value}")?;
+        }
+        write!(f, "⟩")
+    }
+}
+
 impl Graph {
     pub fn run(&self, input: Vec<i64>, inspect: bool) -> Result<String, String> {
-        use fmt::Write;
+        Ok(self.run_output(input, inspect)?.to_string())
+    }
+
+    pub fn run_output(&self, input: Vec<i64>, inspect: bool) -> Result<RunOutput, String> {
         let values = self.execute(input, !inspect)?;
-        let mut text = String::new();
+        let mut trace = Vec::new();
         if inspect {
             for (id, value) in values.iter().enumerate() {
                 let expr = if id == 0 {
@@ -178,16 +209,24 @@ impl Graph {
                     Value::Real(_) => "Real".into(),
                     Value::Reals(xs) => format!("Real[{}]", xs.len()),
                 };
-                writeln!(text, "%{id} = {expr} : {ty} = {value}").unwrap();
+                trace.push(TraceRow {
+                    expression: expr,
+                    pipeline: if id == 0 {
+                        "input".into()
+                    } else {
+                        self.nodes[id - 1].pipeline()
+                    },
+                    ty,
+                    value: value.to_string(),
+                });
             }
         }
         let fields = self
             .outputs
             .iter()
-            .map(|(name, id)| format!("{name}: {}", values[*id]))
+            .map(|(name, id)| (name.clone(), values[*id].to_string()))
             .collect::<Vec<_>>();
-        write!(text, "⟨{}⟩", fields.join(", ")).unwrap();
-        Ok(text)
+        Ok(RunOutput { trace, fields })
     }
 
     fn ty(&self, source: usize) -> Ty {
@@ -251,6 +290,39 @@ impl Graph {
             values.push(result);
         }
         Ok(values)
+    }
+}
+
+impl Node {
+    fn pipeline(&self) -> String {
+        let src = self.source;
+        let stage = match self.op {
+            Op::KeysByCount { descending } => {
+                if descending {
+                    "keysByCount(desc)"
+                } else {
+                    "keysByCount(asc)"
+                }
+            }
+            Op::Take(k) => return format!("%{src} → take {k}"),
+            Op::Binary(op, rhs) => {
+                let symbol = match op {
+                    Binary::Add => "+",
+                    Binary::Sub => "−",
+                    Binary::Mul => "×",
+                    Binary::Div => "÷",
+                };
+                return format!("%{src} {symbol} %{rhs}");
+            }
+            Op::Frequencies => "frequencies",
+            Op::Product => "product",
+            Op::Sum => "sum",
+            Op::Length => "length",
+            Op::Reverse => "reverse",
+            Op::Positive => "positive",
+            Op::Sort => "sort",
+        };
+        format!("%{src} → {stage}")
     }
 }
 

@@ -1,0 +1,315 @@
+//! Only the CLI decorates output. Each stream decides independently.
+use std::{
+    env,
+    fmt::Write,
+    io::{self, IsTerminal},
+};
+use tessera::{
+    Analysis, Graph, RunOutput, Safety,
+    verification::{Report, lean},
+};
+
+const TITLE: &str = "1;36";
+const BOLD: &str = "1";
+const MUTED: &str = "2";
+const TYPE: &str = "35";
+const OK: &str = "32";
+const WARN: &str = "33";
+const BAD: &str = "1;31";
+
+pub struct Terminal {
+    pretty: bool,
+    color: bool,
+}
+
+impl Terminal {
+    fn detect(stream: impl IsTerminal) -> Self {
+        let pretty = stream.is_terminal() && env::var_os("TERM").is_none_or(|v| v != "dumb");
+        Self {
+            pretty,
+            color: pretty && env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+        }
+    }
+
+    pub fn stdout() -> Self {
+        Self::detect(io::stdout())
+    }
+
+    fn paint(&self, style: &str, s: &str) -> String {
+        if self.color {
+            format!("\x1b[{style}m{s}\x1b[0m")
+        } else {
+            s.to_owned()
+        }
+    }
+
+    fn heading(&self, title: &str) -> String {
+        self.paint(TITLE, &format!("\n  ── {title}"))
+    }
+
+    pub fn file(&self, path: &str) {
+        if self.pretty {
+            println!("\n  {}  {}", self.paint(TITLE, "◇"), self.paint(BOLD, path));
+        } else {
+            println!("{path}");
+        }
+    }
+
+    pub fn analysis(&self, g: &Graph, a: &Analysis) {
+        if !self.pretty {
+            print!("{}{a}", g.signature());
+            return;
+        }
+        println!(
+            "     {}",
+            self.paint(TYPE, g.signature().trim_end().trim_start_matches("Types: "))
+        );
+        if !a.contracts.is_empty() {
+            println!("{}", self.heading("Entry contract"));
+            for item in &a.contracts {
+                let (label, body) = item.split_once(": ").unwrap_or(("", item));
+                let (style, mark) = match label {
+                    "assumed" => (TYPE, "⊢"),
+                    "inferred on return" => (OK, "✓"),
+                    "refuted" => (BAD, "✗"),
+                    _ => (WARN, "?"),
+                };
+                println!(
+                    "     {}  {body}",
+                    self.paint(style, &format!("{mark} {label:<18}"))
+                );
+            }
+        }
+        if !a.guarantees.is_empty() {
+            println!("{}", self.heading("On success"));
+            let rows = a
+                .guarantees
+                .iter()
+                .filter_map(|s| s.split_once(": "))
+                .collect::<Vec<_>>();
+            print!("{}", self.fields(&rows));
+        }
+        if a.safety == Safety::Impossible {
+            println!("{}", self.heading("No input can succeed"));
+        } else if !a.guards.is_empty() {
+            println!("{}", self.heading("Runtime conditions"));
+        } else {
+            println!(
+                "\n     {}  No unresolved length or arithmetic checks.",
+                self.paint(OK, "✓")
+            );
+        }
+        for guard in &a.guards {
+            let mark = if a.safety == Safety::Impossible {
+                self.paint(BAD, "✗")
+            } else {
+                self.paint(WARN, "│")
+            };
+            println!("     {mark}  {guard}");
+        }
+    }
+
+    fn fields(&self, rows: &[(&str, &str)]) -> String {
+        let width = rows
+            .iter()
+            .map(|(k, _)| k.chars().count())
+            .max()
+            .unwrap_or(0);
+        let mut out = String::new();
+        for (name, value) in rows {
+            writeln!(
+                out,
+                "     {}  {}  {value}",
+                self.paint(BOLD, &format!("{name:width$}")),
+                self.paint(MUTED, "│")
+            )
+            .unwrap();
+        }
+        out
+    }
+
+    pub fn output(&self, result: &RunOutput, title: &str) -> String {
+        if !self.pretty {
+            return result.to_string();
+        }
+        let mut out = String::new();
+        if !result.trace.is_empty() {
+            writeln!(out, "{}", self.heading("Execution trace")).unwrap();
+            let width = result
+                .trace
+                .iter()
+                .map(|r| r.pipeline.chars().count())
+                .max()
+                .unwrap_or(0);
+            for (i, row) in result.trace.iter().enumerate() {
+                writeln!(
+                    out,
+                    "     {}  {:width$}  {}",
+                    self.paint(TITLE, &format!("%{i:<3}")),
+                    row.pipeline,
+                    self.paint(TYPE, &row.ty)
+                )
+                .unwrap();
+                write!(out, "       {}  ", self.paint(MUTED, "↳")).unwrap();
+                // Trace values contain only numeric data. Wrap at element
+                // boundaries, keeping ordered (key, count) pairs together.
+                let mut col = 0;
+                for word in row.value.split_inclusive(if row.value.starts_with("[(") {
+                    "), "
+                } else {
+                    ", "
+                }) {
+                    if col > 0 && col + word.len() > 68 {
+                        out.push_str("\n          ");
+                        col = 0;
+                    }
+                    out.push_str(word);
+                    col += word.len();
+                }
+                out.push('\n');
+            }
+        }
+        writeln!(out, "{}", self.heading(title)).unwrap();
+        let rows = result
+            .fields
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect::<Vec<_>>();
+        out.push_str(&self.fields(&rows));
+        out
+    }
+
+    pub fn sample(&self, result: &RunOutput) {
+        if self.pretty {
+            print!("{}", self.output(result, "Sample passed"));
+        } else {
+            println!("Sample passed: {result}");
+        }
+    }
+
+    pub fn plan(&self, g: &Graph) -> String {
+        if !self.pretty {
+            return g.plan(false);
+        }
+        let mut out = self.heading("Execution plan");
+        let sites = g.obligations();
+        if sites.is_empty() {
+            out.push_str("\n     Reference plan · no eligible prefix rewrite.");
+        } else {
+            let rows = sites
+                .iter()
+                .map(|s| {
+                    (
+                        format!("%{} → %{}", s.producer, s.take),
+                        s.claim.to_string(),
+                        lean::theorem(s.claim),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let width = rows
+                .iter()
+                .map(|(_, claim, _)| claim.len())
+                .max()
+                .unwrap_or(0);
+            for (site, claim, rule) in rows {
+                write!(
+                    out,
+                    "\n     {}  {claim:width$}  {}",
+                    self.paint(TYPE, &format!("{site:<10}")),
+                    self.paint(MUTED, rule)
+                )
+                .unwrap();
+            }
+            out.push_str("\n     Single use · strict take · Lean list model\n     Rust execution and graph matching tested separately.");
+        }
+        out
+    }
+
+    pub fn reuse(&self, r: &Report) {
+        if !self.pretty {
+            print!("{r}");
+            return;
+        }
+        println!(
+            "{}  {}",
+            self.heading(&format!("Revision {}", r.revision)),
+            self.paint(
+                MUTED,
+                &format!("{:.3} ms", r.elapsed.as_secs_f64() * 1000.0)
+            )
+        );
+        println!(
+            "     {} operations · {} new or affected · {} prefix sites",
+            r.operations,
+            r.changed,
+            r.sites.len()
+        );
+        println!(
+            "     {} retained · {} restored · {} checked · {} inactive",
+            r.retained,
+            r.restored,
+            r.checked,
+            r.inactive.len()
+        );
+        for receipt in &r.receipts {
+            let e = &receipt.evidence;
+            println!(
+                "     {}  {} · checked on revision {}",
+                self.paint(OK, "✓"),
+                receipt.claim,
+                receipt.issued_on
+            );
+            println!("        {} · {}", e.checker, e.rule);
+            println!(
+                "        {}",
+                self.paint(MUTED, &format!("axioms: {}", e.axioms.join(", ")))
+            );
+        }
+        for c in &r.inactive {
+            println!("     {}  {c} · no longer required", self.paint(MUTED, "−"));
+        }
+    }
+
+    fn message(&self, style: &str, glyph: &str, text: &str) -> String {
+        if !self.pretty {
+            return text.to_owned();
+        }
+        format!(
+            "\n     {}  {}",
+            self.paint(style, glyph),
+            text.replace('\n', "\n        ")
+        )
+    }
+
+    pub fn success(&self, text: &str) {
+        println!("{}", self.message(OK, "✓", text));
+    }
+    pub fn note(&self, text: &str) {
+        println!("{}", self.message(MUTED, "·", text));
+    }
+    pub fn failure(&self, text: &str) {
+        println!("{}", self.message(BAD, "✗", text));
+    }
+
+    pub fn status(&self, failed: bool) {
+        let label = if failed {
+            "failed"
+        } else {
+            "requested checks passed"
+        };
+        if self.pretty {
+            let (style, mark) = if failed { (BAD, "✗") } else { (OK, "✓") };
+            println!(
+                "\n  {}  {}\n",
+                self.paint(style, mark),
+                self.paint(style, &format!("Status: {label}"))
+            );
+        } else {
+            println!("Status: {label}");
+        }
+    }
+}
+
+pub fn error(text: &str) {
+    eprintln!("{}", Terminal::detect(io::stderr()).message(BAD, "✗", text));
+}
