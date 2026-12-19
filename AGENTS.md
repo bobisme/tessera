@@ -1,0 +1,11 @@
+# Tessera
+
+Tessera is an experimental **array programming language for AI agents**. Write a calculation as a pipeline, inspect every intermediate value, or describe the result you want and ask Tessera to find a program that produces it.
+
+## Goals
+
+- **Keep array programs short and readable.** Name a shared value when it helps. Use compact array notation when the pattern is clearer in symbols.
+- **Make clear programs fast by default.** Aim to match or beat hand-optimized Rust on the same hardware. Use mathematical structure and inferred types to choose better algorithms, avoid unnecessary allocations and preserve checked arithmetic and failure behavior.
+- **Measure performance reproducibly.** Compare against strong baselines on frozen and unseen workloads. Report regressions alongside wins and keep single-core results separate from parallel speedups.
+- **Make every step inspectable.** People and agents should be able to follow the same typed graph from source to result, see where a calculation can fail, and understand why an optimization applies.
+- **Make verification cheap enough to use on every edit.** State guarantees alongside the program. Let Tessera find counterexamples, generate proofs and check that a faster implementation preserves behavior.
