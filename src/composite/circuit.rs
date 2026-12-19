@@ -4,6 +4,46 @@ use super::*;
 use stages::Stage::{Lag, Window};
 
 const WIDTH: usize = 64;
+type Recipe = Vec<(usize, i64)>;
+
+/// An explicit, bounded collection of factor sequences. Coefficients,
+/// dimensions, safety limits and proof results never cross programs.
+#[derive(Default)]
+pub struct CircuitLibrary {
+    recipes: Vec<Recipe>,
+}
+impl CircuitLibrary {
+    pub fn save(&self) -> String {
+        serde_json::to_string(&self.recipes).unwrap()
+    }
+    pub fn load(text: &str) -> Result<Self, String> {
+        if text.len() > 65536 {
+            return Err("oversize circuit library".into());
+        }
+        let recipes: Vec<Recipe> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if recipes.len() > 32
+            || recipes.iter().any(|r| {
+                r.is_empty()
+                    || r.len() >= WIDTH
+                    || r.iter()
+                        .any(|&(d, s)| d == 0 || d >= WIDTH || s.unsigned_abs() != 1)
+            })
+        {
+            return Err("invalid shift recipe".into());
+        }
+        Ok(Self { recipes })
+    }
+    fn offer(&mut self, c: &Circuit) {
+        if c.factors.is_empty() || self.recipes.contains(&c.factors) {
+            return;
+        }
+        if self.recipes.len() == 32 {
+            self.recipes.remove(0);
+        }
+        self.recipes.push(c.factors.clone());
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Circuit {
     // Start with the dot product, then apply v[i] += sign*v[i+d].
@@ -11,6 +51,7 @@ pub(super) struct Circuit {
     factors: Vec<(usize, i64)>,
     shrink: usize,
     limit: u64,
+    reused: bool,
 }
 
 impl Circuit {
@@ -25,10 +66,42 @@ impl Circuit {
             factors: vec![],
             shrink: weights.len() - 1,
             limit: 0,
+            reused: false,
         }
     }
     fn cost(&self) -> usize {
         self.taps.len() + self.factors.len()
+    }
+    fn quotient(w: &[i64], d: usize, sign: i64) -> Option<Vec<i64>> {
+        if d >= w.len() {
+            return None;
+        }
+        let mut q = w.to_vec();
+        for i in d..w.len() {
+            q[i] -= sign * q[i - d];
+        }
+        if q[w.len() - d..].iter().any(|&x| x != 0) {
+            return None;
+        }
+        q.truncate(w.len() - d);
+        // The input is bounded by u32::MAX, so a quotient step (at
+        // most WIDTH additions) cannot overflow i64.
+        if q.iter().any(|x| x.unsigned_abs() > u32::MAX as u64) {
+            return None;
+        }
+        Some(q)
+    }
+    fn transfer(w: &[i64], recipe: &Recipe) -> Option<Self> {
+        let mut q = w.to_vec();
+        for &(d, s) in recipe.iter().rev() {
+            q = Self::quotient(&q, d, s)?;
+        }
+        let mut c = Self::flat(&q);
+        c.factors = recipe.clone();
+        c.shrink = w.len() - 1;
+        c.reused = true;
+        c.check(w)?;
+        Some(c)
     }
     // Bounded search over exact quotients by 1 ± E^d. The leading 1
     // determines the quotient uniquely, including its zero padding.
@@ -43,18 +116,11 @@ impl Circuit {
                     return best;
                 }
                 *budget -= 1;
-                let mut q = w.to_vec();
-                for i in d..w.len() {
-                    q[i] -= sign * q[i - d];
-                }
-                if q[w.len() - d..].iter().any(|&x| x != 0) {
+                let Some(q) = Self::quotient(w, d, sign) else {
                     continue;
-                }
-                q.truncate(w.len() - d);
+                };
                 // Strictly shrink the support; bound intermediate growth.
-                if q.iter().filter(|&&x| x != 0).count() >= w.iter().filter(|&&x| x != 0).count()
-                    || q.iter().any(|x| x.unsigned_abs() > u32::MAX as u64)
-                {
+                if q.iter().filter(|&&x| x != 0).count() >= w.iter().filter(|&&x| x != 0).count() {
                     continue;
                 }
                 let mut sub = Self::search(&q, budget);
@@ -96,7 +162,7 @@ impl Circuit {
             .then_some(mass)
     }
 
-    pub fn derive(g: &Graph) -> Option<Self> {
+    pub fn derive(g: &Graph, library: &mut CircuitLibrary, mut trials: usize) -> Option<Self> {
         let [(_, slot)] = g.outputs.as_slice() else {
             return None;
         };
@@ -133,12 +199,23 @@ impl Circuit {
             return None;
         };
         w.reverse();
-        let mut c = Self::search(&w, &mut 2048);
+        let mut c = Self::flat(&w);
+        for recipe in &library.recipes {
+            if let Some(candidate) = Self::transfer(&w, recipe)
+                && candidate.cost() < c.cost()
+            {
+                c = candidate;
+            }
+        }
+        if !c.reused {
+            c = Self::search(&w, &mut trials);
+        }
         if c.cost() >= work {
             return None;
         }
         let scale = shapes.iter().map(|p| p.1).max()?.max(c.check(&w)?);
         c.limit = i64::MAX as u64 / scale;
+        library.offer(&c);
         Some(c)
     }
     pub fn run(&self, xs: &[i64]) -> Option<Vec<i64>> {
@@ -163,8 +240,15 @@ impl Circuit {
     }
     pub fn explain(&self) -> String {
         format!(
-            "Shift circuit: taps {:?}; (offset, sign) factors {:?}; checked fallback above magnitude {}.\n",
-            self.taps, self.factors, self.limit
+            "Shift circuit: taps {:?}; (offset, sign) factors {:?}{}; checked fallback above magnitude {}.\n",
+            self.taps,
+            self.factors,
+            if self.reused {
+                " (reused and rechecked)"
+            } else {
+                ""
+            },
+            self.limit
         )
     }
     pub fn export(&self, g: &Graph, id: usize, out: &mut String) {

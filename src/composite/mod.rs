@@ -4,6 +4,7 @@ use std::fmt::Write;
 pub(crate) mod arrays;
 pub use arrays::RealOutput;
 mod circuit;
+pub use circuit::CircuitLibrary;
 #[cfg(test)]
 #[path = "../../performance/discovery/trial.rs"]
 mod discovery;
@@ -107,6 +108,15 @@ impl Program {
             })
     }
     pub fn parse(source: &str) -> Result<Self, String> {
+        Self::parse_with_circuits(source, &mut CircuitLibrary::default(), 2048)
+    }
+    /// Reuse previously checked factors before spending up to `trials` new
+    /// quotient attempts. Zero permits reuse and direct taps only.
+    pub fn parse_with_circuits(
+        source: &str,
+        library: &mut CircuitLibrary,
+        trials: usize,
+    ) -> Result<Self, String> {
         if arrays::recognized(source) {
             let (graph, arrays) = arrays::Plan::parse(source)?;
             let schedule = Schedule::new(&graph);
@@ -123,7 +133,7 @@ impl Program {
         let (graph, input) = types::parse(source)?;
         let schedule = Schedule::new(&graph);
         Ok(Self {
-            circuit: circuit::Circuit::derive(&graph),
+            circuit: circuit::Circuit::derive(&graph, library, trials.min(2048)),
             regions: recurrence::Regions::derive(&graph),
             recurrences: recurrence::Plans::derive(&graph),
             graph,

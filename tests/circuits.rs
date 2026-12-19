@@ -1,5 +1,27 @@
+use tessera::composite::CircuitLibrary;
 use tessera::composite::Program;
 const OVERLAP: &str = include_str!("../examples/overlap.tes");
+const OTHER: &str = "f(x) ←\n  a ← x → windowSum 8\n  a + a";
+
+#[test]
+fn transfer_without_search() {
+    let mut lib = CircuitLibrary::default();
+    let cold = Program::parse_with_circuits(OTHER, &mut lib, 0).unwrap();
+    assert!(!cold.explain().contains("Shift circuit"));
+    Program::parse_with_circuits(OVERLAP, &mut lib, 2048).unwrap();
+    let mut restored = CircuitLibrary::load(&lib.save()).unwrap();
+    let warm = Program::parse_with_circuits(OTHER, &mut restored, 0).unwrap();
+    assert!(warm.explain().contains("reused and rechecked"));
+    for xs in [&[3; 100][..], &[i64::MAX; 8], &[], &[i64::MAX / 12; 8]] {
+        assert_eq!(warm.run(xs), cold.reference(xs));
+    }
+    let mut corrupt = CircuitLibrary::load("[[[2,-1],[4,1]]]").unwrap();
+    let rejected = Program::parse_with_circuits(OTHER, &mut corrupt, 0).unwrap();
+    assert!(!rejected.explain().contains("reused"));
+    for bad in ["[[[0,1]]]", "[[[3,2]]]", "[[[64,1]]]", "[[]]"] {
+        assert!(CircuitLibrary::load(bad).is_err());
+    }
+}
 
 #[test]
 fn branching_circuits_preserve_shapes_and_source_errors() {
@@ -37,7 +59,12 @@ fn branching_circuits_preserve_shapes_and_source_errors() {
 #[test]
 #[ignore = "requires Lean"]
 fn replay_circuit_and_reject_corruption() {
-    let proof = Program::algebra(&[Program::parse(OVERLAP).unwrap()]).unwrap();
+    let mut lib = CircuitLibrary::default();
+    let proof = Program::algebra(&[
+        Program::parse_with_circuits(OVERLAP, &mut lib, 2048).unwrap(),
+        Program::parse_with_circuits(OTHER, &mut lib, 0).unwrap(),
+    ])
+    .unwrap();
     let wrong = proof.replace("def r0 : Kernel := [0,", "def r0 : Kernel := [1,");
     assert_ne!(wrong, proof);
     let dir = tempfile::tempdir().unwrap();
