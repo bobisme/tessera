@@ -3,6 +3,7 @@ use super::*;
 use std::fmt::Write;
 pub(crate) mod arrays;
 pub use arrays::RealOutput;
+mod circuit;
 #[cfg(test)]
 #[path = "../../performance/discovery/trial.rs"]
 mod discovery;
@@ -23,6 +24,7 @@ pub use queries::{Live, Workload};
 use schedule::{Moments, Route, Schedule};
 
 pub struct Program {
+    circuit: Option<circuit::Circuit>,
     regions: Option<recurrence::Regions>,
     recurrences: Option<recurrence::Plans>,
     graph: Graph,
@@ -57,14 +59,17 @@ impl Program {
         );
         if programs
             .iter()
-            .any(|p| p.recurrences.is_some() || p.regions.is_some())
+            .any(|p| p.recurrences.is_some() || p.regions.is_some() || p.circuit.is_some())
         {
             lean.push_str(
                 include_str!("../../verification/Recurrence.lean")
                     .trim_start_matches("import Streams"),
             );
             for (i, p) in programs.iter().enumerate() {
-                if let Some(plans) = &p.recurrences {
+                if let Some(c) = &p.circuit {
+                    c.export(&p.graph, i, &mut lean);
+                    continue;
+                } else if let Some(plans) = &p.recurrences {
                     plans.export(i, &mut lean)?;
                 } else if let Some(regions) = &p.regions {
                     regions.export(i, &mut lean)?;
@@ -106,6 +111,7 @@ impl Program {
             let (graph, arrays) = arrays::Plan::parse(source)?;
             let schedule = Schedule::new(&graph);
             return Ok(Self {
+                circuit: None,
                 regions: None,
                 recurrences: None,
                 graph,
@@ -117,6 +123,7 @@ impl Program {
         let (graph, input) = types::parse(source)?;
         let schedule = Schedule::new(&graph);
         Ok(Self {
+            circuit: circuit::Circuit::derive(&graph),
             regions: recurrence::Regions::derive(&graph),
             recurrences: recurrence::Plans::derive(&graph),
             graph,
@@ -158,6 +165,9 @@ impl Program {
             return p.describe(true);
         }
         let mut text = self.schedule.explain(&self.graph);
+        if let Some(c) = &self.circuit {
+            text.push_str(&c.explain());
+        }
         if let Some(plans) = &self.recurrences {
             writeln!(
                 text,
@@ -300,6 +310,9 @@ impl Program {
         Ok(self.render(&slots))
     }
     fn window_kernel(&self, xs: &[i64]) -> Option<Vec<i64>> {
+        if let Some(c) = &self.circuit {
+            return c.run(xs);
+        }
         if let Some(p) = &self.recurrences {
             p.run(xs)
         } else {

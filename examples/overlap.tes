@@ -1,0 +1,4 @@
+f(x) ←
+  total ← x → windowSum 16
+  change ← x → windowSum 8 → lagDiff 8
+  total + change
