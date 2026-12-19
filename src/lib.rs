@@ -1,0 +1,252 @@
+use std::collections::HashMap;
+use std::fmt;
+mod numeric;
+mod parser;
+use numeric::Binary;
+pub use parser::parse;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ty {
+    Vector,
+    Counts,
+    Int,
+    Real,
+    Reals,
+}
+
+#[derive(Debug, PartialEq)]
+enum Value {
+    Vector(Vec<i64>),
+    Counts(Vec<(i64, usize)>),
+    Int(i64),
+    Real(f64),
+    Reals(Vec<f64>),
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Vector(xs) => write!(f, "{xs:?}"),
+            Self::Counts(cs) => write!(f, "{cs:?}"),
+            Self::Int(n) => write!(f, "{n}"),
+            Self::Real(n) => write!(f, "{n}"),
+            Self::Reals(xs) => write!(f, "{xs:?}"),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Op {
+    Frequencies,
+    KeysByCount { descending: bool },
+    Take(usize),
+    Product,
+    Sum,
+    Length,
+    Reverse,
+    Positive,
+    Sort,
+    Binary(Binary, usize),
+}
+
+impl Op {
+    fn output(&self, actual: Ty, graph: &Graph) -> Result<Ty, String> {
+        let (expected, result) = match self {
+            Self::Frequencies => (Ty::Vector, Ty::Counts),
+            Self::KeysByCount { .. } => (Ty::Counts, Ty::Vector),
+            Self::Take(_) => (Ty::Vector, Ty::Vector),
+            Self::Product => (Ty::Vector, Ty::Int),
+            Self::Sum | Self::Length if actual == Ty::Reals => (
+                Ty::Reals,
+                if matches!(self, Self::Sum) {
+                    Ty::Real
+                } else {
+                    Ty::Int
+                },
+            ),
+            Self::Sum | Self::Length => (Ty::Vector, Ty::Int),
+            Self::Reverse | Self::Positive | Self::Sort => (Ty::Vector, Ty::Vector),
+            Self::Binary(op, rhs) => return op.output(actual, graph.ty(*rhs)),
+        };
+        if actual != expected {
+            return Err(format!("{self:?} expects {expected:?}, got {actual:?}"));
+        }
+        Ok(result)
+    }
+
+    fn apply(&self, x: &Value) -> Result<Value, String> {
+        Ok(match (self, x) {
+            (Self::Frequencies, Value::Vector(xs)) => {
+                let mut indices = HashMap::new();
+                let mut counts = Vec::new();
+                for &key in xs {
+                    let i = *indices.entry(key).or_insert_with(|| {
+                        counts.push((key, 0usize));
+                        counts.len() - 1
+                    });
+                    counts[i].1 += 1;
+                }
+                Value::Counts(counts)
+            }
+            (Self::KeysByCount { descending }, Value::Counts(cs)) => {
+                let mut ranked = cs.clone();
+                ranked.sort_by(|a, b| {
+                    if *descending {
+                        b.1.cmp(&a.1)
+                    } else {
+                        a.1.cmp(&b.1)
+                    }
+                });
+                Value::Vector(ranked.into_iter().map(|(key, _)| key).collect())
+            }
+            (Self::Take(n), Value::Vector(xs)) => {
+                let prefix = xs
+                    .get(..*n)
+                    .ok_or_else(|| format!("take {n} requires length ≥ {n}, got {}", xs.len()))?;
+                Value::Vector(prefix.to_vec())
+            }
+            (Self::Product, Value::Vector(xs)) => Value::Int(
+                xs.iter()
+                    .copied()
+                    .try_fold(1i64, i64::checked_mul)
+                    .ok_or("product overflow (i64)")?,
+            ),
+            (Self::Length, Value::Vector(xs)) => Value::Int(xs.len() as i64),
+            (Self::Length, Value::Reals(xs)) => Value::Int(xs.len() as i64),
+            (Self::Sum, Value::Vector(xs)) => Value::Int(
+                xs.iter()
+                    .copied()
+                    .try_fold(0i64, i64::checked_add)
+                    .ok_or("sum overflow (i64)")?,
+            ),
+            (Self::Sum, Value::Reals(xs)) => Value::Real(numeric::finite(xs.iter().sum())?),
+            (Self::Reverse, Value::Vector(xs)) => Value::Vector(xs.iter().rev().copied().collect()),
+            (Self::Positive, Value::Vector(xs)) => {
+                Value::Vector(xs.iter().copied().filter(|x| *x > 0).collect())
+            }
+            (Self::Sort, Value::Vector(xs)) => {
+                let mut sorted = xs.clone();
+                sorted.sort();
+                Value::Vector(sorted)
+            }
+            _ => unreachable!("graph edges checked on insertion"),
+        })
+    }
+}
+
+struct Node {
+    ty: Ty,
+    op: Op,
+    source: usize,
+    line: usize,
+}
+
+#[derive(Default)]
+pub struct Graph {
+    // %0 is the input. Each node reads a previously computed slot.
+    nodes: Vec<Node>,
+    outputs: Vec<(String, usize)>,
+}
+
+impl Graph {
+    pub fn run(&self, input: Vec<i64>, inspect: bool) -> Result<String, String> {
+        use fmt::Write;
+        let values = self.evaluate(input)?;
+        let mut text = String::new();
+        if inspect {
+            for (id, value) in values.iter().enumerate() {
+                let expr = if id == 0 {
+                    "input".to_string()
+                } else {
+                    let n = &self.nodes[id - 1];
+                    match &n.op {
+                        Op::Binary(op, rhs) => format!("{op:?} %{} %{rhs}", n.source),
+                        op => format!("{op:?} %{}", n.source),
+                    }
+                };
+                let ty = match value {
+                    Value::Vector(xs) => format!("Int[{}]", xs.len()),
+                    Value::Counts(cs) => format!("OrderedCounts[{}]", cs.len()),
+                    Value::Int(_) => "Int".into(),
+                    Value::Real(_) => "Real".into(),
+                    Value::Reals(xs) => format!("Real[{}]", xs.len()),
+                };
+                writeln!(text, "%{id} = {expr} : {ty} = {value}").unwrap();
+            }
+        }
+        let fields = self
+            .outputs
+            .iter()
+            .map(|(name, id)| format!("{name}: {}", values[*id]))
+            .collect::<Vec<_>>();
+        write!(text, "⟨{}⟩", fields.join(", ")).unwrap();
+        Ok(text)
+    }
+
+    fn ty(&self, source: usize) -> Ty {
+        if source == 0 {
+            Ty::Vector
+        } else {
+            self.nodes[source - 1].ty
+        }
+    }
+
+    fn push(&mut self, source: usize, op: Op, line: usize) -> Result<usize, String> {
+        let ty = op
+            .output(self.ty(source), self)
+            .map_err(|e| format!("line {line}: {e} from %{source}"))?;
+        self.nodes.push(Node {
+            op,
+            source,
+            line,
+            ty,
+        });
+        Ok(self.nodes.len())
+    }
+
+    fn evaluate(&self, input: Vec<i64>) -> Result<Vec<Value>, String> {
+        let mut values = vec![Value::Vector(input)];
+        for node in &self.nodes {
+            let result = match &node.op {
+                Op::Binary(op, rhs) => op
+                    .apply(&values[node.source], &values[*rhs], node.ty)
+                    .map_err(|e| format!("{op:?} %{} %{rhs}: {e}", node.source)),
+                op => op.apply(&values[node.source]),
+            }
+            .map_err(|e| format!("line {}: {e} (from %{})", node.line, node.source))?;
+            values.push(result);
+        }
+        Ok(values)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_in_both_directions() {
+        let mut g = Graph::default();
+        let c = g.push(0, Op::Frequencies, 1).unwrap();
+        for descending in [true, false] {
+            g.push(c, Op::KeysByCount { descending }, 2).unwrap();
+        }
+        let v = g.evaluate(vec![5, 5, 2, 3, 3, 3, 1, 7]).unwrap();
+        assert_eq!(v[2], Value::Vector(vec![3, 5, 2, 1, 7]));
+        assert_eq!(v[3], Value::Vector(vec![2, 1, 7, 5, 3]));
+    }
+
+    #[test]
+    fn invalid_edges_and_bounds() {
+        let mut g = Graph::default();
+        let n = g.push(0, Op::Take(2), 2).unwrap();
+        let p = g.push(n, Op::Product, 3).unwrap();
+        assert!(g.push(p, Op::Product, 4).is_err());
+        assert!(g.evaluate(vec![1]).unwrap_err().contains("line 2"));
+        assert!(
+            g.evaluate(vec![i64::MAX, 2])
+                .unwrap_err()
+                .contains("overflow")
+        );
+    }
+}

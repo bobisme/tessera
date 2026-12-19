@@ -1,0 +1,25 @@
+task	input	expected	edge	edge_expected	mistake
+counts	5 2 5 1	[(5, 2), (2, 1), (1, 1)]		[]	Sort keys instead of retaining first appearance
+popular	5 2 3 2 3	[2, 3, 5]	7 2 5	[7, 2, 5]	Reverse an ascending stable ranking
+rare	5 2 3 2 3	[5, 2, 3]	7 2 5	[7, 2, 5]	Break ties by numeric key
+top_pair	5 2 3 2 3	[2, 3]	4 4	!short	Check input length before grouping
+day1	5 5 2 3 3 3 1 7	(30, 14)	2 3 5 7	(30, 30)	Reverse ties at the cutoff
+prefix	8 2 1	[8, 2]	9	!short	Silently truncate a short input
+product	-2 3 4	-24		1	Seed the fold with zero
+prefix_product	-3 2 8	-6	9	!short	Multiply before taking the prefix
+sum	-3 5 4	6		0	Assume every reduction requires a value
+length	4 4 7	3		0	Count distinct keys
+mean	2 3	2.5		!empty	Use integer division
+variance	1 2 3 4 5	2	7	0	Use sample variance
+stats	1 2 3 4 5	(3, 2)	2 3	(2.5, 0.25)	Return mean square as variance
+center	2 3	[-0.5, 0.5]	8	[0]	Subtract in the wrong direction
+squares	-2 0 3	[4, 0, 9]		[]	Reduce the squared vector
+energy	-2 0 3	13		0	Square the sum
+double	-3 0 4	[-6, 0, 8]		[]	Repeat the vector
+add_prefix	2 5	[4, 10]	2 5 9	!shape	Zip to the shorter length when adding xs to its first two elements
+positive	0 -2 3 1	[3, 1]	-2 0	[]	Keep zero
+positive_sum	-2 5 3	8	-2 0	0	Sum before filtering
+reverse	3 1 2	[2, 1, 3]		[]	Sort descending
+ascending	3 1 2 1	[1, 1, 2, 3]		[]	Drop duplicates
+smallest_pair	3 1 2 1	[1, 1]	4	!short	Take before sorting
+dot_reverse	1 2 3	10		0	Compute the dot product with the original vector twice

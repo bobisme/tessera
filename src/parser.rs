@@ -1,0 +1,445 @@
+use super::{Binary, Graph, Op};
+use std::collections::HashMap;
+
+struct Parser<'a> {
+    tokens: Vec<(&'a str, usize)>,
+    pos: usize,
+    names: HashMap<&'a str, usize>,
+    graph: Graph,
+    defs: HashMap<&'a str, (usize, Option<&'a str>)>,
+    active: Vec<&'a str>,
+    calls: HashMap<(&'a str, usize), usize>,
+    implicit: Option<usize>,
+}
+
+pub fn parse(source: &str) -> Result<Graph, String> {
+    let mut tokens = Vec::new();
+    for (i, line) in source.lines().enumerate() {
+        if !tokens.is_empty() && line.starts_with(char::is_alphabetic) && line.contains('←') {
+            tokens.push(("", i));
+        }
+        let mut rest = line.trim_start();
+        while let Some(c) = rest.chars().next() {
+            let len = rest
+                .find(|ch: char| ch == '²' || (!ch.is_alphanumeric() && ch != '_'))
+                .unwrap_or(rest.len());
+            let (token, tail) = rest.split_at(if len == 0 { c.len_utf8() } else { len });
+            tokens.push((token, i + 1));
+            rest = tail.trim_start();
+        }
+    }
+    tokens.push(("", source.lines().count().max(1)));
+    Parser {
+        tokens,
+        pos: 0,
+        names: HashMap::new(),
+        graph: Graph::default(),
+        defs: HashMap::new(),
+        active: Vec::new(),
+        calls: HashMap::new(),
+        implicit: None,
+    }
+    .program()
+}
+
+impl<'a> Parser<'a> {
+    fn current(&self) -> (&'a str, usize) {
+        self.tokens[self.pos]
+    }
+
+    fn eat(&mut self, token: &str) -> bool {
+        if self.current().0 != token {
+            return false;
+        }
+        self.pos += 1;
+        true
+    }
+
+    fn expect(&mut self, token: &str) -> Result<(), String> {
+        let (found, line) = self.current();
+        if self.eat(token) {
+            Ok(())
+        } else {
+            Err(format!("line {line}: expected {token}, found '{found}'"))
+        }
+    }
+
+    fn name(&mut self) -> Result<&'a str, String> {
+        let (name, line) = self.current();
+        if !name.starts_with(char::is_alphabetic) {
+            return Err(format!("line {line}: expected a name, found '{name}'"));
+        }
+        self.pos += 1;
+        Ok(name)
+    }
+
+    fn atom(&mut self) -> Result<usize, String> {
+        let (name, line) = self.current();
+        let mut id = if self.eat("(") {
+            let id = self.pipeline()?;
+            self.expect(")")?;
+            id
+        } else {
+            self.name()?;
+            if let Some(&id) = self.names.get(name) {
+                id
+            } else if primitive(name).is_some() || self.defs.contains_key(name) {
+                let arg = if self.eat("(") {
+                    if self.current().0 == ")" {
+                        return Err(format!("line {line}: {name} expects one argument"));
+                    }
+                    let arg = self.pipeline()?;
+                    if self.current().0 == "," {
+                        return Err(format!("line {line}: {name} expects one argument"));
+                    }
+                    self.expect(")")?;
+                    arg
+                } else if let Some(arg) = self.implicit {
+                    arg
+                } else {
+                    self.atom()?
+                };
+                self.call(name, arg, line)?
+            } else {
+                return Err(format!("line {line}: unknown binding {name}"));
+            }
+        };
+        while self.current().0 == "²" {
+            let line = self.current().1;
+            self.pos += 1;
+            id = self.graph.push(id, Op::Binary(Binary::Mul, id), line)?;
+        }
+        Ok(id)
+    }
+
+    fn arithmetic(&mut self, min: u8) -> Result<usize, String> {
+        let mut id = self.atom()?;
+        loop {
+            let (token, line) = self.current();
+            let (op, prec) = match token {
+                "+" => (Binary::Add, 1),
+                "-" => (Binary::Sub, 1),
+                "*" | "×" => (Binary::Mul, 2),
+                "/" | "÷" => (Binary::Div, 2),
+                _ => break,
+            };
+            if prec < min {
+                break;
+            }
+            self.pos += 1;
+            let rhs = self.arithmetic(prec + 1)?;
+            id = self.graph.push(id, Op::Binary(op, rhs), line)?;
+        }
+        Ok(id)
+    }
+
+    fn pipeline(&mut self) -> Result<usize, String> {
+        let mut id = self.arithmetic(1)?;
+        while self.eat("→") {
+            let line = self.current().1;
+            let op = match self.name()? {
+                "keysByCount" => {
+                    self.expect("(")?;
+                    let descending = self.eat("desc");
+                    if !descending {
+                        self.expect("asc")?;
+                    }
+                    self.expect(")")?;
+                    Op::KeysByCount { descending }
+                }
+                "take" => {
+                    let n =
+                        self.current().0.parse().map_err(|_| {
+                            format!("line {line}: take expects a nonnegative integer")
+                        })?;
+                    self.pos += 1;
+                    Op::Take(n)
+                }
+                stage => {
+                    id = self.call(stage, id, line)?;
+                    continue;
+                }
+            };
+            id = self.graph.push(id, op, line)?;
+        }
+        Ok(id)
+    }
+
+    // Read glyphs in source order, then connect each chain right to left.
+    fn glyph_chain(&mut self) -> Result<Vec<(Op, usize)>, String> {
+        let mut chain = Vec::new();
+        loop {
+            let (token, line) = self.current();
+            let op = match token {
+                "∏" => Op::Product,
+                "⍖" | "⍏" => Op::KeysByCount {
+                    descending: token == "⍖",
+                },
+                "↑" => {
+                    self.pos += 1;
+                    Op::Take(
+                        self.current()
+                            .0
+                            .parse()
+                            .map_err(|_| format!("line {line}: ↑ expects a nonnegative integer"))?,
+                    )
+                }
+                "⊕" => {
+                    self.pos += 1;
+                    self.expect("⧻")?;
+                    chain.push((Op::Frequencies, line));
+                    continue;
+                }
+                _ => break,
+            };
+            chain.push((op, line));
+            self.pos += 1;
+        }
+        if chain.is_empty() {
+            return Err(format!(
+                "line {}: expected a glyph operation",
+                self.current().1
+            ));
+        }
+        Ok(chain)
+    }
+
+    fn lower_chain(&mut self, input: usize, chain: Vec<(Op, usize)>) -> Result<usize, String> {
+        chain
+            .into_iter()
+            .rev()
+            .try_fold(input, |id, (op, line)| self.graph.push(id, op, line))
+    }
+
+    fn glyph_body(&mut self) -> Result<(), String> {
+        if !self.eat("⟨") {
+            let chain = self.glyph_chain()?;
+            let id = self.lower_chain(0, chain)?;
+            self.graph.outputs.push(("result".into(), id));
+            return Ok(());
+        }
+        let mut branches = Vec::new();
+        loop {
+            let line = self.current().1;
+            let field = self.name()?;
+            if branches.iter().any(|(name, _)| *name == field) {
+                return Err(format!("line {line}: duplicate field {field}"));
+            }
+            self.expect(":")?;
+            branches.push((field, self.glyph_chain()?));
+            if self.eat("⟩") {
+                break;
+            }
+            self.expect("∥")?;
+        }
+        let shared = if self.current().0.is_empty() {
+            0
+        } else {
+            let chain = self.glyph_chain()?;
+            self.lower_chain(0, chain)?
+        };
+        for (field, chain) in branches {
+            let id = self.lower_chain(shared, chain)?;
+            self.graph.outputs.push((field.into(), id));
+        }
+        Ok(())
+    }
+
+    fn call(&mut self, name: &'a str, arg: usize, line: usize) -> Result<usize, String> {
+        if let Some(op) = primitive(name) {
+            return self.graph.push(arg, op, line);
+        }
+        if self.active.contains(&name) {
+            return Err(format!("line {line}: recursive call to {name}"));
+        }
+        if let Some(&id) = self.calls.get(&(name, arg)) {
+            return Ok(id);
+        }
+        let &(start, param) = self
+            .defs
+            .get(name)
+            .ok_or_else(|| format!("line {line}: unknown stage {name}"))?;
+        let saved = (self.pos, std::mem::take(&mut self.names), self.implicit);
+        self.pos = start;
+        self.active.push(name);
+        self.bind(param, arg)?;
+        let result = self.pipeline()?;
+        self.end()?;
+        self.active.pop();
+        (self.pos, self.names, self.implicit) = saved;
+        self.calls.insert((name, arg), result);
+        Ok(result)
+    }
+
+    fn program(mut self) -> Result<Graph, String> {
+        // Index definitions first. A call lowers its body for a specific input node.
+        let (entry, param) = loop {
+            let line = self.current().1;
+            let name = self.name()?;
+            let param = if self.eat("(") {
+                let p = self.name()?;
+                self.expect(")")?;
+                Some(p)
+            } else {
+                None
+            };
+            self.expect("←")?;
+            if primitive(name).is_some() || self.defs.insert(name, (self.pos, param)).is_some() {
+                return Err(format!(
+                    "line {line}: duplicate or reserved definition {name}"
+                ));
+            }
+            let end = self.pos
+                + self.tokens[self.pos..]
+                    .iter()
+                    .position(|t| t.0.is_empty())
+                    .unwrap();
+            if end == self.pos {
+                return Err(format!("line {line}: empty definition {name}"));
+            }
+            if end + 1 == self.tokens.len() {
+                break (name, param);
+            }
+            self.pos = end + 1;
+        };
+        self.active.push(entry);
+        let first = if self.current().0 == "⟨" {
+            self.tokens.get(self.pos + 3).map_or("", |t| t.0)
+        } else {
+            self.current().0
+        };
+        if param.is_none() && matches!(first, "∏" | "↑" | "⍖" | "⍏" | "⊕") {
+            self.glyph_body()?;
+        } else {
+            self.bind(param, 0)?;
+            self.named_body()?;
+        }
+        self.end()?;
+        Ok(self.graph)
+    }
+
+    fn end(&self) -> Result<(), String> {
+        let (extra, line) = self.current();
+        if !extra.is_empty() {
+            return Err(format!("line {line}: unexpected '{extra}'"));
+        }
+        Ok(())
+    }
+
+    fn bind(&mut self, param: Option<&'a str>, arg: usize) -> Result<(), String> {
+        self.implicit = if let Some(p) = param {
+            self.names.insert(p, arg);
+            None
+        } else {
+            Some(arg)
+        };
+        while self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "←") {
+            let line = self.current().1;
+            let name = self.name()?;
+            self.expect("←")?;
+            let id = self.pipeline()?;
+            if self.names.insert(name, id).is_some() {
+                return Err(format!("line {line}: duplicate binding {name}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn named_body(&mut self) -> Result<(), String> {
+        if self.eat("⟨") {
+            loop {
+                let line = self.current().1;
+                let field = self.name()?;
+                if self.graph.outputs.iter().any(|(n, _)| n == field) {
+                    return Err(format!("line {line}: duplicate field {field}"));
+                }
+                self.expect(":")?;
+                let id = self.pipeline()?;
+                self.graph.outputs.push((field.into(), id));
+                if self.eat("⟩") {
+                    break;
+                }
+                self.eat("∥");
+            }
+        } else {
+            let id = self.pipeline()?;
+            self.graph.outputs.push(("result".into(), id));
+        }
+        Ok(())
+    }
+}
+
+fn primitive(name: &str) -> Option<Op> {
+    Some(match name {
+        "frequencies" => Op::Frequencies,
+        "product" => Op::Product,
+        "sum" => Op::Sum,
+        "length" => Op::Length,
+        "reverse" => Op::Reverse,
+        "positive" => Op::Positive,
+        "sort" => Op::Sort,
+        _ => return None,
+    })
+}
+
+#[test]
+fn same_graph_across_views() {
+    let named = parse(include_str!("../examples/day1.tes")).unwrap();
+    let compact = parse(include_str!("../examples/day1-glyph.tes")).unwrap();
+    assert_eq!(named.outputs, compact.outputs);
+    assert_eq!(named.nodes.len(), compact.nodes.len());
+    for (a, b) in named.nodes.iter().zip(&compact.nodes) {
+        assert_eq!((&a.op, a.source), (&b.op, b.source));
+    }
+    for xs in [vec![5, 5, 2, 3, 3, 3, 1, 7], vec![2, 3, 5, 7]] {
+        assert_eq!(
+            named.run(xs.clone(), true).unwrap(),
+            compact.run(xs, true).unwrap()
+        );
+    }
+    for (graph, line) in [(named, 3), (compact, 1)] {
+        let err = graph.run(vec![2, 2, 3], false).unwrap_err();
+        assert!(err.contains(&format!("line {line}: take 3 requires length ≥ 3, got 2")));
+    }
+}
+
+#[test]
+fn glyph_edits() {
+    let graph = parse("f ← ⟨a: ↑2 ⍏ ∥ b: ↑1 ⍖⟩ ⊕⧻").unwrap();
+    assert_eq!(
+        graph.run(vec![4, 2, 3, 4], false).unwrap(),
+        "⟨a: [2, 3], b: [4]⟩"
+    );
+    assert_eq!(
+        parse("f ← ∏↑2").unwrap().run(vec![2, 3, 5], false).unwrap(),
+        "⟨result: 6⟩"
+    );
+    for bad in ["↑", "⊕", "∏ ⊕⧻", "∏ junk", "⟨a:∏ ∥ a:∏⟩", "⟨a:∏ ∥⟩"]
+    {
+        let err = parse(&format!("f ←\n{bad}")).err().unwrap();
+        assert!(err.contains("line 2"), "{err}");
+    }
+}
+
+#[test]
+fn named_programs() {
+    let day = parse(include_str!("../examples/day1.tes")).unwrap();
+    assert_eq!(day.nodes.len(), 7);
+    assert_eq!(
+        day.run(vec![5, 5, 2, 3, 3, 3, 1, 7], false).unwrap(),
+        "⟨most: 30, least: 14⟩"
+    );
+    let graph = parse("f(v) ← v → take 2 → product").unwrap();
+    assert_eq!(graph.run(vec![2, 3, 4], false).unwrap(), "⟨result: 6⟩");
+    for bad in [
+        "missing",
+        "v → bogus",
+        "⟨a:v a:v⟩",
+        "v junk",
+        "v → take -1",
+        "v → product → product",
+    ] {
+        let err = parse(&format!("f(v) ←\n{bad}")).err().unwrap();
+        assert!(err.contains("line 2"), "{err}");
+    }
+}

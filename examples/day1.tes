@@ -1,0 +1,4 @@
+solve(xs) ←
+  counts ← frequencies xs
+  ⟨ most:  counts → keysByCount(desc) → take 3 → product
+    least: counts → keysByCount(asc)  → take 3 → product ⟩

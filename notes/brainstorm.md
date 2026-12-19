@@ -1,6 +1,6 @@
 # Tessera (᛭) — an array language for humans and language models
 
-*Design notes, December 2026. The syntax is illustrative. No compiler or benchmark results for Tessera exist yet.*
+*Design notes, December 2026. The [Rust interpreter spike](../README.md) runs both Day 1 views. Other syntax is illustrative. No compiler or benchmark results for Tessera exist yet.*
 
 [Language sketch](#one-program-three-views) · [Laws and plans](#part-two-the-structure-underneath) · [Holes, questions and edits](#part-three-what-would-change-the-answer) · [Built-in verification](#part-four-what-do-the-laws-guarantee) · [Representations and observers](#part-five-representations-that-collapse-the-work)
 
@@ -1063,7 +1063,9 @@ The rule concerns the *whole projected sequence*. An exact integer sum can ignor
 
 Borrow [Bend's division of work](https://github.com/bendlang/bend/blob/6dda2093ab084e21529e1906b3d0e55b8b5ebe50/guide/GUIDE.md#L319-L332): the project owner reviews `LAWS.bend`; the implementation author supplies `PROOF.bend`. Borrow [Rattle's local contracts](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/GUIDE.md#contracts): the caller owes `requires`, the callee owes `ensures` on return, and totality is explicit. Rattle generates goals with the facts available at each program point. A missing proof would fit the same typed-hole interface as missing code.
 
-For Tessera, keep **application promises**, **implementation proofs** and **optional optimizer assumptions** distinct. A sampled identity can propose a plan. It cannot close a required proof. A model repairing a plan may change the code and proof together. Changing a law, a helper the law depends on, or an allowed assumption should produce a separate reviewable change, even if the law's text stayed put.
+**Could an agent write all three: the law, the implementation and the proof?** Yes. Keep the evidence for adopting the law independent of the implementation it will judge. Record where each clause came from: a requirement, a caller's contract, an accepted example, or an observation of existing behavior. The last can reproduce an old bug. Use `:Which` to find a case where plausible laws disagree, then look for evidence that settles it. For example, a caller promising FIFO processing of equal timestamps needs stability. A caller summing exact integer balances gives us no evidence either way.
+
+Keep **application promises**, **implementation proofs** and **optional optimizer assumptions** distinct. A sampled identity can propose a plan. It cannot close a required proof. A model repairing a plan may change the code and proof together. Changing an accepted law, a helper it depends on, or an allowed assumption should produce a separate decision under the project's change policy, even if the law's text stayed put.
 
 ```text
 > :Verify grade
@@ -1075,6 +1077,23 @@ stable ties            OPEN       still owed on the original domain
 ```
 
 For a replacement contract check `D_old ⇒ D_new` and, on old inputs, `L_new ⇒ L_old` for the public result. If only a projection is public, every new permitted observation must be permitted by the old contract. Compare termination and error promises too. This catches the particularly tempting repair of proving a theorem by shrinking its domain.
+
+## How much proof work should an edit cost?
+
+Try writing just the clear, executable reference for day 1. Give the library a reusable theorem that replacing a stable sort followed by `take k` with bounded selection preserves the prefix under the same tie policy and short-input behavior. The optimizer supplies the theorem arguments and discharges the local premises. This proves agreement with the reference. Examples and application laws still have to tell us whether the reference solves the right problem.
+
+| Edit | Work the checker should have to do |
+| --- | --- |
+| Switch glyphs to names | Confirm the same elaborated graph, including hole identities. Reuse the proof. |
+| Change `take 3` to `take 5` | Instantiate the same theorem. Revisit the distinct-key bound and callers that relied on three being enough. |
+| Replace the selection kernel | Prove the new kernel meets the existing contract. Reuse callers' proofs that depend only on that contract. |
+| Change the tie policy | Show a distinguishing input. Revisit every claim that depended on the old policy. |
+
+Cache checked results with the exact claim, dependencies, assumptions and checker version. Check cheap local obligations during editing. Run expensive searches against a snapshot, cancel obsolete work, and attach answers only to matching goals. While a faster plan awaits proof, keep running the checked plan **for the current program** if one exists. If a required application law is open, label previews exploratory and block a verified release.
+
+**Measure the cost over a sequence of changes.** Replay the same tasks and edits with tests alone, generated properties, mandatory proofs from a cold cache, and reusable proofs with background checking. Hold the acceptance criteria and independent evaluation cases fixed. Count the initial library proof effort, agent tokens, total compute, time blocked waiting for evidence, retries, missed defects and incorrect specifications. Report cold and warm results separately. Moving work into the background can hide latency while still consuming the entire inference budget.
+
+The question worth answering is **how many edits, if any, pay back the first proof?** Track where agents repeatedly need to intervene. A recurring proof obligation is a candidate for a library theorem; a recurring wait is a reason to revisit the feedback loop.
 
 ## Where does the proof stop?
 
