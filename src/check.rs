@@ -119,7 +119,7 @@ impl Graph {
     }
 }
 
-fn inputs(keys: &[i64], max_len: u32) -> impl Iterator<Item = Vec<i64>> {
+pub(crate) fn inputs(keys: &[i64], max_len: u32) -> impl Iterator<Item = Vec<i64>> {
     (0..=max_len).flat_map(move |len| {
         (0..keys.len().pow(len)).map(move |mut digits| {
             let mut xs = vec![0; len as usize];

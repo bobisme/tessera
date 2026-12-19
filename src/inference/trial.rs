@@ -1,0 +1,136 @@
+use super::*;
+use crate::Value;
+
+fn check_values<T: PartialOrd + Copy>(xs: &[T], facts: Facts, zero: T) {
+    for (i, &x) in xs.iter().enumerate() {
+        match facts.sign {
+            Sign::Zero => assert!(x == zero),
+            Sign::Positive => assert!(x > zero),
+            Sign::Nonnegative => assert!(x >= zero),
+            Sign::Any => {}
+        }
+        if facts.unique {
+            assert!(!xs[..i].contains(&x));
+        }
+        if i > 0 {
+            match facts.order {
+                Order::Asc => assert!(xs[i - 1] <= x),
+                Order::Desc => assert!(xs[i - 1] >= x),
+                Order::Unknown => {}
+            }
+        }
+    }
+}
+
+fn validate(state: &State, slots: &[Value], input_len: usize) {
+    let mut lengths = vec![None; state.dims.len()];
+    assert_eq!(state.slots.len(), slots.len());
+    for (&facts, value) in state.slots.iter().zip(slots) {
+        let n = match value {
+            Value::Int(x) => {
+                check_values(&[*x], facts, 0);
+                facts.length_of.map(|_| *x as usize)
+            }
+            Value::Real(x) => {
+                check_values(&[*x], facts, 0.0);
+                None
+            }
+            Value::Vector(xs) => {
+                check_values(xs, facts, 0);
+                Some(xs.len())
+            }
+            Value::Reals(xs) => {
+                check_values(xs, facts, 0.0);
+                Some(xs.len())
+            }
+            Value::Counts(rows) => {
+                let keys = rows.iter().map(|row| row.0).collect::<Vec<_>>();
+                check_values(&keys, facts, 0);
+                Some(rows.len())
+            }
+        };
+        if let Some(d) = facts.dim.or(facts.length_of) {
+            let n = n.unwrap();
+            let b = state.dims[d];
+            assert!((b.min..=b.max).contains(&n) && n <= input_len);
+            assert_eq!(*lengths[d].get_or_insert(n), n);
+        } else {
+            assert!(n.is_none());
+        }
+    }
+}
+
+#[test]
+fn generated_graphs() {
+    let stages = [
+        "positive",
+        "sort",
+        "reverse",
+        "take 0",
+        "take 2",
+        "frequencies → keysByCount(desc)",
+    ];
+    let mut programs = Vec::new();
+    for first in stages {
+        for second in stages {
+            for third in stages {
+                programs.push(format!("f(x) ← x → {first} → {second} → {third}"));
+            }
+        }
+    }
+    let terms = [
+        "x",
+        "x - x",
+        "x²",
+        "length(x)",
+        "sum(x)",
+        "product(x)",
+        "x → take 2",
+        "positive(x)",
+        "x / length(x)",
+    ];
+    for left in terms {
+        for right in terms {
+            for op in ["+", "-", "×", "÷"] {
+                programs.push(format!("f(x) ← ({left}) {op} ({right})"));
+            }
+        }
+    }
+    programs.extend(
+        [
+            include_str!("../../examples/stats.tes"),
+            include_str!("../../examples/prefixes.tes"),
+            include_str!("../../examples/day1.tes"),
+        ]
+        .map(String::from),
+    );
+    let inputs = crate::check::inputs(&[0, 1, -1, 2, i64::MIN, i64::MAX], 4).collect::<Vec<_>>();
+    let (mut safe, mut impossible, mut successes) = (0, 0, 0);
+    for program in &programs {
+        let graph = crate::parse(program).unwrap();
+        let safety = graph.analyze().safety;
+        safe += usize::from(safety == Safety::Safe);
+        impossible += usize::from(safety == Safety::Impossible);
+        let mut state = State::new();
+        if safety != Safety::Impossible {
+            for i in 0..graph.nodes.len() {
+                state.step(&graph, i).unwrap();
+            }
+        }
+        for xs in &inputs {
+            match graph.evaluate(xs.clone()) {
+                Err(e) => assert_ne!(safety, Safety::Safe, "{program} {xs:?}: {e}"),
+                Ok(slots) => {
+                    assert_ne!(safety, Safety::Impossible, "{program} {xs:?}");
+                    validate(&state, &slots, xs.len());
+                    successes += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "{} programs × {} inputs: {safe} safe, {impossible} impossible; {successes} successful executions",
+        programs.len(),
+        inputs.len()
+    );
+}

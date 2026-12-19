@@ -362,6 +362,9 @@ impl Graph {
 }
 
 #[cfg(test)]
+mod trial;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

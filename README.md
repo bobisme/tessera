@@ -19,7 +19,35 @@ cargo run -- check examples/stats.tes
 cargo run -- check examples/day1-glyph.tes --against examples/day1.tes
 ```
 
-`check` reports the input and output types, then lists conditions that remain for execution, such as having three distinct keys or avoiding integer overflow. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
+`check` infers output properties and lists conditions that remain for execution, such as having three distinct keys or avoiding integer overflow. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
+
+### What can the compiler infer?
+
+```sh
+cargo run -- check examples/prefixes.tes --no-lean
+```
+
+```text
+Inferred on success:
+  frequent: length = 3, nonempty, distinct
+  smallest: length = 3, nonempty, nondecreasing
+  latest: length = 3, nonempty
+  gains: length = 3, nonempty, elements > 0
+```
+
+Three distinct keys imply at least three input elements. That settles the length checks for `smallest` and `latest`. The input still needs at least three positive entries for `gains`. The interpreter retains all its runtime checks.
+
+`check` fails if the compiler detects that no input can succeed, as in `x → take 2 → take 3`. Unresolved conditions alone do not fail a check. To look for an actual failure, try:
+
+```sh
+cargo run -- check examples/stats.tes --find-failure
+```
+
+This intentionally exits nonzero: the empty vector causes division by zero in `mean`. The search tries up to 1,555 inputs, shortest first, including zeros and integer extremes. A successful search for a failing input demonstrates that some inputs are outside the program's domain. Exhausting the search leaves any unresolved conditions open.
+
+These [compiler inferences](verification/README.md#spike-5-program-guarantees) are independent of the Lean checks below.
+
+### Check optimization proofs
 
 For eligible prefix optimizations, `check` also asks Lean to confirm the generated ordered-prefix and short-input claims. It builds the embedded proof library in a temporary directory on first use. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
 

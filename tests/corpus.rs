@@ -1,6 +1,7 @@
 #[test]
 fn trial() {
     let mut checked = 0;
+    let (mut safe, mut conditional, mut witnesses, mut properties) = (0, 0, 0, 0);
     for row in include_str!("../corpus/tasks.tsv").lines().skip(1) {
         let fields: Vec<_> = row.split('\t').collect();
         let (stage, glyph) = match fields[0] {
@@ -41,6 +42,18 @@ fn trial() {
             format!("f(xs) ← xs → {stage}")
         };
         let graph = tessera::parse(&program).unwrap();
+        let analysis = graph.analyze();
+        properties += usize::from(!analysis.guarantees.is_empty());
+        let witness = graph.find_failure().is_err();
+        witnesses += usize::from(witness);
+        match analysis.safety {
+            tessera::Safety::Safe => {
+                safe += 1;
+                assert!(!witness, "{program}");
+            }
+            tessera::Safety::Conditional => conditional += 1,
+            tessera::Safety::Impossible => panic!("known valid input for {program}"),
+        }
         let compact = if stage.is_empty() {
             Some(tessera::parse(include_str!("../examples/day1-glyph.tes")).unwrap())
         } else if glyph.is_empty() {
@@ -88,6 +101,9 @@ fn trial() {
         }
     }
     assert_eq!(checked, 48);
+    println!(
+        "Corpus: {safe} safe, {conditional} conditional, {witnesses} with a failure witness, {properties} with output facts"
+    );
 }
 
 #[test]

@@ -106,6 +106,26 @@ Each session starts with `take 3` in all four branches. The driver then sweeps 1
 
 The 62 revisions required no changes to the four established proofs. Adding the three rules did require writing new theorems and implementing and testing the corresponding Rust operations. These numbers measure the cost of applying existing rules to a small graph. They exclude new proof development, sample execution, and any runtime savings from the optimized plans.
 
+## Spike 5: program guarantees
+
+```sh
+cargo test --release --lib generated_graphs -- --nocapture
+cargo test --test corpus trial -- --nocapture
+cargo run -- check examples/prefixes.tes examples/stats.tes --no-lean
+```
+
+[The analysis](../src/inference.rs) visits the logical graph in execution order. It assigns vectors symbolic length identities with lower and upper bounds. Sorting and reversal preserve length. Filtering can shrink a vector, and ranking has the same length as its count table. A successful strict take fixes its output length and raises the lower bound on its source. Later operations sharing that length can use the stronger bound. In the current vocabulary no operation makes a vector longer than the input; a future concatenation or expansion primitive must revisit that assumption.
+
+The pass also tracks numeric signs, distinct keys, monotonic order, and scalars that measure a vector's length. Squaring finite values produces nonnegative results on success, so population variance inherits that property. `x / length(x)` does no work on empty input; `sum(x) / length(x)` requires a scalar division even then. No runtime guards are erased.
+
+The `Safety` classification concerns the interpreter's modeled length and arithmetic failures. `Safe` means the pass found no unresolved condition. `Impossible` means a necessary condition contradicts earlier facts, so no execution can return a result. `Conditional` leaves the question open. The analysis is conservative and incomplete: for example, it can leave a multiplication overflow check on `x × (x - x)`. It does not account for allocation, execution time or external input parsing. The pass is tested Rust code; Lean only checks selected optimization claims.
+
+### Validation
+
+The [generated trial](../src/inference/trial.rs) checks 216 three-stage pipelines, 324 binary expressions and three example programs on all vectors of length 0–4 over `0, 1, -1, 2, i64::MIN, i64::MAX`. This is also the `--find-failure` input bank. Across 844,365 executions, none of the 129 programs classified safe failed, and none of the 17 classified impossible succeeded. For the 500,538 successful executions the trial checked intermediate and output dimensions, shared lengths, signs, ordering and uniqueness against the reference interpreter. These finite checks cannot establish general soundness.
+
+On the [24-task corpus](../corpus/README.md), 18 programs yielded output facts beyond their types. Seven had no unresolved conditions. For each of the remaining 17 the search found a concrete failure, including intended failures such as asking for more keys than exist. A witness is evidence of partiality; whether an input should be accepted depends on the application.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
