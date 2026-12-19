@@ -5,7 +5,8 @@ use tessera::indexed::{LawBook, Program};
 fn main() -> Result<(), String> {
     let args = env::args().collect::<Vec<_>>();
     let train = args[1] == "train";
-    assert!(train || args[1] == "exam");
+    let structural = args[1] == "structure";
+    assert!(train || structural || args[1] == "exam");
     let out = Path::new(&args[3]);
     fs::create_dir(out).unwrap();
     let mut book = if train {
@@ -15,8 +16,9 @@ fn main() -> Result<(), String> {
     };
     let cold = LawBook::default();
     let cases = fs::read_to_string(&args[2]).unwrap();
+    let extra = if structural { "\tdegree" } else { "" };
     println!(
-        "case\tarm\tbudget\tobservations\ttransfer\trejected\tsearch_ns\tstatus\tlean_ms\trun_ns\tformula"
+        "case\tarm\tbudget\tobservations\ttransfer\trejected{extra}\tsearch_ns\tstatus\tlean_ms\trun_ns\tformula"
     );
     for (id, source) in cases.lines().enumerate() {
         let p = Program::parse(source)?;
@@ -26,21 +28,44 @@ fn main() -> Result<(), String> {
         let expected = p.reference(&xs)?;
         let arms = if train {
             &[("train", 64)][..]
+        } else if structural {
+            &[
+                ("cold", 16),
+                ("warm", 16),
+                ("forced", 16),
+                ("structure", 16),
+                ("cold", 64),
+                ("warm", 64),
+                ("forced", 64),
+                ("structure", 64),
+            ][..]
         } else {
             &[("cold", 16), ("warm", 16), ("cold", 64), ("warm", 64)][..]
         };
         let mut seen = Vec::new();
         for &(arm, budget) in arms {
-            let b = if arm == "warm" { &book } else { &cold };
-            let discover = || b.discover(budget, |x| p.reference(x).map(|v| v[0]));
+            let discover = || {
+                let oracle = |x: &[i64]| p.reference(x).map(|v| v[0]);
+                match arm {
+                    "forced" => cold.discover_homogeneous_first(budget, oracle),
+                    "structure" => book.discover_structured(budget, oracle),
+                    "warm" => book.discover(budget, oracle),
+                    _ => cold.discover(budget, oracle),
+                }
+            };
             let report = discover()?;
             let time = Instant::now();
             for _ in 0..50 {
                 black_box(discover()?);
             }
             let ns = time.elapsed().as_nanos() / 50;
+            let degree = if structural {
+                format!("\t{}", report.homogeneous_degree.unwrap_or_default())
+            } else {
+                String::new()
+            };
             print!(
-                "{}\t{arm}\t{budget}\t{}\t{}\t{}\t{ns}\t",
+                "{}\t{arm}\t{budget}\t{}\t{}\t{}{degree}\t{ns}\t",
                 id + 1,
                 report.observations,
                 report.transferred,

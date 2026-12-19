@@ -1,0 +1,5 @@
+# Structural transfer trial
+
+Freeze the rule, generator and judge before drawing one unsigned 64-bit seed. Keep the earlier [six-entry book](../laws/book.json) unchanged. Replay the [six previously seen problems](../laws/blind.txt) separately. Draw 16 new coefficient combinations: ten homogeneous sources of degrees 5–10, then six sums with a second lower degree. Keep duplicates, cancellation, mismatches and failed proofs. This checks new inputs to a known generator. It is not an independent blind exam.
+
+Use the [discovery protocol](../laws/protocol.md) with the same budgets, validation probes, exact source comparison, Lean check, execution comparison and CPU 8. In addition to cold interpolation and the previous warm templates, test the trained structural choice and an empty book forced to try homogeneous interpolation first. A positive `degree` identifies a successful structural conjecture; `transfer` refers only to whole-template matches. Report counts at both budgets, total observations and median discovery times, with homogeneous and mixed draws separate. No changes after scoring.
