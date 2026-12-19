@@ -70,6 +70,18 @@ Tessera generates `f(xs) ← xs → frequencies → keysByCount(desc) → take 3
 
 Use `least-frequent-of input` and `frequency-nondecreasing` for the reverse frequency priority. First occurrence still wins ties. The [proof](verification/README.md#spike-18-stable-frequency-ranking) covers every quota with enough distinct input keys.
 
+### Certify a synthesized program
+
+```sh
+cargo run -q -- synth examples/top-three-seven.spec --certify --input examples/ranking.txt
+cargo run -q -- synth examples/top-three-seven.spec --certify --source > ranking.tes
+cargo run -q -- synth examples/top-three-seven.spec --certificate > Ranking.lean
+```
+
+`--certify` requires Lean to prove that the optimized graph succeeds and satisfies every entry promise for every admitted input in the list model. Here, seven distinct input keys suffice for both the three-key shortlist and the seven-key extended ranking. Lean checks the shared computation, output lengths, frequency order and first-occurrence ties together.
+
+Use `--certify --source` to emit Tessera only after verification succeeds. A missing checker or unsupported clause leaves stdout empty. `--certificate` exports Lean source for [independent replay](verification/README.md#spike-24-certified-synthesis) without running Lean. The supported contracts cover smallest/largest selections from all or positive inputs and stable most/least frequent rankings, with matching input count bounds. Ordinary `synth` remains available for other contracts.
+
 ### Synthesize several outputs together
 
 Name each output in its `ensures` clauses. All fields share the same `requires input` clauses. The [frequency summary](examples/frequency-summary.spec) requests both the most and least frequent keys:

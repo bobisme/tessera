@@ -641,6 +641,30 @@ The [worker trial](../src/worker.rs) certified 35 graphs containing 33 prefix re
 
 Lean rejected nine modifications to the optimized graph's direction, quota, wiring, operation or outputs. Five additional tests forced a rewrite that Rust had declined. Both graphs retained the same extra reader: a returned field, either binary operand, a different take or a reversal. The proof failed for each and a subsequent unmodified certificate succeeded. Only compiler-generated proofs enter the worker. No graph verdict is stored under an operation receipt.
 
+## Spike 24: certified synthesis
+
+```sh
+cargo run -q -- synth examples/top-three-seven.spec --certify --fresh
+cargo test --release --bin tessera certified_synthesis_links -- --ignored --nocapture
+cargo test --release --test certificate -- --include-ignored
+```
+
+For independent replay with upstream Lean 4.36.0:
+
+```sh
+work=$(mktemp -d)
+cargo run -q -- synth examples/top-three-seven.spec --certificate > "$work/Ranking.lean"
+mise x lean@4.36.0 -- lean -DwarningAsError=true -R verification \
+  -o "$work/StableTop.olean" verification/StableTop.lean
+LEAN_PATH="$work" mise x lean@4.36.0 -- lean -DwarningAsError=true "$work/Ranking.lean"
+```
+
+The [generator](../src/verification/certificate/selection.rs) derives assumptions and goals from the parsed entry declarations. It derives a successful evaluation trace from the graph nodes. `tesseraProof1` states that for every admitted integer list, the optimized graph returns an ordered record of witnesses satisfying all the goals. Its proof rewrites that run using `tesseraProof0` (Spike 23), then checks each reference step against the trace. `Graph.selectionOps` gives frequencies their concrete first-seen count table semantics and fails on unsupported opaque operations. Projecting a smaller prefix requires proofs of both strict takes and their quota inequality.
+
+`--certify` checks both concrete theorems and their axiom dependencies on each request, then performs the ordinary synthesis checks. `--fresh` isolates the worker and rebuilds the library. `--certificate` only emits source. The proof covers supported entry contracts over expanded graphs. Helper contracts are checked separately. Parsing, translation of clauses and graph nodes, and Rust execution remain trusted. Extra clauses outside this fragment, including sorted-input assumptions, block certification.
+
+The worker trial certified 24 combinations of input pool, membership, presentation and quota (2, 16, 17), plus two shared frequency graphs. Median warm time was 35.2 ms over 25 checks after the first graph, including theorem generation and dependency checks, excluding synthesis and ordinary receipt checks. Lean rejected eight changes to the final theorem or proof with the equivalence lemma held fixed: reduced input bound, changed capacity, redirected edge, wrong length, reversed ranking priority, wrong returned value, renamed field and swapped witnesses. The original then passed again. Standalone exports for ordinary, positive and shared frequency selection replayed with `propext`, `Classical.choice` and `Quot.sound`.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
