@@ -1,0 +1,51 @@
+# Discovering identities from observations
+
+## A specification with two answers
+
+```sh
+cargo run -q --example conjecture
+cargo run -q --example conjecture -- --pairwise
+cargo run -q --example conjecture -- --pairwise --lean | mise x lean@4.36.0 -- lean --stdin
+```
+
+Suppose spread is invariant under permutation and translation, vanishes on constants, scales quadratically and returns 1 on `[0,1]`. Write `Sk` for the sum of the kth powers, with `S0` the length. Both `D = S0·S2 − S1²` and `(S0 − 1)·D` satisfy these requirements. On `[0,0,1]` they give 2 and 4. [Lean checks both examples](../../verification/Spread.lean). The first command stops at the ambiguity.
+
+`--pairwise` explicitly adds a condition: the interaction of two readings is independent of the other readings. If `F` is the answer, `a` and `b` the new readings and `xs` the others, then
+
+```text
+F(a :: b :: xs) − F(a :: xs) − F(b :: xs) + F(xs)
+  = F([a,b]) − F([a]) − F([b]) + F([])
+```
+
+Translation, scaling and normalization determine `F([a,b]) = (b−a)²`. Empty and singleton answers are zero. [Pairwise uniqueness](../../verification/Conjecture.lean) now determines all longer lists by induction. This theorem quantifies over arbitrary integer-valued functions on integer lists, with no degree bound.
+
+The [example](../../examples/conjecture.rs) uses the recurrence to answer small queries. The search rejects two candidates and conjectures `S0·S2 − S1²` after 12 distinct observations. The third command proves that exact conjecture for all lists satisfying the specification. The property vocabulary, recurrence and general proof lemmas were supplied by hand. The search discovers the coefficients and exponents. The proof generator uses a known witness for spread to connect the unique specification to the discovered expression.
+
+## What transfers
+
+The [search](../../src/indexed/laws.rs) only sees an evaluation callback. It subtracts the singleton effects from each observed pair, interpolates the resulting symmetric interaction using mixed forward differences and converts falling factorials to ordinary powers. It tries total degrees zero through ten. Symmetric terms combine into products of moments. Diagonal coefficients must be halved; fractional moment coefficients are outside the current grammar. Six additional probes can reject candidates and provide counterexamples. Passing probes alone establishes no guarantee.
+
+For indexed sources, `Conjecture::compile` independently expands the original syntax and requires exact equality after symmetry folding. It returns the existing guarded plan. The [Lean exporter](../../src/indexed/laws/evidence.rs) instead proves equality of the two symmetrized interactions, lifts that equality to every list and separates the candidate into products of sums. The checked fold theorem assumes exact terms and valid prefix evidence. Rust checks arithmetic bounds and replays the original computation when needed.
+
+`LawBook::learn` requires a matching expansion. It divides out the common coefficient factor, subtracts the smallest exponent and divides exponent differences by their common divisor. On a new task it tries `k ↦ offset + stride·k` and fits a signed integer multiplier. A [test](../../tests/laws.rs) transfers squared distance to a product-weighted squared difference of squares in six observations. Loaded templates are untrusted suggestions; every application needs its own check. The exam also requires Lean acceptance before adding a training example. The library API itself does not launch Lean.
+
+## Replay of earlier independent submissions
+
+The [frozen runner](../../examples/law_trial.rs) at `e9a2960` trained on [six sources](training.txt) and exported a [book](book.json) after [six successful Lean checks](train.tsv). The [protocol](protocol.md) limits observations, including probes. The [replay inputs](replay.txt) are the previous [rolling exam](../state/README.md) in A1–B3 order. They were already known during development.
+
+| Observation limit | Empty book | Experienced book |
+|---|---:|---:|
+| 16 | 0/6 | 3/6 |
+| 64 | 6/6 | 6/6 |
+
+All six distinct proofs passed. A1, A2 and B2 each used six observations with the book, down from 19, 28 and 28. At the larger budget the total fell from 181 to 124 observations. The three failed transfers added enough work to raise the sum of the six mean discovery times from 64.2 to 72.4 µs. Proof checking took 824–1,013 ms per distinct statement. Identical proofs were replayed once per case. Both methods returned the same guarded implementation wherever both succeeded. [All replay rows](replay.tsv).
+
+```sh
+cargo build --release --locked --example law_trial
+mise x lean@4.36.0 -- taskset -c 8 target/release/examples/law_trial train \
+  performance/laws/training.txt target/law-training
+mise x lean@4.36.0 -- taskset -c 8 target/release/examples/law_trial exam \
+  performance/laws/replay.txt target/law-replay performance/laws/book.json
+```
+
+Use fresh output directories. The runner stores generated Lean files there and prints TSV to stdout. A dash means no measurement. `same` means that the judge reused a byte-identical statement's result. `rejected` counts probe counterexamples, excluding shapes discarded before testing and nonintegral interpolants.

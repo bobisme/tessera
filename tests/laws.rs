@@ -1,4 +1,18 @@
 use tessera::indexed::{LawBook, Program};
+
+#[test]
+fn matching_all_probes_does_not_authorize_execution() {
+    // Two oracles can agree on every discovery query yet differ elsewhere.
+    let p = Program::parse("f(x) ← ∑i,j x[i]*x[j]").unwrap();
+    let law = LawBook::default()
+        .discover(64, |x| Ok(i64::from(x.contains(&99))))
+        .unwrap()
+        .conjecture
+        .unwrap();
+    assert_eq!(law.predict(&[99]), Some(0));
+    assert!(law.compile(&p).is_none());
+    assert!(LawBook::default().learn(&law, &p).is_err());
+}
 #[test]
 fn generalize_only_after_checking() {
     let a = Program::parse("f(x) ← ∑i,j (x[i]-x[j])²").unwrap();

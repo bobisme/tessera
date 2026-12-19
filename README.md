@@ -229,5 +229,6 @@ Tessera is a research prototype. The verified programming workflow covers suppor
 - [Finite-domain discovery](performance/domain/README.md) — compare rolling lookup tables, class histograms and polynomial moments on the same programs.
 - [Automatic window planning](performance/domain/inference.md) — infer dense, strided and sparse alphabets directly from readings and measure when specialization pays off.
 - [Learning window costs](performance/costs/README.md) — train a strategy selector on execution times and evaluate it on new lengths, widths and an unseen degree.
+- [Discovering identities](performance/laws/README.md) — distinguish two answers to a spread specification, infer a formula from observations and prove it in Lean.
 - [Performance experiments](performance/README.md) — indexed reductions, native compilation and [50 programs paired with Rust implementations](performance/frozen/README.md).
 - [Language design](notes/brainstorm.md) and [ergonomics corpus](corpus/README.md) — the original questions and the tasks shaping the language.
