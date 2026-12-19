@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 mod numeric;
 mod parser;
+mod plan;
 use numeric::Binary;
 pub use parser::parse;
 
@@ -151,7 +152,7 @@ pub struct Graph {
 impl Graph {
     pub fn run(&self, input: Vec<i64>, inspect: bool) -> Result<String, String> {
         use fmt::Write;
-        let values = self.evaluate(input)?;
+        let values = self.execute(input, !inspect)?;
         let mut text = String::new();
         if inspect {
             for (id, value) in values.iter().enumerate() {
@@ -204,9 +205,22 @@ impl Graph {
         Ok(self.nodes.len())
     }
 
+    #[cfg(test)]
     fn evaluate(&self, input: Vec<i64>) -> Result<Vec<Value>, String> {
+        self.execute(input, false)
+    }
+
+    fn execute(&self, input: Vec<i64>, optimize: bool) -> Result<Vec<Value>, String> {
+        let choices = optimize.then(|| self.ranking_choices());
         let mut values = vec![Value::Vector(input)];
-        for node in &self.nodes {
+        for (i, node) in self.nodes.iter().enumerate() {
+            if let Some(choice) = choices.as_ref().and_then(|all| all[i]) {
+                let Value::Counts(rows) = &values[node.source] else {
+                    unreachable!("rank consumes ordered counts")
+                };
+                values.push(choice.apply(rows));
+                continue;
+            }
             let result = match &node.op {
                 Op::Binary(op, rhs) => op
                     .apply(&values[node.source], &values[*rhs], node.ty)

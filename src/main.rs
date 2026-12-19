@@ -2,13 +2,20 @@ use std::{env, fs, io, process::ExitCode};
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]";
-    if !(2..=3).contains(&args.len()) || !matches!(args[0].as_str(), "run" | "inspect") {
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]";
+    if !(2..=3).contains(&args.len()) || !matches!(args[0].as_str(), "run" | "inspect" | "plan") {
         return Err(usage.into());
     }
     let path = &args[1];
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let graph = tessera::parse(&source).map_err(|e| format!("{path}: {e}"))?;
+    if args[0] == "plan" {
+        return match args.get(2).map(String::as_str) {
+            None => Ok(graph.plan(false)),
+            Some("--lean") => Ok(graph.plan(true)),
+            _ => Err(usage.into()),
+        };
+    }
     let file = args.get(2).map(String::as_str).unwrap_or("-");
     let raw = match file {
         "-" => io::read_to_string(io::stdin()),
