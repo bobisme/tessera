@@ -368,3 +368,6 @@
 1797665379501886	tessera-dni	itc:AQ		item.move	bn-6p3	{"state":"doing"}	blake3:CVlmFUnECUy4aX0kED3pY4reOV_XgaAgRyT7PrwNGhg
 1797665379514034	tessera-dni	itc:AQ		item.assign	bn-6p3	{"action":"assign","agent":"tessera-dni"}	blake3:U-CtjxJpL59BZIG0bTPJJMf_2AGbrx5UXQ7ljKYMEs8
 1797665457200307	tessera-dni	itc:AQ		item.move	bn-6p3	{"reason":"Lean verifies strict prefix projection for keys and vectors under k ≤ cap ≤ available. Six composed claims passed and twelve weakened-domain or reversed-bound mutations failed. Field matching checks both concrete cutoffs.","state":"done"}	blake3:iGpDMXTS-sUD82dah7Ir-4c3xE0NX7xt-kFnqVkLs6o
+1797665473736467	tessera-dni	itc:AQ		item.move	bn-1su	{"state":"doing"}	blake3:QuxTr4HL2AUSAokzapqN-oDKqukDfZLZE4MHnemqsUM
+1797665473742173	tessera-dni	itc:AQ		item.assign	bn-1su	{"action":"assign","agent":"tessera-dni"}	blake3:o2ZEDPt9l-zEjwY98jPzE5dbnBJCQAEQMN7iN3t91G0
+1797665581693883	tessera-dni	itc:AQ		item.move	bn-1su	{"reason":"Joint pass scores record rank alternatives using executable plan eligibility. The top-3/top-7 example replaces a full rank with seven retained entries, both branches checked by Lean and equal to --no-joint control.","state":"done"}	blake3:Pt4SWJka_ul0bFWJ_PsjfE516lt8OZ2XlAJmlveV7NA

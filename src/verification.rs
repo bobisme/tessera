@@ -174,7 +174,7 @@ impl Graph {
 
     // Project only the declarations belonging to this field. The common
     // domain may guarantee a larger quota than this branch consumes.
-    fn field_site(&self, name: &str, slot: usize) -> Option<ContractSite> {
+    pub(crate) fn field_site(&self, name: &str, slot: usize) -> Option<ContractSite> {
         use Predicate::*;
         let mut ops = self.branch(slot);
         let mut promises = vec![];

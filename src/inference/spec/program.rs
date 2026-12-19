@@ -4,7 +4,9 @@ use super::{Graph, Predicate, Specification, State, classify, interface};
 use crate::contract::Clause;
 use crate::{Op, Safety, parse};
 mod backwards;
+mod joint;
 mod learning;
+pub use joint::RankCost;
 mod record;
 mod template;
 #[cfg(test)]
@@ -23,6 +25,9 @@ pub struct Synthesis {
 
 #[derive(Default, Debug)]
 pub struct SearchStats {
+    pub before: RankCost,
+    pub after: RankCost,
+    pub rank_alternatives: usize,
     pub transitions: usize,
     pub pruned: usize,
     pub depths_skipped: usize,
@@ -123,6 +128,16 @@ impl Library {
         self.search(header, false)
     }
 
+    /// Control: share identical nodes only, without changing any field path.
+    pub fn local(&self, header: &str) -> Result<Synthesis, String> {
+        if header.contains('←') {
+            return Err("synth expects a standalone contract header".into());
+        }
+        let spec =
+            super::record_header(header)?.ok_or("--no-joint requires a multi-output header")?;
+        self.record(header, spec, true, false)
+    }
+
     fn search(&self, header: &str, guided: bool) -> Result<Synthesis, String> {
         if header.contains('←') {
             return Err(
@@ -130,7 +145,7 @@ impl Library {
             );
         }
         if let Some(record) = super::record_header(header)? {
-            return self.record(header, record, guided);
+            return self.record(header, record, guided, true);
         }
         let spec = interface(header)?;
         let reason = match classify(&spec)? {

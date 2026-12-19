@@ -68,10 +68,8 @@ fn identical_and_diverging_paths() {
     assert!(Library::default().add("pair", &same).is_err());
     let split = synthesize(&same.replace("rare length = 3", "rare length = 2")).unwrap();
     assert_eq!((split.search.stages, split.search.shared), (4, 2));
-    assert!(
-        split.graph.obligations().is_empty(),
-        "multiple consumers need the full rank"
-    );
+    assert_eq!(split.graph.obligations().len(), 1);
+    assert_eq!(split.graph.rank_cost().bounded_entries, 3);
     assert_eq!(
         split.graph.run(vec![9, 3, 1, 9, 5], false).unwrap(),
         "⟨popular: [9, 3, 1], rare: [9, 3]⟩"

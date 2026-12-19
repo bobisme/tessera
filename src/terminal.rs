@@ -310,6 +310,16 @@ impl Terminal {
                 stats.stages
             ));
         }
+        if stats.rank_alternatives > 0 {
+            self.note(&format!(
+                "Joint search: {} plans scored. Full rankings: {} → {}. Bounded entries: {} → {}.",
+                stats.rank_alternatives + 1,
+                stats.before.full,
+                stats.after.full,
+                stats.before.bounded_entries,
+                stats.after.bounded_entries
+            ));
+        }
         if stats.transitions > 0 {
             self.note(&format!(
                 "Guided search: {} backward steps, {} depths skipped, {} extensions pruned.",

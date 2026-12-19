@@ -1,5 +1,5 @@
 //! Product specifications have independent output clauses and a common domain.
-//! Share only identical pure operations applied to the same typed input slot.
+//! First merge identical pure operations, then consider shared bounded ranks.
 use super::super::{RECORD_REASON, field_header};
 use super::{Graph, Library, Op, Safety, SearchStats, Synthesis, parse, spelling};
 use std::fmt::Write;
@@ -10,6 +10,7 @@ impl Library {
         header: &str,
         spec: Graph,
         guided: bool,
+        joint: bool,
     ) -> Result<Synthesis, String> {
         if !self.stages.is_empty() || !self.templates.is_empty() {
             return Err("multi-output synthesis currently requires primitive stages; omit --use and --learn".into());
@@ -41,6 +42,11 @@ impl Library {
             }
             dag.outputs.push((name.clone(), slot));
         }
+        search.before = dag.rank_cost();
+        if joint {
+            dag = super::joint::optimize(dag, header, &mut search)?;
+        }
+        search.after = dag.rank_cost();
         search.stages = dag.nodes.len();
         let uses = dag.use_counts();
         let mut expressions = vec!["xs".to_string()];
@@ -48,10 +54,16 @@ impl Library {
         for (i, node) in dag.nodes.iter().enumerate() {
             let mut expr = format!("{} → {}", expressions[node.source], spelling(&node.op));
             if uses[i + 1] > 1 {
-                let label = if node.op == Op::Frequencies && node.source == 0 {
-                    "counts".to_string()
-                } else {
-                    format!("shared{}", i + 1)
+                let label = match (
+                    &node.op,
+                    node.source.checked_sub(1).map(|idx| &dag.nodes[idx].op),
+                ) {
+                    (Op::Frequencies, None) => "counts".to_string(),
+                    (Op::Take(k), Some(Op::KeysByCount { descending: true })) => format!("top{k}"),
+                    (Op::Take(k), Some(Op::KeysByCount { descending: false })) => {
+                        format!("bottom{k}")
+                    }
+                    _ => format!("shared{}", i + 1),
                 };
                 writeln!(source, "  {label} ← {expr}").unwrap();
                 expr = label;
