@@ -82,6 +82,8 @@ cargo run -q -- synth examples/top-three-seven.spec --certificate > Ranking.lean
 
 Use `--certify --source` to emit Tessera only after verification succeeds. A missing checker or unsupported clause leaves stdout empty. `--certificate` exports Lean source for [independent replay](verification/README.md#spike-24-certified-synthesis) without running Lean. The supported contracts cover smallest/largest selections from all or positive inputs and stable most/least frequent rankings, with matching input count bounds. Ordinary `synth` remains available for other contracts.
 
+On repeated `synth --certify` runs, `Selection proofs reused: 1/2` means Lean reused one of two distinct selection proofs. A quota or field rename can reuse a proof because it covers every valid quota. Lean still checks the concrete bounds, graph connections and output promises. `--fresh` starts with no reused terms. [Incremental certification measurements](verification/README.md#spike-25-incremental-certification).
+
 ### Synthesize several outputs together
 
 Name each output in its `ensures` clauses. All fields share the same `requires input` clauses. The [frequency summary](examples/frequency-summary.spec) requests both the most and least frequent keys:

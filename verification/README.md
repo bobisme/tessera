@@ -665,6 +665,31 @@ The [generator](../src/verification/certificate/selection.rs) derives assumption
 
 The worker trial certified 24 combinations of input pool, membership, presentation and quota (2, 16, 17), plus two shared frequency graphs. Median warm time was 35.2 ms over 25 checks after the first graph, including theorem generation and dependency checks, excluding synthesis and ordinary receipt checks. Lean rejected eight changes to the final theorem or proof with the equivalence lemma held fixed: reduced input bound, changed capacity, redirected edge, wrong length, reversed ranking priority, wrong returned value, renamed field and swapped witnesses. The original then passed again. Standalone exports for ordinary, positive and shared frequency selection replayed with `propext`, `Classical.choice` and `Quot.sound`.
 
+## Spike 25: incremental certification
+
+```sh
+cargo test --release --bin tessera incremental_selection_edits -- --ignored --nocapture
+cargo test --release --test certificate -- --include-ignored
+cargo run -q -- synth examples/frequency-summary.spec --certify
+cargo run -q -- synth examples/top-three-seven.spec --certify
+```
+
+The first synthesis needs two ranking directions. The second shares the descending ranking for both outputs and can reuse that single proof. The count is per distinct selection computation leading up to a strict take. Each theorem quantifies over the input and quota. Field names, slot numbers, concrete bounds, nested takes and presentation after selection belong to the graph proof checked on every edit.
+
+The [worker](Worker.lean) indexes terms by the entire generated branch block, including its proof. A digest names each theorem. On a miss Lean elaborates the block against the original imports. On both hits and misses it adds the theorem through the kernel's checked `addDeclCore` path to a fresh environment for this request. The worker commits new terms only after successful elaboration of the graph proof. The client checks the two concrete theorems' axiom dependencies as before. Plain requests see no cached declarations. The in-memory table resets when adding beyond 128 entries or when the worker exits. `--fresh` uses a private worker; no terms are written to disk.
+
+The [edit trial](../src/worker.rs) alternates three paths on the same warm worker for quotas 3 through 23. Each graph returns a most-frequent selection and a smallest-value selection. Rotating the order controls for always running one path first. Changing a comment in each block forces misses while keeping the mathematics fixed.
+
+| Path | Median over 21 graphs |
+| --- | ---: |
+| Spike 24 inline proof | 44.0 ms |
+| Two new branch proofs | 47.8 ms |
+| Two reused branch proofs | 39.4 ms |
+
+These timings include source generation, worker exchange, kernel replay where applicable, and dependency validation. They exclude synthesis, worker startup, CLI discovery and ordinary claim receipts. The improvement relative to the inline proof includes a simpler execution trace and bound proof. New branches cost more in this trial. The benchmark makes no timing assertions.
+
+Controls cover renaming and quota changes, partial reuse after replacing a field, rollback on failed links, changing a proof under the same theorem name, missing branch declarations, separate CLI clients and `--fresh` isolation. The standalone exports for positive selection and the two-direction frequency summary replayed with the three allowed axioms using the Spike 24 commands.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
