@@ -1,0 +1,16 @@
+target/decoder109 tiles 0 graph 0 resident_us 458.89
+target/decoder109 tiles 1 graph 0 resident_us 321.7
+target/decoder109 tiles 0 graph 1 resident_us 360.85
+target/decoder109 tiles 1 graph 1 resident_us 316.66
+length 80 cache False chars/s 7232.1
+length 80 cache True chars/s 8544.0
+length 240 cache False chars/s 8081.8
+length 240 cache True chars/s 8189.7
+target/stacked tiles 0 graph 0 resident_us 2281.44
+target/stacked tiles 1 graph 0 resident_us 1488.78
+target/stacked tiles 0 graph 1 resident_us 2129.28
+target/stacked tiles 1 graph 1 resident_us 1330.98
+length 80 cache False chars/s 1982.0
+length 80 cache True chars/s 2587.2
+length 240 cache False chars/s 1964.2
+length 240 cache True chars/s 2130.7

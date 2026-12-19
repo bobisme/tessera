@@ -1,7 +1,9 @@
 //! Dense reverse mode. One launch per matrix product or contiguous group
 //! of equal-shape maps. Each thread owns one destination, including in AD.
 use super::*;
+mod cache;
 mod sequence;
+mod tile;
 
 #[derive(Default)]
 pub(super) struct Schedule {
@@ -12,6 +14,9 @@ pub(super) struct Schedule {
     pub logits: Option<usize>,
     pub prediction_passes: usize,
     pub nonempty: Vec<usize>,
+    pub tiles: Vec<(usize, usize, usize)>,
+    pub cache: Option<usize>,
+    pub columns: Vec<usize>,
 }
 
 // Device table per slot: primal address, adjoint address, rows, columns.
@@ -53,6 +58,7 @@ fn accumulate(code: &mut Body, id: usize) {
 
 // C = A B; dA += dC Bᵀ; dB += Aᵀ dC. Transposition changes
 // just the start and increment of each reader, with no temporary copy.
+#[derive(Clone, Copy)]
 enum Product {
     Forward,
     Left,
@@ -402,6 +408,28 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
         sequence::updates(&mut code)
     } else {
         emit_sgd(&mut code)
+    }
+    if single {
+        code.push_str("\n// optional variants\n");
+        if let Some(logits) = schedule.logits {
+            cache::emit(p, &groups, logits, &mut code, &mut schedule);
+        }
+        for (pass, (name, _)) in schedule.passes.iter().enumerate() {
+            let Some((kind, index)) = name.split_once('_') else {
+                continue;
+            };
+            let op = match kind {
+                "product" => Product::Forward,
+                "left" => Product::Left,
+                "right" => Product::Right,
+                _ => continue,
+            };
+            let c = index.parse::<usize>().unwrap();
+            let s = &p.steps[c - 1];
+            let Matmul(b) = s.op else { unreachable!() };
+            let (src, axis) = tile::emit(&mut code, name, s.src, b, c, op);
+            schedule.tiles.push((pass, src, axis));
+        }
     }
     Ok(Kernel {
         ptx: code,

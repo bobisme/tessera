@@ -227,6 +227,62 @@ forward and 243 µs backward, the largest cost. The inserted events add
 overhead, so those timings cannot be summed to recover the resident total.
 The captured PyTorch graph was about twice as fast on resident updates.
 
+## Decoder optimizations, spikes 106–109
+
+On the same RTX 3090, the [new run](decoder-optimized.txt) of
+`python3 performance/gpu/decoder_bench.py target/decoder` gave the
+following results for the original 13,952-parameter model. The new
+Tessera driver uses incremental decoding until the window slides.
+PyTorch still recomputes the full context. The generation comparison
+measures these two implementations, with no PyTorch KV cache.
+
+| Measurement | Tessera | PyTorch eager | PyTorch graph |
+|---|---:|---:|---:|
+| Forward + backward, µs | 246.4 | 744.8 | 212.3 |
+| Resident AdamW, µs | 289.9 | 873.8 | 218.9 |
+| Changing window AdamW, µs | 656.3 | 941.8 | — |
+| Generation, characters/s | 7,840 | 6,990 | 9,661 |
+
+Maximum absolute gradient difference remained 1.34 × 10⁻⁵. The graph
+baseline still wins on resident updates. Tessera captures evaluation
+passes; PyTorch captures the optimizer too. The changing-window comparison
+includes the extra Tessera gradient evaluation described above.
+
+After [building both examples](../../GPU.md#stacked-decoder-and-incremental-generation),
+run `python3 performance/gpu/decoder_variants.py target/decoder target/stacked`
+for the [separate comparison](decoder-variants.txt). Each entry is the
+median time per resident update over nine batches of 16 after one warm-up
+batch. Variability between runs exceeds some of the differences here.
+
+| Model | Direct, µs | Tiles only | Graph only | Both |
+|---|---:|---:|---:|---:|
+| One block | 458.9 | 321.7 | 360.9 | 316.7 |
+| Two blocks | 2,281.4 | 1,488.8 | 2,129.3 | 1,331.0 |
+
+For both models all four variants produced identical snapshots after
+160 updates. Incremental scores matched full evaluation at all 96 positions.
+On the two-block model, caching raised throughput from 1,982 to 2,587
+characters/s for 80 characters and from 1,964 to 2,131 for 240 characters
+(median of five after warm-up). The smaller model went from 7,232 to
+8,544 and from 8,082 to 8,190 respectively. The advantage shrinks because
+the window slides after 87 predictions with the ten-character prompt.
+
+The stacked model trained at about 34,750 characters/s on changing windows,
+down from about 99,500 for the original model before optimization. It uses
+the same split, windows and validation procedure, with smaller initial
+weights and learning rate. This is a single training run with a checkpoint
+restart at 10,000 steps. PyTorch parity was measured only on the small model.
+
+| Updates | Stacked validation nats | Stacked perplexity | Original perplexity |
+|---:|---:|---:|---:|
+| 0 | 3.88535 | 48.6840 | 49.1195 |
+| 10,000 | 1.55132 | 4.7177 | 6.2020 |
+| 20,000 | 1.47685 | 4.3791 | 5.7681 |
+
+Sample at 20,000 updates, temperature 0.8:
+
+> alice was caresting so very were very pollarge as in the nothing to see anything at hose of the ounderst down a tone fast on busines, and the two capitals alice the very cats forts.
+
 ## Reproduction
 
 ```sh

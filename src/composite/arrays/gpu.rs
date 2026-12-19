@@ -360,6 +360,9 @@ const COLLAPSE:bool={};
 const TARGETS:&[(&str,usize)]=&{:?};
 const SLOTS:&[&[&str]]=&[{shapes}];
 const PASSES:&[(&str,usize)]=&{:?};
+const TILES:&[(usize,usize,usize)]=&{:?};
+const CACHE_INPUT:Option<usize>={:?};
+const CACHE_COLUMNS:&[usize]=&{:?};
 const NETWORK:bool=!SLOTS.is_empty();
 const TOKEN_AXES:&[(usize,usize,usize)]=&{:?};
 const LOGITS:Option<usize>={:?};
@@ -380,6 +383,9 @@ const BLAS:bool={blas};
             k.collapse,
             schedule.targets,
             schedule.passes,
+            schedule.tiles,
+            schedule.cache,
+            schedule.columns,
             schedule.token_axes,
             schedule.logits,
             schedule.prediction_passes,

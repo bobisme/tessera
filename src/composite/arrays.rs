@@ -405,8 +405,8 @@ impl Plan {
             .split('×')
             .map(|s| shape(s, false))
             .collect::<Result<Vec<_>, _>>()?;
-        if inputs.len() > 16 {
-            return Err("expected at most sixteen array inputs".into());
+        if inputs.len() > 64 {
+            return Err("expected at most 64 array inputs".into());
         }
         let real = inputs[0].real;
         let single = inputs[0].single;

@@ -306,7 +306,7 @@ implementation, dimension solver and SIMD instructions remain outside
 these proofs. Run the [tests](tests/arrays.rs) including a rejected
 mutation with `mise x lean@4.36.0 -- cargo test --test arrays -- --include-ignored`.
 
-This experimental fragment accepts one to sixteen arrays of the same numeric kind, up to eight
+This experimental fragment accepts one to 64 arrays of the same numeric kind, up to eight
 axes and 16,777,216 elements per array (zero extents count as one for the
 allocation limit). The operation table above defines the supported subset.
 Contractions limit the product of reduced extents to 16,777,216 terms per

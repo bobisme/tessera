@@ -55,6 +55,12 @@ api!(Blas{
     cublasSgemm_v2(Handle,i32,i32,i32,i32,i32,*const f32,u64,i32,u64,i32,*const f32,u64,i32),
     cublasDgemm_v2(Handle,i32,i32,i32,i32,i32,*const f64,u64,i32,u64,i32,*const f64,u64,i32)
 });
+api!(Graphs{
+    cuStreamCreate(*mut Handle,u32),cuStreamDestroy_v2(Handle),
+    cuStreamBeginCapture_v2(Handle,i32),cuStreamEndCapture(Handle,*mut Handle),
+    cuGraphInstantiateWithFlags(*mut Handle,Handle,u64),
+    cuGraphLaunch(Handle,Handle),cuGraphDestroy(Handle),cuGraphExecDestroy(Handle)
+});
 macro_rules! call{
     ($lib:ident.$name:ident($($arg:expr),*))=>{{
         let status=unsafe{($lib.$name)($($arg),*)};
@@ -62,6 +68,37 @@ macro_rules! call{
     }}
 }
 struct Context<'a>(&'a Driver, Handle);
+struct Replay<'a>(&'a Graphs, Handle);
+impl Drop for Replay<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            (self.0.cuGraphExecDestroy)(self.1);
+        }
+    }
+}
+impl Graphs {
+    fn capture(&self, record: impl FnOnce(Handle) -> ResultOf<()>) -> ResultOf<Replay<'_>> {
+        let (mut stream, mut graph, mut exec) = (null_mut(), null_mut(), null_mut());
+        call!(self.cuStreamCreate(&mut stream, 1));
+        // Capture on a private stream; replay on the same default stream
+        // as input copies, status checks and optimizer kernels.
+        let result = (|| {
+            call!(self.cuStreamBeginCapture_v2(stream, 2));
+            let recorded = record(stream);
+            call!(self.cuStreamEndCapture(stream, &mut graph));
+            recorded?;
+            call!(self.cuGraphInstantiateWithFlags(&mut exec, graph, 0));
+            Ok(Replay(self, exec))
+        })();
+        unsafe {
+            if !graph.is_null() {
+                (self.cuGraphDestroy)(graph);
+            }
+            (self.cuStreamDestroy_v2)(stream);
+        }
+        result
+    }
+}
 impl Drop for Context<'_> {
     fn drop(&mut self) {
         unsafe {
@@ -97,7 +134,18 @@ impl Driver {
         blocks: u32,
         threads: u32,
         args: [u64; 6],
+        correction: u64,
+    ) -> ResultOf<()> {
+        self.submit(kernel, blocks, threads, args, correction, null_mut())
+    }
+    fn submit(
+        &self,
+        kernel: Handle,
+        blocks: u32,
+        threads: u32,
+        args: [u64; 6],
         mut correction: u64,
+        stream: Handle,
     ) -> ResultOf<()> {
         let [mut x, mut y, n, mut flag, mut meta, mut grad] = args;
         let mut count = n as u32;
@@ -120,7 +168,7 @@ impl Driver {
             1,
             1,
             0,
-            null_mut(),
+            stream,
             params.as_mut_ptr(),
             null_mut()
         ));
@@ -171,7 +219,8 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
         }
         limits[id].push(limit);
     }
-    let driver = Driver::load(library(&["libcuda.so.1"])?)?;
+    let libcuda = library(&["libcuda.so.1"])?;
+    let driver = Driver::load(libcuda)?;
     call!(driver.cuInit(0));
     let mut device = 0;
     call!(driver.cuDeviceGet(&mut device, 0));
@@ -256,9 +305,22 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
             adj_offsets[id] = total;
             total += volume(&resolve(SLOTS[id], &env)?)?;
         }
-        for &(name, id) in PASSES {
-            let kernel = driver.function(module, &CString::new(name).unwrap())?;
-            passes.push((kernel, volume(&resolve(SLOTS[id], &env)?)?));
+        let tiles = std::env::var("TESSERA_GPU_TILES").unwrap_or_default();
+        for (index, &(name, id)) in PASSES.iter().enumerate() {
+            let shape = resolve(SLOTS[id], &env)?;
+            let len = volume(&shape)?;
+            let mut blocks = len.div_ceil(256);
+            let mut symbol = name.to_owned();
+            if let Some(&(_, src, axis)) = TILES.iter().find(|t| t.0 == index)
+                && tiles != "0"
+                && (tiles == "1"
+                    || (shape[0] >= 16 && shape[1] >= 16 && table[src][axis + 2] >= 16))
+            {
+                blocks = shape[0].div_ceil(16) * shape[1].div_ceil(16);
+                symbol = format!("tile_{name}");
+            }
+            let kernel = driver.function(module, &CString::new(symbol).unwrap())?;
+            passes.push((kernel, len, blocks as u32));
         }
     }
     let grad = if GRAD {
@@ -295,25 +357,86 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
     };
     // Optional event boundaries are enabled only in a separate diagnostic
     // run after the normal --bench measurements.
-    let dispatch = |count: usize, events: &[Handle]| -> ResultOf<()> {
-        for (i, &(kernel, len)) in passes[..count].iter().enumerate() {
-            if !events.is_empty() {
-                call!(driver.cuEventRecord(events[i], null_mut()));
+    let mut incremental = Vec::new();
+    let position = if session && CACHE_INPUT.is_some() {
+        for (index, &(name, id)) in PASSES[..PREDICTION_PASSES].iter().enumerate() {
+            let function =
+                driver.function(module, &CString::new(format!("append_{name}")).unwrap())?;
+            let len = table[id][if CACHE_COLUMNS.contains(&index) { 2 } else { 3 }] as usize;
+            incremental.push((function, len, len.div_ceil(256) as u32));
+        }
+        driver.alloc(4)?
+    } else {
+        0
+    };
+    let dispatch =
+        |count: usize, events: &[Handle], stream: Handle, append: bool| -> ResultOf<()> {
+            let kernels = if append { &incremental } else { &passes };
+            for (i, &(kernel, len, grid)) in kernels[..count].iter().enumerate() {
+                if !events.is_empty() {
+                    call!(driver.cuEventRecord(events[i], null_mut()));
+                }
+                if len > 0 {
+                    driver.submit(
+                        kernel,
+                        grid,
+                        256,
+                        [
+                            input,
+                            out,
+                            len as u64,
+                            flag,
+                            metadata,
+                            if append { position } else { grad },
+                        ],
+                        0,
+                        stream,
+                    )?;
+                }
             }
-            if len > 0 {
-                driver.launch(
-                    kernel,
-                    len.div_ceil(256) as u32,
-                    256,
-                    [input, out, len as u64, flag, metadata, grad],
-                )?;
+            Ok(())
+        };
+    let mode = std::env::var("TESSERA_GPU_GRAPH").unwrap_or_default();
+    let graphs = if NETWORK && (session || bench) && mode != "0" {
+        match Graphs::load(libcuda) {
+            Ok(api) => Some(api),
+            Err(e) if mode == "1" => return Err(e),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let capture = |count: usize, append: bool| -> ResultOf<Option<Replay<'_>>> {
+        if let Some(api) = &graphs
+            && count > 0
+        {
+            match api.capture(|stream| dispatch(count, &[], stream, append)) {
+                Ok(exec) => return Ok(Some(exec)),
+                Err(e) if mode == "1" => return Err(e),
+                Err(e) => eprintln!("GPU graph unavailable: {e}; using direct launches"),
             }
         }
-        Ok(())
+        Ok(None)
     };
-    let predict = || -> ResultOf<()> {
+    let forward = capture(PREDICTION_PASSES, false)?;
+    let training = capture(passes.len(), false)?;
+    let next = capture(incremental.len(), true)?;
+    let run = |count, exec: &Option<Replay<'_>>, append: bool| -> ResultOf<()> {
+        if let Some(Replay(api, handle)) = exec {
+            call!(api.cuGraphLaunch(*handle, null_mut()));
+            Ok(())
+        } else {
+            dispatch(count, &[], null_mut(), append)
+        }
+    };
+    let predict = |row: Option<u32>| -> ResultOf<()> {
         call!(driver.cuMemsetD32_v2(flag, 0, 1));
-        dispatch(PREDICTION_PASSES, &[])?;
+        if let Some(r) = row {
+            call!(driver.cuMemcpyHtoD_v2(position, (&raw const r).cast(), 4));
+            run(incremental.len(), &next, true)?;
+        } else {
+            run(PREDICTION_PASSES, &forward, false)?;
+        }
         let mut bad = 0u32;
         call!(driver.cuMemcpyDtoH_v2((&raw mut bad).cast(), flag, 4));
         if bad != 0 {
@@ -328,7 +451,7 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
         if total > 0 {
             call!(driver.cuMemsetD32_v2(grad, 0, total * size / 4));
         }
-        dispatch(passes.len(), &[])?;
+        run(passes.len(), &training, false)?;
         if let Some(Gemm(lib, handle)) = &blas
             && n > 0
             && meta[1] > 0
@@ -457,7 +580,7 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
                 if total > 0 {
                     call!(driver.cuMemsetD32_v2(grad, 0, total * size / 4));
                 }
-                dispatch(passes.len(), &events)?;
+                dispatch(passes.len(), &events, null_mut(), false)?;
                 let end = events[passes.len()];
                 call!(driver.cuEventRecord(end, null_mut()));
                 call!(driver.cuEventSynchronize(end));

@@ -50,15 +50,18 @@ def corpus(path=None):
     return alphabet, encoded[:split], encoded[split:], hashlib.sha256(text.encode()).hexdigest()
 
 
-def shapes(v):
-    head = [(D, H)] * 3 + [(H, D)]
-    return [(v, D), (T, D)] + head * 2 + [(D, F), (F, D), (D, v)]
+def shapes(v, stacked=False):
+    d, f, heads, depth = (128, 384, 4, 2) if stacked else (D, F, 2, 1)
+    head = [(d, H)] * 3 + [(H, d)]
+    block = head * heads + [(d, f), (f, d)]
+    return [(v, d), (T, d)] + block * depth + [(d, v)]
 
 
-def initial(v):
+def initial(v, stacked=False):
     rng = random.Random(73)
-    return [[rng.gauss(0, 0.10 if i != 1 else 0.02) for _ in range(m * n)]
-            for i, (m, n) in enumerate(shapes(v))]
+    sigma = 0.045 if stacked else 0.10
+    return [[rng.gauss(0, sigma if i != 1 else 0.02) for _ in range(m * n)]
+            for i, (m, n) in enumerate(shapes(v, stacked))]
 
 
 def window(train, step):
@@ -82,12 +85,13 @@ def sample(alphabet, predict, prompt, count, temperature, seed=91):
 
 
 class Decoder:
-    def __init__(self, binary, alphabet):
+    def __init__(self, binary, alphabet, stacked=False):
         self.alphabet = alphabet
-        self.dims = f"t={T},d={D},v={len(alphabet)},f={F}"
+        layout = shapes(len(alphabet), stacked)
+        self.dims = f"t={T},d={layout[0][1]},v={len(alphabet)},f={layout[-2][0]}"
         self.proc = subprocess.Popen([Path(binary).resolve(), "--session", "--dims", self.dims],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        params = initial(len(alphabet))
+        params = initial(len(alphabet), stacked)
         self.send("load " + "0 " * (2 * T) + " ".join(str(x) for p in params for x in p))
 
     def send(self, line):
@@ -110,8 +114,14 @@ class Decoder:
             losses.append(float(self.send("loss")) / T)
         return statistics.mean(losses)
 
-    def generate(self, prompt, count, temperature, seed=91):
+    def generate(self, prompt, count, temperature, seed=91, cache=True):
+        previous = None
         def predict(inputs, row):
+            nonlocal previous
+            incremental = cache and previous is not None and row == previous + 1
+            previous = row
+            if incremental:
+                return json.loads(self.send(f"append {row} {inputs[row]}"))
             self.send("set 0 " + " ".join(map(str, inputs)))
             return json.loads(self.send(f"logits {row}"))
         return sample(self.alphabet, predict, prompt, count, temperature, seed)
@@ -125,6 +135,8 @@ class Decoder:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--stacked", action="store_true", help="use the stacked.tes architecture")
+    parser.add_argument("--no-cache", action="store_true", help="recompute all positions for every character")
     parser.add_argument("--text", type=Path, help="local UTF-8 corpus; default downloads Alice once")
     parser.add_argument("--steps", type=int, default=10000)
     parser.add_argument("--resume", type=Path)
@@ -138,7 +150,8 @@ def main():
     alphabet, train, valid, digest = corpus(args.text)
     if not args.prompt or set(args.prompt) - set(alphabet):
         parser.error("choose a nonempty prompt using characters from the normalized corpus")
-    model = Decoder(args.binary, alphabet)
+    model = Decoder(args.binary, alphabet, args.stacked)
+    rate = 0.0006 if args.stacked else RATE
     try:
         start = 0
         if args.resume:
@@ -147,7 +160,7 @@ def main():
                 raise ValueError("checkpoint corpus or vocabulary mismatch")
             model.send("restore " + checkpoint["state"])
             start = int(checkpoint["state"].split()[1])
-        print(model.dims, "parameters", sum(m*n for m, n in shapes(len(alphabet))),
+        print(model.dims, "parameters", sum(m*n for m, n in shapes(len(alphabet), args.stacked)),
               "train", len(train), "validation", len(valid))
         elapsed = 0.
         for step in range(start, start + args.steps + 1):
@@ -158,14 +171,14 @@ def main():
                 break
             now = time.perf_counter()
             model.batch(window(train, step))
-            model.send(f"adamw 1 {RATE}")
+            model.send(f"adamw 1 {rate}")
             elapsed += time.perf_counter() - now
         if elapsed:
             print(f"training_chars_s={T*args.steps/elapsed:.1f}")
         if args.save:
             state = dict(corpus=digest, alphabet=alphabet, state=model.send("snapshot"))
             args.save.write_text(json.dumps(state) + "\n")
-        sample, speed = model.generate(args.prompt, args.chars, args.temperature)
+        sample, speed = model.generate(args.prompt, args.chars, args.temperature, cache=not args.no_cache)
         print(f"generation_chars_s={speed:.1f}\n{sample}")
     finally:
         model.close()

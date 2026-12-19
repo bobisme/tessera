@@ -108,7 +108,9 @@ impl Session<'_> {
     // weights so a restored session can immediately reproduce the next step.
     fn layout(&self) -> String {
         // Non-cryptographic compatibility tag for this generated program.
-        let description = format!("{PTX}{:?}{TARGETS:?}{PASSES:?}{SLOTS:?}", self.inputs);
+        // Optional execution variants preserve the reference graph.
+        let reference = PTX.split("\n// optional variants\n").next().unwrap();
+        let description = format!("{reference}{:?}{TARGETS:?}{PASSES:?}{SLOTS:?}", self.inputs);
         let tag = description.bytes().fold(14695981039346656037u64, |h, b| {
             (h ^ b as u64).wrapping_mul(1099511628211)
         });
@@ -312,7 +314,7 @@ impl Session<'_> {
         &mut self,
         launch: impl Fn(bool) -> ResultOf<u64>,
         download: impl Fn(u64, &mut [Scalar]) -> ResultOf<Scalar>,
-        predict: impl Fn() -> ResultOf<()>,
+        predict: impl Fn(Option<u32>) -> ResultOf<()>,
     ) -> ResultOf<()> {
         use std::io::{BufRead, Write};
         let mut stdout = std::io::stdout().lock();
@@ -322,6 +324,7 @@ impl Session<'_> {
                 .map_err(|e| e.to_string())
         };
         reply("ready")?;
+        let mut next_row = 0u64;
         let index = |s: &str| {
             s.parse::<usize>()
                 .map_err(|_| "expected zero-based input index".to_string())
@@ -334,6 +337,9 @@ impl Session<'_> {
             if cmd == "quit" && arg.is_none() {
                 reply("bye")?;
                 break;
+            }
+            if matches!(cmd, "restore" | "set" | "step" | "adamw") {
+                next_row = 0;
             }
             let result = (|| -> ResultOf<String> {
                 match (cmd,arg){
@@ -354,17 +360,32 @@ impl Session<'_> {
                     }
                     ("get",Some(s)) if words.next().is_none()=>self.get(index(s)?),
                     ("set",Some(s))=>self.set(index(s)?,&parse_values(words)?),
-                    ("logits",index)=>{
+                    ("logits"|"append",index)=>{
                         let [ptr,_,rows,cols]=self.logits.ok_or("expected final crossEntropy")?;
                         if rows==0{return Err("empty sequence".into())}
                         let row=match index{
-                            Some(s) if words.next().is_none()=>s.parse::<u64>().map_err(|_|"expected logits row")?,
-                            None=>rows-1,
+                            Some(s)=>s.parse::<u64>().map_err(|_|"expected logits row")?,
+                            None if cmd=="logits"=>rows-1,
                             _=>return Err("expected logits [ROW]".into())
                         };
                         if row>=rows{return Err("logits row out of range".into())}
-                        if self.cached.is_none(){predict()?;}
                         let driver=self.driver;
+                        if cmd=="append"{
+                            let id=CACHE_INPUT.ok_or("graph does not support incremental decoding")?;
+                            if row!=0 && row!=next_row{return Err("expected contiguous append after logits or append".into())}
+                            let value=words.next().ok_or("expected append ROW TOKEN")?.parse::<Scalar>().map_err(|_|"invalid token")?;
+                            if words.next().is_some(){return Err("expected append ROW TOKEN".into())}
+                            for &limit in &self.limits[id]{token(value.real(),limit)?;}
+                            let (address,len)=self.slice(id)?;
+                            if row>=len as u64{return Err("token row out of range".into())}
+                            self.cached=None;
+                            call!(driver.cuMemcpyHtoD_v2(address+row*4,(&raw const value).cast(),4));
+                            predict(Some(row as u32))?;
+                        }else{
+                            if words.next().is_some(){return Err("expected logits [ROW]".into())}
+                            if self.cached.is_none(){predict(None)?;}
+                        }
+                        next_row=row+1;
                         let mut values=vec![Scalar::default();cols as usize];
                         call!(driver.cuMemcpyDtoH_v2(values.as_mut_ptr().cast(),ptr+row*cols*4,cols as usize*4));
                         Ok(Tensor::new(vec![cols as usize],values)?.to_string())
@@ -380,7 +401,10 @@ impl Session<'_> {
             })();
             match result {
                 Ok(s) => reply(&s)?,
-                Err(e) => reply(&format!("error: {e}"))?,
+                Err(e) => {
+                    next_row = 0;
+                    reply(&format!("error: {e}"))?;
+                }
             }
         }
         Ok(())

@@ -450,6 +450,16 @@ fn decoder_device() {
     }
     assert_eq!(s.send("logits 1"), prefix);
     assert_eq!(s.send("set 0 0 1 0 0"), "ok");
+    assert!(s.send("append 2 2").starts_with("error:"));
+    assert!(s.send("append 0 3").starts_with("error:"));
+    assert_eq!(s.send("append 0 0"), s.send("logits 0"));
+    assert_eq!(s.send("append 1 1"), prefix);
+    let third = s.send("append 2 2");
+    let fourth = s.send("append 3 1");
+    assert_eq!(third, s.send("logits 2"));
+    assert_eq!(fourth, s.send("logits 3"));
+    assert_eq!(numbers(&s.send("run")), grad);
+    assert_eq!(s.send("set 0 0 1 0 0"), "ok");
     assert_eq!(s.send("logits 1"), prefix);
     let initial = s.send("loss").parse::<f32>().unwrap();
     assert_eq!(s.send("adamw 20 0.005"), "ok 20");

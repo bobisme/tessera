@@ -144,6 +144,7 @@ inputs in signature order. After `ready`, each nonempty line gets one reply.
 | `step COUNT RATE` | Update all returned `grad` targets 1–10,000 times using a positive finite learning rate. |
 | `adamw COUNT RATE` | Update all F32 gradient targets using AdamW and the same count limits. |
 | `logits [ROW]` | Read one row of the scores feeding a final `sum (crossEntropy(...))`. Defaults to the last row. |
+| `append ROW TOKEN` | Set a token and return its scores in a supported causal F32 graph. Start at row zero or continue immediately after `logits ROW` or `append ROW TOKEN` with the next row. |
 | `snapshot` | Return one text line containing the F32 training state. |
 | `restore STATE` | Load a snapshot into an initialized session of the same program and shape. |
 | `quit` | Reply `bye` and release the context. |
@@ -236,8 +237,7 @@ updates run in Tessera's generated executable. The host computes two
 AdamW bias corrections once per step. After an input change, `logits`
 runs just the forward passes through the scores and downloads one row.
 It skips cross-entropy and reverse mode. It can reuse scores from a
-cached gradient. Generation still recomputes the fixed context for
-each new character.
+cached gradient. The original character driver uses full-context inference.
 
 ### F32 sequence operations
 
@@ -315,6 +315,43 @@ PyTorch is used only by the [optional comparison](performance/gpu/decoder_bench.
 For dense gradient programs, `--bench` also reports CUDA event timings
 for individual generated passes on stderr. These come from separate
 instrumented launches. Use the uninstrumented resident time for totals.
+
+## Stacked decoder and incremental generation
+
+The [larger example](examples/stacked.tes) has two blocks, four 16-wide
+heads per block, 128 residual channels and a 384-wide feed-forward layer.
+It uses 41 inputs including 39 trainable tensors. With the Alice vocabulary
+this gives 285,184 parameters. The driver selects a learning rate of 0.0006.
+
+```sh
+target/debug/tessera build examples/stacked.tes --target cuda-tree -o target/stacked
+python3 examples/decoder.py target/stacked --stacked --steps 10000 --save target/stacked-10k.json
+python3 examples/decoder.py target/stacked --stacked --resume target/stacked-10k.json --steps 10000 --save target/stacked-20k.json
+python3 examples/decoder.py target/stacked --stacked --resume target/stacked-20k.json --steps 0 --prompt "the rabbit "
+```
+
+Both decoders use `append` by default. The compiler tracks which rows and
+transposed columns depend on a token. An attention reduction over positions
+requires a causal mask. Each append computes the new query, key and value
+and reuses earlier keys and values in the existing device buffers. Only
+the requested prefix is evaluated and checked. An append changes the
+input like `set` and invalidates gradients; a numerical error requires a
+fresh prefix and can leave the new token in place. `set`, updates, restore
+and errors invalidate continuation. Once the 96-character window slides,
+learned positions change, so the driver recomputes all rows. Use `--no-cache`
+to recompute every time or to run an older executable.
+
+Dense F32 products and their pullbacks use 16×16 shared-memory tiles
+when all three dimensions are at least 16. Set `TESSERA_GPU_TILES=0` to
+disable tiling or `=1` to force it even for small dimensions. The inner
+loop retains separate rounded products and ordered additions. Dense
+sessions and benchmarks try driver graph capture for the evaluation
+passes, with direct launches as fallback. `TESSERA_GPU_GRAPH=0` disables
+capture; `=1` requires it. Updates, backups and error checks stay outside
+the captured passes. The CPU build and runtime require no CUDA libraries.
+The [measurements](performance/gpu/README.md#decoder-optimizations-spikes-106109)
+check equivalence on two models. These checks do not prove PTX correctness,
+stream ordering or the compiler's prefix analysis.
 
 ## Verification
 
