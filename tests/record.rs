@@ -10,7 +10,7 @@ fn check_shared_proofs() {
     let s = synthesize(SUMMARY).unwrap();
     std::fs::write(&path, s.source).unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["check", "--explain-reuse"])
+        .args(["check", "--fresh", "--explain-reuse"])
         .arg(path)
         .output()
         .unwrap();

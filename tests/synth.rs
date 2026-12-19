@@ -71,6 +71,7 @@ fn emits_only_after_requested_checks() {
 #[ignore = "requires Lean 4.36.0"]
 fn verifies_selected_plan_and_runs_sample() {
     let out = cli()
+        .arg("--fresh")
         .args([
             "examples/smallest-three.spec",
             "--input",
@@ -99,7 +100,7 @@ fn verifies_selected_plan_and_runs_sample() {
 fn synthesized_plans_share_receipts() {
     let dir = tempfile::tempdir().unwrap();
     let mut check = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
-    check.args(["check", "--explain-reuse"]);
+    check.args(["check", "--fresh", "--explain-reuse"]);
     for k in [0, 1, 2, 3, 4, 16, 17, 64] {
         for kind in ["smallest", "largest"] {
             for order in ["nondecreasing", "nonincreasing"] {

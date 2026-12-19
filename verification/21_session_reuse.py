@@ -93,7 +93,7 @@ def mixed(process, path, changes):
 
 def session(exe, experiment, *args):
     with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
-        [exe, "check", "--batch", "--explain-reuse"],
+        [exe, "check", "--batch", "--fresh", "--explain-reuse"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     ) as child:
         experiment(child, Path(tmp) / "edit.tes", *args)

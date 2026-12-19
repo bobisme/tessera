@@ -129,7 +129,7 @@ fn exported_template_checks_new_claims_and_reuses_only_matching_quotas() {
     );
     std::fs::write(&template, out.stdout).unwrap();
     let mut check = cli();
-    check.args(["check", "--explain-reuse"]);
+    check.args(["check", "--fresh", "--explain-reuse"]);
     for k in [7, 13] {
         let goal = dir.path().join(format!("low{k}.spec"));
         std::fs::write(

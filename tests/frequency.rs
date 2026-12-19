@@ -6,7 +6,7 @@ const TOP: &str = include_str!("../examples/frequent-three.spec");
 fn universal_frequency_receipt_across_quotas() {
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
-    cmd.args(["check", "--explain-reuse"]);
+    cmd.args(["check", "--fresh", "--explain-reuse"]);
     for k in [3, 7, 17] {
         let s = synthesize(&TOP.replace('3', &k.to_string())).unwrap();
         let path = dir.path().join(format!("rank{k}.tes"));

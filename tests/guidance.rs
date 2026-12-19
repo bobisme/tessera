@@ -124,7 +124,7 @@ fn expanded_proof() {
     let path = dir.path().join("expanded.tes");
     std::fs::write(&path, s.source).unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .args(["check", "--explain-reuse"])
+        .args(["check", "--fresh", "--explain-reuse"])
         .arg(path)
         .output()
         .unwrap();

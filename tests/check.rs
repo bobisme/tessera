@@ -184,6 +184,7 @@ fn batch_lean_and_recovery() {
     let mut child = cli()
         .arg("--batch")
         .arg("--explain-reuse")
+        .arg("--fresh")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

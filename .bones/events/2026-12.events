@@ -386,3 +386,6 @@
 1797666437093295	tessera-dni	itc:AQ		item.move	bn-1lj	{"state":"doing"}	blake3:6I8SI8uwf_V2wZMmdIZj584cOFoxgxpORf8FKYEu_t4
 1797666437108301	tessera-dni	itc:AQ		item.assign	bn-1lj	{"action":"assign","agent":"tessera-dni"}	blake3:y9gielBBpQiUVUTXuclzTziAQDKlP5jkPU431q-X5zw
 1797666443364583	tessera-dni	itc:AQ		item.move	bn-2m1	{"reason":"Keyed local evidence binds both binaries, version, sysroot, embedded sources and generated Lean. Tested wrong key, environment, statement and disallowed axioms.","state":"done"}	blake3:8KqR5j_rV0g2k5fq-aWjxSTA5zs1qTOU_TnT9c9kcPo
+1797666491683205	tessera-dni	itc:AQ		item.move	bn-8ep	{"state":"doing"}	blake3:q64UtsMglbwHHXr_z844rrm8ayEPVjCOCe-IJpZH3WY
+1797666491690547	tessera-dni	itc:AQ		item.assign	bn-8ep	{"action":"assign","agent":"tessera-dni"}	blake3:D3xbcnUx-FO0ET0qTGxJ5y0IuqUx6C2IjAvs3ZdwkVs
+1797666511976884	tessera-dni	itc:AQ		item.move	bn-1lj	{"reason":"CLI check, synth and learn use lazy persistent verification; --fresh bypasses reads. Plain and TTY reports distinguish disk evidence and in-session reuse.","state":"done"}	blake3:mikEj8uDBGdeOYTsYdiO3YnQqVxHuVUBQ4KPCRffAeI

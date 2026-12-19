@@ -4,7 +4,7 @@ mod worker;
 use terminal::Terminal;
 use tessera::verification::Session;
 
-const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
+const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
 
 fn load(path: &str) -> Result<tessera::Graph, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
@@ -16,6 +16,7 @@ fn check(args: &[String]) -> Result<(), String> {
     let mut batch = false;
     let mut proof = true;
     let mut explain = false;
+    let mut fresh = false;
     let mut find_failure = false;
     let mut input = None;
     let mut reference = None;
@@ -25,6 +26,7 @@ fn check(args: &[String]) -> Result<(), String> {
             "--batch" => batch = true,
             "--no-lean" => proof = false,
             "--explain-reuse" => explain = true,
+            "--fresh" if !fresh => fresh = true,
             "--find-failure" => find_failure = true,
             "--input" if input.is_none() => input = Some(args.next().ok_or(CHECK_USAGE)?),
             "--against" if reference.is_none() => {
@@ -36,12 +38,12 @@ fn check(args: &[String]) -> Result<(), String> {
     }
     if batch != files.is_empty()
         || (batch && input.is_some_and(|s| s == "-"))
-        || (explain && !proof)
+        || ((explain || fresh) && !proof)
     {
         return Err(CHECK_USAGE.into());
     }
     let input = input.map(|s| read_input(s)).transpose()?;
-    let mut session = Session::new(worker::LeanBackend::default());
+    let mut session = Session::new(worker::LeanBackend::persistent(fresh));
     let mut failures = 0;
     let ui = Terminal::stdout();
     let mut one = |path: &str| {
@@ -99,10 +101,27 @@ fn check(args: &[String]) -> Result<(), String> {
                         let reused = report
                             .receipts
                             .iter()
-                            .filter(|r| r.issued_on != report.revision && !r.claim.is_contract())
+                            .filter(|r| {
+                                (r.issued_on != report.revision || r.cached_id.is_some())
+                                    && !r.claim.is_contract()
+                            })
                             .count();
+                        let disk = report
+                            .receipts
+                            .iter()
+                            .filter(|r| {
+                                !r.claim.is_contract()
+                                    && r.cached_id.is_some()
+                                    && r.issued_on == report.revision
+                            })
+                            .count();
+                        let action = if disk > 0 {
+                            format!("confirmed ({disk} from disk)")
+                        } else {
+                            "checked".into()
+                        };
                         ui.success(&format!(
-                            "Lean: checked ordered prefixes and strict failure (list model only; {reused} reused)."
+                            "Lean: {action} ordered prefixes and strict failure (list model only; {reused} reused)."
                         ));
                     }
                     if explain {
@@ -113,7 +132,7 @@ fn check(args: &[String]) -> Result<(), String> {
                     ui.failure(&format!(
                         "Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip."
                     ));
-                    session = Session::new(worker::LeanBackend::default());
+                    session = Session::new(worker::LeanBackend::persistent(fresh));
                     failed = true;
                 }
             }
@@ -177,13 +196,16 @@ fn discover(dir: &str) -> Result<(usize, tessera::Discovery), String> {
 }
 
 fn learn(args: &[String]) -> Result<ExitCode, String> {
-    const USAGE: &str = "usage: tessera learn DIR [--source NAME | --lean NAME] [--no-lean]";
+    const USAGE: &str =
+        "usage: tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]";
+    let mut fresh = false;
     let mut emit_lean = false;
     let mut args = args.iter();
     let (mut dir, mut selected, mut proof) = (None, None, true);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--no-lean" if proof => proof = false,
+            "--no-lean" if proof && !fresh => proof = false,
+            "--fresh" if proof && !fresh => fresh = true,
             "--source" | "--lean" if selected.is_none() => {
                 emit_lean = arg == "--lean";
                 selected = Some(args.next().ok_or(USAGE)?);
@@ -204,7 +226,7 @@ fn learn(args: &[String]) -> Result<ExitCode, String> {
         .transpose()?;
     let library = d.library()?;
     if emit_lean {
-        if !proof {
+        if !proof || fresh {
             return Err(USAGE.into());
         }
         let h = selected.ok_or(USAGE)?;
@@ -225,7 +247,7 @@ fn learn(args: &[String]) -> Result<ExitCode, String> {
     }
     let report = if proof {
         Some(
-            Session::new(worker::LeanBackend::default())
+            Session::new(worker::LeanBackend::persistent(fresh))
                 .certify(&library)
                 .map_err(|e| {
                     format!("Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip.")
@@ -258,7 +280,8 @@ fn learn(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn synth(args: &[String]) -> Result<ExitCode, String> {
-    const USAGE: &str = "usage: tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean]";
+    const USAGE: &str = "usage: tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh]";
+    let mut fresh = false;
     let mut corpus = None;
     let mut imports = vec![];
     let mut path = None;
@@ -281,7 +304,8 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
                 }
                 imports.push((name, file));
             }
-            "--no-lean" if proof => proof = false,
+            "--no-lean" if proof && !fresh => proof = false,
+            "--fresh" if proof && !fresh => fresh = true,
             "--input" if sample.is_none() => sample = Some(args.next().ok_or(USAGE)?.as_str()),
             file if path.is_none() && (file == "-" || !file.starts_with('-')) => path = Some(file),
             _ => return Err(USAGE.into()),
@@ -315,7 +339,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         .map_err(|e| format!("Sample failed: {e}"))?;
     let report = if proof {
         Some(
-            Session::new(worker::LeanBackend::default())
+            Session::new(worker::LeanBackend::persistent(fresh))
                 .check(&s.graph)
                 .map_err(|e| {
                     format!("Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip.")
@@ -367,7 +391,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     if !(2..=3).contains(&args.len())
         || !matches!(args[0].as_str(), "run" | "inspect" | "plan" | "suggest")
     {

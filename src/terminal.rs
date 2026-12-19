@@ -279,7 +279,9 @@ impl Terminal {
             if scopes.is_empty() {
                 continue;
             }
-            let action = if receipt.issued_on == r.revision {
+            let action = if receipt.issued_on == r.revision && receipt.cached_id.is_some() {
+                "reused from disk:"
+            } else if receipt.issued_on == r.revision {
                 "checked"
             } else {
                 "reused"
@@ -364,8 +366,14 @@ impl Terminal {
                         String::new()
                     };
                     self.success(&format!(
-                        "{} checked {} (prefix list model){detail}.",
-                        receipt.evidence.checker, receipt.evidence.rule
+                        "{} {} {} (prefix list model){detail}.",
+                        receipt.evidence.checker,
+                        if receipt.cached_id.is_some() {
+                            "reused from disk:"
+                        } else {
+                            "checked"
+                        },
+                        receipt.evidence.rule
                     ));
                 }
             }
@@ -484,18 +492,23 @@ impl Terminal {
             r.sites.len()
         );
         println!(
-            "     {} retained · {} restored · {} checked · {} inactive",
+            "     {} retained · {} restored · {} checked · {} from disk · {} inactive",
             r.retained,
             r.restored,
             r.checked,
+            r.cached,
             r.inactive.len()
         );
         for receipt in &r.receipts {
             let e = &receipt.evidence;
             println!(
-                "     {}  {} · checked on revision {}",
+                "     {}  {} · {} on revision {}",
                 self.paint(OK, "✓"),
                 receipt.claim,
+                receipt
+                    .cached_id
+                    .as_ref()
+                    .map_or_else(|| "checked".into(), |id| format!("loaded {id} from disk")),
                 receipt.issued_on
             );
             println!("        {} · {}", e.checker, e.rule);

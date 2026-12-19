@@ -48,7 +48,7 @@ fn cli_emits_portable_source() {
 fn helper_boundaries_preserve_proof_reuse() {
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
-    cmd.args(["check", "--explain-reuse"]);
+    cmd.args(["check", "--fresh", "--explain-reuse"]);
     for k in [2, 3, 16] {
         let mut lib = tessera::Library::default();
         let target = TARGET.replace('3', &k.to_string());
