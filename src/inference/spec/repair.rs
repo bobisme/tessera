@@ -19,6 +19,24 @@ pub struct Repair {
 /// Extend promises only. Neither the input domain nor the implementation
 /// participates in choosing the intended answer.
 pub fn repair(source: &str) -> Result<(Specification, Vec<Repair>), String> {
+    if crate::quantile::present(source) {
+        let report = crate::quantile::refine(source, &[])?;
+        let options = report
+            .alternatives
+            .into_iter()
+            .map(|a| {
+                let upper = a.program.graph.rank_goal()?.upper;
+                Ok(Repair {
+                    additions: a.additions,
+                    keeps: if upper { Kept::B } else { Kept::A },
+                    reason: a.program.reason,
+                    inferred_on_return: None,
+                    counterexample: None,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        return Ok((report.original, options));
+    }
     let mut g = interface(source)?;
     let original = classify(&g)?;
     let Specification::Ambiguous {

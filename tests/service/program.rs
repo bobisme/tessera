@@ -301,6 +301,45 @@ fn relational_distance_program() {
     replay(&r);
 }
 
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn quantile_intent_and_independent_proof() {
+    let mut c = Client::start("serve", true);
+    let spec = include_str!("../../examples/median.spec");
+    let mut last = Value::Null;
+    for (answer, value) in [(0, 4), (1, 6)] {
+        let q = c.call(METHOD, json!({"spec":spec,"export":true}));
+        assert_eq!(q["input"], json!([0, 1]));
+        let mut a = resume(&q, "answer");
+        a["output"] = json!([42]);
+        assert!(c.rpc(METHOD, a.clone()).get("error").is_some());
+        a["output"] = json!([answer]);
+        let review = c.call(METHOD, a);
+        assert_eq!(review["status"], "approval");
+        assert_eq!(review["additions"].as_array().unwrap().len(), 1);
+        let r = c.call(METHOD, resume(&review, "approve"));
+        assert_eq!(r["evidence"]["scope"], "quantile");
+        assert_eq!(r["spec"], review["spec"]);
+        let result = c.call(
+            "tessera/run",
+            json!({"revision":r["revision"],"input":[8,2,6,4]}),
+        );
+        assert_eq!(result["fields"], json!([["result", value]]));
+        let info = c.call("tessera/inspectGraph", json!({"revision":r["revision"]}));
+        assert_eq!(info["quantileCertified"], true);
+        assert_eq!(info["selectionCertified"], false);
+        let bad = r["text"].as_str().unwrap().replace("1/2", "1/3");
+        assert!(
+            c.rpc("tessera/open", json!({"text":bad,"certify":"quantile"}))
+                .get("error")
+                .is_some()
+        );
+        last = r;
+    }
+    c.finish();
+    replay(&last);
+}
+
 fn replay(r: &Value) {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
@@ -325,6 +364,9 @@ fn replay(r: &Value) {
     .unwrap();
     run(&["-o", "StableTop.olean", "StableTop.lean"]);
     for key in ["certificate", "equivalenceCertificate"] {
+        if key == "equivalenceCertificate" && r["revision"] == r["baseline"] {
+            continue;
+        }
         std::fs::write(dir.path().join("Replay.lean"), r[key].as_str().unwrap()).unwrap();
         run(&["Replay.lean"]);
     }
