@@ -521,3 +521,44 @@ fn editor_reads_typed_composite_and_specification_documents() {
     assert!(hover.contains("Revision"), "{hover}");
     c.finish();
 }
+
+#[test]
+fn editor_navigates_and_renames_names() {
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let uri = "file:///stats.tes";
+    let text = "mean ← sum ÷ length\nvariance(xs) ←\n  μ ← mean xs  # μ\n  mean ((xs - μ)²)\nstats ← ⟨mean: mean ∥ variance: variance⟩\n";
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":7,"text":text}}),
+    );
+    c.read();
+    let at = |line, character| json!({"textDocument":{"uri":uri},"position":{"line":line,"character":character}});
+    // `μ` is one UTF-16 unit; the call to mean on line 2 starts at 6.
+    let def = c.call("textDocument/definition", at(2, 7));
+    assert_eq!(
+        def["range"]["start"],
+        json!({"line":0,"character":0}),
+        "{def}"
+    );
+    let refs = c.call("textDocument/references", at(0, 1));
+    assert_eq!(refs.as_array().unwrap().len(), 4, "{refs}");
+    let local = c.call("textDocument/documentHighlight", at(3, 14));
+    assert_eq!(local.as_array().unwrap().len(), 2, "{local}");
+    assert_eq!(local[0]["kind"], 3);
+    assert_eq!(
+        c.call("textDocument/prepareRename", at(4, 10))["placeholder"],
+        Value::Null,
+        "field keys are not renameable"
+    );
+    let mut p = at(0, 0);
+    p["newName"] = json!("average");
+    let edit = c.call("textDocument/rename", p.clone());
+    let change = &edit["documentChanges"][0];
+    assert_eq!(change["textDocument"]["version"], 7);
+    assert_eq!(change["edits"].as_array().unwrap().len(), 4, "{edit}");
+    p["newName"] = json!("variance");
+    assert_eq!(c.rpc("textDocument/rename", p)["error"]["code"], -32803);
+    c.finish();
+}

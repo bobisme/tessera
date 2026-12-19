@@ -643,6 +643,17 @@ The formatter changes whitespace only. It puts single spaces around `←`, `→`
 
 Contract clauses are only trimmed, with runs of blanks collapsed, because several contract readers compare words. The formatter checks that its output has the same tokens on the same lines, the same comments and the same definition and binding lines as the input. If any of that differs it leaves the file unchanged and reports an error. `tessera lsp` offers the same formatting to editors, including for buffers that do not parse yet.
 
+## Rename a name
+
+```sh
+tessera rename examples/analyze.tes mean average   # a name declared once
+tessera rename examples/analyze.tes 5:3 centre     # LINE:COLUMN, from 1
+```
+
+Rename works on definitions, parameters, local bindings and `∑` index variables. It follows the parser's scoping: a local hides a definition of the same name from its binding onward, and index variables end with their field or line. Record field keys, field access, `einsum` and `reshape` brackets, keyword arguments such as `keysByCount(desc)` and comments are left alone. Renaming a record field would change the program's output, so it is not offered. Signatures and scoped contract clauses such as `ensures pick.result …` follow a renamed definition.
+
+The new name must be a valid name that is not a builtin and is not already declared anywhere in the file. Rename then checks that the program infers the same types and plan as before. If anything differs, it renames nothing and reports an error. `tessera lsp` offers the same rename, plus go to definition, references and highlighting of every use of the name under the cursor.
+
 ## Two ways to write Day 1
 
 ```tessera

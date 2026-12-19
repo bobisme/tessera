@@ -12,6 +12,7 @@ pub use inference::spec::{
 };
 pub use inference::{Analysis, Safety, Suggestions};
 pub mod format;
+pub mod names;
 mod numeric;
 mod parser;
 mod plan;

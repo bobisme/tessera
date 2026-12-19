@@ -543,7 +543,7 @@ fn execute() -> Result<String, String> {
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera (serve|lsp)"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
@@ -743,6 +743,56 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
     })
 }
 
+// Rename a definition, parameter, binding or index variable in place.
+// NAME must be declared once; otherwise give LINE:COLUMN (one-based,
+// columns in characters).
+fn rename(args: &[String]) -> Result<ExitCode, String> {
+    let [path, target, new] = args else {
+        return Err("usage: tessera rename FILE (NAME | LINE:COLUMN) NEW".into());
+    };
+    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let (line, col) = if let Some((l, c)) = target.split_once(':')
+        && let (Ok(l), Ok(c)) = (l.parse::<usize>(), c.parse::<usize>())
+    {
+        let l = l.checked_sub(1).ok_or("lines count from 1")?;
+        let c = c.checked_sub(1).ok_or("columns count from 1")?;
+        let row = text
+            .lines()
+            .nth(l)
+            .ok_or(format!("{path}: no line {}", l + 1))?;
+        let col = row.char_indices().nth(c).map_or(row.len(), |(b, _)| b);
+        (l, col)
+    } else {
+        let found: Vec<_> = tessera::names::symbols(&text)
+            .into_iter()
+            .filter(|s| s.name == *target)
+            .collect();
+        match found.as_slice() {
+            [s] => (s.declaration.line, s.declaration.start),
+            [] => return Err(format!("{path}: no declaration of {target}")),
+            many => {
+                let lines: Vec<String> = many
+                    .iter()
+                    .map(|s| (s.declaration.line + 1).to_string())
+                    .collect();
+                return Err(format!(
+                    "{path}: {target} is declared on lines {}; give LINE:COLUMN",
+                    lines.join(", ")
+                ));
+            }
+        }
+    };
+    let (symbol, out) =
+        tessera::names::rename(&text, line, col, new).map_err(|e| format!("{path}: {e}"))?;
+    fs::write(path, out).map_err(|e| format!("{path}: {e}"))?;
+    println!(
+        "{path}: renamed {} to {new} in {} places",
+        symbol.name,
+        symbol.occurrences().len()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
 fn main() -> ExitCode {
     let result = match env::args().nth(1).as_deref() {
         Some(mode @ ("serve" | "lsp")) if env::args().len() == 2 => {
@@ -756,6 +806,7 @@ fn main() -> ExitCode {
         Some("synth") => synth(&env::args().skip(2).collect::<Vec<_>>()),
         Some("spec") => spec(&env::args().skip(2).collect::<Vec<_>>()),
         Some("fmt") => fmt(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("rename") => rename(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check") => {
             check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)
         }

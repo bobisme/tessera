@@ -122,6 +122,29 @@ fn word_at(source: &str, at: usize) -> Option<&str> {
     (start < end).then(|| &source[start..end])
 }
 
+// LSP positions count UTF-16 units within a line; names use byte columns.
+fn byte_column(source: &str, pos: &Value) -> Result<(usize, usize)> {
+    let line = number(pos, "line")? as usize;
+    let mut units = number(pos, "character")?;
+    let text = source.lines().nth(line).unwrap_or("");
+    let mut col = 0;
+    for ch in text.chars() {
+        if units == 0 {
+            break;
+        }
+        units = units.saturating_sub(ch.len_utf16() as u64);
+        col += ch.len_utf8();
+    }
+    Ok((line, col))
+}
+
+fn range(source: &str, span: tessera::names::Span) -> Value {
+    let text = source.lines().nth(span.line).unwrap_or("");
+    let units = |b: usize| text[..b.min(text.len())].encode_utf16().count();
+    json!({"start":{"line":span.line,"character":units(span.start)},
+        "end":{"line":span.line,"character":units(span.end)}})
+}
+
 fn diagnostics(uri: &str, version: i64, issues: Vec<Value>) -> Value {
     json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
         "params":{"uri":uri,"version":version,"diagnostics":issues}})
@@ -243,7 +266,9 @@ impl Server {
             self.initialized = true;
             return Ok(
                 json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2},
-                "positionEncoding":"utf-16","hoverProvider":true,"documentFormattingProvider":true,"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]}},
+                "positionEncoding":"utf-16","hoverProvider":true,"documentFormattingProvider":true,
+                "definitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,
+                "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]}},
                 "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
         }
@@ -350,6 +375,72 @@ impl Server {
                 Ok(
                     json!([{"range":{"start":{"line":0,"character":0},"end":end},
                     "newText":formatted}]),
+                )
+            }
+            "textDocument/definition"
+            | "textDocument/references"
+            | "textDocument/documentHighlight"
+            | "textDocument/prepareRename"
+                if !notification =>
+            {
+                let uri = text(item, "uri")?;
+                let doc = self.document(uri)?;
+                let (line, col) = byte_column(&doc.source, &p["position"])?;
+                let Some(symbol) = tessera::names::at(&doc.source, line, col) else {
+                    return Ok(Value::Null);
+                };
+                let src = &doc.source;
+                Ok(match method {
+                    "textDocument/definition" => {
+                        json!({"uri":uri,"range":range(src, symbol.declaration)})
+                    }
+                    "textDocument/references" => {
+                        let all = p["context"]["includeDeclaration"].as_bool().unwrap_or(true);
+                        let spans = if all {
+                            symbol.occurrences()
+                        } else {
+                            symbol.references.clone()
+                        };
+                        json!(
+                            spans
+                                .into_iter()
+                                .map(|sp| json!({"uri":uri,"range":range(src, sp)}))
+                                .collect::<Vec<_>>()
+                        )
+                    }
+                    "textDocument/documentHighlight" => json!(
+                        symbol
+                            .occurrences()
+                            .into_iter()
+                            .map(|sp| json!({"range":range(src, sp),
+                            "kind": if sp == symbol.declaration { 3 } else { 2 }}))
+                            .collect::<Vec<_>>()
+                    ),
+                    _ => {
+                        let here = symbol
+                            .occurrences()
+                            .into_iter()
+                            .find(|sp| sp.line == line && sp.start <= col && col <= sp.end)
+                            .unwrap();
+                        json!({"range":range(src, here),"placeholder":symbol.name})
+                    }
+                })
+            }
+            "textDocument/rename" if !notification => {
+                let uri = text(item, "uri")?;
+                let doc = self.document(uri)?;
+                let (line, col) = byte_column(&doc.source, &p["position"])?;
+                let new = text(&p, "newName")?;
+                let (symbol, _) = tessera::names::rename(&doc.source, line, col, new)
+                    .map_err(|e| Error(-32803, e))?;
+                let edits: Vec<Value> = symbol
+                    .occurrences()
+                    .into_iter()
+                    .map(|sp| json!({"range":range(&doc.source, sp),"newText":new}))
+                    .collect();
+                Ok(
+                    json!({"documentChanges":[{"textDocument":{"uri":uri,"version":doc.version},
+                    "edits":edits}]}),
                 )
             }
             "textDocument/codeAction" if !notification => {
