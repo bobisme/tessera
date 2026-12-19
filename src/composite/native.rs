@@ -126,28 +126,61 @@ if use{src} {{for &x in v{src}.iter() {{
 
     pub fn rust(&self) -> Result<String, String> {
         let lazy = self.fuse_reals();
-        let mut code = String::from("#![allow(unused_variables,unused_parens)]\n");
+        let mut code =
+            String::from("#![allow(unused_variables,unused_parens,unused_mut,dead_code)]\n");
+        code.push_str(include_str!("runtime.rs"));
         code.push_str(include_str!("prefix.rs"));
         if let Some(fused) = self.fused() {
             code.push_str(include_str!("positive.rs"));
             code.push_str(&fused);
+            code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
+        } else if let Some(plan) = self.stream() {
+            code.push_str(&plan.code);
             code.push_str("\npub fn checked(v0:&[i64])->Option<String>{");
         } else {
             code.push_str("\npub fn kernel(v0:&[i64])->Option<String>{");
         }
         code.push_str("\nlet len0=v0.len();\n");
         let mut summaries = HashSet::new();
+        let distinct = self.schedule.cardinalities(&self.graph);
         for (i, node) in self.graph.nodes.iter().enumerate() {
             let id = i + 1;
+            if distinct
+                .iter()
+                .any(|&(_, keys, counts, _)| id == keys || id == counts)
+            {
+                continue;
+            }
+            if let Some(&(_, _, _, input)) = distinct.iter().find(|&&(sink, _, _, _)| sink == id) {
+                writeln!(code, "let v{id}=cardinality(&v{input});").unwrap();
+                continue;
+            }
             let a = node.source;
             let route = self.schedule.routes[i];
             if matches!(route, Route::Skip) {
                 continue;
             }
-            if matches!(route, Route::Summary) && summaries.insert(a) {
+            if matches!(route, Route::Summary) && node.op != Op::Length && summaries.insert(a) {
                 self.emit_summary(&mut code, a);
             }
             let expr = match (&node.op, route) {
+                (Op::Stage(stage), _) => {
+                    use stages::Stage::*;
+                    match stage {
+                        Lag(k) => format!(
+                            "v{a}.iter().skip({k}).zip(v{a}.iter()).map(|(&b,&a)|b.checked_sub(a)).collect::<Option<Vec<_>>>()?"
+                        ),
+                        Scan => format!(
+                            "{{let mut s=0i64;v{a}.iter().map(|&v|{{s=s.checked_add(v)?;Some(s)}}).collect::<Option<Vec<_>>>()?}}"
+                        ),
+                        Row(k) => format!(
+                            "v{a}.chunks_exact({k}).map(checked_sum).collect::<Option<Vec<_>>>()?"
+                        ),
+                        Window(k) => format!(
+                            "if magnitude(&v{a})*{k}<=i64::MAX as u128{{rolling(&v{a},{k}).collect::<Vec<_>>()}}else{{v{a}.windows({k}).map(checked_sum).collect::<Option<Vec<_>>>()?}}"
+                        ),
+                    }
+                }
                 (_, Route::Rank { input, k, desc }) => format!("prefix(&v{input},{k},{desc})?"),
                 (Op::Indexed(p), Route::Summary) => {
                     let plan = p.plan().unwrap();
@@ -203,8 +236,12 @@ if use{src} {{for &x in v{src}.iter() {{
                 (Op::Sort, _) => format!("{{let mut v=v{a}.to_vec();v.sort_unstable();v}}"),
                 (Op::Reverse, _) => format!("v{a}.iter().rev().copied().collect::<Vec<_>>()"),
                 (Op::Take(k), _) => format!("v{a}.get(..{k})?.to_vec()"),
-                (Op::Frequencies | Op::KeysByCount { .. }, _) => {
-                    return Err("native composite export does not support count tables".into());
+                (Op::Frequencies, _) => format!("histogram(&v{a})"),
+                (Op::KeysByCount { descending }, _) => {
+                    let key = if *descending { "usize::MAX-r.1" } else { "r.1" };
+                    format!(
+                        "{{let mut rows=v{a}.clone();rows.sort_by_key(|r|{key});rows.into_iter().map(|r|r.0).collect::<Vec<_>>()}}"
+                    )
                 }
             };
             writeln!(code, "let v{id}={expr};").unwrap();
@@ -222,22 +259,27 @@ if use{src} {{for &x in v{src}.iter() {{
                 writeln!(code, "let len{id}=v{id}.len();").unwrap();
             }
         }
-        code.push_str("let mut out=String::from(\"⟨\");\n");
-        for (i, (name, id)) in self.graph.outputs.iter().enumerate() {
-            let label = format!("{}{name}: ", if i == 0 { "" } else { ", " });
-            let fmt = if vector(self.graph.ty(*id)) {
-                "{:?}"
-            } else {
-                "{}"
-            };
-            writeln!(
-                code,
-                "out.push_str({label:?});out.push_str(&format!(\"{fmt}\",v{id}));"
-            )
-            .unwrap();
-        }
-        code.push_str("out.push('⟩');Some(out)\n}\n");
+        writeln!(code, "Some(format!({:?}))\n}}", self.output_format()).unwrap();
         code.push_str(DRIVER);
         Ok(code)
+    }
+    pub(super) fn output_format(&self) -> String {
+        let fields = self
+            .graph
+            .outputs
+            .iter()
+            .map(|(name, id)| {
+                let spec = if matches!(self.graph.ty(*id), Ty::Int | Ty::Real) {
+                    ""
+                } else {
+                    ":?"
+                };
+                format!(
+                    "{}: {{v{id}{spec}}}",
+                    name.replace('{', "{{").replace('}', "}}")
+                )
+            })
+            .collect::<Vec<_>>();
+        format!("⟨{}⟩", fields.join(", "))
     }
 }

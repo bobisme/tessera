@@ -26,6 +26,14 @@ pub struct Program {
     fields: Vec<(String, Reduction)>,
 }
 
+impl Program {
+    pub(crate) fn combine<'a>(programs: impl Iterator<Item = &'a Program>) -> Self {
+        Self {
+            fields: programs.flat_map(|p| p.fields.iter().cloned()).collect(),
+        }
+    }
+}
+
 impl Reduction {
     fn direct(&self, xs: &[i64]) -> Result<i64, String> {
         let mut slots = vec![0i64; self.nodes.len()];

@@ -1,5 +1,7 @@
 # Native execution experiments
 
+**[Spikes 41–45: frozen 50-program trial and checked stream identities](frozen/README.md)**
+
 **[Spikes 33–40: fused positive reports versus hand-tuned Rust](fusion.md)**
 
 **[Spikes 25–32: mixed programs, maintained queries and native builds](composite.md)**

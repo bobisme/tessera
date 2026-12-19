@@ -27,6 +27,25 @@ pub(super) struct Schedule {
     pub groups: std::collections::BTreeMap<usize, Group>,
 }
 impl Schedule {
+    pub(super) fn cardinalities(&self, g: &Graph) -> Vec<(usize, usize, usize, usize)> {
+        let uses = g.use_counts();
+        let mut out = vec![];
+        for (i, node) in g.nodes.iter().enumerate() {
+            let keys = node.source;
+            if node.op != Op::Length
+                || keys == 0
+                || uses[keys] != 1
+                || !matches!(g.nodes[keys - 1].op, Op::KeysByCount { .. })
+            {
+                continue;
+            }
+            let counts = g.nodes[keys - 1].source;
+            if counts > 0 && uses[counts] == 1 && g.nodes[counts - 1].op == Op::Frequencies {
+                out.push((i + 1, keys, counts, g.nodes[counts - 1].source));
+            }
+        }
+        out
+    }
     pub fn new(g: &Graph) -> Self {
         let uses = g.use_counts();
         let mut plan = Self {
@@ -69,9 +88,8 @@ impl Schedule {
             }
         }
         for (i, node) in g.nodes.iter().enumerate() {
-            if let Some(group) = plan.groups.get_mut(&node.source)
-                && matches!(node.op, Op::Sum | Op::Length)
-            {
+            if matches!(node.op, Op::Sum | Op::Length) && g.ty(node.source) == Ty::Vector {
+                let group = plan.groups.entry(node.source).or_default();
                 if node.op == Op::Sum {
                     group.power = group.power.max(1);
                     group.linear += 1;
@@ -84,7 +102,23 @@ impl Schedule {
     pub fn explain(&self, g: &Graph) -> String {
         let mut out =
             String::from("Composite graph: checked reference fallback; ordered real reductions\n");
+        for (id, _, _, src) in self.cardinalities(g) {
+            writeln!(
+                out,
+                "  native %{id}: distinct keys of %{src}; bitset or histogram"
+            )
+            .unwrap();
+        }
         for (&id, group) in &self.groups {
+            if group.quadratic == 0 && group.linear <= 1 && group.terms == 0 {
+                writeln!(
+                    out,
+                    "  %{id}: S0..S{} available for repeated queries",
+                    group.power
+                )
+                .unwrap();
+                continue;
+            }
             writeln!(
                 out,
                 "  %{id}: share S0..S{} when {}n² + {}n > {}n + {} (estimated work)",
@@ -110,6 +144,15 @@ impl Schedule {
                 && let Some(plan) = p.plan()
             {
                 writeln!(out, "  {}", plan.explain().lines().nth(1).unwrap()).unwrap();
+            }
+            if let Op::Stage(stage) = node.op {
+                let law = stage.law();
+                writeln!(
+                    out,
+                    "  shape {}; {}; checked {}",
+                    law.shape, law.state, law.failure
+                )
+                .unwrap();
             }
         }
         out.push_str(

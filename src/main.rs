@@ -472,7 +472,7 @@ fn execute() -> Result<String, String> {
     }
     let path = &args[1];
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    if source.contains('∑') && source.contains('[') {
+    if tessera::composite::Program::uses_extensions(&source) {
         let arg = args.get(2).map(String::as_str);
         // Keep the standalone reduction proof and array-returning Rust export
         // for the original fragment. Execution always uses the mixed graph.
@@ -491,6 +491,7 @@ fn execute() -> Result<String, String> {
         return match (args[0].as_str(), arg) {
             ("plan", None) => Ok(mixed.explain()),
             ("plan", Some("--rust")) => mixed.rust(),
+            ("plan", Some("--lean")) => tessera::composite::Program::algebra(&[mixed]),
             ("run", _) => mixed.run(&read_input(arg.unwrap_or("-"))?),
             ("inspect", _) => mixed.inspect(&read_input(arg.unwrap_or("-"))?),
             _ => Err("unsupported command for composite graph".into()),

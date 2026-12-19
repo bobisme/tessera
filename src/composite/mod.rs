@@ -1,11 +1,14 @@
 //! Mixed programs share the pipeline graph but cannot enter the selection verifier.
 use super::*;
 use std::fmt::Write;
+mod extract;
 mod fusion;
 mod native;
 mod prefix;
 mod queries;
 mod schedule;
+pub(crate) mod stages;
+mod stream;
 use queries::Cache;
 pub use queries::{Live, Workload};
 use schedule::{Moments, Route, Schedule};
@@ -16,6 +19,41 @@ pub struct Program {
 }
 
 impl Program {
+    /// Exact-integer identities only. Each field quantifies over the vector
+    /// at its own source slot, independently of upstream transformations.
+    pub fn algebra(programs: &[Self]) -> Result<String, String> {
+        let fields =
+            indexed::Program::combine(programs.iter().flat_map(|p| &p.graph.nodes).filter_map(
+                |n| {
+                    if let Op::Indexed(p) = &n.op {
+                        Some(p.as_ref())
+                    } else {
+                        None
+                    }
+                },
+            ));
+        let mut lean = fields
+            .plan()
+            .ok_or("indexed expansion exceeds proof limits")?
+            .lean()?;
+        lean.push_str(
+            include_str!("../../verification/Streams.lean").trim_start_matches("import Std"),
+        );
+        Ok(format!(
+            "-- Integer identities only. No certificate for the composite graph or executable.\n{lean}"
+        ))
+    }
+    pub fn uses_extensions(source: &str) -> bool {
+        source.contains('∑')
+            || source.split('→').skip(1).any(|tail| {
+                let word = tail
+                    .trim_start()
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or("");
+                stages::Stage::parse(word, 1).is_some() || matches!(word, "abs" | "sign")
+            })
+    }
     pub fn parse(source: &str) -> Result<Self, String> {
         let graph = parser::lower(source, true)?;
         let schedule = Schedule::new(&graph);
@@ -47,6 +85,8 @@ impl Program {
             text.push_str(
                 "\nNative: fused positive moments and top-k; scalar or AVX-512, checked fallback.",
             );
+        } else if let Some(plan) = self.stream() {
+            writeln!(text, "\nNative stream: {}", plan.explain).unwrap();
         }
         text
     }

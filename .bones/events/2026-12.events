@@ -613,7 +613,39 @@
 1797701532308067	tessera-dni	itc:AQ		item.assign	bn-3uq	{"action":"assign","agent":"tessera-dni"}	blake3:-3haITIktoMiXuVbbYm-lt40ksIlDVn7bMykyHpAcXw
 1797701728099888	tessera-dni	itc:AQ		item.move	bn-3q7	{"state":"doing"}	blake3:AAMMYY-HJZkvwzQEf-rZmAhH3HVQEcQbasPbFg4KnKc
 1797701728112919	tessera-dni	itc:AQ		item.assign	bn-3q7	{"action":"assign","agent":"tessera-dni"}	blake3:Vvic527jSNwQmXrffcVeMmyafM7Vfldxj-1iVP_3pI4
+1797701849944809	tessera-ib5	itc:AQ		item.create	bn-8zt	{"kind":"goal","labels":["frozen"],"title":"Frozen 50-program trial, general planning and checked algebraic evidence"}	blake3:dUo9XPe73Vv5PhsixBbph7TtbTA51H-cp9-DZIhijxQ
+1797701862585795	tessera-ib5	itc:AQ		item.create	bn-gj0	{"kind":"task","labels":["frozen"],"parent":"bn-8zt","title":"Freeze competitive workloads and scoring"}	blake3:rPRQCrkeht6ZzEbRr4TAQWReMTsczjza2XiwuyZgtpQ
+1797701862691064	tessera-ib5	itc:AQ		item.create	bn-7ne	{"kind":"task","labels":["frozen"],"parent":"bn-8zt","title":"41 Declarative operation laws and failures"}	blake3:jgQzdDBjJmkkP8ri5PNcKaZQDVJkryd5hU7iMtmS4Bo
+1797701862794469	tessera-ib5	itc:AQ		item.create	bn-1rf	{"kind":"task","labels":["frozen"],"parent":"bn-8zt","title":"42 Discover sufficient statistics for consumers"}	blake3:O18QhEQOjGlwwyfGDlhmhDzG6Hhzr-7FHfZqav76ZI8
+1797701862898712	tessera-ib5	itc:AQ		item.create	bn-2bl	{"kind":"task","labels":["frozen"],"parent":"bn-8zt","title":"43 Fuse compatible consumers across transforms"}	blake3:xg97I_GtCya1ijIyoIqTz-pJ4aAk7IsiQAY4aMrNVls
+1797701863005549	tessera-ib5	itc:AQ		item.create	bn-bc7	{"kind":"task","labels":["frozen"],"parent":"bn-8zt","title":"44 Saturate equivalent reductions and extract by cost"}	blake3:7HaF4a6KOBYcg2K9NZcaXBs6zKrl0bmcv7QBIKTyGq4
+1797701863115167	tessera-ib5	itc:AQ		item.create	bn-bv3	{"kind":"task","labels":["frozen"],"parent":"bn-8zt","title":"45 Derive edits and rolling updates"}	blake3:_cSh2dNVfCfqNf7_PKaMsItugxaRgJ8W_2_ShX8Xcug
+1797701863218965	tessera-ib5	itc:AQ		item.create	bn-7i1	{"kind":"task","labels":["frozen"],"parent":"bn-8zt","title":"Check algebraic evidence in Lean and publish scorecard"}	blake3:kEp-wBXDXEa-Bd5nzmmQ2gg0lQ-5e42f3goGq9A9w4k
+1797701916367414	tessera-ib5	itc:AQ		item.move	bn-8zt	{"state":"doing"}	blake3:EYJCsTdDP5-ysciW5Hh3Y1gaqje_lKukSIoZkNOGMKM
+1797701916381136	tessera-ib5	itc:AQ		item.assign	bn-8zt	{"action":"assign","agent":"tessera-ib5"}	blake3:3WYXLqaCzAfJTv9iwOsX_XmA2wznmNFxRWyUcTVwD6E
+1797701916381914	tessera-ib5	itc:AQ		item.move	bn-gj0	{"state":"doing"}	blake3:o_FAqJ70AW4YU2NGQlLkTW6A6ArKqLaFZtrRa2ell0I
+1797701916382503	tessera-ib5	itc:AQ		item.assign	bn-gj0	{"action":"assign","agent":"tessera-ib5"}	blake3:_0Jcc1a6sTXCwenEUEVeP_k86k4CE-Kp7bTR1hyFJuQ
+1797701916383202	tessera-ib5	itc:AQ		item.move	bn-7ne	{"state":"doing"}	blake3:4_itGrii9rRTNLVp94T_mya0pj1bBW-hiPtTyYqoHFM
+1797701916383754	tessera-ib5	itc:AQ		item.assign	bn-7ne	{"action":"assign","agent":"tessera-ib5"}	blake3:NxzWxSJa2xvtjJ7JP4XcghA-MEmtYdcE1oOmkPY0Wic
+1797701916384273	tessera-ib5	itc:AQ		item.move	bn-1rf	{"state":"doing"}	blake3:xpH6Bjn6oTY7pCxnpB8HAVz_e7uLf29q8yNl-q7aZpw
+1797701916384878	tessera-ib5	itc:AQ		item.assign	bn-1rf	{"action":"assign","agent":"tessera-ib5"}	blake3:gJprhMyOhw5E77bXzlUjrJ67rJGgmQIfAC03iZCkiJ4
+1797701916385409	tessera-ib5	itc:AQ		item.move	bn-2bl	{"state":"doing"}	blake3:8DMU3oo_uWXAZsBIQujBcHpiNxiWJUkh3DFvl9BI7-Y
+1797701916386045	tessera-ib5	itc:AQ		item.assign	bn-2bl	{"action":"assign","agent":"tessera-ib5"}	blake3:Rf31jI6J-kmbM0_HN02taPs5zYKC2Gr2SmoQ0Kk1Pak
+1797701916386553	tessera-ib5	itc:AQ		item.move	bn-bc7	{"state":"doing"}	blake3:DcnDNQI1YVajGeSmi-nbEam4gu3Kr1V0YK3zMBSslBk
+1797701916387061	tessera-ib5	itc:AQ		item.assign	bn-bc7	{"action":"assign","agent":"tessera-ib5"}	blake3:FRKxWA5-vd47fRiOYcnxV0U8li_ByojQ-81DYIhic1Y
+1797701916387534	tessera-ib5	itc:AQ		item.move	bn-bv3	{"state":"doing"}	blake3:0i8d9B1pXKu7h_NQWwBG9xCeWcmOKifFmg0pVw-JrKs
+1797701916388003	tessera-ib5	itc:AQ		item.assign	bn-bv3	{"action":"assign","agent":"tessera-ib5"}	blake3:pQogiTBDhwtlDYiq6xvX1jzHNWoQ3og__SWDyZr0TxI
+1797701916388473	tessera-ib5	itc:AQ		item.move	bn-7i1	{"state":"doing"}	blake3:kGzjg_Bbft_nuhgyVFeKkXJrS5ntff48SqJaQO2obGU
+1797701916388928	tessera-ib5	itc:AQ		item.assign	bn-7i1	{"action":"assign","agent":"tessera-ib5"}	blake3:lQ6sWAX2lvwSwgcmuUdwRopaRCeHzJ56ufM2kVSVfhM
 1797701965698117	tessera-dni	itc:AQ		item.move	bn-ls2	{"reason":"Live session demonstrated speculative branches sharing unchanged typed nodes, certified promotion, contract regression and stale head rejection, evidence reuse and structured plan comparisons.","state":"done"}	blake3:_Ys_JGx1YiwHPpKKZW2VfvFth4r_7TcQI18_soLwySE
+1797701990710908	tessera-ib5	itc:AQ		item.move	bn-gj0	{"reason":"Frozen at 377b643 before any compiler edits.","state":"done"}	blake3:2bWBN9oMN9VrceH5md48AzG9I6SgQASuJewBpEd8mGo
 1797702015949800	tessera-dni	itc:AQ		item.move	bn-3uq	{"reason":"Two framed stdio frontends share the revision engine. LSP clients get versioned UTF-16 sync, diagnostics, hover and code actions. RPC parse errors, lifecycle and multiple clients in independent processes tested.","state":"done"}	blake3:Zo2cj81tmeIkqm8TgJBvU2_cU37W01EoyBESqQ88djQ
 1797702132577156	tessera-dni	itc:AQ		item.move	bn-3q7	{"reason":"31 edit+certify round trips median 2.81 ms p95 4.08 ms, 31 synthesize+certify median 2.89 ms p95 3.35 ms. Example ran and all 159 release tests, Clippy and formatting passed on clean snapshot 36df9da.","state":"done"}	blake3:SU4mPJ7YxhCbekz-I8UDb5Fk3zkAQVJKMOuAc6_1EnE
 1797702132581382	tessera-dni	itc:AQ		item.move	bn-3mh	{"reason":"auto-completed: all children of bn-3mh are done","state":"done"}	blake3:FG-TkEBxOGeDpwoWTGqqoDoNBLRg77fpMs5F6N2c2RI
+1797702570328460	tessera-ib5	itc:AQ		item.move	bn-7ne	{"reason":"Stage descriptors, guarded multi-consumer moment and map fusion, bounded equivalence search, rolling and projected edits implemented. All 50 frozen programs agree with reference and native baselines.","state":"done"}	blake3:WFOxC3isieZfI-xM7OCZW5HoWEDKTg6zrrFXgxLGO4I
+1797702570331793	tessera-ib5	itc:AQ		item.move	bn-1rf	{"reason":"Stage descriptors, guarded multi-consumer moment and map fusion, bounded equivalence search, rolling and projected edits implemented. All 50 frozen programs agree with reference and native baselines.","state":"done"}	blake3:FH1SGuBvFf9E15wULjFSzuNZKrpbsIIZnQRnebpDnJc
+1797702570332475	tessera-ib5	itc:AQ		item.move	bn-2bl	{"reason":"Stage descriptors, guarded multi-consumer moment and map fusion, bounded equivalence search, rolling and projected edits implemented. All 50 frozen programs agree with reference and native baselines.","state":"done"}	blake3:CIZ-NdvbVA77HyRTwnqzC2biYT1i4Tu0bAgSpkaCDKQ
+1797702570333107	tessera-ib5	itc:AQ		item.move	bn-bc7	{"reason":"Stage descriptors, guarded multi-consumer moment and map fusion, bounded equivalence search, rolling and projected edits implemented. All 50 frozen programs agree with reference and native baselines.","state":"done"}	blake3:66Ji-_D7zgCB--eVLkXEW6RUcfIeiqTVEw_SN66gsjM
+1797702570333713	tessera-ib5	itc:AQ		item.move	bn-bv3	{"reason":"Stage descriptors, guarded multi-consumer moment and map fusion, bounded equivalence search, rolling and projected edits implemented. All 50 frozen programs agree with reference and native baselines.","state":"done"}	blake3:LWiReNdGD5PpzfkrAXrLfER3NPAsftfOY3LqOBqCGkc
+1797702625306307	tessera-ib5	itc:AQ		item.move	bn-7i1	{"reason":"50/50 checked; 48/50 within 2x over three runs. Lean verifies 14 indexed formulas, stream laws and rejects mutated recurrence. Benchmarks and proof limits in performance/frozen.","state":"done"}	blake3:3rY8gdMRqcDisdPP9hv0ao3tIrEzmSoFJzgyoKMbGII
+1797702625319043	tessera-ib5	itc:AQ		item.move	bn-8zt	{"reason":"auto-completed: all children of bn-8zt are done","state":"done"}	blake3:tzZVqEbwGiXohecJ68TcC75tmWuKcSYINXCaJq0VbpQ

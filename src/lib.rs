@@ -50,6 +50,7 @@ impl fmt::Display for Value {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Op {
+    Stage(composite::stages::Stage),
     Abs,
     Sign,
     Indexed(Box<indexed::Program>),
@@ -68,6 +69,7 @@ enum Op {
 impl Op {
     fn output(&self, actual: Ty, graph: &Graph) -> Result<Ty, String> {
         let (expected, result) = match self {
+            Self::Stage(_) => (Ty::Vector, Ty::Vector),
             Self::Indexed(_) => (Ty::Vector, Ty::Int),
             Self::Frequencies => (Ty::Vector, Ty::Counts),
             Self::KeysByCount { .. } => (Ty::Counts, Ty::Vector),
@@ -95,6 +97,7 @@ impl Op {
 
     fn apply(&self, x: &Value) -> Result<Value, String> {
         Ok(match (self, x) {
+            (Self::Stage(s), Value::Vector(xs)) => Value::Vector(s.direct(xs)?),
             (Self::Abs, Value::Vector(xs)) => Value::Vector(
                 xs.iter()
                     .map(|x| x.checked_abs())
@@ -352,6 +355,7 @@ impl Node {
     fn pipeline(&self) -> String {
         let src = self.source;
         let stage = match self.op {
+            Op::Stage(s) => return format!("%{src} → {}", s.label()),
             Op::Abs => "abs",
             Op::Sign => "sign",
             Op::Indexed(_) => "indexed sum",

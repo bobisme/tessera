@@ -245,7 +245,7 @@ impl State {
         let at = |s: String| format!("line {}, %{}: {s}", node.line, i + 1);
         let mut out = Facts::default();
         match node.op {
-            Op::Indexed(_) | Op::Abs | Op::Sign => {
+            Op::Stage(_) | Op::Indexed(_) | Op::Abs | Op::Sign => {
                 return Err(at("indexed operations require a composite plan".into()));
             }
             Op::Take(k) => {

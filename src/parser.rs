@@ -209,6 +209,26 @@ impl<'a> Parser<'a> {
         while self.eat("→") {
             let line = self.current().1;
             let op = match self.name()? {
+                "abs" if self.composite => Op::Abs,
+                "sign" if self.composite => Op::Sign,
+                name if self.composite
+                    && crate::composite::stages::Stage::parse(name, 1).is_some() =>
+                {
+                    let mut k = 1;
+                    if name != "scanSum" {
+                        k = self
+                            .current()
+                            .0
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|&n| n > 0)
+                            .ok_or_else(|| {
+                                format!("line {line}: {name} expects a positive width")
+                            })?;
+                        self.pos += 1;
+                    }
+                    Op::Stage(crate::composite::stages::Stage::parse(name, k).unwrap())
+                }
                 "keysByCount" => {
                     self.expect("(")?;
                     let descending = self.eat("desc");

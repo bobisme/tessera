@@ -81,6 +81,19 @@ fn native() {
         "f(x) ←\n  y ← x → positive\n  ⟨peak: y → sort → reverse → take 1 ∥ e: ∑i y[i]² ∥ pair: ∑i,j y[i]*y[j]⟩",
         "f(x) ←\n  y ← x → positive\n  ⟨hi: y → sort → reverse → take 2 ∥ sum: sum y ∥ n: length y⟩",
         "f(x) ←\n  y ← x → positive\n  ⟨hi: y → sort → reverse → take 3 ∥ values: y⟩",
+        "f(x) ← x → windowSum 7 → lagDiff 1 → positive → length",
+        "f(x) ← x → windowSum 3 → lagDiff 2 → abs → sum",
+        "f(x) ← x → lagDiff 2 → windowSum 3 → sum",
+        "f(x) ← x → lagDiff 3 → lagDiff 5 → abs → sum",
+        "f(x) ← x → scanSum → sign → sum",
+        "f(x) ← x → rowSum 4 → sort → reverse → take 2 → sum",
+        "f(x) ← x → frequencies → keysByCount(desc) → length",
+        "f(x) ← x → frequencies → keysByCount(asc) → take 3",
+        "f(x) ← ⟨a: sum (x × (x → reverse)) ∥ b: sum ((x - (x → reverse))²)⟩",
+        "f(x) ←\n  y ← x → lagDiff 2 → abs\n  ⟨n: length y ∥ s: sum y ∥ p: ∑i y[i]² ∥ q: ∑i,j y[i]*y[j]⟩",
+        "f(x) ← x → windowSum 4 → lagDiff 1 → take 0",
+        "f(x) ← x → sign → abs → sum",
+        "f(x) ← x → lagDiff 3 → abs → windowSum 7 → sum",
     ]
     .iter()
     .enumerate()
@@ -95,6 +108,9 @@ fn native() {
             vec![i64::MIN],
             vec![i64::MIN, 1],
             vec![i64::MAX, 1, -1],
+            vec![i64::MAX,1,-1,0,0,0,0,0],
+            vec![i64::MIN,0,0,i64::MAX,1,2,3,4],
+            vec![7,-7,7,3,3,0,1,-7,1,2,3,4],
         ];
         for n in [5, 10, 18, 34, 70, 127] {
             inputs.push((0..n).map(|x| x * 19 % 37 - 17).collect());
@@ -153,6 +169,75 @@ fn native() {
             .unwrap()
             .success()
     );
+}
+
+#[test]
+fn feature_updates_and_windows() {
+    let p=Program::parse("f(x) ←\n  y ← x → abs → sign → positive\n  ⟨n: length y ∥ q: ∑i,j y[i]*y[j] ∥ r: y → sort → reverse → take 2⟩").unwrap();
+    let mut x = (0..64).map(|i| i % 9 - 5).collect::<Vec<_>>();
+    let mut live = p.live(
+        x.clone(),
+        Workload {
+            reads: 1000,
+            edits: 64,
+            bytes: 10000,
+        },
+    );
+    assert_eq!(live.indexes(), 1);
+    for i in 0..64 {
+        x[i] = i as i64 % 3 - 1;
+        assert_eq!(live.replace(i, x[i]), p.reference(&x));
+    }
+    assert!(live.replace(1, i64::MIN).is_err());
+    assert_eq!(live.values(), p.reference(&x));
+    let q = Program::parse("f(x) ←\n  y ← x → sign → abs\n  ∑i y[i]").unwrap();
+    x[17] = i64::MIN;
+    let ranges = [0..64, 0..32, 11..50, 2..38];
+    assert_eq!(
+        q.ranges(&x, &ranges, 10000),
+        ranges.iter().map(|r| q.reference(&x[r.clone()])).collect()
+    );
+    let r = Program::parse("f(x) ← x → windowSum 9 → lagDiff 1 → positive → length").unwrap();
+    assert!(r.explain().contains("=> [Stage(Lag(9)), Map(Positive)]"));
+    for op in ["rowSum", "lagDiff", "windowSum"] {
+        assert!(Program::parse(&format!("f(x) ← x → {op} 0")).is_err());
+    }
+}
+
+#[test]
+#[ignore = "needs Lean 4.36 on PATH"]
+fn frozen_identities() {
+    let programs = include_str!("../performance/frozen/cases.txt")
+        .lines()
+        .map(|row| {
+            let body = row.split('\t').nth(1).unwrap().replace("; ", "\n  ");
+            Program::parse(&format!("report(x) ←\n  {body}")).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(programs.len(), 50);
+    let lean = Program::algebra(&programs).unwrap();
+    assert_eq!(lean.matches("theorem field").count(), 14);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Algebra.lean");
+    for (text, valid) in [
+        (&lean, true),
+        (
+            &lean.replace("box x i w - x i + x (i+w)", "box x i w + x i + x (i+w)"),
+            false,
+        ),
+    ] {
+        std::fs::write(&file, text).unwrap();
+        let out = std::process::Command::new("lean")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            valid,
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
 }
 
 #[test]

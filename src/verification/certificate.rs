@@ -71,7 +71,7 @@ impl fmt::Display for Instruction {
 fn original(op: &Op, src: usize) -> Instruction {
     use Instruction::*;
     match op {
-        Op::Indexed(_) | Op::Abs | Op::Sign => {
+        Op::Stage(_) | Op::Indexed(_) | Op::Abs | Op::Sign => {
             unreachable!("composite graphs cannot issue selection certificates")
         }
         Op::Sort => Full(Producer::Vector("sort"), src),

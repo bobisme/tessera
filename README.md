@@ -11,6 +11,10 @@ cargo test
 
 The [ergonomics corpus](corpus/README.md) lists 24 tasks and the edge cases driving the next additions.
 
+The [frozen performance corpus](performance/frozen/README.md) pairs 50 short
+programs with Rust implementations. Its experimental pipeline stages include
+`windowSum`, `lagDiff`, `scanSum`, `rowSum`, `sign` and `abs`.
+
 For persistent sessions, use `tessera serve` for JSON-RPC agents or `tessera lsp` for editors. Both support graph inspection, speculative edits, execution and certification over stdio. [Protocol guide](verification/session.md) · [Example client](examples/session.py)
 
 Try the experimental [indexed reductions](performance/indexed.md): `cargo run -- plan examples/moments.tes` shows how three functions share one summary. `run` uses the guarded plan; `inspect` evaluates the original sums.

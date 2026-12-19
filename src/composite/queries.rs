@@ -1,3 +1,4 @@
+use super::stages::Feature;
 use super::*;
 use std::{collections::BTreeMap, ops::Range};
 
@@ -11,6 +12,8 @@ pub struct Workload {
 
 #[derive(Default)]
 pub(super) struct Cache {
+    steps: HashMap<usize, Vec<Feature>>,
+    minima: usize,
     pub stats: HashMap<usize, Moments>,
     ranks: HashMap<usize, BTreeMap<i64, usize>>,
 }
@@ -29,13 +32,16 @@ impl Cache {
     // Avoid even copying the input if every observable operation is covered.
     // On a missing index, failed guard or short take, replay the normal graph.
     pub fn only(&self, p: &Program) -> Option<String> {
+        if self.minima != 0 && p.graph.nodes.iter().any(|n| n.op == Op::Abs) {
+            return None;
+        }
         let mut slots = vec![Value::Vector(vec![])];
         for (node, route) in p.graph.nodes.iter().zip(&p.schedule.routes) {
             slots.push(match route {
                 Route::Summary => Value::Int(self.stats.get(&node.source)?.read(&node.op)?),
                 Route::Rank { input, k, desc } => Value::Vector(self.top(*input, *k, *desc)?),
                 Route::Skip => Value::Vector(vec![]),
-                Route::Plain if node.op == Op::Positive => Value::Vector(vec![]),
+                Route::Plain if Feature::of(&node.op).is_some() => Value::Vector(vec![]),
                 _ => return None,
             });
         }
@@ -47,15 +53,17 @@ impl Cache {
         Some(p.render(&slots))
     }
     fn update(&mut self, x: i64, delta: i128) {
+        if x == i64::MIN {
+            self.minima = self.minima.checked_add_signed(delta as isize).unwrap();
+        }
+        let project = |src: &usize| self.steps[src].iter().try_fold(x, |v, f| f.apply(v));
         for (&src, s) in &mut self.stats {
-            if src == 0 || x > 0 {
+            if let Some(x) = project(&src) {
                 s.add(x, delta);
             }
         }
         for (&src, map) in &mut self.ranks {
-            if src != 0 && x <= 0 {
-                continue;
-            }
+            let Some(x) = project(&src) else { continue };
             if delta == 1 {
                 *map.entry(x).or_default() += 1
             } else {
@@ -77,17 +85,15 @@ pub struct Live<'a> {
 }
 
 impl Program {
-    // Only these producers commute with slicing and point replacement.
-    fn local_source(&self, id: usize) -> bool {
-        id == 0
-            || (self.graph.nodes[id - 1].op == Op::Positive && self.graph.nodes[id - 1].source == 0)
-    }
     pub fn live(&self, xs: Vec<i64>, hints: Workload) -> Live<'_> {
         let mut cache = Cache::default();
         let mut bytes = hints.bytes;
         for (&src, group) in &self.schedule.groups {
             let size = (group.power + 1) * 16;
-            if self.local_source(src) && bytes >= size {
+            if bytes >= size
+                && let Some(steps) = self.features(src)
+            {
+                cache.steps.insert(src, steps);
                 cache.stats.insert(src, Moments::new(&[], group.power));
                 bytes -= size;
             }
@@ -103,11 +109,12 @@ impl Program {
             let indexed = (n + 2 * hints.edits as u128) * lg
                 + (k.min(xs.len()) as u128) * hints.reads as u128;
             if k > 0
-                && self.local_source(input)
+                && let Some(steps) = self.features(input)
                 && rebuild > indexed
                 && size <= bytes
                 && !cache.ranks.contains_key(&input)
             {
+                cache.steps.insert(input, steps);
                 cache.ranks.insert(input, BTreeMap::new());
                 bytes -= size;
             }
@@ -139,17 +146,23 @@ impl Program {
             visits = visits.saturating_add(r.len());
         }
         let mut tables = vec![];
+        // A single minimum anywhere can make abs partial. Decline the
+        // cache-only path in that case, retaining source-ordered replay.
+        let has_min = self.graph.nodes.iter().any(|n| n.op == Op::Abs) && xs.contains(&i64::MIN);
         for (&src, g) in &self.schedule.groups {
             let width = g.power + 1;
             let size = (xs.len() + 1).saturating_mul(width * 16);
-            if !self.local_source(src) || size > bytes || visits <= xs.len().saturating_mul(2) {
+            let Some(steps) = self.features(src) else {
+                continue;
+            };
+            if size > bytes || visits <= xs.len().saturating_mul(2) {
                 continue;
             }
             let mut prefix = Vec::with_capacity(size / 16);
             let mut acc = Moments::new(&[], g.power);
             prefix.extend_from_slice(&acc.sums);
             for &x in xs {
-                if src == 0 || x > 0 {
+                if let Some(x) = steps.iter().try_fold(x, |v, f| f.apply(v)) {
                     acc.add(x, 1);
                 }
                 if !acc.valid {
@@ -165,7 +178,10 @@ impl Program {
         ranges
             .iter()
             .map(|r| {
-                let mut cache = Cache::default();
+                let mut cache = Cache {
+                    minima: usize::from(has_min),
+                    ..Default::default()
+                };
                 for &(src, width, bound, ref table) in &tables {
                     let sums: Option<Vec<_>> = (0..width)
                         .map(|i| table[r.end * width + i].checked_sub(table[r.start * width + i]))
