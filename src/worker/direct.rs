@@ -142,6 +142,45 @@ fn pair_mutations() {
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
+fn report_mutations() {
+    let mut backend = LeanBackend::default();
+    let g = tessera::synthesize(include_str!("../../examples/report.spec"))
+        .unwrap()
+        .graph;
+    backend.verify_contract(&g).unwrap();
+    let valid = data(&g.contract_request().unwrap());
+    for (path, value) in [
+        ("/4/1/1", json!("product")),
+        ("/4/5/1", json!("mean")),
+        ("/4/2/0", json!("renamed")),
+        ("/0/0/1", json!(1)),
+        ("/2/0/1", json!(1)),
+        ("/4", json!([])),
+    ] {
+        let mut bad = valid.clone();
+        *bad.pointer_mut(path).unwrap() = value;
+        assert!(
+            backend
+                .check_selection(&bad.to_string())
+                .unwrap_err()
+                .contains("kernel rejected"),
+            "{path}"
+        );
+    }
+    // An unused product can overflow even when the requested sum succeeds.
+    let extra =
+        tessera::parse("ensures result sum-of input\nf(xs) ←\n  p ← product xs\n  sum xs").unwrap();
+    assert!(
+        backend
+            .verify_contract(&extra)
+            .unwrap_err()
+            .contains("kernel rejected")
+    );
+    backend.verify_contract(&g).unwrap();
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
 fn direct_rejections() {
     let mut backend = LeanBackend::default();
     let g = tessera::synthesize(JOINT).unwrap().graph;

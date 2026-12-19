@@ -1,0 +1,84 @@
+use tessera::{Specification, parse, specification, synthesize};
+
+const REPORT: &str = include_str!("../examples/report.spec");
+
+#[test]
+fn scalar_declarations_and_formula_checks() {
+    let s = synthesize(REPORT).unwrap();
+    assert!(s.source.starts_with(REPORT));
+    assert_eq!(specification(REPORT).unwrap(), Specification::Report);
+    assert_eq!(specification(&s.source).unwrap(), Specification::Report);
+    assert!(s.graph.selection_request().is_err());
+    assert_eq!(s.graph.analyze().unresolved, 0);
+    assert_eq!(
+        s.graph.run(vec![1, 2, 3, 4, 5], false).unwrap(),
+        "⟨count: 5, total: 15, product: 120, energy: 55, mean: 3, variance: 2⟩"
+    );
+    assert!(s.graph.run(vec![], false).is_err());
+    let wrong = parse("ensures result sum-of input\nf(xs) ← product xs").unwrap();
+    assert_eq!(wrong.analyze().unresolved, 1);
+    assert!(wrong.run(vec![2, 3], false).is_err());
+    assert!(
+        wrong
+            .preserve(&synthesize("ensures result product-of input").unwrap().graph)
+            .is_err()
+    );
+    for invalid in [
+        "ensures result mean-of input",
+        "ensures result population-variance-of input",
+        "ensures a sum-of input\nensures a count-of input",
+        "ensures a product-of input\nensures b length = 2",
+        "requires input positive\nensures result count-of input",
+        "ensures a sum-of input\nf(xs) ← sum xs",
+    ] {
+        assert!(synthesize(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn ordered_integer_failures_and_identities() {
+    for (formula, identity, input) in [
+        ("sum", 0, vec![i64::MAX, 1, -1]),
+        ("product", 1, vec![i64::MIN, -1, 0]),
+        ("sum-of-squares", 0, vec![3_037_000_500]),
+        ("sum-of-squares", 0, vec![3_037_000_499, 3_037_000_499]),
+    ] {
+        let g = synthesize(&format!("ensures result {formula}-of input"))
+            .unwrap()
+            .graph;
+        assert_eq!(
+            g.run(vec![], false).unwrap(),
+            format!("⟨result: {identity}⟩")
+        );
+        for inspect in [false, true] {
+            assert!(
+                g.run(input.clone(), inspect)
+                    .unwrap_err()
+                    .contains("overflow")
+            );
+        }
+    }
+}
+
+#[test]
+fn ordered_population_statistics() {
+    let g=synthesize("requires input length ≥ 1\nensures μ mean-of input\nensures v population-variance-of input").unwrap().graph;
+    for xs in [
+        vec![-2, 3, 5],
+        vec![0],
+        vec![i64::MIN, i64::MAX],
+        vec![9_007_199_254_740_993, 1, -4],
+    ] {
+        let m = xs.iter().sum::<i64>() as f64 / xs.len() as f64;
+        let v = xs
+            .iter()
+            .map(|&x| {
+                let d = x as f64 - m;
+                d * d
+            })
+            .sum::<f64>()
+            / xs.len() as f64;
+        assert_eq!(g.run(xs, false).unwrap(), format!("⟨μ: {m}, v: {v}⟩"));
+    }
+    assert!(g.run(vec![i64::MAX, 1, -1], false).is_err());
+}

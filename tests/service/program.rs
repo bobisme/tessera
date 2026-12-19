@@ -182,6 +182,76 @@ fn end_to_end_program() {
         times[16], times[31]
     );
     c.finish();
+    replay(&r);
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn arithmetic_report_program() {
+    let mut c = Client::start("serve", true);
+    let spec = include_str!("../../examples/report.spec");
+    let start = c.call(METHOD, json!({"spec":spec,"export":true,"maxSteps":2}));
+    assert_eq!(start["next"], "optimize");
+    let r = c.call(METHOD, resume(&start, "continue"));
+    assert_eq!(r["evidence"]["scope"], "report");
+    assert_eq!(r["optimization"]["before"]["nodes"], 16);
+    assert_eq!(r["optimization"]["after"]["nodes"], 10);
+    assert_eq!(r["optimization"]["equivalence"]["status"], "equivalent");
+    let id = &r["revision"];
+    let info = c.call("tessera/inspectGraph", json!({"revision":id}));
+    assert_eq!(info["reportCertified"], true);
+    assert_eq!(info["selectionCertified"], false);
+    assert_eq!(info["head"], *id);
+    assert!(
+        c.rpc(
+            "tessera/certify",
+            json!({"revision":id,"scope":"selection"})
+        )
+        .get("error")
+        .is_some()
+    );
+    let cert = c.call("tessera/certify", json!({"revision":id,"scope":"report"}));
+    assert_eq!(cert["reused"], true, "{cert}");
+    for rev in [id, &r["baseline"]] {
+        let result = c.call("tessera/run", json!({"revision":rev,"input":[1,2,3,4,5]}));
+        assert_eq!(
+            result["fields"],
+            json!([
+                ["count", 5],
+                ["total", 15],
+                ["product", 120],
+                ["energy", 55],
+                ["mean", 3.0],
+                ["variance", 2.0]
+            ])
+        );
+        assert!(
+            c.rpc(
+                "tessera/run",
+                json!({"revision":rev,"input":[i64::MAX,1,-1]})
+            )
+            .get("error")
+            .is_some()
+        );
+    }
+    let mut times = vec![];
+    for n in 1..=31 {
+        let header = spec.replace("nonempty", &format!("length ≥ {n}"));
+        let t = Instant::now();
+        let done = c.call(METHOD, json!({"spec":header}));
+        times.push(t.elapsed());
+        assert_eq!(done["optimization"]["status"], "improved");
+    }
+    times.sort();
+    println!(
+        "31 warm report programs median {:?}, p95 {:?}",
+        times[15], times[29]
+    );
+    c.finish();
+    replay(&r);
+}
+
+fn replay(r: &Value) {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
         let out = Command::new("lean")
