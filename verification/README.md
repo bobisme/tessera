@@ -561,6 +561,7 @@ The [trial](22_backend_trial.py) runs outside Tessera's verification backend. It
 
 ```sh
 cargo build --release
+python verification/test_backend_trial.py
 mise x lean@4.36.0 -- python verification/22_backend_trial.py --out trial-upstream
 # Optional: point these flags at separately installed executables.
 mise x lean@4.36.0 -- python verification/22_backend_trial.py --out trial-comparison \
@@ -588,6 +589,8 @@ I compiled nine separate modules with upstream Lean. Each theorem has a unique q
 | StableTop | 109 | 105 | 4 |
 
 Checking the full set took 82.45 seconds for 1,177 modules and 117,312 declarations. Checking the library and dependencies alone took 82.97 seconds. These are single observations; subtracting them cannot estimate incremental cost. The script retains per-module agreement grounds in `kernel.json`. It fails if any generated proof lacks body-check evidence, or a trial module receipt is missing or duplicated. A zero skip count alone would miss the four quarantined declarations.
+
+`--verify-receipts` on unchanged inputs took 82.94 seconds. It reported verified coverage for the supplied roots and `trust=recheck` over the same 1,177 modules and 117,312 declarations. This mode provides an independent replay. No low-latency incremental result was demonstrated.
 
 As a policy control, a separate module declared an axiom `unexpected` and used it to prove an arbitrary proposition. Lean reported that dependency and the native compiled checker accepted the module. A proof may type-check relative to an axiom that Tessera forbids. Keep the `propext`, `Classical.choice`, `Quot.sound` allowlist and the graph matcher independent of the compiled check. The negative source mutations cannot be compiled by upstream Lean and therefore do not test the candidate's compiled checker.
 

@@ -228,13 +228,19 @@ def native(fln, lean, root, out, reference):
         print("Compiled closure:", code, ms, "ms")
         if code != 0:
             raise RuntimeError(text[:500])
-        report_kernel(out, text, ms)
+        original = report_kernel(out, text, ms)
         code, text, ms = invoke([*check, "--verify-receipts", "receipts.jsonl", staged],
                                 out, extra_env=env, timeout=600)
         (out / "replay.log").write_text(text)
         print("Receipt replay:", code, ms, "ms")
         if code != 0:
             raise RuntimeError(text[:500])
+        replay = json.loads(text)
+        if (replay.get("outcome") != "complete" or replay.get("authority") is not True
+                or replay["receipts"]["coverage"]["verified"] is not True
+                or replay["modulesChecked"] != original["modulesChecked"]
+                or replay["declarationsChecked"] != original["declarationsChecked"]):
+            raise RuntimeError("Incomplete receipt replay")
 
 
 def baseline(lean, tessera, directory):
