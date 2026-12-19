@@ -13,6 +13,14 @@ The [ergonomics corpus](corpus/README.md) lists 24 tasks and the edge cases driv
 
 Try the experimental [indexed reductions](performance/indexed.md): `cargo run -- plan examples/moments.tes` shows how three functions share one summary. `run` uses the guarded plan; `inspect` evaluates the original sums.
 
+To try [native compilation of a mixed report](performance/composite.md), choose a fresh output path. The experimental `build` command invokes `rustc` for the local CPU.
+
+```sh
+cargo run -- build examples/analyze.tes -o target/analyze-report
+target/analyze-report < examples/stats.txt
+# ⟨count: 5, mean: 3, variance: 2, distance: 100, largest: [5, 4, 3]⟩
+```
+
 On a terminal, Tessera uses aligned fields, colored headings and text glyphs. Set `NO_COLOR=1` for the same layout without color, or `TERM=dumb` for plain output. Pipes and redirected streams stay plain. `plan --lean`, `suggest --header` and `synth --source` always emit undecorated source.
 
 ## Generate a program from a contract

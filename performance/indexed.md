@@ -21,7 +21,7 @@ cargo run -q -- run examples/moments.tes examples/stats.txt
 
 Every index independently traverses the entire input, left to right. Two indices include both orders and the diagonal. The first index is the outer loop. The body extends through the arithmetic expression. Empty sums return zero. Reads, parentheses, `+`, `-`, `×` or `*`, and postfix `²` operate on signed 64-bit integers. Multiplication binds tighter than addition. Each intermediate and each running sum is checked. `inspect` prints the scalar expression graph for each field and runs those exact loops. Be careful with large pair domains.
 
-This is an isolated [frontend](../src/indexed/parser.rs) selected for CLI sources containing `∑` and `[`. Use `tessera::indexed::Program::parse` in Rust. Each definition takes one vector. A helper may call an earlier reduction with the unchanged vector. Only the entry point may return a record; each field is a sum or a call. No general pipeline composition, constants, filters, floating-point reductions, contracts or `certify` support yet. The regular `tessera::parse` API remains unchanged.
+This describes the original standalone [frontend](../src/indexed/parser.rs), available through `tessera::indexed::Program::parse` in Rust. Its definitions take one vector, helpers call earlier reductions with the unchanged vector, and only the entry point may return a record. The CLI now uses the [mixed graph](composite.md) for `run`, `inspect` and plain `plan`. It retains the standalone `--lean` and `--rust` exports described below for the original fragment.
 
 ## 20 and 22. Select and share a plan
 

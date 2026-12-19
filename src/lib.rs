@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
 mod check;
+pub mod composite;
 mod contract;
 pub mod indexed;
 mod inference;
@@ -48,6 +49,9 @@ impl fmt::Display for Value {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Op {
+    Abs,
+    Sign,
+    Indexed(Box<indexed::Program>),
     Frequencies,
     KeysByCount { descending: bool },
     Take(usize),
@@ -63,6 +67,7 @@ enum Op {
 impl Op {
     fn output(&self, actual: Ty, graph: &Graph) -> Result<Ty, String> {
         let (expected, result) = match self {
+            Self::Indexed(_) => (Ty::Vector, Ty::Int),
             Self::Frequencies => (Ty::Vector, Ty::Counts),
             Self::KeysByCount { .. } => (Ty::Counts, Ty::Vector),
             Self::Take(_) => (Ty::Vector, Ty::Vector),
@@ -76,7 +81,9 @@ impl Op {
                 },
             ),
             Self::Sum | Self::Length => (Ty::Vector, Ty::Int),
-            Self::Reverse | Self::Positive | Self::Sort => (Ty::Vector, Ty::Vector),
+            Self::Reverse | Self::Positive | Self::Sort | Self::Abs | Self::Sign => {
+                (Ty::Vector, Ty::Vector)
+            }
             Self::Binary(op, rhs) => return op.output(actual, graph.ty(*rhs)),
         };
         if actual != expected {
@@ -87,6 +94,16 @@ impl Op {
 
     fn apply(&self, x: &Value) -> Result<Value, String> {
         Ok(match (self, x) {
+            (Self::Abs, Value::Vector(xs)) => Value::Vector(
+                xs.iter()
+                    .map(|x| x.checked_abs())
+                    .collect::<Option<_>>()
+                    .ok_or("absolute value overflow")?,
+            ),
+            (Self::Sign, Value::Vector(xs)) => {
+                Value::Vector(xs.iter().map(|x| x.signum()).collect())
+            }
+            (Self::Indexed(p), Value::Vector(xs)) => Value::Int(p.reference(xs)?[0]),
             (Self::Frequencies, Value::Vector(xs)) => {
                 let mut indices = HashMap::new();
                 let mut counts = Vec::new();
@@ -206,6 +223,7 @@ impl Graph {
                     let n = &self.nodes[id - 1];
                     match &n.op {
                         Op::Binary(op, rhs) => format!("{op:?} %{} %{rhs}", n.source),
+                        Op::Indexed(p) => format!("Indexed %{} {}", n.source, p.inspect().trim()),
                         op => format!("{op:?} %{}", n.source),
                     }
                 };
@@ -304,6 +322,9 @@ impl Node {
     fn pipeline(&self) -> String {
         let src = self.source;
         let stage = match self.op {
+            Op::Abs => "abs",
+            Op::Sign => "sign",
+            Op::Indexed(_) => "indexed sum",
             Op::KeysByCount { descending } => {
                 if descending {
                     "keysByCount(desc)"

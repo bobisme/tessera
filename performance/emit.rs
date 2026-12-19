@@ -159,6 +159,11 @@ fn lower(name: &str, src: &str, input: &str, bounded: bool, fuse: bool) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("analyze") {
+        let program = composite::Program::parse(include_str!("../examples/analyze.tes")).unwrap();
+        print!("{}", program.rust().unwrap());
+        return;
+    }
     emit("pair_checked", PAIR, "i64", false);
     emit("pair_split", PAIR, "i16", true);
     lower("pair_fused", PAIR, "i16", true, true);

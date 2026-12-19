@@ -1,13 +1,13 @@
 //! Experimental, integer-only reductions over one input. No selection certificates.
 mod incremental;
-mod parser;
-mod plan;
+pub(crate) mod parser;
+pub(crate) mod plan;
 mod proof;
 pub use incremental::Live;
 pub use plan::Plan;
 use std::fmt::Write;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Op {
     Read(usize),
     Add(usize, usize),
@@ -15,12 +15,13 @@ enum Op {
     Mul(usize, usize),
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct Reduction {
     axes: Vec<String>,
     nodes: Vec<Op>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Program {
     fields: Vec<(String, Reduction)>,
 }
@@ -55,6 +56,33 @@ impl Reduction {
 }
 
 impl Program {
+    /// Emit the original evaluation order for an embedded one-field reduction.
+    pub(crate) fn direct_rust(&self, src: usize) -> String {
+        let r = &self.fields[0].1;
+        let mut body = format!("{{let mut acc=0i64; for &x in v{src}.iter() {{\n");
+        if r.axes.len() == 2 {
+            writeln!(body, "for &y in v{src}.iter() {{").unwrap();
+        }
+        for (i, op) in r.nodes.iter().enumerate() {
+            let value = match *op {
+                Op::Read(k) => ["x", "y"][k].to_owned(),
+                Op::Add(a, b) => format!("a{a}.checked_add(a{b})?"),
+                Op::Sub(a, b) => format!("a{a}.checked_sub(a{b})?"),
+                Op::Mul(a, b) => format!("a{a}.checked_mul(a{b})?"),
+            };
+            writeln!(body, "let a{i}={value};").unwrap();
+        }
+        writeln!(body, "acc=acc.checked_add(a{})?; }}", r.nodes.len() - 1).unwrap();
+        if r.axes.len() == 2 {
+            body.push('}');
+        }
+        body.push_str(" acc }");
+        body
+    }
+    pub(crate) fn work(&self) -> (usize, usize) {
+        let r = &self.fields[0].1;
+        (r.axes.len(), r.nodes.len() + 1)
+    }
     pub fn reference(&self, xs: &[i64]) -> Result<Vec<i64>, String> {
         self.fields
             .iter()

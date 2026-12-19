@@ -11,6 +11,7 @@ struct Parser<'a> {
     calls: HashMap<(&'a str, usize), usize>,
     sites: Vec<Call<'a>>,
     implicit: Option<usize>,
+    composite: bool,
 }
 
 pub(crate) struct Call<'a> {
@@ -22,6 +23,10 @@ pub(crate) struct Call<'a> {
 }
 
 pub fn parse(source: &str) -> Result<Graph, String> {
+    lower(source, false)
+}
+
+pub(crate) fn lower(source: &str, composite: bool) -> Result<Graph, String> {
     let mut tokens = Vec::new();
     let mut header = Vec::new();
     for (i, line) in source.lines().enumerate() {
@@ -46,6 +51,9 @@ pub fn parse(source: &str) -> Result<Graph, String> {
         }
     }
     tokens.push(("", source.lines().count().max(1)));
+    if composite && !header.is_empty() {
+        return Err("contracts are not supported for composite programs".into());
+    }
     let parser = Parser {
         tokens,
         pos: 0,
@@ -56,6 +64,7 @@ pub fn parse(source: &str) -> Result<Graph, String> {
         calls: HashMap::new(),
         sites: vec![],
         implicit: None,
+        composite,
     }
     .program()?;
     let mut graph = parser.graph;
@@ -112,7 +121,32 @@ impl<'a> Parser<'a> {
 
     fn atom(&mut self) -> Result<usize, String> {
         let (name, line) = self.current();
-        let mut id = if self.eat("(") {
+        let mut id = if self.composite && name == "∑" {
+            let (input, transform, reduction) =
+                crate::indexed::parser::embedded(&self.tokens, &mut self.pos)
+                    .map_err(|e| format!("line {line}: {e}"))?;
+            let &src = self
+                .names
+                .get(input)
+                .ok_or_else(|| format!("line {line}: unknown vector {input}"))?;
+            let src = if let Some(map) = transform {
+                let op = if map == "abs" { Op::Abs } else { Op::Sign };
+                if let Some(i) = self
+                    .graph
+                    .nodes
+                    .iter()
+                    .position(|n| n.source == src && n.op == op)
+                {
+                    i + 1
+                } else {
+                    self.graph.push(src, op, line)?
+                }
+            } else {
+                src
+            };
+            self.graph
+                .push(src, Op::Indexed(Box::new(reduction)), line)?
+        } else if self.eat("(") {
             let id = self.pipeline()?;
             self.expect(")")?;
             id

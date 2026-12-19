@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) type Terms = BTreeMap<(usize, usize), i64>;
+pub(crate) type Terms = BTreeMap<(usize, usize), i64>;
 pub(super) struct Polynomial {
     pub(super) terms: Terms,
     // Absolute bound before cancellation: scale * max(1,max |x|)^degree.
@@ -55,17 +55,17 @@ impl Reduction {
     }
 }
 
-pub(super) struct Field {
-    pub(super) terms: Terms,
-    pub(super) axes: usize,
-    degree: usize,
-    scale: u128,
+pub(crate) struct Field {
+    pub(crate) terms: Terms,
+    pub(crate) axes: usize,
+    pub(crate) degree: usize,
+    pub(crate) scale: u128,
 }
 
 pub struct Plan<'a> {
     pub(super) program: &'a Program,
-    pub(super) fields: Vec<Field>,
-    pub(super) max_power: usize,
+    pub(crate) fields: Vec<Field>,
+    pub(crate) max_power: usize,
 }
 
 impl Program {
@@ -126,7 +126,7 @@ pub(super) fn adjust(s: &mut [i64], x: i64, sign: i64) {
 }
 
 impl Plan<'_> {
-    pub(super) fn safe(&self, n: usize, m: u128) -> bool {
+    pub(crate) fn safe(&self, n: usize, m: u128) -> bool {
         self.fields.iter().all(|f| {
             f.scale
                 .saturating_mul(m.saturating_pow(f.degree as u32))
@@ -141,7 +141,7 @@ impl Plan<'_> {
         }
         s
     }
-    pub(super) fn finish(&self, s: &[i64]) -> Vec<i64> {
+    pub(crate) fn finish(&self, s: &[i64]) -> Vec<i64> {
         self.fields
             .iter()
             .map(|f| {

@@ -37,5 +37,9 @@ build("emit")
 code = subprocess.check_output([exe.with_name("emit")])
 if not generated.exists() or code != generated.read_bytes():
     generated.write_bytes(code)
+report = out / "analyze.rs"
+code = subprocess.check_output([exe.with_name("emit"), "analyze"])
+if not report.exists() or code != report.read_bytes():
+    report.write_bytes(code)
 build("trial")
 os.execv(exe, [str(exe), *sys.argv[1:]])

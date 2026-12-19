@@ -1,0 +1,4 @@
+features(xs) ←
+  ⟨ magnitude: ∑i,j abs(xs[i]) × abs(xs[j])
+    spread: ∑i,j (abs(xs[i]) - abs(xs[j]))²
+    direction: ∑i,j sign(xs[i]) × sign(xs[j]) ⟩

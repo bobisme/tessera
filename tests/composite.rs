@@ -1,0 +1,258 @@
+use tessera::composite::Program;
+use tessera::composite::Workload;
+const ANALYZE: &str = include_str!("../examples/analyze.tes");
+
+#[test]
+fn cached_fallback_and_visible_producers() {
+    let p =
+        Program::parse("f(x) ←\n  y ← x → positive\n  ⟨x: x ∥ y: y ∥ z: ∑i,j y[i]*y[j]⟩").unwrap();
+    let xs = [0, -7, 3, 1, 2, 5, 3];
+    let ranges = vec![0..7, 0..6, 1..7, 1..1];
+    assert_eq!(
+        p.ranges(&xs, &ranges, 4096).unwrap(),
+        ranges
+            .iter()
+            .map(|r| p.reference(&xs[r.clone()]).unwrap())
+            .collect::<Vec<_>>()
+    );
+    let ranked = Program::parse(
+        "f(x) ←\n  y ← x → sort\n  ⟨whole: y ∥ few: y → reverse → take 2 ∥ total: ∑i x[i]⟩",
+    )
+    .unwrap();
+    assert_eq!(ranked.run(&xs), ranked.reference(&xs));
+    let d = Program::parse("f(x) ← ∑i,j (x[i]-x[j])²").unwrap();
+    let huge = [i64::MAX; 5];
+    assert_eq!(
+        d.ranges(&huge, &[0..5, 1..5, 0..4], 4096).unwrap(),
+        vec!["⟨result: 0⟩"; 3]
+    );
+    let overflow = Program::parse("f(x) ← ⟨total: sum x ∥ d: ∑i x[i] - x[i]⟩").unwrap();
+    let bad = [i64::MAX, 1, -1];
+    let cached = overflow.live(
+        bad.to_vec(),
+        Workload {
+            reads: 100,
+            edits: 2,
+            bytes: 4096,
+        },
+    );
+    assert!(cached.values().is_err());
+    assert_eq!(cached.values(), overflow.reference(&bad));
+}
+
+#[test]
+fn build_and_run() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("report");
+    let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["build", "examples/analyze.tes", "-o"])
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    let out = Command::new(&binary)
+        .stdin(std::fs::File::open("examples/stats.txt").unwrap())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        Program::parse(ANALYZE)
+            .unwrap()
+            .reference(&[1, 2, 3, 4, 5])
+            .unwrap()
+    );
+    assert!(!Command::new(binary).output().unwrap().status.success());
+}
+
+#[test]
+fn native() {
+    use std::{fmt::Write, fs, process::Command};
+    let dir = tempfile::tempdir().unwrap();
+    let mut sources = Vec::new();
+    for (i, src) in [
+        ANALYZE,
+        include_str!("../examples/separable.tes"),
+        "f(x) ← ⟨v: x / x ∥ s: ∑i,j x[i]*x[j]⟩",
+        "f(x) ← ⟨v: x → sort ∥ top: x → sort → take 17 ∥ d: ∑i,j (x[i]-x[j])²⟩",
+        "f(x) ← ⟨n: length (x/x) ∥ e: ∑i x[i]²⟩",
+        "f(x) ← ⟨a: ∑i,j (x[i]-x[j])² ∥ n: length x⟩",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let p = Program::parse(src).unwrap();
+        let mut code = p.rust().unwrap();
+        let mut inputs = vec![
+            vec![],
+            vec![0],
+            vec![1, 2, 3],
+            vec![i64::MAX; 5],
+            vec![i64::MIN],
+            vec![i64::MIN, 1],
+            vec![i64::MAX, 1, -1],
+        ];
+        for n in [5, 10, 18, 34, 70, 127] {
+            inputs.push((0..n).map(|x| x * 19 % 37 - 17).collect());
+        }
+        writeln!(code, "#[test] fn compare_{i}(){{").unwrap();
+        for xs in inputs {
+            let expected = p.reference(&xs).ok();
+            writeln!(code, "assert_eq!(kernel(&{xs:?}).as_deref(),{expected:?});").unwrap();
+        }
+        writeln!(code, "}}").unwrap();
+        fs::write(dir.path().join(format!("m{i}.rs")), code).unwrap();
+        sources.push(format!("mod m{i};"));
+    }
+    fs::write(dir.path().join("all.rs"), sources.join("\n")).unwrap();
+    assert!(
+        Command::new("rustc")
+            .current_dir(dir.path())
+            .args(["--edition", "2024", "--test", "-O", "-Adead_code", "all.rs"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(dir.path().join("all"))
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn cli() {
+    for cmd in ["run", "inspect", "plan"] {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
+        command.args([cmd, "examples/analyze.tes"]);
+        if cmd != "plan" {
+            command.arg("examples/stats.txt");
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains(if cmd == "plan" {
+            "share S0..S2"
+        } else {
+            "variance: 2, distance: 100"
+        }));
+    }
+}
+
+#[test]
+fn transforms() {
+    let p = Program::parse(include_str!("../examples/separable.tes")).unwrap();
+    assert_eq!(p.explain().matches("→ abs").count(), 1);
+    for n in 0..55 {
+        let xs = (0..n).map(|i| (i * 19) % 41 - 20).collect::<Vec<i64>>();
+        let (mut a, mut b, mut c) = (0, 0, 0);
+        for &x in &xs {
+            for &y in &xs {
+                a += x.abs() * y.abs();
+                b += (x.abs() - y.abs()).pow(2);
+                c += x.signum() * y.signum();
+            }
+        }
+        assert_eq!(
+            p.run(&xs).unwrap(),
+            format!("⟨magnitude: {a}, spread: {b}, direction: {c}⟩")
+        );
+    }
+    assert!(p.run(&[i64::MIN]).is_err());
+    assert!(Program::parse("f(x) ← ∑i,j abs(x[i]) * x[j]").is_err());
+}
+
+#[test]
+fn ranges_and_edits() {
+    let mut xs = (0..81).map(|i| i * 9 % 19 - 8).collect::<Vec<i64>>();
+    let ranges = (0..30).map(|i| i..81 - i).collect::<Vec<_>>();
+    for src in [
+        ANALYZE,
+        "f(x) ← ∑i,j (x[i]-x[j])²",
+        "f(x) ←\n  y ← x → positive\n  ⟨e: ∑i y[i]² ∥ d: ∑i,j y[i]*y[j]⟩",
+    ] {
+        let p = Program::parse(src).unwrap();
+        let direct = ranges
+            .iter()
+            .map(|r| p.reference(&xs[r.clone()]))
+            .collect::<Result<Vec<_>, _>>();
+        for bytes in [0, 100000] {
+            assert_eq!(p.ranges(&xs, &ranges, bytes), direct);
+        }
+        assert!(p.ranges(&xs, &[0..82, 0..1], 10000).is_err());
+    }
+    let p = Program::parse(ANALYZE).unwrap();
+    let hints = Workload {
+        reads: 500,
+        edits: 120,
+        bytes: 100000,
+    };
+    let mut live = p.live(xs.clone(), hints);
+    assert_eq!(live.indexes(), 1);
+    assert_eq!(
+        p.live(xs.clone(), Workload { bytes: 0, ..hints }).indexes(),
+        0
+    );
+    assert_eq!(
+        p.live(xs.clone(), Workload { reads: 1, ..hints }).indexes(),
+        0
+    );
+    for i in 0..120 {
+        let j = i * 43 % xs.len();
+        xs[j] = i as i64 % 28 - 10;
+        assert_eq!(live.replace(j, xs[j]), p.reference(&xs));
+    }
+    assert!(live.replace(0, i64::MAX).is_err());
+    assert_eq!(live.values(), p.reference(&xs));
+    assert!(live.replace(99, 0).is_err());
+    let mut short = p.live(vec![1, 2, 3], hints);
+    assert!(short.replace(0, -1).is_err());
+    assert_eq!(short.values(), p.reference(&[1, 2, 3]));
+}
+
+#[test]
+fn mixed_reference() {
+    let p = Program::parse(ANALYZE).unwrap();
+    let xs = [-10, 0, 1, 2, 3, 4, 5];
+    assert_eq!(
+        p.run(&xs).unwrap(),
+        "⟨count: 5, mean: 3, variance: 2, distance: 100, largest: [5, 4, 3]⟩"
+    );
+    assert_eq!(p.reference(&xs), p.run(&xs));
+    assert!(p.inspect(&xs).unwrap().contains("input[j]"));
+    assert!(p.explain().contains("share S0..S2"));
+    for input in [
+        vec![],
+        vec![1],
+        vec![2, 2],
+        vec![i64::MAX, 1],
+        vec![i64::MAX; 3],
+        vec![0, -1],
+    ] {
+        assert_eq!(p.run(&input), p.reference(&input));
+    }
+    for bad in [
+        "f(x) ← ∑i y[i]",
+        "f(x) ← ∑i x[j]",
+        "f(x) ←\n  a ← sum x\n  ∑i a[i]",
+        "requires input length ≥ 1\nf(x) ← ∑i x[i]",
+    ] {
+        assert!(Program::parse(bad).is_err(), "{bad}");
+    }
+    assert!(tessera::parse(ANALYZE).is_err());
+}
+
+#[test]
+fn generated_mixed() {
+    for k in [0, 1, 5, 17, 33, 128] {
+        for order in ["", " → reverse"] {
+            let p=Program::parse(&format!("f(x) ← ⟨total: sum x ∥ a: ∑i,j x[i] * x[j] ∥ b: ∑i x[i]² ∥ ranked: x → sort{order} → take {k}⟩")).unwrap();
+            for n in [0, 1, 2, 5, 17, 33, 66, 128] {
+                let xs = (0..n).map(|i| i * 73 % 39 - 19).collect::<Vec<_>>();
+                assert_eq!(p.run(&xs), p.reference(&xs), "{n} {k} {order}");
+            }
+        }
+    }
+}

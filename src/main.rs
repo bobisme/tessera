@@ -417,9 +417,50 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
     })
 }
 
+fn build_native(args: &[String]) -> Result<String, String> {
+    let [_, source, flag, dest] = args else {
+        return Err("usage: tessera build PROGRAM.tes -o OUTPUT".into());
+    };
+    if flag != "-o" {
+        return Err("expected -o OUTPUT".into());
+    }
+    let text = fs::read_to_string(source).map_err(|e| format!("{source}: {e}"))?;
+    let graph = tessera::composite::Program::parse(&text).map_err(|e| format!("{source}: {e}"))?;
+    let code = graph.rust()?;
+    let dest = std::path::Path::new(dest);
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let work = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
+    let file = work.path().join("report.rs");
+    let bin = work.path().join("report");
+    fs::write(&file, code).map_err(|e| e.to_string())?;
+    let result = std::process::Command::new("rustc")
+        .args(["--edition", "2024", "-O", "-C", "target-cpu=native"])
+        .arg(&file)
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .map_err(|e| format!("rustc: {e}"))?;
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr).into_owned());
+    }
+    // Publish only the finished binary. Never overwrite an existing file.
+    fs::hard_link(&bin, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    Ok(format!("Built {}", dest.display()))
+}
+
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "build") {
+        return build_native(&args);
+    }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
+    let help = format!(
+        "{usage}\n       tessera build PROGRAM.tes -o OUTPUT\n       tessera plan MIXED.tes --rust"
+    );
+    let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(
             args[0].as_str(),
@@ -431,30 +472,27 @@ fn execute() -> Result<String, String> {
     let path = &args[1];
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     if source.contains('∑') && source.contains('[') {
-        let program =
-            tessera::indexed::Program::parse(&source).map_err(|e| format!("{path}: {e}"))?;
         let arg = args.get(2).map(String::as_str);
-        return match args[0].as_str() {
-            "run" | "inspect" => {
-                let xs = read_input(arg.unwrap_or("-"))?;
-                if args[0] == "inspect" {
-                    Ok(format!(
-                        "{}{}",
-                        program.inspect(),
-                        program.render(&program.reference(&xs)?)
-                    ))
-                } else {
-                    Ok(program.render(&program.run(&xs)?))
-                }
-            }
-            "plan" => match (program.plan(), arg) {
-                (Some(p), None) => Ok(p.explain()),
+        // Keep the standalone reduction proof and array-returning Rust export
+        // for the original fragment. Execution always uses the mixed graph.
+        if args[0] == "plan"
+            && arg.is_some()
+            && let Ok(program) = tessera::indexed::Program::parse(&source)
+        {
+            return match (program.plan(), arg) {
                 (Some(p), Some("--rust")) => Ok(p.rust()),
                 (Some(p), Some("--lean")) => p.lean(),
-                (None, None) => Ok("Checked reference: expansion exceeds limits".into()),
                 _ => Err("no such indexed export for this program".into()),
-            },
-            _ => Err("unsupported command for indexed reductions".into()),
+            };
+        }
+        let mixed =
+            tessera::composite::Program::parse(&source).map_err(|e| format!("{path}: {e}"))?;
+        return match (args[0].as_str(), arg) {
+            ("plan", None) => Ok(mixed.explain()),
+            ("plan", Some("--rust")) => mixed.rust(),
+            ("run", _) => mixed.run(&read_input(arg.unwrap_or("-"))?),
+            ("inspect", _) => mixed.inspect(&read_input(arg.unwrap_or("-"))?),
+            _ => Err("unsupported command for composite graph".into()),
         };
     }
     let graph = tessera::parse(&source).map_err(|e| format!("{path}: {e}"))?;

@@ -1,0 +1,10 @@
+mean ← sum ÷ length
+distance(v) ← ∑i,j (v[i] - v[j])²
+analyze(xs) ←
+  ys ← xs → positive
+  μ ← mean ys
+  ⟨ count: length ys
+    mean: μ
+    variance: mean ((ys - μ)²)
+    distance: distance(ys)
+    largest: ys → sort → reverse → take 3 ⟩

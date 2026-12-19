@@ -14,6 +14,9 @@ struct Plan {
 
 fn original(op: &Op, src: usize) -> String {
     match op {
+        Op::Indexed(_) | Op::Abs | Op::Sign => {
+            unreachable!("composite graphs cannot issue selection certificates")
+        }
         Op::Sort => format!(".full .sort {src}"),
         Op::Reverse => format!(".full .rev {src}"),
         Op::Positive => format!(".full .pos {src}"),

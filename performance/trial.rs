@@ -5,6 +5,7 @@ mod buffers;
 mod groups;
 mod laws;
 mod programs;
+mod reports;
 mod strategies;
 use programs::*;
 fn finite(x: f64) -> Option<f64> {
@@ -141,6 +142,9 @@ fn main() {
         return groups::export();
     }
     check();
+    if std::env::args().nth(1).as_deref() == Some("reports") {
+        return reports::run();
+    }
     println!("method                           n    median       p10       p90  ns/element");
     match std::env::args().nth(1).as_deref() {
         Some("select") => return strategies::selection(),

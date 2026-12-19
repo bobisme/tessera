@@ -1,10 +1,11 @@
 use super::*;
 use std::collections::HashMap;
 
-struct Parser<'a> {
-    tokens: Vec<(&'a str, usize)>,
+struct Parser<'a, 's> {
+    tokens: &'s [(&'a str, usize)],
     pos: usize,
     helpers: HashMap<&'a str, Reduction>,
+    transform: Option<&'a str>,
 }
 
 impl Program {
@@ -27,16 +28,52 @@ impl Program {
         }
         tokens.push(("", source.lines().count().max(1)));
         let mut p = Parser {
-            tokens,
+            tokens: &tokens,
             pos: 0,
             helpers: HashMap::new(),
+            transform: None,
         };
         p.program()
             .map_err(|e| format!("line {}: {e}", p.tokens[p.pos].1))
     }
 }
 
-impl<'a> Parser<'a> {
+/// Consume one reduction in the enclosing pipeline's token stream.
+pub(crate) fn embedded<'a>(
+    tokens: &[(&'a str, usize)],
+    pos: &mut usize,
+) -> Result<(&'a str, Option<&'a str>, Program), String> {
+    let at = tokens[*pos..]
+        .windows(2)
+        .take_while(|w| !matches!(w[0].0, "" | "∥" | "⟩" | "←"))
+        .position(|w| w[1].0 == "[")
+        .ok_or("expected indexed vector")?
+        + *pos;
+    let input = tokens[at].0;
+    let transform =
+        if at >= 2 && tokens[at - 1].0 == "(" && matches!(tokens[at - 2].0, "abs" | "sign") {
+            Some(tokens[at - 2].0)
+        } else {
+            None
+        };
+    let mut p = Parser {
+        tokens,
+        pos: *pos,
+        helpers: HashMap::new(),
+        transform,
+    };
+    let reduction = p.reduction(input)?;
+    *pos = p.pos;
+    Ok((
+        input,
+        transform,
+        Program {
+            fields: vec![("result".into(), reduction)],
+        },
+    ))
+}
+
+impl<'a> Parser<'a, '_> {
     fn peek(&self) -> &'a str {
         self.tokens[self.pos].0
     }
@@ -146,6 +183,10 @@ impl<'a> Parser<'a> {
             self.expect(")")?;
             id
         } else {
+            if let Some(transform) = self.transform {
+                self.expect(transform)?;
+                self.expect("(")?;
+            }
             self.expect(input)?;
             self.expect("[")?;
             let index = self.ident()?;
@@ -155,6 +196,9 @@ impl<'a> Parser<'a> {
                 .position(|s| s == index)
                 .ok_or_else(|| format!("unbound index {index}"))?;
             self.expect("]")?;
+            if self.transform.is_some() {
+                self.expect(")")?;
+            }
             r.nodes.push(Op::Read(k));
             r.nodes.len() - 1
         };

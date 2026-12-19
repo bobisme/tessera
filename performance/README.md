@@ -1,5 +1,7 @@
 # Native execution experiments
 
+**[Spikes 25–32: mixed programs, maintained queries and native builds](composite.md)**
+
 **[Spikes 19–24: indexed Tessera source, derived kernels, Lean identities and incremental updates](indexed.md)**
 
 **[Spikes 11–18: range propagation, fusion, buffer reuse, algebraic plans, incremental evaluation and grouped queries](second-round.md)**

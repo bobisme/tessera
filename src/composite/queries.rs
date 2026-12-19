@@ -1,0 +1,209 @@
+use super::*;
+use std::{collections::BTreeMap, ops::Range};
+
+/// Hints affect only the physical plan. Bytes is an estimated workspace budget.
+#[derive(Clone, Copy)]
+pub struct Workload {
+    pub reads: usize,
+    pub edits: usize,
+    pub bytes: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Cache {
+    pub stats: HashMap<usize, Moments>,
+    ranks: HashMap<usize, BTreeMap<i64, usize>>,
+}
+
+impl Cache {
+    pub fn top(&self, src: usize, k: usize, desc: bool) -> Option<Vec<i64>> {
+        let map = self.ranks.get(&src)?;
+        let mut out = Vec::new();
+        let mut it = map.iter();
+        while out.len() < k {
+            let (&v, &count) = if desc { it.next_back() } else { it.next() }?;
+            out.extend(std::iter::repeat_n(v, count.min(k - out.len())));
+        }
+        Some(out)
+    }
+    // Avoid even copying the input if every observable operation is covered.
+    // On a missing index, failed guard or short take, replay the normal graph.
+    pub fn only(&self, p: &Program) -> Option<String> {
+        let mut slots = vec![Value::Vector(vec![])];
+        for (node, route) in p.graph.nodes.iter().zip(&p.schedule.routes) {
+            slots.push(match route {
+                Route::Summary => Value::Int(self.stats.get(&node.source)?.read(&node.op)?),
+                Route::Rank { input, k, desc } => Value::Vector(self.top(*input, *k, *desc)?),
+                Route::Skip => Value::Vector(vec![]),
+                Route::Plain if node.op == Op::Positive => Value::Vector(vec![]),
+                _ => return None,
+            });
+        }
+        if p.graph.outputs.iter().any(|(_, id)| {
+            *id == 0 || matches!(p.schedule.routes[*id - 1], Route::Plain | Route::Skip)
+        }) {
+            return None;
+        }
+        Some(p.render(&slots))
+    }
+    fn update(&mut self, x: i64, delta: i128) {
+        for (&src, s) in &mut self.stats {
+            if src == 0 || x > 0 {
+                s.add(x, delta);
+            }
+        }
+        for (&src, map) in &mut self.ranks {
+            if src != 0 && x <= 0 {
+                continue;
+            }
+            if delta == 1 {
+                *map.entry(x).or_default() += 1
+            } else {
+                let c = map.get_mut(&x).unwrap();
+                *c -= 1;
+                if *c == 0 {
+                    map.remove(&x);
+                }
+            }
+        }
+    }
+}
+
+pub struct Live<'a> {
+    program: &'a Program,
+    xs: Vec<i64>,
+    hints: Workload,
+    cache: Cache,
+}
+
+impl Program {
+    // Only these producers commute with slicing and point replacement.
+    fn local_source(&self, id: usize) -> bool {
+        id == 0
+            || (self.graph.nodes[id - 1].op == Op::Positive && self.graph.nodes[id - 1].source == 0)
+    }
+    pub fn live(&self, xs: Vec<i64>, hints: Workload) -> Live<'_> {
+        let mut cache = Cache::default();
+        let mut bytes = hints.bytes;
+        for (&src, group) in &self.schedule.groups {
+            let size = (group.power + 1) * 16;
+            if self.local_source(src) && bytes >= size {
+                cache.stats.insert(src, Moments::new(&[], group.power));
+                bytes -= size;
+            }
+        }
+        let n = xs.len() as u128;
+        let lg = xs.len().max(1).ilog2() as u128 + 1;
+        for route in &self.schedule.routes {
+            let Route::Rank { input, k, .. } = *route else {
+                continue;
+            };
+            let size = xs.len().saturating_mul(64);
+            let rebuild = n * hints.reads as u128;
+            let indexed = (n + 2 * hints.edits as u128) * lg
+                + (k.min(xs.len()) as u128) * hints.reads as u128;
+            if k > 0
+                && self.local_source(input)
+                && rebuild > indexed
+                && size <= bytes
+                && !cache.ranks.contains_key(&input)
+            {
+                cache.ranks.insert(input, BTreeMap::new());
+                bytes -= size;
+            }
+        }
+        for &x in &xs {
+            cache.update(x, 1);
+        }
+        Live {
+            program: self,
+            xs,
+            hints,
+            cache,
+        }
+    }
+
+    /// Half-open input ranges. Build prefix tables only when their setup
+    /// beats repeated scans and the table fits the caller's workspace.
+    pub fn ranges(
+        &self,
+        xs: &[i64],
+        ranges: &[Range<usize>],
+        mut bytes: usize,
+    ) -> Result<Vec<String>, String> {
+        let mut visits = 0usize;
+        for r in ranges {
+            if xs.get(r.clone()).is_none() {
+                return Err(format!("invalid range {r:?}"));
+            }
+            visits = visits.saturating_add(r.len());
+        }
+        let mut tables = vec![];
+        for (&src, g) in &self.schedule.groups {
+            let width = g.power + 1;
+            let size = (xs.len() + 1).saturating_mul(width * 16);
+            if !self.local_source(src) || size > bytes || visits <= xs.len().saturating_mul(2) {
+                continue;
+            }
+            let mut prefix = Vec::with_capacity(size / 16);
+            let mut acc = Moments::new(&[], g.power);
+            prefix.extend_from_slice(&acc.sums);
+            for &x in xs {
+                if src == 0 || x > 0 {
+                    acc.add(x, 1);
+                }
+                if !acc.valid {
+                    break;
+                }
+                prefix.extend_from_slice(&acc.sums);
+            }
+            if acc.valid {
+                bytes -= size;
+                tables.push((src, width, acc.bound, prefix));
+            }
+        }
+        ranges
+            .iter()
+            .map(|r| {
+                let mut cache = Cache::default();
+                for &(src, width, bound, ref table) in &tables {
+                    let sums: Option<Vec<_>> = (0..width)
+                        .map(|i| table[r.end * width + i].checked_sub(table[r.start * width + i]))
+                        .collect();
+                    if let Some(sums) = sums {
+                        cache.stats.insert(
+                            src,
+                            Moments {
+                                sums,
+                                bound,
+                                valid: true,
+                            },
+                        );
+                    }
+                }
+                self.evaluate(&xs[r.clone()], Some(&cache))
+            })
+            .collect()
+    }
+}
+
+impl Live<'_> {
+    pub fn indexes(&self) -> usize {
+        self.cache.ranks.len()
+    }
+    pub fn values(&self) -> Result<String, String> {
+        self.program.evaluate(&self.xs, Some(&self.cache))
+    }
+    pub fn replace(&mut self, i: usize, x: i64) -> Result<String, String> {
+        let old = *self.xs.get(i).ok_or("edit index out of bounds")?;
+        self.xs[i] = x;
+        self.cache.update(old, -1);
+        self.cache.update(x, 1);
+        let result = self.values();
+        if result.is_err() {
+            self.xs[i] = old;
+            *self = self.program.live(std::mem::take(&mut self.xs), self.hints);
+        }
+        result
+    }
+}
