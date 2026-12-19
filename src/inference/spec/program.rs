@@ -142,6 +142,12 @@ impl Library {
     }
 
     fn search(&self, header: &str, guided: bool) -> Result<Synthesis, String> {
+        if crate::quantile::present(header) {
+            if !self.stages.is_empty() || !self.templates.is_empty() || !guided {
+                return Err("rank properties require built-in search".into());
+            }
+            return crate::quantile::synthesize(header);
+        }
         if super::report_header(header) {
             if !self.stages.is_empty() || !self.templates.is_empty() || !guided {
                 return Err("scalar reports use built-in formulas without search overrides".into());

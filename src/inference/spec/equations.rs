@@ -4,6 +4,9 @@ use crate::contract::Metric;
 use std::collections::BTreeMap;
 
 pub(super) fn present(source: &str) -> bool {
+    if crate::quantile::present(source) {
+        return false;
+    }
     source.lines().take_while(|l| !l.contains('←')).any(|line| {
         let mut words = line.split_whitespace();
         words.next() == Some("ensures") && matches!(words.nth(1), Some("=" | "×" | "*"))

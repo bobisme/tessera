@@ -24,6 +24,9 @@ pub enum Specification {
 }
 
 pub fn specification(source: &str) -> Result<Specification, String> {
+    if crate::quantile::present(source) {
+        return crate::quantile::classify(source);
+    }
     if report_header(source) {
         if source.contains('←') {
             crate::parse(source)?.report_goals()?;
@@ -251,7 +254,7 @@ struct Promises {
 impl Promises {
     fn add(&mut self, p: Predicate) {
         match p {
-            Reduction(_) => unreachable!("scalar formula on a vector"),
+            Rank(_) | Reduction(_) => unreachable!("scalar formula on a vector"),
             Frequent(_) | FrequencyOrder(_) | FirstTies => {
                 self.frequency = true;
                 if !matches!(p, FrequencyOrder(_)) {

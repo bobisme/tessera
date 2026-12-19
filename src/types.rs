@@ -346,6 +346,12 @@ fn infer(g: &Graph, input: Input) -> Result<Report, String> {
                     )
                 }
             }
+            Op::SelectRank(_) => {
+                if !matches!(size,Some(Dim::Fixed(n)) if n>0) {
+                    require("nonempty rank input".into());
+                }
+                size = None;
+            }
             Op::Length => {
                 range = match size {
                     Some(Dim::Fixed(n)) if n <= i64::MAX as usize => Some((n as i64, n as i64)),

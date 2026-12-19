@@ -172,6 +172,10 @@ impl Job {
                 ));
             }
             for line in &r.alternatives[0].additions {
+                if name == "result" {
+                    self.additions.push(line.clone());
+                    continue;
+                }
                 let predicate = line
                     .strip_prefix("ensures result ")
                     .ok_or_else(|| Error::params("invalid refinement"))?;

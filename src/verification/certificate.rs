@@ -84,6 +84,7 @@ fn original(op: &Op, src: usize) -> Instruction {
         // Unary opaque nodes repeat their input on the second edge.
         Op::Frequencies => Opaque(0, src, src),
         Op::Product => Opaque(1, src, src),
+        Op::SelectRank(r) => Opaque(r.tag(), src, src),
         Op::Sum => Opaque(2, src, src),
         Op::Length => Opaque(3, src, src),
         Op::Binary(op, rhs) => {

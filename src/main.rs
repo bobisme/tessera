@@ -340,7 +340,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         library.synthesize(&header)
     }
     .map_err(|e| format!("{path}: {e}"))?;
-    if branches && s.graph.is_report() {
+    if branches && (s.graph.is_report() || s.graph.is_quantile()) {
         return Err("branch proofs require a selection".into());
     }
     if export {
@@ -387,7 +387,9 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         let ui = Terminal::stdout();
         ui.file(if path == "-" { "stdin" } else { path });
         ui.synthesis(&s, report.as_ref());
-        if certify && s.graph.is_report() {
+        if certify && s.graph.is_quantile() {
+            ui.success("Lean 4.36.0 certified membership, both count bounds and uniqueness on every nonempty input (list model).");
+        } else if certify && s.graph.is_report() {
             ui.success("Lean 4.36.0 certified ordered report values or arithmetic failure for all admitted inputs (list model).");
         } else if certify {
             ui.success("Lean 4.36.0 certified optimized execution and every output promise for all admitted inputs (list model).");

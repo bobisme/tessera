@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Predicate {
+    Rank(crate::quantile::Property),
     Reduction(Metric),
     Length(usize),
     InputLength,
@@ -164,6 +165,7 @@ fn relational_oracle() {
 impl std::fmt::Display for Predicate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Rank(r) => return write!(f, "{r}"),
             Reduction(m) => match m {
                 Metric::Count => "count-of input",
                 Metric::Sum => "sum-of input",
@@ -278,8 +280,9 @@ impl Clause {
     fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
         match self.predicate {
             Length(n) => xs.len() == n,
-            Reduction(_) | InputLength | Permutation | Submultiset | Smallest | Largest
-            | SmallestPositive | LargestPositive | Frequent(_) | FrequencyOrder(_) | FirstTies => {
+            Rank(_) | Reduction(_) | InputLength | Permutation | Submultiset | Smallest
+            | Largest | SmallestPositive | LargestPositive | Frequent(_) | FrequencyOrder(_)
+            | FirstTies => {
                 unreachable!("relational output predicate")
             }
             AtLeast(n) => xs.len() >= n,
@@ -311,6 +314,9 @@ impl Clause {
     }
 
     pub fn accepts(&self, input: &Value, value: &Value) -> bool {
+        if let Rank(r) = self.predicate {
+            return matches!((input,value),(Value::Vector(xs),Value::Int(y)) if r.accepts(xs,*y));
+        }
         if let Reduction(m) = self.predicate {
             return matches!(input,Value::Vector(xs) if m.accepts(xs,value));
         }
@@ -409,6 +415,24 @@ impl Graph {
     }
 
     pub(crate) fn add_clause(&mut self, line: usize, text: &str) -> Result<(), String> {
+        if let Some(property) = crate::quantile::property(text)? {
+            let slot = self
+                .outputs
+                .iter()
+                .find(|(name, _)| name == "result")
+                .ok_or("rank properties require result")?
+                .1;
+            if self.ty(slot) != Ty::Int {
+                return Err("rank properties require an integer result".into());
+            }
+            self.contracts.push(Clause {
+                output: Some("result".into()),
+                slot,
+                predicate: Rank(property),
+                text: format!("line {line}: {}", text.trim()),
+            });
+            return Ok(());
+        }
         let words = text.split_whitespace().collect::<Vec<_>>();
         let (output, slot, rest) = match words.as_slice() {
             ["requires", "input", rest @ ..] => (None, 0, rest),

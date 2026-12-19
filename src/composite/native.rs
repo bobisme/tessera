@@ -262,6 +262,9 @@ if use{src} {{for &x in v{src}.iter() {{
                 (Op::Sort, _) => format!("adaptive_sort(&v{a})"),
                 (Op::Reverse, _) => format!("v{a}.iter().rev().copied().collect::<Vec<_>>()"),
                 (Op::Take(k), _) => format!("v{a}.get(..{k})?.to_vec()"),
+                (Op::SelectRank(_), _) => {
+                    unreachable!("rank selection is a standard graph operation")
+                }
                 (Op::Frequencies, _) => format!("histogram(&v{a})"),
                 (Op::KeysByCount { descending }, _) => {
                     let key = if *descending { "usize::MAX-r.1" } else { "r.1" };

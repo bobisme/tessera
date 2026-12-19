@@ -14,6 +14,7 @@ pub use inference::{Analysis, Safety, Suggestions};
 mod numeric;
 mod parser;
 mod plan;
+mod quantile;
 pub mod types;
 pub mod verification;
 use numeric::Binary;
@@ -79,6 +80,7 @@ enum Op {
     Frequencies,
     KeysByCount { descending: bool },
     Take(usize),
+    SelectRank(quantile::Rank),
     Product,
     Sum,
     Length,
@@ -96,7 +98,7 @@ impl Op {
             Self::Frequencies => (Ty::Vector, Ty::Counts),
             Self::KeysByCount { .. } => (Ty::Counts, Ty::Vector),
             Self::Take(_) => (Ty::Vector, Ty::Vector),
-            Self::Product => (Ty::Vector, Ty::Int),
+            Self::Product | Self::SelectRank(_) => (Ty::Vector, Ty::Int),
             Self::Sum | Self::Length if actual == Ty::Reals => (
                 Ty::Reals,
                 if matches!(self, Self::Sum) {
@@ -159,6 +161,7 @@ impl Op {
                     .ok_or_else(|| format!("take {n} requires length ≥ {n}, got {}", xs.len()))?;
                 Value::Vector(prefix.to_vec())
             }
+            (Self::SelectRank(rank), Value::Vector(xs)) => Value::Int(rank.select(xs, false)?),
             (Self::Product, Value::Vector(xs)) => Value::Int(
                 xs.iter()
                     .copied()
@@ -361,6 +364,12 @@ impl Graph {
                 continue;
             }
             let result = match &node.op {
+                Op::SelectRank(rank) if optimize => {
+                    let Value::Vector(xs) = &values[node.source] else {
+                        unreachable!("integer rank input")
+                    };
+                    rank.select(xs, true).map(Value::Int)
+                }
                 Op::Indexed(p) if optimize && p.is_distance() => {
                     let Value::Vector(xs) = &values[node.source] else {
                         unreachable!("typed indexed input")
@@ -398,6 +407,7 @@ impl Node {
                 }
             }
             Op::Take(k) => return format!("%{src} → take {k}"),
+            Op::SelectRank(rank) => return format!("%{src} → {rank}"),
             Op::Binary(op, rhs) => {
                 let symbol = match op {
                     Binary::Add => "+",

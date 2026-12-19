@@ -25,6 +25,9 @@ enum Goal {
 
 impl Graph {
     pub fn contract_scope(&self) -> &'static str {
+        if self.is_quantile() {
+            return "quantile";
+        }
         if self.is_report() {
             "report"
         } else {
@@ -33,6 +36,16 @@ impl Graph {
     }
 
     pub fn contract_request(&self) -> Result<String, String> {
+        if self.is_quantile() {
+            let r = self.rank_goal()?;
+            let mut data = self.graph_data();
+            data.extend([
+                serde_json::json!([r.p, r.q]),
+                serde_json::json!(r.upper),
+                serde_json::json!("quantile"),
+            ]);
+            return Ok(serde_json::Value::Array(data).to_string());
+        }
         if !self.is_report() {
             return self.selection_request();
         }
@@ -188,6 +201,19 @@ impl Graph {
     /// The entry specification is data. Lean computes the reference trace
     /// and checks the named goals, then transports the result by equivalence.
     pub fn checked_certificate(&self) -> Result<String, String> {
+        if self.is_quantile() {
+            let r = self.rank_goal()?;
+            let plan = self.proof_plan(false);
+            return Ok(format!(
+                "{}\ntheorem tesseraProof1 :\n    Graph.Quantile.Certified {} {} {} [{}] [{}] :=\n  Graph.Quantile.certified _ _ _ _ _ rfl\n",
+                plan.equivalence(),
+                r.p,
+                r.q,
+                r.upper,
+                plan.fields,
+                plan.after
+            ));
+        }
         if self.is_report() {
             self.pair_budget()?;
             let (min, goals) = self.report_goals()?;

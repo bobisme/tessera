@@ -326,7 +326,9 @@ impl Terminal {
                 stats.after.bounded_entries
             ));
         }
-        if s.graph.is_report() {
+        if s.graph.is_quantile() {
+            self.note("Solved the two count bounds for the admissible rank.");
+        } else if s.graph.is_report() {
             self.note("Generated from scalar formulas.");
         } else if stats.transitions > 0 {
             self.note(&format!(

@@ -39,7 +39,7 @@ impl Revision {
             "graph" => self.graph_checked,
             _ => {
                 return Err(Error::params(
-                    "expected graph or matching selection/report scope",
+                    "expected graph or matching selection/report/quantile scope",
                 ));
             }
         };
@@ -101,7 +101,8 @@ impl Engine {
         let r = self.get(id)?;
         Ok(
             json!({"revision":id,"parent":r.parent,"head":self.heads[&r.root],
-            "sharedNodes":r.shared,"graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && !r.graph.is_report(),
+            "sharedNodes":r.shared,"graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && r.graph.contract_scope()=="selection",
+            "quantileCertified":r.contract_checked && r.graph.is_quantile(),
             "reportCertified":r.contract_checked && r.graph.is_report(),
             "signature":r.graph.signature().trim(),"prefixRewrites":r.graph.obligations().len()}),
         )
@@ -378,7 +379,8 @@ impl Engine {
                     "added":after.difference(&before).map(ToString::to_string).collect::<Vec<_>>(),
                     "retained":before.intersection(&after).map(ToString::to_string).collect::<Vec<_>>(),
                     "contractReview":graph.preserve(old).err(),
-                    "graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && !r.graph.is_report(),
+                    "graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && r.graph.contract_scope()=="selection",
+                    "quantileCertified":r.contract_checked && r.graph.is_quantile(),
                     "reportCertified":r.contract_checked && r.graph.is_report()}))
             }
             "tessera/equivalent" => {

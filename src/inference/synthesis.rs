@@ -122,11 +122,12 @@ impl Graph {
         state.assume(self)?;
         let initial = state.dims.clone();
         state.propagate(self)?;
-        if let Some(c) = self
-            .contracts
-            .iter()
-            .find(|c| c.output.is_some() && !state.implies(c) && !self.matches_reduction(c))
-        {
+        if let Some(c) = self.contracts.iter().find(|c| {
+            c.output.is_some()
+                && !state.implies(c)
+                && !self.matches_reduction(c)
+                && !self.matches_rank(c)
+        }) {
             return Err(format!(
                 "Cannot establish {}. Run check before adding promises.",
                 c.text

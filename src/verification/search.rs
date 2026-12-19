@@ -107,7 +107,9 @@ impl Graph {
             .contracts
             .iter()
             .map(|c| match &c.output {
-                _ if self.is_report() => format!("{}\n", c.text.split_once(": ").unwrap().1),
+                _ if self.is_report() || self.is_quantile() => {
+                    format!("{}\n", c.text.split_once(": ").unwrap().1)
+                }
                 None => format!("requires input {}\n", c.predicate),
                 Some(name) => format!("ensures {name} {}\n", c.predicate),
             })

@@ -424,6 +424,19 @@ impl<'a> Parser<'a> {
                     self.expect(")")?;
                     Op::KeysByCount { descending }
                 }
+                "selectRank" if !self.composite => {
+                    self.expect("(")?;
+                    let p = self.axis()?;
+                    self.expect("/")?;
+                    let q = self.axis()?;
+                    self.expect(",")?;
+                    let upper = self.eat("upper");
+                    if !upper {
+                        self.expect("lower")?;
+                    }
+                    self.expect(")")?;
+                    Op::SelectRank(crate::quantile::Rank::new(p, q, upper)?)
+                }
                 "take" => {
                     let n =
                         self.current().0.parse().map_err(|_| {

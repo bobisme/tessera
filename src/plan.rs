@@ -138,6 +138,13 @@ impl Graph {
         }
         let mut distance = false;
         for (i, node) in self.nodes.iter().enumerate() {
+            if let Op::SelectRank(r) = node.op {
+                if lean {
+                    out.push_str("#check Graph.Quantile.certified\n");
+                } else {
+                    writeln!(out,"%{}: {r}; partition at the selected rank instead of sorting the entire input",i+1).unwrap();
+                }
+            }
             if matches!(&node.op,Op::Indexed(p) if p.is_distance()) {
                 distance = true;
                 if lean {

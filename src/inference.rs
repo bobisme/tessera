@@ -110,9 +110,9 @@ impl State {
             .filter(|c| c.output.is_none())
         {
             match c.predicate {
-                Reduction(_) | InputLength | Permutation | Submultiset | Smallest | Largest
-                | SmallestPositive | LargestPositive | Frequent(_) | FrequencyOrder(_)
-                | FirstTies => {
+                Rank(_) | Reduction(_) | InputLength | Permutation | Submultiset | Smallest
+                | Largest | SmallestPositive | LargestPositive | Frequent(_)
+                | FrequencyOrder(_) | FirstTies => {
                     unreachable!("output-only promise")
                 }
                 Length(n) => *b = b.intersect(Bounds::exact(n)),
@@ -169,7 +169,7 @@ impl State {
         let x = self.slots[slot];
         let b = x.dim.map_or(Bounds::exact(1), |d| self.dims[d]);
         match predicate {
-            Reduction(_) => false, // handled using the exact expression tree in Graph::analyze
+            Rank(_) | Reduction(_) => false, // handled using the exact expression tree in Graph::analyze
             Frequent(d) | FrequencyOrder(d) => b.max == 0 || x.ranked == Some(d),
             FirstTies => b.max == 0 || x.ranked.is_some(),
             Permutation => self.permutation(x),
@@ -247,6 +247,16 @@ impl State {
         let at = |s: String| format!("line {}, %{}: {s}", node.line, i + 1);
         let mut out = Facts::default();
         match node.op {
+            Op::SelectRank(_) => {
+                let b = self.length(x);
+                if b.max == 0 {
+                    return Err(at("rank selection on empty input".into()));
+                }
+                if b.min == 0 {
+                    self.guards.push(at(format!("length(%{src}) ≥ 1")));
+                }
+                out.sign = x.sign;
+            }
             Op::Indexed(ref p) if p.is_distance() => {
                 out.sign = Sign::Nonnegative;
                 if self.length(x).max > 1 {
@@ -585,7 +595,7 @@ impl Graph {
         }
         let mut pending = Vec::new();
         for c in self.contracts.iter().filter(|c| c.output.is_some()) {
-            if state.implies(c) || self.matches_reduction(c) {
+            if state.implies(c) || self.matches_reduction(c) || self.matches_rank(c) {
                 contracts.push(format!("inferred on return: {}", c.text));
             } else {
                 pending.push(c);

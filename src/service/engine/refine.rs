@@ -52,7 +52,8 @@ pub(super) fn request(p: &Value) -> Result<Value> {
     };
     let options=r.alternatives.into_iter().map(|a|{
         json!({"additions":a.additions,"spec":a.spec,"text":a.program.source,
-            "reason":a.program.reason,"selectionEligible":a.program.graph.selection_request().is_ok()})
+            "reason":a.program.reason,"selectionEligible":a.program.graph.selection_request().is_ok(),
+            "quantileEligible":a.program.graph.is_quantile() && a.program.graph.contract_request().is_ok()})
     }).collect::<Vec<_>>();
     let question = r.question.map(|q| {
         let answers = q

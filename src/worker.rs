@@ -842,7 +842,7 @@ impl LeanBackend {
     }
 
     pub fn verify_contract(&mut self, graph: &tessera::Graph) -> Result<(), String> {
-        if graph.is_report() {
+        if graph.is_report() || graph.is_quantile() {
             self.check_selection(&graph.contract_request()?).map(|_| ())
         } else {
             self.verify_selection(graph)
@@ -864,6 +864,7 @@ impl LeanBackend {
         let reply = self.elaborate(body).map_err(|e| e.to_string())?;
         if reply["direct"] != body.starts_with('[')
             || (body.starts_with('[') && reply["report"] != body.ends_with("\"report\"]"))
+            || (body.starts_with('[') && reply["quantile"] != body.ends_with("\"quantile\"]"))
         {
             return Err("unexpected certificate path".into());
         }

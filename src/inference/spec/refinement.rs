@@ -155,6 +155,10 @@ pub fn fields(header: &str) -> Result<Vec<(String, String)>, String> {
     if header.contains('←') {
         return Err("expected a standalone contract header".into());
     }
+    if crate::quantile::present(header) {
+        crate::quantile::classify(header)?;
+        return Ok(vec![("result".into(), header.into())]);
+    }
     if let Some(g) = super::record_header(header)? {
         if g.outputs.len() > 32 {
             return Err("expected at most 32 fields".into());
@@ -171,10 +175,16 @@ pub fn fields(header: &str) -> Result<Vec<(String, String)>, String> {
 
 /// Validate an answer before storing it in a paused session.
 pub fn validate_example(header: &str, xs: &[i64], ys: &[i64]) -> Result<(), String> {
+    if crate::quantile::present(header) {
+        return crate::quantile::validate(header, xs, ys);
+    }
     validate(&interface(header)?, xs, ys)
 }
 
 pub fn refine(header: &str, examples: &[(Vec<i64>, Vec<i64>)]) -> Result<Report, String> {
+    if crate::quantile::present(header) {
+        return crate::quantile::refine(header, examples);
+    }
     if header.contains('←') {
         return Err("refine expects a standalone contract header".into());
     }
