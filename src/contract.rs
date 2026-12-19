@@ -324,6 +324,18 @@ impl Graph {
     // ensures need review even when the finite input bank cannot distinguish them.
     pub(crate) fn preserve(&self, old: &Graph) -> Result<(), String> {
         for (from, to, post) in [(self, old, false), (old, self, true)] {
+            for (name, c) in &from.helper_contracts {
+                if c.output.is_some() == post
+                    && !to.helper_contracts.iter().any(|(n, d)| {
+                        n == name && c.output == d.output && c.predicate == d.predicate
+                    })
+                {
+                    return Err(format!(
+                        "Contract review required for helper {name}: {}",
+                        c.text
+                    ));
+                }
+            }
             for c in &from.contracts {
                 if c.output.is_some() == post
                     && !to

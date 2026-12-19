@@ -4,6 +4,7 @@ use crate::{
     Binary, Graph, Op, Ty,
     contract::{Clause, Predicate},
 };
+mod helpers;
 pub(crate) mod spec;
 mod synthesis;
 pub use synthesis::Suggestions;
@@ -166,7 +167,15 @@ impl State {
             Submultiset => x.input_submultiset,
             Smallest => b.max == 0 || self.permutation(x) || x.selection == Order::Asc,
             Largest => b.max == 0 || self.permutation(x) || x.selection == Order::Desc,
-            DistinctCount(_) | PositiveCount(_) => unreachable!("input-only requirement"),
+            DistinctCount(n) => {
+                (self.permutation(x) && self.dims[DISTINCT].min >= n)
+                    || (b.min >= n && (n <= 1 || x.unique))
+            }
+            PositiveCount(n) => {
+                (self.permutation(x) && self.dims[POSITIVE].min >= n)
+                    || n == 0
+                    || (b.min >= n && x.sign == Sign::Positive)
+            }
             Length(n) => b.fixed() && b.min == n,
             InputLength => {
                 x.dim == Some(0) || (b.fixed() && self.dims[0].fixed() && b.min == self.dims[0].min)
@@ -503,6 +512,11 @@ impl Graph {
             .filter(|c| c.output.is_none())
             .map(|c| format!("assumed: {}", c.text))
             .collect::<Vec<_>>();
+        contracts.extend(
+            self.helper_contracts
+                .iter()
+                .map(|(name, c)| format!("helper {name}: {}", c.text)),
+        );
         if let Err(reason) = state.assume(self).and_then(|()| state.propagate(self)) {
             return Analysis {
                 safety: Safety::Impossible,

@@ -9,7 +9,16 @@ struct Parser<'a> {
     defs: HashMap<&'a str, (usize, Option<&'a str>)>,
     active: Vec<&'a str>,
     calls: HashMap<(&'a str, usize), usize>,
+    sites: Vec<Call<'a>>,
     implicit: Option<usize>,
+}
+
+pub(crate) struct Call<'a> {
+    pub name: &'a str,
+    pub input: usize,
+    pub output: usize,
+    pub start: usize,
+    pub end: usize,
 }
 
 pub fn parse(source: &str) -> Result<Graph, String> {
@@ -37,7 +46,7 @@ pub fn parse(source: &str) -> Result<Graph, String> {
         }
     }
     tokens.push(("", source.lines().count().max(1)));
-    let mut graph = Parser {
+    let parser = Parser {
         tokens,
         pos: 0,
         names: HashMap::new(),
@@ -45,11 +54,27 @@ pub fn parse(source: &str) -> Result<Graph, String> {
         defs: HashMap::new(),
         active: Vec::new(),
         calls: HashMap::new(),
+        sites: vec![],
         implicit: None,
     }
     .program()?;
+    let mut graph = parser.graph;
+    let mut scoped = std::collections::BTreeMap::new();
     for (line, text) in header {
-        graph.add_clause(line, text)?;
+        let mut fields = text.split_whitespace();
+        let kind = fields.next().unwrap();
+        if let Some((name, target)) = fields.next().and_then(|s| s.split_once('.')) {
+            let clause = format!("{kind} {target} {}", fields.collect::<Vec<_>>().join(" "));
+            scoped
+                .entry(name)
+                .or_insert_with(Vec::new)
+                .push((line, clause));
+        } else {
+            graph.add_clause(line, text)?;
+        }
+    }
+    if !scoped.is_empty() {
+        graph.check_helpers(scoped, parser.sites)?;
     }
     Ok(graph)
 }
@@ -271,6 +296,7 @@ impl<'a> Parser<'a> {
             .defs
             .get(name)
             .ok_or_else(|| format!("line {line}: unknown stage {name}"))?;
+        let before = self.graph.nodes.len();
         let saved = (self.pos, std::mem::take(&mut self.names), self.implicit);
         self.pos = start;
         self.active.push(name);
@@ -280,10 +306,17 @@ impl<'a> Parser<'a> {
         self.active.pop();
         (self.pos, self.names, self.implicit) = saved;
         self.calls.insert((name, arg), result);
+        self.sites.push(Call {
+            name,
+            input: arg,
+            output: result,
+            start: before,
+            end: self.graph.nodes.len(),
+        });
         Ok(result)
     }
 
-    fn program(mut self) -> Result<Graph, String> {
+    fn program(mut self) -> Result<Self, String> {
         // Index definitions first. A call lowers its body for a specific input node.
         let (entry, param) = loop {
             let line = self.current().1;
@@ -327,7 +360,7 @@ impl<'a> Parser<'a> {
             self.named_body()?;
         }
         self.end()?;
-        Ok(self.graph)
+        Ok(self)
     }
 
     fn end(&self) -> Result<(), String> {
