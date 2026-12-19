@@ -538,6 +538,21 @@ The first command checks two ranking claims on the named program. Switching nota
 
 Tessera rebuilds the typed graph and checks optimization eligibility on every edit. A receipt covers its rule for arbitrary count rows or integer lists. Changing the input can change the answer while leaving that rule valid. Use `--against` to check for behavior changes. [Experiment and limitations](verification/README.md#spike-3-reusing-checked-claims).
 
+## Inspect integer safety on an input
+
+For a standalone indexed sum, `plan --safety` reads the input from stdin. It explains which accumulator widths suffice and why the original ordered additions are safe. Try the [sum of all pair products](examples/interaction.tes):
+
+```sh
+printf '2000000000 -2000000000\n' | cargo run -q -- plan examples/interaction.tes --safety
+# Indexed reduction · 2 inputs
+# Moments: i64, combine: i128, center = 0. Source intermediates fit i64.
+# result = 0 · i64 prefixes safe: signed mass bounds [-8000000000000000000, 8000000000000000000].
+```
+
+Change the input to three copies of each number, positive first. The mathematical sum is still zero. `--safety` requests replay because it cannot establish that every running sum fits. `run` reports the actual error at `(i=0, j=2)`.
+
+In this diagnostic `Moments` describes the running power sums. `combine` describes the arithmetic that converts those sums to the answer. Both are internal choices; the source still uses checked `i64`. For a record, the diagnostic analyzes one shared indexed plan. The mixed interpreter can group fields differently. [Proofs, limits and timings](verification/README.md#spike-42-accumulator-selection)
+
 ## Derive a sliding calculation
 
 ```tessera

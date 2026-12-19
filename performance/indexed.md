@@ -37,7 +37,7 @@ The plan computes all powers from zero through the largest required exponent acr
 
 **Why the guard?** For `M = max(1, max |x|)`, a read costs at most `M`. Propagate an absolute bound `scale × M^degree` before cancellation. Addition and subtraction add scales and take the larger degree; multiplication multiplies scales and adds degrees. Both components are monotone from each operand. Multiply by the number of evaluations (`n` or `n²`) to cover every partial sum. For nonempty input this also covers the powers, their sums and the absolute contributions of the separated terms. Empty input visits no lanes. Saturating arithmetic on the bound rejects excessive estimates.
 
-For distance, require `4 M² n² ≤ i64::MAX`. A failed guard is inconclusive: `[i64::MIN]` has zero distance. `run` falls back to direct checked execution for the entire record, preserving failure order. Expansion beyond degree 32 or the coefficient budget also falls back. The exported kernel returns `None` to request replay; it does not contain a second interpreter.
+The original distance guard requires `4 M² n² ≤ i64::MAX`. A failed guard is inconclusive: `[i64::MIN]` has zero distance. The interpreter now supports [adaptive widths and prefix bounds](../verification/README.md#spike-42-accumulator-selection) before ordered replay. Expansion beyond degree 32 or the coefficient budget still falls back. The exported Rust kernel retains its original guard and returns `None` to request replay.
 
 ```sh
 mkdir -p target

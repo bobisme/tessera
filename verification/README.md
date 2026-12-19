@@ -891,7 +891,7 @@ printf '9223372036854775805 9223372036854775806 9223372036854775807\n' | cargo r
 # ⟨result: 48⟩
 ```
 
-When the ordinary magnitude guard fails, the interpreter computes an interval for every operation of the original expression and bounds every partial sum by `n²` times the maximum absolute term. Only then does it try checked `i128` moments around the input range midpoint. Any failed check falls back to reference execution. This preserves failures even when an overflowing intermediate cancels algebraically.
+This experiment initially bounded every partial sum by `n²` times the maximum absolute term and used checked `i128` moments around the input range midpoint. [Spike 42](#spike-42-accumulator-selection) refines both choices. Every operation in the original expression still needs a safe interval, even when an overflowing intermediate cancels algebraically.
 
 The optional Lean export proves the derived identity over integers for every center. It does not verify Rust interval propagation or the compiled native backend. This optimization runs in the indexed and composite interpreters and is separate from `tessera/program` certification. [Tests](../tests/indexed.rs) include changed coefficients, large offsets and unsafe cancellation.
 
@@ -919,6 +919,35 @@ One local run on a Ryzen Threadripper 9970X, median of 11 after warmup, microsec
 | 131,072 | 1,900 | 247 | 220 | 885 |
 
 The derived algorithm trailed fused rolling Rust by about 12% on the larger input. The planner compares estimated costs within its own candidate set. These measurements cover one pipeline and do not establish a general speedup.
+
+## Spike 42: accumulator selection
+
+The [indexed planner](../src/indexed/safety.rs) scans the input range, centers translation-invariant plans and infers two widths. A bound of `n × max(1, max |x−center|)^degree` covers every power and running moment. The combination step also accounts for each coefficient and product of moments. The planner chooses `i32`, `i64` or checked `i128` for each phase. If the widest arithmetic fails, execution returns to the ordered source.
+
+Separately, interval propagation checks the original expression tree in `i64`. Repeated reads of the same axis and squares preserve useful correlations. A simplified expression cannot erase a failing source operation. For each field, one of three rules must cover every ordered prefix:
+
+1. **Uniform:** multiply the negative and positive endpoints of the term interval by the number of terms, including zero as a possible prefix.
+2. **Monotone:** for terms of one sign, every prefix lies between zero and the exact total.
+3. **Signed mass:** let `T` be the exact total. Bound the sum of absolute term values by `A` using absolute coefficients and absolute power sums **before** combining symmetric terms. For any prefix `p`, `|p| + |T−p| ≤ A`, hence `(T−A)/2 ≤ p ≤ (T+A)/2`. Round inward to integer endpoints. Combining symmetric terms first would incorrectly give a zero bound for `∑i,j x[i]−x[j]`.
+
+[Indexed.lean](Indexed.lean) proves that these conditions suffice for the ordered checked fold. `plan --lean` connects each generated identity to that fold through `checkedField` and, where applicable, `checkedCentered`. These theorems assume the stated prefix evidence and exact input terms. Rust computes the intervals, mass bound and accumulator widths; Lean does not check the runtime implementation of those calculations. [Tests](../tests/accumulator.rs) compare 8,000 boundary cases with source evaluation and require Lean to reject a one-unit relaxation of the mass guard.
+
+### Sparse outlier trial
+
+```sh
+cargo test --release --test accumulator sparse_outlier_trial -- --ignored --nocapture
+```
+
+One single-threaded run on a Threadripper 9970X, median of nine calls after warmup, microseconds. The [distance input](../examples/distance.tes) has one `6,000,000` amid zeros. Timings include guard evaluation and exclude parsing, plan construction and output formatting. The specialized Rust loop centers on the first element and checks the sum of squares.
+
+| n | Ordered interpreter | Adaptive plan | Specialized Rust |
+|---:|---:|---:|---:|
+| 256 | 167 | 0.381 | 0.200 |
+| 1,024 | 3,169 | 0.571 | 0.491 |
+| 4,096 | — | 1.923 | 1.873 |
+| 100,000 | — | 44.897 | 45.449 |
+
+At 100,000 inputs the plan uses `i64` moments and `i128` combination. The former uniform bound would have requested ten billion ordered terms. The specialized loop wins on the smaller inputs, and the largest sample is effectively tied. This is one workload, with no claim about unseen programs.
 
 ## Earlier mathematical experiments
 
