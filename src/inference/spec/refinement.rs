@@ -149,6 +149,31 @@ fn bank(g: &Graph) -> Result<Vec<Vec<i64>>, String> {
     Ok(inputs)
 }
 
+/// Project record declarations onto a single result for each decision. Keep
+/// the original header for synthesis so declaration order is never inferred.
+pub fn fields(header: &str) -> Result<Vec<(String, String)>, String> {
+    if header.contains('←') {
+        return Err("expected a standalone contract header".into());
+    }
+    if let Some(g) = super::record_header(header)? {
+        if g.outputs.len() > 32 {
+            return Err("expected at most 32 fields".into());
+        }
+        g.outputs
+            .iter()
+            .map(|(name, _)| Ok((name.clone(), super::field_header(&g, name)?)))
+            .collect()
+    } else {
+        interface(header)?;
+        Ok(vec![("result".into(), header.into())])
+    }
+}
+
+/// Validate an answer before storing it in a paused session.
+pub fn validate_example(header: &str, xs: &[i64], ys: &[i64]) -> Result<(), String> {
+    validate(&interface(header)?, xs, ys)
+}
+
 pub fn refine(header: &str, examples: &[(Vec<i64>, Vec<i64>)]) -> Result<Report, String> {
     if header.contains('←') {
         return Err("refine expects a standalone contract header".into());

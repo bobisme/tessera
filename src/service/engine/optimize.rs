@@ -10,7 +10,7 @@ fn cost(c: Cost, ns: Option<u64>) -> Value {
         "nodes":c.nodes,"medianNs":ns})
 }
 
-fn parameter(p: &Value, key: &str, default: u64, max: u64) -> Result<u64> {
+pub(super) fn parameter(p: &Value, key: &str, default: u64, max: u64) -> Result<u64> {
     let n = if p.get(key).is_some() {
         number(p, key)?
     } else {

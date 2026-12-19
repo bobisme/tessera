@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tessera::{Graph, Library, Safety, Specification, verification::Session};
 mod optimize;
+mod program;
 mod refine;
 
 fn input(value: &Value) -> Result<Vec<i64>> {
@@ -56,6 +57,8 @@ impl Revision {
 }
 
 pub(super) struct Engine {
+    jobs: BTreeMap<u64, program::Job>,
+    next_job: u64,
     next: u64,
     revisions: BTreeMap<u64, Revision>,
     heads: BTreeMap<u64, u64>,
@@ -68,6 +71,8 @@ pub(super) struct Engine {
 impl Default for Engine {
     fn default() -> Self {
         Self {
+            jobs: BTreeMap::new(),
+            next_job: 1,
             next: 1,
             revisions: BTreeMap::new(),
             heads: BTreeMap::new(),
@@ -217,6 +222,7 @@ impl Engine {
             return Err(Error::params("certify applies to open, edit or synthesize"));
         }
         match method {
+            "tessera/program" => return self.program(p),
             "tessera/optimize" => return self.optimize(p),
             "tessera/spec" => {
                 return Ok(refine::verdict(tessera::specification(text(p, "spec")?)?));
