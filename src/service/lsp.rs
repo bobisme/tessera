@@ -23,11 +23,27 @@ enum Frontend {
     Graph,
     Composite,
     Spec,
+    // The package syntax in notes/language: `pub`, `use`, `type`, tests and
+    // hanging headers. Checked lexically until its frontend lands.
+    Module,
+}
+
+fn module_syntax(code: &str) -> bool {
+    code.lines().any(|l| {
+        let first = l.split_whitespace().next();
+        (!l.starts_with(char::is_whitespace)
+            && matches!(first, Some("pub" | "use" | "type" | "test" | "property")))
+            || (l.starts_with(char::is_whitespace)
+                && (matches!(first, Some("spec" | "effects" | "←"))
+                    || first.is_some_and(|w| w.starts_with(':'))))
+    })
 }
 
 fn frontend(code: &str) -> Frontend {
     let contract = |l: &str| matches!(l.split_whitespace().next(), Some("requires" | "ensures"));
-    if !code.contains('←') && code.lines().any(contract) {
+    if module_syntax(code) {
+        Frontend::Module
+    } else if !code.contains('←') && code.lines().any(contract) {
         Frontend::Spec
     } else if !tessera::report_header(code) && tessera::composite::Program::uses_extensions(code) {
         Frontend::Composite
@@ -185,6 +201,23 @@ impl Server {
             summary: None,
             bindings: vec![],
         };
+        // Lexical problems point at the exact opener or character.
+        let scanned = tessera::source::scan(&doc.source);
+        for p in &scanned.problems {
+            let line = doc.source.lines().nth(p.line).unwrap_or("");
+            let start = line[..p.column.min(line.len())].encode_utf16().count();
+            let width = line[p.column.min(line.len())..]
+                .chars()
+                .next()
+                .map_or(0, char::len_utf16);
+            issues.push(json!({"range":{"start":{"line":p.line,"character":start},
+                "end":{"line":p.line,"character":start + width}},
+                "severity":1,"source":"tessera","message":p.message}));
+        }
+        if !scanned.problems.is_empty() {
+            self.docs.insert(uri.into(), doc);
+            return diagnostics(uri, version, issues);
+        }
         let code = match tessera::source::strip(&doc.source) {
             Ok(code) => code,
             Err(e) => {
@@ -195,6 +228,10 @@ impl Server {
         };
         match frontend(&code) {
             Frontend::Graph => {}
+            Frontend::Module => {
+                self.docs.insert(uri.into(), doc);
+                return diagnostics(uri, version, issues);
+            }
             Frontend::Composite => {
                 match tessera::composite::Program::parse(&code) {
                     Ok(_) => {
@@ -348,9 +385,6 @@ impl Server {
             }
             "textDocument/hover" if !notification => {
                 let doc = self.document(text(item, "uri")?)?;
-                if !doc.valid && doc.summary.is_none() {
-                    return Ok(Value::Null);
-                }
                 let at = edits::offset(&doc.source, &p["position"])?;
                 // Documentation for the definition named under the cursor comes first.
                 let word = word_at(&doc.source, at);
@@ -366,6 +400,9 @@ impl Server {
                     tessera::names::at(&doc.source, line, col).and_then(|s| binding_type(doc, &s))
                 {
                     note = format!("{} : {ty}\n\n{note}", word.unwrap_or(""));
+                }
+                if !doc.valid && doc.summary.is_none() && note.is_empty() {
+                    return Ok(Value::Null);
                 }
                 let summary = doc.summary.as_deref().unwrap_or("");
                 let body = if doc.valid {

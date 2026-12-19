@@ -1,5 +1,6 @@
 " Vim syntax file
-" Language: Tessera (.tes programs and .spec contracts)
+" Language: Tessera (.tes modules and programs, .spec contracts)
+" Follows the lexical design in notes/language/foundations.md.
 
 if exists("b:current_syntax")
   finish
@@ -9,22 +10,40 @@ syntax case match
 " Names may use any Unicode letter (μ, σ, …) but not ² or glyphs.
 syntax iskeyword @,48-57,_,192-255
 
-" Contracts: `requires …` / `ensures …` header lines.
+" Declarations and modules.
+syntax keyword tesKeyword pub type spec effects test property
+syntax keyword tesInclude use as
+syntax keyword tesNamespace self super package std
+syntax keyword tesConditional if then else match
+syntax keyword tesRepeat for in
+syntax keyword tesWordOperator and or not
+syntax keyword tesAssert assert expectFailure
+syntax keyword tesBoolean true false
+
+" Contracts: `requires …` / `ensures …`, in a spec block or a .spec header.
 syntax match tesContractKeyword /^\s*\%(requires\|ensures\)\>/ nextgroup=tesContractSubject skipwhite
-syntax match tesContractSubject /\h\w*\%(\.\h\w*\)\?/ contained
+syntax match tesContractSubject /\k\+\%(\.\k\+\)\?/ contained contains=tesContractName
 syntax keyword tesContractName input result
 syntax match tesContractName /\<positive-input\>/
-syntax match tesPredicate /\<\%(non\%(decreasing\|increasing\|empty\)\|positive\|distinct-count\|positive-count\|ties-by-first-occurrence\|frequency-non\%(in\|de\)creasing\|\%(smallest\|largest\|most-frequent\|least-frequent\|permutation\|submultiset\|count\|sum\|product\|mean\|sum-of-squares\|population-variance\|pair-distance\)-of\)\>/
+syntax match tesPredicate /\<\%(non\%(decreasing\|increasing\|empty\)\|distinct-count\|positive-count\|ties-by-first-occurrence\|frequency-non\%(in\|de\)creasing\|\%(smallest\|largest\|most-frequent\|least-frequent\|permutation\|submultiset\|count\|sum\|product\|mean\|sum-of-squares\|population-variance\|pair-distance\)-of\)\>/
 
-" Type signatures: `name : Vec Int n × … → …`
-syntax match tesSignature /^\k\+\s\+:\s.*$/ contains=tesSignatureName,tesType,tesPipe,tesOperator,tesNumber,tesRecord,tesField
+" Types: builtin names, then any capitalized name (types and constructors).
+syntax match tesTypeName /\<\u\k*\>/
+syntax keyword tesType Vec Matrix Array Seq Map Set Int Real F32 F64 UInt8 Byte Bool Unit Rune String Bytes Option Result Stream Key Path Instant Timestamp Duration Secret
+syntax keyword tesConstructor Some None Ok Err Continue Stop
+
+" One-line signatures: `name : Vec Int n × … → …`
+syntax match tesSignature /^\k\+\s\+:\s.*$/ contains=tesSignatureName,tesType,tesTypeName,tesPipe,tesOperator,tesNumber,tesRecord,tesField
 syntax match tesSignatureName /^\k\+/ contained
-syntax keyword tesType Vec Matrix Array Int Real F32 F64 UInt8 Option contained
 
-" Definitions and bindings.
-syntax match tesDefinition /^\k\+\ze\s*\%((\s*\h\w*\%(\s*,\s*\h\w*\)*\s*)\)\?\s*←/
+" Definitions: a top-level name, optionally after `pub`, in either the
+" one-line form `f(xs) ← …` or the module form with a hanging header.
+syntax match tesDefinition /\%(^\|^pub\s\+\)\@<=\k\+\ze\s*\%((\|:\|←\|$\)/
 syntax match tesBinding /^\s\+\k\+\ze\s*←/
 syntax match tesAssign /←/
+" `← ?` is a hole: the implementation is missing on purpose.
+syntax match tesHole /\%(←\s*\)\@<=?\ze\s*\%(#.*\)\?$/
+syntax match tesLambda /↦/
 
 " Records ⟨ field: … ∥ … ⟩
 syntax match tesRecord /[⟨⟩∥]/
@@ -33,10 +52,11 @@ syntax match tesField /\<\k\+\ze:/
 " Builtins.
 syntax keyword tesBuiltin sum product length reverse positive sort frequencies take
 syntax keyword tesBuiltin keysByCount selectRank lagDiff windowSum rowSum scanSum
-syntax keyword tesBuiltin abs sign exp sqrt softmax layerNorm
+syntax keyword tesBuiltin abs sign exp sqrt softmax layerNorm causalSoftmax crossEntropy embedding
 syntax keyword tesBuiltin transpose swapAxes sumAxis reshape flatten
 syntax keyword tesBuiltin grad attention getOr pair some none count
-syntax keyword tesConstant asc desc upper lower first second
+syntax keyword tesBuiltin map fold scan tryFold foldWhile iterate where equalEach mapErr
+syntax keyword tesConstant asc desc upper lower
 
 " einsum[ij,jk→ik]
 syntax match tesBuiltin /\<einsum\ze\[/ nextgroup=tesSubscripts
@@ -50,28 +70,54 @@ syntax match tesIndex /\[\zs\k\+\ze\]/
 " Compact glyph view.
 syntax match tesGlyph /[∏↑⍖⍏⊕⧻]/
 
-" Operators.
+" Operators. `?` after an expression propagates an Err.
 syntax match tesPipe /→/
-syntax match tesOperator /[×÷*\/@+=²≥≤∈<>-]/
+syntax match tesOperator /[×÷*\/@+=≠²≥≤∈<>|-]/
+syntax match tesOperator /\.\./
+syntax match tesOperator /⇒/
+syntax match tesPropagate /\k\@<=?\|)\@<=?/
 
-" Numbers: 3, 0.001, 1e-3
-syntax match tesNumber /\<\d\+\%(\.\d\+\)\?\%([eE][+-]\?\d\+\)\?\>/
+" Numbers: 3, 1_000, 0x2a, 0.001, 1.5e-3
+syntax match tesNumber /\<0[xX]\x\+\%(_\x\+\)*\>/
+syntax match tesNumber /\<\d\+\%(_\d\+\)*\%(\.\d\+\%(_\d\+\)*\)\?\%([eE][+-]\?\d\+\%(_\d\+\)*\)\?\>/
 
-" Comments: `#` to end of line; `##` lines document the next definition.
-" Defined last so they win over everything else on the line.
+" Text. Strings and runes are defined after operators and numbers so a
+" quote wins; `#` inside them is content, not a comment.
+syntax match tesEscape /\\\%([\\"'nrt]\|u{\x\{1,6}}\)/ contained
+syntax match tesBadEscape /\\[^\\"'nrtu]/ contained
+syntax region tesString start=/"/ skip=/\\\\\|\\"/ end=/"\|$/ oneline contains=tesEscape,tesBadEscape
+syntax region tesFString matchgroup=tesString start=/\<f"/ skip=/\\\\\|\\"/ end=/"\|$/ oneline contains=tesEscape,tesBadEscape,tesInterpolation
+syntax match tesInterpolation /{{\|}}\|{[^{}]*}/ contained
+syntax region tesTextBlock start=/"""\s*$/ end=/^\s*"""/ contains=tesEscape,tesBadEscape
+syntax match tesRune /'\%([^\\']\|\\\%([\\"'nrt]\|u{\x\{1,6}}\)\)'/
+
+" Comments: `#` to end of line; `##` in column one documents the next
+" declaration. Defined last so they win over operators on the same line.
 syntax match tesComment /#.*$/ contains=tesTodo
-syntax match tesDocComment /^\s*##.*$/ contains=tesTodo
+syntax match tesDocComment /^##.*$/ contains=tesTodo
 syntax keyword tesTodo TODO FIXME XXX NOTE contained
 
+highlight default link tesKeyword Keyword
+highlight default link tesInclude Include
+highlight default link tesNamespace Special
+highlight default link tesConditional Conditional
+highlight default link tesRepeat Repeat
+highlight default link tesWordOperator Operator
+highlight default link tesAssert Keyword
+highlight default link tesBoolean Boolean
 highlight default link tesContractKeyword Keyword
 highlight default link tesContractSubject Identifier
 highlight default link tesContractName Special
 highlight default link tesPredicate Function
-highlight default link tesSignatureName Function
+highlight default link tesTypeName Type
 highlight default link tesType Type
+highlight default link tesConstructor Constant
+highlight default link tesSignatureName Function
 highlight default link tesDefinition Function
 highlight default link tesBinding Identifier
 highlight default link tesAssign Statement
+highlight default link tesHole Todo
+highlight default link tesLambda Operator
 highlight default link tesRecord Delimiter
 highlight default link tesField Label
 highlight default link tesBuiltin Function
@@ -83,7 +129,15 @@ highlight default link tesIndex Special
 highlight default link tesGlyph Special
 highlight default link tesPipe Operator
 highlight default link tesOperator Operator
+highlight default link tesPropagate Exception
 highlight default link tesNumber Number
+highlight default link tesString String
+highlight default link tesFString String
+highlight default link tesTextBlock String
+highlight default link tesRune Character
+highlight default link tesEscape SpecialChar
+highlight default link tesBadEscape Error
+highlight default link tesInterpolation Special
 highlight default link tesComment Comment
 highlight default link tesDocComment SpecialComment
 highlight default link tesTodo Todo

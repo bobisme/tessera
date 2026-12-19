@@ -627,7 +627,9 @@ variance(xs) ←
   sum ((xs - μ)²) ÷ length xs
 ```
 
-`#` starts a comment that runs to the end of the line, in programs and `.spec` files alike. A line beginning with `##` documents the next top-level definition, and `tessera lsp` shows that text when you hover over the definition or a call to it. Contract clauses, a type signature and plain comment lines may sit between the documentation and its definition. Documentation followed by anything else, including a blank line or a local binding, is an error. Line numbers in messages count comment lines, so they match the file you wrote. Commands that print source, such as `synth --source`, print it without comments.
+`#` starts a comment that runs to the end of the line, in programs and `.spec` files alike. A `#` inside a string, rune or `"""` block is part of the literal. A line beginning with `##` in column one documents the next top-level declaration, and `tessera lsp` shows that text when you hover over the declaration or a use of it. The declaration can be a one-line definition, a module definition such as `pub f(xs)` with a hanging signature, `spec` and `←`, an import, a type, a test or a property. Plain comment lines, header contract clauses and a separate signature line may sit between the documentation and its declaration. A blank line, an indented `##` or anything else is an error. Line numbers in messages count comment lines, so they match the file you wrote. Commands that print source, such as `synth --source`, print it without comments.
+
+One scanner reads source for the parsers, the formatter and the editor. It follows the [lexical design](notes/language/foundations.md#reading-source). It reports an unterminated string or rune at its opening quote, an unknown escape, an underscore that does not separate digits and an invisible bidirectional control outside a literal. An unterminated quote stops at the end of its line, so the next definition still reads normally.
 
 [Neovim support](editors/nvim/README.md) highlights programs, contracts and comments.
 

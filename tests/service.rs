@@ -624,3 +624,50 @@ fn editor_shows_inferred_types_of_names() {
     );
     c.finish();
 }
+
+#[test]
+fn editor_reports_lexical_problems_and_accepts_module_syntax() {
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    // An unterminated string points at its opener; `#` inside it is content.
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":"file:///lex.tes","version":1,"text":"μ ← \"a#b\nf(xs) ← xs\n"}}),
+    );
+    let diag = c.read();
+    let d = &diag["params"]["diagnostics"];
+    assert_eq!(d.as_array().unwrap().len(), 1, "{diag}");
+    assert_eq!(
+        d[0]["range"]["start"],
+        json!({"line":0,"character":4}),
+        "{diag}"
+    );
+    assert!(
+        d[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unterminated string")
+    );
+    // Module syntax: no false parser errors, documentation in hover.
+    let uri = "file:///spread.tes";
+    let text = "use super.basic (mean)\n\n## Population variance.\npub variance(xs)\n  : Vec Real n\n  → Real\n  spec\n    requires n > 0\n  ←\n    μ ← mean xs\n    mean ((xs - μ)²)\n";
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
+    );
+    let diag = c.read();
+    assert_eq!(diag["params"]["diagnostics"], json!([]), "{diag}");
+    let hover = c.call(
+        "textDocument/hover",
+        json!({"textDocument":{"uri":uri},"position":{"line":3,"character":6}}),
+    );
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .starts_with("Population variance."),
+        "{hover}"
+    );
+    c.finish();
+}
