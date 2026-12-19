@@ -3,6 +3,7 @@ use crate::worker::LeanBackend;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tessera::{Graph, Library, Safety, Specification, verification::Session};
+mod optimize;
 
 fn input(value: &Value) -> Result<Vec<i64>> {
     serde_json::from_value(value.clone()).map_err(|_| Error::params("expected i64 input array"))
@@ -187,9 +188,7 @@ impl Engine {
             self.revisions.get_mut(&id).unwrap().equivalent_to = Some((against, deps.clone()));
             deps
         };
-        let mut result = json!({"revision":id,"against":against,"status":"equivalent","reused":reused,
-            "checker":"Lean 4.36.0","model":"list","axioms":deps,"contracts":"matched",
-            "observations":["successOrFailure","orderedFields"]});
+        let mut result = Self::pair_evidence(id, against, &deps, reused);
         if export {
             result["certificate"] = json!(
                 self.get(id)?
@@ -198,6 +197,12 @@ impl Engine {
             );
         }
         Ok(result)
+    }
+
+    fn pair_evidence(id: u64, against: u64, deps: &[String], reused: bool) -> Value {
+        json!({"revision":id,"against":against,"status":"equivalent","reused":reused,
+            "checker":"Lean 4.36.0","model":"list","axioms":deps,"contracts":"matched",
+            "observations":["successOrFailure","orderedFields"]})
     }
 
     pub fn call(&mut self, method: &str, p: &Value) -> Result<Value> {
@@ -211,6 +216,7 @@ impl Engine {
             return Err(Error::params("certify applies to open, edit or synthesize"));
         }
         match method {
+            "tessera/optimize" => return self.optimize(p),
             "tessera/spec" => {
                 return Ok(match tessera::specification(text(p, "spec")?)? {
                     Specification::Complete(reason) => json!({"status":"complete","reason":reason}),

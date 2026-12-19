@@ -106,7 +106,10 @@ impl Graph {
         let header = self
             .contracts
             .iter()
-            .map(|c| format!("{}\n", c.text))
+            .map(|c| match &c.output {
+                None => format!("requires input {}\n", c.predicate),
+                Some(name) => format!("ensures {name} {}\n", c.predicate),
+            })
             .collect::<String>();
         let merged = self.merged()?;
         let mut seen = std::collections::BTreeSet::from([self.graph_request()]);
