@@ -17,6 +17,7 @@ pub struct Conjecture {
 #[derive(Default)]
 pub struct LawBook(Vec<Shape>);
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct LawSearch {
     pub conjecture: Option<Conjecture>,
     pub observations: usize,

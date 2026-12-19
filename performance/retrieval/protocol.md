@@ -1,0 +1,7 @@
+# Retrieval comparison
+
+Freeze the index and timing runner before drawing one 64-bit seed. Replay the [22 original crossover tasks](../composition/first.txt), then run the same [generator](../composition/draw.py) with the new seed. Keep overlaps and the six fixed controls in both files. Use the original A and B books and budget 16. Compare complete discovery reports, including the first pattern IDs, multipliers, failed probes and observations. Separately run the crossover judge at 16 and 64 with Lean. Check the replay decisions against the original TSV. No changes to acceptance criteria.
+
+Time both methods on CPU 8 in release mode. Alternate order over 11 rounds, median nanoseconds per call, 32 calls per batch. Both use the same prebuilt index; exclude its construction and report that cost separately. Include probes, exact checks and subsequent fallback in search timing. Report median per-query ratios with wins below 0.95 and losses above 1.05 for indexed/exhaustive.
+
+The stress control uses 40 synthetic shapes with coefficients `(1,−c)` for `c` from 1 to 40. Use one call per batch. Repeat six cycles of four kinds of observation functions: a signed pair, one multiplier divisible by 257, both divisible by 257 and a cubic sum. This is a differential search test, with no claim of theorem certification for synthetic observations. Use 42 for the replay stress draw and the new seed for the other run.
