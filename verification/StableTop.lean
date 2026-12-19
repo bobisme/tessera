@@ -115,4 +115,72 @@ theorem positive_correct (k : Nat) (xs : List Int) :
       | succ k => cases h : positive x <;> simp [matchesUpTo, h, ih]
   rw [eq, strict_take]
 
+-- Selection contracts are independent of the prefix optimization above.
+-- Every occurrence strictly better than any selected value is retained.
+-- In particular this holds at the cutoff; inclusion bounds ties there.
+def Ordered (desc : Bool) (ys : List Int) : Prop :=
+  ys.Pairwise (fun a b => if desc then b ≤ a else a ≤ b)
+
+def better (largest : Bool) (bound a : Int) : Bool :=
+  if largest then decide (bound < a) else decide (a < bound)
+
+def Selects (largest : Bool) (xs ys : List Int) : Prop :=
+  (∀ a, ys.count a ≤ xs.count a) ∧
+  ∀ bound ∈ ys, ys.countP (better largest bound) = xs.countP (better largest bound)
+
+private theorem prefix_contract (largest : Bool) (k : Nat) (xs sorted : List Int)
+    (h : k ≤ xs.length) (perm : sorted.Perm xs) (ord : Ordered largest sorted) :
+    (sorted.take k).length = k ∧ Selects largest xs (sorted.take k) ∧
+      Ordered largest (sorted.take k) := by
+  have split := List.take_append_drop k sorted
+  unfold Ordered at ord
+  rw [← split, List.pairwise_append] at ord
+  refine ⟨by simp [List.length_take, perm.length_eq, Nat.min_eq_left h], ⟨?_, ?_⟩, ord.1⟩
+  · intro a
+    have eq := perm.count_eq a
+    rw [← split, List.count_append] at eq
+    omega
+  · intro bound mem
+    have zero : (sorted.drop k).countP (better largest bound) = 0 := by
+      apply List.countP_eq_zero.mpr
+      intro a ha
+      have le := ord.2.2 bound mem a ha
+      cases largest <;> simp [better] at le ⊢ <;> omega
+    have eq := perm.countP_eq (better largest bound)
+    rw [← split, List.countP_append, zero, Nat.add_zero] at eq
+    exact eq
+
+-- First reversal chooses the end of the sorted list. The second only
+-- affects presentation. Both switches are independent of the quota.
+def orient (rev : Bool) (xs : List Int) := if rev then xs.reverse else xs
+
+theorem selection_contract (largest flip : Bool) (k : Nat) (xs : List Int)
+    (h : k ≤ xs.length) :
+    let sorted := orient largest (xs.mergeSort ascending)
+    let ys := orient flip (sorted.take k)
+    (strict k sorted).map (orient flip) = some ys ∧
+      ys.length = k ∧ Selects largest xs ys ∧ Ordered (largest != flip) ys := by
+  have trans : ∀ a b c, ascending a b → ascending b c → ascending a c := by
+    simp [ascending]; intros; omega
+  have total : ∀ a b, (ascending a b || ascending b a) = true := by
+    simp [ascending]; intros; omega
+  have asc : (xs.mergeSort ascending).Pairwise (· ≤ ·) := by
+    simpa [ascending] using List.pairwise_mergeSort trans total xs
+  let sorted := orient largest (xs.mergeSort ascending)
+  have perm : sorted.Perm xs := by
+    have p := List.mergeSort_perm xs ascending
+    cases largest
+    · exact p
+    · exact (List.reverse_perm _).trans p
+  have ord : Ordered largest sorted := by
+    cases largest <;> simpa [Ordered, sorted, orient, List.pairwise_reverse] using asc
+  obtain ⟨len, sel, order⟩ := prefix_contract largest k xs sorted h perm ord
+  have ok : strict k sorted = some (sorted.take k) := by
+    simp [strict, perm.length_eq, h]
+  refine ⟨congrArg (Option.map (orient flip)) ok, ?_, ?_, ?_⟩
+  · cases flip <;> simpa [sorted, orient] using len
+  · cases flip <;> simpa [sorted, orient, Selects] using sel
+  · cases largest <;> cases flip <;>
+      simpa [Ordered, orient, List.pairwise_reverse, sorted] using order
+
 end StableTop

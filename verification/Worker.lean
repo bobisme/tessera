@@ -11,7 +11,7 @@ def main : IO Unit := do
   let opts := ({} : Options).setBool `warningAsError true
   let env ← importModules #[{ module := `StableTop }] opts (loadExts := true)
   let rules := [`StableTop.correct, `StableTop.smallest_correct,
-    `StableTop.reverse_correct, `StableTop.positive_correct]
+    `StableTop.reverse_correct, `StableTop.positive_correct, `StableTop.selection_contract]
   let dependencies ← rules.mapM fun name => do
     unless env.contains name do throw (IO.userError s!"missing theorem {name}")
     let (axioms, _) ← (collectAxioms name : CoreM (Array Name)).toIO
