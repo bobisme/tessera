@@ -30,6 +30,10 @@ struct Session<'a> {
     inputs: Vec<(usize, Vec<usize>)>,
     flag: u64,
     grad: u64,
+    limits: Vec<Vec<usize>>,
+    logits: Option<[u64; 4]>,
+    adam: Option<(Handle, u64, u64)>,
+    iteration: u32,
     backup: Option<(Handle, u64)>,
     cached: Option<u64>,
     result_shape: Vec<usize>,
@@ -57,6 +61,14 @@ impl Session<'_> {
             return Err(format!("expected {n} elements, got {}", values.len()));
         }
         Scalar::validate(values, None)?;
+        for &limit in &self.limits[index] {
+            for &v in values {
+                token(v.real(), limit)?;
+            }
+        }
+        if TARGETS.iter().any(|&(_, id)| id == index) {
+            self.reset_optimizer()?;
+        }
         self.cached = None;
         let driver = self.driver;
         if n > 0 {
@@ -64,8 +76,110 @@ impl Session<'_> {
         }
         Ok("ok".into())
     }
+    fn reset_optimizer(&mut self) -> ResultOf<()> {
+        if let Some((_, moments, _)) = self.adam {
+            let driver = self.driver;
+            let n = volume(&self.result_shape)?;
+            if n > 0 {
+                call!(driver.cuMemsetD32_v2(moments, 0, 2 * n));
+            }
+        }
+        self.iteration = 0;
+        Ok(())
+    }
+    fn init_adam(&mut self) -> ResultOf<(Handle, u64, u64)> {
+        if !GRAD || size_of::<Scalar>() != 4 {
+            return Err("AdamW requires F32 gradients".into());
+        }
+        if let Some(buffers) = self.adam {
+            return Ok(buffers);
+        }
+        let n = volume(&self.result_shape)?;
+        let buffers = (
+            self.driver.function(self.module, c"adamw")?,
+            self.driver.alloc(n * 8)?,
+            self.driver.alloc(n * 8)?,
+        );
+        self.adam = Some(buffers);
+        self.reset_optimizer()?;
+        Ok(buffers)
+    }
+    // The caller owns file I/O. Include the current batch as well as
+    // weights so a restored session can immediately reproduce the next step.
+    fn layout(&self) -> String {
+        // Non-cryptographic compatibility tag for this generated program.
+        let description = format!("{PTX}{:?}{TARGETS:?}{PASSES:?}{SLOTS:?}", self.inputs);
+        let tag = description.bytes().fold(14695981039346656037u64, |h, b| {
+            (h ^ b as u64).wrapping_mul(1099511628211)
+        });
+        format!("tessera-adamw-v1-{tag:016x}")
+    }
+    fn state_counts(&self) -> ResultOf<(usize, usize)> {
+        let (offset, d) = self.inputs.last().unwrap();
+        Ok((offset + volume(d)?, 2 * volume(&self.result_shape)?))
+    }
+    fn snapshot(&mut self) -> ResultOf<String> {
+        use std::fmt::Write;
+        let (_, m, _) = self.init_adam()?;
+        let driver = self.driver;
+        let (inputs, moments) = self.state_counts()?;
+        let mut text = format!("{} {}", self.layout(), self.iteration);
+        for (ptr, len) in [(self.input, inputs), (m, moments)] {
+            if len == 0 {
+                continue;
+            }
+            let mut values = vec![0f32; len];
+            call!(driver.cuMemcpyDtoH_v2(values.as_mut_ptr().cast(), ptr, len * 4));
+            for v in values {
+                write!(text, " {v}").unwrap();
+            }
+        }
+        Ok(text)
+    }
+    fn restore<'a>(
+        &mut self,
+        tag: &str,
+        mut words: impl Iterator<Item = &'a str>,
+    ) -> ResultOf<String> {
+        if tag != self.layout() {
+            return Err("checkpoint graph or shape mismatch".into());
+        }
+        let step = words
+            .next()
+            .ok_or("missing optimizer step")?
+            .parse::<u32>()
+            .map_err(|_| "invalid optimizer step")?;
+        let (inputs, moments) = self.state_counts()?;
+        let values = parse_values(words)?;
+        if values.len() != inputs + moments {
+            return Err("wrong checkpoint length".into());
+        }
+        Scalar::validate(&values, None)?;
+        for ((start, d), limits) in self.inputs.iter().zip(&self.limits) {
+            for &limit in limits {
+                for v in &values[*start..*start + volume(d)?] {
+                    token(v.real(), limit)?;
+                }
+            }
+        }
+        if values[inputs..].chunks_exact(2).any(|pair| pair[1] < 0.) {
+            return Err("negative second moment".into());
+        }
+        let (_, m, _) = self.init_adam()?;
+        let driver = self.driver;
+        self.cached = None;
+        if inputs > 0 {
+            call!(driver.cuMemcpyHtoD_v2(self.input, values.as_ptr().cast(), inputs * 4));
+        }
+        if moments > 0 {
+            call!(driver.cuMemcpyHtoD_v2(m, values[inputs..].as_ptr().cast(), moments * 4));
+        }
+        self.iteration = step;
+        Ok("ok".into())
+    }
     fn step(
         &mut self,
+        adam: bool,
         count: usize,
         rate: f64,
         launch: &impl Fn(bool) -> ResultOf<u64>,
@@ -76,6 +190,23 @@ impl Session<'_> {
         if !(1..=10000).contains(&count) || !rate.is_finite() || rate <= 0. {
             return Err("expected 1..10000 steps and a positive finite rate".into());
         }
+        let rate_bits = if size_of::<Scalar>() == 4 {
+            let v = rate as f32;
+            if !v.is_finite() || v == 0. {
+                return Err("rate outside F32 range".into());
+            }
+            v.to_bits() as u64
+        } else {
+            rate.to_bits()
+        };
+        let optimizer = if adam {
+            self.iteration
+                .checked_add(count as u32)
+                .ok_or("AdamW step overflow")?;
+            Some(self.init_adam()?)
+        } else {
+            None
+        };
         let mut params = Vec::new();
         let mut bytes = 0;
         for &(_, id) in TARGETS {
@@ -99,16 +230,34 @@ impl Session<'_> {
         for &(ptr, n, offset) in &params {
             call!(driver.cuMemcpyDtoD_v2(backup + offset, ptr, n * size_of::<Scalar>()));
         }
+        if let Some((_, m, saved)) = optimizer
+            && bytes > 0
+        {
+            call!(driver.cuMemcpyDtoD_v2(saved, m, 2 * bytes));
+        }
         let cached = self.cached.take();
         let batch = || -> ResultOf<u64> {
             let mut loss = match cached {
                 Some(ptr) => ptr,
                 None => launch(true)?,
             };
-            for _ in 0..count {
+            for j in 1..=count {
+                // Avoid cancellation in 1 - beta^step for the early updates.
+                let correction = if adam {
+                    let t = f64::from(self.iteration + j as u32);
+                    let bias = |beta: f64| ((-(t * beta.ln()).exp_m1()) as f32).to_bits() as u64;
+                    bias(0.9) | (bias(0.999) << 32)
+                } else {
+                    0
+                };
                 for &(ptr, n, offset) in &params {
-                    driver.launch(
-                        update,
+                    let (kernel, info) = if let Some((kernel, m, _)) = optimizer {
+                        (kernel, m + offset * 2)
+                    } else {
+                        (update, 0)
+                    };
+                    driver.launch_with_bias(
+                        kernel,
                         n.div_ceil(256).max(1) as u32,
                         256,
                         [
@@ -116,9 +265,10 @@ impl Session<'_> {
                             self.grad + offset,
                             n as u64,
                             self.flag,
-                            0,
-                            rate.to_bits(),
+                            info,
+                            rate_bits,
                         ],
+                        correction,
                     )?;
                 }
                 // Validate the updated parameters too. The next iteration
@@ -136,8 +286,20 @@ impl Session<'_> {
             Ok(loss)
         };
         match batch() {
-            Ok(ptr) => self.cached = Some(ptr),
+            Ok(ptr) => {
+                self.cached = Some(ptr);
+                if adam {
+                    self.iteration += count as u32
+                } else if self.adam.is_some() {
+                    self.reset_optimizer()?
+                }
+            }
             Err(error) => {
+                if let Some((_, m, saved)) = optimizer
+                    && bytes > 0
+                {
+                    call!(driver.cuMemcpyDtoD_v2(m, saved, 2 * bytes));
+                }
                 for &(ptr, n, offset) in &params {
                     call!(driver.cuMemcpyDtoD_v2(ptr, backup + offset, n * size_of::<Scalar>()));
                 }
@@ -174,6 +336,8 @@ impl Session<'_> {
             }
             let result = (|| -> ResultOf<String> {
                 match (cmd,arg){
+                    ("snapshot",None)=>self.snapshot(),
+                    ("restore",Some(tag))=>self.restore(tag,words),
                     ("run",None)=>{
                         let mut values=vec![Scalar::default();volume(&self.result_shape)?];
                         let ptr=match self.cached{Some(p)=>p,None=>launch(true)?};
@@ -189,13 +353,32 @@ impl Session<'_> {
                     }
                     ("get",Some(s)) if words.next().is_none()=>self.get(index(s)?),
                     ("set",Some(s))=>self.set(index(s)?,&parse_values(words)?),
-                    ("step",Some(s))=>{
+                    ("logits",index)=>{
+                        let [ptr,_,rows,cols]=self.logits.ok_or("expected final crossEntropy")?;
+                        if rows==0{return Err("empty sequence".into())}
+                        let row=match index{
+                            Some(s) if words.next().is_none()=>s.parse::<u64>().map_err(|_|"expected logits row")?,
+                            None=>rows-1,
+                            _=>return Err("expected logits [ROW]".into())
+                        };
+                        if row>=rows{return Err("logits row out of range".into())}
+                        if self.cached.is_none(){
+                            let loss=launch(true)?;
+                            download(loss,&mut [])?;
+                            self.cached=Some(loss);
+                        }
+                        let driver=self.driver;
+                        let mut values=vec![Scalar::default();cols as usize];
+                        call!(driver.cuMemcpyDtoH_v2(values.as_mut_ptr().cast(),ptr+row*cols*4,cols as usize*4));
+                        Ok(Tensor::new(vec![cols as usize],values)?.to_string())
+                    }
+                    ("step"|"adamw",Some(s))=>{
                         let count=s.parse().map_err(|_|"expected step count")?;
                         let rate=words.next().ok_or("missing rate")?.parse().map_err(|_|"invalid rate")?;
                         if words.next().is_some(){return Err("expected step COUNT RATE".into())}
-                        self.step(count,rate,&launch)
+                        self.step(cmd=="adamw",count,rate,&launch)
                     }
-                    _=>Err("expected run, loss (grad), get INDEX, set INDEX VALUES..., step COUNT RATE (grad), or quit".into())
+                    _=>Err("expected run, loss, logits, get INDEX, set INDEX VALUES..., step/adamw COUNT RATE, snapshot, restore STATE, or quit".into())
                 }
             })();
             match result {

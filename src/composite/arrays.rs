@@ -11,6 +11,9 @@ type Shape = Vec<String>;
 pub(crate) enum ArrayOp {
     Argument(usize),
     Grad(usize),
+    Embedding(usize),
+    CrossEntropy(usize),
+    Causal,
     Literal(f64),
     Normalize(usize, bool),
     Attention(usize, usize),
@@ -43,6 +46,9 @@ impl Step {
             Argument(_) => Rule::Input,
             Literal(_) => Rule::Constant,
             Grad(_) => Rule::Gradient,
+            Embedding(i) => Rule::Embedding(*i),
+            CrossEntropy(i) => Rule::CrossEntropy(*i),
+            Causal => Rule::Causal,
             Unary(s) => Rule::Unary(s),
             Binary(s, b) => Rule::Binary(s, *b),
             Reduce(i) => Rule::Reduce(*i),
@@ -190,7 +196,8 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
             Literal(v) if !(*v as f32).is_finite() => {
                 return Err("literal outside F32 range".into());
             }
-            Grad(_) | Normalize(..) | Attention(..) | Unary("exp") => {
+            Normalize(1, false) if rank == 2 => (),
+            Normalize(..) | Attention(..) | Unary("exp") => {
                 return Err("this operation requires Real (F64)".into());
             }
             _ => (),
@@ -205,6 +212,24 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
         return Err("operation requires Real arrays".into());
     }
     match op {
+        Embedding(_) | CrossEntropy(_) | Causal if !inputs[0].single || rank != 2 => {
+            return Err("expected an F32 matrix".into());
+        }
+        Embedding(i) | CrossEntropy(i) if *i >= inputs.len() || slots[*i].len() != 1 => {
+            return Err("token IDs must be a vector input".into());
+        }
+        Embedding(i) => d[0] = slots[*i][0].clone(),
+        CrossEntropy(i) => {
+            if slots[*i][0] != a[0] {
+                return Err("expected one label per row".into());
+            }
+            d.pop();
+        }
+        Causal => {
+            if a[0] != a[1] {
+                return Err("causalSoftmax requires a square matrix".into());
+            }
+        }
         Grad(loss) => {
             if !inputs[0].real || !slots[*loss].is_empty() {
                 return Err("grad requires a scalar Real objective".into());
@@ -457,6 +482,15 @@ impl Plan {
             slots.push(d);
         }
         let outputs = graph.outputs.clone();
+        for s in &steps {
+            if let Grad(loss) = s.op
+                && steps[..loss]
+                    .iter()
+                    .any(|node| matches!(node.op,Embedding(i)|CrossEntropy(i) if i==s.src))
+            {
+                return Err("token IDs are discrete and cannot be differentiated".into());
+            }
+        }
         let fields = if let Some(record) = ret
             .trim()
             .strip_prefix('⟨')
@@ -599,6 +633,9 @@ impl Plan {
                     }
                 ),
                 Argument(i) => format!("input {}", i + 1),
+                Embedding(i) => format!("embedding(%{}, %{i})", s.src),
+                CrossEntropy(i) => format!("crossEntropy(%{}, %{i})", s.src),
+                Causal => format!("causalSoftmax(%{})", s.src),
                 Literal(x) => format!("{x:?}"),
                 Normalize(i, layer) => format!(
                     "%{} → {} {i}",
@@ -703,6 +740,9 @@ impl Plan {
                     adj.get(step.src, x)
                 }
                 Argument(i) => input(*i),
+                Embedding(i) => x.embedding(&slots[*i]),
+                CrossEntropy(i) => x.row_loss(Some(&slots[*i])),
+                Causal => x.row_loss(None),
                 Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
                 Normalize(i, layer) => x.normalize(*i, *layer),
                 Attention(k, v) => x.attention(&slots[*k], &slots[*v], fast),
@@ -786,6 +826,9 @@ impl Plan {
                     continue;
                 }
                 Argument(_) => continue,
+                Embedding(i) => format!("embedding(&v{i})"),
+                CrossEntropy(i) => format!("row_loss(Some(&v{i}))"),
+                Causal => "row_loss(None)".into(),
                 Literal(x) => {
                     writeln!(
                         code,

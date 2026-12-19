@@ -10,6 +10,9 @@ const ENERGY: &str = include_str!("../examples/energy.tes");
 const GRAD: &str = include_str!("../examples/gpu-gradient.tes");
 const FIT: &str = include_str!("../examples/gpu-fit.tes");
 const MLP: &str = include_str!("../examples/gpu-mlp.tes");
+const LM: &str = include_str!("../examples/char-lm.tes");
+const SMALL: &str = "0 1 0 1 0 1 0.3 -0.2 0.5 0.4 0.1 -0.4 0.1 -0.2 0.1 0.2 0.4 -0.1 0.2 0.3 0.2 -0.3 0.4 0.1 0.3 0.1 0.2 -0.4 0.5 0.6 -0.1 0.3";
+const SMALL_DIMS: &str = "t=3,v=2,d=2";
 const XOR: &str = include_str!("../examples/gpu-xor.input");
 const XOR_DIMS: &str = "n=4,d=3,h=3,k=1";
 const BOTH: &str =
@@ -303,6 +306,136 @@ fn dense_schedule() {
         .replace("grad(loss,a)", "grad(loss,b)");
     assert!(Program::parse(&duplicate).unwrap().ptx(false).is_err());
     assert!(Program::parse(BOTH).unwrap().ptx(false).is_ok());
+}
+
+fn numbers(text: &str) -> Vec<f32> {
+    text.split([' ', ':', ',', '[', ']', '⟨', '⟩'])
+        .filter_map(|s| s.parse().ok())
+        .collect()
+}
+#[test]
+fn sequence_reference() {
+    let p = Program::parse(LM).unwrap();
+    assert!(p.ptx(false).unwrap_err().contains("cuda-tree"));
+    let ptx = p.ptx(true).unwrap();
+    assert!(ptx.contains("adamw") && !ptx.contains(".f64") && !ptx.contains('$'));
+    let dims = SMALL_DIMS;
+    let data = numbers(SMALL);
+    let expected = p.run_f32(&data, dims).unwrap();
+    assert_eq!(numbers(&expected).len(), 26);
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        execute(&compile(dir.path(), LM, "cpu"), dims, SMALL).unwrap(),
+        expected
+    );
+    let mut invalid = data.clone();
+    invalid[0] = 0.25;
+    assert!(p.run_f32(&invalid, dims).is_err());
+    let ce =
+        Program::parse("f : Matrix F32 t v × Vec F32 t → Vec F32 t\nf(x,y) ← crossEntropy(x,y)")
+            .unwrap();
+    assert_eq!(
+        ce.run_f32(&[10000., -10000., 1.], "t=1").unwrap(),
+        "⟨result: [20000]⟩"
+    );
+    assert!(ce.run_f32(&[1., 2., 2.], "t=1").is_err());
+    let causal =
+        Program::parse("f : Matrix F32 t t → Matrix F32 t t\nf(x) ← causalSoftmax(x)").unwrap();
+    assert_eq!(
+        causal.run_f32(&[0., 1000., 2., 2.], "t=2").unwrap(),
+        "⟨result: [[1, 0], [0.5, 0.5]]⟩"
+    );
+    assert!(
+        Program::parse(
+            "f : Matrix F32 v d × Vec F32 t → Vec F32 t\nf(x,y) ← grad(sum (embedding(x,y)),y)"
+        )
+        .is_err()
+    );
+    // Check every CPU adjoint against a separate numerical derivative.
+    let objective = LM.split_once("  ⟨ de:").unwrap().0;
+    let loss = Program::parse(&format!(
+        "{}→ F32\n{}  loss",
+        objective.split_once('→').unwrap().0,
+        objective.split_once('\n').unwrap().1
+    ))
+    .unwrap();
+    let eval = |xs: &[f32]| numbers(&loss.run_f32(xs, dims).unwrap())[0];
+    for (j, g) in numbers(&expected).into_iter().enumerate() {
+        let mut xs = data.clone();
+        xs[6 + j] += 0.005;
+        let plus = eval(&xs);
+        xs[6 + j] -= 0.01;
+        let fd = (plus - eval(&xs)) / 0.01;
+        assert!((g - fd).abs() < 0.0001, "{j}: {g} vs {fd}");
+    }
+}
+
+#[test]
+#[ignore = "requires NVIDIA driver and sm_70 or later"]
+fn sequence_training() {
+    let sm = "f : Matrix F32 t v → Matrix F32 t v\nf(x) ← grad(sum ((x → softmax 1)²),x)";
+    compare(sm, "cuda-tree", "t=2,v=3", "10000 10000 -10000 0 0 0");
+    let adam = tempfile::tempdir().unwrap();
+    let bin = compile(
+        adam.path(),
+        "f : Vec F32 n → Vec F32 n\nf(x) ← grad(sum (x²),x)",
+        "cuda",
+    );
+    let mut opt = Session::new(&bin, "", "1 -2");
+    assert_eq!(opt.send("adamw 1 0.1"), "ok 1");
+    let values = numbers(&opt.send("get 0"));
+    assert!((values[0] - 0.899).abs() < 2e-6 && (values[1] + 1.898).abs() < 2e-6);
+    opt.finish();
+    let dir = tempfile::tempdir().unwrap();
+    let exe = compile(dir.path(), LM, "cuda-tree");
+    let mut s = Session::new(&exe, SMALL_DIMS, SMALL);
+    let expected = Program::parse(LM)
+        .unwrap()
+        .run_f32(&numbers(SMALL), SMALL_DIMS)
+        .unwrap();
+    let got = numbers(&s.send("run"));
+    assert_eq!(got.len(), 26);
+    for (x, y) in got.into_iter().zip(numbers(&expected)) {
+        assert!((x - y).abs() < 2e-6, "{x} vs {y}")
+    }
+    let prefix = s.send("logits 1");
+    assert_eq!(s.send("set 0 0 1 1"), "ok");
+    assert_eq!(s.send("logits 1"), prefix);
+    for cmd in [
+        "set 0 1 -1 0",
+        "set 1 0 2 1",
+        "set 0 0 0.5 0",
+        "logits 3",
+        "adamw 1 1e100",
+    ] {
+        assert!(s.send(cmd).starts_with("error:"));
+    }
+    assert_eq!(s.send("adamw 10 0.02"), "ok 10");
+    let snapshot = s.send("snapshot");
+    assert!(snapshot.starts_with("tessera-adamw-v1-"));
+    assert!(s.send("adamw 2 3e38").contains("rolled back"));
+    assert_eq!(s.send("snapshot"), snapshot);
+    let mut bad = snapshot.split_whitespace().collect::<Vec<_>>();
+    bad[2] = "-1";
+    assert!(
+        s.send(&format!("restore {}", bad.join(" ")))
+            .starts_with("error:")
+    );
+    assert_eq!(s.send("snapshot"), snapshot);
+    assert_eq!(s.send("adamw 15 0.02"), "ok 15");
+    let final_state = s.send("snapshot");
+    s.finish();
+    let mut resumed = Session::new(&exe, SMALL_DIMS, SMALL);
+    assert_eq!(resumed.send(&format!("restore {snapshot}")), "ok");
+    assert_eq!(resumed.send("adamw 15 0.02"), "ok 15");
+    assert_eq!(resumed.send("snapshot"), final_state);
+    resumed.finish();
+    let dir = tempfile::tempdir().unwrap();
+    let binary = compile(dir.path(), &MLP.replace("Real", "F32"), "cuda");
+    let mut s = Session::new(&binary, XOR_DIMS, XOR.trim());
+    assert_eq!(s.send("step 100 0.05"), "ok 100");
+    assert!(s.send("loss").parse::<f32>().unwrap() < 0.6);
+    s.finish();
 }
 
 #[test]

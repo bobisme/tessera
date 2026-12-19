@@ -89,15 +89,27 @@ impl Driver {
         Ok(f)
     }
     fn launch(&self, kernel: Handle, blocks: u32, threads: u32, args: [u64; 6]) -> ResultOf<()> {
+        self.launch_with_bias(kernel, blocks, threads, args, 0)
+    }
+    fn launch_with_bias(
+        &self,
+        kernel: Handle,
+        blocks: u32,
+        threads: u32,
+        args: [u64; 6],
+        mut correction: u64,
+    ) -> ResultOf<()> {
         let [mut x, mut y, n, mut flag, mut meta, mut grad] = args;
         let mut count = n as u32;
-        let mut params: [Handle; 6] = [
+        // The driver reads as many parameter pointers as the entry declares.
+        let mut params: [Handle; 7] = [
             (&raw mut x).cast(),
             (&raw mut y).cast(),
             (&raw mut count).cast(),
             (&raw mut flag).cast(),
             (&raw mut meta).cast(),
             (&raw mut grad).cast(),
+            (&raw mut correction).cast(),
         ];
         call!(self.cuLaunchKernel(
             kernel,
@@ -144,6 +156,20 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
     if MATRIX {
         let k = resolve(INPUTS[0], &env)?[1];
         meta = vec![shape[1] as u32, k as u32, (shape[0] * k) as u32];
+    }
+    let mut limits = vec![Vec::new(); inputs.len()];
+    for &id in NONEMPTY_ROWS {
+        if resolve(SLOTS[id], &env)?[1] == 0 {
+            return Err("normalization needs a nonempty axis".into());
+        }
+    }
+    for &(id, src, axis) in TOKEN_AXES {
+        let limit = resolve(SLOTS[src], &env)?[axis];
+        let (start, d) = &inputs[id];
+        for &v in &xs[*start..*start + volume(d)?] {
+            token(v.real(), limit)?;
+        }
+        limits[id].push(limit);
     }
     let driver = Driver::load(library(&["libcuda.so.1"])?)?;
     call!(driver.cuInit(0));
@@ -371,6 +397,10 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
             inputs,
             flag,
             grad,
+            limits,
+            logits: LOGITS.map(|id| table[id]),
+            adam: None,
+            iteration: 0,
             backup: None,
             cached: None,
             result_shape,

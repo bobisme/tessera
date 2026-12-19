@@ -120,6 +120,47 @@ Each batch includes the backup and final status check. This tiny example
 tests training correctness and launch overhead. It establishes no GPU
 speedup over CPU training. [Raw results](mlp.tsv).
 
+## Character model, spikes 95–100
+
+The [training example](../../GPU.md#character-level-language-model) uses
+one 16-wide attention head and 20 characters. The driver shuffles 576
+distinct synthetic sentences once and holds out 64. Each example has
+27 next-character predictions. The table reports mean negative log
+likelihood in natural units per character and its exponential, measured
+on the held-out split. The model sees the correct prefix for each prediction.
+One RTX 3090 run with `cuda-tree`, F32 and AdamW at 0.005:
+
+| Updates | Nats/character | Perplexity |
+|---:|---:|---:|
+| 0 | 3.033765 | 20.7753 |
+| 500 | 0.285143 | 1.3300 |
+| 1,000 | 0.284716 | 1.3294 |
+| 1,500 | 0.290275 | 1.3368 |
+| 2,000 | 0.279058 | 1.3219 |
+
+Training from scratch for 2,000 steps and restarting from 1,000 produced
+byte-identical final snapshots. To repeat the comparison, run the two
+training commands in the guide, then:
+
+```sh
+python3 examples/char_lm.py target/char-lm --save target/continuous.state
+cmp target/continuous.state target/final.state
+```
+
+The three samples from the prompt `a ` at temperature 0.8 were:
+
+```text
+a red dog rat by a tan hen.
+a big fox hid by a tan dog.
+a tan hen rat by a old cat.
+```
+
+The sentences share a fixed template and a small vocabulary. Many
+positions are predictable from position alone. The model still combines
+parts of different verbs (`rat` instead of `ran` or `sat`). This measures
+learning on the synthetic task and gives no estimate of performance on
+unrestricted text.
+
 ## Reproduction
 
 ```sh

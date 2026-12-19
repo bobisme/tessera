@@ -5,6 +5,9 @@ enum Rule<'a> {
     Input,
     Constant,
     Gradient,
+    Embedding(usize),
+    CrossEntropy(usize),
+    Causal,
     Unary(&'a str),
     Binary(&'a str, usize),
     Sum,
@@ -29,6 +32,7 @@ impl Rule<'_> {
 }
 
 struct Adjoints {
+    single: bool,
     active: Vec<bool>,
     data: Vec<Option<Vec<f64>>>,
     fast: bool,
@@ -37,7 +41,12 @@ impl Adjoints {
     fn add(&mut self, id: usize, i: usize, x: f64) -> ResultOf<()> {
         if self.active[id] {
             let slot = &mut self.data[id].as_mut().unwrap()[i];
-            *slot = finite(*slot + x).ok_or("non-finite gradient")?;
+            let sum = if self.single {
+                (*slot as f32 + x as f32) as f64
+            } else {
+                *slot + x
+            };
+            *slot = finite(sum).ok_or("non-finite gradient")?;
         }
         Ok(())
     }
@@ -65,6 +74,7 @@ fn reverse<T: Element>(
         active[i + 1] |= op.sources(src).into_iter().flatten().any(|j| active[j]);
     }
     let mut adj = Adjoints {
+        single: T::NAME == "F32",
         active,
         fast,
         data: vec![None; slots.len()],
@@ -137,6 +147,51 @@ impl Adjoints {
         match op {
             Input | Constant => (),
             Gradient => return Err("higher-order differentiation is unsupported".into()),
+            Embedding(ids) => {
+                for (r, id) in slots[ids].values().enumerate() {
+                    let row = token(id.real(), x.shape[0])?;
+                    for j in 0..x.shape[1] {
+                        self.add(a, row * x.shape[1] + j, g[r * x.shape[1] + j])?;
+                    }
+                }
+            }
+            CrossEntropy(ids) => {
+                for (r, &v) in g.iter().enumerate() {
+                    let width = x.shape[1];
+                    let label = token(slots[ids].primal(r), width)?;
+                    let (p, _, _) = x.probabilities(r, width)?;
+                    for (j, prob) in p.into_iter().enumerate() {
+                        self.add(
+                            a,
+                            r * width + j,
+                            (v as f32 * (prob - if j == label { 1. } else { 0. })) as f64,
+                        )?;
+                    }
+                }
+            }
+            Causal | Normalize(1, false) if self.single => {
+                for r in 0..x.shape[0] {
+                    let start = r * x.shape[1];
+                    let mut dot = 0f32;
+                    let visible = if matches!(op, Causal) {
+                        r + 1
+                    } else {
+                        x.shape[1]
+                    };
+                    let prefix = &g[start..start + visible];
+                    for (j, &v) in prefix.iter().enumerate() {
+                        dot += y.primal(start + j) as f32 * v as f32;
+                    }
+                    for (j, &v) in prefix.iter().enumerate() {
+                        self.add(
+                            a,
+                            start + j,
+                            (y.primal(start + j) as f32 * (v as f32 - dot)) as f64,
+                        )?;
+                    }
+                }
+            }
+            Causal => unreachable!(),
             Sum => {
                 for i in 0..x.data.len() {
                     self.add(a, i, g[0])?
@@ -188,6 +243,10 @@ impl Adjoints {
                         "+" => (v, v),
                         "-" => (v, -v),
                         "*" => (v * r.primal(k), v * x.primal(j)),
+                        "/" if self.single => (
+                            (v as f32 / r.primal(k) as f32) as f64,
+                            (-v as f32 * y.primal(i) as f32 / r.primal(k) as f32) as f64,
+                        ),
                         "/" => (v / r.primal(k), -v * y.primal(i) / r.primal(k)),
                         _ => unreachable!(),
                     };

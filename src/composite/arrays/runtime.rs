@@ -145,6 +145,69 @@ fn finite(x: f64) -> Option<f64> {
 fn finite32(x: f32) -> Option<f32> {
     x.is_finite().then_some(x)
 }
+fn token(x: f64, limit: usize) -> ResultOf<usize> {
+    if x.fract() != 0. || x < 0. || x >= limit as f64 {
+        return Err("invalid token ID".into());
+    }
+    Ok(x as usize)
+}
+impl<T: Element> Tensor<T> {
+    fn embedding(&self, ids: &Self) -> ResultOf<Self> {
+        let width = self.shape[1];
+        let shape = vec![ids.data.len(), width];
+        let mut data = Vec::with_capacity(volume(&shape)?);
+        for id in ids.values() {
+            let row = token(id.real(), self.shape[0])?;
+            for j in 0..width {
+                data.push(self.data[self.offset(row * width + j)])
+            }
+        }
+        Self::new(shape, data)
+    }
+    fn probabilities(&self, row: usize, len: usize) -> ResultOf<(Vec<f32>, f32, f32)> {
+        let start = row * self.shape[1];
+        let mut p = (0..len)
+            .map(|j| self.data[self.offset(start + j)].real() as f32)
+            .collect::<Vec<_>>();
+        let max = p
+            .iter()
+            .copied()
+            .reduce(f32::max)
+            .ok_or("empty class axis")?;
+        let mut total = 0f32;
+        for x in &mut p {
+            *x = (*x - max).exp();
+            total += *x;
+        }
+        for x in &mut p {
+            *x /= total;
+        }
+        Ok((p, max, total.ln()))
+    }
+    fn row_loss(&self, labels: Option<&Self>) -> ResultOf<Self> {
+        let (rows, width) = (self.shape[0], self.shape[1]);
+        let shape = if labels.is_some() {
+            vec![rows]
+        } else {
+            self.shape.clone()
+        };
+        let mut data = vec![T::default(); volume(&shape)?];
+        for r in 0..rows {
+            if let Some(ids) = labels {
+                let label = token(ids.data[ids.offset(r)].real(), width)?;
+                let (_, max, log) = self.probabilities(r, width)?;
+                let value = max - self.data[self.offset(r * width + label)].real() as f32 + log;
+                data[r] = T::from_real(finite32(value).ok_or("non-finite cross entropy")? as f64);
+            } else {
+                let (p, _, _) = self.probabilities(r, r + 1)?;
+                for (j, x) in p.into_iter().enumerate() {
+                    data[r * width + j] = T::from_real(x as f64)
+                }
+            }
+        }
+        Self::new(shape, data)
+    }
+}
 impl Element for f32 {
     const NAME: &'static str = "F32";
     fn from_real(x: f64) -> Self {
@@ -535,6 +598,14 @@ impl<T: Element> Tensor<T> {
         let width = self.shape[axis];
         if width == 0 {
             return Err("normalization needs a nonempty axis".into());
+        }
+        if T::NAME == "F32" {
+            let mut data = Vec::with_capacity(self.data.len());
+            for r in 0..self.shape[0] {
+                let (p, _, _) = self.probabilities(r, width)?;
+                data.extend(p.into_iter().map(|x| T::from_real(x as f64)));
+            }
+            return Self::new(self.shape.clone(), data);
         }
         let mut data = self.values().collect::<Vec<_>>();
         if !data.is_empty() {

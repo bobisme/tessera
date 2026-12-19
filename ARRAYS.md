@@ -181,8 +181,10 @@ Run `mise x lean@4.36.0 -- cargo test --test attention -- --include-ignored`.
 
 ## Reverse-mode differentiation
 
-`grad(loss,w)` returns the gradient of a scalar `Real` objective with respect
-to a `Real` entry input. Its shape is the shape of `w`. In the
+`grad(loss,w)` returns the gradient of a scalar `Real` or `F32` objective
+with respect to an entry input of the same precision. Its shape is the
+shape of `w`. See the [character model](GPU.md#character-level-language-model)
+for F32 embedding, causal attention and cross-entropy examples. In the
 [least-squares example](examples/gradient.tes), `x` contains one row per
 observation and `w` contains one weight per feature:
 

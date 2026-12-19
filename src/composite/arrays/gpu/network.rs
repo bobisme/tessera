@@ -1,30 +1,52 @@
 //! Dense reverse mode. One launch per matrix product or contiguous group
 //! of equal-shape maps. Each thread owns one destination, including in AD.
 use super::*;
+mod sequence;
 
 #[derive(Default)]
 pub(super) struct Schedule {
     pub targets: Vec<(String, usize)>,
     pub shapes: Vec<Shape>,
     pub passes: Vec<(String, usize)>,
+    pub token_axes: Vec<(usize, usize, usize)>,
+    pub logits: Option<usize>,
+    pub nonempty: Vec<usize>,
 }
 
 // Device table per slot: primal address, adjoint address, rows, columns.
 fn address(id: usize, adj: bool) -> usize {
     32 * id + 8 * usize::from(adj)
 }
-fn read(code: &mut String, id: usize, adj: bool, reg: &str) {
-    writeln!(code, " ld.global.u64 x,[info+{}];", address(id, adj)).unwrap();
-    load(code, "f64", 8, reg, "i");
+// Template placeholders apply only to dense scalar instructions. Slot
+// addresses and their byte offsets remain independent of element width.
+struct Body {
+    code: String,
+    ty: &'static str,
+    size: usize,
 }
-fn write(code: &mut String, id: usize, adj: bool, reg: &str) {
-    check(code, "f64", reg);
-    writeln!(code, " ld.global.u64 x,[info+{}];", address(id, adj)).unwrap();
-    store(code, "f64", 8, reg, "x", "i");
+impl std::ops::Deref for Body {
+    type Target = String;
+    fn deref(&self) -> &String {
+        &self.code
+    }
 }
-fn accumulate(code: &mut String, id: usize) {
+impl std::ops::DerefMut for Body {
+    fn deref_mut(&mut self) -> &mut String {
+        &mut self.code
+    }
+}
+fn read(code: &mut Body, id: usize, adj: bool, reg: &str) {
+    writeln!(code, " ld.global.u64 x,[info+{}];", address(id, adj)).unwrap();
+    load(&mut code.code, code.ty, code.size, reg, "i");
+}
+fn write(code: &mut Body, id: usize, adj: bool, reg: &str) {
+    check(&mut code.code, code.ty, reg);
+    writeln!(code, " ld.global.u64 x,[info+{}];", address(id, adj)).unwrap();
+    store(&mut code.code, code.ty, code.size, reg, "x", "i");
+}
+fn accumulate(code: &mut Body, id: usize) {
     read(code, id, true, "acc");
-    code.push_str(" add.rn.f64 acc,acc,tmp;\n");
+    code.push_str(" add.rn.$float acc,acc,tmp;\n");
     write(code, id, true, "acc");
 }
 
@@ -35,7 +57,7 @@ enum Product {
     Left,
     Right,
 }
-fn product(code: &mut String, a: usize, b: usize, c: usize, op: Product) {
+fn product(code: &mut Body, a: usize, b: usize, c: usize, op: Product) {
     let (lhs, rhs, dst, inner) = match op {
         Product::Forward => (address(a, false), address(b, false), c, 32 * a + 24),
         Product::Left => (address(c, true), address(b, false), a, 32 * b + 24),
@@ -68,19 +90,19 @@ fn product(code: &mut String, a: usize, b: usize, c: usize, op: Product) {
         code.push_str(" mov.u32 b,col;\n mov.u32 h,width;\n");
     }
     code.push_str(
-        " mov.f64 tmp,0d0000000000000000;
+        " mov.$float tmp,$zero;
  mov.u32 j,0;
 DOT:
  setp.ge.u32 p,j,k;
  @p bra DONE;
- mul.wide.u32 ptr,a,8;
+ mul.wide.u32 ptr,a,$stride;
  add.u64 ptr,x,ptr;
- ld.global.f64 v0,[ptr];
- mul.wide.u32 ptr,b,8;
+ ld.global.$float v0,[ptr];
+ mul.wide.u32 ptr,b,$stride;
  add.u64 ptr,z,ptr;
- ld.global.f64 v1,[ptr];
- mul.rn.f64 val,v0,v1;
- add.rn.f64 tmp,tmp,val;
+ ld.global.$float v1,[ptr];
+ mul.rn.$float val,v0,v1;
+ add.rn.$float tmp,tmp,val;
  add.u32 a,a,t;
  add.u32 b,b,h;
  add.u32 j,j,1;
@@ -94,21 +116,21 @@ DONE:\n",
     }
 }
 
-fn operand(p: &Plan, code: &mut String, id: usize, reg: &str, local: usize) {
+fn operand(p: &Plan, code: &mut Body, id: usize, reg: &str, local: usize) {
     if id >= local && !matches!(p.steps[id - 1].op, Literal(_)) {
-        writeln!(code, " mov.f64 {reg},v{};", id + 2).unwrap();
+        writeln!(code, " mov.$float {reg},v{};", id + 2).unwrap();
         return;
     }
     if id > 0
         && let Literal(x) = p.steps[id - 1].op
     {
-        writeln!(code, " mov.f64 {reg},{};", number(x, false)).unwrap();
+        writeln!(code, " mov.$float {reg},{};", number(x, p.inputs[0].single)).unwrap();
     } else {
         read(code, id, false, reg)
     }
 }
 
-fn map(p: &Plan, code: &mut String, id: usize, local: Option<usize>, active: &[bool]) {
+fn map(p: &Plan, code: &mut Body, id: usize, local: Option<usize>, active: &[bool]) {
     let s = &p.steps[id - 1];
     let a = s.src;
     let start = local.unwrap_or(usize::MAX);
@@ -118,17 +140,17 @@ fn map(p: &Plan, code: &mut String, id: usize, local: Option<usize>, active: &[b
     }
     if local.is_some() {
         let inst = match s.op {
-            Binary("+", _) => "add.rn.f64 val,v0,v1",
-            Binary("-", _) => "sub.rn.f64 val,v0,v1",
-            Binary("*", _) => "mul.rn.f64 val,v0,v1",
-            Binary("/", _) => "div.rn.f64 val,v0,v1",
-            Unary("abs") => "abs.f64 val,v0",
-            Unary("sqrt") => "sqrt.rn.f64 val,v0",
+            Binary("+", _) => "add.rn.$float val,v0,v1",
+            Binary("-", _) => "sub.rn.$float val,v0,v1",
+            Binary("*", _) => "mul.rn.$float val,v0,v1",
+            Binary("/", _) => "div.rn.$float val,v0,v1",
+            Unary("abs") => "abs.$float val,v0",
+            Unary("sqrt") => "sqrt.rn.$float val,v0",
             _ => unreachable!(),
         };
         writeln!(code, " {inst};").unwrap();
         // Keep internal edges in registers; save primals for the reverse pass.
-        writeln!(code, " mov.f64 v{},val;", id + 2).unwrap();
+        writeln!(code, " mov.$float v{},val;", id + 2).unwrap();
         write(code, id, false, "val");
         return;
     }
@@ -140,30 +162,30 @@ fn map(p: &Plan, code: &mut String, id: usize, local: Option<usize>, active: &[b
                     continue;
                 }
                 match (op, right) {
-                    ("*", false) => code.push_str(" mul.rn.f64 tmp,g0,v1;\n"),
-                    ("*", true) => code.push_str(" mul.rn.f64 tmp,g0,v0;\n"),
-                    ("-", true) => code.push_str(" neg.f64 tmp,g0;\n"),
-                    ("/", false) => code.push_str(" div.rn.f64 tmp,g0,v1;\n"),
+                    ("*", false) => code.push_str(" mul.rn.$float tmp,g0,v1;\n"),
+                    ("*", true) => code.push_str(" mul.rn.$float tmp,g0,v0;\n"),
+                    ("-", true) => code.push_str(" neg.$float tmp,g0;\n"),
+                    ("/", false) => code.push_str(" div.rn.$float tmp,g0,v1;\n"),
                     ("/", true) => {
                         read(code, id, false, "val");
                         code.push_str(
-                            " neg.f64 tmp,g0;\n mul.rn.f64 tmp,tmp,val;\n div.rn.f64 tmp,tmp,v1;\n",
+                            " neg.$float tmp,g0;\n mul.rn.$float tmp,tmp,val;\n div.rn.$float tmp,tmp,v1;\n",
                         );
                     }
-                    _ => code.push_str(" mov.f64 tmp,g0;\n"),
+                    _ => code.push_str(" mov.$float tmp,g0;\n"),
                 }
                 accumulate(code, dst);
             }
         }
         Unary(op) => {
-            code.push_str(
-                " setp.eq.f64 p,v0,0d0000000000000000;\n @p atom.global.or.b32 u,[flag],2;\n",
-            );
+            code.push_str(" setp.eq.$float p,v0,$zero;\n @p atom.global.or.b32 u,[flag],2;\n");
             if op == "sqrt" {
                 read(code, id, false, "val");
-                code.push_str(" add.rn.f64 tmp,val,val;\n div.rn.f64 tmp,g0,tmp;\n");
+                code.push_str(" add.rn.$float tmp,val,val;\n div.rn.$float tmp,g0,tmp;\n");
             } else {
-                code.push_str(" setp.lt.f64 p,v0,0d0000000000000000;\n neg.f64 tmp,g0;\n @!p mov.f64 tmp,g0;\n");
+                code.push_str(
+                    " setp.lt.$float p,v0,$zero;\n neg.$float tmp,g0;\n @!p mov.$float tmp,g0;\n",
+                );
             }
             accumulate(code, a);
         }
@@ -172,6 +194,8 @@ fn map(p: &Plan, code: &mut String, id: usize, local: Option<usize>, active: &[b
 }
 
 pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
+    let single = p.inputs[0].single;
+    let (ty, size) = if single { ("f32", 4) } else { ("f64", 8) };
     let err = "GPU training requires distinct gradients of one final sum";
     let mut schedule = Schedule::default();
     let mut loss = None;
@@ -214,6 +238,19 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
         let domain = &p.slots[id];
         match s.op {
             Literal(_) => continue,
+            Embedding(i) => schedule.token_axes.push((i, s.src, 0)),
+            CrossEntropy(i) if tree => {
+                schedule.token_axes.push((i, s.src, 1));
+                if id == seed {
+                    schedule.logits = Some(s.src)
+                }
+            }
+            Causal if tree => {}
+            Normalize(1, false) if single && tree => schedule.nonempty.push(s.src),
+            CrossEntropy(_) | Causal | Normalize(1, false) if single => {
+                return Err("GPU exp/log approximations require --target cuda-tree".into());
+            }
+            Swap(0, 1) | Swap(1, 0) if domain.len() == 2 => {}
             Matmul(_) if domain.len() == 2 => {}
             Unary("abs" | "sqrt") | Binary("+" | "-" | "*" | "/", _) if !domain.is_empty() => {
                 for arg in s.rule().sources(s.src).into_iter().flatten() {
@@ -232,9 +269,9 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
             .into_iter()
             .flatten()
             .any(|j| active[j]);
-        if !matches!(s.op, Matmul(_))
+        if matches!(s.op, Unary(_) | Binary(..))
             && let Some(last) = groups.last_mut()
-            && !matches!(p.steps[last[0] - 1].op, Matmul(_))
+            && matches!(p.steps[last[0] - 1].op, Unary(_) | Binary(..))
             && p.slots[last[0]] == *domain
         {
             last.push(id);
@@ -253,17 +290,35 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
         }
     }
     let mut code = String::from(".version 7.0\n.target sm_70\n.address_size 64\n");
-    let mut pass = |name: String, domain: usize, body: &mut dyn FnMut(&mut String)| {
-        code += &entry(&name, "f64", loss + 2);
+    let mut pass = |name: String, domain: usize, body: &mut dyn FnMut(&mut Body)| {
+        code += &entry(&name, ty, loss + 8);
         code.push_str(" setp.ge.u32 p,i,n;\n @p ret;\n");
-        body(&mut code);
+        let mut body_code = Body {
+            code: String::new(),
+            ty,
+            size,
+        };
+        body(&mut body_code);
+        code += &body_code
+            .code
+            .replace("$float", ty)
+            .replace("$stride", &size.to_string())
+            .replace("$zero", &number(0., single))
+            .replace("$one", &number(1., single));
         code.push_str(" ret;\n}\n");
         schedule.passes.push((name, domain));
     };
     for group in &groups {
         let id = group[0];
         let s = &p.steps[id - 1];
-        if let Matmul(b) = s.op {
+        if matches!(
+            s.op,
+            Embedding(_) | CrossEntropy(_) | Causal | Normalize(..) | Swap(..)
+        ) {
+            pass(format!("sequence_{id}"), id, &mut |c| {
+                sequence::emit(c, s, id, false)
+            });
+        } else if let Matmul(b) = s.op {
             pass(format!("product_{id}"), id, &mut |c| {
                 product(c, s.src, b, id, Product::Forward)
             });
@@ -276,13 +331,22 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
         }
     }
     pass("seed".into(), seed, &mut |c| {
-        c.push_str(" mov.f64 val,0d3FF0000000000000;\n");
+        c.push_str(" mov.$float val,$one;\n");
         write(c, seed, true, "val");
     });
     for group in groups.iter().rev() {
         let id = group[0];
         let s = &p.steps[id - 1];
-        if let Matmul(b) = s.op {
+        if matches!(
+            s.op,
+            Embedding(_) | CrossEntropy(_) | Causal | Normalize(..) | Swap(..)
+        ) {
+            if needed[id] {
+                pass(format!("pull_{id}"), s.src, &mut |c| {
+                    sequence::emit(c, s, id, true)
+                });
+            }
+        } else if let Matmul(b) = s.op {
             if needed[id] && active[s.src] {
                 pass(format!("left_{id}"), s.src, &mut |c| {
                     product(c, s.src, b, id, Product::Left)
@@ -303,21 +367,31 @@ pub(super) fn compile(p: &Plan, tree: bool) -> ResultOf<Kernel> {
             });
         }
     }
-    code += &entry("evaluate", "f64", 2);
+    code += &entry("evaluate", ty, 2);
     if tree {
-        code.push_str(" mov.f64 val,0d0000000000000000;\n setp.ge.u32 p,i,n;\n @p bra PAD;\n")
+        writeln!(
+            code,
+            " mov.{ty} val,{};\n setp.ge.u32 p,i,n;\n @p bra PAD;",
+            number(0., single)
+        )
+        .unwrap()
     } else {
         code.push_str(" setp.ge.u32 p,i,n;\n @p ret;\n")
     }
-    read(&mut code, seed, false, "val");
+    writeln!(code, " ld.global.u64 x,[info+{}];", address(seed, false)).unwrap();
+    load(&mut code, ty, size, "val", "i");
     if tree {
-        reduce(&mut code, "f64", 8)
+        reduce(&mut code, ty, size)
     } else {
-        store(&mut code, "f64", 8, "val", "y", "i");
+        store(&mut code, ty, size, "val", "y", "i");
         code.push_str(" ret;\n}\n");
     }
-    emit_fold(&mut code, "f64", 8, tree);
-    emit_sgd(&mut code);
+    emit_fold(&mut code, ty, size, tree);
+    if single {
+        sequence::updates(&mut code)
+    } else {
+        emit_sgd(&mut code)
+    }
     Ok(Kernel {
         ptx: code,
         shape,

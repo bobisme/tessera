@@ -234,6 +234,24 @@ impl<'a> Parser<'a> {
                 let target = self.pipeline()?;
                 self.expect(")")?;
                 self.array(target, ArrayOp::Grad(loss), line)?
+            } else if self.arrays.is_some()
+                && matches!(name, "embedding" | "crossEntropy" | "causalSoftmax")
+                && self.eat("(")
+            {
+                let x = self.pipeline()?;
+                let op = if name == "causalSoftmax" {
+                    ArrayOp::Causal
+                } else {
+                    self.expect(",")?;
+                    let ids = self.pipeline()?;
+                    if name == "embedding" {
+                        ArrayOp::Embedding(ids)
+                    } else {
+                        ArrayOp::CrossEntropy(ids)
+                    }
+                };
+                self.expect(")")?;
+                self.array(x, op, line)?
             } else if self.arrays.is_some() && name == "attention" && self.eat("(") {
                 let q = self.pipeline()?;
                 self.expect(",")?;

@@ -89,15 +89,17 @@ broadcast axes. Supported cases include:
   and multiplication. The parameter can match the map shape or occur once
   with a trailing shape shared across leading axes. Each parameter lane
   sums its contributions in row order, even with `cuda-tree`.
-- Dense `Real` training graphs with rank-two matrix products, equal-shape
+- Dense `Real` and `F32` training graphs with rank-two matrix products, transpose, equal-shape
   `+`, `-`, `×`, `/`, scalar literals, `sqrt`, `abs` and a final `sum`.
   Return a gradient or a record of gradients for distinct entry inputs.
   The dense path does not support broadcast parameters or batched products.
   A differentiated `sqrt` or `abs` at zero fails, as on CPU.
 
 The CPU F32 subset additionally supports reshape, swaps, axis sums,
-`sign`, general contractions and batched products. AD, `exp`, normalization
-and attention still require `Real`. General reverse graphs and the
+`sign`, general contractions and batched products. Standalone `exp`, layer
+normalization and the fused `attention` primitive still require `Real`.
+The F32 example below composes causal attention from matrix operations.
+General reverse graphs and the
 multi-head training example currently execute on CPU. Only device zero
 is used. The CLI creates a context per invocation; `--bench` reuses
 buffers and the loaded module for warm measurements within that process.
@@ -140,6 +142,10 @@ inputs in signature order. After `ready`, each nonempty line gets one reply.
 | `set INDEX VALUES...` | Replace one input of the same size and invalidate cached results. |
 | `loss` | Return the scalar objective of a gradient program. |
 | `step COUNT RATE` | Update all returned `grad` targets 1–10,000 times using a positive finite learning rate. |
+| `adamw COUNT RATE` | Update all F32 gradient targets using AdamW and the same count limits. |
+| `logits [ROW]` | Read one row of the scores feeding a final `sum (crossEntropy(...))`. Defaults to the last row. |
+| `snapshot` | Return one text line containing the F32 training state. |
+| `restore STATE` | Load a snapshot into an initialized session of the same program and shape. |
 | `quit` | Reply `bye` and release the context. |
 
 Each step computes `weights − rate × gradient` on the current batch.
@@ -194,6 +200,78 @@ For `C = A @ B`, the reverse kernels accumulate `dC @ Bᵀ` and `Aᵀ @ dC`
 by changing read strides. Only paths to requested parameters need gradients.
 The host schedules launches and the GPU performs all tensor arithmetic.
 
+## Character-level language model
+
+[The Tessera model](examples/char-lm.tes) predicts the next character at
+each position. One attention head reads the current character and its
+prefix. The 0.25 scale assumes a head width of 16. The model learns
+token and position embeddings, three projection matrices and an output
+matrix. There are 1,840 parameters at the example dimensions.
+
+```tessera
+x ← embedding(emb,tokens) + pos
+q ← x @ wq
+k ← x @ wk
+scores ← (q @ (k → transpose)) × 0.25
+weights ← causalSoftmax(scores)
+hidden ← x + (weights @ (x @ wv))
+logits ← hidden @ out
+loss ← sum (crossEntropy(logits,labels))
+```
+
+Run from the repository root using a fresh binary path:
+
+```sh
+cargo build
+target/debug/tessera build examples/char-lm.tes --target cuda-tree -o target/char-lm
+python3 examples/char_lm.py target/char-lm --steps 1000 --save target/first.state
+python3 examples/char_lm.py target/char-lm --resume target/first.state --steps 1000 --save target/final.state
+python3 examples/char_lm.py target/char-lm --resume target/final.state --steps 0
+```
+
+The [Python standard-library driver](examples/char_lm.py) constructs the
+corpus, initializes parameters, submits one example per step and samples
+characters from logits. All tensor calculations, gradients and parameter
+updates run in Tessera's generated executable. The host computes two
+AdamW bias corrections once per step. Each generation request evaluates
+the full fixed context, including the backward pass, and downloads one
+row. There is no incremental inference cache.
+
+### F32 sequence operations
+
+- `embedding(table,ids)` gathers rows from a vocabulary × width matrix.
+  The reverse pass sums contributions for repeated IDs in position order.
+- `scores → softmax 1` normalizes matrix rows. `causalSoftmax(scores)`
+  takes a square matrix and normalizes columns 0 through the row index,
+  writing zero elsewhere. The reverse pass uses the same prefix.
+- `crossEntropy(logits,labels)` returns one loss per row. It subtracts
+  the row maximum before exponentiation and computes the loss directly
+  from logits, avoiding a logarithm of a rounded zero probability.
+
+IDs and labels are zero-based vector inputs stored as F32 to match the
+array signature. They must be integral and in range. Differentiation
+with respect to these discrete inputs is rejected. The CPU interpreter
+and generated CPU code support the operations. GPU lowering currently
+supports them inside gradient graphs. Softmax and cross-entropy require
+`cuda-tree` on GPU because they use approximate PTX exponential and
+logarithm instructions. CPU and GPU results can differ by rounding.
+
+### Optimizer and checkpoints
+
+AdamW uses β₁ = 0.9, β₂ = 0.999, ε = 10⁻⁸ and decoupled weight decay
+0.01 on all targets. A numerical failure rolls back weights, both
+moments and the step counter. Replacing a trained parameter or completing
+an SGD update resets AdamW; replacing tokens and labels preserves it.
+
+The caller saves the `snapshot` reply and supplies it after `restore`
+in a new session following the initial `load`. Snapshots contain **all
+inputs including the current training example**, both optimizer moments
+and the step counter. The compatibility tag checks the generated graph
+and dimensions. It is not authentication. Keep the vocabulary, data
+order, sampling policy and learning rate with the caller. The example
+reconstructs those from fixed seeds and the absolute step number.
+Exact replay was tested on the same build and GPU.
+
 ## Verification
 
 ```sh
@@ -207,9 +285,13 @@ and Lean. [Tests](tests/gpu.rs) compare generated executables with CPU
 results and exercise partial blocks, cancellation, overflow and empty input.
 They also check all 12 XOR parameters against centered finite differences
 and exercise rollback after a failed multi-parameter update.
+The small sequence test checks all 26 parameters against finite differences,
+compares CPU and GPU gradients, changes a future token to check causality
+and restarts AdamW in a new process.
 [Lean](verification/Gpu.lean) checks exact pairwise addition, shared-memory
 index bounds, progress of the block reduction and the exact local identity
-behind both matrix gradient contributions. Floating-point equivalence,
+behind both matrix gradient contributions. It also checks embedding index
+bounds and equality of visible prefixes. Floating-point equivalence,
 the PTX generator, driver ABI and synchronization remain outside those proofs.
 
 [Measurements and reproduction commands](performance/gpu/README.md)

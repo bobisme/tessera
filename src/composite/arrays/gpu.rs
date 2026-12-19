@@ -14,10 +14,15 @@ struct Kernel {
 }
 
 fn entry(name: &str, ty: &str, regs: usize) -> String {
+    let extra = if name == "adamw" {
+        ", .param .u64 correction"
+    } else {
+        ""
+    };
     format!(
         r#"
 .visible .entry {name}(.param .u64 input, .param .u64 output, .param .u32 count,
-                      .param .u64 bad, .param .u64 meta, .param .u64 gradient)
+                      .param .u64 bad, .param .u64 meta, .param .u64 gradient{extra})
 {{
  .reg .pred p, fail;
  .reg .b32 i, n, lane, block, a, b, c, j, k, h, t, u, row, col, width;
@@ -83,7 +88,8 @@ impl Plan {
             return Err("GPU requires F32 or Real arrays".into());
         }
         if self.steps.iter().any(|s| matches!(s.op, Grad(_)))
-            && (self.outputs.len() != 1
+            && (self.inputs[0].single
+                || self.outputs.len() != 1
                 || self.outputs[0].0 != "result"
                 || self
                     .steps
@@ -326,7 +332,8 @@ impl Program {
             .map(|x| format!("&{:?}", x.shape))
             .collect::<Vec<_>>()
             .join(",");
-        let transpose = p.steps.first().is_some_and(|s| matches!(s.op, Swap(..)));
+        let transpose =
+            k.network.is_none() && p.steps.first().is_some_and(|s| matches!(s.op, Swap(..)));
         let mut schedule = k.network.unwrap_or_default();
         if schedule.targets.is_empty() && k.grad {
             schedule
@@ -354,6 +361,9 @@ const TARGETS:&[(&str,usize)]=&{:?};
 const SLOTS:&[&[&str]]=&[{shapes}];
 const PASSES:&[(&str,usize)]=&{:?};
 const NETWORK:bool=!SLOTS.is_empty();
+const TOKEN_AXES:&[(usize,usize,usize)]=&{:?};
+const LOGITS:Option<usize>={:?};
+const NONEMPTY_ROWS:&[usize]=&{:?};
 const MATRIX:bool={};
 const TRANSPOSE:bool={transpose};
 const BLAS:bool={blas};
@@ -369,6 +379,9 @@ const BLAS:bool={blas};
             k.collapse,
             schedule.targets,
             schedule.passes,
+            schedule.token_axes,
+            schedule.logits,
+            schedule.nonempty,
             k.matrix,
             include_str!("driver.rs"),
             include_str!("session.rs")
@@ -406,7 +419,6 @@ fn emit_fold(code: &mut String, ty: &str, size: usize, tree: bool) {
 fn emit_sgd(code: &mut String) {
     // The host passes the parameter slice, gradient buffer, length,
     // sticky error flag, unused metadata and learning-rate bits.
-    // Grad currently accepts only binary64 programs.
     *code += &entry("sgd", "f64", 2);
     code.push_str(" setp.ge.u32 p,i,n;\n @p ret;\n mov.b64 tmp,z;\n");
     load(code, "f64", 8, "val", "i");

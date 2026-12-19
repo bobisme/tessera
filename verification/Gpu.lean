@@ -43,6 +43,20 @@ theorem product_pullback (a b da db g : Int) :
   congr 1 <;> ac_rfl
 
 #print axioms product_pullback
+
+-- A masked row reads only the inclusive prefix, even when future
+-- columns differ. Scores and attention-weighted values use this bound.
+theorem causal_prefix {α : Type} (row : Nat) (x y : Nat → α)
+    (same : ∀ j, j ≤ row → x j = y j) :
+    (List.range (row + 1)).map x = (List.range (row + 1)).map y := by
+  apply List.map_congr_left
+  intro j hj
+  exact same j (Nat.le_of_lt_succ (List.mem_range.mp hj))
+
+theorem embedding_bounds (token vocab col width : Nat)
+    (valid : token < vocab) (live : col < width) :
+    token * width + col < vocab * width :=
+  column_bounds token vocab col width valid live
 #print axioms pair_sum
 #print axioms scratch_bounds
 end TesseraGPU
