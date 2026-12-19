@@ -1,0 +1,3 @@
+case	arm	budget	observations	transfer	rejected	search_ns	status	lean_ms	run_ns	formula
+1	train	64	19	false	4	4574	pass	508	423	2·S0·S4 + -4·S1·S3 + 2·S2·S2
+2	train	64	28	false	6	9589	pass	506	610	2·S0·S6 + -4·S1·S5 + 2·S2·S4

@@ -1,0 +1,7 @@
+# Shared factor crossover
+
+Freeze code, generator and books before one unsigned 64-bit draw. Both books contain two homogeneous laws learned by the original training judge with exact expansion and Lean checks. Use only normalized shapes to infer a common divisor. The experimenter chose the families and supplied an upper bound of six on total degree. No target supplies a factor label to search.
+
+Generate six mixed-degree scores apiece with middle coefficients −2, 3 and 1. The last group is a third family absent from training. Retain coincidences, cancellations and failures. Compare the previous indexed pair search on each book, the same residual solver with unit factor, each learned factor alone and both orders with cached observations. Budgets: 11, 16 and 24 distinct inputs. A fit requires full rank and two extra checks. The unit arm needs 18 observations and abstains before reading at smaller budgets. A single wrong guess ends that attempt.
+
+Pin release execution to CPU 8, average 50 searches per cell excluding book setup, proof and execution. Require independent source expansion, Lean 4.36.0 verification and comparison with ordered execution. Learned and unit fits also export a theorem equating the symmetrized source kernel to the factor times the inferred quotient. Reuse identical proofs only within a task. Report all outcomes and timing costs. This is a controlled transfer experiment, not an independent blind exam.
