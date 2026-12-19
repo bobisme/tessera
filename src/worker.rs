@@ -195,6 +195,64 @@ impl Worker {
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
+fn certified_synthesis_links() {
+    let mut backend = LeanBackend::default();
+    let joint = tessera::synthesize(include_str!("../examples/top-three-seven.spec"))
+        .unwrap()
+        .graph;
+    backend.certify_selection(&joint).unwrap();
+    let mut times = vec![];
+    let mut headers = vec![include_str!("../examples/frequency-summary.spec").to_owned()];
+    for k in [2, 16, 17] {
+        for (bound, base) in [("length", "input"), ("positive-count", "positive-input")] {
+            for side in ["smallest", "largest"] {
+                for order in ["nondecreasing", "nonincreasing"] {
+                    headers.push(format!("requires input {bound} ≥ {k}\nensures result length = {k}\nensures result {side}-of {base}\nensures result {order}"));
+                }
+            }
+        }
+    }
+    for header in headers {
+        let graph = tessera::synthesize(&header).unwrap().graph;
+        let start = std::time::Instant::now();
+        backend
+            .certify_selection(&graph)
+            .unwrap_or_else(|e| panic!("{header}: {e}"));
+        times.push(start.elapsed());
+    }
+    let body = joint.selection_certificate().unwrap();
+    let (lemma, goal) = body.split_once("theorem tesseraProof1").unwrap();
+    let changes = [
+        ("7 ≤ (firstKeys xs).length", "6 ≤ (firstKeys xs).length"),
+        (".limit (.keys true) 1 7", ".limit (.keys true) 1 3"),
+        (".take 3 3", ".take 2 3"),
+        ("y0.length = 3", "y0.length = 4"),
+        ("FrequencyResult true xs y1", "FrequencyResult false xs y1"),
+        (".vec y0", ".vec y1"),
+        ("116], .vec y0", "117], .vec y0"),
+        ("⟨v4, v3", "⟨v3, v4"),
+    ];
+    for (from, to) in changes {
+        assert!(goal.contains(from), "{from}");
+        let altered = format!("{lemma}theorem tesseraProof1{}", goal.replacen(from, to, 1));
+        let error = backend.elaborate(&altered).unwrap_err().to_string();
+        assert!(
+            error.contains("Lean did not confirm") && !error.contains("heartbeats"),
+            "{error}"
+        );
+    }
+    backend.certify_selection(&joint).unwrap();
+    times.sort();
+    println!(
+        "{} synthesized graphs, {} rejected edits, median warm {:?}",
+        times.len() + 1,
+        changes.len(),
+        times[times.len() / 2]
+    );
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
 fn graph_certificates_and_mutations() {
     let mut backend = LeanBackend::default();
     let mut graphs = 0;
@@ -457,6 +515,20 @@ impl LeanBackend {
             ));
         }
         Ok(deps)
+    }
+
+    pub fn certify_selection(&mut self, graph: &tessera::Graph) -> Result<(), String> {
+        let body = graph.selection_certificate()?;
+        self.initialize();
+        let reply = self.elaborate(&body).map_err(|e| e.to_string())?;
+        for name in ["tesseraProof0", "tesseraProof1"] {
+            let deps: Vec<String> = serde_json::from_value(reply["rules"][name].clone())
+                .map_err(|_| format!("missing dependencies for {name}"))?;
+            if reply["version"] != "4.36.0" || !allowed_axioms(&deps) {
+                return Err(format!("unexpected Lean version or axioms for {name}"));
+            }
+        }
+        Ok(())
     }
 
     pub fn persistent(fresh: bool) -> Self {

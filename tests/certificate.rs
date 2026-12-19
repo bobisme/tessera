@@ -2,6 +2,74 @@ use std::process::Command;
 use tessera::parse;
 
 #[test]
+fn synthesis_export_and_atomic_failure() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .arg("synth")
+            .args(args)
+            .env("TESSERA_LEAN", "/missing")
+            .output()
+            .unwrap()
+    };
+    let joint = "examples/top-three-seven.spec";
+    let export = run(&[joint, "--certificate"]);
+    assert!(export.status.success());
+    let text = String::from_utf8(export.stdout).unwrap();
+    assert!(text.starts_with("import StableTop\n"));
+    assert!(text.contains("y0.length = 3 ∧ FrequencyResult true xs y0"));
+    assert!(text.contains("y1.length = 7 ∧ FrequencyResult true xs y1"));
+    for args in [
+        &[joint, "--certify", "--source", "--fresh"][..],
+        &[joint, "--certify", "--no-lean"],
+        &[joint, "--certificate", "--source"],
+        &["examples/first-three.spec", "--certificate"],
+        &["examples/first-three.spec", "--certify", "--source"],
+    ] {
+        let out = run(args);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn extra_output_clause_blocks_whole_certificate() {
+    let s = tessera::synthesize(include_str!("../examples/top-three-seven.spec")).unwrap();
+    let source = format!("ensures extended distinct\n{}", s.source);
+    let graph = parse(&source).unwrap();
+    assert!(
+        graph
+            .selection_certificate()
+            .unwrap_err()
+            .contains("extended")
+    );
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn certified_source_reparses() {
+    let out = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args([
+            "synth",
+            "examples/positive-three.spec",
+            "--certify",
+            "--fresh",
+            "--source",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let emitted = parse(&String::from_utf8(out.stdout).unwrap()).unwrap();
+    let expected = tessera::synthesize(include_str!("../examples/positive-three.spec")).unwrap();
+    assert_eq!(
+        emitted.selection_certificate().unwrap(),
+        expected.graph.selection_certificate().unwrap()
+    );
+}
+
+#[test]
 fn export_is_independent_of_notation_and_lean_installation() {
     let named = parse(include_str!("../examples/day1.tes")).unwrap();
     let glyph = parse(include_str!("../examples/day1-glyph.tes")).unwrap();
