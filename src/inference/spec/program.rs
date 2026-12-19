@@ -5,6 +5,8 @@ use crate::contract::Clause;
 use crate::{Op, Safety, parse};
 mod learning;
 mod template;
+#[cfg(test)]
+pub(super) use learning::discover;
 pub use learning::{Discovery, Learned, learn};
 use template::Template;
 

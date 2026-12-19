@@ -8,6 +8,50 @@ ensures result nondecreasing
 smallest(k, xs) ← xs → sort → take k";
 
 #[test]
+fn discovery_pools_only_matching_safe_uses() {
+    let mut corpus = vec![];
+    for k in 2..=5 {
+        for _ in 0..2 {
+            corpus.push(
+                parse(&format!(
+                    "requires input length ≥ {k}\nf(x) ← x → sort → take {k}"
+                ))
+                .unwrap(),
+            );
+        }
+        corpus.push(parse(&format!("f(x) ← x → sort → take {k}")).unwrap());
+        corpus.push(
+            parse(&format!(
+                "requires input length ≥ {k}\nf(x) ← x → reverse → take {k}"
+            ))
+            .unwrap(),
+        );
+    }
+    assert!(tessera::learn(&corpus).unwrap().helpers.is_empty());
+    for k in 2..=5 {
+        corpus.push(
+            parse(&format!(
+                "requires input length ≥ {k}\nf(x) ← x → sort → take {k}"
+            ))
+            .unwrap(),
+        );
+    }
+    let d = tessera::learn(&corpus).unwrap();
+    assert_eq!(d.helpers.len(), 1);
+    let h = &d.helpers[0];
+    assert_eq!(h.quotas, [2, 3, 4, 5]);
+    assert_eq!((h.uses, h.cost, h.saved), (12, 10, 2));
+    assert_eq!(h.source, FAMILY.replace("smallest(", "learned1("));
+    let s = d
+        .library()
+        .unwrap()
+        .synthesize(include_str!("../examples/smallest-seven.spec"))
+        .unwrap();
+    assert_eq!(s.helpers, ["learned1"]);
+    assert!(s.source.contains("learned1(xs) ← xs → sort → take 7"));
+}
+
+#[test]
 fn binds_only_from_target_and_rechecks() {
     let mut lib = Library::default();
     lib.add("low", FAMILY).unwrap();

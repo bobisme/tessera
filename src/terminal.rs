@@ -256,6 +256,12 @@ impl Terminal {
                     self.paint(if line.contains('←') { BOLD } else { TYPE }, line)
                 );
             }
+            if !h.quotas.is_empty() {
+                self.note(&format!(
+                    "Observed k: {:?} · checked again at specialization",
+                    h.quotas
+                ));
+            }
         }
     }
 

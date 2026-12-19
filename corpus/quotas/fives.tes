@@ -1,0 +1,6 @@
+requires input positive-count ≥ 5
+requires input distinct-count ≥ 5
+fives(xs) ←
+  ⟨ all: xs → sort → take 5
+    gains: xs → positive → sort → take 5
+    unique: xs → frequencies → keysByCount(desc) → sort → take 5 ⟩

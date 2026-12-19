@@ -197,7 +197,7 @@ fn learned_selection_sweep() {
         }
     }
     let start = std::time::Instant::now();
-    let d = learn(&corpus).unwrap();
+    let d = program::discover(&corpus, false).unwrap();
     let lib = d.library().unwrap();
     // Greedy selection alone chooses the common descending sort prefix,
     // leaving a cost of 194 instead of the eight quota-specific helpers.

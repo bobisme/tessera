@@ -1,6 +1,6 @@
 //! Description-length selection over linear regions of the typed DAG.
-use super::{Graph, Library, MAX_HELPERS, MAX_OPS, Op, State, parse, spelling};
-use std::collections::BTreeMap;
+use super::{Graph, Library, MAX_HELPERS, MAX_OPS, Op, State, Template, parse, spelling};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Learned {
     pub name: String,
@@ -8,6 +8,8 @@ pub struct Learned {
     pub uses: usize,
     pub cost: usize,
     pub saved: usize,
+    /// Distinct observed bindings in the selected calls. Empty for fixed helpers.
+    pub quotas: Vec<usize>,
 }
 
 pub struct Discovery {
@@ -66,26 +68,92 @@ impl Candidate {
             starts: vec![],
         })
     }
+}
 
-    fn score(&self, used: &[bool]) -> Option<(usize, Vec<usize>)> {
+struct Proposal {
+    source: String,
+    nodes: usize,
+    cost: usize,
+    gain_per_call: usize,
+    sites: Vec<(usize, Option<usize>)>,
+}
+
+struct Score {
+    saved: usize,
+    starts: Vec<usize>,
+    quotas: BTreeSet<usize>,
+}
+
+// Group only the canonical abstractions of already checked instances.
+// A different operator, order or invariant promise produces a different key.
+fn proposals(candidates: impl Iterator<Item = Candidate>, generalize: bool) -> Vec<Proposal> {
+    let mut pool = vec![];
+    let mut families = BTreeMap::new();
+    for c in candidates {
+        let nodes = c.graph.nodes.len();
+        if generalize && let Some((t, k)) = Template::abstract_graph(&c.graph) {
+            let source = t.render("component", None);
+            let family = families.entry(source.clone()).or_insert_with(|| Proposal {
+                source,
+                nodes,
+                cost: c.cost + 1,
+                gain_per_call: c.width - 2,
+                sites: vec![],
+            });
+            family.sites.extend(c.starts.iter().map(|&i| (i, Some(k))));
+        }
+        if c.starts.len() * (c.width - 1) > c.cost {
+            pool.push(Proposal {
+                source: c.source,
+                nodes,
+                cost: c.cost,
+                gain_per_call: c.width - 1,
+                sites: c.starts.into_iter().map(|i| (i, None)).collect(),
+            });
+        }
+    }
+    for mut family in families.into_values() {
+        if family.sites.len() * family.gain_per_call > family.cost {
+            family.sites.sort_unstable();
+            pool.push(family);
+        }
+    }
+    pool
+}
+
+impl Proposal {
+    fn score(&self, used: &[bool]) -> Option<Score> {
         // For one candidate all intervals have the same length, so earliest
         // finish gives a maximum-cardinality disjoint set.
         let mut end = 0;
         let mut starts = vec![];
-        for &i in &self.starts {
-            let next = i + self.graph.nodes.len();
+        let mut quotas = BTreeSet::new();
+        for &(i, binding) in &self.sites {
+            let next = i + self.nodes;
             if i >= end && !used[i..next].contains(&true) {
                 starts.push(i);
+                if let Some(k) = binding {
+                    quotas.insert(k);
+                }
                 end = next;
             }
         }
-        let saved = (self.width - 1) * starts.len();
-        (saved > self.cost).then(|| (saved - self.cost, starts))
+        let saved = self.gain_per_call * starts.len();
+        // A previous winner may have consumed all but one binding.
+        (saved > self.cost && quotas.len() != 1).then(|| Score {
+            saved: saved - self.cost,
+            starts,
+            quotas,
+        })
     }
 }
 
 /// Count each graph once per supplied corpus entry. Inputs are never edited.
 pub fn learn(corpus: &[Graph]) -> Result<Discovery, String> {
+    discover(corpus, true)
+}
+
+pub(crate) fn discover(corpus: &[Graph], generalize: bool) -> Result<Discovery, String> {
     let mut candidates = BTreeMap::new();
     let mut before = 0;
     let mut offset = 0;
@@ -135,11 +203,7 @@ pub fn learn(corpus: &[Graph]) -> Result<Discovery, String> {
     }
     // A popular short prefix can hide several more valuable long chains.
     // Retry without each initial winner, at most eight extra passes.
-    let pool: Vec<_> = candidates
-        .into_values()
-        .flatten()
-        .filter(|c| c.starts.len() * (c.width - 1) > c.cost)
-        .collect();
+    let pool = proposals(candidates.into_values().flatten(), generalize);
     let (mut best, initial) = select(&pool, offset, before, None);
     for id in initial {
         let (alternate, _) = select(&pool, offset, before, Some(id));
@@ -151,7 +215,7 @@ pub fn learn(corpus: &[Graph]) -> Result<Discovery, String> {
 }
 
 fn select(
-    pool: &[Candidate],
+    pool: &[Proposal],
     nodes: usize,
     before: usize,
     exclude: Option<usize>,
@@ -164,28 +228,34 @@ fn select(
         helpers: vec![],
     };
     for rank in 1..=MAX_HELPERS {
-        let Some((id, (saved, starts))) = pool
+        let Some((
+            id,
+            Score {
+                saved,
+                starts,
+                quotas,
+            },
+        )) = pool
             .iter()
             .enumerate()
             .rev()
             .filter(|(i, _)| Some(*i) != exclude)
             .filter_map(|(i, c)| Some((i, c.score(&used)?)))
-            .max_by_key(|(_, (gain, _))| *gain)
+            .max_by_key(|(_, score)| score.saved)
         else {
             break;
         };
         selected.push(id);
         let c = &pool[id];
         for &i in &starts {
-            used[i..i + c.graph.nodes.len()].fill(true);
+            used[i..i + c.nodes].fill(true);
         }
         result.after -= saved;
         let name = format!("learned{rank}");
         result.helpers.push(Learned {
-            source: c
-                .source
-                .replacen("component(xs)", &format!("{name}(xs)"), 1),
+            source: c.source.replacen("component(", &format!("{name}("), 1),
             name,
+            quotas: quotas.into_iter().collect(),
             uses: starts.len(),
             cost: c.cost,
             saved,
