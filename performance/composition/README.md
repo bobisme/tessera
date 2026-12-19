@@ -1,5 +1,7 @@
 # Does the content of the law book matter?
 
+Follow-up: [indexed retrieval](../retrieval/README.md) reduces search time while preserving the first exact match. The measurements below use the original exhaustive traversal.
+
 **Yes for new combinations of known components.** At a 16-observation limit the same search solved 16/16 combinations with the relevant books and 5/16 after swapping books. Neither book solved any of the six unrelated mixed-degree controls at that limit. This is a controlled crossover. The learner does not know which book supplied an input, but the experimenter does. The 16/16 figure combines the two matched groups; it is not the accuracy of a single deployed model.
 
 ## How it works

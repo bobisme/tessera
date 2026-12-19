@@ -1405,3 +1405,7 @@
 1797722381573663	tessera-ib5	itc:AQ		item.assign	bn-35ql	{"action":"assign","agent":"tessera-ib5"}	blake3:6LlS6CmHOpOfCtWJHewAr8chNpO7RfzBb_i-uZdRAr8
 1797722478469056	tessera-ib5	itc:AQ		item.move	bn-35ql	{"reason":"Cross-cutting decisions, seven acceptance workloads, measurement boundaries and sequencing reviewed in notes/language/programs.md. Index linked from DESIGN.md. Compiler and platform gates remain explicit.","state":"done"}	blake3:pofoIgZxqz_XDRndgRCQUrP11eQhpEwaCEFylZNAUmI
 1797722478473312	tessera-ib5	itc:AQ		item.move	bn-69oy	{"reason":"auto-completed: all children of bn-69oy are done","state":"done"}	blake3:ghrlz6YeaiNDdQctOlEyR-5O41D6E4h5Cc77uLzlsC0
+1797722577300301	tessera-dni	itc:AQ		item.create	bn-1tgm	{"kind":"task","title":"Index composition candidates by projected signatures and verify exact retrieval order against exhaustive search"}	blake3:yMWUBSaXN-xtiM56kJcEzboRfBqc6dAeOrnrhO0y41k
+1797722592168241	tessera-dni	itc:AQ		item.move	bn-1tgm	{"state":"doing"}	blake3:yWwsIfkjUjefmKvCvXpjFJKA3sGcAPlojTlDnZPo0Dw
+1797722592174864	tessera-dni	itc:AQ		item.assign	bn-1tgm	{"action":"assign","agent":"tessera-dni"}	blake3:-2h4dppTrmy1tFRcwYyGEJ1G2eNm54OSSXi8DssfP-0
+1797722880309922	tessera-dni	itc:AQ		item.move	bn-1tgm	{"reason":"Indexed retrieval matched all 136 timed reports and 220 original decisions. Second draw median time reductions 77% for A and 14% for B; all 44 source proof runs passed.","state":"done"}	blake3:9WA5_P1aHU1b_VqWvcNGdl0rGy8GNu4F8wXQUvWIscQ
