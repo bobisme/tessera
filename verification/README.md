@@ -553,7 +553,43 @@ The [Unix worker](../src/worker/managed.rs) uses a socket inside the private cac
 
 The worker serves one request at a time and exits after 60 idle seconds. Each request starts from the immutable import environment. Tests cover concurrent clients, unauthenticated input, temporary declarations, rejected `sorry`, and successful verification after rejection. The trusted account and installation assumptions from Spike 21 remain in force. Anyone with the local key can authorize Lean commands; the worker is not a sandbox. Set `TESSERA_WORKER=local` to avoid a background process.
 
-Upstream Lean 4.36.0 remains the only checker measured here. A proposed FrankenLean comparison was deferred due to its [license rider](https://github.com/Dicklesworthstone/franken_lean/blob/main/LICENSE). No compatibility or performance claim about that backend follows from this experiment.
+These worker timings cover upstream Lean 4.36.0. The [separate backend experiment](#frankenlean-comparison) below tests an alternative checker.
+
+## FrankenLean comparison
+
+The [trial](22_backend_trial.py) runs outside Tessera's verification backend. It exports Lean from the release compiler with `plan --lean`, gives each example a theorem name and asks for its actual axiom dependencies. It never imports a candidate result into Tessera's receipt store.
+
+```sh
+cargo build --release
+mise x lean@4.36.0 -- python verification/22_backend_trial.py --out trial-upstream
+# Optional: point these flags at separately installed executables.
+mise x lean@4.36.0 -- python verification/22_backend_trial.py --out trial-comparison \
+  --candidate /path/to/frankenlean/bin/lean --fln /path/to/frankenlean/bin/fln
+```
+
+Use new output directories. The native trial stages hundreds of MiB of `Init`, `Std` and Lean split-module files. The tested [FrankenLean revision](https://github.com/Dicklesworthstone/franken_lean/tree/c8f91d76e8222923453a52e75886c04d8a376e78) was built in release mode with the locked dependencies and Rust nightly 2026-12-12. Review the [license and rider](https://github.com/Dicklesworthstone/franken_lean/blob/c8f91d76e8222923453a52e75886c04d8a376e78/LICENSE) before use. Tessera has no runtime dependency on this build.
+
+### Source and edit controls
+
+Upstream Lean 4.36.0 accepted nine files containing 19 proofs: an identity, Day 1, positive selection, a projected frequency summary, and five smallest-prefix edits (4–8). It rejected a false identity, `sorry`, and eleven mutations covering rank, cutoff, filter, presentation, membership, availability, order, projection bounds and table sharing. The persistent worker reproduced these verdicts and dependencies while reusing declaration names after failures. One release trial measured 201 ms median for the five standalone edits and 5.27 ms median per request after a 981 ms worker startup. These are direct process or protocol timings; the Rust receipt cache was outside the measurement.
+
+The candidate's `lean` command refused `-DwarningAsError=true` and never returned the `Worker.lean` readiness line. Thus all nine positive cases were unsupported through that interface. None of the thirteen nonzero negative exits counts as a mathematical rejection. There is no comparable warm edit latency. The native source experiment removes `#print axioms` and records the resulting declaration checks separately; that change prevents it from demonstrating the same dependency evidence.
+
+### Compiled declarations
+
+I compiled nine separate modules with upstream Lean. Each theorem has a unique qualified name across modules. The trial compares its axiom list with the original, then gives `fln check-olean` the modules, `StableTop`, `Init`, `Std` and their split-module companions. The commands use eight jobs, a 2 GiB input limit and the release policy. The report covers decoded declarations. It says `authority=true`, `k2Checked=false`, `g1Satisfied=false` and `extensionsInterpreted=false`.
+
+| Module set | Declarations | Bodies checked against their declared type | `partial-quarantine` |
+|---|---:|---:|---:|
+| Standalone identity | 1 | 1 | 0 |
+| Day 1 and positive selection | 4 | 4 | 0 |
+| Projected frequency summary | 4 | 4 | 0 |
+| Five quota edits | 10 | 10 | 0 |
+| StableTop | 109 | 105 | 4 |
+
+Checking the full set took 82.45 seconds for 1,177 modules and 117,312 declarations. Checking the library and dependencies alone took 82.97 seconds. These are single observations; subtracting them cannot estimate incremental cost. The script retains per-module agreement grounds in `kernel.json`. It fails if any generated proof lacks body-check evidence, or a trial module receipt is missing or duplicated. A zero skip count alone would miss the four quarantined declarations.
+
+As a policy control, a separate module declared an axiom `unexpected` and used it to prove an arbitrary proposition. Lean reported that dependency and the native compiled checker accepted the module. A proof may type-check relative to an axiom that Tessera forbids. Keep the `propext`, `Classical.choice`, `Quot.sound` allowlist and the graph matcher independent of the compiled check. The negative source mutations cannot be compiled by upstream Lean and therefore do not test the candidate's compiled checker.
 
 ## Earlier mathematical experiments
 
