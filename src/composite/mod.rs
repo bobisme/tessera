@@ -3,6 +3,9 @@ use super::*;
 use std::fmt::Write;
 pub(crate) mod arrays;
 pub use arrays::RealOutput;
+#[cfg(test)]
+#[path = "../../performance/discovery/trial.rs"]
+mod discovery;
 mod extract;
 mod fusion;
 mod native;
