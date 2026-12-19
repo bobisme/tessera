@@ -1,4 +1,5 @@
 use super::*;
+mod projection;
 
 type Signature = [i128; PROBES.len()];
 type Parts = [(i64, usize); 2];
@@ -7,6 +8,7 @@ type Parts = [(i64, usize); 2];
 pub struct LawPairs<'a> {
     book: &'a LawBook,
     entries: Vec<(Conjecture, Signature)>,
+    residues: Vec<projection::Row>,
 }
 
 impl LawBook {
@@ -31,9 +33,11 @@ impl LawBook {
                 }
             }
         }
+        let residues = entries.iter().map(|(_, s)| projection::reduce(s)).collect();
         LawPairs {
             book: self,
             entries,
+            residues,
         }
     }
 }
@@ -83,28 +87,55 @@ impl LawPairs<'_> {
         budget: usize,
         read: impl FnMut(&[i64]) -> Result<i64, String>,
     ) -> Result<LawSearch, String> {
-        self.book
-            .search(budget, read, self.book.prefers_homogeneous(), Some(self))
+        self.book.search(
+            budget,
+            read,
+            self.book.prefers_homogeneous(),
+            Some((self, true)),
+        )
     }
-    pub(super) fn combine(&self, cache: &BTreeMap<Vec<i64>, i64>) -> Option<(Conjecture, Parts)> {
-        let y = std::array::from_fn(|k| i128::from(cache[PROBES[k]]));
+    /// Reference traversal for differential checks and timing comparisons.
+    pub fn discover_exhaustive(
+        &self,
+        budget: usize,
+        read: impl FnMut(&[i64]) -> Result<i64, String>,
+    ) -> Result<LawSearch, String> {
+        self.book.search(
+            budget,
+            read,
+            self.book.prefers_homogeneous(),
+            Some((self, false)),
+        )
+    }
+    fn exhaustive(&self, y: &Signature) -> Option<Parts> {
         for (j, (_, b)) in self.entries.iter().enumerate() {
             for (i, (_, a)) in self.entries[..j].iter().enumerate() {
-                let Some((u, v)) = solve(a, b, &y) else {
-                    continue;
-                };
-                let parts = [(u, i), (v, j)];
-                let mut terms = Terms::new();
-                for (scale, id) in parts {
-                    for (&k, &c) in &self.entries[id].0.terms {
-                        let entry = terms.entry(k).or_default();
-                        *entry = entry.checked_add(c.checked_mul(scale)?)?;
-                    }
+                if let Some((u, v)) = solve(a, b, y) {
+                    return Some([(u, i), (v, j)]);
                 }
-                terms.retain(|_, c| *c != 0);
-                return Some((Conjecture { terms }, parts));
             }
         }
         None
+    }
+    pub(super) fn combine(
+        &self,
+        cache: &BTreeMap<Vec<i64>, i64>,
+        indexed: bool,
+    ) -> Option<(Conjecture, Parts)> {
+        let y = std::array::from_fn(|k| i128::from(cache[PROBES[k]]));
+        let parts = if indexed {
+            self.projected(&y)
+        } else {
+            self.exhaustive(&y)
+        }?;
+        let mut terms = Terms::new();
+        for (scale, id) in parts {
+            for (&k, &c) in &self.entries[id].0.terms {
+                let entry = terms.entry(k).or_default();
+                *entry = entry.checked_add(c.checked_mul(scale)?)?;
+            }
+        }
+        terms.retain(|_, c| *c != 0);
+        Some((Conjecture { terms }, parts))
     }
 }

@@ -237,7 +237,7 @@ impl LawBook {
         budget: usize,
         read: impl FnMut(&[i64]) -> Result<i64, String>,
         structure: bool,
-        pairs: Option<&LawPairs<'_>>,
+        pairs: Option<(&LawPairs<'_>, bool)>,
     ) -> Result<LawSearch, String> {
         let mut obs = Observations {
             read,
@@ -268,13 +268,13 @@ impl LawBook {
             }
             Ok(true)
         };
-        if let Some(index) = pairs
+        if let Some((index, indexed)) = pairs
             && budget >= PROBES.len()
         {
             for &xs in PROBES {
                 obs.get(xs)?;
             }
-            if let Some((law, parts)) = index.combine(&obs.cache) {
+            if let Some((law, parts)) = index.combine(&obs.cache, indexed) {
                 report.composition = Some(parts);
                 report.conjecture = Some(law);
                 report.observations = obs.cache.len();
