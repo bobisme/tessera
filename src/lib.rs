@@ -15,10 +15,12 @@ mod numeric;
 mod parser;
 mod plan;
 mod quantile;
+pub mod source;
 pub mod types;
 pub mod verification;
 use numeric::Binary;
 pub fn parse(source: &str) -> Result<Graph, String> {
+    let source = &source::strip(source)?;
     // General indexed programs still belong to the composite frontend.
     if source.contains('∑') && !report_header(source) {
         return Err("indexed operations require a composite plan or scalar report".into());

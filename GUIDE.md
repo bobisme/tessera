@@ -616,6 +616,21 @@ Start each definition in column one and indent local bindings. The last definiti
 
 This spike expands reachable, nonrecursive unary helpers with single numeric or counts results. Only the entry point supports record outputs and the compact glyph form. Unused helper bodies are not checked. Inputs are still integer vectors; real values arise during computation.
 
+## Comments and documentation
+
+```tessera
+## Population variance of the readings.
+## Divides by n, not n - 1.
+requires input nonempty
+variance(xs) ←
+  μ ← sum xs ÷ length xs   # shared by the squared deviations
+  sum ((xs - μ)²) ÷ length xs
+```
+
+`#` starts a comment that runs to the end of the line, in programs and `.spec` files alike. A line beginning with `##` documents the next top-level definition, and `tessera lsp` shows that text when you hover over the definition or a call to it. Contract clauses, a type signature and plain comment lines may sit between the documentation and its definition. Documentation followed by anything else, including a blank line or a local binding, is an error. Line numbers in messages count comment lines, so they match the file you wrote. Commands that print source, such as `synth --source`, print it without comments.
+
+[Neovim support](editors/nvim/README.md) highlights programs, contracts and comments.
+
 ## Two ways to write Day 1
 
 ```tessera

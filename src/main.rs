@@ -7,8 +7,15 @@ use tessera::verification::Session;
 
 const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
 
+// Read a program or specification with comments removed. Every frontend
+// sees the same comment-free text with the author's line numbers intact.
+fn read_source(path: &str) -> Result<String, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))
+}
+
 fn load(path: &str) -> Result<tessera::Graph, String> {
-    let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let source = read_source(path)?;
     tessera::parse(&source).map_err(|e| format!("{path}: {e}"))
 }
 
@@ -161,10 +168,11 @@ fn check(args: &[String]) -> Result<(), String> {
 fn read_text(path: &str) -> Result<String, String> {
     if path == "-" {
         io::read_to_string(io::stdin())
+            .map_err(|e| format!("{path}: {e}"))
+            .and_then(|t| tessera::source::strip(&t).map_err(|e| format!("{path}: {e}")))
     } else {
-        fs::read_to_string(path)
+        read_source(path)
     }
-    .map_err(|e| format!("{path}: {e}"))
 }
 
 fn discover(dir: &str) -> Result<(usize, tessera::Discovery), String> {
@@ -458,7 +466,7 @@ fn build_native(args: &[String]) -> Result<String, String> {
     if flag != "-o" {
         return Err("expected -o OUTPUT".into());
     }
-    let text = fs::read_to_string(source).map_err(|e| format!("{source}: {e}"))?;
+    let text = read_source(source)?;
     let graph = tessera::composite::Program::parse(&text).map_err(|e| format!("{source}: {e}"))?;
     let code = if target != "cpu" {
         if profile.is_some() {
@@ -510,7 +518,7 @@ fn execute() -> Result<String, String> {
         && flag == "--dims"
         && rest.len() <= 1
     {
-        let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let source = read_source(path)?;
         let program = tessera::composite::Program::parse(&source)?;
         if program.real_inputs() {
             return real_input(
@@ -530,7 +538,7 @@ fn execute() -> Result<String, String> {
     if let [cmd, path] = args.as_slice()
         && cmd == "type"
     {
-        let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let source = read_source(path)?;
         return tessera::types::describe(&source).map_err(|e| format!("{path}: {e}"));
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
@@ -547,7 +555,7 @@ fn execute() -> Result<String, String> {
         return Err(usage.into());
     }
     let path = &args[1];
-    let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let source = read_source(path)?;
     if !tessera::report_header(&source) && tessera::composite::Program::uses_extensions(&source) {
         let arg = args.get(2).map(String::as_str);
         // Keep the standalone reduction proof and array-returning Rust export

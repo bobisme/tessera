@@ -40,6 +40,21 @@ fn issue(source: &str, message: String, severity: u8) -> Value {
         "severity":severity,"source":"tessera","message":message})
 }
 
+fn word_at(source: &str, at: usize) -> Option<&str> {
+    let part = |c: char| c != '²' && (c.is_alphanumeric() || c == '_');
+    let start = source[..at]
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| part(c))
+        .last()
+        .map_or(at, |(i, _)| i);
+    let end = at
+        + source[at..]
+            .find(|c: char| !part(c))
+            .unwrap_or(source.len() - at);
+    (start < end).then(|| &source[start..end])
+}
+
 fn diagnostics(uri: &str, version: i64, issues: Vec<Value>) -> Value {
     json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
         "params":{"uri":uri,"version":version,"diagnostics":issues}})
@@ -193,11 +208,20 @@ impl Server {
                 if !doc.valid {
                     return Ok(Value::Null);
                 }
-                edits::offset(&doc.source, &p["position"])?;
+                let at = edits::offset(&doc.source, &p["position"])?;
                 let id = doc.last.unwrap();
                 let g = &self.engine.get(id)?.graph;
+                // Documentation for the definition named under the cursor comes first.
+                let word = word_at(&doc.source, at);
+                let docs = tessera::source::split(&doc.source)
+                    .map(|s| s.docs)
+                    .unwrap_or_default();
+                let note = docs
+                    .iter()
+                    .find(|d| word == Some(d.name.as_str()))
+                    .map_or(String::new(), |d| format!("{}\n\n", d.text));
                 Ok(
-                    json!({"contents":{"kind":"plaintext","value":format!("Revision {id}\n{}{}",g.requirements(),g.plan(false))}}),
+                    json!({"contents":{"kind":"plaintext","value":format!("{note}Revision {id}\n{}{}",g.requirements(),g.plan(false))}}),
                 )
             }
             "textDocument/codeAction" if !notification => {
