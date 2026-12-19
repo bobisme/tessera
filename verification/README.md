@@ -238,6 +238,23 @@ The [CLI integration test](../tests/synth.rs) also checks those 32 generated fil
 
 These measurements cover a bounded grammar. Rust inference and completeness classification remain trusted, with empirical checks. Lean verifies the optimization's list model. The current synthesis process supplies no end-to-end proof of the generated Rust execution or of the search algorithm.
 
+## Spike 12: composition
+
+```sh
+cargo test --release --lib sweep -- --nocapture --test-threads=1
+cargo test --release --test composition -- --include-ignored
+```
+
+[`Library::add`](../src/inference/spec/program.rs) accepts up to eight named components. Each must lower to one linear integer-vector pipeline of at most 16 operations (`sort`, `reverse`, `take`, `positive`). A header is synthesized independently using the primitive grammar. A supplied program can have a partial specification, but it needs at least one promise. Inference must establish every promise and discharge every guard under the component's own requirements.
+
+Search takes up to four caller stages. Each helper counts as one stage. At equal depth, shorter primitive expansions win, then paths using more helpers. The search checks the current argument against each requirement before expanding a call. It propagates facts through the body, so a weak declaration cannot hide a failing operation. Only selected helpers appear in the generated file. Reimporting a composed program flattens its validated body and retains its entry contract as the new component interface.
+
+The [parser](../src/parser.rs) records lowered calls. On reading the generated file, [scoped checks](../src/inference/helpers.rs) validate each helper independently and check its requirements at every distinct call site. `--against` flags added helper requirements or removed helper promises by name. Renaming a helper can therefore require review.
+
+The Spike 11 sweep ran again with two components per target: a full ordering and a prefix that requires that order. All 28 positive-quota targets used both helpers. Both direct and library-generated programs matched sorted slices in reference and optimized execution on 29,956 admitted cases. Both rejected 19,900 short inputs. In one local release run, library search visited 638 candidates across 32 headers (median 29.8 µs per header), versus 470 (10.5 µs) without helpers. Timings include final source rechecking and exclude library loading, execution, process startup and Lean. This trial demonstrates reuse on existing tasks; it does not establish broader specification coverage.
+
+For quotas 2, 3 and 16, the [integration test](../tests/composition.rs) checked direct, one-helper and two-helper versions in a single session. Nine bounded smallest plans required three new Lean checks and six receipt reuses. Lean certifies the prefix rewrite in the list model. Component validation, call-site inference and graph matching remain Rust checks.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

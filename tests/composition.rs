@@ -5,6 +5,76 @@ const FIRST: &str = include_str!("../examples/first-three.spec");
 const SORT: &str = include_str!("../examples/sort.tes");
 
 #[test]
+fn cli_emits_portable_source() {
+    for extra in [
+        None,
+        Some("ordered=examples/sort.tes"),
+        Some("bad=examples/smallest-pair.spec"),
+    ] {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
+        cmd.args([
+            "synth",
+            "examples/smallest-three.spec",
+            "--source",
+            "--no-lean",
+            "--use",
+            "ordered=examples/sort.tes",
+            "--use",
+            "first=examples/first-three.spec",
+        ]);
+        if let Some(arg) = extra {
+            cmd.args(["--use", arg]);
+        }
+        let out = cmd.output().unwrap();
+        if extra.is_some() {
+            assert!(!out.status.success() && out.stdout.is_empty());
+        } else {
+            assert!(out.status.success());
+            let source = String::from_utf8(out.stdout).unwrap();
+            assert!(source.ends_with("f(xs) ← xs → ordered → first\n"));
+            assert_eq!(
+                parse(&source)
+                    .unwrap()
+                    .run(vec![8, 3, 2, 3], false)
+                    .unwrap(),
+                "⟨result: [2, 3, 3]⟩"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn helper_boundaries_preserve_proof_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
+    cmd.args(["check", "--explain-reuse"]);
+    for k in [2, 3, 16] {
+        let mut lib = tessera::Library::default();
+        let target = TARGET.replace('3', &k.to_string());
+        for stage in 0..3 {
+            match stage {
+                1 => lib.add("ordered", SORT).unwrap(),
+                2 => lib
+                    .add("first", &FIRST.replace('3', &k.to_string()))
+                    .unwrap(),
+                _ => {}
+            }
+            let s = lib.synthesize(&target).unwrap();
+            assert_eq!(s.helpers.len(), stage);
+            let path = dir.path().join(format!("k{k}-{stage}.tes"));
+            std::fs::write(&path, s.source).unwrap();
+            cmd.arg(path);
+        }
+    }
+    let out = cmd.output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text}");
+    assert_eq!(text.matches(" / StableTop.smallest_correct,").count(), 9);
+    assert_eq!(text.matches("list model only; 1 reused").count(), 6);
+}
+
+#[test]
 fn compose_and_reimport() {
     let mut lib = tessera::Library::default();
     lib.add("first", FIRST).unwrap();
@@ -20,7 +90,8 @@ fn compose_and_reimport() {
     );
     assert!(!s.source.contains("restricted"));
     assert!(s.source.contains("requires first.input nondecreasing"));
-    assert!(parse(&s.source.replace("ordered → first", "first")).is_err());
+    let swapped = s.source.replace("ordered → first", "first → ordered");
+    assert!(parse(&swapped).err().unwrap().contains("nondecreasing"));
     assert!(s.graph.plan(false).contains("StableTop.smallest_correct"));
     let mut next = tessera::Library::default();
     next.add("three", &s.source).unwrap();
@@ -28,6 +99,22 @@ fn compose_and_reimport() {
         .synthesize(&TARGET.replace("nondecreasing", "nonincreasing"))
         .unwrap();
     assert!(t.source.ends_with("xs → three → reverse"));
+}
+
+#[test]
+fn count_requirements_follow_permutations_but_not_arbitrary_prefixes() {
+    for predicate in ["positive-count ≥ 2", "distinct-count ≥ 2"] {
+        let source = format!(
+            "requires input {predicate}
+requires guarded.input {predicate}
+ensures guarded.result length = 2
+guarded(x) ← x → take 2
+f(x) ← x → sort → guarded"
+        );
+        parse(&source).unwrap();
+        let truncated = source.replace("sort → guarded", "sort → take 2 → guarded");
+        assert!(parse(&truncated).err().unwrap().contains(predicate));
+    }
 }
 
 #[test]

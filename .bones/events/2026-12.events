@@ -241,3 +241,7 @@
 1797659949939203	tessera-dni	itc:AQ		item.move	bn-fra	{"state":"doing"}	blake3:4OmrlvTzR9_cN3gDJNdgraiTkSVj_1bDR5MTkd-HNjY
 1797659949945732	tessera-dni	itc:AQ		item.assign	bn-fra	{"action":"assign","agent":"tessera-dni"}	blake3:U24N8ZfEjW58vsxPYJdjESSHBdO2c4ISVVtufx1-uEE
 1797660086765123	tessera-dni	itc:AQ		item.move	bn-fra	{"reason":"Library and repeatable --use load checked programs or synthesize headers. Search enforces each call domain, emits only selected scoped definitions, and rechecks self-contained source. Live ordered → first example passed sample and Lean.","state":"done"}	blake3:JHSVH86UF4eZ6bWhWcPhLhE7xlRqLcyYW0VLXE8oRco
+1797660098376828	tessera-dni	itc:AQ		item.move	bn-4qg	{"state":"doing"}	blake3:PQiD17pU2d9yNuxPK3fF889jbGdf2eDdBtu5oUE7skY
+1797660098382356	tessera-dni	itc:AQ		item.assign	bn-4qg	{"action":"assign","agent":"tessera-dni"}	blake3:-PWemlHXiZTHpflAtNRQOc-Pt6AhNbyabMe9JjfIt38
+1797660189885005	tessera-dni	itc:AQ		item.move	bn-4qg	{"reason":"All 28 positive quotas used both helpers. 29,956 admitted and 19,900 excluded cases agreed with direct synthesis. Nine plans shared three Lean claims with six reuses. 69 release tests including Lean, Clippy, formatting and diff checks passed.","state":"done"}	blake3:7q95ate-ge65C1-qI8pRfHM0CMj2nqff5REIOzv5Bd0
+1797660189897429	tessera-dni	itc:AQ		item.move	bn-32a	{"reason":"auto-completed: all children of bn-32a are done","state":"done"}	blake3:_NKi29VwqetfBGEZZstGAsplQCFltDobG1N-Vu9oo18

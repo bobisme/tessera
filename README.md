@@ -41,6 +41,28 @@ cargo run -q -- run generated.tes examples/prefixes.txt
 
 The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
 
+### Compose reusable helpers
+
+Give `synth` an [existing sort](examples/sort.tes) and a [header for sorted inputs](examples/first-three.spec):
+
+```sh
+cargo run -- synth examples/smallest-three.spec \
+  --use ordered=examples/sort.tes --use first=examples/first-three.spec \
+  --input examples/prefixes.txt
+```
+
+Tessera synthesizes `first` from its header and discovers this call order:
+
+```tessera
+ordered(xs) ← xs → sort
+first(xs) ← xs → take 3
+f(xs) ← xs → ordered → first
+```
+
+`requires first.input nondecreasing` applies to the argument of `first`. Sorting satisfies that requirement, so the caller can still pass unsorted data. In `ensures first.result smallest-of input`, `input` also refers to the helper's argument. Tessera checks these clauses at compile time. The planner can still combine the sort and take across the calls.
+
+Add `--source` to emit a standalone file with the entry contract, scoped contracts and selected definitions. You can pass that file to another `--use`. Each helper is optional during search, but every supplied file must pass validation. See [search limits and measurements](verification/README.md#spike-12-composition).
+
 ## Check a program
 
 ```sh

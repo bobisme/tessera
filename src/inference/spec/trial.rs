@@ -174,6 +174,15 @@ fn selection_repairs() {
 
 #[test]
 fn synthesis_sweep() {
+    sweep(false);
+}
+
+#[test]
+fn composition_sweep() {
+    sweep(true);
+}
+
+fn sweep(compose: bool) {
     let mut elapsed = vec![];
     let mut trials = 0;
     let mut candidates = 0;
@@ -181,13 +190,37 @@ fn synthesis_sweep() {
     let mut refused = 0;
     for k in [0usize, 1, 2, 3, 4, 16, 17, 64] {
         for kind in ["smallest", "largest"] {
+            let mut library = Library::default();
+            if compose {
+                let direction = if kind == "smallest" {
+                    "nondecreasing"
+                } else {
+                    "nonincreasing"
+                };
+                library
+                    .add(
+                        "ordered",
+                        &format!("ensures result permutation-of input\nensures result {direction}"),
+                    )
+                    .unwrap();
+                library.add("first",&format!("requires input length ≥ {k}\nrequires input {direction}\nensures result length = {k}\nensures result {kind}-of input\nensures result {direction}")).unwrap();
+            }
             for order in ["nondecreasing", "nonincreasing"] {
                 let header = format!(
                     "requires input length ≥ {k}\nensures result length = {k}\nensures result {kind}-of input\nensures result {order}"
                 );
                 let start = std::time::Instant::now();
-                let generated = synthesize(&header).unwrap();
+                let generated = library.synthesize(&header).unwrap();
                 elapsed.push(start.elapsed());
+                if compose && k > 0 {
+                    assert_eq!(
+                        generated.helpers,
+                        ["ordered", "first"],
+                        "{}",
+                        generated.source
+                    );
+                }
+                let direct = compose.then(|| synthesize(&header).unwrap());
                 candidates += generated.candidates;
                 let g = crate::parse(&generated.source).unwrap();
                 optimized += usize::from(!g.obligations().is_empty());
@@ -199,6 +232,9 @@ fn synthesis_sweep() {
                 for xs in crate::check::failure_inputs().chain(extra) {
                     if xs.len() < k {
                         assert!(g.admit(&xs).is_err());
+                        if let Some(d) = &direct {
+                            assert!(d.graph.admit(&xs).is_err());
+                        }
                         refused += 1;
                         continue;
                     }
@@ -213,12 +249,16 @@ fn synthesis_sweep() {
                         expected.reverse();
                     }
                     replay(&g, &xs, &expected);
+                    if let Some(d) = &direct {
+                        replay(&d.graph, &xs, &expected);
+                    }
                     trials += 1;
                 }
             }
         }
     }
     elapsed.sort();
+    assert_eq!((trials, refused, optimized), (29956, 19900, 24));
     println!(
         "{} headers, {candidates} candidates, {optimized} optimized, {trials} admitted, {refused} excluded, median {:?}",
         elapsed.len(),
