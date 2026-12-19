@@ -154,3 +154,6 @@
 1797657445361653	tessera-dni	itc:AQ		item.create	bn-r9u	{"kind":"task","labels":["spike7"],"parent":"bn-pyr","size":"m","title":"Ship terminal and plain suggestions with corpus replay and documentation"}	blake3:UZtzQwl3sOm55fWRXsNZ5BZC4LZEObmkBPTgNvRQ2ko
 1797657445381725	tessera-dni	itc:AQ		item.link	bn-r9u	{"link_type":"blocks","target":"bn-3sa"}	blake3:pyPXr9aFa-cBm2uTlxt4y-wC4TfbAf0mxoFV0xClpzg
 1797657502436806	tessera-dni	itc:AQ		item.move	bn-1oh	{"reason":"Input count predicates enforced and propagated across permutations; tested repetitions, negative values, incompatible lengths and invalid propagation through arithmetic/filtering.","state":"done"}	blake3:1iwHmoFHOJhaGTEB0FB1Z9P2gFSMG1YWSIIN5ZhvlJw
+1797657508833753	tessera-dni	itc:AQ		item.move	bn-3sa	{"state":"doing"}	blake3:vlEeOGSQH-b1l8NE4E12Y7O40zw-0-SbMSg0KPrvAsE
+1797657508840633	tessera-dni	itc:AQ		item.assign	bn-3sa	{"action":"assign","agent":"tessera-dni"}	blake3:PBPo2C9IkTLw8m8NvJCdXpn95jTACXxoRNLxLCEv7XI
+1797657573219881	tessera-dni	itc:AQ		item.move	bn-3sa	{"reason":"Generate promises from original output facts, extract successful input bounds and replay guards separately. Round-trip tests cover idempotence, unresolved declarations, contradictions, exact shapes, arithmetic and vacuous predicates.","state":"done"}	blake3:VahjC3KVR7axBN-Qrg9-0z4X8o4UnMgZ49IUaZD8PFg

@@ -23,6 +23,23 @@ pub(crate) struct Clause {
 
 use Predicate::*;
 
+impl std::fmt::Display for Predicate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Length(n) => return write!(f, "length = {n}"),
+            AtLeast(1) => "nonempty",
+            AtLeast(n) => return write!(f, "length ≥ {n}"),
+            PositiveCount(n) => return write!(f, "positive-count ≥ {n}"),
+            DistinctCount(n) => return write!(f, "distinct-count ≥ {n}"),
+            Positive => "positive",
+            Nonnegative => "nonnegative",
+            Distinct => "distinct",
+            Asc => "nondecreasing",
+            Desc => "nonincreasing",
+        })
+    }
+}
+
 impl Clause {
     fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
         match self.predicate {

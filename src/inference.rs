@@ -4,6 +4,8 @@ use crate::{
     Binary, Graph, Op, Ty,
     contract::{Clause, Predicate},
 };
+mod synthesis;
+pub use synthesis::Suggestions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Safety {
@@ -82,13 +84,22 @@ struct State {
 
 impl State {
     fn assume(&mut self, g: &Graph) -> Result<(), String> {
+        self.assume_with(g, &[])
+    }
+
+    fn assume_with(&mut self, g: &Graph, extra: &[Clause]) -> Result<(), String> {
         use Predicate::*;
         let [b, distinct, positive, ..] = self.dims.as_mut_slice() else {
             unreachable!()
         };
         let x = &mut self.slots[0];
         let (mut asc, mut desc) = (false, false);
-        for c in g.contracts.iter().filter(|c| c.output.is_none()) {
+        for c in g
+            .contracts
+            .iter()
+            .chain(extra)
+            .filter(|c| c.output.is_none())
+        {
             match c.predicate {
                 Length(n) => *b = b.intersect(Bounds::exact(n)),
                 AtLeast(n) => b.min = b.min.max(n),
@@ -128,10 +139,14 @@ impl State {
     }
 
     fn implies(&self, c: &Clause) -> bool {
+        self.establishes(c.slot, c.predicate)
+    }
+
+    fn establishes(&self, slot: usize, predicate: Predicate) -> bool {
         use Predicate::*;
-        let x = self.slots[c.slot];
+        let x = self.slots[slot];
         let b = x.dim.map_or(Bounds::exact(1), |d| self.dims[d]);
-        match c.predicate {
+        match predicate {
             DistinctCount(_) | PositiveCount(_) => unreachable!("input-only requirement"),
             Length(n) => b.fixed() && b.min == n,
             AtLeast(n) => b.min >= n,
@@ -172,6 +187,10 @@ impl State {
 
     fn length(&self, x: Facts) -> Bounds {
         self.dims[x.dim.expect("collection")]
+    }
+
+    fn propagate(&mut self, g: &Graph) -> Result<(), String> {
+        (0..g.nodes.len()).try_for_each(|i| self.step(g, i))
     }
 
     fn step(&mut self, g: &Graph, i: usize) -> Result<(), String> {
@@ -441,10 +460,7 @@ impl Graph {
             .filter(|c| c.output.is_none())
             .map(|c| format!("assumed: {}", c.text))
             .collect::<Vec<_>>();
-        if let Err(reason) = state
-            .assume(self)
-            .and_then(|()| (0..self.nodes.len()).try_for_each(|i| state.step(self, i)))
-        {
+        if let Err(reason) = state.assume(self).and_then(|()| state.propagate(self)) {
             return Analysis {
                 safety: Safety::Impossible,
                 guards: vec![reason],
