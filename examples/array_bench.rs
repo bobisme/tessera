@@ -4,8 +4,12 @@ use tessera::composite::{NativePlan, Program};
 
 fn main() {
     let dir = tempfile::tempdir().unwrap();
-    let real = std::env::args().nth(1).as_deref() == Some("--real");
-    let p = Program::parse(if real{
+    let mode = std::env::args().nth(1);
+    let real = mode.as_deref() == Some("--real");
+    let attention = mode.as_deref() == Some("--attention");
+    let p = Program::parse(if attention{
+        "checksum : Matrix Real t d × Matrix Real t d × Matrix Real t d → Real\nchecksum(q,k,v) ← sum (attention(q,k,v))"
+    }else if real{
         "checksum : Matrix Real m k × Matrix Real k n → Real\nchecksum(a,b) ← sum (einsum[ik,kj→ij](a,b))"
     }else{
         "checksum : Matrix Int m k × Matrix Int k n → Int\nchecksum(a,b) ← sum (a @ b)"
@@ -19,7 +23,11 @@ fn main() {
     }
     fs::write(
         dir.path().join("bench.rs"),
-        include_str!("../performance/arrays/bench.rs"),
+        if attention {
+            include_str!("../performance/arrays/attention.rs")
+        } else {
+            include_str!("../performance/arrays/bench.rs")
+        },
     )
     .unwrap();
     let mut rustc = Command::new("rustc");

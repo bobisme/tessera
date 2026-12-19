@@ -88,6 +88,13 @@ struct Tensor<T> {
 }
 
 trait Element: Copy + Default + fmt::Display {
+    // Only reachable after the planner checks for a Real signature.
+    fn from_real(_: f64) -> Self {
+        unreachable!("Real operation on integer array")
+    }
+    fn real(self) -> f64 {
+        unreachable!("Real operation on integer array")
+    }
     const NAME: &'static str;
     fn validate(xs: &[Self], range: Option<(i64, i64)>) -> ResultOf<()>;
     fn checked_add(self, b: Self) -> Option<Self>;
@@ -130,6 +137,12 @@ fn finite(x: f64) -> Option<f64> {
     x.is_finite().then_some(x)
 }
 impl Element for f64 {
+    fn from_real(x: f64) -> Self {
+        x
+    }
+    fn real(self) -> f64 {
+        self
+    }
     const NAME: &'static str = "Real";
     fn validate(xs: &[Self], _: Option<(i64, i64)>) -> ResultOf<()> {
         if xs.iter().all(|x| x.is_finite()) {
@@ -351,6 +364,8 @@ impl<T: Element> Tensor<T> {
     }
     fn unary(&self, op: &str) -> ResultOf<Self> {
         let vals = self.values().map(|v| match op {
+            "exp" => finite(v.real().exp()).map(T::from_real),
+            "sqrt" => finite(v.real().sqrt()).map(T::from_real),
             "abs" => v.checked_abs(),
             "sign" => Some(v.signum()),
             _ => unreachable!(),
@@ -358,7 +373,7 @@ impl<T: Element> Tensor<T> {
         Self::new(
             self.shape.clone(),
             vals.collect::<Option<_>>()
-                .ok_or("absolute value overflow")?,
+                .ok_or_else(|| format!("{op} overflow or invalid argument"))?,
         )
     }
     fn binary(&self, r: &Self, op: &str) -> ResultOf<Self> {
@@ -395,12 +410,14 @@ impl<T: Element> Tensor<T> {
                 "+" => a.checked_add(b),
                 "-" => a.checked_sub(b),
                 "*" => a.checked_mul(b),
+                "/" => finite(a.real() / b.real()).map(T::from_real),
                 _ => unreachable!(),
             }
         });
         Self::new(
             d,
-            vals.collect::<Option<_>>().ok_or("elementwise overflow")?,
+            vals.collect::<Option<_>>()
+                .ok_or("elementwise overflow or division by zero")?,
         )
     }
     fn sum(&self) -> ResultOf<Self> {
@@ -447,8 +464,169 @@ impl<T: Element> Tensor<T> {
         }
         Self::new(d, out)
     }
+    fn normalize(&self, axis: usize, layer: bool) -> ResultOf<Self> {
+        let width = self.shape[axis];
+        if width == 0 {
+            return Err("normalization needs a nonempty axis".into());
+        }
+        let mut data = self.values().collect::<Vec<_>>();
+        if !data.is_empty() {
+            let inner = volume(&self.shape[axis + 1..])?;
+            let mut row = vec![0.; width];
+            for block in data.chunks_exact_mut(width * inner) {
+                for j in 0..inner {
+                    for (i, x) in row.iter_mut().enumerate() {
+                        *x = block[i * inner + j].real();
+                    }
+                    if layer {
+                        layer_norm(&mut row)
+                    } else {
+                        softmax(&mut row)
+                    }
+                    for (i, &x) in row.iter().enumerate() {
+                        block[i * inner + j] = T::from_real(x);
+                    }
+                }
+            }
+        }
+        Self::new(self.shape.clone(), data)
+    }
+
+    fn attention(&self, key: &Self, value: &Self, fast: bool) -> ResultOf<Self> {
+        let a = self.shape.len() - 2;
+        let (q, d, k, n) = (
+            self.shape[a],
+            self.shape[a + 1],
+            key.shape[a],
+            value.shape[a + 1],
+        );
+        if d == 0 || k == 0 {
+            return Err("attention needs nonempty depth and keys".into());
+        }
+        let mut shape = self.shape.clone();
+        shape[a + 1] = k;
+        // Apply the same logical intermediate size check in both schedules.
+        volume(&shape)?;
+        shape[a + 1] = n;
+        let scale = (d as f64).sqrt();
+        if !fast {
+            let scores = self.matmul(&key.swap(a, a + 1, false)?, false)?;
+            let divisor = Self::new(vec![], vec![T::from_real(scale)])?;
+            return scores
+                .binary(&divisor, "/")?
+                .normalize(a + 1, false)?
+                .matmul(value, false);
+        }
+        let mut result = vec![T::default(); volume(&shape)?];
+        if q == 0 || shape[..a].contains(&0) {
+            return Self::new(shape, result);
+        }
+        let mut scores = vec![0.; k];
+        for batch in 0..volume(&shape[..a])? {
+            let qb = self.offset(batch * q * d);
+            let kb = key.offset(batch * k * d);
+            let vb = if n == 0 {
+                0
+            } else {
+                value.offset(batch * k * n)
+            };
+            for i in 0..q {
+                let start = qb + i * self.strides[a];
+                for (j, s) in scores.iter_mut().enumerate() {
+                    let base = kb + j * key.strides[a];
+                    let mut dot = 0.;
+                    if self.strides[a + 1] == 1 && key.strides[a + 1] == 1 {
+                        for (&x, &y) in self.data[start..start + d]
+                            .iter()
+                            .zip(&key.data[base..base + d])
+                        {
+                            dot += x.real() * y.real();
+                        }
+                    } else {
+                        for h in 0..d {
+                            dot += self.data[start + h * self.strides[a + 1]].real()
+                                * key.data[base + h * key.strides[a + 1]].real();
+                        }
+                    }
+                    *s = finite(dot).ok_or("non-finite matrix product")? / scale;
+                }
+                softmax(&mut scores);
+                if n == 0 {
+                    continue;
+                }
+                let at = (batch * q + i) * n;
+                let dst = &mut result[at..at + n];
+                for (j, &p) in scores.iter().enumerate() {
+                    let base = vb + j * value.strides[a];
+                    if value.strides[a + 1] == 1 {
+                        for (x, &y) in dst.iter_mut().zip(&value.data[base..base + n]) {
+                            *x = T::from_real(x.real() + p * y.real());
+                        }
+                    } else {
+                        for (h, x) in dst.iter_mut().enumerate() {
+                            *x = T::from_real(
+                                x.real() + p * value.data[base + h * value.strides[a + 1]].real(),
+                            );
+                        }
+                    }
+                }
+                if dst.iter().any(|x| !x.real().is_finite()) {
+                    return Err("non-finite matrix product".into());
+                }
+            }
+        }
+        Self::new(shape, result)
+    }
     fn matmul(&self, r: &Self, fast: bool) -> ResultOf<Self> {
         T::product(self, r, fast)
+    }
+}
+
+fn softmax(row: &mut [f64]) {
+    let max = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut total = 0.;
+    for x in row.iter_mut() {
+        // A difference below -746 rounds to zero after exp, including
+        // opposite finite extremes whose difference would overflow.
+        *x = if *x < -746. && max >= 0. {
+            0.
+        } else {
+            (*x - max).exp()
+        };
+        total += *x;
+    }
+    for x in row {
+        *x /= total;
+    }
+}
+fn layer_norm(row: &mut [f64]) {
+    if row.iter().all(|x| *x == row[0]) {
+        row.fill(0.);
+        return;
+    }
+    // Remove a common offset before scaling nearly equal inputs. Subtract
+    // only for same-sign rows so opposite extremes cannot overflow.
+    let origin = row[0];
+    if row
+        .iter()
+        .all(|x| x.is_sign_negative() == origin.is_sign_negative())
+    {
+        for x in row.iter_mut() {
+            *x -= origin;
+        }
+    }
+    // Work in units of the largest magnitude to keep squares finite.
+    let scale = row.iter().fold(1f64, |s, x| s.max(x.abs()));
+    let count = row.len() as f64;
+    let mean = row.iter().map(|x| x / scale).sum::<f64>() / count;
+    let mut sum = 0.;
+    for x in row.iter_mut() {
+        *x = *x / scale - mean;
+        sum += *x * *x;
+    }
+    let denom = (sum / count).sqrt().hypot(1e-5f64.sqrt() / scale);
+    for x in row {
+        *x /= denom;
     }
 }
 // Output axes first, then reduced axes in first-occurrence order.

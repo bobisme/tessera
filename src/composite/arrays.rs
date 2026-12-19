@@ -7,7 +7,10 @@ type Shape = Vec<String>;
 
 #[derive(Clone, Debug)]
 pub(crate) enum ArrayOp {
-    Second,
+    Argument(usize),
+    Literal(f64),
+    Normalize(usize, bool),
+    Attention(usize, usize),
     Transpose,
     Swap(usize, usize),
     Reduce(usize),
@@ -154,8 +157,38 @@ fn broadcast(a: &Shape, b: &Shape) -> Result<Shape, String> {
 fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Result<Shape, String> {
     let mut d = a.clone();
     let rank = d.len();
+    if !inputs[0].real
+        && matches!(
+            op,
+            Literal(_) | Normalize(..) | Attention(..) | Unary("exp" | "sqrt") | Binary("/", _)
+        )
+    {
+        return Err("operation requires Real arrays".into());
+    }
     match op {
-        Second => d = inputs[1].shape.clone(),
+        Argument(i) => d = inputs[*i].shape.clone(),
+        Literal(_) => d.clear(),
+        Normalize(i, _) => {
+            if *i >= rank || d[*i] == "0" {
+                return Err(format!("normalization needs a nonempty axis {i}"));
+            }
+        }
+        Attention(k, v) => {
+            let (key, value) = (&slots[*k], &slots[*v]);
+            if rank < 2
+                || key.len() != rank
+                || value.len() != rank
+                || a[..rank - 2] != key[..rank - 2]
+                || key[..rank - 1] != value[..rank - 1]
+                || a[rank - 1] != key[rank - 1]
+            {
+                return Err("attention requires matching batch axes, query/key depths and key/value lengths".into());
+            }
+            if a[rank - 1] == "0" || key[rank - 2] == "0" {
+                return Err("attention needs nonempty depth and keys".into());
+            }
+            d[rank - 1].clone_from(&value[rank - 1]);
+        }
         Contract(labels, out, b) => {
             let mut shapes = vec![a.as_slice()];
             if let Some(id) = *b {
@@ -303,8 +336,8 @@ impl Plan {
             .split('×')
             .map(|s| shape(s, false))
             .collect::<Result<Vec<_>, _>>()?;
-        if inputs.len() > 2 {
-            return Err("expected one or two array inputs".into());
+        if inputs.len() > 8 {
+            return Err("expected at most eight array inputs".into());
         }
         let real = inputs[0].real;
         if inputs.iter().any(|i| i.real != real) {
@@ -445,7 +478,22 @@ impl Plan {
                 _ => "",
             };
             let op = match &s.op {
-                Second => "input 2".into(),
+                Argument(i) => format!("input {}", i + 1),
+                Literal(x) => format!("{x:?}"),
+                Normalize(i, layer) => format!(
+                    "%{} → {} {i}",
+                    s.src,
+                    if *layer { "layerNorm" } else { "softmax" }
+                ),
+                Attention(k, v) => format!(
+                    "attention(%{}, %{k}, %{v}){}",
+                    s.src,
+                    if plan {
+                        " (fused QKᵀ / √depth → stable softmax → weighted sum; one score row)"
+                    } else {
+                        ""
+                    }
+                ),
                 Contract(labels, out, b) => format!(
                     "einsum[{}→{out}](%{}{})",
                     labels.join(","),
@@ -499,7 +547,10 @@ impl Plan {
         for step in &self.steps {
             let x = &slots[step.src];
             let v = match &step.op {
-                Second => input(1),
+                Argument(i) => input(*i),
+                Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
+                Normalize(i, layer) => x.normalize(*i, *layer),
+                Attention(k, v) => x.attention(&slots[*k], &slots[*v], fast),
                 Contract(labels, out, b) => {
                     x.contract(b.map(|i| &slots[i]), &refs(labels), out, fast)
                 }
@@ -556,7 +607,13 @@ impl Plan {
         for (i, s) in self.steps.iter().enumerate() {
             let x = format!("v{}", s.src);
             let expr = match &s.op {
-                Second => continue,
+                Argument(_) => continue,
+                Literal(x) => {
+                    writeln!(code, "let v{}=Tensor::new(vec![],vec![{x:?}f64])?;", i + 1).unwrap();
+                    continue;
+                }
+                Normalize(axis, layer) => format!("normalize({axis},{layer})"),
+                Attention(k, v) => format!("attention(&v{k},&v{v},{fast})"),
                 Contract(labels, out, b) => format!(
                     "contract({},&{labels:?},{out:?},{fast})",
                     b.map_or("None".into(), |i| format!("Some(&v{i})"))

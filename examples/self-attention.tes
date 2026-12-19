@@ -1,0 +1,8 @@
+block : Array Real [b,t,m] × Array Real [m,h,d] × Array Real [m,h,d] × Array Real [m,h,d] × Array Real [h,d,m] × Vec Real m × Vec Real m → Array Real [b,t,m]
+block(x,wq,wk,wv,wo,gain,bias) ←
+  q ← einsum[btm,mhd→bhtd](x,wq)
+  k ← einsum[btm,mhd→bhtd](x,wk)
+  v ← einsum[btm,mhd→bhtd](x,wv)
+  heads ← attention(q,k,v)
+  projected ← einsum[bhtd,hdm→btm](heads,wo)
+  ((x + projected) → layerNorm 2) × gain + bias

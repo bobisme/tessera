@@ -119,6 +119,64 @@ persistent failures. The floating-point premise and Rust code are outside
 the proof. Run `mise x lean@4.36.0 -- cargo test --test tensors -- --include-ignored`
 for differential tests, standalone builds and a reversed-order mutation.
 
+## Transformer attention
+
+The [multi-head self-attention example](examples/self-attention.tes) uses
+seven inputs: activations, four projection tensors, gain and bias. It
+computes a forward pass with a residual connection and post-layer normalization.
+
+```tessera
+block(x,wq,wk,wv,wo,gain,bias) ←
+  q ← einsum[btm,mhd→bhtd](x,wq)
+  k ← einsum[btm,mhd→bhtd](x,wk)
+  v ← einsum[btm,mhd→bhtd](x,wv)
+  heads ← attention(q,k,v)
+  projected ← einsum[bhtd,hdm→btm](heads,wo)
+  ((x + projected) → layerNorm 2) × gain + bias
+```
+
+The signature in the example binds batch `b`, token count `t`, model width
+`m`, head count `h` and head depth `d`. Input data follows parameter order.
+The following two-head example uses zero query and key weights for uniform
+attention, identity value and output projections, gain `[2,3]` and bias `[4,5]`.
+
+```sh
+cargo run -q -- plan examples/self-attention.tes
+echo '1 2 3 4 0 0 0 0 0 0 0 0 1 0 0 1 1 0 0 1 2 3 4 5' |
+  cargo run -q -- inspect examples/self-attention.tes --dims b=1,t=2,m=2,h=2,d=1
+```
+
+`attention(q,k,v)` accepts Real arrays with matching leading axes and final
+dimensions `[queries,depth]`, `[keys,depth]`, `[keys,width]`. The result
+ends in `[queries,width]`. Depth and key count must be positive. Each query
+computes dot products with the keys, divides by `√depth`, applies softmax
+over keys and takes the weighted sum of values. The reference materializes
+the matrices. The fused path reuses one score row and preserves the order
+of each sum. Both enforce the array size limit on the logical score matrix.
+The operation is unmasked and has no dropout. Projection weights are supplied
+by the caller. See also the [standalone attention example](examples/attention.tes).
+
+Real arrays support finite scalar literals, including `-0.5` and `1e-5`,
+with broadcast `+`, `-`, `×` and `/`. Division by zero, negative square
+roots and non-finite results fail.
+
+| Pipeline | Meaning |
+|---|---|
+| `x → exp` | Elementwise natural exponential |
+| `x → sqrt` | Elementwise square root |
+| `x → softmax 1` | Subtract the maximum, exponentiate and normalize along axis 1 |
+| `x → layerNorm 2` | Center and divide by `sqrt(population variance + 1e-5)` along axis 2 |
+
+Both normalization operations preserve shape and require a nonempty selected
+axis. Layer normalization rescales before squaring to avoid overflow. Apply
+gain and bias separately with broadcasting.
+
+[Lean](verification/Attention.lean) proves that composing three fallible
+row operations before mapping them over queries preserves the complete
+result or failure. It assumes independent rows and leaves floating-point
+operations, indexing, diagnostics and generated Rust outside the proof.
+Run `mise x lean@4.36.0 -- cargo test --test attention -- --include-ignored`.
+
 ### More examples
 
 - [Gram matrix](examples/gram.tes): `(x → transpose) @ x` computes all
@@ -161,7 +219,7 @@ implementation, dimension solver and SIMD instructions remain outside
 these proofs. Run the [tests](tests/arrays.rs) including a rejected
 mutation with `mise x lean@4.36.0 -- cargo test --test arrays -- --include-ignored`.
 
-This experimental fragment accepts one or two arrays of the same numeric kind, up to eight
+This experimental fragment accepts one to eight arrays of the same numeric kind, up to eight
 axes and 16,777,216 elements per array (zero extents count as one for the
 allocation limit). The operation table above defines the supported subset.
 Contractions limit the product of reduced extents to 16,777,216 terms per

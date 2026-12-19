@@ -156,7 +156,41 @@ impl<'a> Parser<'a> {
 
     fn atom(&mut self) -> Result<usize, String> {
         let (name, line) = self.current();
-        let mut id = if name == "∑" {
+        let mut id = if self.arrays.is_some()
+            && (name == "-" || name.starts_with(|c: char| c.is_ascii_digit()))
+        {
+            let negative = self.eat("-");
+            let mut literal = self.current().0.to_owned();
+            if !literal.starts_with(|c: char| c.is_ascii_digit()) {
+                return Err(format!("line {line}: expected numeric literal"));
+            }
+            self.pos += 1;
+            if self.eat(".") {
+                literal.push('.');
+                let fraction = self.current().0;
+                if !fraction.starts_with(|c: char| c.is_ascii_digit()) {
+                    return Err(format!("line {line}: expected fractional digits"));
+                }
+                literal.push_str(fraction);
+                self.pos += 1;
+            }
+            if literal.ends_with(['e', 'E']) && matches!(self.current().0, "+" | "-") {
+                literal.push_str(self.current().0);
+                self.pos += 1;
+                let exponent = self.current().0;
+                if exponent.is_empty() || !exponent.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(format!("line {line}: expected exponent digits"));
+                }
+                literal.push_str(exponent);
+                self.pos += 1;
+            }
+            let x = literal
+                .parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| format!("line {line}: invalid real literal"))?;
+            self.array(0, ArrayOp::Literal(if negative { -x } else { x }), line)?
+        } else if name == "∑" {
             let (input, transform, reduction) =
                 crate::indexed::parser::embedded(&self.tokens, &mut self.pos)
                     .map_err(|e| format!("line {line}: {e}"))?;
@@ -194,6 +228,14 @@ impl<'a> Parser<'a> {
             self.name()?;
             if let Some(&id) = self.names.get(name) {
                 id
+            } else if self.arrays.is_some() && name == "attention" && self.eat("(") {
+                let q = self.pipeline()?;
+                self.expect(",")?;
+                let k = self.pipeline()?;
+                self.expect(",")?;
+                let v = self.pipeline()?;
+                self.expect(")")?;
+                self.array(q, ArrayOp::Attention(k, v), line)?
             } else if self.arrays.is_some() && name == "einsum" && self.eat("[") {
                 let mut labels = vec![self.name()?.to_owned()];
                 if self.eat(",") {
@@ -300,7 +342,11 @@ impl<'a> Parser<'a> {
             }
             self.pos += 1;
             let rhs = self.arithmetic(prec + 1)?;
-            id = self.graph.push(id, Op::Binary(op, rhs), line)?;
+            id = if self.arrays.is_some() && matches!(op, Binary::Div) {
+                self.array(id, ArrayOp::Binary("/", rhs), line)?
+            } else {
+                self.graph.push(id, Op::Binary(op, rhs), line)?
+            };
         }
         Ok(id)
     }
@@ -310,6 +356,16 @@ impl<'a> Parser<'a> {
         while self.eat("→") {
             let line = self.current().1;
             let op = match self.name()? {
+                name @ ("exp" | "sqrt" | "softmax" | "layerNorm") if self.arrays.is_some() => {
+                    let op = match name {
+                        "exp" => ArrayOp::Unary("exp"),
+                        "sqrt" => ArrayOp::Unary("sqrt"),
+                        "softmax" => ArrayOp::Normalize(self.axis()?, false),
+                        _ => ArrayOp::Normalize(self.axis()?, true),
+                    };
+                    id = self.array(id, op, line)?;
+                    continue;
+                }
                 name @ ("transpose" | "swapAxes" | "sumAxis" | "reshape" | "flatten")
                     if self.arrays.is_some() =>
                 {
@@ -536,16 +592,20 @@ impl<'a> Parser<'a> {
 
     fn program(mut self) -> Result<Self, String> {
         // Index definitions first. A call lowers its body for a specific input node.
-        let (entry, param) = loop {
+        let (entry, param, params) = loop {
             let line = self.current().1;
             let name = self.name()?;
+            let mut params = vec![];
             let param = if self.eat("(") {
                 let mut p = self.name()?;
-                if self.composite && self.eat(",") {
-                    self.functional.insert(name, p);
+                while self.composite && self.eat(",") {
+                    params.push(p);
                     let value = self.name()?;
-                    if value == p {
-                        return Err(format!("line {line}: duplicate parameter {p}"));
+                    if params.contains(&value) {
+                        return Err(format!("line {line}: duplicate parameter {value}"));
+                    }
+                    if params.len() >= 8 {
+                        return Err(format!("line {line}: too many parameters"));
                     }
                     p = value;
                 }
@@ -569,27 +629,36 @@ impl<'a> Parser<'a> {
                 return Err(format!("line {line}: empty definition {name}"));
             }
             if end + 1 == self.tokens.len() {
-                break (name, param);
+                break (name, param, params);
+            }
+            if params.len() > 1 {
+                return Err(format!(
+                    "line {line}: helper expects at most two parameters"
+                ));
+            }
+            if let Some(&f) = params.first() {
+                self.functional.insert(name, f);
             }
             self.pos = end + 1;
         };
         self.active.push(entry);
         if let Some(arity) = self.arrays {
-            let first = self.functional.remove(entry);
-            if arity != usize::from(param.is_some()) + usize::from(first.is_some()) {
+            if arity != usize::from(param.is_some()) + params.len() {
                 return Err(format!("array signature requires {arity} arguments"));
             }
-            if let Some(first) = first {
+            if !params.is_empty() {
                 let line = self.current().1;
-                let second = self.array(0, ArrayOp::Second, line)?;
-                self.names.insert(first, 0);
-                self.bind(param, second)?;
+                let mut slot = 0;
+                for (i, p) in params.into_iter().enumerate() {
+                    self.names.insert(p, slot);
+                    slot = self.array(0, ArrayOp::Argument(i + 1), line)?;
+                }
+                self.bind(param, slot)?;
                 self.named_body()?;
                 self.end()?;
                 return Ok(self);
             }
-        }
-        if self.functional.contains_key(entry) {
+        } else if !params.is_empty() {
             return Err("entry must take one vector".into());
         }
         let first = if self.current().0 == "⟨" {

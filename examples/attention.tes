@@ -1,0 +1,2 @@
+attend : Array Real [b,h,q,d] × Array Real [b,h,k,d] × Array Real [b,h,k,v] → Array Real [b,h,q,v]
+attend(query,key,value) ← attention(query,key,value)
