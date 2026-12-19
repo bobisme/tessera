@@ -6,7 +6,8 @@ fn main() -> Result<(), String> {
     let args = env::args().collect::<Vec<_>>();
     let train = args[1] == "train";
     let structural = args[1] == "structure";
-    let compose = args[1] == "compose";
+    let active = args[1] == "active";
+    let compose = args[1] == "compose" || active;
     assert!(train || structural || compose || args[1] == "exam");
     let out = Path::new(&args[3]);
     fs::create_dir(out).unwrap();
@@ -39,6 +40,17 @@ fn main() -> Result<(), String> {
             right.patterns()
         );
     }
+    let experiments = if active {
+        let start = Instant::now();
+        let a = left.experiment()?;
+        eprintln!("A opening and ranking: {} ns", start.elapsed().as_nanos());
+        let start = Instant::now();
+        let b = right.experiment()?;
+        eprintln!("B opening and ranking: {} ns", start.elapsed().as_nanos());
+        Some((a, b))
+    } else {
+        None
+    };
     let cases = fs::read_to_string(&args[2]).unwrap();
     let extra = if structural {
         "\tdegree"
@@ -47,9 +59,15 @@ fn main() -> Result<(), String> {
     } else {
         ""
     };
-    println!(
-        "case\tarm\tbudget\tobservations\ttransfer\trejected{extra}\tsearch_ns\tstatus\tlean_ms\trun_ns\tformula"
-    );
+    if active {
+        println!(
+            "case\tarm\tbudget\tobservations\ttrace\tsearch_ns\tstatus\tlean_ms\trun_ns\tformula"
+        );
+    } else {
+        println!(
+            "case\tarm\tbudget\tobservations\ttransfer\trejected{extra}\tsearch_ns\tstatus\tlean_ms\trun_ns\tformula"
+        );
+    }
     for (id, source) in cases.lines().enumerate() {
         let p = Program::parse(source)?;
         let xs = (0..256)
@@ -58,6 +76,15 @@ fn main() -> Result<(), String> {
         let expected = p.reference(&xs)?;
         let arms = if train {
             &[("train", 64)][..]
+        } else if active {
+            &[
+                ("pairA", 6),
+                ("fixedA", 6),
+                ("activeA", 6),
+                ("pairB", 6),
+                ("fixedB", 6),
+                ("activeB", 6),
+            ][..]
         } else if compose {
             &[
                 ("forced", 16),
@@ -100,34 +127,75 @@ fn main() -> Result<(), String> {
                     _ => cold.discover(budget, oracle),
                 }
             };
-            let report = discover()?;
-            let time = Instant::now();
-            for _ in 0..50 {
-                black_box(discover()?);
-            }
-            let ns = time.elapsed().as_nanos() / 50;
-            let degree = if structural {
-                format!("\t{}", report.homogeneous_degree.unwrap_or_default())
-            } else if compose {
-                format!(
-                    "\t{}",
-                    report
-                        .composition
-                        .map_or("-".to_string(), |[(a, i), (b, j)]| format!(
-                            "{a}*{i},{b}*{j}"
-                        ))
-                )
+            let law = if let Some((a, b)) = &experiments
+                && !arm.starts_with("pair")
+            {
+                let e = if arm.ends_with('A') { a } else { b };
+                let query = || {
+                    let oracle = |x: &[i64]| p.reference(x).map(|v| v[0]);
+                    if arm.starts_with("active") {
+                        e.active(budget, oracle)
+                    } else {
+                        e.fixed(budget, oracle)
+                    }
+                };
+                let result = query()?;
+                let time = Instant::now();
+                for _ in 0..50 {
+                    black_box(query()?);
+                }
+                let ns = time.elapsed().as_nanos() / 50;
+                let trace = result
+                    .probes
+                    .iter()
+                    .map(|p| (&p.input, p.answer, p.remaining))
+                    .collect::<Vec<_>>();
+                print!(
+                    "{}\t{arm}\t{budget}\t{}\t{}\t{ns}\t",
+                    id + 1,
+                    trace.len(),
+                    serde_json::to_string(&trace).unwrap()
+                );
+                result.conjecture
             } else {
-                String::new()
+                let report = discover()?;
+                let time = Instant::now();
+                for _ in 0..50 {
+                    black_box(discover()?);
+                }
+                let ns = time.elapsed().as_nanos() / 50;
+                let degree = if structural {
+                    format!("\t{}", report.homogeneous_degree.unwrap_or_default())
+                } else if compose {
+                    format!(
+                        "\t{}",
+                        report
+                            .composition
+                            .map_or("-".to_string(), |[(a, i), (b, j)]| format!(
+                                "{a}*{i},{b}*{j}"
+                            ))
+                    )
+                } else {
+                    String::new()
+                };
+                if active {
+                    print!(
+                        "{}\t{arm}\t{budget}\t{}\t-\t{ns}\t",
+                        id + 1,
+                        report.observations
+                    );
+                } else {
+                    print!(
+                        "{}\t{arm}\t{budget}\t{}\t{}\t{}{degree}\t{ns}\t",
+                        id + 1,
+                        report.observations,
+                        report.transferred,
+                        report.rejected
+                    );
+                }
+                report.conjecture
             };
-            print!(
-                "{}\t{arm}\t{budget}\t{}\t{}\t{}{degree}\t{ns}\t",
-                id + 1,
-                report.observations,
-                report.transferred,
-                report.rejected
-            );
-            let Some(law) = report.conjecture else {
+            let Some(law) = law else {
                 println!("none\t-\t-\t-");
                 continue;
             };
