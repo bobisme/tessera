@@ -6,6 +6,8 @@ use tessera::verification::{
     lean::{example, theorem},
 };
 mod cache;
+#[cfg(test)]
+mod direct;
 #[cfg(unix)]
 pub mod managed;
 
