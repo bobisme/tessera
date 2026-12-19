@@ -1,0 +1,81 @@
+# Spike 29: persistent Tessera sessions
+
+```sh
+cargo build --release
+python examples/session.py
+```
+
+The [example client](../examples/session.py) synthesizes two versions of a frequency report, certifies both, compares their ranking costs and behavior, then promotes and executes the cheaper version. It keeps one process open for the entire exchange.
+
+## Transport
+
+Run `target/release/tessera serve` for an agent, or configure an editor's language server command as `target/release/tessera lsp` with an absolute executable path and a `*.tes` file selector. Both read JSON-RPC 2.0 on stdin and write only framed protocol messages to stdout. Each process owns its own session. `serve` accepts requests immediately and supports JSON-RPC batches. `lsp` requires `initialize` first. Both process one request at a time, with no preemptive cancellation.
+
+Frame each UTF-8 JSON body as `Content-Length: N\r\n\r\n` followed by exactly N **bytes**. The input limit is 4 MiB per frame and 8 KiB for headers. Malformed framing ends the stream. Invalid JSON in a valid frame returns `-32700` and leaves the next frame readable. Use named parameters and a request `id` to receive a reply. Close stdin to end an agent session, or request `shutdown` and send the `exit` notification.
+
+For example, the first request body can be:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tessera/open","params":{"text":"f(x) ← x → sort → take 3","certify":"graph"}}
+```
+
+Use the returned `result.revision` in subsequent requests:
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tessera/run","params":{"revision":1,"input":[9,2,1,4]}}
+```
+
+The result contains `fields` as ordered `[name,value]` pairs. Integers, real numbers, vectors and ordered frequency rows use JSON numbers and arrays. Use a client that preserves 64-bit integers. `inspect:true` uses the reference interpreter and adds display strings for each trace slot.
+
+## Semantic methods
+
+All methods have the `tessera/` prefix. `revision` refers to an immutable program. For an open editor buffer, substitute `uri` and optionally the expected `version`. URIs never trigger file reads. Programs use the standard `tessera::parse` graph; indexed and composite report commands remain separate CLI operations.
+
+| Method | Parameters | Result or effect |
+| --- | --- | --- |
+| `open` | `text` | Parse a root revision and set its initial head. |
+| `edit` | `revision`, either `text` or `changes` | Create a child; `changes` uses LSP content changes in order. |
+| `spec` | `spec` (contract text) | Completeness verdict, with witnesses when available. |
+| `synthesize` | `spec`, optional `revision`, `strategy` | Return a new root or child with generated `text` and candidate count. Strategies: `joint` (default), `local`, `enumerate`. |
+| `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan and certification state. |
+| `run` | `revision`, `input`, optional `inspect` | Execute with runtime contracts. |
+| `suggest` | `revision` | Inferred promises, possible requirements and remaining conditions. |
+| `check` | `revision` | Analysis and eligible local Lean claims. Reuse and change counts compare successive `check` requests in this process. |
+| `certify` | `revision`, `scope` | Check a concrete theorem or return evidence already earned for this revision. |
+| `explainInvalidation` | `revision`, `against` (another revision) | Added, retained and removed eligible claims plus any required contract review. Eligibility alone does not establish a proof. |
+| `findCounterexample` | `revision` | Bounded failure search. `found:null` means inconclusive. |
+| `comparePlans` | `revision`, `against`, optional `input` | Ranking costs and bounded behavior comparison: `agree`, `different`, `review` or `inconclusive`. Supply an admitted input when built-in samples are too short. |
+| `promote` | `revision`, `expectedHead` | Move this family's head if the old head still matches and the checks below pass. |
+| `release` | `revision` | Drop a non-head snapshot. Children remain usable; parent IDs can refer to released snapshots. |
+| `close` | `revision` | Drop the entire revision family. Editor families use `didClose`. |
+
+### Evidence and promotion
+
+`open`, `edit` and `synthesize` accept `certify:"graph"` or `certify:"selection"`. Omit this option for an unchecked revision. Requesting certification makes publication atomic: parse or proof failure creates no revision. `graph` proves reference/optimized equivalence, including failure, within the list model. `selection` additionally proves successful execution and every supported entry promise for admitted inputs. It fails on unsupported contracts. `check` remains separate for ordinary reusable claims.
+
+Each edit reparses the source. Identical nodes in corresponding slots share immutable storage when their dependencies also match. `sharedNodes` counts these nodes. Contracts, eligibility and concrete graph evidence are evaluated for each new revision. A repeated certificate request on the same revision reports `reused:true`. The concrete checker starts a private Lean worker lazily. The separate `check` path uses the ordinary receipt cache. There is a limit of 1,024 live revisions; release unused branches or close families.
+
+Promotion requires graph certification, successful contract preservation against the current head, no impossible analysis or unresolved promises, and selection certification for contracted candidates or previously selection-certified heads. Changing the input domain or dropping a guarantee can therefore require review even when the candidate is independently certified. Promotion changes an in-memory pointer only. It does not edit source files, change editor buffers or prove equivalence between two different programs. Use a new root for a deliberately incompatible contract.
+
+Semantic errors include `-32000` for program errors or contract review, `-32001` for unknown or invalid snapshots, `-32003` for a stale head, `-32004` for the revision limit and `-32010` for unconfirmed proofs. Invalid parameters use `-32602`. A stale editor version returns `-32801`.
+
+## Editor behavior
+
+`initialize` advertises UTF-16 incremental synchronization, hover and `refactor.rewrite` code actions. `didOpen` and `didChange` publish versioned diagnostics. Parse failures invalidate the current graph; URI queries cannot accidentally execute the previous valid program. Stale changes are ignored. A malformed range requires a full text change to resynchronize. Hover reports the document signature, analysis and plan. The code action proposes a versioned workspace edit inserting inferred output promises only. Clients decide whether to apply it.
+
+The first valid buffer becomes the family's initial head. New changes update the current buffer snapshot, leaving the head alone. Previous transient snapshots can be retired on the next valid change. Create an explicit branch with `edit` to retain a candidate until release or `didClose`. Closing the document clears diagnostics and its revision family.
+
+## Trial
+
+```sh
+mise x lean@4.36.0 -- cargo test --release --test service -- --include-ignored --nocapture --test-threads=1
+```
+
+The [client tests](../tests/service.rs) launch the actual binary over pipes. In one release run the first certified synthesis took 2.02 s including lazy Lean startup. The next 31 full-source edits of the top-three/top-seven program varied the larger quota from 8 to 38. A second series changed the specification and reran synthesis over the same quotas. Every request created and certified a new revision.
+
+| Request | Median | p95 |
+| --- | ---: | ---: |
+| Edit and certify | 2.81 ms | 4.08 ms |
+| Synthesize and certify | 2.89 ms | 3.35 ms |
+
+Timings include client message construction, framing, stdio, graph construction, direct kernel verification and reply decoding. They exclude a separate `check`, running the generated program, editor rendering and process launch. The test asserts certification and revision identity, with no machine-specific timing threshold.
