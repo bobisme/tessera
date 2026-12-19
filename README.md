@@ -196,7 +196,7 @@ cargo run -q -- learn corpus/quotas --lean learned1
 
 The first command asks Lean to check the template's contract before you choose a quota. The second prints the generated theorem for inspection. In the integer-list model, for every `k` and input of length at least `k`, the strict take succeeds, returns exactly `k` elements, preserves the required multiplicities and puts the values in the promised order. The proof covers both smallest and largest selection, with either output order.
 
-`synth` and `check` match this rule against entry programs and scoped helpers. Each report names the covered definitions. Changing only `k` reuses the contract proof within one `check` session. A bounded optimization still has its own quota-specific obligation. Separate CLI processes start fresh; exported source carries no trusted receipt.
+`synth` and `check` match this rule against entry programs and scoped helpers. Each report names the covered definitions. Changing only `k` can reuse the contract proof across CLI invocations. A bounded optimization still has its own quota-specific obligation. Exported source carries no trusted receipt.
 
 For templates outside the [supported shapes](verification/README.md#spike-15-universal-selection-contracts), compiler inference still checks specializations. `learn --no-lean` skips certification. `learn --lean NAME` emits Lean source without invoking the prover.
 
@@ -370,7 +370,7 @@ The [repair search](verification/README.md#spike-10-specification-repair) adds p
 
 ### Check contract and optimization proofs
 
-For eligible prefix optimizations, `check` also asks Lean to confirm the generated ordered-prefix and short-input claims. It builds the embedded proof library in a temporary directory on first use. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible contract or prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
+For eligible prefix optimizations, `check` verifies the generated ordered-prefix and short-input claims. The first claim needing a fresh proof triggers a build of the embedded proof library in a temporary directory. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible contract or prefix claims need no Lean installation. To run the suite including the Lean integration tests, use `cargo test -- --include-ignored`.
 
 ### Find a behavior change
 
@@ -392,6 +392,19 @@ The local Lean proof can still pass: ascending selection implements ascending ra
 
 It then compares the two unoptimized graphs on the optional sample first, then on all 5,461 vectors of length 0–6 over `[2, 3, 5, 7]`. It compares ordered, typed output fields and success versus failure. When both fail it ignores differences in diagnostics. A search with no successful cases is inconclusive and exits unsuccessfully. Agreement on a finite set cannot establish equivalence on other inputs, particularly negative values, zeros or longer vectors.
 
+### Reuse proofs across processes
+
+```sh
+cargo run -q -- check examples/day1.tes --fresh --explain-reuse
+cargo run -q -- check examples/day1-glyph.tes --explain-reuse
+```
+
+The first command asks Lean to check both claims and refreshes their local receipts. The second rebuilds the graph, identifies Lean and authenticates the same two claims from disk. A full hit skips building the proof library and starting the worker. A partial hit sends only missing claims to Lean. Samples, input checks and `--against` comparisons still run when requested.
+
+`check`, `synth` and `learn` enable [local proof reuse](verification/README.md#spike-21-persistent-lean-receipts) by default on Unix. `--fresh` bypasses disk reads for proofs while retaining reuse within the invocation. `TESSERA_CACHE_DIR=off` disables disk reads and writes. `--no-lean` skips verification entirely.
+
+The default directory is `$XDG_CACHE_HOME/tessera/proofs-v1`, falling back to `~/.cache/tessera/proofs-v1`. You can set `TESSERA_CACHE_DIR` to a trusted absolute path outside the checkout. Keep the directory private to your account. Receipts record earlier Lean checks; anyone with access to the local key can issue them. Use `--fresh` for independent replay or after modifying the installed Lean libraries in place. Removing the cache simply forces new checks.
+
 ### Keep Lean warm
 
 Pass several program paths to `check` or start `cargo run -- check --batch` and enter one path per line. Repeat a path after saving an edit; each request reloads that source. The optional reference and sample are loaded once. Lean reuses the imported library, and Tessera remembers successful claims for this invocation. Each report ends with a `Status:` line. EOF ends the session. A parse error, failed sample, counterexample, inconclusive comparison or unconfirmed requested proof makes the final exit status nonzero, even if subsequent edits pass.
@@ -401,8 +414,8 @@ Pass several program paths to `check` or start `cargo run -- check --batch` and 
 ### See which proofs survive an edit
 
 ```sh
-cargo run -- check --explain-reuse examples/day1.tes examples/day1-glyph.tes
-cargo run -- check --batch --explain-reuse
+cargo run -- check --fresh --explain-reuse examples/day1.tes examples/day1-glyph.tes
+cargo run -- check --fresh --batch --explain-reuse
 ```
 
 The first command checks two ranking claims on the named program. Switching notation retains both. In batch mode, try changing just the first `take 3` to `take 5` and resubmitting the path. One claim stays active, one becomes inactive and Lean checks one new claim. Undo the edit and Tessera restores the earlier receipt without calling Lean.

@@ -109,14 +109,10 @@ fn check(args: &[String]) -> Result<(), String> {
                         let disk = report
                             .receipts
                             .iter()
-                            .filter(|r| {
-                                !r.claim.is_contract()
-                                    && r.cached_id.is_some()
-                                    && r.issued_on == report.revision
-                            })
+                            .filter(|r| !r.claim.is_contract() && r.cached_id.is_some())
                             .count();
                         let action = if disk > 0 {
-                            format!("confirmed ({disk} from disk)")
+                            format!("confirmed ({disk} backed by disk receipts)")
                         } else {
                             "checked".into()
                         };

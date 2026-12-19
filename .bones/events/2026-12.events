@@ -389,3 +389,5 @@
 1797666491683205	tessera-dni	itc:AQ		item.move	bn-8ep	{"state":"doing"}	blake3:q64UtsMglbwHHXr_z844rrm8ayEPVjCOCe-IJpZH3WY
 1797666491690547	tessera-dni	itc:AQ		item.assign	bn-8ep	{"action":"assign","agent":"tessera-dni"}	blake3:D3xbcnUx-FO0ET0qTGxJ5y0IuqUx6C2IjAvs3ZdwkVs
 1797666511976884	tessera-dni	itc:AQ		item.move	bn-1lj	{"reason":"CLI check, synth and learn use lazy persistent verification; --fresh bypasses reads. Plain and TTY reports distinguish disk evidence and in-session reuse.","state":"done"}	blake3:mikEj8uDBGdeOYTsYdiO3YnQqVxHuVUBQ4KPCRffAeI
+1797666644887183	tessera-dni	itc:AQ		item.move	bn-8ep	{"reason":"Independent release processes: 2002 ms cold, 73 ms median warm across 11 launches, 1855 ms one miss, 2056 ms fresh. Tampering, unavailable Lean and failed mixed batches covered. 115 tests including Lean passed, Clippy and fmt clean.","state":"done"}	blake3:PdvQIDNSvvp_TvgF_XYuwJN6Zq-hTmkSJnWknSILFeI
+1797666644890946	tessera-dni	itc:AQ		item.move	bn-1q1	{"reason":"auto-completed: all children of bn-1q1 are done","state":"done"}	blake3:ThzN0tWA3rKy_504I0dlMwe9D4cHI7YMUB-6pTSO70g

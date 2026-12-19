@@ -61,7 +61,7 @@ cargo test -- --include-ignored
 
 The checker processes distinct missing claims as one batch. Only success issues receipts. Each records the claim, revision, checker version, rule and its actual axiom dependencies. The worker queries `Lean.collectAxioms` on `StableTop.correct`; the Rust adapter permits only `propext`, `Quot.sound` and `Classical.choice`. This covers the imported theorem. Graph translation, the use-count check and the Rust implementation remain trusted.
 
-The cache is owned by a single session with a fixed checker and embedded library. Receipts are in-memory records of past checks, not independently replayable proof objects. No receipt crosses a process restart. The CLI resets the session on checker errors. Parse errors do not advance the revision. A sample or comparison failure still allows an independent local proof to be checked and reused.
+This experiment uses `--fresh` to isolate a single session with a fixed checker and embedded library. [Spike 21](#spike-21-persistent-lean-receipts) adds reuse across restarts. The CLI resets the session on checker errors. Parse errors do not advance the revision. A sample or comparison failure still allows an independent local proof to be checked and reused.
 
 - **Retained**: active on both the previous and current graph.
 - **Restored**: previously checked, absent from the last graph and needed again.
@@ -497,6 +497,35 @@ The [Lean laws](StableTop.lean) `projectPrefix` and `projectKeys` prove that a s
 Lean accepted six generated variants (two frequency directions and ascending sort with optional positive filtering and optional final reversal). It rejected twelve mutations that reversed the cutoff inequality or weakened the input bound. The exported sample plan also compiled independently with Lean 4.36.0 and warnings as errors. Rust graph surgery, proof eligibility and the cost model remain outside the list proof.
 
 The [sweep](../src/inference/spec/trial.rs) tried 42 records across those six variants and seven ordered quota pairs. Thirty graphs used projection; twelve retained a full rank at the threshold boundary. Optimized and reference executions matched the original graph on 13,248 admitted cases. Both excluded 45,426 undersized cases. On a separate 98,297-element input with 16,384 distinct keys, the stored rank vector shrank from 16,384 keys to seven. Both graphs retained the original count table and returned identical fields.
+
+## Spike 21: persistent Lean receipts
+
+```sh
+cargo test --release --test persistent -- --include-ignored --nocapture
+cargo test --release --bin tessera failed_mixed_batch -- --ignored
+cargo test --release --bin tessera receipts_bind
+```
+
+The [CLI trial](../tests/persistent.rs) uses an empty temporary cache and launches a separate release process for each measurement. Wall time includes process startup, Lean discovery and output capture. One local run with Lean 4.36.0 gave:
+
+| Day 1 invocation | From disk | Sent to Lean | Wall time |
+|---|---:|---:|---:|
+| Named syntax, empty cache | 0 | 2 | 2,002 ms |
+| Glyph syntax, median of 11 launches | 2 | 0 | 73 ms |
+| Change one cutoff to five | 1 | 1 | 1,855 ms |
+| Named syntax, `--fresh` | 0 | 2 | 2,056 ms |
+
+The full hit avoided starting a worker. A single miss still incurs the cost of compiling and importing the library. For frequent edits with new claims, `check --batch` keeps that worker alive. The other three timings are single observations.
+
+### What a receipt establishes
+
+The [backend](../src/worker.rs) constructs claims from the current graph before looking up evidence. The [cache](../src/worker/cache.rs) hashes length-delimited inputs with BLAKE3. Its environment includes the format, Tessera executable, embedded `StableTop.lean` and `Worker.lean`, Lean executable path and contents, full version response and installation prefix. Each address also includes the rule and generated Lean example. Rebuilding Tessera can invalidate unrelated claims; this conservative choice covers changes in matching and proof generation. Universal statements survive concrete quota changes only when the current graph independently meets their preconditions.
+
+Each JSON file contains the expected statement, environment digest, rule, version, claim ID and axiom list, authenticated with keyed BLAKE3. The backend validates the tag, reconstructed payload and axiom allowlist. It never executes cached text. Missing, malformed or inconsistent files cause a fresh check. The worker must accept the entire missing batch before the backend publishes any new evidence. Each file is replaced atomically; a storage failure can leave a subset of valid receipts. The session counts only newly loaded disk entries in the `from disk` column. Subsequent revisions use `retained` and `restored`.
+
+The cache assumes a trusted account, cache location and Lean installation. Its private local key authenticates records of prior checks. It provides no protection against a writer with access to that key. Installed shared libraries and imported system modules are not individually hashed. After in-place toolchain changes, use a new cache directory or clear the old one. For independent checking, use `--fresh` or export the current obligations with `plan --lean`. `TESSERA_CACHE_DIR=off` disables persistence. Failure to identify Lean prevents a disk hit; failure to open the cache falls back to live checking.
+
+Tests cover tampered evidence, copied records under another address, changed environment or key, forbidden axioms, an unavailable checker, failed mixed batches, and reuse by `synth` and `learn`. The cache never replaces runtime checks, baseline comparisons or inference.
 
 ## Earlier mathematical experiments
 

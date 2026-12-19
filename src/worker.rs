@@ -427,6 +427,39 @@ fn one_contract_receipt_for_a_thousand_quotas() {
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
+#[cfg(unix)]
+fn failed_mixed_batch_publishes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let new = || LeanBackend {
+        directory: Some(tmp.path().join("cache")),
+        ..Default::default()
+    };
+    let good = Claim::FrequencyContract {
+        descending: true,
+        most: true,
+    };
+    let bad = Claim::FrequencyContract {
+        descending: true,
+        most: false,
+    };
+    let hit = Claim::SharedFrequency;
+    new().check(&[hit]).unwrap();
+    let mut mixed = new();
+    assert!(
+        mixed
+            .check(&[hit, good, bad])
+            .unwrap_err()
+            .contains("type mismatch")
+    );
+    let cache = mixed.cache.as_ref().unwrap();
+    assert!(cache.load(good).is_none() && cache.load(bad).is_none());
+    let mut warm = new();
+    warm.check(&[hit]).unwrap();
+    assert!(warm.worker.is_none() && warm.cached_id(hit).is_some());
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
 fn independently_check_candidate_and_reference() {
     use tessera::verification::Ranking;
     let reference = Ranking {
