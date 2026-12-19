@@ -23,6 +23,14 @@ pub enum VectorOp {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Claim {
+    ProjectedFrequency {
+        descending: bool,
+        most: bool,
+    },
+    ProjectedSort {
+        filtered: bool,
+        reverse: bool,
+    },
     SharedFrequency,
     FrequencyContract {
         descending: bool,
@@ -168,7 +176,7 @@ impl Graph {
     // domain may guarantee a larger quota than this branch consumes.
     fn field_site(&self, name: &str, slot: usize) -> Option<ContractSite> {
         use Predicate::*;
-        let ops = self.branch(slot);
+        let mut ops = self.branch(slot);
         let mut promises = vec![];
         let mut len = None;
         for c in self
@@ -184,12 +192,25 @@ impl Graph {
         let k = len?;
         let frequency = ops.contains(&Op::Frequencies);
         let filtered = ops.contains(&Op::Positive);
+        // Match only adjacent strict takes. Recheck both concrete quotas on
+        // every edit before asking for the universal projection theorem.
+        let cap = ops
+            .windows(2)
+            .position(|w| matches!(w, [Op::Take(_), Op::Take(_)]))
+            .map(|i| match ops.remove(i) {
+                Op::Take(n) => n,
+                _ => unreachable!(),
+            });
+        let required = cap.unwrap_or(k);
+        if k > required {
+            return None;
+        }
         let enough = self.contracts.iter().any(|c| {
             c.output.is_none()
                 && match c.predicate {
-                    DistinctCount(n) if frequency => n >= k,
-                    PositiveCount(n) if filtered => n >= k,
-                    AtLeast(n) if !frequency && !filtered => n >= k,
+                    DistinctCount(n) if frequency => n >= required,
+                    PositiveCount(n) if filtered => n >= required,
+                    AtLeast(n) if !frequency && !filtered => n >= required,
                     _ => false,
                 }
         });
@@ -197,11 +218,34 @@ impl Graph {
             return None;
         }
         let field = format!("entry.{name}");
-        let site = if frequency {
+        let mut site = if frequency {
             ContractSite::frequency(&field, &ops, &promises, false)?
         } else {
             ContractSite::selection(&field, &ops, &promises, false, filtered)?
         };
+        if let Some(cap) = cap {
+            site.claim = match site.claim {
+                Claim::FrequencyContract { descending, most } => {
+                    Claim::ProjectedFrequency { descending, most }
+                }
+                _ => {
+                    let tail = &ops[usize::from(filtered)..];
+                    if (filtered && ops.first() != Some(&Op::Positive))
+                        || !matches!(
+                            tail,
+                            [Op::Sort, Op::Take(_)] | [Op::Sort, Op::Take(_), Op::Reverse]
+                        )
+                    {
+                        return None;
+                    }
+                    Claim::ProjectedSort {
+                        filtered,
+                        reverse: tail.len() == 3,
+                    }
+                }
+            };
+            site.name.push_str(&format!(" via take {cap}"));
+        }
         (site.quota == Some(k)).then_some(site)
     }
 
@@ -211,9 +255,14 @@ impl Graph {
             let mut tables = BTreeMap::<usize, Vec<&str>>::new();
             for (name, slot) in &self.outputs {
                 if let Some(site) = self.field_site(name, *slot) {
-                    if matches!(site.claim, Claim::FrequencyContract { .. }) {
-                        // The exact matcher established take ← rank ← table.
-                        let rank = self.nodes[*slot - 1].source;
+                    if matches!(
+                        site.claim,
+                        Claim::FrequencyContract { .. } | Claim::ProjectedFrequency { .. }
+                    ) {
+                        let mut rank = self.nodes[*slot - 1].source;
+                        if matches!(site.claim, Claim::ProjectedFrequency { .. }) {
+                            rank = self.nodes[rank - 1].source;
+                        }
                         let table = self.nodes[rank - 1].source;
                         tables.entry(table).or_default().push(name);
                     }
@@ -382,20 +431,39 @@ impl<B: Backend> Session<B> {
 }
 
 impl Claim {
-    pub fn is_contract(self) -> bool {
+    pub fn is_projection(self) -> bool {
         matches!(
             self,
-            Self::SelectionContract { .. }
-                | Self::Composed(_)
-                | Self::FrequencyContract { .. }
-                | Self::SharedFrequency
+            Self::ProjectedSort { .. } | Self::ProjectedFrequency { .. }
         )
+    }
+    pub fn is_contract(self) -> bool {
+        self.is_projection()
+            || matches!(
+                self,
+                Self::SelectionContract { .. }
+                    | Self::Composed(_)
+                    | Self::FrequencyContract { .. }
+                    | Self::SharedFrequency
+            )
     }
 }
 
 impl fmt::Display for Claim {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (reference, candidate) = match self {
+            Self::ProjectedFrequency { descending, most } => {
+                return write!(
+                    f,
+                    "frequency prefix ∀ k ≤ cap (descending={descending}, most={most})"
+                );
+            }
+            Self::ProjectedSort { filtered, reverse } => {
+                return write!(
+                    f,
+                    "sorted prefix ∀ k ≤ cap (positive={filtered}, reverse={reverse})"
+                );
+            }
             Self::Composed(c) => return c.fmt(f),
             Self::SharedFrequency => return f.write_str("shared frequency table ∀ requests"),
             Self::FrequencyContract { descending, most } => {
@@ -483,6 +551,8 @@ pub mod lean {
 
     pub fn theorem(claim: Claim) -> &'static str {
         match claim {
+            Claim::ProjectedFrequency { .. } => "projected frequency proof",
+            Claim::ProjectedSort { .. } => "projected sort proof",
             Claim::Composed(_) => "composed selection proof",
             Claim::SharedFrequency => "StableTop.Flow.sharedRanks",
             Claim::FrequencyContract { .. } => "composed frequency proof",
@@ -498,6 +568,32 @@ pub mod lean {
 
     pub fn example(claim: Claim) -> String {
         match claim {
+            Claim::ProjectedFrequency{descending,most}=>format!(
+                "example (k cap : Nat) (xs : List Int) (fit : k ≤ cap) (h : cap ≤ (firstKeys xs).length) :
+    let sorted := (frequencyRows xs).mergeSort (rank {descending})
+    let ys := (sorted.take k).map Prod.fst
+    (strictKeys cap sorted).bind (strict k) = some ys ∧
+      ys.length = k ∧ FrequencyResult {most} xs ys := by
+  have r := Flow.rankKeys {descending} (Flow.frequencies xs)
+  have enough := Nat.le_trans h (Nat.le_of_eq r.2.2.1.symm)
+  dsimp only
+  rw [projectKeys fit enough]
+  exact Flow.takeKeys r (Nat.le_trans fit h)"),
+            Claim::ProjectedSort{filtered,reverse}=>{
+                let (base,bound,pool)=if filtered{
+                    ("(xs.filter positive)","xs.countP positive","  rw [List.countP_eq_length_filter] at h\n  have p := Flow.sort (Flow.filter (Flow.start xs))")
+                }else{("xs","xs.length","  have p := Flow.sort (Flow.start xs)")};
+                let (suffix,pick)=if reverse{(".reverse","Flow.reversePick pick")}else{("","pick")};
+                format!("example (k cap : Nat) (xs : List Int) (fit : k ≤ cap) (h : cap ≤ {bound}) :
+    let sorted := {base}.mergeSort ascending
+    let ys := (sorted.take k){suffix}
+    (strict cap sorted).bind (strict k) = some (sorted.take k) ∧
+      ys.length = k ∧ Selects false {base} ys ∧ Ordered {reverse} ys := by
+{pool}
+  have enough := Nat.le_trans h (Nat.le_of_eq p.1.length_eq.symm)
+  obtain ⟨ok, pick⟩ := Flow.take p (Nat.le_trans fit h)
+  exact ⟨(projectPrefix fit enough).trans ok, {pick}⟩")
+            }
             Claim::Composed(c) => c.example(),
             Claim::SharedFrequency=>"example (xs : List Int) (qs : List (Bool × Nat)) :\n    let rows := frequencyRows xs\n    qs.map (Flow.answer rows) = qs.map (fun q => Flow.answer (frequencyRows xs) q) ∧\n    ∀ q ∈ qs, q.2 ≤ (firstKeys xs).length →\n      ∃ ys, Flow.answer rows q = some ys ∧ ys.length = q.2 ∧ FrequencyResult q.1 xs ys :=\n  Flow.sharedRanks (Flow.frequencies xs) qs".into(),
             Claim::FrequencyContract { descending, most } => format!(

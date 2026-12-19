@@ -286,6 +286,8 @@ impl Terminal {
             };
             let scope = if receipt.claim == tessera::verification::Claim::SharedFrequency {
                 "all ranking requests"
+            } else if receipt.claim.is_projection() {
+                "all k ≤ cap"
             } else {
                 "all k"
             };

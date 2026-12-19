@@ -71,6 +71,19 @@ theorem correct (desc : Bool) (k : Nat) (rows : List Row) :
 def strict (k : Nat) (xs : List Int) : Option (List Int) :=
   if k ≤ xs.length then some (xs.take k) else none
 
+-- A strict outer take may fail even when a smaller request succeeds.
+-- Both inequalities are required for substitution on the admitted domain.
+theorem projectPrefix {k cap : Nat} {xs : List Int}
+    (fit : k ≤ cap) (enough : cap ≤ xs.length) :
+    (strict cap xs).bind (strict k) = strict k xs := by
+  simp [strict, enough, Nat.le_trans fit enough, List.take_take, Nat.min_eq_left fit, fit]
+
+theorem projectKeys {k cap : Nat} {rows : List Row}
+    (fit : k ≤ cap) (enough : cap ≤ rows.length) :
+    (strictKeys cap rows).bind (strict k) = strictKeys k rows := by
+  simpa [strict, strictKeys, List.map_take] using
+    projectPrefix (xs := rows.map Prod.fst) fit (by simpa using enough)
+
 private theorem strict_take (k : Nat) (xs : List Int) :
     strict k (xs.take k) = strict k xs := by
   simp [strict, List.take_take, Nat.le_min]

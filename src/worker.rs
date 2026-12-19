@@ -98,10 +98,12 @@ impl Worker {
         let mut composed = 0;
         let mut keys = Vec::new();
         for &claim in claims {
-            if matches!(
-                claim,
-                Claim::Composed(_) | Claim::FrequencyContract { .. } | Claim::SharedFrequency
-            ) {
+            if claim.is_projection()
+                || matches!(
+                    claim,
+                    Claim::Composed(_) | Claim::FrequencyContract { .. } | Claim::SharedFrequency
+                )
+            {
                 let name = format!("tesseraProof{composed}");
                 composed += 1;
                 body.push_str(&example(claim).replacen("example ", &format!("theorem {name} "), 1));
@@ -152,6 +154,33 @@ impl Worker {
             )));
         }
         Ok(reply)
+    }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn projected_prefix_laws() {
+    let mut worker = Worker::start().unwrap();
+    let mut claims = vec![];
+    for descending in [false, true] {
+        claims.push(Claim::ProjectedFrequency {
+            descending,
+            most: descending,
+        });
+        for filtered in [false, true] {
+            claims.push(Claim::ProjectedSort {
+                filtered,
+                reverse: descending,
+            });
+        }
+    }
+    assert_eq!(worker.submit(&claims).unwrap().len(), 6);
+    for claim in claims {
+        let proof = format!("open StableTop\n{}", example(claim));
+        for (from, to) in [("fit : k ≤ cap", "fit : cap ≤ k"), ("h : cap ≤", "h : k ≤")] {
+            let err = worker.elaborate(&proof.replace(from, to)).unwrap_err();
+            assert!(err.to_string().contains("Lean did not confirm"), "{err}");
+        }
     }
 }
 
