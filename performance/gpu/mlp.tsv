@@ -1,0 +1,3 @@
+target	initial_loss	loss_500	us_per_step
+cuda	2.15835809754	1.75678120109e-09	40.270
+cuda-tree	2.15835809754	1.75678120109e-09	36.143

@@ -1,0 +1,8 @@
+train : Matrix Real n d × Matrix Real d h × Matrix Real h k × Matrix Real n k → ⟨dw: Matrix Real d h ∥ dv: Matrix Real h k⟩
+train(x,w,v,target) ←
+  z ← x @ w
+  hidden ← z / ((1.0 + z²) → sqrt)
+  prediction ← hidden @ v
+  loss ← sum ((prediction - target)²)
+  ⟨ dw: grad(loss,w)
+    dv: grad(loss,v) ⟩

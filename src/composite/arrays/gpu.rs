@@ -1,6 +1,7 @@
 //! Lower a checked, single-output array graph to driver-JIT PTX.
 //! The compiler never opens a device. Only generated executables do so.
 use super::*;
+mod network;
 
 struct Kernel {
     ptx: String,
@@ -9,6 +10,7 @@ struct Kernel {
     grad: bool,
     collapse: bool,
     matrix: bool,
+    network: Option<network::Schedule>,
 }
 
 fn entry(name: &str, ty: &str, regs: usize) -> String {
@@ -80,6 +82,16 @@ impl Plan {
         if !self.inputs[0].real {
             return Err("GPU requires F32 or Real arrays".into());
         }
+        if self.steps.iter().any(|s| matches!(s.op, Grad(_)))
+            && (self.outputs.len() != 1
+                || self.outputs[0].0 != "result"
+                || self
+                    .steps
+                    .iter()
+                    .any(|s| matches!(s.op, Matmul(_) | Unary(_) | Binary("/", _))))
+        {
+            return network::compile(self, tree);
+        }
         let [(field, result)] = self.outputs.as_slice() else {
             return Err("GPU requires one result".into());
         };
@@ -147,6 +159,7 @@ impl Plan {
             sum,
             grad: grad.is_some(),
             collapse,
+            network: None,
             matrix,
         };
         if tree {
@@ -273,30 +286,7 @@ impl Plan {
             code.push_str(" ret;\n}\n");
         }
         if sum {
-            code += &entry("fold", ty, 2);
-            if tree {
-                writeln!(
-                    code,
-                    " mov.{ty} val,{zero};\n setp.ge.u32 p,i,n;\n @p bra PAD;"
-                )
-                .unwrap();
-                load(&mut code, ty, size, "val", "i");
-                reduce(&mut code, ty, size);
-            } else {
-                writeln!(
-                    code,
-                    " mov.{ty} acc,{zero};\nLOOP:\n setp.ge.u32 p,i,n;\n @p bra DONE;"
-                )
-                .unwrap();
-                load(&mut code, ty, size, "tmp", "i");
-                writeln!(
-                    code,
-                    " add.rn.{ty} acc,acc,tmp;\n add.u32 i,i,1;\n bra LOOP;\nDONE:"
-                )
-                .unwrap();
-                check(&mut code, ty, "acc");
-                writeln!(code, " st.global.{ty} [y],acc;\n ret;\n}}").unwrap();
-            }
+            emit_fold(&mut code, ty, size, tree);
         }
         if collapse {
             // One lane per parameter, reading consecutive rows at a fixed
@@ -310,16 +300,7 @@ impl Plan {
             code.push_str(" ret;\n}\n");
         }
         if grad.is_some() {
-            // The host passes the parameter slice, gradient buffer, length,
-            // sticky error flag, unused metadata and learning-rate bits.
-            // Grad currently accepts only binary64 programs.
-            code += &entry("sgd", "f64", 2);
-            code.push_str(" setp.ge.u32 p,i,n;\n @p ret;\n mov.b64 tmp,z;\n");
-            load(&mut code, "f64", 8, "val", "i");
-            code.push_str(" mul.wide.u32 ptr,i,8;\n add.u64 ptr,y,ptr;\n ld.global.f64 acc,[ptr];\n mul.rn.f64 acc,tmp,acc;\n sub.rn.f64 val,val,acc;\n");
-            check(&mut code, "f64", "val");
-            store(&mut code, "f64", 8, "val", "x", "i");
-            code.push_str(" ret;\n}\n");
+            emit_sgd(&mut code);
         }
         Ok(kernel(code))
     }
@@ -346,7 +327,18 @@ impl Program {
             .collect::<Vec<_>>()
             .join(",");
         let transpose = p.steps.first().is_some_and(|s| matches!(s.op, Swap(..)));
-        let target_id = p.steps.last().filter(|_| k.grad).map_or(0, |s| s.src);
+        let mut schedule = k.network.unwrap_or_default();
+        if schedule.targets.is_empty() && k.grad {
+            schedule
+                .targets
+                .push(("result".to_string(), p.steps.last().unwrap().src));
+        }
+        let shapes = schedule
+            .shapes
+            .iter()
+            .map(|shape| format!("&{shape:?}"))
+            .collect::<Vec<_>>()
+            .join(",");
         Ok(format!(
             r#"#![allow(dead_code,non_snake_case)]
 {}
@@ -358,7 +350,10 @@ const TREE:bool={tree};
 const SUM:bool={};
 const GRAD:bool={};
 const COLLAPSE:bool={};
-const TARGET:usize={target_id};
+const TARGETS:&[(&str,usize)]=&{:?};
+const SLOTS:&[&[&str]]=&[{shapes}];
+const PASSES:&[(&str,usize)]=&{:?};
+const NETWORK:bool=!SLOTS.is_empty();
 const MATRIX:bool={};
 const TRANSPOSE:bool={transpose};
 const BLAS:bool={blas};
@@ -372,9 +367,51 @@ const BLAS:bool={blas};
             k.sum,
             k.grad,
             k.collapse,
+            schedule.targets,
+            schedule.passes,
             k.matrix,
             include_str!("driver.rs"),
             include_str!("session.rs")
         ))
     }
+}
+
+fn emit_fold(code: &mut String, ty: &str, size: usize, tree: bool) {
+    let zero = number(0., size == 4);
+    *code += &entry("fold", ty, 2);
+    if tree {
+        writeln!(
+            code,
+            " mov.{ty} val,{zero};\n setp.ge.u32 p,i,n;\n @p bra PAD;"
+        )
+        .unwrap();
+        load(code, ty, size, "val", "i");
+        reduce(code, ty, size);
+    } else {
+        writeln!(
+            code,
+            " mov.{ty} acc,{zero};\nLOOP:\n setp.ge.u32 p,i,n;\n @p bra DONE;"
+        )
+        .unwrap();
+        load(code, ty, size, "tmp", "i");
+        writeln!(
+            code,
+            " add.rn.{ty} acc,acc,tmp;\n add.u32 i,i,1;\n bra LOOP;\nDONE:"
+        )
+        .unwrap();
+        check(code, ty, "acc");
+        writeln!(code, " st.global.{ty} [y],acc;\n ret;\n}}").unwrap();
+    }
+}
+fn emit_sgd(code: &mut String) {
+    // The host passes the parameter slice, gradient buffer, length,
+    // sticky error flag, unused metadata and learning-rate bits.
+    // Grad currently accepts only binary64 programs.
+    *code += &entry("sgd", "f64", 2);
+    code.push_str(" setp.ge.u32 p,i,n;\n @p ret;\n mov.b64 tmp,z;\n");
+    load(code, "f64", 8, "val", "i");
+    code.push_str(" mul.wide.u32 ptr,i,8;\n add.u64 ptr,y,ptr;\n ld.global.f64 acc,[ptr];\n mul.rn.f64 acc,tmp,acc;\n sub.rn.f64 val,val,acc;\n");
+    check(code, "f64", "val");
+    store(code, "f64", 8, "val", "x", "i");
+    code.push_str(" ret;\n}\n");
 }

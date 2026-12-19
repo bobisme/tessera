@@ -9,6 +9,15 @@ use tessera::composite::Program;
 const ENERGY: &str = include_str!("../examples/energy.tes");
 const GRAD: &str = include_str!("../examples/gpu-gradient.tes");
 const FIT: &str = include_str!("../examples/gpu-fit.tes");
+const MLP: &str = include_str!("../examples/gpu-mlp.tes");
+const XOR: &str = include_str!("../examples/gpu-xor.input");
+const XOR_DIMS: &str = "n=4,d=3,h=3,k=1";
+const BOTH: &str =
+    "f : Matrix Real m k × Matrix Real k n → ⟨db: Matrix Real k n ∥ da: Matrix Real m k⟩
+f(a,b) ←
+  loss ← sum ((a @ b)²)
+  ⟨ db: grad(loss,b)
+    da: grad(loss,a) ⟩";
 const DOT: &str = "f : Matrix F32 m k × Matrix F32 k n → Matrix F32 m n\nf(x,y) ← x @ y";
 const BIAS: &str = "f : Matrix F32 m n × Vec F32 n → Matrix F32 m n\nf(x,y) ← (x + y) × 2.5";
 const SWAP: &str = "f : Matrix Real m n → Matrix Real n m\nf(x) ← x → transpose";
@@ -271,5 +280,101 @@ fn persistent() {
     assert_eq!(s.send("step 1 0.125"), "ok 1");
     assert_eq!(s.send("get 0"), "[2, 3]");
     assert_eq!(s.send("loss"), "0");
+    s.finish();
+}
+
+#[test]
+fn dense_schedule() {
+    let p = Program::parse(MLP).unwrap();
+    let code = p.ptx(true).unwrap();
+    for (prefix, n) in [
+        ("product_", 2),
+        ("left_", 1),
+        ("right_", 2),
+        ("map_", 2),
+        ("back_", 2),
+        ("seed(", 1),
+    ] {
+        assert_eq!(code.matches(&format!(".entry {prefix}")).count(), n);
+    }
+    assert!(p.gpu_rust("cublas").is_err());
+    let duplicate = BOTH
+        .replace("da: Matrix Real m k", "da: Matrix Real k n")
+        .replace("grad(loss,a)", "grad(loss,b)");
+    assert!(Program::parse(&duplicate).unwrap().ptx(false).is_err());
+    assert!(Program::parse(BOTH).unwrap().ptx(false).is_ok());
+}
+
+#[test]
+#[ignore = "requires NVIDIA driver and sm_70 or later"]
+fn dense_training() {
+    // Both derivatives must see the original inputs, even when the returned
+    // fields are reversed and the two parameter buffers have different sizes.
+    let reversed = tempfile::tempdir().unwrap();
+    let exe = compile(reversed.path(), BOTH, "cuda");
+    let mut session = Session::new(&exe, "m=1,k=1,n=2", "2 1 2");
+    assert_eq!(session.send("step 1 0.125"), "ok 1");
+    assert_eq!(session.send("get 0"), "[[-0.5]]");
+    assert_eq!(session.send("get 1"), "[[0, 0]]");
+    session.finish();
+    // Record order differs from input order. All three extents differ.
+    compare(
+        BOTH,
+        "cuda",
+        "m=2,k=3,n=4",
+        "1 2 3 -4 5 6 1 2 3 4 5 6 -7 8 9 10 11 12",
+    );
+    compare(BOTH, "cuda-tree", "m=0,k=2,n=3", "1 2 3 4 5 6");
+    compare(
+        MLP,
+        "cuda",
+        "n=2,d=2,h=3,k=1",
+        "1 2 3 4 0.1 0.2 0.3 0.4 0.5 0.6 -1 2 3 1 1",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let exe = compile(dir.path(), MLP, "cuda-tree");
+    let mut s = Session::new(&exe, XOR_DIMS, XOR.trim());
+    let data = XOR
+        .split_whitespace()
+        .map(|v| v.parse::<f64>().unwrap())
+        .collect::<Vec<_>>();
+    let p = Program::parse(MLP).unwrap();
+    assert_eq!(s.send("run"), p.reference_real(&data, XOR_DIMS).unwrap());
+    let grad = p.real_outputs(&data, XOR_DIMS).unwrap();
+    for (j, (start, end)) in [(12, 21), (21, 24)].into_iter().enumerate() {
+        let mut param = data[start..end].to_vec();
+        let mut set = |v: &[f64]| {
+            let text = v.iter().map(f64::to_string).collect::<Vec<_>>().join(" ");
+            assert_eq!(s.send(&format!("set {} {text}", j + 1)), "ok");
+            s.send("loss").parse::<f64>().unwrap()
+        };
+        for i in 0..param.len() {
+            let orig = param[i];
+            param[i] = orig + 1e-6;
+            let hi = set(&param);
+            param[i] = orig - 1e-6;
+            let lo = set(&param);
+            param[i] = orig;
+            let fd = (hi - lo) / 2e-6;
+            assert!((grad[j].values[i] - fd).abs() < 1e-8, "parameter {j}:{i}");
+        }
+        set(&param);
+    }
+    assert_eq!(s.send("step 100 0.05"), "ok 100");
+    let before = [s.send("get 1"), s.send("get 2"), s.send("loss")];
+    assert!(s.send("step 2 1e200").contains("rolled back"));
+    assert_eq!(before, [s.send("get 1"), s.send("get 2"), s.send("loss")]);
+    assert_eq!(s.send("step 400 0.05"), "ok 400");
+    assert!(s.send("loss").parse::<f64>().unwrap() < 2e-9);
+    s.finish();
+    let abs = compile(
+        dir.path(),
+        "f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x → abs),x)",
+        "cuda",
+    );
+    let mut s = Session::new(&abs, "", "-1 2");
+    assert_eq!(s.send("run"), "⟨result: [-1, 1]⟩");
+    assert!(s.send("step 1 1").contains("undefined at zero"));
+    assert_eq!(s.send("get 0"), "[-1, 2]");
     s.finish();
 }

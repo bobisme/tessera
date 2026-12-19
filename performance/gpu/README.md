@@ -101,11 +101,31 @@ the scalar loss are outside the warm interval. These measure different tasks.
 Batching reduced per-step time on the three smaller shapes and cost about
 7% on the largest in this run. [Raw results](session.tsv).
 
+## Dense network training, spikes 92–94
+
+[XOR training](../../GPU.md#train-two-matrices-on-xor) on the RTX 3090,
+binary64, four examples, three hidden units, 12 trainable scalars.
+The two gradient fields share one forward and reverse pass. Both policies
+reduced summed squared error from 2.158358 to 1.757 × 10⁻⁹ after 500 steps.
+
+| Target | Warm µs per update |
+|---|---:|
+| `cuda` | 40.270 |
+| `cuda-tree` | 36.143 |
+
+The [harness](mlp.py) resets both weights and reads the initial loss to
+cache gradients before timing. It measures a single `step 500 0.05` pipe
+round trip divided by 500, median of nine batches after one warm-up.
+Each batch includes the backup and final status check. This tiny example
+tests training correctness and launch overhead. It establishes no GPU
+speedup over CPU training. [Raw results](mlp.tsv).
+
 ## Reproduction
 
 ```sh
 cargo build
 taskset -c 8 python3 performance/gpu/session.py
+taskset -c 8 python3 performance/gpu/mlp.py
 # Driver and optional cuBLAS for the matrix comparison:
 taskset -c 8 python3 performance/gpu/bench.py
 # Optional comparisons only, using NVCC 13.5 and an existing PyTorch environment:

@@ -34,6 +34,15 @@ theorem column_bounds (r rows c width : Nat) (hr : r < rows) (hc : c < width) :
     _ = (r + 1) * width := (Nat.succ_mul r width).symm
     _ ≤ rows * width := Nat.mul_le_mul_right width hr
 
+-- Local identity for a matrix product term A[i,k] * B[k,j].
+-- Pairing the output tangent with its cotangent gives the two
+-- transpose-product contributions paired with their input tangents.
+theorem product_pullback (a b da db g : Int) :
+    g * (da * b + a * db) = da * (g * b) + db * (a * g) := by
+  rw [Int.mul_add]
+  congr 1 <;> ac_rfl
+
+#print axioms product_pullback
 #print axioms pair_sum
 #print axioms scratch_bounds
 end TesseraGPU

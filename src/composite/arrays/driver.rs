@@ -133,7 +133,7 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
             steps.swap(0, 1);
             d.swap(0, 1);
         }
-        if MATRIX {
+        if MATRIX || NETWORK {
             continue;
         }
         meta.resize(meta.len() + shape.len() - d.len(), 0);
@@ -178,8 +178,6 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
     let size = size_of::<Scalar>();
     let bytes = size_of_val(xs.as_slice());
     let input = driver.alloc(bytes)?;
-    let metadata = driver.alloc(meta.len() * 4)?;
-    call!(driver.cuMemcpyHtoD_v2(metadata, meta.as_ptr().cast(), meta.len() * 4));
     let blocks = n.div_ceil(256).max(1);
     let out = driver.alloc(if TREE { blocks * size } else { n * size })?;
     let temp = driver.alloc(if TREE {
@@ -188,14 +186,70 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
         size
     })?;
     let result_shape = if GRAD {
-        inputs[TARGET].1.clone()
+        vec![
+            TARGETS
+                .iter()
+                .map(|&(_, id)| volume(&inputs[id].1))
+                .collect::<ResultOf<Vec<_>>>()?
+                .iter()
+                .sum(),
+        ]
     } else if SUM {
         vec![]
     } else {
         shape.clone()
     };
     let count = volume(&result_shape)?;
-    let grad = if GRAD { driver.alloc(count * size)? } else { 0 };
+    // Place requested adjoints first, in record order. A single download
+    // returns all fields and a single memset clears the whole reverse arena.
+    let mut adj_offsets = vec![0; SLOTS.len()];
+    let mut total = 0;
+    let mut table = Vec::<[u64; 4]>::new();
+    let mut passes = Vec::new();
+    if NETWORK {
+        for (id, axes) in SLOTS.iter().enumerate() {
+            let d = resolve(axes, &env)?;
+            let len = volume(&d)?;
+            let ptr = if id < inputs.len() {
+                input + (inputs[id].0 * size) as u64
+            } else {
+                driver.alloc(len * size)?
+            };
+            table.push([
+                ptr,
+                0,
+                d.first().copied().unwrap_or(1) as u64,
+                d.get(1).copied().unwrap_or(1) as u64,
+            ]);
+        }
+        for id in TARGETS
+            .iter()
+            .map(|t| t.1)
+            .chain((0..SLOTS.len()).filter(|&id| !TARGETS.iter().any(|t| t.1 == id)))
+        {
+            adj_offsets[id] = total;
+            total += volume(&resolve(SLOTS[id], &env)?)?;
+        }
+        for &(name, id) in PASSES {
+            let kernel = driver.function(module, &CString::new(name).unwrap())?;
+            passes.push((kernel, volume(&resolve(SLOTS[id], &env)?)?));
+        }
+    }
+    let grad = if GRAD {
+        driver.alloc(total.max(count) * size)?
+    } else {
+        0
+    };
+    for (row, offset) in table.iter_mut().zip(adj_offsets) {
+        row[1] = grad + (offset * size) as u64;
+    }
+    let (data, bytes_meta): (*const c_void, usize) = if NETWORK {
+        (table.as_ptr().cast(), size_of_val(table.as_slice()))
+    } else {
+        (meta.as_ptr().cast(), meta.len() * 4)
+    };
+    let metadata = driver.alloc(bytes_meta)?;
+    call!(driver.cuMemcpyHtoD_v2(metadata, data, bytes_meta));
     let contributions = if COLLAPSE {
         driver.alloc(n * size)?
     } else {
@@ -216,6 +270,19 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
     let launch = |reset: bool| -> ResultOf<u64> {
         if reset {
             call!(driver.cuMemsetD32_v2(flag, 0, 1));
+        }
+        if total > 0 {
+            call!(driver.cuMemsetD32_v2(grad, 0, total * size / 4));
+        }
+        for &(kernel, len) in &passes {
+            if len > 0 {
+                driver.launch(
+                    kernel,
+                    len.div_ceil(256) as u32,
+                    256,
+                    [input, out, len as u64, flag, metadata, grad],
+                )?;
+            }
         }
         if let Some(Gemm(lib, handle)) = &blas
             && n > 0
@@ -273,6 +340,9 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
     let download = |ptr: u64, result: &mut [Scalar]| -> ResultOf<Scalar> {
         let mut bad = 0u32;
         call!(driver.cuMemcpyDtoH_v2((&raw mut bad).cast(), flag, 4));
+        if bad & 2 != 0 {
+            return Err("GPU derivative undefined at zero".into());
+        }
         if bad != 0 {
             return Err("non-finite GPU intermediate".into());
         }
@@ -335,8 +405,7 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
             transfers[4]
         );
     }
-    let tensor = Tensor::new(result_shape, result)?;
-    println!("⟨result: {tensor}⟩");
+    println!("{}", format_result(&inputs, result_shape, result)?);
     Ok(())
 }
 fn main() -> ResultOf<()> {

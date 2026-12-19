@@ -76,7 +76,8 @@ results. No approximation error bound is inferred.
 
 ## Supported graphs
 
-The GPU backend accepts one final result. Compatible elementwise operations
+The GPU backend accepts one final result or a record of gradients of one
+scalar loss. Compatible elementwise operations
 fuse into one PTX entry. Output-index alignment uses strides of zero for
 broadcast axes. Supported cases include:
 
@@ -88,6 +89,11 @@ broadcast axes. Supported cases include:
   and multiplication. The parameter can match the map shape or occur once
   with a trailing shape shared across leading axes. Each parameter lane
   sums its contributions in row order, even with `cuda-tree`.
+- Dense `Real` training graphs with rank-two matrix products, equal-shape
+  `+`, `-`, `×`, `/`, scalar literals, `sqrt`, `abs` and a final `sum`.
+  Return a gradient or a record of gradients for distinct entry inputs.
+  The dense path does not support broadcast parameters or batched products.
+  A differentiated `sqrt` or `abs` at zero fails, as on CPU.
 
 The CPU F32 subset additionally supports reshape, swaps, axis sums,
 `sign`, general contractions and batched products. AD, `exp`, normalization
@@ -133,11 +139,11 @@ inputs in signature order. After `ready`, each nonempty line gets one reply.
 | `get INDEX` | Read one input, indexed from zero. |
 | `set INDEX VALUES...` | Replace one input of the same size and invalidate cached results. |
 | `loss` | Return the scalar objective of a gradient program. |
-| `step COUNT RATE` | Update the `grad` target 1–10,000 times using a positive finite learning rate. |
+| `step COUNT RATE` | Update all returned `grad` targets 1–10,000 times using a positive finite learning rate. |
 | `quit` | Reply `bye` and release the context. |
 
 Each step computes `weights − rate × gradient` on the current batch.
-Use `set 0 ...` and `set 2 ...` to change features and targets while
+In the fit example use `set 0 ...` and `set 2 ...` to change features and targets while
 retaining the learned weights. The host submits launches; parameters,
 the backup, intermediate arrays and gradients stay on the GPU. Only a
 four-byte status flag comes back per `step` command. The final loss and
@@ -145,6 +151,48 @@ gradient are checked and cached for reuse. A non-finite calculation rolls
 back the whole command and returns `error: ...`; device failures can
 require restarting. State lasts only for the process lifetime. Use `get`
 before quitting to save learned values. `--bench` and `--session` are exclusive.
+
+## Train two matrices on XOR
+
+The [network](examples/gpu-mlp.tes) uses a smooth, bounded activation:
+
+```tessera
+train(x,w,v,target) ←
+  z ← x @ w
+  hidden ← z / ((1.0 + z²) → sqrt)
+  prediction ← hidden @ v
+  loss ← sum ((prediction - target)²)
+  ⟨ dw: grad(loss,w)
+    dv: grad(loss,v) ⟩
+```
+
+The [input](examples/gpu-xor.input) contains four rows `[a,b,1]`, two
+initial weight matrices and targets `[0,1,1,0]`. The constant feature
+provides the first layer's bias. Run from the repository root:
+
+```sh
+target/debug/tessera build examples/gpu-mlp.tes --target cuda-tree -o target/mlp
+target/mlp --session --dims n=4,d=3,h=3,k=1 <<EOF
+load $(cat examples/gpu-xor.input)
+loss
+step 500 0.05
+loss
+get 1
+get 2
+quit
+EOF
+```
+
+`run` returns `dw` and `dv` together. Both use the same forward values
+and reverse pass. Each step applies both updates before recomputing the
+loss and gradients. A numerical failure restores both matrices.
+
+Inspect the generated launches with `plan examples/gpu-mlp.tes --ptx-tree`.
+The compiler fuses the activation into one forward kernel and its reverse
+operations into another. It saves intermediate values in device memory.
+For `C = A @ B`, the reverse kernels accumulate `dC @ Bᵀ` and `Aᵀ @ dC`
+by changing read strides. Only paths to requested parameters need gradients.
+The host schedules launches and the GPU performs all tensor arithmetic.
 
 ## Verification
 
@@ -157,8 +205,11 @@ The first command needs no GPU. On Linux it builds both targets and checks
 the missing-driver diagnostic. The second also requires the GPU, cuBLAS
 and Lean. [Tests](tests/gpu.rs) compare generated executables with CPU
 results and exercise partial blocks, cancellation, overflow and empty input.
+They also check all 12 XOR parameters against centered finite differences
+and exercise rollback after a failed multi-parameter update.
 [Lean](verification/Gpu.lean) checks exact pairwise addition, shared-memory
-index bounds and progress of the block reduction. Floating-point equivalence,
+index bounds, progress of the block reduction and the exact local identity
+behind both matrix gradient contributions. Floating-point equivalence,
 the PTX generator, driver ABI and synchronization remain outside those proofs.
 
 [Measurements and reproduction commands](performance/gpu/README.md)

@@ -6,6 +6,23 @@ fn parse_values<'a>(words: impl Iterator<Item = &'a str>) -> ResultOf<Vec<Scalar
         .collect()
 }
 
+fn format_result(
+    inputs: &[(usize, Vec<usize>)],
+    shape: Vec<usize>,
+    values: Vec<Scalar>,
+) -> ResultOf<String> {
+    if !GRAD {
+        return Ok(format!("⟨result: {}⟩", Tensor::new(shape, values)?));
+    }
+    let mut fields = Vec::new();
+    let mut values = values.into_iter();
+    for &(name, id) in TARGETS {
+        let d = inputs[id].1.clone();
+        let data = values.by_ref().take(volume(&d)?).collect();
+        fields.push(format!("{name}: {}", Tensor::new(d, data)?));
+    }
+    Ok(format!("⟨{}⟩", fields.join(", ")))
+}
 struct Session<'a> {
     driver: &'a Driver,
     module: Handle,
@@ -59,8 +76,15 @@ impl Session<'_> {
         if !(1..=10000).contains(&count) || !rate.is_finite() || rate <= 0. {
             return Err("expected 1..10000 steps and a positive finite rate".into());
         }
-        let (ptr, n) = self.slice(TARGET)?;
-        let bytes = n * size_of::<Scalar>();
+        let mut params = Vec::new();
+        let mut bytes = 0;
+        for &(_, id) in TARGETS {
+            let (ptr, n) = self.slice(id)?;
+            if n > 0 {
+                params.push((ptr, n, bytes as u64));
+            }
+            bytes += n * size_of::<Scalar>();
+        }
         let driver = self.driver;
         let (update, backup) = match self.backup {
             Some(pair) => pair,
@@ -72,8 +96,8 @@ impl Session<'_> {
         };
         // Save the parameter once per command. A sticky error flag covers
         // every loss, gradient and update; only four bytes return to the host.
-        if bytes > 0 {
-            call!(driver.cuMemcpyDtoD_v2(backup, ptr, bytes));
+        for &(ptr, n, offset) in &params {
+            call!(driver.cuMemcpyDtoD_v2(backup + offset, ptr, n * size_of::<Scalar>()));
         }
         let cached = self.cached.take();
         let batch = || -> ResultOf<u64> {
@@ -82,18 +106,30 @@ impl Session<'_> {
                 None => launch(true)?,
             };
             for _ in 0..count {
-                driver.launch(
-                    update,
-                    n.div_ceil(256).max(1) as u32,
-                    256,
-                    [ptr, self.grad, n as u64, self.flag, 0, rate.to_bits()],
-                )?;
+                for &(ptr, n, offset) in &params {
+                    driver.launch(
+                        update,
+                        n.div_ceil(256).max(1) as u32,
+                        256,
+                        [
+                            ptr,
+                            self.grad + offset,
+                            n as u64,
+                            self.flag,
+                            0,
+                            rate.to_bits(),
+                        ],
+                    )?;
+                }
                 // Validate the updated parameters too. The next iteration
                 // consumes this gradient without another evaluation.
                 loss = launch(false)?;
             }
             let mut bad = 0u32;
             call!(driver.cuMemcpyDtoH_v2((&raw mut bad).cast(), self.flag, 4));
+            if bad & 2 != 0 {
+                return Err("derivative undefined at zero".into());
+            }
             if bad != 0 {
                 return Err("non-finite training operation".into());
             }
@@ -102,8 +138,8 @@ impl Session<'_> {
         match batch() {
             Ok(ptr) => self.cached = Some(ptr),
             Err(error) => {
-                if bytes > 0 {
-                    call!(driver.cuMemcpyDtoD_v2(ptr, backup, bytes));
+                for &(ptr, n, offset) in &params {
+                    call!(driver.cuMemcpyDtoD_v2(ptr, backup + offset, n * size_of::<Scalar>()));
                 }
                 return Err(format!("{error}; batch rolled back"));
             }
@@ -143,8 +179,7 @@ impl Session<'_> {
                         let ptr=match self.cached{Some(p)=>p,None=>launch(true)?};
                         download(ptr,&mut values)?;
                         if GRAD{self.cached=Some(ptr);}
-                        let result=Tensor::new(self.result_shape.clone(),values)?;
-                        Ok(format!("⟨result: {result}⟩"))
+                        format_result(&self.inputs,self.result_shape.clone(),values)
                     }
                     ("loss",None) if GRAD=>{
                         let ptr=match self.cached{Some(p)=>p,None=>launch(true)?};
