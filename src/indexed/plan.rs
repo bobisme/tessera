@@ -22,6 +22,9 @@ impl Reduction {
     // Validate the original expression, not its simplified polynomial.
     // A cancelled product or sum can still fail in the reference program.
     pub(super) fn interval(&self, lo: i64, hi: i64) -> Option<(i64, i64)> {
+        let same = |a: usize, b: usize| {
+            a == b || matches!((self.nodes[a],self.nodes[b]),(Op::Read(i),Op::Read(j)) if i==j)
+        };
         let mut ranges: Vec<(i64, i64)> = vec![];
         for &op in &self.nodes {
             let range = match op {
@@ -30,12 +33,7 @@ impl Reduction {
                     ranges[a].0.checked_add(ranges[b].0)?,
                     ranges[a].1.checked_add(ranges[b].1)?,
                 ),
-                Op::Sub(a, b)
-                    if a == b
-                        || matches!((self.nodes[a],self.nodes[b]),(Op::Read(i),Op::Read(j)) if i==j) =>
-                {
-                    (0, 0)
-                }
+                Op::Sub(a, b) if same(a, b) => (0, 0),
                 Op::Sub(a, b) => (
                     ranges[a].0.checked_sub(ranges[b].1)?,
                     ranges[a].1.checked_sub(ranges[b].0)?,
@@ -48,8 +46,7 @@ impl Reduction {
                         h.checked_mul(x)?,
                         h.checked_mul(y)?,
                     ];
-                    let square = a == b
-                        || matches!((self.nodes[a],self.nodes[b]),(Op::Read(i),Op::Read(j)) if i==j);
+                    let square = same(a, b);
                     let min = if square && l <= 0 && h >= 0 {
                         0
                     } else if square {

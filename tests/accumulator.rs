@@ -4,6 +4,123 @@ const PRODUCT: &str = include_str!("../examples/interaction.tes");
 const DIST: &str = include_str!("../examples/distance.tes");
 
 #[test]
+fn exhaustive_boundary_triples() {
+    let values = [
+        i64::MIN,
+        i64::MIN + 1,
+        -3_037_000_500,
+        -2_000_000_000,
+        -1,
+        0,
+        1,
+        2_000_000_000,
+        3_037_000_499,
+        i64::MAX,
+    ];
+    for src in [
+        PRODUCT,
+        DIST,
+        "f(x) ← ∑i x[i]",
+        "f(x) ← ∑i,j x[i]-x[j]",
+        "f(x) ← ∑i,j (x[i]-x[j])²-(x[i]-x[j])",
+        "f(x) ← ∑i,j x[i]²-x[j]²",
+        "f(x) ← ∑i,j (x[i]-x[j])*(x[j]-x[i])",
+        include_str!("../examples/moments.tes"),
+    ] {
+        let p = Program::parse(src).unwrap();
+        let plan = p.plan().unwrap();
+        for a in values {
+            for b in values {
+                for c in values {
+                    let xs = [a, b, c];
+                    let expected = p.reference(&xs);
+                    if let Ok(d) = plan.adaptive(&xs) {
+                        assert_eq!(Ok(d.values), expected, "{src} {xs:?}");
+                    } else {
+                        assert_eq!(p.run(&xs), expected, "{src} {xs:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn lean_rejects_an_extra_unit_of_positive_mass() {
+    let p = Program::parse(include_str!("../examples/moments.tes")).unwrap();
+    let mut proof = p.plan().unwrap().lean().unwrap();
+    proof.push_str("\n#print axioms Indexed.checkedField1\n");
+    let wrong = proof.replacen("18446744073709551614 + 1", "18446744073709551614 + 2", 1);
+    assert_ne!(proof, wrong);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Prefix.lean");
+    for (code, valid) in [(proof, true), (wrong, false)] {
+        std::fs::write(&file, code).unwrap();
+        let out = std::process::Command::new("lean")
+            .arg("-DwarningAsError=true")
+            .arg(&file)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.success(), valid, "{log}");
+        if valid {
+            assert!(!log.contains("sorryAx"));
+        } else {
+            assert!(log.contains("omega"), "{log}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "single-thread release timing trial"]
+fn sparse_outlier_trial() {
+    use std::{hint::black_box, time::Instant};
+    fn median(mut f: impl FnMut() -> i64) -> u128 {
+        black_box(f());
+        let mut times = [0; 9];
+        for t in &mut times {
+            let start = Instant::now();
+            black_box(f());
+            *t = start.elapsed().as_nanos();
+        }
+        times.sort_unstable();
+        times[4]
+    }
+    let p = Program::parse(DIST).unwrap();
+    let plan = p.plan().unwrap();
+    for n in [256usize, 1024, 4096, 100_000] {
+        let mut xs = vec![0i64; n];
+        xs[n / 2] = 6_000_000;
+        let expected = 2 * (n as i64 - 1) * 6_000_000i64.pow(2);
+        let adaptive = || plan.adaptive(black_box(&xs)).unwrap().values[0];
+        let rust = || {
+            let xs = black_box(&xs);
+            let mut sum = 0i128;
+            let mut energy = 0i64;
+            for &x in xs {
+                let d = x.checked_sub(xs[0]).unwrap();
+                sum += d as i128;
+                energy = energy.checked_add(d.checked_mul(d).unwrap()).unwrap();
+            }
+            i64::try_from(2 * (n as i128 * energy as i128 - sum * sum)).unwrap()
+        };
+        assert_eq!(adaptive(), expected);
+        assert_eq!(rust(), expected);
+        let direct = (n <= 1024).then(|| {
+            let reference = || p.reference(black_box(&xs)).unwrap()[0];
+            assert_eq!(reference(), expected);
+            median(reference)
+        });
+        println!(
+            "n={n} reference={direct:?} adaptive={}ns Rust={}ns",
+            median(adaptive),
+            median(rust)
+        );
+    }
+}
+
+#[test]
 fn selects_width_and_uses_signed_mass() {
     let p = Program::parse(PRODUCT).unwrap();
     let plan = p.plan().unwrap();

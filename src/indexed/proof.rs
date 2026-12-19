@@ -67,6 +67,16 @@ impl Plan<'_> {
                 answer.push("0".into());
             }
             let body = expr.last().unwrap();
+            let ordered = if pair {
+                format!("orderedPairs xs (fun x y => {body})")
+            } else {
+                format!("xs.map (fun x => {body})")
+            };
+            let bridge = if pair {
+                "orderedTotal"
+            } else {
+                "← total.eq_def"
+            };
             let normal = expanded.join(" + ");
             let result = answer.join(" + ");
             let rules = match (pair, expanded.len() > 1) {
@@ -86,7 +96,11 @@ theorem field{index} (xs : List Int) :
   rw [h]
   simp only [{rules}]
   <;> grind
-#print axioms field{index}"
+#print axioms field{index}
+
+theorem checkedField{index} (xs : List Int) (e : PrefixEvidence ({ordered})) :
+    checkedSum 0 ({ordered}) = some ({result}) := by
+  rw [safeSum e, {bridge}, field{index}]"
             )
             .unwrap();
             if field.centered {
