@@ -5,7 +5,7 @@ use tessera::indexed::Program;
 fn main() {
     let mut seed = std::env::args().nth(1).unwrap().parse::<u64>().unwrap();
     println!(
-        "family\tshape\tn\treusable\tplan_ns\tauto_ns\treuse_ns\tflat_moments_ns\texisting_ns"
+        "family\tshape\tn\treusable\tplan_ns\tauto_ns\treuse_ns\tflat_moments_ns\texisting_ns\tpowers_ns"
     );
     for (family, source) in [
         ("spread", "f(x) ← ∑i,j (x[i]-x[j])²"),
@@ -21,7 +21,12 @@ fn main() {
             ("five", (-2..=2).collect()),
             ("wide", (-17..=17).collect()),
         ] {
-            for n in [64, 4096] {
+            let lengths: &[usize] = if std::env::args().nth(2).as_deref() == Some("--long") {
+                &[131072]
+            } else {
+                &[64, 4096]
+            };
+            for &n in lengths {
                 let xs = (0..n)
                     .map(|_| {
                         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -45,13 +50,14 @@ fn main() {
                         0 => p.windows(x, w).unwrap(),
                         1 => plan.as_ref().unwrap().windows(x).unwrap(),
                         2 => moments.windows(x, w).unwrap(),
+                        4 => p.plan().unwrap().power_windows(x, w).unwrap(),
                         _ => old.windows(x, w).unwrap().into_iter().flatten().collect(),
                     }
                 };
-                let mut times: [Vec<u128>; 4] = Default::default();
+                let mut times: [Vec<u128>; 5] = Default::default();
                 for round in 0..11 {
-                    for j in 0..4 {
-                        let i = (round + j) % 4;
+                    for j in 0..5 {
+                        let i = (round + j) % 5;
                         if i == 1 && plan.is_none() {
                             continue;
                         }

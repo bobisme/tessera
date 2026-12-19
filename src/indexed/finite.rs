@@ -69,23 +69,21 @@ impl Program {
         if xs.len() < width {
             return Ok(vec![]);
         }
-        // Avoid building a class matrix for short runs and cheap moment
-        // updates. A failed magnitude guard can still admit a finite plan.
+        // A class matrix and projection search rarely pay for themselves
+        // on short streams. A failed guard can still admit a finite plan.
         let moments = self.plan();
         if let Some(p) = &moments
-            && (xs.len() - width < 256 || p.max_power <= 2)
-            && p.safe(width, plan::magnitude(xs))
+            && (xs.len() - width < 65_536 || p.max_power <= 2)
+            && let Some(values) = p.power_windows(xs, width)
         {
-            return Ok(p.pair_windows(xs, width));
+            return Ok(values);
         }
         let fuel = xs.len().min(2_000_000);
         if let Some(plan) = self.observed_windows(xs, width, fuel) {
             return plan.windows(xs);
         }
-        if let Some(p) = moments
-            && p.safe(width, plan::magnitude(xs))
-        {
-            return Ok(p.pair_windows(xs, width));
+        if let Some(values) = moments.and_then(|p| p.power_windows(xs, width)) {
+            return Ok(values);
         }
         self.ordered_windows(xs, width)
     }
@@ -190,6 +188,18 @@ impl Program {
 }
 
 impl Plan<'_> {
+    /// Flat shared-power baseline for a single ordered pair field.
+    /// None requests fallback when shape or magnitude cannot be certified.
+    pub fn power_windows(&self, xs: &[i64], width: usize) -> Option<Vec<i64>> {
+        if width == 0 || self.fields.len() != 1 || self.fields[0].axes != 2 {
+            return None;
+        }
+        if width > xs.len() {
+            return Some(vec![]);
+        }
+        self.safe(width, plan::magnitude(xs))
+            .then(|| self.pair_windows(xs, width))
+    }
     // Caller checked one pair field, a complete window and the source
     // bound. Share the power ladder across all terms and emit flat scores.
     fn pair_windows(&self, xs: &[i64], width: usize) -> Vec<i64> {

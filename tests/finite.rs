@@ -30,6 +30,12 @@ const ENERGY: &str = "f(x) ← ∑i,j x[i]²*x[j]²";
 const SPREAD: &str = "f(x) ← ∑i,j (x[i]-x[j])²";
 #[test]
 fn automatic_windows_preserve_source_order() {
+    let eighth = Program::parse(EIGHTH).unwrap();
+    let long = (0..66_000).map(|i| i % 3 - 1).collect::<Vec<_>>();
+    assert_eq!(
+        eighth.windows(&long, 15).unwrap(),
+        eighth.plan().unwrap().power_windows(&long, 15).unwrap()
+    );
     for src in [SPREAD, ENERGY, EIGHTH, "f(x) ← ∑i,j x[i]*x[j]-x[i]*x[j]"] {
         let p = Program::parse(src).unwrap();
         assert!(p.windows(&[], 0).is_err());
