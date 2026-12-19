@@ -1,4 +1,30 @@
 use tessera::indexed::Program;
+#[test]
+#[ignore = "requires Lean"]
+fn certified_state_and_mutation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Slide.lean");
+    for source in [F, "f(x) ← ∑i,j (x[i]-x[j])²", "f(x) ← ∑i,j x[i]-x[j]"] {
+        let p = Program::parse(source).unwrap();
+        let proof = p.discover_windows(256).unwrap().lean().unwrap();
+        let wrong = proof.replace("= some (0", "= some (1");
+        assert_ne!(proof, wrong);
+        for (text, ok) in [(proof, true), (wrong, false)] {
+            std::fs::write(&path, text).unwrap();
+            let output = std::process::Command::new("lean")
+                .arg("-DwarningAsError=true")
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.success(),
+                ok,
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+        }
+    }
+}
 const F: &str = "f(x) ← ∑i,j x[i]*x[j] + x[i]²*x[j] + x[i]*x[j]² + x[i]²*x[j]²";
 #[test]
 fn discover_without_factored_source() {

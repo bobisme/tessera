@@ -133,6 +133,29 @@ impl Program {
 }
 
 impl WindowState<'_> {
+    pub fn lean(&self) -> Result<String, String> {
+        let coordinate = |k| {
+            if k == 0 {
+                return "(total xs (fun _ => 1))".to_owned();
+            }
+            let terms = self.basis.features[&k]
+                .iter()
+                .map(|(i, c)| format!("({c}) * (x ^ {i})"))
+                .collect::<Vec<_>>();
+            format!("(total xs (fun x => {}))", terms.join(" + "))
+        };
+        let mut expr = String::from("0");
+        for (&(i, j), &c) in &self.basis.readout {
+            write!(expr, " + ({c}) * {} * {}", coordinate(i), coordinate(j)).unwrap();
+            if expr.len() > 16384 {
+                return Err("sliding proof term too large".into());
+            }
+        }
+        self.plan.lean_with_state(Some((
+            &expr,
+            self.basis.features.values().any(|f| f.len() > 1),
+        )))
+    }
     pub fn lanes(&self) -> usize {
         self.basis.features.len()
     }

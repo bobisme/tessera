@@ -18,7 +18,16 @@ impl Plan<'_> {
     /// Export the original expression and the actual normalized coefficients.
     /// Keep the pre-symmetry terms for the pointwise equality.
     pub fn lean(&self) -> Result<String, String> {
+        self.lean_with_state(None)
+    }
+    pub(super) fn lean_with_state(&self, state: Option<(&str, bool)>) -> Result<String, String> {
         let mut out = include_str!("../../verification/Indexed.lean").to_owned();
+        if state.is_some() {
+            out.push_str(
+                include_str!("../../verification/Sliding.lean")
+                    .trim_start_matches("import Indexed"),
+            );
+        }
         out.push_str("\nnamespace Indexed\n");
         for (index, ((_, r), field)) in self.program.fields.iter().zip(&self.fields).enumerate() {
             let mut expr: Vec<String> = vec![];
@@ -112,6 +121,24 @@ theorem checkedField{index} (xs : List Int) (e : PrefixEvidence ({ordered})) :
   rw [safeSum e, {bridge}, field{index}]"
             )
             .unwrap();
+            if let Some((candidate, combined)) = state {
+                let finish = if field.terms.is_empty() {
+                    ""
+                } else if combined {
+                    "\n  simp only [totalAdd, scale]\n  <;> grind"
+                } else {
+                    "\n  simp only [scale]\n  <;> grind"
+                };
+                writeln!(
+                    out,
+                    "
+theorem discovered (xs : List Int) (e : PrefixEvidence ({ordered})) :
+    checkedSum 0 ({ordered}) = some ({candidate}) := by
+  rw [checkedField{index} xs e]{finish}
+#print axioms discovered"
+                )
+                .unwrap();
+            }
             if field.centered {
                 let shift = |s: &str| s.replace("(x ^", "((x-c) ^").replace("(y ^", "((y-c) ^");
                 let shifted = shift(&normal);
