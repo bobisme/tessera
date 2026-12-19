@@ -377,5 +377,6 @@ Tessera is a research prototype. The verified programming workflow covers suppor
 - [Discovering identities](performance/laws/README.md) — distinguish two answers to a spread specification, infer a formula from observations and prove it in Lean.
 - [Structural transfer](performance/structure/README.md) — use scaling and symmetry to recover new coefficients, then compare with the same rule without training.
 - [Composing learned laws](performance/composition/README.md) — swap two training libraries and measure how relevant experience changes discovery.
+- [Choosing observations](performance/active/README.md) — distinguish competing formulas and challenge guesses that fit only two answers.
 - [Performance experiments](performance/README.md) — indexed reductions, native compilation and [50 programs paired with Rust implementations](performance/frozen/README.md).
 - [Early brainstorm](notes/brainstorm.md) and [ergonomics corpus](corpus/README.md) — the original questions and the tasks shaping the language.

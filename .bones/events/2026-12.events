@@ -1409,3 +1409,19 @@
 1797722592168241	tessera-dni	itc:AQ		item.move	bn-1tgm	{"state":"doing"}	blake3:yWwsIfkjUjefmKvCvXpjFJKA3sGcAPlojTlDnZPo0Dw
 1797722592174864	tessera-dni	itc:AQ		item.assign	bn-1tgm	{"action":"assign","agent":"tessera-dni"}	blake3:-2h4dppTrmy1tFRcwYyGEJ1G2eNm54OSSXi8DssfP-0
 1797722880309922	tessera-dni	itc:AQ		item.move	bn-1tgm	{"reason":"Indexed retrieval matched all 136 timed reports and 220 original decisions. Second draw median time reductions 77% for A and 14% for B; all 44 source proof runs passed.","state":"done"}	blake3:9WA5_P1aHU1b_VqWvcNGdl0rGy8GNu4F8wXQUvWIscQ
+1797723109832579	tessera-dni	itc:AQ		item.create	bn-3fdf	{"kind":"goal","title":"Active discovery: choose informative observations to distinguish competing learned formulas"}	blake3:JsPp-ILt8OkEerPDNqPSg2T21ZsUFD3fNoveltu4ZiA
+1797723129080571	tessera-dni	itc:AQ		item.move	bn-3fdf	{"state":"doing"}	blake3:e1fW83hX2jEbQPOAOKNvGv6g8fSsD6mDuNXV5duB5xI
+1797723129084421	tessera-dni	itc:AQ		item.assign	bn-3fdf	{"action":"assign","agent":"tessera-dni"}	blake3:Ah58s8KbgDq2AeblcFiznI9wd8lsqIbZ4_G_xAFvuXM
+1797723129231835	tessera-dni	itc:AQ		item.create	bn-6knv	{"kind":"task","parent":"bn-3fdf","title":"Implement bounded adaptive pair search with explicit ambiguity and query traces"}	blake3:N54Nifs962Ijdd4rBnSloHadMkBmVzXBxBhwq1s70MY
+1797723129246393	tessera-dni	itc:AQ		item.create	bn-2m6z	{"kind":"task","parent":"bn-3fdf","title":"Freeze matched fixed controls, score new inputs and verify every accepted formula in Lean"}	blake3:BOCe1MAV7q1T5FtV-w1TDpRrb_syRnLUTce2DmIDUeo
+1797723150449941	tessera-dni	itc:AQ		item.move	bn-6knv	{"state":"doing"}	blake3:-tNy9oTYFBJHa0WFYSSwathuTlFmh3_At0Xw80-0X3Y
+1797723150454746	tessera-dni	itc:AQ		item.assign	bn-6knv	{"action":"assign","agent":"tessera-dni"}	blake3:fKZmn3pkrRRMP3IgYJCuIsdOLxwCEno9c5nG2TQLb0o
+1797723291645708	tessera-dni	itc:AQ		item.move	bn-2m6z	{"state":"doing"}	blake3:vpUD_koFbUCTXT6oxPgtFX5J83PNv4tHD8ToWVPmfTg
+1797723291654456	tessera-dni	itc:AQ		item.assign	bn-2m6z	{"action":"assign","agent":"tessera-dni"}	blake3:B1qakUelqqfXLr-982l-O-bGRKBVh3Z7StpohB3Jwco
+1797723337487696	tessera-dni	itc:AQ		item.move	bn-6knv	{"reason":"Opening probes of full pair rank, exact fitting, merged polynomial hypotheses, collision-minimizing adaptive questions and honest unresolved results. Tested against all 16 original combinations.","state":"done"}	blake3:mmBnLgw6PnUMXuLjkjOUsaOBNSlC-huZHfFUyIC79m4
+1797723460891097	tessera-dni	itc:AQ		item.create	bn-b41r	{"kind":"task","parent":"bn-3fdf","title":"Test a third independent observation against premature two-point fits and expose a runnable trace"}	blake3:5KiYxL9eNN8C7RwjYBzE08QkGGV9vabwoyFm2Cxuv54
+1797723469724799	tessera-dni	itc:AQ		item.move	bn-b41r	{"state":"doing"}	blake3:oizs7Gkq9175exrQztb-XoUiI-XlL3Dd0-u4B3Vt6nY
+1797723469728508	tessera-dni	itc:AQ		item.assign	bn-b41r	{"action":"assign","agent":"tessera-dni"}	blake3:F9BrQjVA-G3gRjoYxYVvHg6uTk6jqkuITmqhyr8mJWw
+1797723504110635	tessera-dni	itc:AQ		item.move	bn-2m6z	{"reason":"Both matched draws: active 41 observations, fixed 42, indexed 96; sole adaptive gain repeated. All 32 source proof runs passed; recorded rejected guesses.","state":"done"}	blake3:88-7gRNAi0JcyhL1SVwKmbF_8JKH5rl7EOUFu1Aa6yE
+1797723640708218	tessera-dni	itc:AQ		item.move	bn-b41r	{"reason":"Third probe caught 7/7 replay and 5/5 new false fits with unchanged correct results. New draw matched cost 48 vs 42 probes. Runnable example shows both decisions.","state":"done"}	blake3:c9Vxm4naBc26hDpLQ4VmTH2PLic1jyVHM8-AFicxfUQ
+1797723640712921	tessera-dni	itc:AQ		item.move	bn-3fdf	{"reason":"auto-completed: all children of bn-3fdf are done","state":"done"}	blake3:txjDBMqPLDmJte078cNISI_fLqzfEZ3YWl2B79Ct7XY
