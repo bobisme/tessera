@@ -35,6 +35,11 @@ impl Conjecture {
             kernel.push("0 * (x ^ 1) * (y ^ 1)".into());
             result.push("0".into());
         }
+        let rules = if kernel.len() > 1 {
+            "pairsAdd, separate"
+        } else {
+            "separate"
+        };
         let kernel = kernel.join(" + ");
         let result = result.join(" + ");
         text += &format!(
@@ -49,7 +54,7 @@ theorem identity (xs : List Int) : pairs xs target = {result} := by
     unfold target
     grind
   rw [localPairs target (fun x y => {kernel}) h]
-  simp only [pairsAdd, separate]
+  simp only [{rules}]
   <;> grind
 theorem checkedIdentity (xs : List Int) (e : PrefixEvidence (orderedPairs xs target)) :
     checkedSum 0 (orderedPairs xs target) = some ({result}) := by

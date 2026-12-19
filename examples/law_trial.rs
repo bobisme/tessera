@@ -1,0 +1,108 @@
+//! Calibrate a book or score a file of independently supplied indexed tasks.
+use std::{env, fs, hint::black_box, path::Path, process::Command, time::Instant};
+use tessera::indexed::{LawBook, Program};
+
+fn main() -> Result<(), String> {
+    let args = env::args().collect::<Vec<_>>();
+    let train = args[1] == "train";
+    assert!(train || args[1] == "exam");
+    let out = Path::new(&args[3]);
+    fs::create_dir(out).unwrap();
+    let mut book = if train {
+        LawBook::default()
+    } else {
+        LawBook::load(&fs::read_to_string(&args[4]).unwrap())?
+    };
+    let cold = LawBook::default();
+    let cases = fs::read_to_string(&args[2]).unwrap();
+    println!(
+        "case\tarm\tbudget\tobservations\ttransfer\trejected\tsearch_ns\tstatus\tlean_ms\trun_ns\tformula"
+    );
+    for (id, source) in cases.lines().enumerate() {
+        let p = Program::parse(source)?;
+        let xs = (0..256)
+            .map(|i| (i * 17 + i * i * 3) % 7 - 3)
+            .collect::<Vec<i64>>();
+        let expected = p.reference(&xs)?;
+        let arms = if train {
+            &[("train", 64)][..]
+        } else {
+            &[("cold", 16), ("warm", 16), ("cold", 64), ("warm", 64)][..]
+        };
+        let mut seen = Vec::new();
+        for &(arm, budget) in arms {
+            let b = if arm == "warm" { &book } else { &cold };
+            let discover = || b.discover(budget, |x| p.reference(x).map(|v| v[0]));
+            let report = discover()?;
+            let time = Instant::now();
+            for _ in 0..50 {
+                black_box(discover()?);
+            }
+            let ns = time.elapsed().as_nanos() / 50;
+            print!(
+                "{}\t{arm}\t{budget}\t{}\t{}\t{}\t{ns}\t",
+                id + 1,
+                report.observations,
+                report.transferred,
+                report.rejected
+            );
+            let Some(law) = report.conjecture else {
+                println!("none\t-\t-\t-");
+                continue;
+            };
+            let Some(plan) = law.compile(&p) else {
+                println!("mismatch\t-\t-\t{}", law.formula());
+                continue;
+            };
+            let proof = law.lean(&p)?;
+            let (ok, ms) = if let Some((_, ok)) = seen.iter().find(|(text, _)| text == &proof) {
+                (*ok, "same".to_string())
+            } else {
+                let path = out.join(format!("Proof{}_{arm}{budget}.lean", id + 1));
+                fs::write(&path, &proof).unwrap();
+                let time = Instant::now();
+                let result = Command::new("timeout")
+                    .args(["30", "lean", "-DwarningAsError=true"])
+                    .arg(&path)
+                    .output()
+                    .unwrap();
+                let ms = time.elapsed().as_millis();
+                let ok = result.status.success();
+                seen.push((proof, ok));
+                if !ok {
+                    fs::write(
+                        path.with_extension("log"),
+                        [result.stdout, result.stderr].concat(),
+                    )
+                    .unwrap();
+                }
+                (ok, ms.to_string())
+            };
+            if !ok {
+                println!("proof-failed\t{ms}\t-\t{}", law.formula());
+                if train {
+                    return Err("training proof failed".into());
+                }
+                continue;
+            }
+            let run = || {
+                plan.fast(black_box(&xs))
+                    .unwrap_or_else(|| p.reference(&xs).unwrap())
+            };
+            assert_eq!(run(), expected);
+            let start = Instant::now();
+            for _ in 0..100 {
+                black_box(run());
+            }
+            let run_ns = start.elapsed().as_nanos() / 100;
+            println!("pass\t{ms}\t{run_ns}\t{}", law.formula());
+            if train {
+                book.learn(&law, &p)?;
+            }
+        }
+    }
+    if train {
+        fs::write(out.join("book.json"), book.save()).unwrap();
+    }
+    Ok(())
+}
