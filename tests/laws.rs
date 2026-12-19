@@ -1,6 +1,38 @@
 use tessera::indexed::{LawBook, Program};
 
 #[test]
+#[ignore = "requires Lean"]
+fn proof_from_properties_and_rejection() {
+    let p = Program::parse("f(x) ← ∑i,j x[i]²-x[i]*x[j]").unwrap();
+    let law = LawBook::default()
+        .discover(64, |x| p.reference(x).map(|v| v[0]))
+        .unwrap()
+        .conjecture
+        .unwrap();
+    let other = Program::parse("f(x) ← ∑i,j (x[i]-x[j])²").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Proof.lean");
+    for (src, ok) in [
+        (law.lean_spread(), true),
+        (law.lean(&p).unwrap(), true),
+        (law.lean(&other).unwrap(), false),
+    ] {
+        std::fs::write(&file, src).unwrap();
+        let out = std::process::Command::new("lean")
+            .arg("-DwarningAsError=true")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            ok,
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+}
+
+#[test]
 fn observations_recover_interactions() {
     for src in [
         "f(x) ← ∑i,j (x[i]-x[j])²",

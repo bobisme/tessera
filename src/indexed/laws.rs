@@ -1,6 +1,7 @@
 //! Infer identities from evaluations without access to syntax or coefficients.
 use super::{Program, plan::Terms};
 use std::collections::BTreeMap;
+mod evidence;
 
 const DEGREE: usize = 10;
 type Shape = Vec<(usize, usize, i64)>;
