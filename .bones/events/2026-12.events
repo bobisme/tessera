@@ -449,3 +449,5 @@
 1797670010302191	tessera-dni	itc:AQ		item.move	bn-18b	{"state":"doing"}	blake3:e_ZIwu0-4X5jEmZNs0oZdmSqFgnnEgUJugzx19oelYI
 1797670010314522	tessera-dni	itc:AQ		item.assign	bn-18b	{"action":"assign","agent":"tessera-dni"}	blake3:E_Z7EGLBdhoDF8nv--GnPhwiColPE-ZSAGGXmCmk8JI
 1797670090876533	tessera-dni	itc:AQ		item.move	bn-32t	{"reason":"Generated slot-independent universal strict selection lemmas; cached closed terms by exact script and replayed via kernel-checked addDeclCore in a fresh environment. 26-graph synthesis test passed.","state":"done"}	blake3:sCwhjBd1-iPfE33NmZl8FkJVyYJyGCsXkArLZSmicZY
+1797670283130552	tessera-dni	itc:AQ		item.move	bn-18b	{"reason":"21 quota edits: 44.0 ms inline, 47.8 ms misses, 39.4 ms hits. Verified partial reuse, kernel replay, failed link rollback, client isolation and independent exports. 126 release tests passed including Lean, formatting and Clippy clean.","state":"done"}	blake3:Mzpna0fJfuCGfap357TJeRgM4z0c3GoqJHZMBltI1vc
+1797670283133927	tessera-dni	itc:AQ		item.move	bn-14f	{"reason":"auto-completed: all children of bn-14f are done","state":"done"}	blake3:Fad8P60KnEROQIQJmhxquJcHLpfnVDmN3fYQNb6wLz0
