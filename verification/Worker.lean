@@ -73,7 +73,8 @@ def addProof (env : Environment) (name : Name) (type value : Expr) : Except Stri
 def replay (env : Environment) (data : Array Json) : Except String Environment := do
   let pair := data.size == 7 && data[6]! == .str "pair"
   let report := data.size == 6 && data[5]! == .str "report"
-  unless data.size == 3 || data.size == 5 || pair || report do throw "invalid graph request"
+  let quantile := data.size == 6 && data[5]! == .str "quantile"
+  unless data.size == 3 || data.size == 5 || pair || report || quantile do throw "invalid graph request"
   let out ← quoteList field data[0]!
   let xs ← quoteList node data[1]!
   let ys ← quoteList node data[2]!
@@ -97,6 +98,14 @@ def replay (env : Environment) (data : Array Json) : Except String Environment :
   let proof := mkApp6 (mkConst ``StableTop.Graph.checked) xs ys out ops store refl
   let checked ← addProof env `tesseraProof0 (bind mkForall eq) (bind mkLambda proof)
   if data.size == 3 then return checked
+  if quantile then
+    let .arr #[num,den] := data[3]! | throw "invalid fraction"
+    let p := toExpr (← num.getNat?)
+    let q := toExpr (← den.getNat?)
+    let u := toExpr (← data[4]!.getBool?)
+    let spec := mkApp5 (mkConst ``Quantile.Certified) p q u out ys
+    let result := mkApp6 (mkConst ``Quantile.certified) p q u out ys refl
+    return ← addProof checked `tesseraProof1 spec result
   if report then
     let n := toExpr (← data[3]!.getNat?)
     let gs ← quoteList metric data[4]!
@@ -197,7 +206,8 @@ def main : IO Unit := do
     let diagnostics ← messages.toList.mapM (·.toString)
     output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
       ("pair", toJson pair),
-      ("report", toJson (match request with | .ok (.arr a) => a.size == 6 | _ => false)),
+      ("report", toJson (match request with | .ok (.arr a) => a.size == 6 && a[5]! == Json.str "report" | _ => false)),
+      ("quantile", toJson (match request with | .ok (.arr a) => a.size == 6 && a[5]! == Json.str "quantile" | _ => false)),
       ("rules", Json.mkObj rules), ("direct", toJson direct),
       ("reused", toJson hits), ("branches", toJson total),
       ("diagnostics", toJson diagnostics)]).compress

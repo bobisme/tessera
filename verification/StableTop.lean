@@ -1198,6 +1198,124 @@ theorem certified {out : Fields} {xs ys : List Node} {gs : Goals} (minLength : N
   exact same _ _ h
 
 end Report
+
+namespace Quantile
+
+def below (v x : Int) := decide (x < v)
+def above (v x : Int) := decide (v < x)
+
+-- The specification mentions neither sorting nor indexing.
+def Holds (p q : Nat) (upper : Bool) (xs : List Int) (v : Int) : Prop :=
+  v ∈ xs ∧
+  xs.countP (below v) * q + (if upper then 0 else 1) ≤ p * xs.length ∧
+  xs.countP (above v) * q + (if upper then 1 else 0) ≤ (q-p) * xs.length
+
+theorem cover (a b : Int) (h : a < b) (xs : List Int) :
+    xs.length ≤ xs.countP (above a) + xs.countP (below b) := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih => simp [List.countP_cons, above, below] at *; split <;> split <;> omega
+
+theorem unique (p q : Nat) (hp : p < q) (u : Bool) (xs : List Int)
+    (a b : Int) (ha : Holds p q u xs a) (hb : Holds p q u xs b) : a = b := by
+  have stop : ∀ x y, Holds p q u xs x → Holds p q u xs y → ¬ x < y := by
+    intro x y hx hy lt
+    have h := Nat.mul_le_mul_right q (cover x y lt xs)
+    rw [Nat.add_mul, Nat.mul_comm xs.length] at h
+    have eq : (q-p)*xs.length + p*xs.length = q*xs.length := by
+      rw [← Nat.add_mul, Nat.sub_add_cancel (Nat.le_of_lt hp)]
+    have := hx.2.2
+    have := hy.2.1
+    cases u <;> simp_all only [Bool.false_eq_true, ↓reduceIte] <;> omega
+  exact Int.le_antisymm (Int.le_of_not_gt (stop b a hb ha)) (Int.le_of_not_gt (stop a b ha hb))
+
+def index (p q : Nat) (u : Bool) (n : Nat) := (p*n - (if u then 0 else 1)) / q
+
+theorem ranked (p q : Nat) (u : Bool) (hp : 0 < p) (hq : p < q)
+    (xs : List Int) (hn : 0 < xs.length) :
+    ∃ v, (xs.mergeSort ascending)[index p q u xs.length]? = some v ∧ Holds p q u xs v := by
+  let ys := xs.mergeSort ascending
+  have perm : ys.Perm xs := List.mergeSort_perm _ _
+  have ord : ys.Pairwise (· ≤ ·) := by
+    have tr : ∀ a b c, ascending a b → ascending b c → ascending a c := by
+      simp [ascending]; intros; omega
+    have tot : ∀ a b, (ascending a b || ascending b a) = true := by
+      simp [ascending]; intros; omega
+    simpa [ascending] using List.pairwise_mergeSort tr tot xs
+  let k := index p q u xs.length
+  have small := Nat.mul_lt_mul_of_pos_right hq hn
+  have pos := Nat.mul_pos hp hn
+  have hk : k < ys.length := by
+    rw [perm.length_eq]
+    unfold k index
+    apply (Nat.div_lt_iff_lt_mul (by omega)).mpr
+    rw [Nat.mul_comm xs.length]; omega
+  let v := ys[k]
+  refine ⟨v, List.getElem?_eq_getElem hk, perm.mem_iff.mp (List.getElem_mem hk), ?_⟩
+  have cut : ys.take k ++ v :: ys.drop (k+1) = ys := by
+    rw [← List.drop_eq_getElem_cons hk, List.take_append_drop]
+  have sorted := cut.symm ▸ ord -- split at the candidate
+  rw [List.pairwise_append, List.pairwise_cons] at sorted
+  have left : (ys.take k).countP (above v) = 0 := by
+    apply List.countP_eq_zero.mpr
+    intro x hx
+    have := sorted.2.2 x hx v (by simp)
+    simp [above]; omega
+  have right : (ys.drop (k+1)).countP (below v) = 0 := by
+    apply List.countP_eq_zero.mpr
+    intro x hx
+    have := sorted.2.1.1 x hx
+    simp [below]; omega
+  have lo : xs.countP (below v) ≤ k := by
+    rw [← perm.countP_eq, ← cut, List.countP_append, List.countP_cons, right]
+    simpa [below, List.length_take, Nat.min_eq_left (Nat.le_of_lt hk)] using
+      (List.countP_le_length (l := ys.take k) (p := below v))
+  have hi : xs.countP (above v) ≤ xs.length - (k+1) := by
+    rw [← perm.countP_eq, ← cut, List.countP_append, List.countP_cons, left]
+    simpa [above, perm.length_eq] using
+      (List.countP_le_length (l := ys.drop (k+1)) (p := above v))
+  have low := Nat.mul_le_mul_right q lo
+  have high := Nat.mul_le_mul_right q hi
+  rw [Nat.sub_mul, Nat.mul_comm xs.length, Nat.add_mul, Nat.one_mul] at high
+  have floor : k*q ≤ p*xs.length - (if u then 0 else 1) := Nat.div_mul_le_self _ _
+  have ceil : p*xs.length - (if u then 0 else 1) < (k+1)*q :=
+    (Nat.div_lt_iff_lt_mul (by omega)).mp (Nat.lt_succ_self k)
+  rw [Nat.add_mul, Nat.one_mul] at ceil
+  rw [Nat.sub_mul]
+  cases u <;> simp only [Bool.false_eq_true, ↓reduceIte] at floor ceil ⊢ <;> omega
+
+def tag (p q : Nat) (u : Bool) := 16 + 2*(10*p+q) + (if u then 1 else 0)
+
+def ops : Ops
+  | t, .vec xs, _ =>
+    let a := (t-16)/2
+    ((xs.mergeSort ascending)[index (a/10) (a%10) (decide (t%2=1)) xs.length]?).map Value.integer
+  | _, _, _ => none
+
+def Certified (p q : Nat) (u : Bool) (out : Fields) (nodes : List Node) : Prop :=
+  ∀ xs : List Int, 0 < xs.length →
+    ∃ v, run ops out 1 (initial xs) nodes = some [("result".toUTF8.data.toList.map UInt8.toNat, .integer v)] ∧
+      Holds p q u xs v ∧ ∀ w, Holds p q u xs w → v = w
+
+theorem certified (p q : Nat) (u : Bool) (out : Fields) (nodes : List Node)
+    (h : decide (0 < p ∧ p < q ∧ q < 10 ∧
+      out = [([114,101,115,117,108,116],1)] ∧ nodes = [.op (tag p q u) 0 0]) = true) :
+    Certified p q u out nodes := by
+  obtain ⟨hp,hq,limit,rfl,rfl⟩ := of_decide_eq_true h
+  intro xs hn
+  obtain ⟨v,hv,ok⟩ := ranked p q u hp hq xs hn
+  refine ⟨v, ?_, ok, fun w hw => unique p q hq u xs v w ok hw⟩
+  have a : (tag p q u - 16)/2/10 = p := by unfold tag; split <;> omega
+  have b : (tag p q u - 16)/2%10 = q := by unfold tag; split <;> omega
+  have d : decide (tag p q u % 2 = 1) = u := by
+    cases u <;> simp [tag] <;> omega
+  have op : step ops (initial xs) (.op (tag p q u) 0 0) = some (.integer v) := by
+    simp only [step, initial, ↓reduceIte, ops, a, b, d, hv]
+    rfl
+  rw [run, op]
+  rfl
+
+end Quantile
 end Graph
 
 end StableTop
