@@ -1,0 +1,5 @@
+energy(xs) ← ∑i xs[i]²
+distance(xs) ← ∑i,j (xs[i] - xs[j])²
+pairProduct(xs) ← ∑i,j xs[i] × xs[j]
+report(xs) ←
+  ⟨energy: energy(xs) ∥ distance: distance(xs) ∥ product: pairProduct(xs)⟩

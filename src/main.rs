@@ -419,7 +419,35 @@ fn execute() -> Result<String, String> {
         return Err(usage.into());
     }
     let path = &args[1];
-    let graph = load(path)?;
+    let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    if source.contains('∑') && source.contains('[') {
+        let program =
+            tessera::indexed::Program::parse(&source).map_err(|e| format!("{path}: {e}"))?;
+        let arg = args.get(2).map(String::as_str);
+        return match args[0].as_str() {
+            "run" | "inspect" => {
+                let xs = read_input(arg.unwrap_or("-"))?;
+                if args[0] == "inspect" {
+                    Ok(format!(
+                        "{}{}",
+                        program.inspect(),
+                        program.render(&program.reference(&xs)?)
+                    ))
+                } else {
+                    Ok(program.render(&program.run(&xs)?))
+                }
+            }
+            "plan" => match (program.plan(), arg) {
+                (Some(p), None) => Ok(p.explain()),
+                (Some(p), Some("--rust")) => Ok(p.rust()),
+                (Some(p), Some("--lean")) => p.lean(),
+                (None, None) => Ok("Checked reference: expansion exceeds limits".into()),
+                _ => Err("no such indexed export for this program".into()),
+            },
+            _ => Err("unsupported command for indexed reductions".into()),
+        };
+    }
+    let graph = tessera::parse(&source).map_err(|e| format!("{path}: {e}"))?;
     let ui = Terminal::stdout();
     if args[0] == "certify" {
         let fresh = match args.get(2).map(String::as_str) {

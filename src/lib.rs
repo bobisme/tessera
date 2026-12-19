@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 mod check;
 mod contract;
+pub mod indexed;
 mod inference;
 pub use inference::spec::{
     Discovery, Kept, Learned, Library, RankCost, Repair, SearchStats, Specification, Synthesis,
