@@ -140,7 +140,7 @@ impl Guide {
             && spec
                 .contracts
                 .iter()
-                .any(|c| c.predicate == DistinctCount(k))
+                .any(|c| matches!(c.predicate,DistinctCount(n) if n>=k))
             && let Some(desc) = spec.contracts.iter().find_map(|c| {
                 if let Frequent(d) = c.predicate {
                     Some(d)

@@ -22,7 +22,102 @@ pub enum Specification {
 }
 
 pub fn specification(source: &str) -> Result<Specification, String> {
+    if source.contains('←') {
+        let g = crate::parse(source)?;
+        if g.outputs.len() > 1 {
+            return record_spec(&g);
+        }
+        if g.outputs.len() == 1 && g.ty(g.outputs[0].1) == Ty::Vector {
+            return classify(&g);
+        }
+        return Err("spec requires integer vector outputs".into());
+    } else if let Some(g) = record_header(source)? {
+        return record_spec(&g);
+    }
     classify(&interface(source)?)
+}
+
+const RECORD_REASON: &str = "Every named field has a unique result on the common input domain.";
+
+// Field order is the order of first declaration. Validate labels before
+// interpolating them into source, and parse all clauses in their original scope.
+fn record_header(source: &str) -> Result<Option<Graph>, String> {
+    let mut g = Graph::default();
+    for line in source.lines() {
+        let mut words = line.split_whitespace();
+        if let (Some("ensures"), Some(name)) = (words.next(), words.next())
+            && !g.outputs.iter().any(|(n, _)| n == name)
+        {
+            if !name.starts_with(char::is_alphabetic)
+                || !name
+                    .chars()
+                    .all(|c| c == '_' || (c.is_alphanumeric() && c != '²'))
+            {
+                return Err(format!("invalid output name: {name}"));
+            }
+            g.outputs.push((name.to_string(), 0));
+        }
+    }
+    if g.outputs.len() < 2 {
+        return Ok(None);
+    }
+    for (i, line) in source.lines().enumerate() {
+        if !line.trim().is_empty() {
+            g.add_clause(i + 1, line)?;
+        }
+    }
+    Ok(Some(g))
+}
+
+fn field_header(g: &Graph, name: &str) -> Result<String, String> {
+    let mut clauses = vec![];
+    let mut declared = false;
+    for c in &g.contracts {
+        match &c.output {
+            None => clauses.push(format!("requires input {}", c.predicate)),
+            Some(n) if n == name => {
+                declared = true;
+                clauses.push(format!("ensures result {}", c.predicate));
+            }
+            _ => {}
+        }
+    }
+    if !declared {
+        return Err(format!("field {name} has no contract"));
+    }
+    Ok(clauses.join("\n"))
+}
+
+fn record_spec(g: &Graph) -> Result<Specification, String> {
+    for (name, id) in &g.outputs {
+        if g.ty(*id) != Ty::Vector {
+            return Err(format!("field {name}: expected Int[]"));
+        }
+        let field = interface(&field_header(g, name)?)?;
+        match classify(&field)? {
+            Specification::Complete(_) => {}
+            Specification::Ambiguous {
+                input,
+                first,
+                second,
+            } => {
+                return Err(format!(
+                    "field {name}: Ambiguous: {input:?} permits both {first:?} and {second:?}"
+                ));
+            }
+            Specification::NoOutput { input, reason } => {
+                return Err(format!(
+                    "field {name}: No valid output for input {input:?}. {reason}"
+                ));
+            }
+            Specification::Inconclusive { tested } => {
+                return Err(format!(
+                    "field {name}: inconclusive after {tested} admitted inputs"
+                ));
+            }
+        }
+    }
+    Ok(Specification::Complete(RECORD_REASON))
 }
 
 fn interface(source: &str) -> Result<Graph, String> {

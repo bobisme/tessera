@@ -5,6 +5,7 @@ use crate::contract::Clause;
 use crate::{Op, Safety, parse};
 mod backwards;
 mod learning;
+mod record;
 mod template;
 #[cfg(test)]
 pub(super) use learning::discover;
@@ -26,6 +27,7 @@ pub struct SearchStats {
     pub pruned: usize,
     pub depths_skipped: usize,
     pub stages: usize,
+    pub shared: usize,
 }
 
 const MAX_STAGES: usize = 4;
@@ -123,6 +125,9 @@ impl Library {
             return Err(
                 "synth expects a standalone contract header without an implementation".into(),
             );
+        }
+        if let Some(record) = super::record_header(header)? {
+            return self.record(header, record, guided);
         }
         let spec = interface(header)?;
         let reason = match classify(&spec)? {

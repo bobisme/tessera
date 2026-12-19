@@ -296,6 +296,13 @@ impl Terminal {
     pub fn synthesis(&self, s: &tessera::Synthesis, report: Option<&Report>) {
         self.success(&format!("Complete: {}", s.reason));
         let stats = &s.search;
+        if stats.shared > 0 {
+            self.note(&format!(
+                "Shared graph: {} → {} operations.",
+                stats.stages + stats.shared,
+                stats.stages
+            ));
+        }
         if stats.transitions > 0 {
             self.note(&format!(
                 "Guided search: {} backward steps, {} depths skipped, {} extensions pruned.",
