@@ -93,6 +93,35 @@ impl Reduction {
     }
 }
 
+#[test]
+#[ignore = "single-core distance timing trial"]
+fn distance_trial() {
+    use std::{hint::black_box, time::Instant};
+    let p = Program::parse("f(xs) ← ∑i,j (xs[i] - xs[j])²").unwrap();
+    for n in [256, 1024, 4096] {
+        let xs = (0..n)
+            .map(|i| i64::MAX - (i * 397 % 811))
+            .collect::<Vec<_>>();
+        let expected = p.reference(&xs).unwrap()[0];
+        assert_eq!(distance(&xs).unwrap(), expected);
+        let mut direct = vec![];
+        let mut linear = vec![];
+        for _ in 0..9 {
+            let t = Instant::now();
+            assert_eq!(p.reference(black_box(&xs)).unwrap()[0], expected);
+            direct.push(t.elapsed());
+            let t = Instant::now();
+            for _ in 0..512 {
+                assert_eq!(distance(black_box(&xs)).unwrap(), expected);
+            }
+            linear.push(t.elapsed() / 512);
+        }
+        direct.sort();
+        linear.sort();
+        println!("n={n} direct {:?}, centered {:?}", direct[4], linear[4]);
+    }
+}
+
 impl Program {
     /// Emit the original evaluation order for an embedded one-field reduction.
     pub(crate) fn direct_rust(&self, src: usize) -> String {

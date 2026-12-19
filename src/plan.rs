@@ -141,9 +141,9 @@ impl Graph {
             if matches!(&node.op,Op::Indexed(p) if p.is_distance()) {
                 distance = true;
                 if lean {
-                    out.push_str("#check Graph.Report.Distance.correct\n");
+                    out.push_str("#check Graph.Report.Distance.checked\n");
                 } else {
-                    writeln!(out,"%{}: ordered pair distance O(n²) → O(n); centered on first value, checked row bound (Graph.Report.Distance.correct)",i+1).unwrap();
+                    writeln!(out,"%{}: ordered pair distance O(n²) → O(n); centered on first value, checked row bound (Graph.Report.Distance.checked)",i+1).unwrap();
                 }
             }
         }

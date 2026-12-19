@@ -3,6 +3,55 @@ use tessera::{Specification, parse, specification, synthesize};
 const REPORT: &str = include_str!("../examples/report.spec");
 
 #[test]
+fn distance_matches_checked_pairs_at_the_limits() {
+    let graph = synthesize(include_str!("../examples/distance.spec"))
+        .unwrap()
+        .graph;
+    let check = |xs: Vec<i64>| {
+        let fields = |inspect| graph.run_output(xs.clone(), inspect).ok().map(|r| r.fields);
+        assert_eq!(fields(false), fields(true), "{xs:?}");
+    };
+    let bank = [
+        i64::MIN,
+        i64::MIN + 1,
+        -3_037_000_500,
+        -1,
+        0,
+        1,
+        2_147_483_647,
+        2_147_483_648,
+        i64::MAX - 1,
+        i64::MAX,
+    ];
+    for x in bank {
+        for y in bank {
+            for z in bank {
+                check(vec![x, y, z]);
+            }
+        }
+    }
+    for xs in [
+        vec![],
+        vec![i64::MAX],
+        vec![i64::MIN; 32],
+        vec![0, 2_147_483_647],
+        vec![0, 2_147_483_648],
+    ] {
+        check(xs);
+    }
+    assert_eq!(
+        graph.run(vec![i64::MAX - 2, i64::MAX], false).unwrap(),
+        "⟨distance: 8⟩"
+    );
+    assert!(graph.run(vec![0, 2_147_483_648], false).is_err());
+    assert_eq!(
+        graph.run(vec![i64::MIN; 100_000], false).unwrap(),
+        "⟨distance: 0⟩"
+    );
+    assert!(parse("ensures result pair-distance-of input\nf(x) ← ∑i,j (x[i] + x[j])²").is_err());
+}
+
+#[test]
 fn equations_resolve_forward_dependencies_without_reordering_fields() {
     let header = include_str!("../examples/relations.spec");
     let s = synthesize(header).unwrap();

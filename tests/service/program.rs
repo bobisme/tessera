@@ -251,6 +251,56 @@ fn arithmetic_report_program() {
     replay(&r);
 }
 
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn relational_distance_program() {
+    let mut c = Client::start("serve", true);
+    let spec = concat!(
+        include_str!("../../examples/relations.spec"),
+        include_str!("../../examples/distance.spec")
+    );
+    let bad = spec.replace("average = total ÷ count", "average × count = total");
+    let err = c.rpc(METHOD, json!({"spec":bad}));
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("binary64")
+    );
+    let r = c.call(METHOD, json!({"spec":spec,"export":true}));
+    assert_eq!(r["status"], "done");
+    assert_eq!(r["baseline"], 1);
+    assert_eq!(r["evidence"]["scope"], "report");
+    assert!(r["text"].as_str().unwrap().starts_with(spec));
+    let result = c.call(
+        "tessera/run",
+        json!({"revision":r["revision"],"input":[1,2,3,4,5]}),
+    );
+    assert_eq!(
+        result["fields"],
+        json!([
+            ["average", 3.0],
+            ["count", 5],
+            ["total", 15],
+            ["energy", 55],
+            ["spread", 2.0],
+            ["distance", 100]
+        ])
+    );
+    let altered = r["text"]
+        .as_str()
+        .unwrap()
+        .replace("∑i,j (v0[i] - v0[j])²", "sum v0");
+    assert_ne!(altered, r["text"]);
+    assert!(
+        c.rpc("tessera/open", json!({"text":altered,"certify":"report"}))
+            .get("error")
+            .is_some()
+    );
+    c.finish();
+    replay(&r);
+}
+
 fn replay(r: &Value) {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {

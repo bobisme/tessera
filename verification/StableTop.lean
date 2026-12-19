@@ -1071,6 +1071,71 @@ theorem correct (xs : List Int) : linear xs = checkedInt (rows xs xs) := by
   · unfold checkedInt; rw [ite_eq_right (by omega)]
   · rfl
 
+-- The reference loop checks every subtraction, square and partial sum.
+def step (s d : Int) : Option Int := do
+  let t ← checkedInt d
+  let q ← checkedInt (t*t)
+  checkedInt (s+q)
+
+theorem squareBounds (d : Int) : 0 ≤ d*d ∧ d ≤ d*d ∧ -d ≤ d*d := by
+  by_cases h : d = 0
+  · simp [h]
+  by_cases hp : 0 < d
+  · have := Int.mul_le_mul_of_nonneg_left (show 1 ≤ d by omega) (show 0 ≤ d by omega)
+    omega
+  · have := Int.mul_le_mul_of_nonneg_left (show 1 ≤ -d by omega) (show 0 ≤ -d by omega)
+    rw [Int.neg_mul_neg] at this
+    omega
+
+def squares (ds : List Int) := (ds.map fun d => d*d).sum
+
+theorem squaresNonneg (ds : List Int) : 0 ≤ squares ds := by
+  induction ds with
+  | nil => simp [squares]
+  | cons d ds ih => exact Int.add_nonneg (squareBounds d).1 ih
+
+theorem loop (ds : List Int) (s : Int) (hs : 0 ≤ s) (hi : s ≤ 9223372036854775807) :
+    ds.foldlM step s = checkedInt (s + squares ds) := by
+  induction ds generalizing s with
+  | nil => simp [squares, checkedInt]; omega
+  | cons d ds ih =>
+    have hd := squareBounds d
+    have hn := squaresNonneg ds
+    have add : squares (d::ds) = d*d + squares ds := rfl
+    rw [List.foldlM_cons, add, ← Int.add_assoc]
+    by_cases ok : s + d*d ≤ 9223372036854775807
+    · have good : step s d = some (s+d*d) := by
+        simp [step, checkedInt, show -9223372036854775808 ≤ d by omega,
+          show d ≤ 9223372036854775807 by omega,
+          show -9223372036854775808 ≤ d*d by omega,
+          show d*d ≤ 9223372036854775807 by omega,
+          show -9223372036854775808 ≤ s+d*d by omega, ok]
+      rw [good]
+      exact ih _ (by omega) ok
+    · have bad : step s d = none := by
+        unfold step checkedInt
+        split <;> simp <;> omega
+      rw [bad]
+      unfold checkedInt
+      rw [ite_eq_right (by omega)]
+      rfl
+
+def differences (xs ys : List Int) := xs.flatMap fun x => ys.map fun y => x-y
+
+theorem total (xs ys : List Int) : squares (differences xs ys) = rows xs ys := by
+  induction xs with
+  | nil => simp [squares, differences, rows]
+  | cons x xs ih =>
+    have h : (fun y : Int => (x-y)*(x-y)) = (fun y => (y-x)*(y-x)) := by
+      funext y; grind
+    simp [squares, differences, rows, second, Function.comp_def, h] at *
+    exact ih
+
+def reference (xs : List Int) := (differences xs xs).foldlM step 0
+
+theorem checked (xs : List Int) : linear xs = reference xs := by
+  rw [correct, reference, loop _ _ (by omega) (by omega), total, Int.zero_add]
+
 end Distance
 
 def opsWith (distance : List Int → Option Int) : Ops
@@ -1093,7 +1158,7 @@ def opsWith (distance : List Int → Option Int) : Ops
   | 7, .real s, .integer n => divide (unpack s) n
   | _, _, _ => none
 
-def ops := opsWith (fun xs => checkedInt (Distance.rows xs xs))
+def ops := opsWith Distance.reference
 
 def unary (t : Nat) (x : Term) := Term.call t x x
 def formula : Goal → Term
@@ -1128,7 +1193,7 @@ theorem certified {out : Fields} {xs ys : List Node} {gs : Goals} (minLength : N
     (h : agree (trace out 1 Term.read xs) (expected gs) = true) :
     Certified minLength gs out ys := by
   intro input _
-  have fast : opsWith Distance.linear = ops := congrArg opsWith (funext Distance.correct)
+  have fast : opsWith Distance.linear = ops := congrArg opsWith (funext Distance.checked)
   rw [fast, ← eq, Pair.correct ops _ out xs 1 Term.read _ (fun _ => rfl)]
   exact same _ _ h
 
