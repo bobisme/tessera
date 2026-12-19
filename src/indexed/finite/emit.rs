@@ -10,16 +10,32 @@ impl DomainPlan<'_> {
         if rep == Moments {
             return Some(self.moments.as_ref()?.rust());
         }
+        let index = match self.step {
+            Some(1) => format!("x.wrapping_sub({}i64) as u64", self.alphabet[0]),
+            Some(d) => format!(
+                "{{let off=x.wrapping_sub({}i64) as u64; if off%{d}u64==0{{off/{d}u64}}else{{u64::MAX}}}}",
+                self.alphabet[0]
+            ),
+            None => {
+                let cases = self
+                    .alphabet
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| format!("{x}=>{i}u64,"))
+                    .collect::<String>();
+                format!("match x{{{cases}_=>u64::MAX}}")
+            }
+        };
         let mut out = format!(
             r#"pub fn sliding(xs:&[i64],w:usize)->Option<Vec<i64>>{{
     if w!={}{{return None;}}
     if xs.len()<w{{return Some(vec![]);}}
-    let idx=|x:i64|x.wrapping_sub({}i64) as usize;
-    if xs.iter().any(|&x|idx(x)>={}){{return None;}}
+    let position=|x:i64|{index};
+    if xs.iter().any(|&x|position(x)>={}){{return None;}}
+    let idx=|x|position(x) as usize;
     let mut result=Vec::with_capacity(xs.len()-w+1);
 "#,
             self.width,
-            self.lo,
             self.classes.len()
         );
         if rep == Lookup {
@@ -89,10 +105,8 @@ impl DomainPlan<'_> {
         out.push_str(
             include_str!("../../../verification/Finite.lean").trim_start_matches("import Indexed"),
         );
-        let alphabet = (0..self.classes.len())
-            .map(|i| self.lo + i as i64)
-            .collect::<Vec<_>>();
-        writeln!(out,"\nnamespace Indexed.Example\nset_option maxRecDepth 4096\nset_option maxHeartbeats 4000000\ndef alphabet : List Int := {alphabet:?}\ndef classes : List Nat := {:?}\ndef h : List (List Int) := {:?}\ndef idx (x : Int) := classes[(x-({})).toNat]!\ndef f (x y : Int) : Int :=",self.classes,self.h,self.lo).unwrap();
+        let alphabet = &self.alphabet;
+        writeln!(out,"\nnamespace Indexed.Example\nset_option maxRecDepth 4096\nset_option maxHeartbeats 4000000\ndef alphabet : List Int := {alphabet:?}\ndef classes : List Nat := {:?}\ndef h : List (List Int) := {:?}\ndef idx (x : Int) := classes[alphabet.idxOf x]!\ndef f (x y : Int) : Int :=",self.classes,self.h).unwrap();
         let nodes = &self.program.fields[0].1.nodes;
         for (i, op) in nodes.iter().enumerate() {
             let term = match op {

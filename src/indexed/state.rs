@@ -320,7 +320,7 @@ impl WindowState<'_> {
     }
     // Prove sufficient bounds for every original partial result and
     // every transformed operation. Removal happens before insertion.
-    fn safe(&self, width: usize, m: u128) -> bool {
+    pub(super) fn safe(&self, width: usize, m: u128) -> bool {
         if !self.plan.safe(width, m) {
             return false;
         }

@@ -3,7 +3,7 @@ use tessera::indexed::{Program, Representation::*};
 #[ignore = "requires Lean"]
 fn check_tables_and_corruptions() {
     let p = Program::parse(SPREAD).unwrap();
-    let good = p.domain_windows(-1, 1, 3).unwrap().lean().unwrap();
+    let good = p.infer_windows(&[-100, 2, 79], 3).unwrap().lean().unwrap();
     assert!(good.contains("theorem lookup"));
     let wrong_h = good.replace(":= [[0,", ":= [[1,");
     let wrong_lookup = good.replace("values : List Int := [0,", "values : List Int := [1,");
@@ -69,6 +69,77 @@ fn main(){{
     assert!(std::process::Command::new(bin).status().unwrap().success());
 }
 const EIGHTH: &str = include_str!("../performance/state/b/3.tes");
+
+#[test]
+fn infer_from_data_and_recheck_outliers() {
+    let p = Program::parse(SPREAD).unwrap();
+    for xs in [
+        vec![3, 1, 2],
+        vec![-1000, 0, 1000],
+        vec![-1000, 3, 55],
+        vec![i64::MAX - 2, i64::MAX, i64::MAX - 1],
+        vec![i64::MIN; i64::BITS as usize],
+    ] {
+        let plan = p.infer_windows(&xs, 3).unwrap();
+        let mut symbols = xs.clone();
+        symbols.sort_unstable();
+        symbols.dedup();
+        assert_eq!(plan.alphabet(), symbols);
+        for data in [&xs[..], &[5, 9, 10, 17], &[3, 3, 3, i64::MAX]] {
+            let expected = data
+                .windows(3)
+                .enumerate()
+                .map(|(i, w)| {
+                    p.reference(w)
+                        .map(|v| v[0])
+                        .map_err(|e| format!("window {i}: {e}"))
+                })
+                .collect::<Result<Vec<_>, _>>();
+            assert_eq!(plan.windows(data), expected);
+        }
+    }
+    assert!(p.infer_windows(&[], 1).is_none());
+    assert!(p.infer_windows(&[1], 0).is_none());
+    assert!(p.infer_windows(&(0..33).collect::<Vec<_>>(), 3).is_none());
+    assert!(p.infer_windows(&[i64::MAX, i64::MIN], 2).is_none());
+}
+
+#[test]
+fn native_observed_holes_are_guarded() {
+    let p = Program::parse(SPREAD).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("inferred.rs");
+    let bin = dir.path().join("inferred");
+    let mut code = String::new();
+    for (i, xs) in [
+        [-100, 0, 100],
+        [-100, 9, 100],
+        [i64::MIN, i64::MIN + 3, i64::MIN + 6],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let plan = p.infer_windows(xs, 3).unwrap();
+        let want = plan.windows(xs).unwrap();
+        let kernel = plan.rust_for(Lookup).unwrap();
+        code += &format!(
+            "mod p{i}{{{kernel} pub fn check(){{assert_eq!(sliding(&{xs:?},3),Some(vec!{want:?})); assert!(sliding(&[{};3],3).is_none());}}}}\n",
+            xs[0] + 1
+        );
+    }
+    code += "fn main(){p0::check();p1::check();p2::check();}";
+    std::fs::write(&file, code).unwrap();
+    assert!(
+        std::process::Command::new("rustc")
+            .arg(file)
+            .arg("-o")
+            .arg(&bin)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(std::process::Command::new(bin).status().unwrap().success());
+}
 
 #[test]
 fn projection_collides_only_when_scores_agree() {
