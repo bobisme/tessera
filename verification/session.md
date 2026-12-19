@@ -37,6 +37,7 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `edit` | `revision`, either `text` or `changes` | Create a child; `changes` uses LSP content changes in order. |
 | `spec` | `spec` (contract text) | Completeness verdict, with witnesses when available. |
 | `refine` | `spec`, optional `examples` | Read-only comparison of executable promise additions. See [the example loop](#spike-32-refine-a-specification-by-example). |
+| `program` | `spec` to start; `job`, `turn` and `action` to resume | [Resolve intent, certify and optimize](#spike-33-resumable-programming) in a new revision family. |
 | `synthesize` | `spec`, optional `revision`, `strategy` | Return a new root or child with generated `text` and candidate count. Strategies: `joint` (default), `local`, `enumerate`. |
 | `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan and certification state. |
 | `run` | `revision`, `input`, optional `inspect` | Execute with runtime contracts. |
@@ -122,6 +123,40 @@ Every response includes `original` (the unmodified specification verdict), `gene
 | `complete`, `noOutput` | The original header already has a general uniqueness rule or a witnessed impossibility. |
 
 Use standalone single-vector headers with the default `result` output. Supply at most 64 observations with at most 1,024 integers per input or output. The service rejects conflicting observations, inputs outside the declared domain and outputs violating original promises. See [search limits and validation](README.md#spike-32-executable-specification-refinement).
+
+### Spike 33: resumable programming
+
+```sh
+cargo build --release
+python examples/program.py
+```
+
+The [demo](../examples/program.py) asks about one field of [an incomplete report](../examples/shortlist.spec). Choose `[1,2,3]` for the example input to request the most frequent keys. Approving the additions allows Tessera to compute the shortlist from the larger ranking. The other choice requests the least frequent keys, so the two fields need different rankings.
+
+Use `tessera/program` for every step. Here is a smaller single-output exchange; each line is the body of a separate framed request. Read the `job` and `turn` from each reply.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tessera/program","params":{"spec":"requires input length ≥ 2\nensures result length = 2","export":true}}
+{"jsonrpc":"2.0","id":2,"method":"tessera/program","params":{"job":1,"turn":1,"action":"answer","output":[1,2]}}
+{"jsonrpc":"2.0","id":3,"method":"tessera/program","params":{"job":1,"turn":2,"action":"approve"}}
+```
+
+| Response status | Client action |
+| --- | --- |
+| `question` | Review `field`, `input` and `answers`. Send `action:"answer"` with the intended `output` array. You may give a different valid output. |
+| `approval` | Review `additions` and the complete `spec`. Send `action:"approve"` to accept those exact clauses. A complete starting header skips approval. |
+| `paused` | The call reached a checkpoint. Send `action:"continue"` to run the `next` stage. |
+| `blocked` | No program was published. Review `reason` and start again with a revised header. |
+| `done` | Use `revision` with `run`, `inspectGraph` or `close`. The result includes executable `text`, final `spec`, `baseline`, `head`, `evidence` and `optimization`. |
+| `cancelled` | The private job was discarded. |
+
+Send `action:"cancel"` instead of any pending decision to stop. A stale `turn` returns `-32021`; unknown and finished jobs return `-32020`. A request error leaves the previous checkpoint intact. A successful turn consumes its predecessor. Jobs are private to one server process; restarting it discards all jobs and revisions.
+
+**Options at start.** `objective` defaults to `workspace`; `runtime` requires a successful `input` of at most 65,536 integers. `maxCandidates` limits optimizer alternatives (default 8, maximum 32); zero retains the certified baseline. `export:true` returns `certificate` and, when an improvement wins, `equivalenceCertificate`. Save them as separate Lean modules with `StableTop` on the import path. These options and the original specification are fixed for the job. Headers are limited to 16 KiB and 32 fields; up to 32 unfinished jobs can coexist.
+
+**Per-call budgets.** `maxSteps` (1–128, default 64) counts field evaluations, synthesis, baseline certification and optimization as separate steps. For example, `maxSteps:1` gives control back after each step. `budgetMs` (0–60,000, default 5,000) is a soft deadline checked between steps. Zero pauses before computation. Running steps, including Lean startup, may overrun. The optimizer receives the remaining time and can retain the baseline if it exhausts that allowance. No extra time is charged for waiting on a decision.
+
+Only supported selection contracts can finish. The final step creates a fresh revision family. It promotes an improvement only after proving equivalence to the certified baseline and checking the winner's own selection theorem. Other families, open documents and source files stay unchanged. See [validation and limits](README.md#spike-33-resumable-programming).
 
 ## Editor behavior
 

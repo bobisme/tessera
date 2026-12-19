@@ -814,6 +814,18 @@ mise x lean@4.36.0 -- cargo test --release --test service refine -- --include-ig
 
 The [session trial](../tests/service/refine.rs) varied quotas from 2 to 32. Generating four competing implementations and a separating question took a median **0.23 ms**, p95 **0.55 ms**, including stdio. Certification is separate. All four choices for a two-element result and both frequency choices in a three-key example were individually resubmitted, certified by Lean and executed on their distinguishing input. [Library tests](../tests/refinement.rs) cover repeated observations, valid unmatched answers, inadmissible inputs and preservation of the original clauses.
 
+## Spike 33: resumable programming
+
+The [programming operation](session.md#spike-33-resumable-programming) combines field-specific example questions, explicit approval of additions, synthesis and kernel verification with a bounded search for improvements. The [implementation](../src/service/engine/program.rs) projects each field onto the common admission conditions and preserves the original declaration order. A candidate for one field never changes the requirements of another. Only approved additions enter the report. A valid answer outside the generated alternatives can stop the job with `noMatch`.
+
+For records, the baseline shares identical computations and leaves rank projections for the optimizer. A checkpoint after certification retains the exact kernel request. The final stage reparses the draft and checks that its request matches before reusing the proof. It publishes only into a fresh family, with rollback on errors. The job never accepts caller-provided proof state. Exported theorems retain the list-model limitations of the [selection](#spike-28-direct-kernel-replay) and [pair](#spike-30-equivalence-between-revisions) checkers.
+
+```sh
+mise x lean@4.36.0 -- cargo test --release --test service program -- --include-ignored --nocapture --test-threads=1
+```
+
+The [session tests](../tests/service/program.rs) cover interrupted certification, stale or invalid answers, cancellation, independently ambiguous fields, unsupported contracts, disabling optimization, execution of the resulting report and replay of both exported modules in separate Lean processes. For 33 warm runs, the small quota varied from 1 to 3 and the larger quota from 6 to 16. Median time for all three requests was **11.18 ms**, p95 **12.01 ms**. The test immediately answers the example and accepts the proposed clauses. Timings include stdio, synthesis, certification of both implementations, search, equivalence checking and promotion. They exclude process and Lean startup, human decision time, optional exports and execution of the completed program.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.
