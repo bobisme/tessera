@@ -5,6 +5,8 @@ use crate::{Graph, Library, Op, contract::Predicate};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::{Duration, Instant};
+mod composition;
+pub use composition::Composition;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Ranking {
@@ -21,6 +23,7 @@ pub enum VectorOp {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Claim {
+    Composed(Composition),
     /// The body switches and promised directions are encoded independently.
     /// The quota is universally quantified, never part of this receipt key.
     SelectionContract {
@@ -57,6 +60,7 @@ impl ContractSite {
         ops: &[Op],
         promises: &[Predicate],
         template: bool,
+        filtered: bool,
     ) -> Option<Self> {
         use Op::*;
         use Predicate::*;
@@ -65,8 +69,11 @@ impl ContractSite {
             [Sort, Take(k), Reverse] => (false, true, *k),
             [Sort, Reverse, Take(k)] => (true, false, *k),
             [Sort, Reverse, Take(k), Reverse] => (true, true, *k),
-            _ => return None,
+            _ => return Composition::site(name, ops, promises, template, filtered),
         };
+        if filtered {
+            return None;
+        }
         let promises_largest = promises.contains(&Largest);
         let descending = promises.contains(&Desc);
         // A degenerate concrete case (e.g. k=1) can satisfy both orders.
@@ -104,14 +111,16 @@ impl Graph {
         let mut promises = vec![];
         for c in &self.contracts {
             match (&c.output, c.predicate) {
-                (None, Predicate::AtLeast(n)) => req = Some(n),
+                (None, Predicate::AtLeast(n)) => req = Some((n, false)),
+                (None, Predicate::PositiveCount(n)) => req = Some((n, true)),
                 (Some(_), Predicate::Length(n)) => len = Some(n),
                 (Some(_), p) => promises.push(p),
                 _ => return None,
             }
         }
-        let site = ContractSite::selection(name, &ops, &promises, false)?;
-        (site.quota == req && req == len).then_some(site)
+        let (k, filtered) = req?;
+        let site = ContractSite::selection(name, &ops, &promises, false, filtered)?;
+        (site.quota == Some(k) && Some(k) == len).then_some(site)
     }
 
     pub fn contract_sites(&self) -> Vec<ContractSite> {
@@ -266,9 +275,16 @@ impl<B: Backend> Session<B> {
     }
 }
 
+impl Claim {
+    pub fn is_contract(self) -> bool {
+        matches!(self, Self::SelectionContract { .. } | Self::Composed(_))
+    }
+}
+
 impl fmt::Display for Claim {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (reference, candidate) = match self {
+            Self::Composed(c) => return c.fmt(f),
             Self::SelectionContract {
                 largest,
                 flip,
@@ -348,6 +364,7 @@ pub mod lean {
 
     pub fn theorem(claim: Claim) -> &'static str {
         match claim {
+            Claim::Composed(_) => "composed selection proof",
             Claim::SelectionContract { .. } => "StableTop.selection_contract",
             Claim::StablePrefix { .. } => "StableTop.correct",
             Claim::VectorPrefix { op, .. } => match op {
@@ -360,6 +377,7 @@ pub mod lean {
 
     pub fn example(claim: Claim) -> String {
         match claim {
+            Claim::Composed(c) => c.example(),
             Claim::SelectionContract {
                 largest,
                 flip,

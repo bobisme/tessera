@@ -26,9 +26,20 @@ def main : IO Unit := do
     if line.isEmpty then break
     let .ok (.str source) := Json.parse line
       | throw (IO.userError "expected a JSON string")
-    let (_, messages) ← Elab.process source env opts
+    let (checked, messages) ← Elab.process source env opts
+    -- Composed proofs have no single imported theorem. Inspect each
+    -- generated declaration in the temporary environment of this batch.
+    let mut rules := dependencies
+    let mut i := 0
+    unless messages.hasErrors do
+      while checked.contains (Name.mkSimple s!"tesseraProof{i}") do
+        let name := Name.mkSimple s!"tesseraProof{i}"
+        let (axioms, _) ← (collectAxioms name : CoreM (Array Name)).toIO
+          { fileName := "Generated.lean", fileMap := default } { env := checked }
+        rules := (name.toString, toJson (axioms.map (·.toString))) :: rules
+        i := i + 1
     let diagnostics ← messages.toList.mapM (·.toString)
     output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
-      ("rules", Json.mkObj dependencies),
+      ("rules", Json.mkObj rules),
       ("diagnostics", toJson diagnostics)]).compress
     output.flush

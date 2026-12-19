@@ -51,6 +51,10 @@ impl State {
                     offer(Smallest);
                 } else if self.establishes(id, Largest) {
                     offer(Largest);
+                } else if self.establishes(id, SmallestPositive) {
+                    offer(SmallestPositive);
+                } else if self.establishes(id, LargestPositive) {
+                    offer(LargestPositive);
                 } else {
                     offer(Submultiset);
                 }
@@ -62,7 +66,9 @@ impl State {
                     offer(Desc);
                 }
             }
-            if self.establishes(id, Positive) {
+            if matches!(self.slots[id].positive_selection, Order::Asc | Order::Desc) {
+                continue;
+            } else if self.establishes(id, Positive) {
                 offer(Positive);
             } else {
                 offer(Nonnegative);

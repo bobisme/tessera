@@ -126,6 +126,8 @@ struct Promises {
     included: bool,
     smallest: bool,
     largest: bool,
+    smallest_positive: bool,
+    largest_positive: bool,
     asc: bool,
     desc: bool,
     distinct: bool,
@@ -151,6 +153,12 @@ impl Promises {
                 self.smallest |= p == Smallest;
                 self.largest |= p == Largest;
             }
+            SmallestPositive | LargestPositive => {
+                self.included = true;
+                self.floor = Some(1);
+                self.smallest_positive |= p == SmallestPositive;
+                self.largest_positive |= p == LargestPositive;
+            }
             Asc => self.asc = true,
             Desc => self.desc = true,
             Distinct => self.distinct = true,
@@ -166,6 +174,17 @@ impl Promises {
             return Some("The empty vector is the only allowed result.");
         }
         // Check every extra promise before invoking a uniqueness rule.
+        if self.smallest_positive || self.largest_positive {
+            return (!self.same_length
+                && !self.smallest
+                && !self.largest
+                && self.smallest_positive != self.largest_positive
+                && self.max == Some(self.min)
+                && state.establishes(0, PositiveCount(self.min))
+                && (!self.distinct || self.min <= 1 || state.establishes(0, Distinct))
+                && (self.min <= 1 || self.asc != self.desc))
+                .then_some("The positive selection has a fixed count and a unique output order.");
+        }
         if !self.included
             || self.min > min
             || (self.distinct && !state.establishes(0, Distinct) && self.max != Some(1))

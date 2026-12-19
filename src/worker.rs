@@ -95,8 +95,18 @@ impl Worker {
             return Err(io::Error::other("missing Lean obligations"));
         }
         let mut body = String::from("open StableTop\n");
+        let mut composed = 0;
+        let mut keys = Vec::new();
         for &claim in claims {
-            body.push_str(&example(claim));
+            if matches!(claim, Claim::Composed(_)) {
+                let name = format!("tesseraProof{composed}");
+                composed += 1;
+                body.push_str(&example(claim).replacen("example ", &format!("theorem {name} "), 1));
+                keys.push(name);
+            } else {
+                body.push_str(&example(claim));
+                keys.push(theorem(claim).to_owned());
+            }
             body.push('\n');
         }
         serde_json::to_writer(&mut self.input, &body)?;
@@ -116,9 +126,9 @@ impl Worker {
             .as_str()
             .ok_or_else(|| io::Error::other("missing checker version"))?;
         let mut batch = Batch::new();
-        for &claim in claims {
+        for (&claim, key) in claims.iter().zip(keys) {
             let rule = theorem(claim);
-            let axioms: Vec<String> = serde_json::from_value(reply["rules"][rule].clone())?;
+            let axioms: Vec<String> = serde_json::from_value(reply["rules"][&key].clone())?;
             for dep in &axioms {
                 if !matches!(dep.as_str(), "propext" | "Quot.sound" | "Classical.choice") {
                     return Err(io::Error::other(format!("unexpected {rule} axiom: {dep}")));

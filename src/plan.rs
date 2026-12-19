@@ -101,6 +101,19 @@ impl Graph {
             String::new()
         };
         let sites = self.obligations();
+        if lean {
+            let mut seen = std::collections::BTreeSet::new();
+            for site in self.contract_sites() {
+                if seen.insert(site.claim) {
+                    writeln!(
+                        out,
+                        "\n-- Universal selection contract\n{}",
+                        lean::example(site.claim)
+                    )
+                    .unwrap();
+                }
+            }
+        }
         for &Site {
             producer,
             take,

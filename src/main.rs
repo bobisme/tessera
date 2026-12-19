@@ -99,13 +99,7 @@ fn check(args: &[String]) -> Result<(), String> {
                         let reused = report
                             .receipts
                             .iter()
-                            .filter(|r| {
-                                r.issued_on != report.revision
-                                    && !matches!(
-                                        r.claim,
-                                        tessera::verification::Claim::SelectionContract { .. }
-                                    )
-                            })
+                            .filter(|r| r.issued_on != report.revision && !r.claim.is_contract())
                             .count();
                         ui.success(&format!(
                             "Lean: checked ordered prefixes and strict failure (list model only; {reused} reused)."

@@ -9,6 +9,8 @@ pub(crate) enum Predicate {
     Submultiset,
     Smallest,
     Largest,
+    SmallestPositive,
+    LargestPositive,
     AtLeast(usize),
     DistinctCount(usize),
     PositiveCount(usize),
@@ -83,6 +85,8 @@ impl std::fmt::Display for Predicate {
             Submultiset => "submultiset-of input",
             Smallest => "smallest-of input",
             Largest => "largest-of input",
+            SmallestPositive => "smallest-of positive-input",
+            LargestPositive => "largest-of positive-input",
             AtLeast(1) => "nonempty",
             AtLeast(n) => return write!(f, "length ≥ {n}"),
             PositiveCount(n) => return write!(f, "positive-count ≥ {n}"),
@@ -127,7 +131,8 @@ impl Clause {
     fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
         match self.predicate {
             Length(n) => xs.len() == n,
-            InputLength | Permutation | Submultiset | Smallest | Largest => {
+            InputLength | Permutation | Submultiset | Smallest | Largest | SmallestPositive
+            | LargestPositive => {
                 unreachable!("relational output predicate")
             }
             AtLeast(n) => xs.len() >= n,
@@ -161,7 +166,7 @@ impl Clause {
     pub fn accepts(&self, input: &Value, value: &Value) -> bool {
         if matches!(
             self.predicate,
-            Permutation | Submultiset | Smallest | Largest
+            Permutation | Submultiset | Smallest | Largest | SmallestPositive | LargestPositive
         ) {
             let (Value::Vector(input), Value::Vector(output)) = (input, value) else {
                 unreachable!("integer relation")
@@ -169,7 +174,8 @@ impl Clause {
             if self.predicate == Permutation && input.len() != output.len() {
                 return false;
             }
-            if !submultiset(input, output) {
+            let filtered = matches!(self.predicate, SmallestPositive | LargestPositive);
+            if (filtered && output.iter().any(|&x| x <= 0)) || !submultiset(input, output) {
                 return false;
             }
             // Inclusion accounts for duplicates at the cutoff. Every
@@ -177,14 +183,16 @@ impl Clause {
             let better = |bound: i64, small: bool| {
                 let count = |xs: &[i64]| {
                     xs.iter()
-                        .filter(|&&v| if small { v < bound } else { v > bound })
+                        .filter(|&&v| {
+                            (!filtered || v > 0) && if small { v < bound } else { v > bound }
+                        })
                         .count()
                 };
                 count(input) == count(output)
             };
             return match self.predicate {
-                Smallest => output.iter().max().is_none_or(|&v| better(v, true)),
-                Largest => output.iter().min().is_none_or(|&v| better(v, false)),
+                Smallest | SmallestPositive => output.iter().max().is_none_or(|&v| better(v, true)),
+                Largest | LargestPositive => output.iter().min().is_none_or(|&v| better(v, false)),
                 _ => true,
             };
         }
@@ -271,6 +279,8 @@ impl Graph {
             ["submultiset-of", "input"] if output.is_some() => Submultiset,
             ["smallest-of", "input"] if output.is_some() => Smallest,
             ["largest-of", "input"] if output.is_some() => Largest,
+            ["smallest-of", "positive-input"] if output.is_some() => SmallestPositive,
+            ["largest-of", "positive-input"] if output.is_some() => LargestPositive,
             ["length", "=", "input"] if output.is_some() => InputLength,
             ["length", "=", k] => Length(n(k)?),
             ["length", ">=" | "≥", k] => AtLeast(n(k)?),
@@ -294,7 +304,13 @@ impl Graph {
             Ty::Vector => true,
             Ty::Reals => !matches!(
                 predicate,
-                Distinct | Permutation | Submultiset | Smallest | Largest
+                Distinct
+                    | Permutation
+                    | Submultiset
+                    | Smallest
+                    | Largest
+                    | SmallestPositive
+                    | LargestPositive
             ),
             Ty::Int | Ty::Real => matches!(predicate, Positive | Nonnegative),
             Ty::Counts => false,

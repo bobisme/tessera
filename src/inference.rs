@@ -61,6 +61,7 @@ struct Facts {
     // Which end of the sorted input this multiset came from. Reordering
     // changes `order` but preserves `selection`.
     selection: Order,
+    positive_selection: Order,
     // Shared dimensions express equality even when the length is unknown.
     dim: Option<usize>,
     length_of: Option<usize>,
@@ -106,7 +107,8 @@ impl State {
             .filter(|c| c.output.is_none())
         {
             match c.predicate {
-                InputLength | Permutation | Submultiset | Smallest | Largest => {
+                InputLength | Permutation | Submultiset | Smallest | Largest | SmallestPositive
+                | LargestPositive => {
                     unreachable!("output-only promise")
                 }
                 Length(n) => *b = b.intersect(Bounds::exact(n)),
@@ -167,6 +169,13 @@ impl State {
             Submultiset => x.input_submultiset,
             Smallest => b.max == 0 || self.permutation(x) || x.selection == Order::Asc,
             Largest => b.max == 0 || self.permutation(x) || x.selection == Order::Desc,
+            SmallestPositive | LargestPositive => {
+                let small = predicate == SmallestPositive;
+                b.max == 0
+                    || x.positive_selection == if small { Order::Asc } else { Order::Desc }
+                    || (self.slots[0].sign == Sign::Positive
+                        && self.establishes(slot, if small { Smallest } else { Largest }))
+            }
             DistinctCount(n) => {
                 (self.permutation(x) && self.dims[DISTINCT].min >= n)
                     || (b.min >= n && (n <= 1 || x.unique))
@@ -252,6 +261,17 @@ impl State {
                     self.dims[0].min = self.dims[0].min.max(k);
                 }
                 out = Facts {
+                    positive_selection: if (x.dim == Some(POSITIVE)
+                        && x.input_submultiset
+                        && x.sign == Sign::Positive)
+                        || x.positive_selection == x.order
+                    {
+                        x.order
+                    } else if b.max == k {
+                        x.positive_selection
+                    } else {
+                        Order::Unknown
+                    },
                     selection: if self.permutation(x) || x.selection == x.order {
                         x.order
                     } else if b.max == k {
@@ -283,6 +303,7 @@ impl State {
                 out = x;
                 if x.sign != Sign::Positive {
                     out.selection = Order::Unknown;
+                    out.positive_selection = Order::Unknown;
                     let max = if x.sign == Sign::Zero {
                         0
                     } else {
@@ -485,7 +506,11 @@ impl State {
                     match x.selection {
                         Order::Asc => "smallest values of input",
                         Order::Desc => "largest values of input",
-                        Order::Unknown => "submultiset of input",
+                        Order::Unknown => match x.positive_selection {
+                            Order::Asc => "smallest positive values of input",
+                            Order::Desc => "largest positive values of input",
+                            Order::Unknown => "submultiset of input",
+                        },
                     }
                 }
                 .into(),
@@ -577,7 +602,9 @@ mod tests {
         assert_eq!(report.guards.len(), 1);
         assert_eq!(
             report.guarantees,
-            ["result: length = 2, nonempty, nonincreasing, elements > 0, submultiset of input"]
+            [
+                "result: length = 2, nonempty, nonincreasing, elements > 0, largest positive values of input"
+            ]
         );
         let day = crate::parse(include_str!("../examples/day1.tes"))
             .unwrap()

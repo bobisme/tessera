@@ -322,10 +322,7 @@ impl Terminal {
             Some(r) => {
                 self.contract_proofs(r);
                 for receipt in &r.receipts {
-                    if matches!(
-                        receipt.claim,
-                        tessera::verification::Claim::SelectionContract { .. }
-                    ) {
+                    if receipt.claim.is_contract() {
                         continue;
                     }
                     self.success(&format!(

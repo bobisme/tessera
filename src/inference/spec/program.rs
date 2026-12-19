@@ -136,9 +136,17 @@ impl Library {
             }
         }
         let helper_count = self.stages.len() + instances.len();
-        let primitives = quota
-            .map(Op::Take)
+        let filtered = spec.contracts.iter().any(|c| {
+            matches!(
+                c.predicate,
+                Predicate::SmallestPositive | Predicate::LargestPositive
+            )
+        });
+        let limit = MAX_STAGES + usize::from(filtered);
+        let primitives = filtered
+            .then_some(Op::Positive)
             .into_iter()
+            .chain(quota.map(Op::Take))
             .chain([Op::Reverse, Op::Sort])
             .map(|op| Stage {
                 name: spelling(&op),
@@ -199,7 +207,7 @@ impl Library {
                         helpers,
                     });
                 }
-                if path.len() == MAX_STAGES {
+                if path.len() == limit {
                     continue;
                 }
                 for (i, s) in stages.iter().enumerate() {
@@ -243,7 +251,7 @@ impl Library {
             frontier = next;
         }
         Err(format!(
-            "No guard-free implementation found in {candidates} candidates (limit {MAX_STAGES} stages)."
+            "No guard-free implementation found in {candidates} candidates (limit {limit} stages)."
         ))
     }
 
