@@ -205,6 +205,7 @@ fn classify(g: &Graph) -> Result<Specification, String> {
 
 const LIMIT: usize = 64;
 
+pub mod refinement;
 mod repair;
 pub use repair::{Kept, Repair, repair};
 mod program;
