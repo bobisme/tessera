@@ -1,0 +1,2 @@
+A: 87 patterns in 131628 ns
+B: 15 patterns in 20921 ns
