@@ -1,4 +1,31 @@
 use tessera::indexed::{Program, Representation::*};
+#[test]
+#[ignore = "requires Lean"]
+fn check_tables_and_corruptions() {
+    let p = Program::parse(SPREAD).unwrap();
+    let good = p.domain_windows(-1, 1, 3).unwrap().lean().unwrap();
+    assert!(good.contains("theorem lookup"));
+    let wrong_h = good.replace(":= [[0,", ":= [[1,");
+    let wrong_lookup = good.replace("values : List Int := [0,", "values : List Int := [1,");
+    assert_ne!(wrong_h, good);
+    assert_ne!(wrong_lookup, good);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Check.lean");
+    for (src, ok) in [(good, true), (wrong_h, false), (wrong_lookup, false)] {
+        std::fs::write(&path, src).unwrap();
+        let out = std::process::Command::new("lean")
+            .arg("-DwarningAsError=true")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            ok,
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+}
 const ENERGY: &str = "f(x) ← ∑i,j x[i]²*x[j]²";
 const SPREAD: &str = "f(x) ← ∑i,j (x[i]-x[j])²";
 const EIGHTH: &str = include_str!("../performance/state/b/3.tes");

@@ -1,5 +1,6 @@
 //! Specialize a sliding pair reduction to a small integer alphabet.
 use super::*;
+mod emit;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Representation {
