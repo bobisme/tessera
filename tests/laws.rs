@@ -1,4 +1,49 @@
 use tessera::indexed::{LawBook, Program};
+#[test]
+fn symmetric_slice_recovers_all_degrees() {
+    let book = LawBook::load(include_str!("../performance/laws/book.json")).unwrap();
+    assert_eq!(book.homogeneous_support(), (5, 6));
+    for d in 1..=10 {
+        for i in 0..=d / 2 {
+            let mut factors = vec!["x[i]"; i];
+            factors.extend(vec!["x[j]"; d - i]);
+            let p = Program::parse(&format!("f(x) ← ∑i,j {}", factors.join("*"))).unwrap();
+            let mut seen = std::collections::HashSet::new();
+            let r = book
+                .discover_structured(16, |x| {
+                    assert!(seen.insert(x.to_vec()));
+                    p.reference(x).map(|v| v[0])
+                })
+                .unwrap();
+            assert_eq!(r.homogeneous_degree, Some(d));
+            assert_eq!(r.observations, seen.len());
+            assert!(r.observations <= 12);
+            assert!(r.conjecture.unwrap().matches(&p));
+        }
+    }
+}
+
+#[test]
+fn mixed_degrees_fall_back_and_reuse_observations() {
+    let book = LawBook::load(include_str!("../performance/laws/book.json")).unwrap();
+    let p = Program::parse("f(x) ← ∑i,j (x[i]²+x[j])²").unwrap();
+    for n in 0..=64 {
+        let r = book
+            .discover_structured(n, |x| p.reference(x).map(|v| v[0]))
+            .unwrap();
+        assert!(r.observations <= n);
+        assert_eq!(r.homogeneous_degree, None);
+        if n == 64 {
+            assert!(r.conjecture.unwrap().matches(&p));
+        }
+    }
+    assert_eq!(
+        book.discover_structured(16, |_| Err("oracle error".into()))
+            .err()
+            .unwrap(),
+        "oracle error"
+    );
+}
 
 #[test]
 fn matching_all_probes_does_not_authorize_execution() {

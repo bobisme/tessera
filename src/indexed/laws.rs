@@ -2,6 +2,7 @@
 use super::{Plan, Program, plan::Terms};
 use std::collections::BTreeMap;
 mod evidence;
+mod homogeneous;
 
 const DEGREE: usize = 10;
 type Shape = Vec<(usize, usize, i64)>;
@@ -18,6 +19,8 @@ pub struct LawSearch {
     pub conjecture: Option<Conjecture>,
     pub observations: usize,
     pub transferred: bool,
+    /// Set only for a conjecture recovered by homogeneous interpolation.
+    pub homogeneous_degree: Option<usize>,
     pub rejected: usize,
     pub witness: Option<(Vec<i64>, i64, i128)>,
 }
@@ -207,6 +210,30 @@ impl LawBook {
         budget: usize,
         read: impl FnMut(&[i64]) -> Result<i64, String>,
     ) -> Result<LawSearch, String> {
+        self.search(budget, read, false)
+    }
+    /// Prioritize the structure shared by a majority of stored laws.
+    pub fn discover_structured(
+        &self,
+        budget: usize,
+        read: impl FnMut(&[i64]) -> Result<i64, String>,
+    ) -> Result<LawSearch, String> {
+        self.search(budget, read, self.prefers_homogeneous())
+    }
+    /// Control for measuring the same interpolation rule without training.
+    pub fn discover_homogeneous_first(
+        &self,
+        budget: usize,
+        read: impl FnMut(&[i64]) -> Result<i64, String>,
+    ) -> Result<LawSearch, String> {
+        self.search(budget, read, true)
+    }
+    fn search(
+        &self,
+        budget: usize,
+        read: impl FnMut(&[i64]) -> Result<i64, String>,
+        structure: bool,
+    ) -> Result<LawSearch, String> {
         let mut obs = Observations {
             read,
             cache: BTreeMap::new(),
@@ -216,6 +243,7 @@ impl LawBook {
             observations: 0,
             conjecture: None,
             transferred: false,
+            homogeneous_degree: None,
             rejected: 0,
             witness: None,
         };
@@ -234,6 +262,16 @@ impl LawBook {
             }
             Ok(true)
         };
+        if structure
+            && budget >= PROBES.len() + 3
+            && let Some((degree, law)) = obs.homogeneous()?
+            && check(&law, &mut obs, &mut report)?
+        {
+            report.homogeneous_degree = Some(degree);
+            report.conjecture = Some(law);
+            report.observations = obs.cache.len();
+            return Ok(report);
+        }
         if !self.0.is_empty() && budget >= PROBES.len() {
             for shape in &self.0 {
                 let degree = shape.iter().map(|(i, j, _)| i + j).max().unwrap();
