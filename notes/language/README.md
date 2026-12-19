@@ -3,8 +3,9 @@
 Start with [DESIGN.md](../../DESIGN.md) for the agreed direction. The
 notes here propose concrete defaults where the language still had open
 questions. Each row points to a design goal and its two tasks in dependency
-order. The three existing design tasks have their own rows. The remaining
-implementation and benchmarking work stays in its original goals.
+order. The three existing design tasks have their own rows. See the
+[implementation goals](#implementation-goals) for the work that turns
+these decisions into running programs.
 
 ## Foundations
 
@@ -51,6 +52,38 @@ The [observability review](../observability/README.md) defines the
 shared evidence and replay formats. Concurrency semantics inform the
 simulation design even though a single-task simulator can ship first.
 
+## Implementation goals
+
+Start with `bn-mop6`. The first milestones are a checked package and
+consumer, a restricted text CLI, then a simulated file replacement that
+can fail, restart and replay. The tracker carries the acceptance cases
+and prerequisites. For example:
+
+```sh
+bn list --parent bn-mop6 --all-states -n 0 --format text
+bn show bn-3rqy --format text
+bn list --label language --state open,doing -n 0 --format text
+```
+
+| Area | Implementation goals |
+|---|---|
+| Modules, path and Git packages, unified specifications | `bn-mop6` |
+| Syntax and formatting; values and collections | `bn-1rnz`, `bn-2jke` |
+| Array composition; general functions and lifting | `bn-q067`, `bn-19qv` |
+| Signatures and parameter groups; symbolic shapes | `bn-2hry`, `bn-1grt` |
+| Control flow and streams; results and failures | `bn-18jt`, `bn-lwh1` |
+| Effects and authority; storage and gradients; resource lifetimes | `bn-mi3r`, `bn-df18`, `bn-b5e6` |
+| Randomness and secure providers; standard library and host interfaces | `bn-nk8s`, `bn-126n` |
+| Structured concurrency; deterministic simulation | `bn-1zuw`, `bn-2058` |
+| Native tests, property generation, fuzzing and mutation; coverage | `bn-1c3b`, `bn-29nh` |
+| CPU recording; additional targets and queries; replay and regression tests | `bn-7ysd`, `bn-2sa7`, `bn-19b5` |
+| Embedding and native calls; constant evaluation and reflection | `bn-ex4x`, `bn-3u02` |
+| Editions and compatibility; executable documentation | `bn-3cft`, `bn-2lru` |
+| Contract determination and shared holes; editable source views | `bn-1i4o`, `bn-1c1s` |
+| Plan explanations and compiler fuzzing; deferred experiments | `bn-2bnt`, `bn-1j9x` |
+| Cross-tool consistency; authoring measurements; seven application workloads | `bn-78uy`, `bn-sim5`, `bn-13cq` |
+| Deferred GPU scaling | `bn-17u6` |
+
 ## Checking the examples
 
 Run `python3 notes/language/check.py -v` for nine independent reference
@@ -71,5 +104,6 @@ seq 1 5 | cargo run -q -- inspect examples/matmul.tes - --dims m=2,n=2
 
 Observed results: mean 3 and variance 2; rows `[10,26]` and power 204;
 `k=3` and `[[58,64],[139,154]]`; then the expected rejection
-`input length 5 cannot satisfy dimension k`. The proposed cross-module
-cases become compiler tests when module loading exists.
+`input length 5 cannot satisfy dimension k`. See the
+[two-package example](../../examples/packages/README.md) and
+[module tests](../../tests/modules.rs) for the executable subset.

@@ -3,6 +3,11 @@
 `bn-55uc` · `bn-2i4o` · Design only. [Modules and unified source](../../DESIGN.md#tools-and-sequencing)
 remain the first implementation milestone.
 
+Implementation goals: `bn-7ysd` for CPU recording and measurements,
+`bn-2sa7` for additional targets and queries, `bn-29nh` for coverage,
+and `bn-19b5` for replay and regression tests. The virtual providers
+and scheduler are tracked under `bn-2058`.
+
 The first useful question is **which operations succeeded before the
 program failed?** Answer it from the actual execution, without rerunning
 the input, changing the selected plan or recording the values.
