@@ -143,3 +143,14 @@
 1797657194576193	tessera-dni	itc:AQ		item.move	bn-17m	{"state":"doing"}	blake3:xiLsRIAb5NtlTPAfc8dOtUjHOxZgwO7A1exEq2xCSyg
 1797657194589127	tessera-dni	itc:AQ		item.assign	bn-17m	{"action":"assign","agent":"tessera-dni"}	blake3:_IeI8UD65IJjRnlcw7VxdCNzlC3acEr67ojLk5n6KS4
 1797657337075168	tessera-dni	itc:AQ		item.move	bn-17m	{"reason":"Styled all interactive commands with independent TTY detection, NO_COLOR, plain pipes and raw Lean source. All 36 release tests including pseudo-terminal checks, session replay, formatting and Clippy passed.","state":"done"}	blake3:n4OlGPfXqcZ49TanUab1PLogX8DAMQHhJRd7jmiBQkU
+1797657428072027	tessera-dni	itc:AQ		item.create	bn-pyr	{"kind":"goal","labels":["spike7"],"size":"l","title":"Synthesize reviewable entry contracts and identify sufficient assumptions"}	blake3:pLTdBn9EgEzdP3sS2945CWzqn2rkiHfVLfulR_DNGm0
+1797657435484505	tessera-dni	itc:AQ		item.move	bn-pyr	{"state":"doing"}	blake3:jmJaf8Lc1EWJ2vcfZFHmYZlG4Ka1fHaVlgbFBTOTGtA
+1797657435497047	tessera-dni	itc:AQ		item.assign	bn-pyr	{"action":"assign","agent":"tessera-dni"}	blake3:CV679ntmZgYrkwnCUJnt7i_E2dHg_lB_3jqQ0iVdfd4
+1797657445140555	tessera-dni	itc:AQ		item.create	bn-1oh	{"kind":"task","labels":["spike7"],"parent":"bn-pyr","size":"m","title":"Track and enforce distinct and positive input counts"}	blake3:uIa-MUshi2LOumqBIQ_3Jwo5apYiDsjFCvT15f0h3sg
+1797657445160813	tessera-dni	itc:AQ		item.move	bn-1oh	{"state":"doing"}	blake3:keNC_lXnvTh2Rltea9tTWeSuk_YjxOHqQic0470ucGw
+1797657445164218	tessera-dni	itc:AQ		item.assign	bn-1oh	{"action":"assign","agent":"tessera-dni"}	blake3:183ov0KNBlPRsSsGMNEFHdytNWS7gLJOvOjMrYI9ems
+1797657445251631	tessera-dni	itc:AQ		item.create	bn-3sa	{"kind":"task","labels":["spike7"],"parent":"bn-pyr","size":"m","title":"Generate new promises and reviewable requirements from successful bounds"}	blake3:3oUJEXb1kB2ETSY7IgSukjHzems_YLriukxkSTPRBFo
+1797657445271494	tessera-dni	itc:AQ		item.link	bn-3sa	{"link_type":"blocks","target":"bn-1oh"}	blake3:Fkj26cCsqx347SUfJJQqIUsfIoBfcr2Vo4bdJckgTYc
+1797657445361653	tessera-dni	itc:AQ		item.create	bn-r9u	{"kind":"task","labels":["spike7"],"parent":"bn-pyr","size":"m","title":"Ship terminal and plain suggestions with corpus replay and documentation"}	blake3:UZtzQwl3sOm55fWRXsNZ5BZC4LZEObmkBPTgNvRQ2ko
+1797657445381725	tessera-dni	itc:AQ		item.link	bn-r9u	{"link_type":"blocks","target":"bn-3sa"}	blake3:pyPXr9aFa-cBm2uTlxt4y-wC4TfbAf0mxoFV0xClpzg
+1797657502436806	tessera-dni	itc:AQ		item.move	bn-1oh	{"reason":"Input count predicates enforced and propagated across permutations; tested repetitions, negative values, incompatible lengths and invalid propagation through arithmetic/filtering.","state":"done"}	blake3:1iwHmoFHOJhaGTEB0FB1Z9P2gFSMG1YWSIIN5ZhvlJw

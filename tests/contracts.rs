@@ -3,6 +3,46 @@ use tessera::parse;
 const EX: &str = include_str!("../examples/contract.tes");
 
 #[test]
+fn input_counts_follow_permutations_only() {
+    let clauses = "requires input distinct-count ≥ 3\nrequires input positive-count >= 3";
+    let g = parse(&format!(
+        "{clauses}\n{}",
+        include_str!("../examples/prefixes.tes")
+    ))
+    .unwrap();
+    assert_eq!(g.analyze().safety, tessera::Safety::Safe);
+    assert!(g.run(vec![1, 1, 2, 0], false).is_ok());
+    assert!(
+        g.run(vec![1, 1, 2], false)
+            .unwrap_err()
+            .contains("distinct-count")
+    );
+    assert!(
+        g.run(vec![-1, 1, 2], false)
+            .unwrap_err()
+            .contains("positive-count")
+    );
+    for (body, safe) in [
+        ("x → reverse → positive", true),
+        ("x → sort → frequencies → keysByCount(desc)", true),
+        ("x → take 3 → positive", false),
+        ("(x - x) → frequencies → keysByCount(desc)", false),
+        ("x → positive → frequencies → keysByCount(asc)", false),
+    ] {
+        let g = parse(&format!("{clauses}\nf(x) ← {body} → take 3")).unwrap();
+        assert_eq!(g.analyze().safety == tessera::Safety::Safe, safe, "{body}");
+    }
+    assert!(parse("ensures result positive-count ≥ 2\nf(x) ← x").is_err());
+    assert_eq!(
+        parse(&format!("{clauses}\nrequires input length = 2\nf(x) ← x"))
+            .unwrap()
+            .analyze()
+            .safety,
+        tessera::Safety::Impossible
+    );
+}
+
+#[test]
 fn inference_and_partiality() {
     use tessera::Safety::*;
     let g = parse(EX).unwrap();

@@ -52,6 +52,8 @@ enum Sign {
 
 #[derive(Default, Clone, Copy, Debug)]
 struct Facts {
+    // Equal length alone cannot justify using the original input counts.
+    input_permutation: bool,
     // Shared dimensions express equality even when the length is unknown.
     dim: Option<usize>,
     length_of: Option<usize>,
@@ -68,6 +70,10 @@ pub struct Analysis {
     pub unresolved: usize,
 }
 
+// The first dimensions measure the input, its distinct keys and its positives.
+const DISTINCT: usize = 1;
+const POSITIVE: usize = 2;
+
 struct State {
     dims: Vec<Bounds>,
     slots: Vec<Facts>,
@@ -77,13 +83,17 @@ struct State {
 impl State {
     fn assume(&mut self, g: &Graph) -> Result<(), String> {
         use Predicate::*;
-        let b = &mut self.dims[0];
+        let [b, distinct, positive, ..] = self.dims.as_mut_slice() else {
+            unreachable!()
+        };
         let x = &mut self.slots[0];
         let (mut asc, mut desc) = (false, false);
         for c in g.contracts.iter().filter(|c| c.output.is_none()) {
             match c.predicate {
                 Length(n) => *b = b.intersect(Bounds::exact(n)),
                 AtLeast(n) => b.min = b.min.max(n),
+                DistinctCount(n) => distinct.min = distinct.min.max(n),
+                PositiveCount(n) => positive.min = positive.min.max(n),
                 Positive => x.sign = Sign::Positive,
                 Nonnegative if x.sign == Sign::Any => x.sign = Sign::Nonnegative,
                 Nonnegative => {}
@@ -94,12 +104,18 @@ impl State {
             if asc && desc && x.unique {
                 b.max = b.max.min(1);
             }
+            b.min = b.min.max(distinct.min).max(positive.min);
             if b.min > b.max {
                 return Err(format!(
                     "{} conflicts with earlier input requirements",
                     c.text
                 ));
             }
+        }
+        distinct.max = b.max;
+        positive.max = b.max;
+        if b.min > 0 {
+            distinct.min = distinct.min.max(1);
         }
         x.order = if asc {
             Order::Asc
@@ -116,6 +132,7 @@ impl State {
         let x = self.slots[c.slot];
         let b = x.dim.map_or(Bounds::exact(1), |d| self.dims[d]);
         match c.predicate {
+            DistinctCount(_) | PositiveCount(_) => unreachable!("input-only requirement"),
             Length(n) => b.fixed() && b.min == n,
             AtLeast(n) => b.min >= n,
             Positive => {
@@ -132,11 +149,15 @@ impl State {
 
     fn new() -> Self {
         Self {
-            dims: vec![Bounds {
-                min: 0,
-                max: usize::MAX,
-            }],
+            dims: vec![
+                Bounds {
+                    min: 0,
+                    max: usize::MAX,
+                };
+                3
+            ],
             slots: vec![Facts {
+                input_permutation: true,
                 dim: Some(0),
                 ..Facts::default()
             }],
@@ -181,6 +202,7 @@ impl State {
                     self.dims[0].min = self.dims[0].min.max(k);
                 }
                 out = Facts {
+                    input_permutation: false,
                     dim: Some(self.dim(Bounds::exact(k))),
                     ..x
                 };
@@ -209,7 +231,12 @@ impl State {
                     } else {
                         self.length(x).max
                     };
-                    out.dim = Some(self.dim(Bounds { min: 0, max }));
+                    out.dim = Some(if x.input_permutation {
+                        POSITIVE
+                    } else {
+                        self.dim(Bounds { min: 0, max })
+                    });
+                    out.input_permutation = false;
                 }
                 out.sign = Sign::Positive;
             }
@@ -217,6 +244,10 @@ impl State {
                 let b = self.length(x);
                 out.dim = if x.unique {
                     x.dim
+                } else if x.input_permutation {
+                    let d = &mut self.dims[DISTINCT];
+                    d.min = d.min.max(usize::from(b.min > 0));
+                    Some(DISTINCT)
                 } else {
                     Some(self.dim(Bounds {
                         min: usize::from(b.min > 0),
@@ -328,6 +359,10 @@ impl State {
                     Sign::Any
                 };
             }
+        }
+        for d in [DISTINCT, POSITIVE] {
+            self.dims[0].min = self.dims[0].min.max(self.dims[d].min);
+            self.dims[d].max = self.dims[d].max.min(self.dims[0].max);
         }
         if self.dims[0].min > self.dims[0].max {
             return Err(at("incompatible requirements on input length".into()));

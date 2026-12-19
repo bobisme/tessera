@@ -5,6 +5,8 @@ use std::collections::HashSet;
 pub(crate) enum Predicate {
     Length(usize),
     AtLeast(usize),
+    DistinctCount(usize),
+    PositiveCount(usize),
     Positive,
     Nonnegative,
     Distinct,
@@ -30,16 +32,22 @@ impl Clause {
             Nonnegative => xs.iter().all(|&x| x >= zero),
             Asc => xs.is_sorted(),
             Desc => xs.windows(2).all(|w| w[0] >= w[1]),
-            Distinct => unreachable!("distinct requires integer vector"),
+            Distinct | DistinctCount(_) | PositiveCount(_) => unreachable!("integer predicate"),
         }
     }
 
     fn integers(&self, xs: &[i64]) -> bool {
-        if self.predicate == Distinct {
-            let mut seen = HashSet::new();
-            xs.iter().all(|x| seen.insert(x))
-        } else {
-            self.test(xs, 0)
+        match self.predicate {
+            Distinct => {
+                let mut seen = HashSet::new();
+                xs.iter().all(|x| seen.insert(x))
+            }
+            DistinctCount(n) => {
+                let mut seen = HashSet::new();
+                xs.iter().filter(|&&x| seen.insert(x)).take(n).count() == n
+            }
+            PositiveCount(n) => xs.iter().filter(|&&x| x > 0).take(n).count() == n,
+            _ => self.test(xs, 0),
         }
     }
 
@@ -114,6 +122,8 @@ impl Graph {
         let predicate = match rest {
             ["length", "=", k] => Length(n(k)?),
             ["length", ">=" | "≥", k] => AtLeast(n(k)?),
+            ["distinct-count", ">=" | "≥", k] if output.is_none() => DistinctCount(n(k)?),
+            ["positive-count", ">=" | "≥", k] if output.is_none() => PositiveCount(n(k)?),
             ["nonempty"] => AtLeast(1),
             ["positive"] => Positive,
             ["nonnegative"] => Nonnegative,
