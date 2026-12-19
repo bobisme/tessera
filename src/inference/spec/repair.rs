@@ -13,6 +13,7 @@ pub struct Repair {
     pub reason: &'static str,
     /// None for a bare header. This describes successful returns only.
     pub inferred_on_return: Option<bool>,
+    pub counterexample: Option<String>,
 }
 
 /// Extend promises only. Neither the input domain nor the implementation
@@ -80,18 +81,33 @@ pub fn repair(source: &str) -> Result<(Specification, Vec<Repair>), String> {
         let Specification::Complete(reason) = classify(&g)? else {
             continue;
         };
-        let inferred_on_return = body.then(|| {
-            analyzed
-                && g.contracts
-                    .iter()
-                    .filter(|c| c.output.is_some())
-                    .all(|c| state.implies(c))
-        });
+        let pending = g
+            .contracts
+            .iter()
+            .filter(|c| c.output.is_some() && analyzed && !state.implies(c))
+            .collect::<Vec<_>>();
+        let inferred_on_return = body.then_some(analyzed && pending.is_empty());
+        // Proposed clauses have no source line. Show the actual execution.
+        let counterexample = if pending.is_empty() {
+            None
+        } else {
+            g.admitted_cases().find_map(|(xs, result)| {
+                let values = result.ok()?;
+                let c = pending.iter().find(|c| !c.holds(&values))?;
+                Some(format!(
+                    "{xs:?} → {} violates {} {}",
+                    values[c.slot],
+                    c.output.as_deref()?,
+                    c.predicate
+                ))
+            })
+        };
         repairs.push(Repair {
             additions,
             keeps,
             reason,
             inferred_on_return,
+            counterexample,
         });
     }
     Ok((original, repairs))

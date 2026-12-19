@@ -2,6 +2,35 @@ use tessera::{Specification, parse, specification};
 const PAIR: &str = include_str!("../examples/smallest-pair.spec");
 
 #[test]
+fn repair_cli_preserves_the_original_verdict_and_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("trial.tes");
+    let source = format!("{PAIR}\nf(x) ← x → sort → take 2");
+    std::fs::write(&path, &source).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["spec", "--repair"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    for part in [
+        "Ambiguous:",
+        "keeps A, rejects B",
+        "keeps B, rejects A",
+        "ensures result smallest-of input",
+        "ensures result largest-of input",
+        "Program: all promises inferred",
+        "Program counterexample:",
+        "violates result largest-of input",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    assert_eq!(text.matches("Complete:").count(), 2);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+}
+
+#[test]
 fn two_different_intentions_survive_the_same_header() {
     use tessera::{Kept, repair};
     let (verdict, options) = repair(PAIR).unwrap();

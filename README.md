@@ -32,7 +32,7 @@ cargo run -- check examples/prefixes.tes --no-lean
 ```text
 Inferred on success:
   frequent: length = 3, nonempty, distinct, submultiset of input
-  smallest: length = 3, nonempty, nondecreasing, submultiset of input
+  smallest: length = 3, nonempty, nondecreasing, smallest values of input
   latest: length = 3, nonempty, submultiset of input
   gains: length = 3, nonempty, elements > 0, submultiset of input
 ```
@@ -133,6 +133,27 @@ Ambiguous: both outputs satisfy every promise.
 The header allows any two input entries in sorted order. It leaves open which entries to select. The full sort contract above determines exactly one result.
 
 Only `Complete` exits successfully. The other outcomes include `Ambiguous`, `No valid output` for an admitted input, and `Inconclusive` when [the rules and search](verification/README.md#spike-9-specification-completeness) cannot decide. `check` separately examines whether a program keeps its promises on return. A complete specification can have a broken implementation.
+
+### Repair an ambiguous specification
+
+```sh
+cargo run -- spec examples/smallest-pair.spec --repair
+cargo run -- spec examples/contract.tes --repair
+```
+
+For the pair above, Tessera offers two **alternatives**:
+
+```text
+Option 1  keeps A, rejects B
+  +  ensures result smallest-of input
+
+Option 2  keeps B, rejects A
+  +  ensures result largest-of input
+```
+
+Choose the clause that matches your intent. `smallest-of input` means that a result of length *k* contains exactly the *k* smallest input entries, including repeated values. `largest-of input` selects from the other end. These clauses allow any presentation order and leave *k* open. The length and ordering clauses in the example settle those choices.
+
+The [repair search](verification/README.md#spike-10-specification-repair) adds promises only, checks the full revised specification and leaves the file untouched. Each proposal keeps one displayed output and rules out the other. When a body is present, Tessera also reports whether it can infer the revised promises on return and looks for a failing execution if needed. An ambiguous original still exits nonzero, even when a repair is available.
 
 ### Check optimization proofs
 

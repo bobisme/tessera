@@ -138,8 +138,11 @@ fn check(args: &[String]) -> Result<(), String> {
 }
 
 fn spec(args: &[String]) -> Result<ExitCode, String> {
-    let [path] = args else {
-        return Err("usage: tessera spec FILE|-".into());
+    let (path, repair) = match args {
+        [path] if path != "--repair" => (path, false),
+        [flag, path] if flag == "--repair" => (path, true),
+        [path, flag] if flag == "--repair" => (path, true),
+        _ => return Err("usage: tessera spec FILE|- [--repair]".into()),
     };
     let source = if path == "-" {
         io::read_to_string(io::stdin())
@@ -147,10 +150,18 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
         fs::read_to_string(path)
     }
     .map_err(|e| format!("{path}: {e}"))?;
-    let verdict = tessera::specification(&source).map_err(|e| format!("{path}: {e}"))?;
+    let (verdict, options) = if repair {
+        tessera::repair(&source)
+    } else {
+        tessera::specification(&source).map(|v| (v, vec![]))
+    }
+    .map_err(|e| format!("{path}: {e}"))?;
     let ui = Terminal::stdout();
     ui.file(if path == "-" { "stdin" } else { path });
     ui.specification(&verdict);
+    if repair && matches!(verdict, tessera::Specification::Ambiguous { .. }) {
+        ui.repairs(&options);
+    }
     Ok(if matches!(verdict, tessera::Specification::Complete(_)) {
         ExitCode::SUCCESS
     } else {
@@ -160,7 +171,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
 
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|-\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --explain-reuse]";
     if !(2..=3).contains(&args.len())
         || !matches!(args[0].as_str(), "run" | "inspect" | "plan" | "suggest")
     {

@@ -193,6 +193,22 @@ For other cases, the search tries vectors of length 0–4 over `0, 1, -1, 2`, th
 
 The [matrix trial](../src/inference/spec/trial.rs) varied seven optional promises across five input domains, always requiring submultiset inclusion. Among 640 headers, 26 were classified complete, 109 ambiguous and 505 had an input with no valid output. Inclusion makes the possible outputs finite for each input. The trial enumerated all candidate lists over each witness input's own alphabet through its length. For complete verdicts it did so on every admitted input in the short bank. No discrepancy appeared. This uses the runtime predicates and tests classification on a restricted family. Separate tests cover inconclusive cases and unsupported interfaces.
 
+## Spike 10: specification repair
+
+```sh
+cargo test --release --lib inference::spec -- --nocapture
+cargo test --release --lib relational_oracle -- --nocapture
+cargo test --release --test repair
+```
+
+The [search](../src/inference/spec/repair.rs) starts from the `spec` ambiguity witness. It tries permutation, smallest selection, largest selection, ascending order and descending order individually, then pairs a membership rule with an order. It skips declared predicates and supersets of already successful repairs. Each proposal must accept exactly one displayed output and pass the general completeness classifier with all original clauses intact. It cannot add input restrictions, remove a promise or guess a length. Some useful repairs may exclude both witnesses or require vocabulary outside the search.
+
+Selection checks use the output length as the quota. For the smallest values, the runtime verifies inclusion with multiplicities, then counts entries strictly below the maximum selected value. That count must match the input count below the same cutoff. Inclusion handles ties. Largest selection reverses the comparison. The empty result selects zero entries. The [inference pass](../src/inference.rs) tracks selection separately from presentation order, so reversing a smallest prefix still preserves its membership. A fixed quota, sufficient input length and a unique output order let `spec` recognize a complete selection contract when all other clauses are satisfied.
+
+For an existing program, implementation inference and bounded execution provide additional evidence. They never choose the proposal. On [the positive-input example](../examples/contract.tes) both repairs preserve `[1, 1, 1]` on the three-element input `[1, 1, 1]`. On `[1, 1, 1, 2]` the program returns `[1, 1, 1]`, refuting largest selection. A header alone has no implementation evidence.
+
+Of Spike 9's 109 ambiguous headers, 37 yielded a total of 58 repairs. Across 7,534 admitted input checks, exhaustive enumeration of the possible submultisets found exactly one permitted output each time. A separate trial varied quota (1–3), order and selection direction. All 3,984 cases agreed with a sorted-slice oracle. Both runtime selection predicates were also checked on all 609,961 pairs from Spike 8. These are bounded tests of the Rust rules. The Lean theorem for full sorting does not certify the new selection classifier or the repair search.
+
 ## Earlier mathematical experiments
 
 [Part two](#checks-behind-part-two) has ten Python experiments. [Part three](#checks-behind-part-three) adds three more, a guessing game and a Lean proof. [Part four](#checks-behind-part-four) proves what a sort contract determines. [Part five](#checks-behind-part-five) adds six zero-dependency Python checks for observer-quotiented e-graphs, layout/swizzle algebra, compressed arrays, `p`-adic exact solving, parallel recurrences, and `LpBound` / `EC²`. None of these runs Tessera, and there is still no Tessera compiler or benchmark.

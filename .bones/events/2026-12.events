@@ -205,3 +205,7 @@
 1797658879661178	tessera-dni	itc:AQ		item.move	bn-hfs	{"state":"doing"}	blake3:2fKmUu_F3-WcexOpOyAuSqW1URxHhOkBYcPg8bAZhBA
 1797658879664819	tessera-dni	itc:AQ		item.assign	bn-hfs	{"action":"assign","agent":"tessera-dni"}	blake3:G6RxHIimG1ePhscL7UXgskeLNJuqBEhR1v5VrTbmkuY
 1797658954050584	tessera-dni	itc:AQ		item.move	bn-hfs	{"reason":"Repair tries additive one- and two-clause postconditions, filters by witness separation, reclassifies the entire relation and reports implementation inference separately. Unit controls pass for ambiguous, complete, unsatisfiable and inconclusive headers.","state":"done"}	blake3:cXHxSUZ2gAUeG6ERa1kdKg0JEjrHTE2b_g5yTdb-_rc
+1797658966320902	tessera-dni	itc:AQ		item.move	bn-1o0	{"state":"doing"}	blake3:jqFlCWqHBaNg9lpr2aTcYD5T3ylosyE71Bq6Xrkmyn0
+1797658966326788	tessera-dni	itc:AQ		item.assign	bn-1o0	{"action":"assign","agent":"tessera-dni"}	blake3:q7_xKAWQK3LEQZUGFShQcgIburoFTzoGgwk-ZOiO6rc
+1797659117176759	tessera-dni	itc:AQ		item.move	bn-1o0	{"reason":"Read-only spec --repair shows complete alternatives and implementation counterexamples. 58 repairs for 37 ambiguous headers, 7,534 enumerations and 3,984 selection checks passed. All 55 release tests including Lean, replay, Clippy, fmt and diff checks passed.","state":"done"}	blake3:8hxQuPJPAzCqf86jPUSgzMFaj5LCQ9gNwsBQUhWOhSM
+1797659117180616	tessera-dni	itc:AQ		item.move	bn-1yr	{"reason":"auto-completed: all children of bn-1yr are done","state":"done"}	blake3:ijS6rHnQ5QVPfu_MlJC7LumBCwJyvo5N_ycq_oHAbgE

@@ -204,15 +204,23 @@ impl Clause {
 impl Graph {
     // Evaluate the body once per admitted input, without enforcing any
     // postcondition: a false promise must never mask another counterexample.
+    pub(crate) fn admitted_cases(
+        &self,
+    ) -> impl Iterator<Item = (Vec<i64>, Result<Vec<Value>, String>)> {
+        crate::check::failure_inputs()
+            .filter(|xs| self.admit(xs).is_ok())
+            .map(|xs| {
+                let result = self.body(xs.clone(), false);
+                (xs, result)
+            })
+    }
+
     pub(crate) fn search_promises(&self, mut pending: Vec<&Clause>, report: &mut Vec<String>) {
         let mut admitted = 0;
         let mut returned = 0;
-        for xs in crate::check::failure_inputs() {
-            if self.admit(&xs).is_err() {
-                continue;
-            }
+        for (xs, result) in self.admitted_cases() {
             admitted += 1;
-            let Ok(values) = self.body(xs.clone(), false) else {
+            let Ok(values) = result else {
                 continue;
             };
             returned += 1;

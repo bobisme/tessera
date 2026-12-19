@@ -187,6 +187,49 @@ impl Terminal {
         }
     }
 
+    pub fn repairs(&self, options: &[tessera::Repair]) {
+        if options.is_empty() {
+            self.note("No distinguishing repair found in the supported clause combinations.");
+            return;
+        }
+        println!(
+            "{}",
+            self.heading("Alternative repairs · original unchanged")
+        );
+        for (i, r) in options.iter().enumerate() {
+            let (keep, reject) = match r.keeps {
+                tessera::Kept::A => ("A", "B"),
+                tessera::Kept::B => ("B", "A"),
+            };
+            println!(
+                "\n     {}  keeps {keep}, rejects {reject}",
+                self.paint(BOLD, &format!("Option {}", i + 1))
+            );
+            for line in &r.additions {
+                println!("       {}  {line}", self.paint(OK, "+"));
+            }
+            println!("       {}  {}", self.paint(OK, "Complete:"), r.reason);
+            if let Some(witness) = &r.counterexample {
+                println!(
+                    "          {} {witness}",
+                    self.paint(BAD, "Program counterexample:")
+                );
+                continue;
+            }
+            match r.inferred_on_return {
+                Some(true) => println!(
+                    "          {}",
+                    self.paint(OK, "Program: all promises inferred on return.")
+                ),
+                Some(false) => println!(
+                    "          {}",
+                    self.paint(WARN, "Program: could not establish all promises.")
+                ),
+                None => {}
+            }
+        }
+    }
+
     pub fn suggestions(&self, path: &str, s: &Suggestions) -> String {
         let mut out = if self.pretty {
             format!("\n  {}  {}", self.paint(TITLE, "◇"), self.paint(BOLD, path))
