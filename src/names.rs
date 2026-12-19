@@ -85,6 +85,9 @@ const RESERVED: &[&str] = &[
     "einsum",
     "grad",
     "attention",
+    "embedding",
+    "causalSoftmax",
+    "crossEntropy",
     "getOr",
     "pair",
     "some",
@@ -107,6 +110,10 @@ const RESERVED: &[&str] = &[
     "UInt8",
     "Option",
 ];
+
+pub(crate) fn builtin(name: &str) -> bool {
+    RESERVED.contains(&name)
+}
 
 struct Token<'a> {
     text: &'a str,
@@ -203,7 +210,7 @@ pub fn symbols(source: &str) -> Vec<Symbol> {
 
     for (n, &start) in starts.iter().enumerate() {
         let end = starts.get(n + 1).copied().unwrap_or(lines.len());
-        resolve(&toks[start..end], &globals, &mut symbols);
+        resolve(&toks[start..end], &globals, &mut symbols, |_, _| {});
     }
     symbols
 }
@@ -213,6 +220,7 @@ fn resolve<'a>(
     lines: &[Vec<Token<'a>>],
     globals: &HashMap<&'a str, usize>,
     symbols: &mut Vec<Symbol>,
+    mut free: impl FnMut(usize, usize),
 ) {
     let mut locals: HashMap<&str, usize> = HashMap::new();
     let declare = |symbols: &mut Vec<Symbol>, t: &Token, kind| {
@@ -249,6 +257,7 @@ fn resolve<'a>(
         // Index variables: (symbol, bracket depth at `∑`).
         let mut index: Vec<(usize, usize)> = vec![];
         let mut listing = false;
+        let mut pending = None;
         // Open brackets: (token, whether names inside are references).
         let mut brackets: Vec<(&str, bool)> = vec![];
         for k in from..line.len() {
@@ -299,7 +308,7 @@ fn resolve<'a>(
             // `x ← …` at the start of a body line declares a binding.
             if k == from && l > 0 && next == Some("←") {
                 let s = declare(symbols, t, Kind::Binding);
-                locals.insert(t.text, s);
+                pending = Some((t.text, s));
                 continue;
             }
             let inside_index = brackets.last().is_some_and(|&(b, _)| b == "[");
@@ -315,9 +324,69 @@ fn resolve<'a>(
                 });
             if let Some(s) = found {
                 symbols[s].references.push(t.span);
+            } else if !inside_index {
+                free(l, k);
             }
         }
+        if let Some((name, symbol)) = pending {
+            locals.insert(name, symbol);
+        }
     }
+}
+
+/// Use the editor's scope rules on a module body. Tokens retain their original
+/// file positions; only free base names are candidates for module lookup.
+pub(crate) fn body_references(
+    def: &crate::modules::Definition,
+) -> Vec<Vec<crate::modules::Fragment>> {
+    use crate::modules::Fragment;
+    let mut locals = vec![];
+    let mut params = HashMap::new();
+    for p in def.parameters.iter().flatten() {
+        params.insert(p.text.as_str(), locals.len());
+        locals.push(Symbol {
+            name: p.text.clone(),
+            kind: Kind::Parameter,
+            declaration: Span {
+                line: p.line,
+                start: p.start,
+                end: p.end,
+            },
+            references: vec![],
+        });
+    }
+    // `resolve` treats line zero as the declaration and the rest as bindings.
+    let mut lines = vec![vec![]];
+    for part in &def.body {
+        let mut line = tokens(part.line, &part.text);
+        for token in &mut line {
+            token.span.start += part.start;
+            token.span.end += part.start;
+        }
+        lines.push(line);
+    }
+    let mut refs = vec![];
+    resolve(&lines, &params, &mut locals, |l, mut k| {
+        let line = &lines[l];
+        let mut path = vec![];
+        loop {
+            let t = &line[k];
+            path.push(Fragment {
+                text: t.text.into(),
+                line: t.span.line,
+                start: t.span.start,
+                end: t.span.end,
+            });
+            if line.get(k + 1).is_none_or(|t| t.text != ".")
+                || line.get(k + 2).is_none_or(|t| !name(t.text))
+            {
+                break;
+            }
+            k += 2;
+        }
+        refs.push(path);
+    });
+    refs
 }
 
 /// The symbol declared or used at a zero-based line and byte column.

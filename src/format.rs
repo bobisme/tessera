@@ -98,10 +98,35 @@ fn classify(raw: &str) -> Line<'_> {
     }
 }
 
-/// Format a whole file. Fails only if the result would not be equivalent,
-/// which indicates a formatter bug.
+// Block structure in module syntax is significant even outside brackets.
+// Validate first, then normalize each indentation level without moving lines.
+fn module_layout(source: &str, lines: &[Line<'_>]) -> Result<Option<Vec<usize>>, String> {
+    if !crate::modules::has_interface(source) {
+        return Ok(None);
+    }
+    crate::modules::parse("<source>", source)?;
+    let mut levels = vec![0];
+    let mut layout = vec![0; lines.len()];
+    for (i, line) in lines.iter().enumerate() {
+        if matches!(line.kind, Kind::Blank | Kind::Comment) {
+            continue;
+        }
+        let column = line.code.len() - line.code.trim_start().len();
+        while levels.last().is_some_and(|&n| n > column) {
+            levels.pop();
+        }
+        if levels.last() != Some(&column) {
+            levels.push(column);
+        }
+        layout[i] = (levels.len() - 1) * 2;
+    }
+    Ok(Some(layout))
+}
+
+/// Format a whole file. Invalid module layouts are rejected before rewriting.
 pub fn format(source: &str) -> Result<String, String> {
     let lines: Vec<Line> = source.lines().map(classify).collect();
+    let layout = module_layout(source, &lines)?;
 
     // A code line starts a top-level item when it is flush with the margin
     // and defines something or declares a type. Everything else continues
@@ -113,7 +138,7 @@ pub fn format(source: &str) -> Result<String, String> {
             if l.kind != Kind::Code || !l.flush {
                 return false;
             }
-            if l.code.contains('←') {
+            if layout.is_some() || l.code.contains('←') {
                 return true;
             }
             signature(&l.tokens)
@@ -160,12 +185,15 @@ pub fn format(source: &str) -> Result<String, String> {
             Kind::Blank => rendered.push((String::new(), None, Kind::Blank)),
             Kind::Comment => rendered.push((String::new(), l.comment, Kind::Comment)),
             Kind::Contract => rendered.push((
-                l.code.split_whitespace().collect::<Vec<_>>().join(" "),
+                " ".repeat(layout.as_ref().map_or(0, |v| v[i]))
+                    + &l.code.split_whitespace().collect::<Vec<_>>().join(" "),
                 l.comment,
                 Kind::Contract,
             )),
             Kind::Code => {
-                let indent = if top(i) {
+                let indent = if let Some(layout) = &layout {
+                    layout[i]
+                } else if top(i) {
                     depth = 0;
                     0
                 } else {
@@ -249,6 +277,9 @@ pub fn format(source: &str) -> Result<String, String> {
     }
 
     verify(source, &out)?;
+    if layout.is_some() {
+        crate::modules::parse("<formatted>", &out)?;
+    }
     Ok(out)
 }
 
@@ -266,7 +297,15 @@ fn space(
     let mut brackets = 0usize; // inside `[...]`: no spaces at all
     let mut index_list = false; // the `i,j` after `∑`
     let mut colon_seen = false;
-    let sig = top && signature(tokens);
+    let sig = top
+        && (signature(tokens)
+            || tokens
+                .windows(2)
+                .any(|pair| pair[0].0 == ")" && pair[1].0 == ":")
+            || tokens[0].0 == "pub" && signature(&tokens[1..]));
+    let import = top
+        && (tokens[0].0 == "use"
+            || tokens[0].0 == "pub" && tokens.get(1).is_some_and(|t| t.0 == "use"));
     let mut prev: Option<&str> = None;
     let mut unary_prev = false;
     for (k, &(t, spaced)) in tokens.iter().enumerate() {
@@ -311,6 +350,8 @@ fn space(
             false
         } else if a == "⊕" && t == "⧻" {
             false
+        } else if import && t == "(" {
+            true
         } else if matches!(t, "(" | "[") && (word(a) || matches!(a, ")" | "]")) {
             // `f(x)` and `f (x)` lower identically; keep the author's choice
             // after a name, glue after a closing bracket.

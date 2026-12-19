@@ -1,0 +1,466 @@
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+/// Dispatch only on new declaration forms. A legacy `name : Type` above
+/// `name(x) ← ...` still goes through the existing typed frontend.
+pub fn has_interface(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.split('#').next().unwrap().trim();
+        matches!(line.split_whitespace().next(), Some("pub" | "use" | "spec"))
+            || line.starts_with('←')
+            || line
+                .split_once(')')
+                .is_some_and(|(_, tail)| tail.trim_start().starts_with(':'))
+    })
+}
+
+/// Zero-based line and half-open UTF-8 byte columns in the original file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Fragment {
+    pub text: String,
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Module {
+    pub file: PathBuf,
+    pub imports: Vec<Import>,
+    pub definitions: Vec<Definition>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Import {
+    pub public: bool,
+    pub path: Vec<Fragment>,
+    pub selection: Selection,
+    pub docs: Vec<Fragment>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Selection {
+    Namespace(Option<Fragment>),
+    All,
+    Names(Vec<ImportedName>),
+}
+
+#[derive(Debug, Serialize)]
+pub struct ImportedName {
+    pub name: Fragment,
+    pub alias: Option<Fragment>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Definition {
+    pub public: bool,
+    pub name: Fragment,
+    /// A missing parameter list differs from the explicit nullary `()`.
+    pub parameters: Option<Vec<Fragment>>,
+    pub docs: Vec<Fragment>,
+    pub signature: Vec<Fragment>,
+    pub spec: Option<Fragment>,
+    pub clauses: Vec<Fragment>,
+    pub arrow: Fragment,
+    pub body: Vec<Fragment>,
+}
+
+impl Definition {
+    pub fn is_hole(&self) -> bool {
+        self.body.len() == 1 && self.body[0].text == "?"
+    }
+}
+
+pub(super) fn identifier(s: &str) -> bool {
+    s.starts_with(char::is_alphabetic)
+        && s.chars()
+            .all(|c| c != '²' && (c.is_alphanumeric() || c == '_'))
+}
+
+/// A cursor into a single comment-free line. Advancing never changes the
+/// coordinates of later tokens, including on CRLF and non-ASCII input.
+#[derive(Clone, Copy)]
+struct Line<'a> {
+    file: &'a Path,
+    number: usize,
+    column: usize,
+    rest: &'a str,
+}
+
+impl Line<'_> {
+    fn error(&self, message: &str) -> String {
+        format!(
+            "{}:{}:{}: {message}",
+            self.file.display(),
+            self.number + 1,
+            self.column + 1
+        )
+    }
+
+    fn take(&mut self, n: usize) -> Fragment {
+        let (text, tail) = self.rest.split_at(n);
+        let start = self.column;
+        self.rest = tail.trim_start();
+        self.column += n + tail.len() - self.rest.len();
+        Fragment {
+            text: text.trim_end().into(),
+            line: self.number,
+            start,
+            end: start + text.trim_end().len(),
+        }
+    }
+
+    fn token(&mut self, s: &str) -> Option<Fragment> {
+        self.rest.starts_with(s).then(|| self.take(s.len()))
+    }
+
+    fn keyword(&mut self, word: &str) -> bool {
+        if self.rest.split_whitespace().next() == Some(word) {
+            self.take(word.len());
+            true
+        } else {
+            false
+        }
+    }
+
+    fn name(&mut self) -> Result<Fragment, String> {
+        let n = self
+            .rest
+            .find(|c: char| c == '²' || !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(self.rest.len());
+        let text = &self.rest[..n];
+        if !identifier(text)
+            || matches!(text, "pub" | "use" | "as" | "spec" | "requires" | "ensures")
+        {
+            return Err(self.error("expected an identifier"));
+        }
+        Ok(self.take(n))
+    }
+
+    fn finish(mut self) -> Fragment {
+        self.take(self.rest.len())
+    }
+
+    fn alias(&mut self) -> Result<Option<Fragment>, String> {
+        self.keyword("as").then(|| self.name()).transpose()
+    }
+
+    fn import(mut self, public: bool, docs: Vec<Fragment>) -> Result<Import, String> {
+        let mut path = vec![self.name()?];
+        while self.token(".").is_some() {
+            path.push(self.name()?);
+        }
+        let selection = if self.token("(").is_some() {
+            let selection = if self.token("*").is_some() {
+                Selection::All
+            } else {
+                let mut names = vec![];
+                loop {
+                    names.push(ImportedName {
+                        name: self.name()?,
+                        alias: self.alias()?,
+                    });
+                    if self.token(",").is_none() {
+                        break;
+                    }
+                }
+                Selection::Names(names)
+            };
+            self.token(")")
+                .ok_or_else(|| self.error("expected ')' after import list"))?;
+            selection
+        } else {
+            Selection::Namespace(self.alias()?)
+        };
+        if !self.rest.is_empty() {
+            return Err(self.error("unexpected text after import"));
+        }
+        Ok(Import {
+            public,
+            path,
+            selection,
+            docs,
+        })
+    }
+
+    fn parameters(&mut self) -> Result<Option<Vec<Fragment>>, String> {
+        if self.token("(").is_none() {
+            return Ok(None);
+        }
+        let mut params = Vec::<Fragment>::new();
+        if self.token(")").is_none() {
+            loop {
+                let at = *self;
+                let name = self.name()?;
+                if params.iter().any(|p| p.text == name.text) {
+                    return Err(at.error("duplicate parameter"));
+                }
+                params.push(name);
+                if self.token(")").is_some() {
+                    break;
+                }
+                self.token(",")
+                    .ok_or_else(|| self.error("expected ',' or ')' after parameter"))?;
+            }
+        }
+        Ok(Some(params))
+    }
+}
+
+fn definition(
+    mut head: Line<'_>,
+    public: bool,
+    docs: Vec<Fragment>,
+    suite: &[Line<'_>],
+) -> Result<Definition, String> {
+    let name = head.name()?;
+    let parameters = head.parameters()?;
+    let mut signature = vec![];
+    let mut spec = None;
+    let mut clauses = vec![];
+    let mut lines = suite.iter().copied().peekable();
+    let mut arrow_line = head;
+    let mut base = 0;
+    if head.rest.starts_with(':') {
+        let n = head.rest.find('←').unwrap_or(head.rest.len());
+        let part = head.take(n);
+        if part.text == ":" {
+            return Err(arrow_line.error("missing signature after ':'"));
+        }
+        signature.push(part);
+    }
+    if head.rest.is_empty() {
+        let mut line = lines
+            .next()
+            .ok_or_else(|| head.error("expected '←' and a body"))?;
+        base = line.column;
+        loop {
+            if line.column != base {
+                return Err(line.error("signature, spec and '←' must align"));
+            }
+            if line.rest.starts_with('←') {
+                break;
+            }
+            if line.rest == "spec" {
+                spec = Some(line.finish());
+                let mut indent = None;
+                while let Some(clause) = lines.next_if(|l| l.column > base) {
+                    if *indent.get_or_insert(clause.column) != clause.column {
+                        return Err(clause.error("contract clauses must align"));
+                    }
+                    let mut tail = clause;
+                    if !(tail.keyword("requires") || tail.keyword("ensures"))
+                        || tail.rest.is_empty()
+                        || tail.rest.contains('←')
+                    {
+                        return Err(clause
+                            .error("expected 'requires' or 'ensures' followed by a predicate"));
+                    }
+                    clauses.push(clause.finish());
+                }
+                if clauses.is_empty() {
+                    return Err(line.error("expected indented contract clauses"));
+                }
+                line = lines
+                    .next()
+                    .ok_or_else(|| line.error("expected '←' after spec"))?;
+                if line.column != base {
+                    return Err(line.error("'←' must align with spec"));
+                }
+                break;
+            }
+            let leading = if signature.is_empty() {
+                line.rest.starts_with(':')
+            } else {
+                line.rest.starts_with(['×', '→'])
+            };
+            if !leading || line.rest.chars().count() == 1 || line.rest.contains('←') {
+                return Err(line.error("expected signature, spec or '←'"));
+            }
+            signature.push(line.finish());
+            line = lines
+                .next()
+                .ok_or_else(|| line.error("expected '←' after signature"))?;
+        }
+        arrow_line = line;
+    } else {
+        arrow_line = head;
+    }
+    let arrow = arrow_line
+        .token("←")
+        .ok_or_else(|| arrow_line.error("expected '←' before body"))?;
+    let mut body = vec![];
+    if !arrow_line.rest.is_empty() {
+        body.push(arrow_line.finish());
+    }
+    let mut body_indent = None;
+    for line in lines {
+        if line.column <= base || line.column < *body_indent.get_or_insert(line.column) {
+            return Err(line.error("expected an indented body below '←'"));
+        }
+        if matches!(
+            line.rest.split_whitespace().next(),
+            Some("pub" | "use" | "spec" | "requires" | "ensures")
+        ) || line.rest.starts_with('←')
+        {
+            return Err(line.error("unexpected declaration in function body"));
+        }
+        body.push(line.finish());
+    }
+    if body.is_empty() {
+        return Err(arrow_line.error("missing body; use '← ?' for a hole"));
+    }
+    let mut locals = std::collections::BTreeSet::new();
+    for part in &body {
+        if let Some((lhs, _)) = part.text.split_once('←')
+            && identifier(lhs.trim())
+            && !locals.insert(lhs.trim())
+        {
+            return Err(format!(
+                "{}:{}:{}: duplicate local '{}'",
+                head.file.display(),
+                part.line + 1,
+                part.start + 1,
+                lhs.trim()
+            ));
+        }
+    }
+    if body.iter().any(|b| b.text.starts_with('?')) && !(body.len() == 1 && body[0].text == "?") {
+        return Err(arrow_line.error("a hole must be the entire body"));
+    }
+    Ok(Definition {
+        public,
+        name,
+        parameters,
+        docs,
+        signature,
+        spec,
+        clauses,
+        arrow,
+        body,
+    })
+}
+
+/// Parse declaration boundaries without claiming that a predicate or body
+/// is executable. The caller supplies the filename even for editor buffers.
+pub fn parse(file: impl AsRef<Path>, text: &str) -> Result<Module, String> {
+    let file = file.as_ref();
+    let mut module = Module {
+        file: file.to_owned(),
+        imports: vec![],
+        definitions: vec![],
+    };
+    let scan = crate::source::scan(text);
+    if let Some(problem) = scan.problems.first() {
+        return Err(format!(
+            "{}:{}:{}: {}",
+            file.display(),
+            problem.line + 1,
+            problem.column + 1,
+            problem.message
+        ));
+    }
+    // The current expression frontend cannot evaluate text or runes. Reject
+    // these explicitly, rather than treating identifiers in literals as calls.
+    let mut comments = std::collections::BTreeMap::new();
+    for token in scan.tokens {
+        use crate::source::Kind;
+        match token.kind {
+            Kind::Comment => {
+                comments.insert(token.line, token.column);
+            }
+            Kind::Text | Kind::Rune => {
+                return Err(format!(
+                    "{}:{}:{}: literal expressions in modules are not supported yet",
+                    file.display(),
+                    token.line + 1,
+                    token.column + 1
+                ));
+            }
+            _ => {}
+        }
+    }
+    let mut lines = vec![];
+    let mut documenting = false;
+    for (number, raw) in text.lines().enumerate() {
+        let rest = raw.trim_start();
+        let column = raw.len() - rest.len();
+        let mut line = Line {
+            file,
+            number,
+            column,
+            rest,
+        };
+        if rest.starts_with("##") {
+            if column != 0 {
+                return Err(line.error("documentation must start in column one"));
+            }
+            documenting = true;
+        } else {
+            if documenting && rest.is_empty() {
+                return Err(line.error("blank line after documentation"));
+            }
+            line.rest = comments
+                .get(&number)
+                .map_or(rest, |&end| &raw[column..end])
+                .trim_end();
+            if !line.rest.is_empty() {
+                documenting = false;
+            }
+        }
+        if line.rest.is_empty() {
+            continue;
+        }
+        if raw[..column].contains('\t') {
+            return Err(line.error("tabs in indentation"));
+        }
+        lines.push(line);
+    }
+    let mut docs = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        let mut head = lines[i];
+        i += 1;
+        if head.column != 0 {
+            return Err(head.error("unexpected indentation at top level"));
+        }
+        if head.rest.starts_with("##") {
+            docs.push(head.finish());
+            continue;
+        }
+        let public = head.keyword("pub");
+        if head.keyword("pub") {
+            return Err(head.error("duplicate 'pub'"));
+        }
+        if head.keyword("use") {
+            module
+                .imports
+                .push(head.import(public, std::mem::take(&mut docs))?);
+            continue;
+        }
+        if matches!(
+            head.rest.split_whitespace().next(),
+            Some("spec" | "requires" | "ensures")
+        ) {
+            return Err(head.error("orphan contract; indent spec beneath a definition"));
+        }
+        let start = i;
+        while i < lines.len() && lines[i].column > 0 {
+            i += 1;
+        }
+        module.definitions.push(definition(
+            head,
+            public,
+            std::mem::take(&mut docs),
+            &lines[start..i],
+        )?);
+    }
+    if !docs.is_empty() {
+        return Err(lines
+            .last()
+            .unwrap()
+            .error("documentation without a declaration"));
+    }
+    Ok(module)
+}

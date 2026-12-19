@@ -1416,12 +1416,23 @@
 1797723129246393	tessera-dni	itc:AQ		item.create	bn-2m6z	{"kind":"task","parent":"bn-3fdf","title":"Freeze matched fixed controls, score new inputs and verify every accepted formula in Lean"}	blake3:BOCe1MAV7q1T5FtV-w1TDpRrb_syRnLUTce2DmIDUeo
 1797723150449941	tessera-dni	itc:AQ		item.move	bn-6knv	{"state":"doing"}	blake3:-tNy9oTYFBJHa0WFYSSwathuTlFmh3_At0Xw80-0X3Y
 1797723150454746	tessera-dni	itc:AQ		item.assign	bn-6knv	{"action":"assign","agent":"tessera-dni"}	blake3:fKZmn3pkrRRMP3IgYJCuIsdOLxwCEno9c5nG2TQLb0o
+1797723167259952	tessera-ib5	itc:AQ		item.move	bn-sv9x	{"state":"doing"}	blake3:IVAcxhnvxXCiFhmLxRxPAGG6K3w4TL-yHvSGfJVRkr8
+1797723167264362	tessera-ib5	itc:AQ		item.assign	bn-sv9x	{"action":"assign","agent":"tessera-ib5"}	blake3:HlwGJjs62Vm2x9ZUc-vWJULQBTnTw4-1rygTe7KSFVs
+1797723167265518	tessera-ib5	itc:AQ		item.move	bn-1ah0	{"state":"doing"}	blake3:nGYymmEwEQnw6U5CC5DsMZAkqdMbsWztyhq08gnpH4E
+1797723167266550	tessera-ib5	itc:AQ		item.assign	bn-1ah0	{"action":"assign","agent":"tessera-ib5"}	blake3:DIxQvlfCVq0gsPl6mToxXa8wPg3CNb0qyls3gRO9FOk
 1797723291645708	tessera-dni	itc:AQ		item.move	bn-2m6z	{"state":"doing"}	blake3:vpUD_koFbUCTXT6oxPgtFX5J83PNv4tHD8ToWVPmfTg
 1797723291654456	tessera-dni	itc:AQ		item.assign	bn-2m6z	{"action":"assign","agent":"tessera-dni"}	blake3:B1qakUelqqfXLr-982l-O-bGRKBVh3Z7StpohB3Jwco
 1797723337487696	tessera-dni	itc:AQ		item.move	bn-6knv	{"reason":"Opening probes of full pair rank, exact fitting, merged polynomial hypotheses, collision-minimizing adaptive questions and honest unresolved results. Tested against all 16 original combinations.","state":"done"}	blake3:mmBnLgw6PnUMXuLjkjOUsaOBNSlC-huZHfFUyIC79m4
+1797723423211562	tessera-ib5	itc:AQ		item.move	bn-sv9x	{"reason":"File interfaces, indented signatures/specs, formatter and deterministic path packages implemented in src/modules. Six offline integration tests pass, including relocation, Unicode, aliases and cycles.","state":"done"}	blake3:2K_k5RJu4aDKOK0Y5gG-KtVKe7pKym8cXpYmJmDT_ls
+1797723423216169	tessera-ib5	itc:AQ		item.move	bn-1ah0	{"reason":"File interfaces, indented signatures/specs, formatter and deterministic path packages implemented in src/modules. Six offline integration tests pass, including relocation, Unicode, aliases and cycles.","state":"done"}	blake3:EZC-lWkz4_F-8o1aY2lfPO8dq9i9WZ9Khp7mvrpTj7A
+1797723431586056	tessera-ib5	itc:AQ		item.move	bn-zxf1	{"state":"doing"}	blake3:vIk1Q4jv27r9HAfqokJ5E8e-_f5IU0hjMde4_E9p0Bg
+1797723431590725	tessera-ib5	itc:AQ		item.assign	bn-zxf1	{"action":"assign","agent":"tessera-ib5"}	blake3:G1diEHVu83Yc7gQKsw3goQbbdPPfzkacBryfd5UaKOc
 1797723460891097	tessera-dni	itc:AQ		item.create	bn-b41r	{"kind":"task","parent":"bn-3fdf","title":"Test a third independent observation against premature two-point fits and expose a runnable trace"}	blake3:5KiYxL9eNN8C7RwjYBzE08QkGGV9vabwoyFm2Cxuv54
 1797723469724799	tessera-dni	itc:AQ		item.move	bn-b41r	{"state":"doing"}	blake3:oizs7Gkq9175exrQztb-XoUiI-XlL3Dd0-u4B3Vt6nY
 1797723469728508	tessera-dni	itc:AQ		item.assign	bn-b41r	{"action":"assign","agent":"tessera-dni"}	blake3:F9BrQjVA-G3gRjoYxYVvHg6uTk6jqkuITmqhyr8mJWw
 1797723504110635	tessera-dni	itc:AQ		item.move	bn-2m6z	{"reason":"Both matched draws: active 41 observations, fixed 42, indexed 96; sole adaptive gain repeated. All 32 source proof runs passed; recorded rejected guesses.","state":"done"}	blake3:88-7gRNAi0JcyhL1SVwKmbF_8JKH5rl7EOUFu1Aa6yE
 1797723640708218	tessera-dni	itc:AQ		item.move	bn-b41r	{"reason":"Third probe caught 7/7 replay and 5/5 new false fits with unchanged correct results. New draw matched cost 48 vs 42 probes. Runnable example shows both decisions.","state":"done"}	blake3:c9Vxm4naBc26hDpLQ4VmTH2PLic1jyVHM8-AFicxfUQ
 1797723640712921	tessera-dni	itc:AQ		item.move	bn-3fdf	{"reason":"auto-completed: all children of bn-3fdf are done","state":"done"}	blake3:txjDBMqPLDmJte078cNISI_fLqzfEZ3YWl2B79Ct7XY
+1797723846610794	tessera-ib5	itc:AQ		item.move	bn-v8vb	{"state":"doing"}	blake3:30HgnaODgsKrmtYPdmksTdS7UbEG3m14KZv5i3ZxwvY
+1797723846617760	tessera-ib5	itc:AQ		item.assign	bn-v8vb	{"action":"assign","agent":"tessera-ib5"}	blake3:UozfHyaVeW8rokLCGwZiUoKhGP7t2z9rZqcdZifOm0o
+1797723863397356	tessera-ib5	itc:AQ		item.move	bn-zxf1	{"reason":"Import resolution, visibility, aliases, local shadowing, diamond identities, cycles and origin diagnostics tested. Typed lowering and standard library remain separate work.","state":"done"}	blake3:qa0-TYVaC3T7mJDvgdlavsW-4X3rQk04iiGfpMhMF0Q

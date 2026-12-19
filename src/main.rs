@@ -508,8 +508,98 @@ fn build_native(args: &[String]) -> Result<String, String> {
     Ok(format!("Built {}", dest.display()))
 }
 
+fn module_report(args: &[String]) -> Result<String, String> {
+    use tessera::modules::Project;
+    let json = match &args[2..] {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => return Err("usage: tessera (modules|exports) PATH [--json]".into()),
+    };
+    let project = if args[0] == "exports" {
+        Project::interface(&args[1])?
+    } else {
+        Project::load(&args[1])?
+    };
+    if args[0] == "modules" {
+        if json {
+            return serde_json::to_string_pretty(&project).map_err(|e| e.to_string());
+        }
+        return Ok(project
+            .files
+            .keys()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    let mut rows = vec![];
+    let mut lines = vec![];
+    for (name, binding) in &project.files[&project.workspace.entry].bindings {
+        if !binding.public {
+            continue;
+        }
+        let target = &binding.target;
+        let Some(def) = project.definition(target) else {
+            lines.push(format!("pub use {} as {name}", target.module.display()));
+            rows.push(serde_json::json!({"name":name,"origin":target,"kind":"namespace"}));
+            continue;
+        };
+        let params = def
+            .parameters
+            .as_ref()
+            .map(|args| {
+                format!(
+                    "({})",
+                    args.iter()
+                        .map(|x| x.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .unwrap_or_default();
+        let signature = def
+            .signature
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        lines.extend(def.docs.iter().map(|d| d.text.clone()));
+        let suffix = if signature.is_empty() {
+            String::new()
+        } else {
+            format!(" {signature}")
+        };
+        lines.push(format!("pub {name}{params}{suffix}"));
+        if def.spec.is_some() {
+            lines.push("  spec".into());
+            lines.extend(def.clauses.iter().map(|c| format!("    {}", c.text)));
+        }
+        if def.is_hole() {
+            lines.push("  ← ?".into());
+        }
+        rows.push(
+            serde_json::json!({"kind":"definition","name":name,"origin":target,
+            "declaration":def.name,"parameters":def.parameters,"signature":def.signature,
+            "docs":def.docs,"clauses":def.clauses,"hole":def.is_hole()}),
+        );
+    }
+    if json {
+        serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())
+    } else {
+        Ok(lines.join("\n"))
+    }
+}
+
 fn execute() -> Result<String, String> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "exports" | "modules"))
+    {
+        if args.len() < 2 {
+            return Err("usage: tessera (modules|exports) PATH [--json]".into());
+        }
+        return module_report(&args);
+    }
     if args.first().is_some_and(|s| s == "build") {
         return build_native(&args);
     }
@@ -545,6 +635,7 @@ fn execute() -> Result<String, String> {
     let help = format!(
         "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );
+    let help = format!("{help}\n       tessera (modules|exports) PATH [--json]");
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(
@@ -555,14 +646,42 @@ fn execute() -> Result<String, String> {
         return Err(usage.into());
     }
     let path = &args[1];
-    let source = read_source(path)?;
-    if !tessera::report_header(&source) && tessera::composite::Program::uses_extensions(&source) {
+    if matches!(args[0].as_str(), "run" | "inspect" | "plan") {
+        let file = std::path::Path::new(path);
+        let text = if file.is_dir() || file.ends_with("tessera.toml") {
+            None
+        } else {
+            Some(fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?)
+        };
+        if let Some(text) = text
+            && !tessera::modules::has_interface(&text)
+            && !tessera::modules::Workspace::owns_file(file)?
+        {
+            let source = tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))?;
+            return execute_source(&args, usage, &source, |e| format!("{path}: {e}"));
+        }
+        let linked = tessera::modules::Project::load(path)?.link()?;
+        return execute_source(&args, usage, &linked.source, |e| linked.diagnostic(e));
+    }
+    execute_source(&args, usage, &read_source(path)?, |e| {
+        format!("{path}: {e}")
+    })
+}
+
+fn execute_source(
+    args: &[String],
+    usage: &str,
+    source: &str,
+    diagnostic: impl Fn(String) -> String,
+) -> Result<String, String> {
+    let path = &args[1];
+    if !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source) {
         let arg = args.get(2).map(String::as_str);
         // Keep the standalone reduction proof and array-returning Rust export
         // for the original fragment. Execution always uses the mixed graph.
         if args[0] == "plan"
             && arg.is_some()
-            && let Ok(program) = tessera::indexed::Program::parse(&source)
+            && let Ok(program) = tessera::indexed::Program::parse(source)
         {
             return match (program.plan(), arg) {
                 (Some(p), Some("--safety")) => Ok(p.safety(&read_input("-")?)),
@@ -571,8 +690,7 @@ fn execute() -> Result<String, String> {
                 _ => Err("no such indexed export for this program".into()),
             };
         }
-        let mixed =
-            tessera::composite::Program::parse(&source).map_err(|e| format!("{path}: {e}"))?;
+        let mixed = tessera::composite::Program::parse(source).map_err(&diagnostic)?;
         return match (args[0].as_str(), arg) {
             ("plan", None) => Ok(mixed.explain()),
             ("plan", Some("--rust")) => mixed.rust(),
@@ -582,12 +700,16 @@ fn execute() -> Result<String, String> {
             (cmd @ ("run" | "inspect"), _) if mixed.real_inputs() => {
                 real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect")
             }
-            ("run", _) => mixed.run(&read_input(arg.unwrap_or("-"))?),
-            ("inspect", _) => mixed.inspect(&read_input(arg.unwrap_or("-"))?),
+            ("run", _) => mixed
+                .run(&read_input(arg.unwrap_or("-"))?)
+                .map_err(&diagnostic),
+            ("inspect", _) => mixed
+                .inspect(&read_input(arg.unwrap_or("-"))?)
+                .map_err(&diagnostic),
             _ => Err("unsupported command for composite graph".into()),
         };
     }
-    let graph = tessera::parse(&source).map_err(|e| format!("{path}: {e}"))?;
+    let graph = tessera::parse(source).map_err(&diagnostic)?;
     let ui = Terminal::stdout();
     if args[0] == "certify" {
         let fresh = match args.get(2).map(String::as_str) {
@@ -637,7 +759,7 @@ fn execute() -> Result<String, String> {
     graph
         .run_output(read_input(file)?, args[0] == "inspect")
         .map(|result| ui.output(&result, "Result"))
-        .map_err(|e| format!("{path}: {e}"))
+        .map_err(diagnostic)
 }
 
 fn real_input(

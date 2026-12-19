@@ -1,0 +1,4 @@
+use stats (mean as μ)
+use stats as s
+
+main(xs) ← ⟨mean: μ xs ∥ variance: s.variance xs⟩

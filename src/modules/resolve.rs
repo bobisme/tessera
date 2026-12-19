@@ -1,0 +1,334 @@
+use super::{Fragment, Import, Module, Selection, Workspace, package::source_file, parse};
+use serde::Serialize;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Target {
+    pub module: PathBuf,
+    /// None denotes a namespace.
+    pub definition: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Binding {
+    pub target: Target,
+    pub public: bool,
+    pub site: Fragment,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Resolved {
+    pub module: Module,
+    pub bindings: BTreeMap<String, Binding>,
+    pub references: BTreeMap<String, Vec<Reference>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Reference {
+    pub site: Fragment,
+    pub target: Target,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Project {
+    pub workspace: Workspace,
+    pub files: BTreeMap<PathBuf, Resolved>,
+}
+
+fn location(file: &Path, at: &Fragment) -> String {
+    format!("{}:{}:{}", file.display(), at.line + 1, at.start + 1)
+}
+
+impl Resolved {
+    fn bind(&mut self, site: &Fragment, public: bool, target: Target) -> Result<(), String> {
+        if let Some(first) = self.bindings.get_mut(&site.text) {
+            if first.target == target
+                && first.site.line != site.line
+                && target.module != self.module.file
+            {
+                first.public |= public;
+                return Ok(());
+            }
+            return Err(format!(
+                "{}: duplicate binding '{}'; first at {} ({}), second from {}; use 'as' to rename",
+                location(&self.module.file, site),
+                site.text,
+                location(&self.module.file, &first.site),
+                first.target.module.display(),
+                target.module.display()
+            ));
+        }
+        self.bindings.insert(
+            site.text.clone(),
+            Binding {
+                target,
+                public,
+                site: site.clone(),
+            },
+        );
+        Ok(())
+    }
+
+    pub fn exported(&self, name: &str) -> Result<&Target, String> {
+        match self.bindings.get(name) {
+            Some(b) if b.public => Ok(&b.target),
+            Some(b) => Err(format!(
+                "private name '{name}' declared at {}",
+                location(&self.module.file, &b.site)
+            )),
+            None => Err(format!(
+                "no export '{name}' in {}",
+                self.module.file.display()
+            )),
+        }
+    }
+}
+
+impl Project {
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
+        let workspace = Workspace::discover(path)?;
+        Self::from_workspace(workspace)
+    }
+
+    /// For a package path, prefer the library even when an executable exists.
+    pub fn interface(path: impl AsRef<Path>) -> Result<Self, String> {
+        let path = path.as_ref();
+        let mut workspace = Workspace::discover(path)?;
+        if (path.is_dir() || path.ends_with("tessera.toml"))
+            && let Some(lib) = &workspace.packages[&workspace.root].library
+        {
+            workspace.entry.clone_from(lib);
+        }
+        Self::from_workspace(workspace)
+    }
+
+    fn from_workspace(workspace: Workspace) -> Result<Self, String> {
+        let mut project = Self {
+            workspace,
+            files: BTreeMap::new(),
+        };
+        let root = project.workspace.root.clone();
+        let entry = project.workspace.entry.clone();
+        project.visit(&root, &entry, &mut vec![])?;
+        Ok(project)
+    }
+
+    fn visit(&mut self, root: &Path, file: &Path, stack: &mut Vec<PathBuf>) -> Result<(), String> {
+        if self.files.contains_key(file) {
+            return Ok(());
+        }
+        if stack.iter().any(|p| p == file) {
+            return Err(format!("module import cycle back to {}", file.display()));
+        }
+        stack.push(file.to_owned());
+        let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let module = parse(file, &text)?;
+        let mut resolved = Resolved {
+            module,
+            bindings: BTreeMap::new(),
+            references: BTreeMap::new(),
+        };
+        for index in 0..resolved.module.definitions.len() {
+            let def = &resolved.module.definitions[index];
+            let site = def.name.clone();
+            let target = Target {
+                module: file.to_owned(),
+                definition: Some(site.text.clone()),
+            };
+            resolved.bind(&site, def.public, target)?;
+        }
+        for i in 0..resolved.module.imports.len() {
+            let import = &resolved.module.imports[i];
+            let entries = self
+                .import(root, file, import, stack)
+                .map_err(|e| format!("{}: {e}", location(file, &import.path[0])))?;
+            let public = import.public;
+            for (site, target) in entries {
+                resolved.bind(&site, public, target)?;
+            }
+        }
+        for def in &resolved.module.definitions {
+            let mut refs = vec![];
+            for path in crate::names::body_references(def) {
+                let mut site = path[0].clone();
+                let Some(binding) = resolved.bindings.get(&site.text) else {
+                    if crate::names::builtin(&site.text) {
+                        continue;
+                    }
+                    return Err(format!(
+                        "{}: unknown name '{}'",
+                        location(file, &site),
+                        site.text
+                    ));
+                };
+                let mut target = &binding.target;
+                for part in &path[1..] {
+                    if target.definition.is_some() {
+                        break;
+                    } // field projection
+                    target = self.files[&target.module]
+                        .exported(&part.text)
+                        .map_err(|e| format!("{}: {e}", location(file, part)))?;
+                    site.end = part.end;
+                }
+                if target.definition.is_none() {
+                    return Err(format!(
+                        "{}: expected member of namespace '{}'",
+                        location(file, &site),
+                        site.text
+                    ));
+                }
+                let body = def.body.iter().find(|b| b.line == site.line).unwrap();
+                site.text = body.text[site.start - body.start..site.end - body.start].into();
+                refs.push(Reference {
+                    site,
+                    target: target.clone(),
+                });
+            }
+            resolved.references.insert(def.name.text.clone(), refs);
+        }
+        self.files.insert(file.to_owned(), resolved);
+        stack.pop();
+        Ok(())
+    }
+
+    fn import(
+        &mut self,
+        root: &Path,
+        file: &Path,
+        import: &Import,
+        stack: &mut Vec<PathBuf>,
+    ) -> Result<Vec<(Fragment, Target)>, String> {
+        let path = &import.path;
+        let first = &path[0].text;
+        let package = &self.workspace.packages[root];
+        let src = &package.source;
+        let relative = file.strip_prefix(src).map_err(|e| e.to_string())?;
+        let mut here = relative.with_extension("");
+        if package.version.is_none() && file == self.workspace.entry
+            || relative == Path::new("lib.tes")
+            || relative == Path::new("main.tes")
+            || relative.ends_with("mod.tes")
+        {
+            here.pop();
+        }
+        let mut parts = path.as_slice();
+        let mut dep = None;
+        match first.as_str() {
+            "std" => return Err("standard library modules are not installed".into()),
+            "package" => {
+                here.clear();
+                parts = &parts[1..];
+            }
+            "self" => parts = &parts[1..],
+            "super" => {
+                while parts.first().is_some_and(|s| s.text == "super") {
+                    if !here.pop() {
+                        return Err("super escapes package root".into());
+                    }
+                    parts = &parts[1..];
+                }
+            }
+            _ => {
+                here.pop();
+                dep = package.dependencies.get(first).cloned();
+            }
+        }
+        if let Some(child) = dep {
+            if local_file(root, src, &here.join(first))?.is_some()
+                || src.join(&here).join(first).is_dir()
+            {
+                return Err(format!(
+                    "ambiguous module '{first}': sibling and dependency; qualify the local path or rename the dependency"
+                ));
+            }
+            let mut current = self.workspace.packages[&child]
+                .library
+                .clone()
+                .ok_or("missing dependency library")?;
+            self.visit(&child, &current, stack)?;
+            // Crossing a package boundary exposes only explicitly re-exported namespaces.
+            for part in &path[1..] {
+                let target = self.files[&current].exported(&part.text)?;
+                if target.definition.is_some() {
+                    return Err(format!("'{}' is not a namespace", part.text));
+                }
+                current = target.module.clone();
+            }
+            return self.select(import, current);
+        }
+        for part in parts {
+            if matches!(part.text.as_str(), "super" | "self" | "package" | "mod") {
+                return Err(format!("unexpected module segment '{}'", part.text));
+            }
+            here.push(&part.text);
+        }
+        let current = local_file(root, src, &here)?.ok_or_else(|| {
+            format!(
+                "module '{}' not found under {}",
+                here.display(),
+                src.display()
+            )
+        })?;
+        self.visit(root, &current, stack)?;
+        self.select(import, current)
+    }
+
+    fn select(&self, import: &Import, file: PathBuf) -> Result<Vec<(Fragment, Target)>, String> {
+        let last = import.path.last().unwrap();
+        let source = &self.files[&file];
+        match &import.selection {
+            Selection::Namespace(alias) => Ok(vec![(
+                alias.as_ref().unwrap_or(last).clone(),
+                Target {
+                    module: file,
+                    definition: None,
+                },
+            )]),
+            Selection::Names(names) => names
+                .iter()
+                .map(|item| {
+                    let target = source.exported(&item.name.text)?;
+                    Ok((
+                        item.alias.as_ref().unwrap_or(&item.name).clone(),
+                        target.clone(),
+                    ))
+                })
+                .collect(),
+            Selection::All => Ok(source
+                .bindings
+                .iter()
+                .filter(|(_, b)| b.public)
+                .map(|(name, b)| {
+                    let mut site = last.clone();
+                    site.text.clone_from(name);
+                    (site, b.target.clone())
+                })
+                .collect()),
+        }
+    }
+}
+
+fn local_file(root: &Path, src: &Path, relative: &Path) -> Result<Option<PathBuf>, String> {
+    if relative.as_os_str().is_empty() {
+        return source_file(root, src, &src.join("lib.tes"));
+    }
+    if relative == Path::new("lib") || relative == Path::new("main") {
+        return Err(format!("reserved root module '{}'", relative.display()));
+    }
+    let stem = src.join(relative);
+    let leaf = source_file(root, src, &stem.with_extension("tes"))?;
+    let directory = source_file(root, src, &stem.join("mod.tes"))?;
+    if let (Some(a), Some(b)) = (&leaf, &directory) {
+        return Err(format!(
+            "ambiguous module: both {} and {}",
+            a.display(),
+            b.display()
+        ));
+    }
+    Ok(leaf.or(directory))
+}

@@ -1,0 +1,283 @@
+//! Local package identity is the canonical directory, never the dependency
+//! alias or declared name. Only explicit dependency edges may cross roots.
+use super::identifier;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+const MANIFEST: &str = "tessera.toml";
+
+#[derive(Debug, Serialize)]
+pub struct Workspace {
+    pub entry: PathBuf,
+    pub root: PathBuf,
+    pub packages: BTreeMap<PathBuf, Package>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Package {
+    pub name: String,
+    pub version: Option<String>,
+    pub edition: String,
+    pub source: PathBuf,
+    pub library: Option<PathBuf>,
+    pub main: Option<PathBuf>,
+    pub dependencies: BTreeMap<String, PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    package: Metadata,
+    #[serde(default)]
+    dependencies: BTreeMap<String, Dependency>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Metadata {
+    name: String,
+    version: String,
+    edition: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dependency {
+    path: Option<String>,
+    git: Option<String>,
+    branch: Option<String>,
+    tag: Option<String>,
+    rev: Option<String>,
+}
+
+fn canonical(path: &Path) -> Result<PathBuf, String> {
+    fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn exists(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn owner(path: &Path) -> Result<Option<&Path>, String> {
+    for dir in path.ancestors() {
+        if exists(&dir.join(MANIFEST))? {
+            return Ok(Some(dir));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn source_file(root: &Path, src: &Path, path: &Path) -> Result<Option<PathBuf>, String> {
+    if !exists(path)? {
+        return Ok(None);
+    }
+    let real = canonical(path)?;
+    let owning = owner(real.parent().unwrap_or(&real))?;
+    if !real.starts_with(src) || owning.is_some_and(|dir| dir != root) {
+        return Err(format!(
+            "{} escapes package {}",
+            path.display(),
+            root.display()
+        ));
+    }
+    if !real.is_file() || real.extension().is_none_or(|s| s != "tes") {
+        return Err(format!("{}: expected a .tes file", path.display()));
+    }
+    Ok(Some(real))
+}
+
+fn valid_name(name: &str) -> bool {
+    identifier(name)
+        && !matches!(
+            name,
+            "self"
+                | "super"
+                | "package"
+                | "std"
+                | "use"
+                | "pub"
+                | "as"
+                | "spec"
+                | "requires"
+                | "ensures"
+        )
+}
+
+impl Workspace {
+    pub fn owns_file(input: &Path) -> Result<bool, String> {
+        let file = canonical(input)?;
+        Ok(owner(file.parent().ok_or("missing parent directory")?)?.is_some())
+    }
+    pub fn discover(input: impl AsRef<Path>) -> Result<Self, String> {
+        let input = input.as_ref();
+        let path = canonical(input)?;
+        let dir = if path.is_dir() {
+            path.as_path()
+        } else {
+            path.parent().ok_or("missing parent directory")?
+        };
+        let Some(root) = owner(dir)? else {
+            if !path.is_file() || path.extension().is_none_or(|x| x != "tes") {
+                return Err(format!(
+                    "{}: expected a .tes file or a package with {MANIFEST}",
+                    input.display()
+                ));
+            }
+            let package = Package {
+                name: "standalone".into(),
+                version: None,
+                edition: "1".into(),
+                source: dir.to_owned(),
+                library: None,
+                main: None,
+                dependencies: BTreeMap::new(),
+            };
+            return Ok(Self {
+                entry: path.clone(),
+                root: dir.to_owned(),
+                packages: BTreeMap::from([(dir.to_owned(), package)]),
+            });
+        };
+        let mut packages = BTreeMap::new();
+        load(root, &mut packages, &mut vec![])?;
+        let package = &packages[root];
+        let entry = if path.is_dir() || path == root.join(MANIFEST) {
+            package
+                .main
+                .as_ref()
+                .or(package.library.as_ref())
+                .ok_or_else(|| format!("{}: expected src/main.tes or src/lib.tes", root.display()))?
+                .clone()
+        } else {
+            source_file(root, &package.source, &path)?.ok_or("missing source file")?
+        };
+        Ok(Self {
+            entry,
+            root: root.to_owned(),
+            packages,
+        })
+    }
+}
+
+fn load(
+    root: &Path,
+    packages: &mut BTreeMap<PathBuf, Package>,
+    stack: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    if packages.contains_key(root) {
+        return Ok(());
+    }
+    if let Some(index) = stack.iter().position(|p| p == root) {
+        let chain = stack[index..]
+            .iter()
+            .map(PathBuf::as_path)
+            .chain([root])
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(" → ");
+        return Err(format!("package dependency cycle: {chain}"));
+    }
+    stack.push(root.to_owned());
+    let file = root.join(MANIFEST);
+    let manifest = read_manifest(root, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let source = canonical(&root.join("src"))?;
+    if !source.is_dir() || !source.starts_with(root) || owner(&source)? != Some(root) {
+        return Err(format!(
+            "{}: src must be a directory within the package",
+            root.display()
+        ));
+    }
+    let library = source_file(root, &source, &source.join("lib.tes"))?;
+    let main = source_file(root, &source, &source.join("main.tes"))?;
+    if library.is_some() && library == main {
+        return Err(format!(
+            "{}: main and library resolve to the same file",
+            root.display()
+        ));
+    }
+    let mut dependencies = BTreeMap::new();
+    for (alias, dep) in manifest.dependencies {
+        let local = dep
+            .local(&alias)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        let child = canonical(&root.join(local))
+            .map_err(|e| format!("{}: dependency {alias}: {e}", file.display()))?;
+        load(&child, packages, stack)
+            .map_err(|e| format!("{}: dependency {alias}: {e}", file.display()))?;
+        if packages[&child].library.is_none() {
+            return Err(format!(
+                "{}: dependency {alias} at {} has no src/lib.tes",
+                file.display(),
+                child.display()
+            ));
+        }
+        dependencies.insert(alias, child);
+    }
+    let Metadata {
+        name,
+        version,
+        edition,
+    } = manifest.package;
+    packages.insert(
+        root.to_owned(),
+        Package {
+            name,
+            version: Some(version),
+            edition: edition.unwrap_or_else(|| "1".into()),
+            source,
+            library,
+            main,
+            dependencies,
+        },
+    );
+    stack.pop();
+    Ok(())
+}
+
+fn read_manifest(root: &Path, file: &Path) -> Result<Manifest, String> {
+    if canonical(file)?.parent() != Some(root) || !file.is_file() {
+        return Err("expected a manifest file within the package".into());
+    }
+    let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let manifest: Manifest = toml::from_str(&text).map_err(|e| e.to_string())?;
+    let meta = &manifest.package;
+    if !valid_name(&meta.name) {
+        return Err(format!("invalid package name '{}'", meta.name));
+    }
+    semver::Version::parse(&meta.version).map_err(|e| format!("invalid package version: {e}"))?;
+    if let Some(edition) = &meta.edition
+        && edition != "1"
+    {
+        return Err(format!("unsupported edition '{edition}'"));
+    }
+    Ok(manifest)
+}
+
+impl Dependency {
+    fn local(&self, alias: &str) -> Result<&str, String> {
+        if !valid_name(alias) {
+            return Err(format!("invalid dependency alias '{alias}'"));
+        }
+        let selectors = [&self.branch, &self.tag, &self.rev]
+            .iter()
+            .filter(|v| v.is_some())
+            .count();
+        match (&self.path, &self.git, selectors) {
+            (Some(path), None, 0) if !path.trim().is_empty() => Ok(path),
+            (None, Some(_), 0 | 1) => Err(format!(
+                "Git dependency {alias} requires Git resolution; no fetch attempted"
+            )),
+            _ => Err(format!(
+                "invalid dependency {alias}: expected path or git with at most one of branch, tag, rev"
+            )),
+        }
+    }
+}

@@ -1,0 +1,2 @@
+## Arithmetic mean of the input values.
+pub mean(xs) ← sum xs ÷ length xs
