@@ -1,0 +1,218 @@
+use super::{Error, Result, edits, engine::Engine, number, text};
+use serde_json::{Value, json};
+use std::{collections::HashMap, process::ExitCode};
+use tessera::Safety;
+
+struct Document {
+    version: i64,
+    source: String,
+    // Keep the last valid revision as an edit base, never as the answer
+    // to a query about a broken buffer.
+    last: Option<u64>,
+    valid: bool,
+}
+
+pub struct Server {
+    engine: Engine,
+    docs: HashMap<String, Document>,
+    require_init: bool,
+    initialized: bool,
+    shutdown: bool,
+    pub exit: Option<ExitCode>,
+}
+
+fn issue(source: &str, message: String, severity: u8) -> Value {
+    let line = message
+        .strip_prefix("line ")
+        .and_then(|s| s.split_once(':'))
+        .and_then(|(n, _)| n.parse::<usize>().ok())
+        .unwrap_or(1)
+        .saturating_sub(1)
+        .min(source.lines().count().saturating_sub(1));
+    let end = source
+        .lines()
+        .nth(line)
+        .unwrap_or("")
+        .encode_utf16()
+        .count();
+    json!({"range":{"start":{"line":line,"character":0},"end":{"line":line,"character":end}},
+        "severity":severity,"source":"tessera","message":message})
+}
+
+fn diagnostics(uri: &str, version: i64, issues: Vec<Value>) -> Value {
+    json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+        "params":{"uri":uri,"version":version,"diagnostics":issues}})
+}
+
+impl Server {
+    pub fn new(require_init: bool) -> Self {
+        Self {
+            engine: Engine::default(),
+            docs: HashMap::new(),
+            require_init,
+            initialized: false,
+            shutdown: false,
+            exit: None,
+        }
+    }
+
+    fn update(&mut self, uri: &str, source: String, version: i64) -> Value {
+        let previous = self.docs.get(uri).and_then(|d| d.last);
+        let mut issues = vec![];
+        let mut doc = Document {
+            source,
+            version,
+            last: previous,
+            valid: false,
+        };
+        match self.engine.parse(previous, doc.source.clone(), None) {
+            Ok(id) => {
+                let analysis = self.engine.get(id).unwrap().graph.analyze();
+                if analysis.safety == Safety::Impossible || analysis.unresolved > 0 {
+                    issues.push(issue(
+                        &doc.source,
+                        analysis.to_string(),
+                        if analysis.safety == Safety::Impossible {
+                            1
+                        } else {
+                            2
+                        },
+                    ));
+                }
+                doc.last = Some(id);
+                doc.valid = true;
+                // Document snapshots are transient. Keep the accepted head
+                // and explicit speculative branches, retire the old buffer.
+                if let Some(old) = previous {
+                    let _ = self.engine.forget(old);
+                }
+            }
+            Err(err) => issues.push(issue(&doc.source, err.1, 1)),
+        }
+        self.docs.insert(uri.into(), doc);
+        diagnostics(uri, version, issues)
+    }
+
+    fn document(&self, uri: &str) -> Result<&Document> {
+        self.docs
+            .get(uri)
+            .ok_or_else(|| Error(-32001, "document is not open".into()))
+    }
+
+    pub fn handle(
+        &mut self,
+        method: &str,
+        mut p: Value,
+        notification: bool,
+        events: &mut Vec<Value>,
+    ) -> Result<Value> {
+        if method == "exit" && notification {
+            self.exit = Some(if self.shutdown {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+            return Ok(Value::Null);
+        }
+        if self.shutdown {
+            return Err(Error(-32600, "server has shut down".into()));
+        }
+        if method == "initialize" && !notification {
+            if self.initialized {
+                return Err(Error(-32600, "already initialized".into()));
+            }
+            self.initialized = true;
+            return Ok(
+                json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2},
+                "positionEncoding":"utf-16","hoverProvider":true},
+                "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
+            );
+        }
+        if self.require_init && !self.initialized {
+            return Err(Error(-32002, "server not initialized".into()));
+        }
+        let item = &p["textDocument"];
+        match method {
+            "initialized" | "$/cancelRequest" if notification => Ok(Value::Null),
+            "shutdown" if !notification => {
+                self.shutdown = true;
+                Ok(Value::Null)
+            }
+            "textDocument/didOpen" | "textDocument/didChange" if notification => {
+                let uri = text(item, "uri")?;
+                let version = item["version"]
+                    .as_i64()
+                    .ok_or_else(|| Error::params("expected document version"))?;
+                let source = if method == "textDocument/didOpen" {
+                    if self.docs.contains_key(uri) {
+                        return Err(Error::params("document already open"));
+                    }
+                    text(item, "text")?.into()
+                } else {
+                    let doc = self.document(uri)?;
+                    if version <= doc.version {
+                        return Ok(Value::Null);
+                    }
+                    edits::apply(&doc.source, &p["contentChanges"])?
+                };
+                events.push(self.update(uri, source, version));
+                Ok(Value::Null)
+            }
+            "textDocument/didClose" if notification => {
+                let uri = text(item, "uri")?;
+                if let Some(doc) = self.docs.remove(uri) {
+                    if let Some(id) = doc.last {
+                        self.engine.close(id)?;
+                    }
+                    events.push(diagnostics(uri, doc.version, vec![]));
+                }
+                Ok(Value::Null)
+            }
+            "textDocument/hover" if !notification => {
+                let doc = self.document(text(item, "uri")?)?;
+                edits::offset(&doc.source, &p["position"])?;
+                if !doc.valid {
+                    return Ok(Value::Null);
+                }
+                let id = doc.last.unwrap();
+                let g = &self.engine.get(id)?.graph;
+                Ok(
+                    json!({"contents":{"kind":"plaintext","value":format!("Revision {id}\n{}{}",g.requirements(),g.plan(false))}}),
+                )
+            }
+            m if m.starts_with("tessera/") => {
+                if let Some(uri) = p.get("uri") {
+                    if p.get("revision").is_some() {
+                        return Err(Error::params("use uri or revision"));
+                    }
+                    let doc = self.document(
+                        uri.as_str()
+                            .ok_or_else(|| Error::params("expected string uri"))?,
+                    )?;
+                    if !doc.valid {
+                        return Err(Error(-32001, "current document has no valid graph".into()));
+                    }
+                    if p.get("version").is_some() && p["version"] != doc.version {
+                        return Err(Error(-32801, "document changed".into()));
+                    }
+                    p["revision"] = json!(doc.last);
+                }
+                if matches!(m, "tessera/close" | "tessera/release") {
+                    let id = number(&p, "revision")?;
+                    for doc in self.docs.values() {
+                        if let Some(last) = doc.last
+                            && (id == last
+                                || (m == "tessera/close" && self.engine.same_family(id, last)?))
+                        {
+                            return Err(Error::params(
+                                "close the document through textDocument/didClose",
+                            ));
+                        }
+                    }
+                }
+                self.engine.call(m, &p)
+            }
+            _ => Err(Error::method(method)),
+        }
+    }
+}

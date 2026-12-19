@@ -1,0 +1,327 @@
+use super::{Error, Result, edits, number, text};
+use crate::worker::LeanBackend;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use tessera::{Graph, Library, Safety, verification::Session};
+
+pub(super) struct Revision {
+    pub source: String,
+    pub graph: Graph,
+    root: u64,
+    parent: Option<u64>,
+    shared: usize,
+    graph_checked: bool,
+    selection_checked: bool,
+}
+
+impl Revision {
+    fn verify(&mut self, backend: &mut LeanBackend, scope: &str) -> Result<Value> {
+        let reused = match scope {
+            "selection" => self.selection_checked,
+            "graph" => self.graph_checked,
+            _ => return Err(Error::params("expected graph or selection scope")),
+        };
+        if !reused {
+            let verdict = if scope == "selection" {
+                backend.verify_selection(&self.graph)
+            } else {
+                backend
+                    .certify_graph(&self.graph)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            };
+            verdict.map_err(|message| Error(-32002, message))?;
+            self.graph_checked = true;
+            self.selection_checked = scope == "selection";
+        }
+        Ok(json!({"scope":scope,"checker":"Lean 4.36.0","model":"list","reused":reused}))
+    }
+}
+
+pub(super) struct Engine {
+    next: u64,
+    revisions: BTreeMap<u64, Revision>,
+    heads: BTreeMap<u64, u64>,
+    // One lazy, private kernel for concrete certificates. The ordinary
+    // operation checker retains its separate receipt and invalidation rules.
+    kernel: LeanBackend,
+    claims: Session<LeanBackend>,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self {
+            next: 1,
+            revisions: BTreeMap::new(),
+            heads: BTreeMap::new(),
+            kernel: LeanBackend::default(),
+            claims: Session::new(LeanBackend::persistent(false)),
+        }
+    }
+}
+
+impl Engine {
+    pub fn get(&self, id: u64) -> Result<&Revision> {
+        self.revisions
+            .get(&id)
+            .ok_or_else(|| Error(-32001, format!("unknown revision {id}")))
+    }
+
+    pub fn same_family(&self, a: u64, b: u64) -> Result<bool> {
+        Ok(self.get(a)?.root == self.get(b)?.root)
+    }
+
+    pub fn describe(&self, id: u64) -> Result<Value> {
+        let r = self.get(id)?;
+        Ok(
+            json!({"revision":id,"parent":r.parent,"head":self.heads[&r.root],
+            "sharedNodes":r.shared,"graphCertified":r.graph_checked,"selectionCertified":r.selection_checked,
+            "signature":r.graph.signature().trim(),"prefixRewrites":r.graph.obligations().len()}),
+        )
+    }
+
+    fn insert(
+        &mut self,
+        parent: Option<u64>,
+        source: String,
+        mut graph: Graph,
+        scope: Option<&str>,
+    ) -> Result<u64> {
+        if self.revisions.len() >= 1024 {
+            return Err(Error(
+                -32004,
+                "revision limit reached; release unused revisions".into(),
+            ));
+        }
+        let id = self.next;
+        let (root, shared) = if let Some(p) = parent {
+            let old = self.get(p)?;
+            (old.root, graph.share_unchanged(&old.graph))
+        } else {
+            (id, 0)
+        };
+        let mut r = Revision {
+            source,
+            graph,
+            root,
+            parent,
+            shared,
+            graph_checked: false,
+            selection_checked: false,
+        };
+        // Atomically publish: a failed request cannot create a revision.
+        if let Some(scope) = scope {
+            r.verify(&mut self.kernel, scope)?;
+        }
+        self.next += 1;
+        self.heads.entry(root).or_insert(id);
+        self.revisions.insert(id, r);
+        Ok(id)
+    }
+
+    pub fn parse(
+        &mut self,
+        parent: Option<u64>,
+        source: String,
+        scope: Option<&str>,
+    ) -> Result<u64> {
+        let graph = tessera::parse(&source)?;
+        self.insert(parent, source, graph, scope)
+    }
+
+    pub fn close(&mut self, id: u64) -> Result<()> {
+        let root = self.get(id)?.root;
+        self.heads.remove(&root);
+        self.revisions.retain(|_, r| r.root != root);
+        Ok(())
+    }
+
+    pub fn forget(&mut self, id: u64) -> Result<()> {
+        let root = self.get(id)?.root;
+        if self.heads[&root] == id {
+            return Err(Error::params("cannot release the current head"));
+        }
+        self.revisions.remove(&id);
+        Ok(())
+    }
+
+    pub fn call(&mut self, method: &str, p: &Value) -> Result<Value> {
+        let scope = p.get("certify").map(|_| text(p, "certify")).transpose()?;
+        match method {
+            "tessera/open" => {
+                let id = self.parse(None, text(p, "text")?.into(), scope)?;
+                return self.describe(id);
+            }
+            "tessera/synthesize" => {
+                let parent = p
+                    .get("revision")
+                    .map(|_| number(p, "revision"))
+                    .transpose()?;
+                if let Some(id) = parent {
+                    self.get(id)?;
+                }
+                let spec = text(p, "spec")?;
+                let library = Library::default();
+                let program = match p
+                    .get("strategy")
+                    .map(|_| text(p, "strategy"))
+                    .transpose()?
+                    .unwrap_or("joint")
+                {
+                    "joint" => library.synthesize(spec),
+                    "local" => library.local(spec),
+                    "enumerate" => library.enumerate(spec),
+                    _ => return Err(Error::params("unknown synthesis strategy")),
+                }?;
+                let id = self.insert(parent, program.source, program.graph, scope)?;
+                let mut result = self.describe(id)?;
+                result["text"] = json!(self.get(id)?.source);
+                result["candidates"] = json!(program.candidates);
+                return Ok(result);
+            }
+            "tessera/edit" => {
+                let id = number(p, "revision")?;
+                let old = self.get(id)?;
+                let source = match (p.get("text"), p.get("changes")) {
+                    (Some(Value::String(s)), None) => s.clone(),
+                    (None, Some(changes)) => edits::apply(&old.source, changes)?,
+                    _ => return Err(Error::params("provide either text or changes")),
+                };
+                let child = self.parse(Some(id), source, scope)?;
+                return self.describe(child);
+            }
+            "tessera/inspectGraph"
+            | "tessera/run"
+            | "tessera/certify"
+            | "tessera/check"
+            | "tessera/promote"
+            | "tessera/comparePlans"
+            | "tessera/findCounterexample"
+            | "tessera/suggest"
+            | "tessera/release"
+            | "tessera/close" => {}
+            _ => return Err(Error::method(method)),
+        }
+        if scope.is_some() {
+            return Err(Error::params("certify applies to open, edit or synthesize"));
+        }
+        let id = number(p, "revision")?;
+        let r = self.get(id)?;
+        let graph = &r.graph;
+        match method {
+            "tessera/inspectGraph" => {
+                let mut info = self.describe(id)?;
+                let a = graph.analyze();
+                info["text"] = json!(r.source);
+                info["analysis"] = json!({"safety":format!("{:?}",a.safety),"guards":a.guards,
+                    "contracts":a.contracts,"guarantees":a.guarantees,"unresolved":a.unresolved});
+                let request: Value =
+                    serde_json::from_str(&graph.graph_request()).expect("graph encoding");
+                info["outputs"] = request[0].clone();
+                info["reference"] = request[1].clone();
+                info["optimized"] = request[2].clone();
+                info["plan"] = json!(graph.plan(false));
+                Ok(info)
+            }
+            "tessera/run" => {
+                let xs = serde_json::from_value::<Vec<i64>>(p["input"].clone())
+                    .map_err(|_| Error::params("expected i64 input array"))?;
+                let inspect = match p.get("inspect") {
+                    None => false,
+                    Some(Value::Bool(b)) => *b,
+                    _ => return Err(Error::params("expected boolean inspect")),
+                };
+                let out = graph.run_output(xs, inspect)?;
+                let trace = out
+                    .trace
+                    .iter()
+                    .map(|t| json!({"expression":t.expression,"type":t.ty,"value":t.value}))
+                    .collect::<Vec<_>>();
+                Ok(json!({"revision":id,"fields":out.fields,"trace":trace}))
+            }
+            "tessera/suggest" => {
+                let s = graph.suggest()?;
+                Ok(
+                    json!({"declared":s.declared,"promises":s.promises,"requirements":s.requirements,"remaining":s.remaining}),
+                )
+            }
+            "tessera/certify" => {
+                let scope = text(p, "scope")?;
+                let mut evidence = self
+                    .revisions
+                    .get_mut(&id)
+                    .unwrap()
+                    .verify(&mut self.kernel, scope)?;
+                evidence["revision"] = json!(id);
+                Ok(evidence)
+            }
+            "tessera/check" => {
+                let report = self
+                    .claims
+                    .check(&self.revisions[&id].graph)
+                    .map_err(|e| Error(-32002, e))?;
+                Ok(
+                    json!({"revision":id,"checkSequence":report.revision,"checked":report.checked,
+                    "retained":report.retained,"restored":report.restored,"disk":report.cached,
+                    "inactive":report.inactive.len(),"changedNodes":report.changed,
+                    "rules":report.receipts.iter().map(|r|r.evidence.rule).collect::<Vec<_>>()}),
+                )
+            }
+            "tessera/findCounterexample" => {
+                let (found, message) = match graph.find_failure() {
+                    Ok(s) => (Some(false), s),
+                    Err(s) if s.starts_with("Failure witness:") => (Some(true), s),
+                    Err(s) => (None, s),
+                };
+                Ok(json!({"bounded":true,"found":found,"message":message}))
+            }
+            "tessera/comparePlans" => {
+                let old = &self.get(number(p, "against")?)?.graph;
+                let cost = |g: &Graph| {
+                    let c = g.rank_cost();
+                    json!({"fullRankings":c.full,"boundedEntries":c.bounded_entries,"rewrites":g.obligations().len()})
+                };
+                let result = graph.compare(old, None);
+                Ok(
+                    json!({"bounded":true,"passed":result.is_ok(),"message":result.unwrap_or_else(|s|s),
+                    "candidate":cost(graph),"reference":cost(old)}),
+                )
+            }
+            "tessera/promote" => {
+                let head = self.heads[&r.root];
+                if head != number(p, "expectedHead")? {
+                    return Err(Error(
+                        -32003,
+                        format!("stale head; current revision {head}"),
+                    ));
+                }
+                let old = self.get(head)?;
+                graph.preserve(&old.graph)?;
+                let analysis = graph.analyze();
+                if !r.graph_checked
+                    || ((old.selection_checked || !analysis.contracts.is_empty())
+                        && !r.selection_checked)
+                    || analysis.safety == Safety::Impossible
+                    || analysis.unresolved != 0
+                {
+                    return Err(Error(
+                        -32002,
+                        "promotion requires certification covering the candidate's guarantees"
+                            .into(),
+                    ));
+                }
+                self.heads.insert(r.root, id);
+                self.describe(id)
+            }
+            "tessera/release" => {
+                self.forget(id)?;
+                Ok(Value::Null)
+            }
+            "tessera/close" => {
+                self.close(id)?;
+                Ok(Value::Null)
+            }
+            _ => unreachable!(),
+        }
+    }
+}

@@ -1,0 +1,144 @@
+//! Sequential JSON-RPC 2.0 over LSP stdio framing. Only generated proof
+//! requests reach Lean; document URIs are opaque identifiers, never paths.
+mod edits;
+mod engine;
+mod lsp;
+
+use serde_json::{Value, json};
+use std::{
+    io::{self, BufRead, Read, Write},
+    process::ExitCode,
+};
+
+const MAX_FRAME: usize = 4 * 1024 * 1024;
+type Result<T> = std::result::Result<T, Error>;
+#[derive(Debug)]
+struct Error(i32, String);
+impl Error {
+    fn params(s: &str) -> Self {
+        Self(-32602, s.into())
+    }
+    fn method(s: &str) -> Self {
+        Self(-32601, format!("unknown method: {s}"))
+    }
+    fn reply(self, id: &Value) -> Value {
+        json!({"jsonrpc":"2.0","id":id,"error":{"code":self.0,"message":self.1}})
+    }
+}
+impl From<String> for Error {
+    fn from(s: String) -> Self {
+        Self(-32000, s)
+    }
+}
+fn number(v: &Value, key: &str) -> Result<u64> {
+    v[key]
+        .as_u64()
+        .ok_or_else(|| Error::params(&format!("expected unsigned integer {key}")))
+}
+fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    v[key]
+        .as_str()
+        .ok_or_else(|| Error::params(&format!("expected string {key}")))
+}
+
+fn read_frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid JSON-RPC framing");
+    let mut length = None;
+    let mut remaining = 8192;
+    loop {
+        let mut line = String::new();
+        let n = input.by_ref().take(remaining).read_line(&mut line)?;
+        if n == 0 && remaining == 8192 {
+            return Ok(None);
+        }
+        if !line.ends_with('\n') {
+            return Err(invalid());
+        }
+        remaining -= n as u64;
+        if line.trim().is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':').ok_or_else(invalid)?;
+        if name.eq_ignore_ascii_case("Content-Length") {
+            if length.is_some() {
+                return Err(invalid());
+            }
+            length = Some(value.trim().parse::<usize>().map_err(|_| invalid())?);
+        }
+    }
+    let mut body = vec![0; length.filter(|n| *n <= MAX_FRAME).ok_or_else(invalid)?];
+    input.read_exact(&mut body)?;
+    Ok(Some(body))
+}
+
+fn send(output: &mut impl Write, msg: &Value) -> io::Result<()> {
+    let data = serde_json::to_vec(msg)?;
+    write!(output, "Content-Length: {}\r\n\r\n", data.len())?;
+    output.write_all(&data)?;
+    output.flush()
+}
+
+fn dispatch(server: &mut lsp::Server, msg: Value, events: &mut Vec<Value>) -> Option<Value> {
+    let id = &msg["id"];
+    let invalid = || Error(-32600, "invalid JSON-RPC request".into()).reply(&Value::Null);
+    let Some(method) = msg["method"].as_str() else {
+        return Some(invalid());
+    };
+    if msg["jsonrpc"] != "2.0" || !(id.is_null() || id.is_string() || id.is_number()) {
+        return Some(invalid());
+    }
+    let notification = msg.get("id").is_none();
+    let params = &msg["params"];
+    let result = if !(params.is_null() || params.is_object()) {
+        Err(Error::params("expected named parameters"))
+    } else {
+        server.handle(method, params.clone(), notification, events)
+    };
+    if notification {
+        if let Err(e) = result
+            && e.0 != -32601
+        {
+            eprintln!("{method}: {}", e.1);
+        }
+        return None;
+    }
+    Some(match result {
+        Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+        Err(err) => err.reply(id),
+    })
+}
+
+pub fn serve(lsp: bool) -> io::Result<ExitCode> {
+    let mut server = lsp::Server::new(lsp);
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    while let Some(data) = read_frame(&mut input)? {
+        let mut events = vec![];
+        let reply = match serde_json::from_slice(&data) {
+            Err(_) => Some(Error(-32700, "parse error".into()).reply(&Value::Null)),
+            Ok(Value::Array(batch)) if !lsp && !batch.is_empty() => {
+                let mut replies = vec![];
+                for item in batch {
+                    if let Some(v) = dispatch(&mut server, item, &mut events) {
+                        replies.push(v);
+                    }
+                    if server.exit.is_some() {
+                        break;
+                    }
+                }
+                (!replies.is_empty()).then_some(Value::Array(replies))
+            }
+            Ok(msg) => dispatch(&mut server, msg, &mut events),
+        };
+        if let Some(reply) = reply {
+            send(&mut output, &reply)?;
+        }
+        for event in events {
+            send(&mut output, &event)?;
+        }
+        if let Some(code) = server.exit {
+            return Ok(code);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}

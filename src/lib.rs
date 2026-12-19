@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 mod check;
 pub mod composite;
 mod contract;
@@ -162,6 +163,7 @@ impl Op {
     }
 }
 
+#[derive(PartialEq)]
 struct Node {
     ty: Ty,
     op: Op,
@@ -175,7 +177,7 @@ pub struct Graph {
     helper_contracts: Vec<(String, contract::Clause)>,
     helper_selections: Vec<verification::ContractSite>,
     // %0 is the input. Each node reads a previously computed slot.
-    nodes: Vec<Node>,
+    nodes: Vec<Arc<Node>>,
     outputs: Vec<(String, usize)>,
 }
 
@@ -208,6 +210,24 @@ impl fmt::Display for RunOutput {
 }
 
 impl Graph {
+    /// Share only identical slots with unchanged dependencies. Contracts and
+    /// proof eligibility always belong to the newly parsed revision.
+    pub fn share_unchanged(&mut self, old: &Graph) -> usize {
+        let mut same = vec![true];
+        let mut shared = 0;
+        for (node, previous) in self.nodes.iter_mut().zip(&old.nodes) {
+            let reuse = node == previous
+                && same[node.source]
+                && !matches!(node.op, Op::Binary(_, rhs) if !same[rhs]);
+            if reuse {
+                *node = Arc::clone(previous);
+                shared += 1;
+            }
+            same.push(reuse);
+        }
+        shared
+    }
+
     pub fn run(&self, input: Vec<i64>, inspect: bool) -> Result<String, String> {
         Ok(self.run_output(input, inspect)?.to_string())
     }
@@ -266,12 +286,12 @@ impl Graph {
         let ty = op
             .output(self.ty(source), self)
             .map_err(|e| format!("line {line}: {e} from %{source}"))?;
-        self.nodes.push(Node {
+        self.nodes.push(Arc::new(Node {
             op,
             source,
             line,
             ty,
-        });
+        }));
         Ok(self.nodes.len())
     }
 

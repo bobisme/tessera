@@ -417,7 +417,7 @@ impl Graph {
 
     // Conservative review gate: additions to requires or deletions from
     // ensures need review even when the finite input bank cannot distinguish them.
-    pub(crate) fn preserve(&self, old: &Graph) -> Result<(), String> {
+    pub fn preserve(&self, old: &Graph) -> Result<(), String> {
         for (from, to, post) in [(self, old, false), (old, self, true)] {
             for (name, c) in &from.helper_contracts {
                 if c.output.is_some() == post

@@ -1,4 +1,5 @@
 use std::{env, fs, io, process::ExitCode};
+mod service;
 mod terminal;
 mod worker;
 use terminal::Terminal;
@@ -458,7 +459,7 @@ fn execute() -> Result<String, String> {
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera build PROGRAM.tes -o OUTPUT\n       tessera plan MIXED.tes --rust"
+        "{usage}\n       tessera build PROGRAM.tes -o OUTPUT\n       tessera plan MIXED.tes --rust\n       tessera (serve|lsp)"
     );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
@@ -569,6 +570,9 @@ fn read_input(file: &str) -> Result<Vec<i64>, String> {
 
 fn main() -> ExitCode {
     let result = match env::args().nth(1).as_deref() {
+        Some(mode @ ("serve" | "lsp")) if env::args().len() == 2 => {
+            service::serve(mode == "lsp").map_err(|e| e.to_string())
+        }
         #[cfg(unix)]
         Some("__lean-worker") => worker::managed::serve()
             .map(|()| ExitCode::SUCCESS)
