@@ -158,6 +158,11 @@ fn local_key(dir: &Path) -> io::Result<[u8; 32]> {
 }
 
 impl Cache {
+    #[cfg(unix)]
+    pub(super) fn endpoint(&self) -> PathBuf {
+        let id = self.authenticate("socket", b"").to_hex();
+        self.dir.join(format!("worker-{}.sock", &id[..24]))
+    }
     pub(super) fn authenticate(&self, domain: &str, data: &[u8]) -> blake3::Hash {
         let mut mac = blake3::Hasher::new_keyed(&self.key);
         mac.update(self.environment.as_bytes())

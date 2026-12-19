@@ -6,6 +6,8 @@ use tessera::verification::{
     lean::{example, theorem},
 };
 mod cache;
+#[cfg(unix)]
+pub mod managed;
 
 fn allowed_axioms(axioms: &[String]) -> bool {
     axioms
@@ -115,7 +117,15 @@ impl Worker {
         Ok(worker)
     }
 
+    #[cfg(test)]
     fn submit(&mut self, claims: &[Claim]) -> io::Result<Batch> {
+        Self::verify(claims, |body| self.elaborate(body))
+    }
+
+    fn verify(
+        claims: &[Claim],
+        elaborate: impl FnOnce(&str) -> io::Result<serde_json::Value>,
+    ) -> io::Result<Batch> {
         // Only the compiler generates commands; never send the .tes source.
         if claims.is_empty() {
             return Err(io::Error::other("missing Lean obligations"));
@@ -140,7 +150,7 @@ impl Worker {
             }
             body.push('\n');
         }
-        let reply = self.elaborate(&body)?;
+        let reply = elaborate(&body)?;
         let version = reply["version"]
             .as_str()
             .ok_or_else(|| io::Error::other("missing checker version"))?;
@@ -292,6 +302,8 @@ fn composed_laws_and_mutations() {
 
 #[derive(Default)]
 pub struct LeanBackend {
+    #[cfg(unix)]
+    managed: bool,
     worker: Option<Worker>,
     bin: Option<PathBuf>,
     directory: Option<PathBuf>,
@@ -303,6 +315,8 @@ pub struct LeanBackend {
 impl LeanBackend {
     pub fn persistent(fresh: bool) -> Self {
         Self {
+            #[cfg(unix)]
+            managed: !fresh && env::var_os("TESSERA_WORKER").is_none_or(|v| v != "local"),
             directory: cache::directory(),
             fresh,
             ..Self::default()
@@ -356,20 +370,32 @@ impl Backend for LeanBackend {
             }
         }
         if !missing.is_empty() {
-            if self.worker.is_none() {
-                let modules = if self.fresh {
-                    None
-                } else {
-                    self.cache.as_ref()
-                };
-                self.worker = Some(Worker::start_with(bin, modules).map_err(|e| e.to_string())?);
-            }
-            let checked = self
-                .worker
-                .as_mut()
-                .unwrap()
-                .submit(&missing)
-                .map_err(|e| e.to_string())?;
+            let checked = Worker::verify(&missing, |body| {
+                #[cfg(unix)]
+                if self.managed
+                    && let Some(cache) = &self.cache
+                {
+                    match managed::request(cache, body) {
+                        Ok(verdict) => return verdict,
+                        Err(err) => {
+                            self.managed = false;
+                            eprintln!(
+                                "Shared Lean worker unavailable ({err}); using local worker."
+                            );
+                        }
+                    }
+                }
+                if self.worker.is_none() {
+                    let modules = if self.fresh {
+                        None
+                    } else {
+                        self.cache.as_ref()
+                    };
+                    self.worker = Some(Worker::start_with(bin, modules)?);
+                }
+                self.worker.as_mut().unwrap().elaborate(body)
+            })
+            .map_err(|e| e.to_string())?;
             // Worker validates every axiom list before any publication.
             if let Some(cache) = &self.cache {
                 for (&claim, e) in &checked {

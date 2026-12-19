@@ -439,6 +439,10 @@ fn read_input(file: &str) -> Result<Vec<i64>, String> {
 
 fn main() -> ExitCode {
     let result = match env::args().nth(1).as_deref() {
+        #[cfg(unix)]
+        Some("__lean-worker") => worker::managed::serve()
+            .map(|()| ExitCode::SUCCESS)
+            .map_err(|e| e.to_string()),
         Some("learn") => learn(&env::args().skip(2).collect::<Vec<_>>()),
         Some("synth") => synth(&env::args().skip(2).collect::<Vec<_>>()),
         Some("spec") => spec(&env::args().skip(2).collect::<Vec<_>>()),

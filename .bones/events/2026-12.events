@@ -400,3 +400,4 @@
 1797666882037057	tessera-dni	itc:AQ		item.assign	bn-1tz	{"action":"assign","agent":"tessera-dni"}	blake3:V2KjhxkLRHMKmoLFT2SL-UwT6hwSobKfPqzXwSCf0EQ
 1797666917561025	tessera-dni	itc:AQ		item.move	bn-n5b	{"state":"doing"}	blake3:nuabiwZQQEq34iGxR7-cEobMGA1fEWb997qVTgTSwfU
 1797666917573165	tessera-dni	itc:AQ		item.assign	bn-n5b	{"action":"assign","agent":"tessera-dni"}	blake3:zyOPHAelalUmMy5CLq9nuYz5N8E3ruNWePP7r81KmAM
+1797667163749033	tessera-dni	itc:AQ		item.move	bn-1tz	{"reason":"Authenticated module reuse, lazy Unix socket worker with 60-second idle exit and local fallback. Counted one build and one Lean worker for 12 distinct launches; fresh bypassed both. Clippy clean.","state":"done"}	blake3:NY1WpJkLvH880miMU-PQuvX8nsj0jegEWNZULQHJCQQ
