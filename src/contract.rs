@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Predicate {
+    Reduction(Metric),
     Length(usize),
     InputLength,
     Permutation,
@@ -22,6 +23,74 @@ pub(crate) enum Predicate {
     Distinct,
     Asc,
     Desc,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Metric {
+    Count,
+    Sum,
+    Product,
+    Energy,
+    Mean,
+    Variance,
+}
+
+impl Metric {
+    pub(crate) fn tag(self) -> &'static str {
+        match self {
+            Self::Count => "count",
+            Self::Sum => "sum",
+            Self::Product => "product",
+            Self::Energy => "energy",
+            Self::Mean => "mean",
+            Self::Variance => "variance",
+        }
+    }
+    pub(crate) fn parse(word: &str) -> Option<Self> {
+        Some(match word {
+            "count-of" => Self::Count,
+            "sum-of" => Self::Sum,
+            "product-of" => Self::Product,
+            "sum-of-squares-of" => Self::Energy,
+            "mean-of" => Self::Mean,
+            "population-variance-of" => Self::Variance,
+            _ => return None,
+        })
+    }
+
+    // Execute the declared formula independently of the program's slots.
+    // Checked integer folds are ordered, including overflow before cancellation.
+    fn accepts(self, xs: &[i64], value: &Value) -> bool {
+        let sum = || xs.iter().copied().try_fold(0i64, i64::checked_add);
+        match (self, value) {
+            (Self::Count, Value::Int(y)) => *y == xs.len() as i64,
+            (Self::Sum, Value::Int(y)) => sum() == Some(*y),
+            (Self::Product, Value::Int(y)) => {
+                xs.iter().copied().try_fold(1i64, i64::checked_mul) == Some(*y)
+            }
+            (Self::Energy, Value::Int(y)) => {
+                xs.iter()
+                    .try_fold(0i64, |s, &x| s.checked_add(x.checked_mul(x)?))
+                    == Some(*y)
+            }
+            (Self::Mean | Self::Variance, Value::Real(y)) if !xs.is_empty() => {
+                let Some(total) = sum() else {
+                    return false;
+                };
+                let mean = total as f64 / xs.len() as f64;
+                let expected = if self == Self::Mean {
+                    mean
+                } else {
+                    xs.iter().fold(-0.0f64, |s, &x| {
+                        let d = x as f64 - mean;
+                        s + d * d
+                    }) / xs.len() as f64
+                };
+                expected.is_finite() && y.to_bits() == expected.to_bits()
+            }
+            _ => false,
+        }
+    }
 }
 
 pub(crate) struct Clause {
@@ -91,6 +160,14 @@ fn relational_oracle() {
 impl std::fmt::Display for Predicate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Reduction(m) => match m {
+                Metric::Count => "count-of input",
+                Metric::Sum => "sum-of input",
+                Metric::Product => "product-of input",
+                Metric::Energy => "sum-of-squares-of input",
+                Metric::Mean => "mean-of input",
+                Metric::Variance => "population-variance-of input",
+            },
             Length(n) => return write!(f, "length = {n}"),
             InputLength => "length = input",
             Permutation => "permutation-of input",
@@ -196,8 +273,8 @@ impl Clause {
     fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
         match self.predicate {
             Length(n) => xs.len() == n,
-            InputLength | Permutation | Submultiset | Smallest | Largest | SmallestPositive
-            | LargestPositive | Frequent(_) | FrequencyOrder(_) | FirstTies => {
+            Reduction(_) | InputLength | Permutation | Submultiset | Smallest | Largest
+            | SmallestPositive | LargestPositive | Frequent(_) | FrequencyOrder(_) | FirstTies => {
                 unreachable!("relational output predicate")
             }
             AtLeast(n) => xs.len() >= n,
@@ -229,6 +306,9 @@ impl Clause {
     }
 
     pub fn accepts(&self, input: &Value, value: &Value) -> bool {
+        if let Reduction(m) = self.predicate {
+            return matches!(input,Value::Vector(xs) if m.accepts(xs,value));
+        }
         if matches!(self.predicate, Frequent(_) | FrequencyOrder(_) | FirstTies) {
             let (Value::Vector(xs), Value::Vector(ys)) = (input, value) else {
                 unreachable!()
@@ -346,6 +426,9 @@ impl Graph {
                 .map_err(|_| format!("line {line}: invalid length {s}"))
         };
         let predicate = match rest {
+            [word, "input"] if output.is_some() && Metric::parse(word).is_some() => {
+                Reduction(Metric::parse(word).unwrap())
+            }
             ["most-frequent-of", "input"] if output.is_some() => Frequent(true),
             ["least-frequent-of", "input"] if output.is_some() => Frequent(false),
             ["frequency-nonincreasing"] if output.is_some() => FrequencyOrder(true),
@@ -376,23 +459,31 @@ impl Graph {
             }
         };
         let ty = self.ty(slot);
-        let valid = match ty {
-            Ty::Vector => true,
-            Ty::Reals => !matches!(
-                predicate,
-                Distinct
-                    | Permutation
-                    | Submultiset
-                    | Smallest
-                    | Largest
-                    | SmallestPositive
-                    | LargestPositive
-                    | Frequent(_)
-                    | FrequencyOrder(_)
-                    | FirstTies
-            ),
-            Ty::Int | Ty::Real => matches!(predicate, Positive | Nonnegative),
-            Ty::Counts => false,
+        let valid = if let Reduction(m) = predicate {
+            ty == if matches!(m, Metric::Mean | Metric::Variance) {
+                Ty::Real
+            } else {
+                Ty::Int
+            }
+        } else {
+            match ty {
+                Ty::Vector => true,
+                Ty::Reals => !matches!(
+                    predicate,
+                    Distinct
+                        | Permutation
+                        | Submultiset
+                        | Smallest
+                        | Largest
+                        | SmallestPositive
+                        | LargestPositive
+                        | Frequent(_)
+                        | FrequencyOrder(_)
+                        | FirstTies
+                ),
+                Ty::Int | Ty::Real => matches!(predicate, Positive | Nonnegative),
+                Ty::Counts => false,
+            }
         };
         if !valid {
             return Err(format!("line {line}: predicate incompatible with {ty:?}"));

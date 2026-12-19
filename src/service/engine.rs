@@ -27,7 +27,7 @@ pub(super) struct Revision {
     parent: Option<u64>,
     shared: usize,
     graph_checked: bool,
-    selection_checked: bool,
+    contract_checked: bool,
     // Only the last exact comparison is retained. IDs are never recycled.
     equivalent_to: Option<(u64, Vec<String>)>,
 }
@@ -35,13 +35,17 @@ pub(super) struct Revision {
 impl Revision {
     fn verify(&mut self, backend: &mut LeanBackend, scope: &str) -> Result<Value> {
         let reused = match scope {
-            "selection" => self.selection_checked,
+            s if s == self.graph.contract_scope() => self.contract_checked,
             "graph" => self.graph_checked,
-            _ => return Err(Error::params("expected graph or selection scope")),
+            _ => {
+                return Err(Error::params(
+                    "expected graph or matching selection/report scope",
+                ));
+            }
         };
         if !reused {
-            let verdict = if scope == "selection" {
-                backend.verify_selection(&self.graph)
+            let verdict = if scope != "graph" {
+                backend.verify_contract(&self.graph)
             } else {
                 backend
                     .certify_graph(&self.graph)
@@ -50,7 +54,7 @@ impl Revision {
             };
             verdict.map_err(|message| Error(-32010, message))?;
             self.graph_checked = true;
-            self.selection_checked = scope == "selection";
+            self.contract_checked = scope != "graph";
         }
         Ok(json!({"scope":scope,"checker":"Lean 4.36.0","model":"list","reused":reused}))
     }
@@ -97,7 +101,8 @@ impl Engine {
         let r = self.get(id)?;
         Ok(
             json!({"revision":id,"parent":r.parent,"head":self.heads[&r.root],
-            "sharedNodes":r.shared,"graphCertified":r.graph_checked,"selectionCertified":r.selection_checked,
+            "sharedNodes":r.shared,"graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && !r.graph.is_report(),
+            "reportCertified":r.contract_checked && r.graph.is_report(),
             "signature":r.graph.signature().trim(),"prefixRewrites":r.graph.obligations().len()}),
         )
     }
@@ -129,7 +134,7 @@ impl Engine {
             parent,
             shared,
             graph_checked: false,
-            selection_checked: false,
+            contract_checked: false,
             equivalent_to: None,
         };
         // Atomically publish: a failed request cannot create a revision.
@@ -373,7 +378,8 @@ impl Engine {
                     "added":after.difference(&before).map(ToString::to_string).collect::<Vec<_>>(),
                     "retained":before.intersection(&after).map(ToString::to_string).collect::<Vec<_>>(),
                     "contractReview":graph.preserve(old).err(),
-                    "graphCertified":r.graph_checked,"selectionCertified":r.selection_checked}))
+                    "graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && !r.graph.is_report(),
+                    "reportCertified":r.contract_checked && r.graph.is_report()}))
             }
             "tessera/equivalent" => {
                 let export = match p.get("export") {
@@ -414,8 +420,8 @@ impl Engine {
                 graph.preserve(&old.graph)?;
                 let analysis = graph.analyze();
                 if !r.graph_checked
-                    || ((old.selection_checked || !analysis.contracts.is_empty())
-                        && !r.selection_checked)
+                    || ((old.contract_checked || !analysis.contracts.is_empty())
+                        && !r.contract_checked)
                     || analysis.safety == Safety::Impossible
                     || analysis.unresolved != 0
                 {

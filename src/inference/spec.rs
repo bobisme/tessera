@@ -6,6 +6,8 @@ use Predicate::*;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Specification {
+    /// A deterministic checked computation, without a totality claim.
+    Report,
     Complete(&'static str),
     Ambiguous {
         input: Vec<i64>,
@@ -22,6 +24,14 @@ pub enum Specification {
 }
 
 pub fn specification(source: &str) -> Result<Specification, String> {
+    if report_header(source) {
+        if source.contains('←') {
+            crate::parse(source)?.report_goals()?;
+        } else {
+            report::synthesize(source)?;
+        }
+        return Ok(Specification::Report);
+    }
     if source.contains('←') {
         let g = crate::parse(source)?;
         if g.outputs.len() > 1 {
@@ -95,6 +105,7 @@ fn record_spec(g: &Graph) -> Result<Specification, String> {
         }
         let field = interface(&field_header(g, name)?)?;
         match classify(&field)? {
+            Specification::Report => unreachable!("vector field"),
             Specification::Complete(_) => {}
             Specification::Ambiguous {
                 input,
@@ -209,9 +220,11 @@ pub mod refinement;
 mod repair;
 pub use repair::{Kept, Repair, repair};
 mod program;
+mod report;
 pub use program::{
     Discovery, Learned, Library, RankCost, SearchStats, Synthesis, learn, synthesize,
 };
+pub use report::report_header;
 
 #[cfg(test)]
 mod trial;
@@ -236,6 +249,7 @@ struct Promises {
 impl Promises {
     fn add(&mut self, p: Predicate) {
         match p {
+            Reduction(_) => unreachable!("scalar formula on a vector"),
             Frequent(_) | FrequencyOrder(_) | FirstTies => {
                 self.frequency = true;
                 if !matches!(p, FrequencyOrder(_)) {

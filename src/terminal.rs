@@ -303,7 +303,11 @@ impl Terminal {
     }
 
     pub fn synthesis(&self, s: &tessera::Synthesis, report: Option<&Report>) {
-        self.success(&format!("Complete: {}", s.reason));
+        if s.graph.is_report() {
+            self.success(s.reason);
+        } else {
+            self.success(&format!("Complete: {}", s.reason));
+        }
         let stats = &s.search;
         if stats.shared > 0 {
             self.note(&format!(
@@ -322,7 +326,9 @@ impl Terminal {
                 stats.after.bounded_entries
             ));
         }
-        if stats.transitions > 0 {
+        if s.graph.is_report() {
+            self.note("Generated from scalar formulas.");
+        } else if stats.transitions > 0 {
             self.note(&format!(
                 "Guided search: {} backward steps, {} depths skipped, {} extensions pruned.",
                 stats.transitions, stats.depths_skipped, stats.pruned
@@ -349,7 +355,11 @@ impl Terminal {
                 s.candidates, s.source
             );
         }
-        self.success("All promises inferred. No unresolved length or arithmetic checks.");
+        if s.graph.is_report() {
+            self.success("All formulas inferred. Arithmetic is checked at runtime.");
+        } else {
+            self.success("All promises inferred. No unresolved length or arithmetic checks.");
+        }
         println!("{}", self.plan(&s.graph));
         match report {
             None => self.note("Lean: skipped (--no-lean)."),
@@ -424,6 +434,7 @@ impl Terminal {
     pub fn specification(&self, verdict: &tessera::Specification) {
         use tessera::Specification::*;
         match verdict{
+            Report=>self.success("Report: each admitted input determines ordered values or arithmetic failure."),
             Complete(reason)=>self.success(&format!("Complete: exactly one output per admitted input.\n{reason}")),
             Ambiguous{input,first,second}=>{
                 println!("{}",self.message(WARN,"≠","Ambiguous: both outputs satisfy every promise."));

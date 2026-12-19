@@ -58,6 +58,7 @@ fn specification_matrix() {
             }
             let g = crate::parse(&format!("{source}f(x) ← x")).unwrap();
             match specification(&source).unwrap() {
+                Specification::Report => unreachable!("vector trial"),
                 Specification::Complete(_) => {
                     counts[0] += 1;
                     let generated = synthesize(&source).unwrap();

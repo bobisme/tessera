@@ -8,7 +8,7 @@ pub mod indexed;
 mod inference;
 pub use inference::spec::{
     Discovery, Kept, Learned, Library, RankCost, Repair, SearchStats, Specification, Synthesis,
-    learn, refinement, repair, specification, synthesize,
+    learn, refinement, repair, report_header, specification, synthesize,
 };
 pub use inference::{Analysis, Safety, Suggestions};
 mod numeric;

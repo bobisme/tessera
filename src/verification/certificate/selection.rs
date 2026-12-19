@@ -24,6 +24,32 @@ enum Goal {
 }
 
 impl Graph {
+    pub fn contract_scope(&self) -> &'static str {
+        if self.is_report() {
+            "report"
+        } else {
+            "selection"
+        }
+    }
+
+    pub fn contract_request(&self) -> Result<String, String> {
+        if !self.is_report() {
+            return self.selection_request();
+        }
+        self.pair_budget()?;
+        let (min, goals) = self.report_goals()?;
+        let mut data = self.graph_data();
+        let metrics = goals
+            .iter()
+            .map(|(name, m)| (*name, m.tag()))
+            .collect::<Vec<_>>();
+        data.extend([
+            serde_json::json!(min),
+            serde_json::json!(metrics),
+            serde_json::json!("report"),
+        ]);
+        Ok(serde_json::Value::Array(data).to_string())
+    }
     // Normalize away slots, names and quotas. The link instantiates k with
     // the current quota, supplies the bound and checks the concrete trace.
     fn selection_branch(&self, src: usize) -> Result<(String, String), String> {
@@ -162,6 +188,22 @@ impl Graph {
     /// The entry specification is data. Lean computes the reference trace
     /// and checks the named goals, then transports the result by equivalence.
     pub fn checked_certificate(&self) -> Result<String, String> {
+        if self.is_report() {
+            self.pair_budget()?;
+            let (min, goals) = self.report_goals()?;
+            let goals = goals
+                .iter()
+                .map(|(name, m)| format!("({:?}, .{})", name.as_bytes(), m.tag()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let plan = self.proof_plan(false);
+            return Ok(format!(
+                "{}\ntheorem tesseraProof1 :\n    Graph.Report.Certified {min} [{goals}]\n      [{}]\n      [{}] :=\n  Graph.Report.certified {min} tesseraProof0 rfl\n",
+                plan.equivalence(),
+                plan.fields,
+                plan.after
+            ));
+        }
         let bounds = self
             .selection_bounds()?
             .into_iter()

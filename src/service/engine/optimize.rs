@@ -140,10 +140,10 @@ impl Engine {
             let q = &proposals[i];
             let graph = &q.graph;
             let analysis = graph.analyze();
-            let selection = original.has_contracts() || self.revisions[&id].selection_checked;
+            let contracted = original.has_contracts() || self.revisions[&id].contract_checked;
             if analysis.safety == Safety::Impossible
                 || analysis.unresolved != 0
-                || (selection && graph.selection_request().is_err())
+                || (contracted && graph.contract_request().is_err())
             {
                 trials[i]["status"] = json!("unsupportedGuarantees");
                 continue;
@@ -164,7 +164,11 @@ impl Engine {
             // Only publish after both equivalence and the normal standalone
             // certificate pass. No speculative state can move the head.
             let winner = proposals.into_iter().nth(i).unwrap();
-            let scope = if selection { "selection" } else { "graph" };
+            let scope = if contracted {
+                original.contract_scope()
+            } else {
+                "graph"
+            };
             let child = self.insert(Some(id), winner.source, winner.graph, Some(scope))?;
             report["equivalence"] = Self::pair_evidence(child, id, &deps, false);
             self.revisions.get_mut(&child).unwrap().equivalent_to = Some((id, deps));

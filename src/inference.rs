@@ -110,8 +110,9 @@ impl State {
             .filter(|c| c.output.is_none())
         {
             match c.predicate {
-                InputLength | Permutation | Submultiset | Smallest | Largest | SmallestPositive
-                | LargestPositive | Frequent(_) | FrequencyOrder(_) | FirstTies => {
+                Reduction(_) | InputLength | Permutation | Submultiset | Smallest | Largest
+                | SmallestPositive | LargestPositive | Frequent(_) | FrequencyOrder(_)
+                | FirstTies => {
                     unreachable!("output-only promise")
                 }
                 Length(n) => *b = b.intersect(Bounds::exact(n)),
@@ -168,6 +169,7 @@ impl State {
         let x = self.slots[slot];
         let b = x.dim.map_or(Bounds::exact(1), |d| self.dims[d]);
         match predicate {
+            Reduction(_) => false, // handled using the exact expression tree in Graph::analyze
             Frequent(d) | FrequencyOrder(d) => b.max == 0 || x.ranked == Some(d),
             FirstTies => b.max == 0 || x.ranked.is_some(),
             Permutation => self.permutation(x),
@@ -576,7 +578,7 @@ impl Graph {
         }
         let mut pending = Vec::new();
         for c in self.contracts.iter().filter(|c| c.output.is_some()) {
-            if state.implies(c) {
+            if state.implies(c) || self.matches_reduction(c) {
                 contracts.push(format!("inferred on return: {}", c.text));
             } else {
                 pending.push(c);

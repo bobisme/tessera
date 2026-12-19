@@ -340,6 +340,9 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         library.synthesize(&header)
     }
     .map_err(|e| format!("{path}: {e}"))?;
+    if branches && s.graph.is_report() {
+        return Err("branch proofs require a selection".into());
+    }
     if export {
         let script = if branches {
             s.graph.incremental_certificate()?
@@ -358,9 +361,15 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         let checked = if branches {
             backend.certify_selection(&s.graph).map(Some)
         } else {
-            backend.verify_selection(&s.graph).map(|()| None)
+            backend.verify_contract(&s.graph).map(|()| None)
         };
-        checked.map_err(|e| format!("Selection certificate unconfirmed: {e}"))?
+        checked.map_err(|e| {
+            if s.graph.is_report() {
+                format!("Report certificate unconfirmed: {e}")
+            } else {
+                format!("Selection certificate unconfirmed: {e}")
+            }
+        })?
     } else {
         None
     };
@@ -378,7 +387,9 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         let ui = Terminal::stdout();
         ui.file(if path == "-" { "stdin" } else { path });
         ui.synthesis(&s, report.as_ref());
-        if certify {
+        if certify && s.graph.is_report() {
+            ui.success("Lean 4.36.0 certified ordered report values or arithmetic failure for all admitted inputs (list model).");
+        } else if certify {
             ui.success("Lean 4.36.0 certified optimized execution and every output promise for all admitted inputs (list model).");
         }
         if let Some((hits, total)) = reuse {
@@ -411,11 +422,16 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
     if repair && matches!(verdict, tessera::Specification::Ambiguous { .. }) {
         ui.repairs(&options);
     }
-    Ok(if matches!(verdict, tessera::Specification::Complete(_)) {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(
+        if matches!(
+            verdict,
+            tessera::Specification::Complete(_) | tessera::Specification::Report
+        ) {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
 fn build_native(args: &[String]) -> Result<String, String> {

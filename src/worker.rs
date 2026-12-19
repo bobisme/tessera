@@ -841,6 +841,14 @@ impl LeanBackend {
         Ok(deps)
     }
 
+    pub fn verify_contract(&mut self, graph: &tessera::Graph) -> Result<(), String> {
+        if graph.is_report() {
+            self.check_selection(&graph.contract_request()?).map(|_| ())
+        } else {
+            self.verify_selection(graph)
+        }
+    }
+
     pub fn verify_selection(&mut self, graph: &tessera::Graph) -> Result<(), String> {
         self.check_selection(&graph.selection_request()?)
             .map(|_| ())
@@ -854,7 +862,9 @@ impl LeanBackend {
     fn check_selection(&mut self, body: &str) -> Result<(u64, u64), String> {
         self.initialize();
         let reply = self.elaborate(body).map_err(|e| e.to_string())?;
-        if reply["direct"] != body.starts_with('[') {
+        if reply["direct"] != body.starts_with('[')
+            || (body.starts_with('[') && reply["report"] != body.ends_with("\"report\"]"))
+        {
             return Err("unexpected certificate path".into());
         }
         for name in ["tesseraProof0", "tesseraProof1"] {

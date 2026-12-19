@@ -3,7 +3,7 @@ use super::{Graph, Op, Value};
 impl Graph {
     // Limit the size of the symbolic trees, including repeated binary edges.
     // The Lean checker expands DAGs and compares all pairs of guard terms.
-    fn pair_budget(&self) -> Result<(), String> {
+    pub(super) fn pair_budget(&self) -> Result<(), String> {
         let mut sizes = vec![1usize];
         let mut total = 0;
         for node in &self.nodes {

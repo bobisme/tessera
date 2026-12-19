@@ -2,6 +2,7 @@ use super::{Error, Result, Specification, Value, input, json, text};
 
 pub(super) fn verdict(spec: Specification) -> Value {
     match spec {
+        Specification::Report => json!({"status":"report"}),
         Specification::Complete(reason) => json!({"status":"complete","reason":reason}),
         Specification::NoOutput { input, reason } => {
             json!({"status":"noOutput","input":input,"reason":reason})

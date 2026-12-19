@@ -125,7 +125,7 @@ impl Graph {
         if let Some(c) = self
             .contracts
             .iter()
-            .find(|c| c.output.is_some() && !state.implies(c))
+            .find(|c| c.output.is_some() && !state.implies(c) && !self.matches_reduction(c))
         {
             return Err(format!(
                 "Cannot establish {}. Run check before adding promises.",

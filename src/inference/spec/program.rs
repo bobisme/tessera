@@ -130,6 +130,9 @@ impl Library {
 
     /// Control: share identical nodes only, without changing any field path.
     pub fn local(&self, header: &str) -> Result<Synthesis, String> {
+        if super::report_header(header) {
+            return self.search(header, true);
+        }
         if header.contains('←') {
             return Err("synth expects a standalone contract header".into());
         }
@@ -139,6 +142,12 @@ impl Library {
     }
 
     fn search(&self, header: &str, guided: bool) -> Result<Synthesis, String> {
+        if super::report_header(header) {
+            if !self.stages.is_empty() || !self.templates.is_empty() || !guided {
+                return Err("scalar reports use built-in formulas without search overrides".into());
+            }
+            return super::report::synthesize(header);
+        }
         if header.contains('←') {
             return Err(
                 "synth expects a standalone contract header without an implementation".into(),
@@ -149,6 +158,7 @@ impl Library {
         }
         let spec = interface(header)?;
         let reason = match classify(&spec)? {
+            Specification::Report => unreachable!("reports handled before vector search"),
             Specification::Complete(reason) => reason,
             Specification::Ambiguous {
                 input,

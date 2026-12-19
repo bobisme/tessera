@@ -11,7 +11,7 @@ enum Phase {
     Approve,
     Synthesize,
     Certify,
-    Optimize(String), // exact selection request accepted by the private kernel
+    Optimize(String), // exact contract request accepted by the private kernel
 }
 
 #[derive(Clone)]
@@ -82,14 +82,23 @@ impl Job {
             })
             .transpose()?
             .unwrap_or(false);
+        let report = tessera::report_header(original);
         Ok(Self {
             turn: 0,
             original: original.into(),
-            fields: refinement::fields(original)?,
+            fields: if report {
+                vec![]
+            } else {
+                refinement::fields(original)?
+            },
             field: 0,
             examples: vec![],
             additions: vec![],
-            phase: Phase::Refine,
+            phase: if report {
+                Phase::Synthesize
+            } else {
+                Phase::Refine
+            },
             draft: String::new(),
             options,
             export,
@@ -248,7 +257,7 @@ impl Engine {
                     } else {
                         tessera::synthesize(&spec)
                     }?;
-                    if let Err(reason) = program.graph.selection_request() {
+                    if let Err(reason) = program.graph.contract_request() {
                         break json!({"status":"blocked","reason":"unsupportedCertification","message":reason,"spec":spec});
                     }
                     job.draft = program.source;
@@ -260,9 +269,9 @@ impl Engine {
                         graph.run_with(input(xs)?, false, |_| ())?;
                     }
                     self.kernel
-                        .verify_selection(&graph)
+                        .verify_contract(&graph)
                         .map_err(|e| Error(-32010, e))?;
-                    job.phase = Phase::Optimize(graph.selection_request()?);
+                    job.phase = Phase::Optimize(graph.contract_request()?);
                 }
                 Phase::Optimize(ref checked) => {
                     break self.finish_program(&job, checked, deadline)?;
@@ -291,7 +300,7 @@ impl Engine {
         // The immutable private draft was certified in the preceding stage.
         // All revisions created here belong to a new, isolated family.
         let graph = tessera::parse(&job.draft)?;
-        if graph.selection_request()? != checked {
+        if graph.contract_request()? != checked {
             return Err(Error(
                 -32010,
                 "draft no longer matches checked theorem".into(),
@@ -300,7 +309,7 @@ impl Engine {
         let base = self.insert(None, job.draft.clone(), graph, None)?;
         let r = self.revisions.get_mut(&base).unwrap();
         r.graph_checked = true;
-        r.selection_checked = true;
+        r.contract_checked = true;
         let result = (|| {
             let mut params = job.options.clone();
             params["revision"] = json!(base);
@@ -317,7 +326,7 @@ impl Engine {
             let winner = self.get(id)?;
             let mut response = json!({"status":"done","spec":job.spec(),"additions":job.additions,
                 "revision":id,"head":id,"baseline":base,"text":winner.source,
-                "evidence":{"scope":"selection","checker":"Lean 4.36.0","model":"list"},
+                "evidence":{"scope":winner.graph.contract_scope(),"checker":"Lean 4.36.0","model":"list"},
                 "optimization":search});
             if job.export {
                 response["certificate"] = json!(format!(
