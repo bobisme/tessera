@@ -845,3 +845,7 @@
 1797708358650742	tessera-ib5	itc:AQ		item.move	bn-j0n0	{"state":"doing"}	blake3:C2zQZRtkz8CMiVgpluyNSINeI5YYD189NirhmxeSe1M
 1797708358663062	tessera-ib5	itc:AQ		item.assign	bn-j0n0	{"action":"assign","agent":"tessera-ib5"}	blake3:CtrZaK2Siv4t_H36ZihYgFtfeG4az-HG4XnNpBJRcTw
 1797708653040288	tessera-ib5	itc:AQ		item.move	bn-j0n0	{"reason":"Implemented real maps, normalization and fused scaled attention. Multi-head forward pass, native differential tests, Lean row composition, pinned attention and frozen measurements complete.","state":"done"}	blake3:WvIujFDURW_gfjLNui05KpWrLs53SWRq0wwb1YABHTg
+1797708854702042	tessera-ib5	itc:AQ		item.create	bn-3r2f	{"kind":"goal","labels":["tensors"],"title":"75–78: reverse-mode Real gradients, tensor adjoints, native lowering and gradient checks"}	blake3:yzuLcIttFXnC7dc_D-dDmdINu-Q9bJYhlteCkNCJtFQ
+1797708865641476	tessera-ib5	itc:AQ		item.move	bn-3r2f	{"state":"doing"}	blake3:_25AyrkrK9Tw7ynQXduPivyUkVHzt7Dwyrdt6jYrcIo
+1797708865654162	tessera-ib5	itc:AQ		item.assign	bn-3r2f	{"action":"assign","agent":"tessera-ib5"}	blake3:OL--g43iW-v20cP1amA6XSVN20Xnro4l6tJZ_5rE6Jk
+1797709274435196	tessera-ib5	itc:AQ		item.move	bn-3r2f	{"reason":"First-order scalar Real grad with shared reverse sweeps, inspectable adjoints, standalone kernels and attention updates. All 72 parameters checked by finite differences. Exact Lean pairing laws and frozen 50/50 regression passed.","state":"done"}	blake3:3-VDXWEcDKHAyuI2j7xxin8VqwDUAGUaBI7HaaEPa-I

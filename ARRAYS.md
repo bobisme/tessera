@@ -177,6 +177,89 @@ result or failure. It assumes independent rows and leaves floating-point
 operations, indexing, diagnostics and generated Rust outside the proof.
 Run `mise x lean@4.36.0 -- cargo test --test attention -- --include-ignored`.
 
+## Reverse-mode differentiation
+
+`grad(loss,w)` returns the gradient of a scalar `Real` objective with respect
+to a `Real` entry input. Its shape is the shape of `w`. In the
+[least-squares example](examples/gradient.tes), `x` contains one row per
+observation and `w` contains one weight per feature:
+
+```tessera
+fit : Matrix Real n d × Vec Real d × Vec Real n → ⟨loss: Real ∥ gradient: Vec Real d ∥ next: Vec Real d⟩
+fit(x,w,y) ←
+  error ← einsum[ij,j→i](x,w) - y
+  loss ← sum (error²)
+  dw ← grad(loss,w)
+  ⟨ loss: loss
+    gradient: dw
+    next: w - 0.05 × dw ⟩
+```
+
+```sh
+echo '1 0 0 1 0 0 1 2' | cargo run -q -- inspect examples/gradient.tes --dims n=2,d=2
+# Last line: ⟨loss: 5, gradient: [-2, -4], next: [0.1, 0.2]⟩
+```
+
+`inspect` interleaves forward values with derivatives. For example,
+`d%6/d%4` gives the derivative of the scalar in slot 6 with respect to
+the array in slot 4. Intermediate gradients print in flat row-major order
+alongside their shapes. `plan` shows which targets share one reverse pass.
+Name a loss once to share it across calls. Repeating the source expression
+can create distinct graph slots.
+
+The [reverse pass](src/composite/arrays/reverse.rs) starts with seed 1,
+visits dependent operations in reverse graph order, sums contributions from
+shared inputs and releases intermediate gradients after their last use.
+The forward slots remain available during differentiation. Broadcast axes
+accumulate into the original shape, repeated `einsum` labels scatter onto
+diagonals and attention recomputes one probability row at a time. An input
+independent of the objective has a zero gradient.
+
+These are first-order derivatives of the mathematical operations evaluated
+with `f64` arithmetic. Rounding and implementation details such as the
+softmax shift are outside the differentiated function. Non-finite gradients
+fail. On a differentiated path `abs`, `sign` and `sqrt` reject zero even
+when the incoming gradient is zero. Higher derivatives, gradients with
+respect to intermediate expressions and vector objectives are unsupported.
+
+### Training a self-attention layer
+
+[attention-step.tes](examples/attention-step.tes) takes the seven layer
+inputs plus a target tensor. It returns the pre-update sum of squared
+errors and six parameter arrays after a simultaneous gradient descent
+update with learning rate 0.001. There is no implicit mutation.
+
+```sh
+cargo run -q -- plan examples/attention-step.tes
+cargo run -q -- build examples/attention-step.tes -o target/attention-step
+cargo run -q --example train_attention
+```
+
+The [Rust loop](examples/train_attention.rs) uses `Program::real_outputs`
+to read field names, shapes and flat values in declaration order. It
+reuses the same batch of three tokens, two heads and 72 trainable parameters:
+
+| Updates | Squared-error loss |
+|---:|---:|
+| 0 | 9.935842336 |
+| 1 | 9.786581004 |
+| 10 | 8.551152111 |
+| 100 | 2.570658311 |
+
+This checks training on a fixed example. It gives no estimate of generalization.
+The CLI `build --train` flag still refers to the separate integer compiler
+specialization experiment.
+
+[Gradient tests](tests/gradients.rs) compare centered finite differences
+for all 72 parameters and for individual tensor operations. [Lean](verification/Gradients.lean)
+checks exact pairing identities for multiplication, shared inputs,
+broadcasting and composition. The floating-point derivatives, attention
+implementation and generated code remain outside those proofs.
+
+```sh
+mise x lean@4.36.0 -- cargo test --test gradients -- --include-ignored
+```
+
 ### More examples
 
 - [Gram matrix](examples/gram.tes): `(x → transpose) @ x` computes all

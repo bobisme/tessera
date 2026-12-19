@@ -1,0 +1,16 @@
+step : Array Real [b,t,m] × Array Real [m,h,d] × Array Real [m,h,d] × Array Real [m,h,d] × Array Real [h,d,m] × Vec Real m × Vec Real m × Array Real [b,t,m] → ⟨loss: Real ∥ wq: Array Real [m,h,d] ∥ wk: Array Real [m,h,d] ∥ wv: Array Real [m,h,d] ∥ wo: Array Real [h,d,m] ∥ gain: Vec Real m ∥ bias: Vec Real m⟩
+step(x,wq,wk,wv,wo,gain,bias,target) ←
+  q ← einsum[btm,mhd→bhtd](x,wq)
+  k ← einsum[btm,mhd→bhtd](x,wk)
+  v ← einsum[btm,mhd→bhtd](x,wv)
+  heads ← attention(q,k,v)
+  projected ← einsum[bhtd,hdm→btm](heads,wo)
+  prediction ← ((x + projected) → layerNorm 2) × gain + bias
+  loss ← sum ((prediction - target)²)
+  ⟨ loss: loss
+    wq: wq - 0.001 × grad(loss,wq)
+    wk: wk - 0.001 × grad(loss,wk)
+    wv: wv - 0.001 × grad(loss,wv)
+    wo: wo - 0.001 × grad(loss,wo)
+    gain: gain - 0.001 × grad(loss,gain)
+    bias: bias - 0.001 × grad(loss,bias) ⟩

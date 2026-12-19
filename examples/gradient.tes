@@ -1,0 +1,8 @@
+fit : Matrix Real n d × Vec Real d × Vec Real n → ⟨loss: Real ∥ gradient: Vec Real d ∥ next: Vec Real d⟩
+fit(x,w,y) ←
+  error ← einsum[ij,j→i](x,w) - y
+  loss ← sum (error²)
+  dw ← grad(loss,w)
+  ⟨ loss: loss
+    gradient: dw
+    next: w - 0.05 × dw ⟩

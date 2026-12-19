@@ -98,3 +98,8 @@ Score storage is `8t` bytes versus `8t²` for one materialized matrix:
 4 KiB versus 2 MiB at 512 tokens. These sizes exclude inputs, outputs and
 allocator overhead; peak memory was not measured. The [frozen trial](attention-frozen.tsv)
 kept 50/50 within 2×, with 32 wins and a median ratio of 0.8985.
+
+The [reverse-mode regression run](gradients-frozen.tsv) retained 50/50
+within 2×, with 31 wins and a median ratio of 0.912. This measures the
+existing vector workloads only. See the [training example](../../ARRAYS.md#training-a-self-attention-layer)
+for the gradient checks and loss trajectory.

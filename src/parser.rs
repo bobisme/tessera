@@ -228,6 +228,12 @@ impl<'a> Parser<'a> {
             self.name()?;
             if let Some(&id) = self.names.get(name) {
                 id
+            } else if self.arrays.is_some() && name == "grad" && self.eat("(") {
+                let loss = self.pipeline()?;
+                self.expect(",")?;
+                let target = self.pipeline()?;
+                self.expect(")")?;
+                self.array(target, ArrayOp::Grad(loss), line)?
             } else if self.arrays.is_some() && name == "attention" && self.eat("(") {
                 let q = self.pipeline()?;
                 self.expect(",")?;

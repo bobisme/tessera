@@ -479,7 +479,7 @@ impl<T: Element> Tensor<T> {
                         *x = block[i * inner + j].real();
                     }
                     if layer {
-                        layer_norm(&mut row)
+                        layer_norm(&mut row);
                     } else {
                         softmax(&mut row)
                     }
@@ -599,10 +599,11 @@ fn softmax(row: &mut [f64]) {
         *x /= total;
     }
 }
-fn layer_norm(row: &mut [f64]) {
+// Return the reciprocal standard deviation for the reverse pass.
+fn layer_norm(row: &mut [f64]) -> f64 {
     if row.iter().all(|x| *x == row[0]) {
         row.fill(0.);
-        return;
+        return 1. / 1e-5f64.sqrt();
     }
     // Remove a common offset before scaling nearly equal inputs. Subtract
     // only for same-sign rows so opposite extremes cannot overflow.
@@ -628,6 +629,7 @@ fn layer_norm(row: &mut [f64]) {
     for x in row {
         *x /= denom;
     }
+    (1. / scale) / denom
 }
 // Output axes first, then reduced axes in first-occurrence order.
 // Repeated labels share one coordinate, including diagonals.

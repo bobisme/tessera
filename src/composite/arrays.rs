@@ -3,11 +3,13 @@
 use super::*;
 use stages::Stage;
 include!("arrays/runtime.rs");
+include!("arrays/reverse.rs");
 type Shape = Vec<String>;
 
 #[derive(Clone, Debug)]
 pub(crate) enum ArrayOp {
     Argument(usize),
+    Grad(usize),
     Literal(f64),
     Normalize(usize, bool),
     Attention(usize, usize),
@@ -32,6 +34,28 @@ struct Step {
     src: usize,
     op: ArrayOp,
     line: usize,
+}
+impl Step {
+    fn rule(&self) -> Rule<'_> {
+        match &self.op {
+            Argument(_) => Rule::Input,
+            Literal(_) => Rule::Constant,
+            Grad(_) => Rule::Gradient,
+            Unary(s) => Rule::Unary(s),
+            Binary(s, b) => Rule::Binary(s, *b),
+            Reduce(i) => Rule::Reduce(*i),
+            Normalize(i, l) => Rule::Normalize(*i, *l),
+            Swap(i, j) => Rule::Swap(*i, *j),
+            Reshape(_) | Flatten => Rule::Reshape,
+            Matmul(b) => Rule::Product(*b),
+            Contract(names, out, b) => {
+                Rule::Contract(&names[0], b.map(|id| (id, names[1].as_str())), out)
+            }
+            Attention(k, v) => Rule::Attention(*k, *v),
+            Sum => Rule::Sum,
+            Transpose => unreachable!(),
+        }
+    }
 }
 pub(super) struct Plan {
     inputs: Vec<Input>,
@@ -166,6 +190,11 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
         return Err("operation requires Real arrays".into());
     }
     match op {
+        Grad(loss) => {
+            if !inputs[0].real || !slots[*loss].is_empty() {
+                return Err("grad requires a scalar Real objective".into());
+            }
+        }
         Argument(i) => d = inputs[*i].shape.clone(),
         Literal(_) => d.clear(),
         Normalize(i, _) => {
@@ -361,6 +390,7 @@ impl Plan {
         )?;
         let mut slots = vec![inputs[0].shape.clone()];
         let mut steps = vec![];
+        let mut differentiated = vec![false];
         for node in &graph.nodes {
             let mut op = match node.op {
                 Op::Stage(Stage::Array(i)) => ops[i].clone(),
@@ -378,6 +408,20 @@ impl Plan {
                     ));
                 }
             };
+            if let Grad(loss) = op {
+                if node.source >= inputs.len() {
+                    return Err(format!(
+                        "line {}: grad target must be an entry input",
+                        node.line
+                    ));
+                }
+                if differentiated[loss] {
+                    return Err(format!(
+                        "line {}: higher-order differentiation is unsupported",
+                        node.line
+                    ));
+                }
+            }
             let d = infer(&mut op, &slots[node.source], &slots, &inputs)
                 .map_err(|e| format!("line {}: {e}", node.line))?;
             steps.push(Step {
@@ -385,6 +429,15 @@ impl Plan {
                 op,
                 line: node.line,
             });
+            let rule = steps.last().unwrap().rule();
+            differentiated.push(
+                matches!(rule, Rule::Gradient)
+                    || rule
+                        .sources(node.source)
+                        .into_iter()
+                        .flatten()
+                        .any(|id| differentiated[id]),
+            );
             slots.push(d);
         }
         let outputs = graph.outputs.clone();
@@ -429,6 +482,21 @@ impl Plan {
                 outputs,
             },
         ))
+    }
+    fn targets(&self, loss: usize) -> Vec<usize> {
+        let mut targets = vec![];
+        for s in &self.steps {
+            if matches!(s.op,Grad(i) if i==loss) && !targets.contains(&s.src) {
+                targets.push(s.src)
+            }
+        }
+        targets
+    }
+    fn rules(&self, loss: usize) -> Vec<(usize, usize, Rule<'_>)> {
+        self.steps[..loss]
+            .iter()
+            .map(|s| (s.src, s.line, s.rule()))
+            .collect()
     }
     pub fn describe(&self, plan: bool) -> String {
         let real = self.inputs[0].real;
@@ -478,6 +546,18 @@ impl Plan {
                 _ => "",
             };
             let op = match &s.op {
+                Grad(loss) => format!(
+                    "grad(%{loss}, %{}){}",
+                    s.src,
+                    if plan {
+                        format!(
+                            " (reverse seed 1; shared targets {:?})",
+                            self.targets(*loss)
+                        )
+                    } else {
+                        String::new()
+                    }
+                ),
                 Argument(i) => format!("input {}", i + 1),
                 Literal(x) => format!("{x:?}"),
                 Normalize(i, layer) => format!(
@@ -524,6 +604,22 @@ impl Plan {
         fast: bool,
         trace: bool,
     ) -> Result<String, String> {
+        let (slots, mut out) = self.execute_slots(xs, dims, fast, trace)?;
+        let fields = self
+            .outputs
+            .iter()
+            .map(|(k, i)| format!("{k}: {}", slots[*i]))
+            .collect::<Vec<_>>();
+        write!(out, "⟨{}⟩", fields.join(", ")).unwrap();
+        Ok(out)
+    }
+    fn execute_slots<T: Element>(
+        &self,
+        xs: &[T],
+        dims: &str,
+        fast: bool,
+        trace: bool,
+    ) -> ResultOf<(Vec<Tensor<T>>, String)> {
         if self.inputs[0].real != (T::NAME == "Real") {
             return Err("array input element type mismatch".into());
         }
@@ -544,9 +640,27 @@ impl Plan {
         let mut input =
             |i: usize| Tensor::input(xs, &mut pos, &axes[i], &env, self.inputs[i].range);
         let mut slots = vec![input(0)?];
+        let mut gradients = BTreeMap::new();
+        let mut out = String::new();
+        if trace {
+            writeln!(out, "%0 : {}{:?} = {}", T::NAME, slots[0].shape, slots[0]).unwrap()
+        }
         for step in &self.steps {
             let x = &slots[step.src];
             let v = match &step.op {
+                Grad(loss) => {
+                    let adj = match gradients.entry(*loss) {
+                        std::collections::btree_map::Entry::Vacant(e) => e.insert(reverse(
+                            &slots.iter().collect::<Vec<_>>(),
+                            &self.targets(*loss),
+                            &self.rules(*loss),
+                            fast,
+                            trace.then_some(&mut out),
+                        )?),
+                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    };
+                    adj.get(step.src, x)
+                }
                 Argument(i) => input(*i),
                 Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
                 Normalize(i, layer) => x.normalize(*i, *layer),
@@ -565,21 +679,12 @@ impl Plan {
                 Transpose => unreachable!(),
             }
             .map_err(|e| format!("line {}: {e}", step.line))?;
+            if trace {
+                writeln!(out, "%{} : {}{:?} = {v}", slots.len(), T::NAME, v.shape).unwrap()
+            }
             slots.push(v);
         }
-        let mut out = String::new();
-        if trace {
-            for (i, v) in slots.iter().enumerate() {
-                writeln!(out, "%{i} : {}{:?} = {v}", T::NAME, v.shape).unwrap()
-            }
-        }
-        let fields = self
-            .outputs
-            .iter()
-            .map(|(k, i)| format!("{k}: {}", slots[*i]))
-            .collect::<Vec<_>>();
-        write!(out, "⟨{}⟩", fields.join(", ")).unwrap();
-        Ok(out)
+        Ok((slots, out))
     }
 }
 
@@ -589,6 +694,9 @@ impl Plan {
         let elem = if self.inputs[0].real { "f64" } else { "i64" };
         writeln!(code, "pub type Scalar={elem};").unwrap();
         code.push_str(include_str!("arrays/runtime.rs"));
+        if self.steps.iter().any(|s| matches!(s.op, Grad(_))) {
+            code.push_str(include_str!("arrays/reverse.rs"));
+        }
         let dims = self
             .inputs
             .iter()
@@ -604,9 +712,32 @@ impl Plan {
             )
             .unwrap();
         }
+        let mut generated = std::collections::BTreeSet::new();
         for (i, s) in self.steps.iter().enumerate() {
             let x = format!("v{}", s.src);
             let expr = match &s.op {
+                Grad(loss) => {
+                    if generated.insert(*loss) {
+                        let refs = (0..=*loss)
+                            .map(|j| format!("&v{j}"))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        let rules = self
+                            .rules(*loss)
+                            .iter()
+                            .map(|(src, line, rule)| format!("({src},{line},Rule::{rule:?})"))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        writeln!(
+                            code,
+                            "let adj{loss}=reverse(&[{refs}],&{:?},&[{rules}],{fast},None)?;",
+                            self.targets(*loss)
+                        )
+                        .unwrap();
+                    }
+                    writeln!(code, "let v{}=adj{loss}.get({},&{x})?;", i + 1, s.src).unwrap();
+                    continue;
+                }
                 Argument(_) => continue,
                 Literal(x) => {
                     writeln!(code, "let v{}=Tensor::new(vec![],vec![{x:?}f64])?;", i + 1).unwrap();
@@ -659,7 +790,30 @@ fn main()->Result<(),String>{
     }
 }
 
+/// One named result in logical row-major order. Scalars have an empty shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RealOutput {
+    pub name: String,
+    pub shape: Vec<usize>,
+    pub values: Vec<f64>,
+}
 impl Program {
+    /// Return numeric fields in declaration order, without text formatting.
+    pub fn real_outputs(&self, xs: &[f64], dims: &str) -> Result<Vec<RealOutput>, String> {
+        let p = self.real_plan()?;
+        let (slots, _) = p.execute_slots(xs, dims, true, false)?;
+        Ok(p.outputs
+            .iter()
+            .map(|(name, id)| {
+                let v = &slots[*id];
+                RealOutput {
+                    name: name.clone(),
+                    shape: v.shape.clone(),
+                    values: v.values().collect(),
+                }
+            })
+            .collect())
+    }
     pub fn real_inputs(&self) -> bool {
         self.arrays.as_ref().is_some_and(|p| p.inputs[0].real)
     }
