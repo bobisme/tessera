@@ -1,5 +1,6 @@
 use std::{env, fs, io, process::ExitCode};
 mod worker;
+use tessera::verification::Backend;
 
 const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--no-lean]";
 
@@ -31,7 +32,7 @@ fn check(args: &[String]) -> Result<(), String> {
         return Err(CHECK_USAGE.into());
     }
     let input = input.map(|s| read_input(s)).transpose()?;
-    let mut worker = None;
+    let mut worker = worker::LeanBackend::default();
     let mut failures = 0;
     let mut one = |path: &str| {
         println!("{path}");
@@ -69,21 +70,21 @@ fn check(args: &[String]) -> Result<(), String> {
         } else {
             println!("{}", graph.plan(false));
             if proof {
-                let result = (|| {
-                    if worker.is_none() {
-                        worker = Some(worker::Worker::start()?);
-                    }
-                    worker.as_mut().unwrap().check(&graph)
-                })();
+                let claims = graph
+                    .obligations()
+                    .into_iter()
+                    .map(|s| s.claim)
+                    .collect::<Vec<_>>();
+                let result = worker.check(&claims);
                 match result {
-                    Ok(()) => println!(
+                    Ok(_) => println!(
                         "Lean: checked ordered prefixes and strict failure (list model only)."
                     ),
                     Err(e) => {
                         println!(
                             "Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip."
                         );
-                        worker = None;
+                        worker = worker::LeanBackend::default();
                         failed = true;
                     }
                 }

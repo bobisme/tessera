@@ -4,6 +4,7 @@ mod check;
 mod numeric;
 mod parser;
 mod plan;
+pub mod verification;
 use numeric::Binary;
 pub use parser::parse;
 

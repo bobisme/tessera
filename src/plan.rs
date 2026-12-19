@@ -1,4 +1,5 @@
 use super::{Graph, Op, Value};
+use crate::verification::{Claim, Ranking, Site, lean};
 use std::fmt::Write;
 
 // Linear insertion per row; keep large cutoffs on the full sort path.
@@ -64,6 +65,31 @@ impl Graph {
         choices
     }
 
+    pub fn obligations(&self) -> Vec<Site> {
+        let mut sites = Vec::new();
+        for (index, choice) in self.ranking_choices().into_iter().enumerate() {
+            let Some(choice) = choice else { continue };
+            let Op::KeysByCount { descending } = self.nodes[index].op else {
+                unreachable!()
+            };
+            let Op::Take(k) = self.nodes[choice.consumer - 1].op else {
+                unreachable!()
+            };
+            sites.push(Site {
+                rank: index + 1,
+                take: choice.consumer,
+                claim: Claim::StablePrefix {
+                    reference: Ranking { descending, k },
+                    candidate: Ranking {
+                        descending: choice.descending,
+                        k: choice.k,
+                    },
+                },
+            });
+        }
+        sites
+    }
+
     /// Render the same choices used by run. A Lean claim covers just the local
     /// list transformation; graph use counts and the Rust kernel remain trusted.
     pub fn plan(&self, lean: bool) -> String {
@@ -72,33 +98,30 @@ impl Graph {
         } else {
             String::new()
         };
-        let mut count = 0;
-        for (index, choice) in self.ranking_choices().into_iter().enumerate() {
-            let Some(choice) = choice else { continue };
-            count += 1;
-            let id = index + 1;
-            let Bounded {
-                descending,
-                k,
-                consumer,
-            } = choice;
+        let sites = self.obligations();
+        for &Site {
+            rank: id,
+            take: consumer,
+            claim,
+        } in &sites
+        {
             if lean {
-                let Op::KeysByCount {
-                    descending: reference,
-                } = self.nodes[index].op
-                else {
-                    unreachable!()
-                };
-                let Op::Take(required) = self.nodes[consumer - 1].op else {
-                    unreachable!()
-                };
-                writeln!(out,"\n-- rank %{id}, take %{consumer}\nexample (rows : List Row) :\n    strictKeys {required} (bounded (rank {descending}) {k} rows) =\n    strictKeys {required} (rows.mergeSort (rank {reference})) :=\n  correct {reference} {required} rows").unwrap();
+                writeln!(
+                    out,
+                    "\n-- rank %{id}, take %{consumer}\n{}",
+                    lean::example(claim)
+                )
+                .unwrap();
             } else {
+                let Claim::StablePrefix {
+                    candidate: Ranking { descending, k },
+                    ..
+                } = claim;
                 let dir = if descending { "desc" } else { "asc" };
                 writeln!(out,"%{id} → %{consumer}: stable bounded ranking ({dir}, k={k}); single use, strict take").unwrap();
             }
         }
-        if count == 0 {
+        if sites.is_empty() {
             if lean {
                 out.push_str("-- ");
             }

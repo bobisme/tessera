@@ -1,6 +1,7 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::{env, fs, path::PathBuf};
+use tessera::verification::{Backend, Claim, Evidence, lean::example};
 
 fn lean() -> PathBuf {
     if let Some(path) = env::var_os("TESSERA_LEAN") {
@@ -85,16 +86,17 @@ impl Worker {
         Ok(worker)
     }
 
-    pub fn check(&mut self, graph: &tessera::Graph) -> io::Result<()> {
+    fn submit(&mut self, claims: &[Claim]) -> io::Result<Evidence> {
         // Only the compiler generates commands; never send the .tes source.
-        let plan = graph.plan(true);
-        let body = plan
-            .strip_prefix("import StableTop\n")
-            .ok_or_else(|| io::Error::other("unknown Lean header"))?;
-        if !body.contains("\nexample ") {
+        if claims.is_empty() {
             return Err(io::Error::other("missing Lean obligations"));
         }
-        serde_json::to_writer(&mut self.input, body)?;
+        let mut body = String::from("open StableTop\n");
+        for &claim in claims {
+            body.push_str(&example(claim));
+            body.push('\n');
+        }
+        serde_json::to_writer(&mut self.input, &body)?;
         self.input.write_all(b"\n")?;
         self.input.flush()?;
         let mut line = String::new();
@@ -107,7 +109,29 @@ impl Worker {
                 "Lean did not confirm the proof: {reply}"
             )));
         }
-        Ok(())
+        let version = reply["version"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("missing checker version"))?;
+        Ok(Evidence {
+            checker: format!("Lean {version}"),
+            rule: "StableTop.correct",
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct LeanBackend(Option<Worker>);
+
+impl Backend for LeanBackend {
+    fn check(&mut self, claims: &[Claim]) -> Result<Evidence, String> {
+        if self.0.is_none() {
+            self.0 = Some(Worker::start().map_err(|e| e.to_string())?);
+        }
+        self.0
+            .as_mut()
+            .unwrap()
+            .submit(claims)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -116,4 +140,38 @@ impl Drop for Worker {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn independently_check_candidate_and_reference() {
+    use tessera::verification::Ranking;
+    let reference = Ranking {
+        descending: true,
+        k: 3,
+    };
+    let mut backend = LeanBackend::default();
+    for candidate in [
+        Ranking {
+            descending: false,
+            ..reference
+        },
+        Ranking { k: 2, ..reference },
+    ] {
+        let err = backend
+            .check(&[Claim::StablePrefix {
+                reference,
+                candidate,
+            }])
+            .err()
+            .unwrap();
+        assert!(err.to_lowercase().contains("type mismatch"), "{err}");
+    }
+    let evidence = backend
+        .check(&[Claim::StablePrefix {
+            reference,
+            candidate: reference,
+        }])
+        .unwrap();
+    assert!(evidence.checker.starts_with("Lean "));
 }

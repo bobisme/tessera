@@ -21,6 +21,6 @@ def main : IO Unit := do
       | throw (IO.userError "expected a JSON string")
     let (_, messages) ← Elab.process source env opts
     let diagnostics ← messages.toList.mapM (·.toString)
-    output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)),
+    output.putStrLn (Json.mkObj [("ok", toJson (!messages.hasErrors)), ("version", toJson Lean.versionString),
       ("diagnostics", toJson diagnostics)]).compress
     output.flush
