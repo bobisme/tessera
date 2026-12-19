@@ -31,6 +31,7 @@ pub(crate) enum Metric {
     Sum,
     Product,
     Energy,
+    Distance,
     Mean,
     Variance,
 }
@@ -42,6 +43,7 @@ impl Metric {
             Self::Sum => "sum",
             Self::Product => "product",
             Self::Energy => "energy",
+            Self::Distance => "distance",
             Self::Mean => "mean",
             Self::Variance => "variance",
         }
@@ -52,6 +54,7 @@ impl Metric {
             "sum-of" => Self::Sum,
             "product-of" => Self::Product,
             "sum-of-squares-of" => Self::Energy,
+            "pair-distance-of" => Self::Distance,
             "mean-of" => Self::Mean,
             "population-variance-of" => Self::Variance,
             _ => return None,
@@ -65,6 +68,7 @@ impl Metric {
         match (self, value) {
             (Self::Count, Value::Int(y)) => *y == xs.len() as i64,
             (Self::Sum, Value::Int(y)) => sum() == Some(*y),
+            (Self::Distance, Value::Int(y)) => crate::indexed::distance(xs).ok() == Some(*y),
             (Self::Product, Value::Int(y)) => {
                 xs.iter().copied().try_fold(1i64, i64::checked_mul) == Some(*y)
             }
@@ -165,6 +169,7 @@ impl std::fmt::Display for Predicate {
                 Metric::Sum => "sum-of input",
                 Metric::Product => "product-of input",
                 Metric::Energy => "sum-of-squares-of input",
+                Metric::Distance => "pair-distance-of input",
                 Metric::Mean => "mean-of input",
                 Metric::Variance => "population-variance-of input",
             },

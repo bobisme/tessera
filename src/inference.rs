@@ -247,6 +247,13 @@ impl State {
         let at = |s: String| format!("line {}, %{}: {s}", node.line, i + 1);
         let mut out = Facts::default();
         match node.op {
+            Op::Indexed(ref p) if p.is_distance() => {
+                out.sign = Sign::Nonnegative;
+                if self.length(x).max > 1 {
+                    self.guards
+                        .push(at(format!("pair distance of %{src} must stay within i64")));
+                }
+            }
             Op::Stage(_) | Op::Indexed(_) | Op::Abs | Op::Sign => {
                 return Err(at("indexed operations require a composite plan".into()));
             }

@@ -357,6 +357,12 @@ impl Graph {
                 continue;
             }
             let result = match &node.op {
+                Op::Indexed(p) if optimize && p.is_distance() => {
+                    let Value::Vector(xs) = &values[node.source] else {
+                        unreachable!("typed indexed input")
+                    };
+                    indexed::distance(xs).map(Value::Int)
+                }
                 Op::Binary(op, rhs) => op
                     .apply(&values[node.source], &values[*rhs], node.ty)
                     .map_err(|e| format!("{op:?} %{} %{rhs}: {e}", node.source)),
@@ -376,6 +382,9 @@ impl Node {
             Op::Stage(s) => return format!("%{src} → {}", s.label()),
             Op::Abs => "abs",
             Op::Sign => "sign",
+            Op::Indexed(ref p) if p.is_distance() => {
+                return format!("∑i,j (%{src}[i] - %{src}[j])²");
+            }
             Op::Indexed(_) => "indexed sum",
             Op::KeysByCount { descending } => {
                 if descending {

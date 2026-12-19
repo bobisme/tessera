@@ -72,6 +72,7 @@ impl fmt::Display for Instruction {
 fn original(op: &Op, src: usize) -> Instruction {
     use Instruction::*;
     match op {
+        Op::Indexed(p) if p.is_distance() => Opaque(8, src, src),
         Op::Stage(_) | Op::Indexed(_) | Op::Abs | Op::Sign => {
             unreachable!("composite graphs cannot issue selection certificates")
         }

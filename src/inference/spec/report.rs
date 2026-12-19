@@ -84,6 +84,11 @@ impl Graph {
         match metric {
             Metric::Count => unary(c.slot, Op::Length) == Some(0),
             Metric::Sum => unary(c.slot, Op::Sum) == Some(0),
+            Metric::Distance => {
+                c.slot > 0
+                    && self.nodes[c.slot - 1].source == 0
+                    && matches!(&self.nodes[c.slot-1].op,Op::Indexed(p) if p.is_distance())
+            }
             Metric::Product => unary(c.slot, Op::Product) == Some(0),
             Metric::Energy => {
                 unary(c.slot, Op::Sum).and_then(|id| binary(id, Binary::Mul)) == Some((0, 0))
@@ -131,6 +136,7 @@ pub(super) fn synthesize(header: &str) -> Result<Synthesis, String> {
             Metric::Sum => "sum xs".into(),
             Metric::Product => "product xs".into(),
             Metric::Energy => "sum (xs²)".into(),
+            Metric::Distance => "∑i,j (xs[i] - xs[j])²".into(),
             Metric::Mean => "sum xs ÷ length xs".into(),
             Metric::Variance => {
                 writeln!(source, "  m{i} ← sum xs ÷ length xs").unwrap();

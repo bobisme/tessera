@@ -519,7 +519,7 @@ fn execute() -> Result<String, String> {
     }
     let path = &args[1];
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    if tessera::composite::Program::uses_extensions(&source) {
+    if !tessera::report_header(&source) && tessera::composite::Program::uses_extensions(&source) {
         let arg = args.get(2).map(String::as_str);
         // Keep the standalone reduction proof and array-returning Rust export
         // for the original fragment. Execution always uses the mixed graph.

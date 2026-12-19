@@ -156,10 +156,15 @@ impl<'a> Parser<'a> {
 
     fn atom(&mut self) -> Result<usize, String> {
         let (name, line) = self.current();
-        let mut id = if self.composite && name == "∑" {
+        let mut id = if name == "∑" {
             let (input, transform, reduction) =
                 crate::indexed::parser::embedded(&self.tokens, &mut self.pos)
                     .map_err(|e| format!("line {line}: {e}"))?;
+            if !self.composite && (transform.is_some() || !reduction.is_distance()) {
+                return Err(format!(
+                    "line {line}: indexed operations require a composite plan"
+                ));
+            }
             let &src = self
                 .names
                 .get(input)

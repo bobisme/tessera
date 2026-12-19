@@ -136,7 +136,18 @@ impl Graph {
                 .unwrap();
             }
         }
-        if sites.is_empty() {
+        let mut distance = false;
+        for (i, node) in self.nodes.iter().enumerate() {
+            if matches!(&node.op,Op::Indexed(p) if p.is_distance()) {
+                distance = true;
+                if lean {
+                    out.push_str("#check Graph.Report.Distance.correct\n");
+                } else {
+                    writeln!(out,"%{}: ordered pair distance O(n²) → O(n); centered on first value, checked row bound (Graph.Report.Distance.correct)",i+1).unwrap();
+                }
+            }
+        }
+        if sites.is_empty() && !distance {
             if lean {
                 out.push_str("-- ");
             }

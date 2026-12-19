@@ -27,6 +27,7 @@ fn expression<'a>(words: &[&'a str]) -> Result<Expr<'a>, String> {
         ["=", "sum", "input"] => Expr::Metric(Sum),
         ["=", "product", "input"] => Expr::Metric(Product),
         ["=", "∑i", "input[i]²"] | ["=", "sum", "(input²)"] => Expr::Metric(Energy),
+        ["=", "∑i,j", "(input[i]", "-", "input[j])²"] => Expr::Metric(Distance),
         ["=", name] => Expr::Alias(name),
         ["=", a, "÷" | "/", b] => Expr::Divide(a, b),
         ["=", "mean", "((input", "-", tail] if tail.ends_with(")²)") => {

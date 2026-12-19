@@ -991,7 +991,7 @@ namespace Report
 open Pair
 
 inductive Goal where
-  | count | sum | product | energy | mean | variance
+  | count | sum | product | energy | mean | variance | distance
 
 abbrev Goals := List (List Nat × Goal)
 
@@ -1007,7 +1007,74 @@ def cast (x : Int) : Float := (Int64.ofInt x).toFloat
 def divide (x : Float) (n : Int) : Option Value :=
   if n == 0 then none else (pack (x / cast n)).map Value.real
 
-def ops : Ops
+namespace Distance
+
+def first (c : Int) (xs : List Int) := (xs.map fun x => x - c).sum
+def second (c : Int) (xs : List Int) := (xs.map fun x => (x - c) * (x - c)).sum
+def rows (xs ys : List Int) := (xs.map fun x => second x ys).sum
+
+theorem expand (x c : Int) (ys : List Int) :
+    second x ys = second c ys - 2 * (x-c) * first c ys + ys.length * (x-c) * (x-c) := by
+  induction ys with
+  | nil => simp [second, first]
+  | cons y ys ih => simp [second, first] at *; grind
+
+theorem separate (c : Int) (xs ys : List Int) :
+    rows xs ys = xs.length * second c ys - 2 * first c xs * first c ys +
+      ys.length * second c xs := by
+  induction xs with
+  | nil => simp [rows, second, first]
+  | cons x xs ih =>
+    have h := expand x c ys
+    simp [rows, second, first] at *
+    grind
+
+theorem identity (c : Int) (xs : List Int) :
+    rows xs xs = 2 * (xs.length * second c xs - first c xs * first c xs) := by
+  rw [separate c]; grind
+
+theorem nonneg (xs ys : List Int) : 0 ≤ rows xs ys := by
+  induction xs with
+  | nil => simp [rows]
+  | cons x xs ih =>
+    have h : 0 ≤ second x ys := by
+      clear ih
+      induction ys with
+      | nil => simp [second]
+      | cons y ys ih =>
+        simp [second] at *
+        apply Int.add_nonneg _ ih
+        by_cases h : 0 ≤ y - x
+        · exact Int.mul_nonneg h h
+        · rw [← Int.neg_mul_neg]
+          exact Int.mul_nonneg (by omega) (by omega)
+    exact Int.add_nonneg h ih
+
+-- Centering on the first element makes the energy one whole row.
+-- Rejecting as soon as it exceeds the limit cannot lose a valid answer.
+def linear (xs : List Int) : Option Int :=
+  let c := xs.headD 0
+  let q := second c xs
+  if q > 9223372036854775807 then none
+  else checkedInt (2 * (xs.length * q - first c xs * first c xs))
+
+theorem correct (xs : List Int) : linear xs = checkedInt (rows xs xs) := by
+  have bound : second (xs.headD 0) xs ≤ rows xs xs := by
+    cases xs with
+    | nil => simp [second, rows]
+    | cons x xs =>
+      change second x (x::xs) ≤ second x (x::xs) + rows xs (x::xs)
+      have := nonneg xs (x::xs)
+      omega
+  simp only [linear, ← identity]
+  split
+  · unfold checkedInt; rw [ite_eq_right (by omega)]
+  · rfl
+
+end Distance
+
+def opsWith (distance : List Int → Option Int) : Ops
+  | 8, .vec xs, _ => (distance xs).map Value.integer
   | 1, .vec xs, _ => (xs.foldlM (fun p x => checkedInt (p * x)) 1).map Value.integer
   | 2, .vec xs, _ => (xs.foldlM (fun s x => checkedInt (s + x)) 0).map Value.integer
   | 3, .vec xs, _ => (checkedInt xs.length).map Value.integer
@@ -1026,12 +1093,15 @@ def ops : Ops
   | 7, .real s, .integer n => divide (unpack s) n
   | _, _, _ => none
 
+def ops := opsWith (fun xs => checkedInt (Distance.rows xs xs))
+
 def unary (t : Nat) (x : Term) := Term.call t x x
 def formula : Goal → Term
   | .count => unary 3 (.read 0)
   | .sum => unary 2 (.read 0)
   | .product => unary 1 (.read 0)
   | .energy => unary 2 (unary 6 (.read 0))
+  | .distance => unary 8 (.read 0)
   | .mean => .call 7 (unary 2 (.read 0)) (unary 3 (.read 0))
   | .variance =>
     let n := unary 3 (.read 0)
@@ -1050,7 +1120,7 @@ def expected (gs : Goals) : Summary :=
 
 def Certified (minLength : Nat) (gs : Goals) (out : Fields) (nodes : List Node) : Prop :=
   ∀ xs : List Int, minLength ≤ xs.length →
-    run ops out 1 (initial xs) nodes =
+    run (opsWith Distance.linear) out 1 (initial xs) nodes =
       result ops (initial xs) (expected gs)
 
 theorem certified {out : Fields} {xs ys : List Node} {gs : Goals} (minLength : Nat)
@@ -1058,7 +1128,8 @@ theorem certified {out : Fields} {xs ys : List Node} {gs : Goals} (minLength : N
     (h : agree (trace out 1 Term.read xs) (expected gs) = true) :
     Certified minLength gs out ys := by
   intro input _
-  rw [← eq, Pair.correct ops _ out xs 1 Term.read _ (fun _ => rfl)]
+  have fast : opsWith Distance.linear = ops := congrArg opsWith (funext Distance.correct)
+  rw [fast, ← eq, Pair.correct ops _ out xs 1 Term.read _ (fun _ => rfl)]
   exact same _ _ h
 
 end Report

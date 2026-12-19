@@ -53,6 +53,7 @@ def metric : Json → Except String (List Nat × StableTop.Graph.Report.Goal)
       | "sum" => pure .sum
       | "product" => pure .product
       | "energy" => pure .energy
+      | "distance" => pure .distance
       | "mean" => pure .mean
       | "variance" => pure .variance
       | _ => throw "invalid report formula"
