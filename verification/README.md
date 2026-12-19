@@ -48,7 +48,7 @@ Counting startup, the worker took 980.6 ms through the fifth edit. This is close
 
 **What does rejection buy us?** Flipping the candidate direction broke the supplied proof at 9.47 ms. The driver searched small inputs and found `[2 2 3 5 7]` at 9.71 ms: the reference chooses `[2 3 5]` (product 30), the edited plan `[3 5 7]` (105). At 18.81 ms Lean had proved the two ordered key lists unequal on the corresponding count rows. These are cumulative times from submitting the bad claim. Python supplied the frequency table and products; Lean checked the inequality on rows. This targeted search handles the Day 1 direction error only.
 
-**Decision:** prestart a worker for repeated edits; retain the simple one-shot path for isolated checks. The warm times cover local proof applications and pipe communication. They do not measure finding new proofs or verifying Rust. This is still a driver experiment, separate from `tessera run`.
+**Integration:** [`tessera check`](../README.md#check-a-program) starts this worker on the first eligible graph and reuses it for subsequent files in that invocation. `tessera run` remains independent. The warm times above cover the Python driver's local proof applications and pipe communication. They exclude finding new proofs, verifying Rust, building the module, and the CLI's optional bounded comparison. `--against` reports interpreter witnesses; the separate Lean confirmation of a witness above is specific to the experimental direction change.
 
 ## Earlier mathematical experiments
 

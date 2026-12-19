@@ -11,7 +11,45 @@ cargo test
 
 The [ergonomics corpus](corpus/README.md) lists 24 tasks and the edge cases driving the next additions.
 
-Omit the input path to read whitespace-separated signed 64-bit integers from stdin. `inspect` shows each graph node, its source, shape and full value. Both Day 1 branches read the same ordered counts. Ties retain first appearance in either direction.
+## Check a program
+
+```sh
+cargo run -- check examples/day1.tes --input examples/day1.txt
+cargo run -- check examples/stats.tes
+cargo run -- check examples/day1-glyph.tes --against examples/day1.tes
+```
+
+`check` reports the input and output types, then lists conditions that remain for execution, such as having three distinct keys or avoiding integer overflow. The `%` numbers refer to `inspect` nodes. Passing a sample means it ran successfully; no expected answer is inferred. A check without `--input` does not wait for data.
+
+For eligible ranking optimizations, `check` also asks Lean to confirm the generated ordered-prefix and short-input claims. It builds the embedded proof library in a temporary directory on first use. Install Lean 4.36.0 via mise or put `lean` on PATH; `TESSERA_LEAN` can override discovery with an absolute executable path. `--no-lean` explicitly skips proofs. Programs without eligible ranking claims need no Lean installation. To run the Lean integration test, use `cargo test --test check -- --include-ignored`.
+
+### Find a behavior change
+
+Copy `examples/day1.tes` to `edited.tes`, change `desc` to `asc`, and run:
+
+```sh
+cargo run -- check edited.tes --against examples/day1.tes
+```
+
+```text
+Counterexample: [2, 2, 3, 5, 7]
+  reference: ⟨most: Int(30), least: Int(105)⟩
+  candidate: ⟨most: Int(105), least: Int(105)⟩
+```
+
+The local Lean proof can still pass: ascending selection implements ascending ranking correctly. The comparison fails because the edit changed the requested ranking.
+
+`--against` compares the two unoptimized graphs on the optional sample first, then on all 5,461 vectors of length 0–6 over `[2, 3, 5, 7]`. It compares ordered, typed output fields and success versus failure. When both fail it ignores differences in diagnostics. A search with no successful cases is inconclusive and exits unsuccessfully. Agreement on a finite set cannot establish equivalence on other inputs, particularly negative values, zeros or longer vectors.
+
+### Keep Lean warm
+
+Pass several program paths to `check` or start `cargo run -- check --batch` and enter one path per line. Repeat a path after saving an edit; each request reloads that source. The optional reference and sample are loaded once, and the worker shares only its imported library across requests. Each report ends with a `Status:` line. EOF ends the session. A parse error, failed sample, counterexample, inconclusive comparison or unconfirmed requested proof makes the final exit status nonzero, even if subsequent edits pass.
+
+`--input -` reads a sample from stdin outside batch mode. In batch mode use a sample file.
+
+## Run and inspect
+
+For `run` and `inspect`, omit the input path to read whitespace-separated signed 64-bit integers from stdin. `inspect` shows each graph node, its source, shape and full value. Both Day 1 branches read the same ordered counts. Ties retain first appearance in either direction.
 
 Try saving this as `pair.tes`:
 
