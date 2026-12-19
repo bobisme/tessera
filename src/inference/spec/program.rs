@@ -3,6 +3,7 @@
 use super::{Graph, Predicate, Specification, State, classify, interface};
 use crate::contract::Clause;
 use crate::{Op, Safety, parse};
+mod backwards;
 mod learning;
 mod template;
 #[cfg(test)]
@@ -16,6 +17,15 @@ pub struct Synthesis {
     pub reason: &'static str,
     pub candidates: usize,
     pub helpers: Vec<String>,
+    pub search: SearchStats,
+}
+
+#[derive(Default, Debug)]
+pub struct SearchStats {
+    pub transitions: usize,
+    pub pruned: usize,
+    pub depths_skipped: usize,
+    pub stages: usize,
 }
 
 const MAX_STAGES: usize = 4;
@@ -97,6 +107,14 @@ impl Library {
     }
 
     pub fn synthesize(&self, header: &str) -> Result<Synthesis, String> {
+        self.search(header, true)
+    }
+
+    pub fn enumerate(&self, header: &str) -> Result<Synthesis, String> {
+        self.search(header, false)
+    }
+
+    fn search(&self, header: &str, guided: bool) -> Result<Synthesis, String> {
         if header.contains('←') {
             return Err(
                 "synth expects a standalone contract header without an implementation".into(),
@@ -160,95 +178,122 @@ impl Library {
             .chain(&instances)
             .chain(&primitives)
             .collect::<Vec<_>>();
-        let mut frontier = vec![Vec::<usize>::new()];
+        let mut guide = quota
+            .filter(|_| guided)
+            .and_then(|k| backwards::Guide::new(&spec, k));
+        let mut search = SearchStats::default();
         let mut candidates = 0;
-        while !frontier.is_empty() {
-            let mut next = Vec::new();
-            'search: for path in frontier {
-                candidates += 1;
-                let mut graph = Graph::default();
-                let mut state = State::new();
-                state.assume(&spec)?;
-                let mut slot = 0;
-                for &id in &path {
-                    let stage = stages[id];
-                    for op in &stage.ops {
-                        slot = graph.push(slot, op.clone(), 1)?;
-                        // A later stage cannot prevent an earlier strict take from failing.
-                        if state.step(&graph, slot - 1).is_err() || !state.guards.is_empty() {
-                            continue 'search;
-                        }
-                    }
-                }
-                if spec
-                    .contracts
-                    .iter()
-                    .filter(|c| c.output.is_some())
-                    .all(|c| state.establishes(slot, c.predicate))
-                {
-                    let (source, helpers) = Self::emit(header, &path, &stages, helper_count);
-                    // Check the actual emitted program through the normal parser
-                    // and analyzer before returning its graph to the planner.
-                    let graph = parse(&source)?;
-                    let unchanged = graph.contracts.len() == spec.contracts.len()
-                        && graph
-                            .contracts
-                            .iter()
-                            .zip(&spec.contracts)
-                            .all(|(a, b)| a.output == b.output && a.predicate == b.predicate);
-                    if !unchanged || graph.analyze().safety != Safety::Safe {
-                        return Err("Generated source failed contract rechecking".into());
-                    }
-                    return Ok(Synthesis {
-                        source,
-                        graph,
-                        reason,
-                        candidates,
-                        helpers,
-                    });
-                }
-                if path.len() == limit {
+        // Backward feasibility ignores call requirements. If the forward
+        // pass rules out every path at this depth, try the next depth.
+        let first = if guide.is_some() { 1 } else { limit };
+        for depth in first..=limit {
+            if let Some(g) = &mut guide {
+                let reachable = g.extend(&stages);
+                search.transitions = g.transitions;
+                if !reachable {
+                    search.depths_skipped += 1;
                     continue;
                 }
-                for (i, s) in stages.iter().enumerate() {
-                    if s.ops.is_empty() {
-                        continue;
-                    }
-                    // Check the call boundary before enqueueing a path. Every
-                    // extension in this grammar preserves or reduces length.
-                    if s.clauses
-                        .iter()
-                        .any(|c| match (c.output.as_ref(), c.predicate) {
-                            (None, p) => !state.establishes(slot, p),
-                            (Some(_), Predicate::Length(n)) => quota.is_some_and(|k| n < k),
-                            _ => false,
-                        })
-                    {
-                        continue;
-                    }
-                    if i >= helper_count
-                        && match s.ops[0] {
-                            Op::Reverse => path.last() == Some(&i),
-                            _ => path.contains(&i),
+            }
+            let mut frontier = vec![Vec::<usize>::new()];
+            while !frontier.is_empty() {
+                let mut next = Vec::new();
+                'search: for path in frontier {
+                    candidates += 1;
+                    let mut graph = Graph::default();
+                    let mut state = State::new();
+                    state.assume(&spec)?;
+                    let mut slot = 0;
+                    for &id in &path {
+                        let stage = stages[id];
+                        for op in &stage.ops {
+                            slot = graph.push(slot, op.clone(), 1)?;
+                            // A later stage cannot prevent an earlier strict take from failing.
+                            if state.step(&graph, slot - 1).is_err() || !state.guards.is_empty() {
+                                continue 'search;
+                            }
                         }
+                    }
+                    if spec
+                        .contracts
+                        .iter()
+                        .filter(|c| c.output.is_some())
+                        .all(|c| state.establishes(slot, c.predicate))
                     {
+                        let (source, helpers) = Self::emit(header, &path, &stages, helper_count);
+                        // Check the actual emitted program through the normal parser
+                        // and analyzer before returning its graph to the planner.
+                        let graph = parse(&source)?;
+                        let unchanged =
+                            graph.contracts.len() == spec.contracts.len()
+                                && graph.contracts.iter().zip(&spec.contracts).all(|(a, b)| {
+                                    a.output == b.output && a.predicate == b.predicate
+                                });
+                        if !unchanged || graph.analyze().safety != Safety::Safe {
+                            return Err("Generated source failed contract rechecking".into());
+                        }
+                        return Ok(Synthesis {
+                            source,
+                            graph,
+                            reason,
+                            candidates,
+                            helpers,
+                            search: SearchStats {
+                                stages: path.len(),
+                                ..search
+                            },
+                        });
+                    }
+                    if path.len() == depth {
                         continue;
                     }
-                    let mut extended = path.clone();
-                    extended.push(i);
-                    next.push(extended);
+                    for (i, s) in stages.iter().enumerate() {
+                        if s.ops.is_empty() {
+                            continue;
+                        }
+                        if guide
+                            .as_ref()
+                            .is_some_and(|g| !g.allows(depth - path.len(), i, &state, slot))
+                        {
+                            search.pruned += 1;
+                            continue;
+                        }
+                        // Check the call boundary before enqueueing a path. Every
+                        // extension in this grammar preserves or reduces length.
+                        if s.clauses
+                            .iter()
+                            .any(|c| match (c.output.as_ref(), c.predicate) {
+                                (None, p) => !state.establishes(slot, p),
+                                (Some(_), Predicate::Length(n)) => quota.is_some_and(|k| n < k),
+                                _ => false,
+                            })
+                        {
+                            continue;
+                        }
+                        if i >= helper_count
+                            && match s.ops[0] {
+                                Op::Reverse => path.last() == Some(&i),
+                                _ => path.contains(&i),
+                            }
+                        {
+                            continue;
+                        }
+                        let mut extended = path.clone();
+                        extended.push(i);
+                        next.push(extended);
+                    }
                 }
+                // At equal call depth prefer shorter expansions, then more helper calls.
+                if helper_count > 0 {
+                    next.sort_by_key(|p| {
+                        (
+                            p.iter().map(|&i| stages[i].ops.len()).sum::<usize>(),
+                            p.iter().filter(|&&i| i >= helper_count).count(),
+                        )
+                    });
+                }
+                frontier = next;
             }
-            // At equal call depth prefer shorter expansions, then more helper calls.
-            if helper_count > 0 {
-                next.sort_by_key(|p| {
-                    (
-                        p.iter().map(|&i| stages[i].ops.len()).sum::<usize>(),
-                        p.iter().filter(|&&i| i >= helper_count).count(),
-                    )
-                });
-            }
-            frontier = next;
         }
         Err(format!(
             "No guard-free implementation found in {candidates} candidates (limit {limit} stages)."
