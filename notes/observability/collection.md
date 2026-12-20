@@ -116,8 +116,64 @@ Compare matched populations; benchmark the same inputs and force each
 eligible variant before attributing latency to a change. Never silently
 drop withheld groups or imply they have count zero.
 
-Versioned JSON is the interchange view. An optional OpenTelemetry exporter
-can map calls to spans, causal references to links and counts to metrics.
-Report fields omitted or approximated, including graph origins, virtual
-time, proof status and loss markers. Exported spans cannot substitute for
-a replay artifact. Require destination authorization and explicit opt-in.
+## Authorized export
+
+```sh
+tessera trace export failed.json --to handoff.json
+tessera trace export events.bin --to handoff-events.json --events
+```
+
+Export is explicit and offline. On Unix, the CLI reads a private regular
+file owned by the current user without following a final symlink. It
+validates the recording, projects metadata and prepares the entire JSON
+payload before publishing to a fresh, owner-only file. It does not write
+to stdout, follow an existing destination symlink, or replace an existing
+file. Use a trusted destination directory; parent directories are
+resolved by the OS. `--salvage` permits an intact, validated prefix of an
+unsealed recording. Malformed recordings fail without publishing.
+
+For the local CLI, `--to PATH` authorizes one destination and affirms
+that the projected metadata is safe to disclose. In a hosted Rust
+integration, `observe::export::DestinationGrant::authorize` instead
+requires a separate host grant for the requested path, the current
+`CapturePolicy` and a public classification. This classification covers
+the numeric IDs, outcomes, counts and topology as well as the data that
+controls them. Establish these permissions independently before reading.
+Grant matching uses the exact path spelling; trusted directory resolution
+and restricted publication are the host's responsibility when using
+`AuthorizedDestination::prepare` directly.
+
+JSON export `version: 1` is a projection, separate from the input
+formats' versions. `events` contain run-local numeric identifiers and
+known [event kind and outcome codes](../../src/observe/events.rs);
+unknown codes become `null`. `spans` pair observed begin and end events,
+including a completed attempt with an explicit begin. Missing begins
+or ends never create spans. `links` record compatible observed causal
+edges other than the begin/end pairing; `event` references `target`
+using the stable numeric `role`. These IDs do not join across exports.
+Counters count observed records, with decimal string `value` and
+`overflow` fields. `collection` retains completeness, application
+outcome, issues, sequence gaps, unfinished spans, orphan references and
+reported loss. Loss counts are sorted by value and overflow with channel
+names withheld, one record per reported channel. `loss: null` means there
+was no trailer. Missing records do not count as successes, and an
+incomplete recording cannot establish exact totals.
+
+`omissions` lists withheld data classes, including the build/source
+inventory and graph origins, free-form labels and extensions, clocks
+(including virtual time), and proof status. Withholding also removes
+run and dictionary fingerprints and application diagnostics.
+
+### OpenTelemetry evaluation
+
+| Export evidence | Possible OpenTelemetry mapping | Limit |
+|---|---|---|
+| Observed begin/end pair | One span for the recorded physical evaluation or timed attempt, with a fixed name and known outcome | This projection has no wall-clock timestamps, so it cannot produce a faithful OTLP span. Static graph calls and untimed completion-only attempts do not imply spans. |
+| Validated causal reference | A parent reference or span link if both endpoints have usable span contexts | Many links connect standalone records such as uses, retries and enqueues. Keep those as event-level edges; do not invent span IDs, parents, or missing endpoints. |
+| Observed attempts, consumers and results | Per-recording sums with bounded labels | No measurement interval or global aggregation scope is known. Preserve overflow and report collection completeness and loss separately. Do not turn these into rates or interpret missing counts as zero. |
+| Origins, virtual time and proof status | No mapping in this export | Do not flatten multiple origins into one source location, convert virtual ticks to wall time, or turn a runtime status into a proof claim. |
+
+The JSON is an offline interchange, not OTLP or a replay artifact. No SDK,
+background exporter, or network transport is included in CLI or generated
+programs. A future transport would require a separate destination grant and
+must preserve collection health when translating the projection.

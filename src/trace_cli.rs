@@ -1,11 +1,12 @@
 use std::{fmt::Write as _, io, path::Path, process::ExitCode};
-use tessera::observe::events::Recording;
-use tessera::observe::{CapturePolicy, Classification, Grant, Mode, query};
+use tessera::observe::events::write_trace;
+use tessera::observe::{CapturePolicy, Classification, Grant, Mode, export, query};
 use tessera::{ExecutionFailure, Graph, RunOutput};
 
 pub const RUN_USAGE: &str = "usage: tessera run PROGRAM.tes [INPUT|-] --trace-out PATH";
 pub const CHECK_USAGE: &str = "usage: tessera trace check FILE [--salvage]";
 pub const QUERY_USAGE: &str = "usage: tessera trace query FILE [--salvage] [--tessera]";
+pub const EXPORT_USAGE: &str = "usage: tessera trace export FILE --to PATH [--events] [--salvage]";
 pub const EXPLAIN_USAGE: &str = "usage: tessera explain --run PROGRAM.tes [INPUT|-] [--json] [--source] [--reconstruct] [--only NAME]";
 pub const UNSUPPORTED: &str = "--trace-out requires the checked integer CPU interpreter on Unix";
 const CAPACITY: usize = 16_384;
@@ -51,7 +52,11 @@ pub fn run(
         return graph.run_with_failure(input, false, ToString::to_string);
     };
     let (result, recording) = recorder.run_with(input, ToString::to_string);
-    if publish(path, &recording).is_err() {
+    if publish(path, |writer| {
+        write_trace(writer, &recording).map_err(io::Error::other)
+    })
+    .is_err()
+    {
         *issue = Some("cannot publish artifact");
     } else if !recording.trailer.collection_complete {
         *issue = Some("collection incomplete; artifact contains an observed prefix");
@@ -60,6 +65,11 @@ pub fn run(
 }
 
 pub fn dispatch(args: &[String]) -> Result<String, &'static str> {
+    if let [verb, rest @ ..] = args
+        && verb == "export"
+    {
+        return export_local(rest).map(|()| String::new());
+    }
     if args.first().is_some_and(|verb| verb == "query") {
         let [_, path, flags @ ..] = args else {
             return Err(QUERY_USAGE);
@@ -97,6 +107,47 @@ pub fn dispatch(args: &[String]) -> Result<String, &'static str> {
     let bytes = read_private(Path::new(path))?;
     let report = tessera::observe::events::check_trace(&bytes, salvage)?;
     serde_json::to_string_pretty(&report).map_err(|_| "cannot encode trace report")
+}
+
+fn export_local(args: &[String]) -> Result<(), &'static str> {
+    let [source, flag, path, flags @ ..] = args else {
+        return Err(EXPORT_USAGE);
+    };
+    if flag != "--to"
+        || source.is_empty()
+        || source.starts_with('-')
+        || path.is_empty()
+        || path.starts_with('-')
+        || path.contains("://")
+    {
+        return Err(EXPORT_USAGE);
+    }
+    let (mut salvage, mut events) = (false, false);
+    for flag in flags {
+        match flag.as_str() {
+            "--salvage" if !salvage => salvage = true,
+            "--events" if !events => events = true,
+            _ => return Err(EXPORT_USAGE),
+        }
+    }
+    let input = if events {
+        export::Input::BinaryEvents
+    } else {
+        export::Input::LocalTrace
+    };
+    // The local owner's explicit --to request grants only this private file.
+    let path = Path::new(path);
+    let destination = export::DestinationGrant::new(path, Grant::Metadata).authorize(
+        path,
+        local_policy(Grant::Metadata),
+        Classification::Public,
+    )?;
+    let bytes = read_private(Path::new(source))?;
+    let redacted = destination.prepare(&bytes, input, salvage)?;
+    publish(destination.path(), |writer| {
+        io::Write::write_all(writer, &redacted)
+    })
+    .map_err(|_| "cannot publish trace export")
 }
 
 fn local_policy(grant: Grant) -> CapturePolicy {
@@ -230,9 +281,11 @@ fn explain_text(label: &str, view: &query::View<'_>, source_requested: bool) -> 
 }
 
 #[cfg(unix)]
-fn publish(path: &Path, recording: &Recording) -> io::Result<()> {
+fn publish(
+    path: &Path,
+    write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
+) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    use tessera::observe::events::write_trace;
 
     let parent = path
         .parent()
@@ -246,7 +299,7 @@ fn publish(path: &Path, recording: &Recording) -> io::Result<()> {
     // Honor restrictive umasks during creation, then grant access to the owner.
     temp.as_file().set_permissions(permissions)?;
     let mut writer = io::BufWriter::new(temp.as_file_mut());
-    write_trace(&mut writer, recording).map_err(io::Error::other)?;
+    write(&mut writer)?;
     io::Write::flush(&mut writer)?;
     drop(writer);
     temp.as_file().sync_all()?;
@@ -286,7 +339,7 @@ fn read_private(path: &Path) -> Result<Vec<u8>, &'static str> {
 }
 
 #[cfg(not(unix))]
-fn publish(_: &Path, _: &Recording) -> io::Result<()> {
+fn publish(_: &Path, _: impl FnOnce(&mut dyn io::Write) -> io::Result<()>) -> io::Result<()> {
     Err(io::Error::other(UNSUPPORTED))
 }
 

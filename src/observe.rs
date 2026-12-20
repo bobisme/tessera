@@ -2,6 +2,7 @@
 //! a dispatch decision, not evidence that the work was attempted.
 pub mod coverage;
 pub mod events;
+pub mod export;
 pub mod query;
 
 #[derive(Clone, Copy)]

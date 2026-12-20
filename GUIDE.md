@@ -1231,6 +1231,15 @@ static plan facts and a completeness summary. Use
 to query the typed snapshot with `std.observe`. Both read the saved trace
 without running the original program again.
 
+Use `tessera trace export failed.json --to handoff.json` to create a
+metadata-only JSON export at an explicitly authorized, new local path.
+Choose a trusted directory and use this command only if the observed
+outcomes, counts and causal structure are safe to disclose. Add `--events`
+for a private binary recording, or `--salvage` for an unsealed prefix.
+The export preserves reported loss and lists omissions; it contains no
+source identities, timestamps, proof status or replay data. See the
+[export schema and OpenTelemetry mapping](notes/observability/collection.md#authorized-export).
+
 To explain a new run, use `tessera explain --run examples/day1.tes -`
 with integer input. Add `--json` for the structured view, or add `--source`
 to authorize source locations and snapshot fingerprints for failures from

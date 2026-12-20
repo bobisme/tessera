@@ -309,6 +309,15 @@ fn compatible(event: &Event, role: u32, prior: &Event) -> bool {
 
 impl Run {
     pub fn validate(&self) -> Result<Report, &'static str> {
+        self.validate_with_links(|_, _, _| {})
+    }
+
+    /// Visit structurally compatible links during validation. Callers must
+    /// discard the visited edges if validation fails (e.g. on a causal cycle).
+    pub(super) fn validate_with_links(
+        &self,
+        mut link: impl FnMut(Id, u32, Id),
+    ) -> Result<Report, &'static str> {
         let h = &self.header;
         h.check()?;
         let mut report = Report::default();
@@ -440,6 +449,7 @@ impl Run {
                     issues.insert("incompatible causal endpoint");
                     continue;
                 }
+                link(e.id, role, id);
                 if role == r::BEGIN {
                     if !open.remove(&id) {
                         return Err("span closed twice");

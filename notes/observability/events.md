@@ -106,6 +106,9 @@ except when a failed `run --json` reserves stderr for its original JSON
 error. Neither loss nor a failed sink changes the program's output or
 exit status. There is no automatic retention, crash recovery or replay.
 
+To create a separately authorized local export rather than copy the
+recording, use [`trace export FILE --to PATH`](collection.md#authorized-export).
+
 `tessera trace check FILE` opens an owner-only regular file owned by
 the current user without following a final symlink. The reader checks
 the version, dictionary references, selected work, sequential event

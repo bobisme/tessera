@@ -106,6 +106,119 @@ fn bytes(run: &Run) -> Vec<u8> {
 }
 
 #[test]
+fn authorized_export_projects_links_spans_and_loss_without_free_text_or_clocks() {
+    use std::path::Path;
+    use tessera::observe::{
+        CapturePolicy, Classification, Grant,
+        export::{DestinationGrant, Input},
+    };
+
+    let local = Path::new("export.json");
+    let metadata = Grant::Metadata;
+    let allowed = CapturePolicy::new(metadata, metadata, metadata, metadata);
+    for denied in [
+        DestinationGrant::new(local, Grant::Deny).authorize(local, allowed, Classification::Public),
+        DestinationGrant::new(local, metadata).authorize(
+            Path::new("./export.json"),
+            allowed,
+            Classification::Public,
+        ),
+        DestinationGrant::new(local, metadata).authorize(
+            local,
+            CapturePolicy::new(metadata, Grant::Deny, metadata, metadata),
+            Classification::Public,
+        ),
+        DestinationGrant::new(local, metadata).authorize(local, allowed, Classification::Secret),
+        DestinationGrant::new(local, metadata).authorize(local, allowed, Classification::Unknown),
+    ] {
+        assert!(denied.is_err());
+    }
+    let destination = DestinationGrant::new(local, Grant::Source)
+        .authorize(local, allowed, Classification::Public)
+        .unwrap();
+
+    let mut run = fixture();
+    let password = "secret-password-marker";
+    let url = format!("https://private.example/{password}");
+    let fingerprint = blake3::hash(password.as_bytes()).to_hex().to_string();
+    run.header.run = fingerprint.clone();
+    run.header.dictionary = "the-private-dictionary".into();
+    run.header.filters.push(url.clone());
+    run.header.permitted_fields.insert(password.into());
+    run.header.clocks.get_mut(&2).unwrap().kind = Domain::Virtual;
+    run.header.clocks.get_mut(&2).unwrap().epoch = Some("private-epoch".into());
+    run.header.clocks.get_mut(&2).unwrap().unit = "private-unit".into();
+    run.header.channels.insert(url.clone());
+    let trailer = run.trailer.as_mut().unwrap();
+    trailer.loss.insert(
+        url.clone(),
+        Count {
+            value: u64::MAX,
+            overflow: true,
+        },
+    );
+    trailer.sequences.get_mut(&1).unwrap().add(2);
+
+    let prepare =
+        |run: &Run, salvage| destination.prepare(&bytes(run), Input::BinaryEvents, salvage);
+    let payload = String::from_utf8(prepare(&run, false).unwrap()).unwrap();
+    for private in [
+        password,
+        &url,
+        &fingerprint,
+        "the-private-dictionary",
+        "private-epoch",
+        "private-unit",
+        "\"tick\"",
+    ] {
+        assert!(!payload.contains(private), "{payload}");
+    }
+    let view: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(view["spans"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        view["links"][0],
+        json!({"event":{"producer":1,"sequence":"3"},"role":r::VALUE,
+               "target":{"producer":1,"sequence":"2"}})
+    );
+    assert_eq!(view["links"].as_array().unwrap().len(), 5);
+    assert_eq!(view["counters"]["observed_attempts"]["value"], "2");
+    assert_eq!(view["counters"]["observed_consumers"]["value"], "2");
+    assert_eq!(view["collection"]["sequence_gaps"]["value"], "2");
+    assert_eq!(view["collection"]["complete"], false);
+    assert_eq!(view["collection"]["application"], "failed");
+    assert_eq!(
+        view["collection"]["loss"],
+        json!([{"value":"0","overflow":false},{"value":u64::MAX.to_string(),"overflow":true}])
+    );
+    for omission in [
+        "graph_inventory_and_origins",
+        "clock_domains_and_timestamps_including_virtual_time",
+        "proof_status",
+        "replay_data",
+    ] {
+        assert!(
+            view["omissions"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(omission))
+        );
+    }
+
+    run.trailer = None;
+    run.events.remove(1); // Leave an unfinished span and two dangling links.
+    assert!(prepare(&run, false).is_err());
+    let view: Value = serde_json::from_slice(&prepare(&run, true).unwrap()).unwrap();
+    assert_eq!(view["collection"]["complete"], false);
+    assert_eq!(view["collection"]["loss"], Value::Null);
+    assert_eq!(
+        view["collection"]["unfinished"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(view["collection"]["orphans"].as_array().unwrap().len(), 2);
+    assert_eq!(view["links"].as_array().unwrap().len(), 3);
+}
+
+#[test]
 fn binds_the_actual_work_inventory_and_rejects_stale_ids() {
     use tessera::observe::Mode;
     let dictionary = tessera::parse(include_str!("../examples/day1.tes"))
@@ -175,6 +288,26 @@ fn documented_run_distinguishes_consumers_attempts_and_completion() {
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["complete"], true);
     assert_eq!(report["clocks"]["2"]["busy"]["value"], "20");
+
+    #[cfg(unix)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let export = dir.path().join("handoff.json");
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["trace", "export"])
+            .arg(file.path())
+            .arg("--to")
+            .arg(&export)
+            .arg("--events")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        assert!(out.stdout.is_empty());
+        let payload: Value = serde_json::from_slice(&std::fs::read(export).unwrap()).unwrap();
+        assert_eq!(payload["collection"]["complete"], true);
+        assert_eq!(payload["spans"].as_array().unwrap().len(), 3);
+        assert_eq!(payload["counters"]["observed_results"]["value"], "1");
+    }
 }
 
 #[test]

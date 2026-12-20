@@ -88,6 +88,80 @@ fn queries_keep_loss_static_inventory_and_attempt_outcomes_separate() {
 }
 
 #[test]
+fn export_requires_explicit_private_destination_and_preserves_prefix_loss() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let raw = recording(include_str!("../examples/day1.tes"), 3, vec![9, 9, 2]);
+    let source = dir.join("private-source.json");
+    fs::write(&source, &raw).unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).unwrap();
+    let export = |flags: &[&str]| {
+        let mut args = vec!["trace", "export", "private-source.json"];
+        args.extend(flags);
+        cli(dir, &args)
+    };
+    let destination = dir.join("export.json");
+    assert!(!export(&["--to", "export.json"]).status.success());
+    assert!(!destination.exists());
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+    for flags in [
+        &[][..],
+        &["--to", "-"],
+        &["--to", "https://example.invalid/receive"],
+        &["--to", "private-source.json"],
+    ] {
+        let output = export(flags);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(fs::read(&source).unwrap(), raw);
+    }
+    symlink(&source, &destination).unwrap();
+    assert!(!export(&["--to", "export.json"]).status.success());
+    assert!(fs::symlink_metadata(&destination).unwrap().is_symlink());
+    fs::remove_file(&destination).unwrap();
+    let output = export(&["--to", "export.json"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        fs::metadata(&destination).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let payload = fs::read_to_string(&destination).unwrap();
+    let artifact: Value = serde_json::from_slice(&raw).unwrap();
+    for protected in [
+        artifact["header"]["run"].as_str().unwrap(),
+        artifact["header"]["dictionary"].as_str().unwrap(),
+        "private-source",
+        "frequencies",
+        "integer_metadata",
+    ] {
+        assert!(!payload.contains(protected), "{payload}");
+    }
+    let export_json: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(export_json["version"], 1);
+    assert_eq!(export_json["collection"]["complete"], false);
+    assert_eq!(export_json["collection"]["application"], "failed");
+    assert_eq!(export_json["collection"]["loss"][0]["value"], "1");
+    assert_eq!(export_json["counters"]["observed_attempts"]["value"], "2");
+    assert_eq!(export_json["spans"], serde_json::json!([]));
+
+    let prefix = std::str::from_utf8(&raw).unwrap();
+    fs::write(&source, prefix.split_once(",\"trailer\":").unwrap().0).unwrap();
+    let salvaged = dir.join("prefix.json");
+    assert!(!export(&["--to", "prefix.json"]).status.success());
+    assert!(!salvaged.exists());
+    assert!(
+        export(&["--to", "prefix.json", "--salvage"])
+            .status
+            .success()
+    );
+    let export_json: Value = serde_json::from_slice(&fs::read(salvaged).unwrap()).unwrap();
+    assert_eq!(export_json["collection"]["complete"], false);
+    assert_eq!(export_json["collection"]["application"], Value::Null);
+    assert_eq!(export_json["collection"]["loss"], Value::Null);
+}
+
+#[test]
 fn explain_links_only_granted_failures_and_labels_explicit_reconstruction() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();

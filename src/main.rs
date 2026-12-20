@@ -1335,10 +1335,11 @@ fn execute(
         "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--json]"
     );
     let help = format!(
-        "{help}\n       {}\n       {}\n       {}\n       {}",
+        "{help}\n       {}\n       {}\n       {}\n       {}\n       {}",
         trace_cli::RUN_USAGE,
         trace_cli::CHECK_USAGE,
         trace_cli::QUERY_USAGE,
+        trace_cli::EXPORT_USAGE,
         trace_cli::EXPLAIN_USAGE
     );
     let usage = help.as_str();
