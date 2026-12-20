@@ -174,7 +174,7 @@ impl Linked {
             return Ok(None);
         }
         let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
-        scalars::Plan::parse_with_hosts(&source, Some(&self.hosts))
+        scalars::Plan::parse_with_hosts(&source, Some(&self.hosts), scalars::FoldBudget::default())
             .map(|(_, scalar)| {
                 Some(OrderedPlan {
                     linked: self,

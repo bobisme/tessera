@@ -38,6 +38,30 @@ budget and an explicit 32- or 64-bit target width. Its cache key includes
 the evaluator version, target, limits and source snapshots of called
 definitions. The CLI uses its native pointer width.
 
+## Optional scalar folding
+
+`tessera plan FILE.tes --explain` reports precomputed scalar values and
+operations kept at runtime after a failed attempt or budget exhaustion.
+For example, `if true then 6 × 7 else quotient(1, 0)` folds to `42`: the
+unselected arm is type-checked but never executed. `where` evaluates both
+arms in source order, so `where(true, 42, quotient(1, 0))` still fails
+at runtime. When an attempted fold fails, the original step retains its
+checked failure and source location.
+
+The interpreter and generated CPU kernels share the same decisions for
+fixed-width `Int`, `Bool` and `Unit` expressions. `inspect` and source
+coverage evaluate the original steps to show the source calculation. Floating
+point, text, collection and host operations are evaluated at runtime.
+Scalar programs do not have a GPU backend.
+
+The default budget visits up to 16,384 typed slots and block checks,
+retains up to 65,536 logical bytes of decisions (64 per recorded
+decision), folds at helper depth 32 or less and replaces up to 512
+nonliteral slots. `composite::Program::parse_with_fold_budget` takes
+explicit quotas for repeatable comparisons. These limits apply to the
+optional pass after type-checking, including eligibility of already
+inlined helper work. They do not limit the required frontend or runtime.
+
 ## Specify a boundary
 
 Put an optional signature for the final function on the first nonblank line.

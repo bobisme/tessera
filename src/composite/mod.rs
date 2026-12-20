@@ -18,6 +18,7 @@ mod prefix;
 mod queries;
 mod recurrence;
 pub(crate) mod scalars;
+pub use scalars::FoldBudget;
 mod schedule;
 pub(crate) mod stages;
 mod stream;
@@ -136,9 +137,23 @@ impl Program {
         library: &mut CircuitLibrary,
         trials: usize,
     ) -> Result<Self, String> {
+        Self::parse_with_options(source, library, trials, FoldBudget::default())
+    }
+
+    /// Parse with explicit deterministic limits for optional scalar folding.
+    pub fn parse_with_fold_budget(source: &str, budget: FoldBudget) -> Result<Self, String> {
+        Self::parse_with_options(source, &mut CircuitLibrary::default(), 2048, budget)
+    }
+
+    fn parse_with_options(
+        source: &str,
+        library: &mut CircuitLibrary,
+        trials: usize,
+        budget: FoldBudget,
+    ) -> Result<Self, String> {
         let source = &crate::source::strip(&crate::modules::production_source(source))?;
         if scalars::recognized(source) {
-            let (graph, scalars) = scalars::Plan::parse(source)?;
+            let (graph, scalars) = scalars::Plan::parse_with_hosts(source, None, budget)?;
             return Ok(Self {
                 circuit: None,
                 regions: None,
@@ -178,8 +193,11 @@ impl Program {
         })
     }
     pub fn reference(&self, xs: &[i64]) -> Result<String, String> {
-        if self.scalars.is_some() {
-            return self.run(xs);
+        if let Some(p) = &self.scalars {
+            return p
+                .run_ordered(&scalar_arguments(xs), false, None, true, false)
+                .map(|(output, _)| output)
+                .map_err(|failure| failure.to_string());
         }
         if let Some(p) = &self.arrays {
             return p.eval(xs, "", false, false);

@@ -1332,7 +1332,7 @@ fn execute(
     );
     let help = format!("{help}\n       tessera abi header");
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan HOST_EFFECTS.tes [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--json]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--json]"
     );
     let help = format!(
         "{help}\n       {}\n       {}\n       {}\n       {}",
@@ -1512,6 +1512,7 @@ fn execute_source(
         let mixed = tessera::composite::Program::parse(source).map_err(&diagnostic)?;
         return match (args[0].as_str(), arg) {
             ("plan", None) => Ok(mixed.explain()),
+            ("plan", Some("--explain")) if mixed.scalar_inputs() => Ok(mixed.explain()),
             ("plan", Some("--primitives")) => Ok(mixed.primitive_plan().to_string()),
             ("plan", Some("--rust")) => Ok(mixed.rust()?),
             ("plan", Some("--ptx")) => Ok(mixed.ptx(false)?),

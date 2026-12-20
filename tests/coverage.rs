@@ -126,6 +126,33 @@ fn strict_where_is_not_a_lazy_branch() {
 }
 
 #[test]
+fn source_coverage_counts_a_folded_control_and_its_selected_steps() {
+    let program = Program::parse(include_str!("fixtures/optional-folding.tes")).unwrap();
+    assert!(program.explain().contains("folded if to 42"));
+    let mut coverage = ScalarCoverage::new(&program, grant(), Classification::Public).unwrap();
+    assert_eq!(coverage.run("0"), program.run_scalars("0", false));
+    let report = coverage.report();
+    let [folded, dynamic] = report.branches else {
+        panic!("expected two ifs");
+    };
+    for branch in [folded, dynamic] {
+        assert_eq!(branch.arms.each_ref().map(|arm| arm.taken.value), [1, 0]);
+    }
+    assert!(report.expression_sites.iter().any(|site| {
+        site.operation == "multiply" && site.slot < folded.slot && site.counts.attempts.value == 1
+    }));
+    assert_eq!(coverage.run("1"), program.run_scalars("1", false));
+    let report = coverage.report();
+    let quotients = report
+        .expression_sites
+        .iter()
+        .filter(|site| site.operation == "quotient")
+        .map(|site| site.counts.failures.value)
+        .collect::<Vec<_>>();
+    assert_eq!(quotients, [0, 1]);
+}
+
+#[test]
 fn contracts_distinguish_vacuity_skips_errors_and_proof_backed_checks() {
     let graph = tessera::parse(
         "requires input nonempty\n\

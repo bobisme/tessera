@@ -330,6 +330,7 @@ struct Node {
     line: usize,
     operation_span: Option<SourceSpan>,
     call_span: Option<SourceSpan>,
+    helper_depth: usize,
 }
 
 impl std::ops::Deref for Node {
@@ -531,6 +532,7 @@ impl Graph {
             line,
             operation_span,
             call_span: self.call_span.clone(),
+            helper_depth: 0,
         });
         if let Some(origins) = &mut self.observation_origins {
             origins.slots.push(origins.parent);

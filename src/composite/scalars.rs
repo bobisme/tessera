@@ -12,6 +12,8 @@ use std::fmt::Write;
 use std::ops::Range;
 
 mod collections;
+mod folding;
+pub use folding::FoldBudget;
 mod keys;
 mod order;
 mod runtime;
@@ -559,6 +561,7 @@ struct Step {
     line: usize,
     origin: Option<SourceSpan>,
     call: Option<SourceSpan>,
+    helper_depth: usize,
 }
 
 pub(crate) struct Plan {
@@ -571,6 +574,7 @@ pub(crate) struct Plan {
     structured: bool,
     signature: Option<SourceSpan>,
     ordering: Option<order::Ordering>,
+    folds: folding::Folds,
 }
 
 struct Evaluation<'inputs, 'provider, 'grants> {
@@ -734,13 +738,10 @@ impl Plan {
         }
     }
 
-    pub(super) fn parse(source: &str) -> Result<(Graph, Self), String> {
-        Self::parse_with_hosts(source, None)
-    }
-
     pub(crate) fn parse_with_hosts(
         source: &str,
         hosts: Option<&BTreeMap<String, HostOp>>,
+        budget: FoldBudget,
     ) -> Result<(Graph, Self), String> {
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
         let (args, ret) = sig
@@ -821,6 +822,7 @@ impl Plan {
                     .clone()
                     .or_else(|| graph.span(node.line)),
                 call: node.call_span.clone(),
+                helper_depth: node.helper_depth,
             });
         }
         let ret = ret.trim();
@@ -913,6 +915,7 @@ impl Plan {
                 format!("line {line}: expected {ret}, inferred {inferred}")
             }));
         }
+        let folds = folding::Folds::plan(&steps, &slots, budget);
         let mut plan = Self {
             inputs,
             slots,
@@ -923,6 +926,7 @@ impl Plan {
             structured: graph.output_layout.is_some(),
             signature: graph.span(line),
             ordering: None,
+            folds,
         };
         if hosts.is_some() {
             plan.ordering = Some(order::Ordering::new(&plan.steps));
@@ -1009,6 +1013,7 @@ impl Plan {
                 }
             }
         }
+        self.folds.explain(&self.steps, &mut text);
         text
     }
 
@@ -1058,6 +1063,16 @@ impl Plan {
             .into_iter()
             .flat_map(|order| order.steps(range.clone()));
         for i in planned.chain(reference.into_iter().flatten()) {
+            // Coverage and inspect observe source expressions, including the
+            // selected block that a folded control would otherwise elide.
+            if !RECORD
+                && !run.reference
+                && run.output.is_none()
+                && let Some(value) = self.folds.value(i + 1)
+            {
+                run.values[i + 1] = value.into();
+                continue;
+            }
             if RECORD {
                 record(ScalarEvent::Expression(i, Progress::Enter(None)));
             }
@@ -1413,6 +1428,10 @@ impl Plan {
             let line = step.line;
             let kind = &self.slots[i + 1];
             write!(code, "let v{} = ", i + 1).unwrap();
+            if let Some(value) = self.folds.value(i + 1) {
+                writeln!(code, "Scalar::{value:?};").unwrap();
+                continue;
+            }
             match &step.op {
                 ScalarOp::Argument(index) => write!(code, "arg{index}.clone()").unwrap(),
                 ScalarOp::Constant(Scalar::F32(x), _) => write!(code, "Scalar::F32({x:?}f32)").unwrap(),

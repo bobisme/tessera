@@ -2,7 +2,10 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use tessera::{FailureClass, composite::Program};
+use tessera::{
+    FailureClass,
+    composite::{FoldBudget, Program},
+};
 
 fn run(command: &mut Command, input: &str) -> Output {
     let mut child = command
@@ -442,5 +445,118 @@ fn control_flow_checks_unselected_operands_and_arms() {
         let source = format!("f : {signature}\nf(x) ← {expression}");
         let error = Program::parse(&source).err().unwrap();
         assert!(error.contains(message), "{source}: {error}");
+    }
+}
+
+#[test]
+fn optional_folding_and_budget_fallback_agree_with_reference_and_generated_cpu() {
+    let source = include_str!("fixtures/optional-folding.tes");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("fold.tes");
+    std::fs::write(&file, source).unwrap();
+    let out = tessera()
+        .arg("plan")
+        .arg(&file)
+        .arg("--explain")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let explanation = text(&out.stdout);
+    assert!(explanation.contains("folded if to 42"), "{explanation}");
+    assert!(
+        explanation.contains("kept quotient at runtime (checked evaluation failed)"),
+        "{explanation}"
+    );
+    let expected = "⟨safe: 42, result: 43⟩";
+    let standard = FoldBudget::default();
+    let reference = Program::parse(source).unwrap();
+    let failure = reference.run_scalars("1", true).unwrap_err();
+    assert_eq!(failure.class, FailureClass::Arithmetic);
+    assert_eq!(failure.declaration.as_ref().unwrap().line, 7);
+    for (budget, reason) in [
+        (standard, "folded add to 43"),
+        (
+            FoldBudget {
+                steps: 0,
+                ..standard
+            },
+            "step budget exhausted",
+        ),
+        (
+            FoldBudget {
+                memory_bytes: 0,
+                ..standard
+            },
+            "memory budget exhausted",
+        ),
+        (
+            FoldBudget {
+                expansion_depth: 1,
+                ..standard
+            },
+            "expansion depth budget",
+        ),
+        (
+            FoldBudget {
+                specializations: 1,
+                ..standard
+            },
+            "specialization budget exhausted",
+        ),
+    ] {
+        let program = Program::parse_with_fold_budget(source, budget).unwrap();
+        let explanation = program.explain();
+        assert!(explanation.contains(reason), "{explanation}");
+        assert_eq!(
+            explanation,
+            Program::parse_with_fold_budget(source, budget)
+                .unwrap()
+                .explain()
+        );
+        assert_eq!(program.reference(&[0]).unwrap(), expected);
+        assert_eq!(program.run_scalars("0", false).unwrap().0, expected);
+        assert_eq!(program.run_scalars("1", false).unwrap_err(), failure);
+
+        let rust = program.rust().unwrap();
+        if reason == "folded add to 43" {
+            assert!(!rust.contains("Binary::Mul.apply"));
+            assert_eq!(rust.matches("Binary::Quotient.apply").count(), 1);
+        } else {
+            assert!(rust.contains("Binary::Mul.apply"));
+        }
+        let rust_file = dir.path().join("kernel.rs");
+        let kernel = dir.path().join("kernel");
+        std::fs::write(&rust_file, rust).unwrap();
+        let compile = Command::new("rustc")
+            .args(["--edition", "2024", "-O"])
+            .arg(&rust_file)
+            .arg("-o")
+            .arg(&kernel)
+            .output()
+            .unwrap();
+        assert!(compile.status.success(), "{}", text(&compile.stderr));
+        let out = run(&mut Command::new(&kernel), "0");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), expected);
+        let out = run(&mut Command::new(&kernel), "1");
+        assert!(!out.status.success());
+        assert!(text(&out.stderr).contains("line 7: division by zero"));
+    }
+}
+
+#[test]
+fn folding_does_not_drop_checked_work_from_selected_or_strict_arms() {
+    for body in ["if true then bad(x) else 0", "where(false, bad(x), 0)"] {
+        let source =
+            format!("f : Int → Int\nbad(x) ←\n  _ ← 9223372036854775807 + 1\n  7\nf(x) ← {body}");
+        let dir = tempfile::tempdir().unwrap();
+        let (file, kernel) = build(dir.path(), &source);
+        for out in [
+            run(tessera().arg("run").arg(&file), "0"),
+            run(&mut Command::new(&kernel), "0"),
+        ] {
+            assert!(!out.status.success(), "{body}");
+            assert!(text(&out.stderr).contains("integer overflow"), "{body}");
+        }
     }
 }

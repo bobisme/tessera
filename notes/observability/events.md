@@ -270,7 +270,9 @@ if evaluating it then fails. A failed condition reaches neither arm.
 Boolean expression sites expose true/false counts separately from branch
 arms. Literal and lowered operator expressions are distinct interpreter
 slots; synthetic argument loads are omitted. Scalar input and return type
-validation are counted separately from execution of the body.
+validation are counted separately from execution of the body. Coverage
+evaluates the original typed steps, so a folded branch still records its
+selected arm and any source expressions that arm executes.
 
 For an explicitly provider-backed `modules::OrderedPlan`, use
 `OrderedScalarCoverage::new` with either ordered dispatch (`Mode::Optimized`)

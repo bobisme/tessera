@@ -347,6 +347,57 @@ main(path)
 }
 
 #[test]
+fn both_provider_coverage_modes_execute_the_original_folded_branch() {
+    let (_dir, entry) = fixture(
+        "use std.io (print)\nmain(path) : String → Int ←\n  _ ← print(path)\n  if true then 6 × 7 else quotient(1, 0)\n",
+    );
+    let project = Project::load(entry.to_str().unwrap()).unwrap();
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    assert!(plan.explain().contains("folded if to 42"));
+    let raw = r#"["path"]"#;
+    let mut optimized = World::default();
+    let output = EffectGrants::default().stdout();
+    let expected = plan.run(
+        raw,
+        false,
+        &mut EffectBindings::new(&mut optimized, &output, &output, &output),
+    );
+    assert_eq!(expected.as_ref().unwrap().0, "⟨result: 42⟩");
+    for mode in [Mode::Optimized, Mode::Reference] {
+        let mut world = World::default();
+        let grants = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+        let mut coverage =
+            OrderedScalarCoverage::new(&plan, mode, grants, Classification::Public).unwrap();
+        assert_eq!(
+            coverage.run(
+                raw,
+                false,
+                &mut EffectBindings::new(&mut world, &output, &output, &output)
+            ),
+            expected
+        );
+        assert_eq!(world.events, vec![Event::Print("path".into())]);
+        let report = coverage.report();
+        assert_eq!(
+            report.branches[0]
+                .arms
+                .each_ref()
+                .map(|arm| arm.taken.value),
+            [1, 0]
+        );
+        for (operation, attempts) in [("multiply", 1), ("quotient", 0)] {
+            let site = report
+                .expression_sites
+                .iter()
+                .find(|site| site.operation == operation)
+                .unwrap();
+            assert_eq!(site.counts.attempts.value, attempts);
+        }
+    }
+}
+
+#[test]
 fn cli_explains_provider_plans_and_requires_dispatch_at_setup() {
     let (_dir, entry) = fixture(APP);
     let cli = |args: &[&str]| {

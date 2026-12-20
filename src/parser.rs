@@ -447,9 +447,13 @@ impl<'a> Parser<'a> {
                 span.line
             ));
         }
-        self.graph
-            .push_at(input.slot(span.line)?, op, span.line, Some(span))
-            .map(Operand::Slot)
+        let id = self
+            .graph
+            .push_at(input.slot(span.line)?, op, span.line, Some(span))?;
+        if self.scalars.is_some() {
+            self.graph.nodes[id - 1].helper_depth = self.active.len().saturating_sub(1);
+        }
+        Ok(Operand::Slot(id))
     }
 
     fn eat(&mut self, token: &str) -> bool {

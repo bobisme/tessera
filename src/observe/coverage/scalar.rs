@@ -203,7 +203,8 @@ impl<'a> ScalarCoverage<'a> {
         }
     }
 
-    /// Run the same scalar interpreter as `Program::run_scalars`.
+    /// Evaluate the original typed steps so folded expressions still count
+    /// when reached. Outputs and checked failures match `Program::run_scalars`.
     pub fn run(&mut self, raw: &str) -> Result<(String, Vec<String>), ExecutionFailure> {
         self.plan
             .run_recording(raw, false, None, false, |event| self.count(event))
@@ -296,6 +297,7 @@ impl<'a> OrderedScalarCoverage<'a> {
 
     /// Dispatch once with the same preflight and grants as the unobserved plan.
     /// A preflight failure does not count as an admission attempt.
+    /// Both modes evaluate original typed steps for source coverage.
     pub fn run(
         &mut self,
         raw: &str,
