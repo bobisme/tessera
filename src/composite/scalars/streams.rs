@@ -270,7 +270,7 @@ impl Kind {
     }
 }
 
-fn captures<'a>(body: &'a Block, steps: &'a [Step]) -> impl Iterator<Item = usize> + 'a {
+pub(super) fn captures<'a>(body: &'a Block, steps: &'a [Step]) -> impl Iterator<Item = usize> + 'a {
     steps
         .iter()
         .filter(|step| !matches!(step.op, ScalarOp::Stream(StreamOp::Item | StreamOp::State)))

@@ -95,6 +95,9 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                 "{:?} (line {}): models {models}, fuel {}, events {}, horizon {} ns",
                 case.name, case.line, case.budgets.fuel, case.budgets.events, case.budgets.horizon
             );
+            if let Some(policy) = case.atomic_rename {
+                println!("  atomic rename: {policy:?}");
+            }
             for fault in &case.fault_coverage {
                 println!(
                     "  task {} occurrence {} {:?} fails {}: armed {}, fired {}, successful retry {}, later restart {}",
@@ -106,6 +109,19 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                     fault.fired_trials,
                     fault.retry_succeeded_trials,
                     fault.restarted_after_fault_trials,
+                );
+            }
+            for fault in &case.replacement_coverage {
+                println!(
+                    "  task {} occurrence {} replace {:?}: armed {}, reached {}, crashed {}, recovered {}, successful retry {}",
+                    fault.rule.task.0,
+                    fault.rule.occurrence,
+                    fault.rule.destination,
+                    fault.armed_trials,
+                    fault.reached_trials,
+                    fault.crashed_trials,
+                    fault.recovered_trials,
+                    fault.retry_succeeded_trials,
                 );
             }
             if let Some(suggestions) = &case.fault_suggestions {
@@ -136,7 +152,10 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             }
         }
         for trial in case.trials {
-            failed |= matches!(trial.outcome, Verdict::Failed { .. });
+            failed |= matches!(
+                trial.outcome,
+                Verdict::Failed { .. } | Verdict::Crashed { .. }
+            );
             inconclusive |= matches!(trial.outcome, Verdict::Inconclusive { .. });
             if !json {
                 println!(
@@ -164,5 +183,8 @@ fn verdict(outcome: &Verdict) -> String {
         Verdict::Passed => "passed".into(),
         Verdict::Failed { failure } => format!("failed: {failure}"),
         Verdict::Inconclusive { limit } => format!("inconclusive: {limit:?}"),
+        Verdict::Crashed { injection } => {
+            format!("crashed: {:?} at {:?}", injection.crash, injection.point)
+        }
     }
 }

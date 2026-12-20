@@ -735,8 +735,8 @@ impl Project {
                 active_lambdas: BTreeSet::new(),
             };
             if let Some(op) = stdlib::host_op(&file.module.file, name) {
-                analysis.primitive(op.name(), &definition.name);
-                if let Some(effect) = op.effect() {
+                analysis.primitive(op.catalogue_name(), &definition.name);
+                for effect in op.effects() {
                     let cause = analysis.cause(&definition.name, None);
                     analysis.behavior.effects.insert(effect, cause);
                 }

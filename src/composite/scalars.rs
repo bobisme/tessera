@@ -23,6 +23,7 @@ pub use folding::FoldBudget;
 mod json;
 pub(crate) use json::JsonOp;
 mod keys;
+mod network;
 mod order;
 pub(crate) mod patterns;
 pub(crate) mod polymorphism;
@@ -111,6 +112,7 @@ impl Kind {
             "Instant" => Self::Instant,
             "Timestamp" => Self::Timestamp,
             "NativeString" => Self::NativeString,
+            "NetHandle" => Self::NetHandle,
             "Path" => Self::Path,
             "RandomSeedError" => Self::RandomSeedError,
             "CryptoEntropyError" => Self::EntropyError,
@@ -603,7 +605,7 @@ impl ScalarOp {
             return Some("task.schedule");
         }
         match self {
-            Self::Host(host, _) => host.effect(),
+            Self::Host(host, _) => host.effects().next(),
             Self::WithFile { .. } | Self::ReadUpTo { .. } => Some(Capability::ReadText.name()),
             _ => None,
         }
@@ -821,6 +823,7 @@ impl ScalarOp {
             Self::Constant(Scalar::Timestamp(_), _) => Kind::Timestamp,
             Self::Constant(Scalar::NativeString(_), _) => Kind::NativeString,
             Self::Constant(Scalar::Path(_), _) => Kind::Path,
+            Self::Constant(Scalar::NetHandle(_), _) => Kind::NetHandle,
             Self::Collection(ref elements) => collections::literal_kind(elements, slots, hint)?,
             Self::Product(ref layout, _) => {
                 Kind::from_layout(layout, |&id| Some(slots[id].clone())).unwrap()
@@ -922,6 +925,9 @@ impl ScalarOp {
             Self::Host(HostOp::Process(op), args) => {
                 op.kind([&slots[src], &slots[args[0].unwrap_or(0)]])?
             }
+            Self::Host(HostOp::Network(op), args) => op.kind(
+                std::iter::once(&slots[src]).chain(args.into_iter().flatten().map(|i| &slots[i])),
+            )?,
             Self::Host(op, args) if let Some(text) = op.read_is_text() => {
                 slots[src].require_public(op.name())?;
                 let limit = if op.capability() == Some(Capability::Stdin) {
@@ -1186,7 +1192,9 @@ enum Exit {
     Return(Scalar),
     Cancelled,
     Blocked(crate::task::Wait),
+    Paused,
     Yielded,
+    Sleeping(crate::simulation::Timer),
 }
 
 impl From<ExecutionFailure> for Exit {
@@ -1199,7 +1207,12 @@ impl Exit {
     fn failure_class(&self) -> Option<FailureClass> {
         match self {
             Self::Failure(failure) => Some(failure.class),
-            Self::Return(_) | Self::Cancelled | Self::Blocked(_) | Self::Yielded => None,
+            Self::Return(_)
+            | Self::Cancelled
+            | Self::Blocked(_)
+            | Self::Paused
+            | Self::Yielded
+            | Self::Sleeping(_) => None,
         }
     }
 }
@@ -1513,6 +1526,7 @@ impl Plan {
             | ScalarOp::Argument(_) => None,
             ScalarOp::Map { .. } => crate::catalogue::find("map")
                 .find(|primitive| primitive.targets.contains(&"interpreter")),
+            ScalarOp::Host(op, _) => crate::catalogue::find(op.catalogue_name()).next(),
             _ => crate::catalogue::find(op.name()).next(),
         }
     }
@@ -1682,10 +1696,27 @@ impl Plan {
                 line,
                 ..
             } = current[0];
-            if let ScalarOp::Task(TaskOp::Spawn, Some(body)) = op
-                && streams::captures_stream(body, &previous[body.steps.clone()], &slots)
+            if let ScalarOp::Task(task @ (TaskOp::Spawn | TaskOp::Scope), Some(body)) = op {
+                if matches!(task, TaskOp::Spawn) {
+                    let callback = &previous[body.steps.clone()];
+                    if streams::captures_stream(body, callback, &slots) {
+                        return Err(format!("line {line}: spawn cannot capture a Stream"));
+                    }
+                    if streams::captures(body, callback).any(|id| slots[id].has_net_handle(linked))
+                    {
+                        return Err(format!("line {line}: spawn cannot capture a NetHandle"));
+                    }
+                }
+                if slots[body.result].has_net_handle(linked) {
+                    return Err(format!(
+                        "line {line}: a NetHandle cannot leave its owning task scope"
+                    ));
+                }
+            }
+            if let ScalarOp::Channel(ChannelOp::Channel | ChannelOp::Send, Some(item)) = op
+                && slots[*item].has_net_handle(linked)
             {
-                return Err(format!("line {line}: spawn cannot capture a Stream"));
+                return Err(format!("line {line}: a channel cannot carry a NetHandle"));
             }
             // The body contains the specialized invocation and all its
             // possible branches, but excludes already evaluated captures.
@@ -1699,6 +1730,16 @@ impl Plan {
                 if streams::captures_stream(body, callback, &slots) {
                     return Err(format!(
                         "line {line}: parMap callback cannot capture a Stream"
+                    ));
+                }
+                if streams::captures(body, callback).any(|id| slots[id].has_net_handle(linked)) {
+                    return Err(format!(
+                        "line {line}: parMap callback cannot capture a NetHandle"
+                    ));
+                }
+                if slots[src].has_net_handle(linked) {
+                    return Err(format!(
+                        "line {line}: parMap cannot send a NetHandle to a worker"
                     ));
                 }
                 if callback
@@ -2058,7 +2099,7 @@ impl Plan {
                                 write!(text, ", %{arg}").unwrap();
                             }
                         }
-                        if let Some(effect) = op.effect() {
+                        for effect in op.effects() {
                             write!(text, " [{effect}]").unwrap();
                         }
                     }
@@ -2205,21 +2246,24 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<(), Exit> {
-        self.evaluate_steps_from::<RECORD>(range, None, run, record)
+        self.evaluate_steps_from::<RECORD>(range, None, false, run, record)
     }
 
     fn evaluate_steps_from<const RECORD: bool>(
         &self,
         range: Range<usize>,
         mut checkpoint: Option<&mut usize>,
+        virtual_turn: bool,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<(), Exit> {
+        const TASK_QUANTUM: usize = 64;
         let order = self
             .ordering
             .as_ref()
-            .filter(|order| !run.reference && order.contains(&range));
-        let allow_folding = !RECORD
+            .filter(|order| !virtual_turn && !run.reference && order.contains(&range));
+        let allow_folding = !virtual_turn
+            && !RECORD
             && !run.reference
             && run.output.is_none()
             && run
@@ -2231,10 +2275,12 @@ impl Plan {
             .into_iter()
             .flat_map(|order| order.steps(range.clone()));
         let start = checkpoint.as_deref().copied().unwrap_or(range.start);
-        for i in planned
+        let mut statements = planned
             .chain(reference.into_iter().flatten())
             .skip_while(|&i| i < start)
-        {
+            .enumerate()
+            .peekable();
+        while let Some((count, i)) = statements.next() {
             run.tasks.check_cancelled()?;
             // Observers and the fuel meter visit the selected block that a
             // folded control would otherwise elide.
@@ -2266,6 +2312,13 @@ impl Plan {
                 writeln!(output, "%{} : {} = {scalar}", i + 1, self.slots[i + 1]).unwrap();
             }
             run.values[i + 1] = scalar;
+            if virtual_turn
+                && statements.peek().is_some()
+                && (count + 1 == TASK_QUANTUM || self.steps[i].op.effect().is_some())
+            {
+                **checkpoint.as_mut().expect("resumable child") = i + 1;
+                return Err(Exit::Paused);
+            }
         }
         Ok(())
     }
@@ -2396,6 +2449,26 @@ impl Plan {
                 };
                 let value = match op {
                     HostOp::Time(time) => {
+                        if matches!(
+                            time,
+                            crate::modules::TimeOp::Sleep | crate::modules::TimeOp::SleepUntil
+                        ) && run.tasks.in_task_scope()
+                            && run
+                                .provider
+                                .as_ref()
+                                .is_some_and(|provider| provider.schedules_tasks())
+                        {
+                            let request = match &values[step.src] {
+                                Scalar::Duration(duration) => {
+                                    crate::simulation::SleepRequest::For(*duration)
+                                }
+                                Scalar::Instant(deadline) => {
+                                    crate::simulation::SleepRequest::Until(deadline.clone())
+                                }
+                                _ => unreachable!("checked sleep operand"),
+                            };
+                            return self.virtual_sleep::<RECORD>(request, step, run, record);
+                        }
                         let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
                         host_value(
                             *op,
@@ -2418,6 +2491,21 @@ impl Plan {
                         ),
                         |value| value,
                     ),
+                    HostOp::Network(network) => {
+                        let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
+                        host_value(
+                            *op,
+                            network.apply(
+                                [&values[step.src], second, third],
+                                run.provider
+                                    .as_deref_mut()
+                                    .expect("explicit network binding"),
+                                run.tasks.socket_owner(),
+                                run.tasks.network_deadline(),
+                            ),
+                            |value| value,
+                        )
+                    }
                     op => {
                         let provider = run.provider.as_deref_mut().expect("explicit provider");
                         match op {
@@ -2491,7 +2579,8 @@ impl Plan {
                             | HostOp::Crypto(_)
                             | HostOp::Task(_)
                             | HostOp::Channel(_)
-                            | HostOp::Process(_) => {
+                            | HostOp::Process(_)
+                            | HostOp::Network(_) => {
                                 unreachable!("specialized intrinsics dispatched above")
                             }
                             HostOp::WithFile | HostOp::ReadUpTo | HostOp::StreamFile => {
@@ -2724,27 +2813,29 @@ impl Plan {
         self.run_ordered(raw, inspect, None, false, false)
     }
 
-    fn required_capability(step: &Step) -> Option<Capability> {
-        match step.op {
-            ScalarOp::Host(op, _) => op.capability(),
-            ScalarOp::Channel(op, _) => HostOp::Channel(op).capability(),
+    fn required_capabilities(step: &Step) -> impl Iterator<Item = Capability> {
+        let (host, scoped_file) = match step.op {
+            ScalarOp::Host(op, _) => (Some(op), None),
+            ScalarOp::Channel(op, _) => (Some(HostOp::Channel(op)), None),
             ScalarOp::WithFile { .. }
             | ScalarOp::ReadUpTo { .. }
-            | ScalarOp::Stream(StreamOp::File { .. }) => Some(Capability::ReadFile),
-            _ => None,
-        }
+            | ScalarOp::Stream(StreamOp::File { .. }) => (None, Some(Capability::ReadFile)),
+            _ => (None, None),
+        };
+        host.into_iter()
+            .flat_map(HostOp::capabilities)
+            .chain(scoped_file)
+    }
+
+    pub(crate) fn has_task_scheduling(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Task(..) | ScalarOp::Channel(..)))
     }
 
     pub(crate) fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         for step in &self.steps {
-            if let ScalarOp::Channel(op, _) = step.op
-                && op.timed()
-            {
-                bindings
-                    .preflight(Capability::MonotonicClock)
-                    .map_err(|failure| resources::at(step, op.name(), failure))?;
-            }
-            if let Some(capability) = Self::required_capability(step) {
+            for capability in Self::required_capabilities(step) {
                 let support = if capability == Capability::ReadText
                     && matches!(
                         step.op,
@@ -2756,6 +2847,12 @@ impl Plan {
                     bindings.preflight(capability)
                 };
                 support.map_err(|mut failure| {
+                    if let ScalarOp::Channel(op, _) = step.op
+                        && op.timed()
+                        && capability == Capability::MonotonicClock
+                    {
+                        return resources::at(step, op.name(), failure);
+                    }
                     failure.declaration = step.origin.clone().map(Box::new);
                     failure.call = step.call.clone().map(Box::new);
                     failure
@@ -2766,7 +2863,7 @@ impl Plan {
     }
 
     pub(crate) fn replay_capabilities(&self) -> impl Iterator<Item = Capability> + '_ {
-        self.steps.iter().filter_map(Self::required_capability)
+        self.steps.iter().flat_map(Self::required_capabilities)
     }
 
     pub(crate) fn run_ordered(
@@ -2954,8 +3051,9 @@ impl Plan {
             Ok(()) => {}
             Err(Exit::Failure(failure)) => return Err(failure),
             Err(Exit::Cancelled) => unreachable!("root execution cannot be cancelled"),
-            Err(Exit::Blocked(_)) => unreachable!("root execution is not resumable"),
-            Err(Exit::Yielded) => unreachable!("root execution cannot yield a task frame"),
+            Err(Exit::Blocked(_) | Exit::Paused | Exit::Yielded | Exit::Sleeping(_)) => {
+                unreachable!("root execution is not resumable")
+            }
             Err(Exit::Return(value)) => {
                 let Layout::Leaf(id) = self.result_layout else {
                     unreachable!("checked Result return");

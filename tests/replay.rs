@@ -10,6 +10,88 @@ const F17: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/replay/f17.json"
 );
+const FILES_V2: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/replay/files-v2.json"
+);
+
+#[test]
+fn exact_replay_reproduces_the_files_v2_crash_and_recovery() {
+    let directory = tempfile::tempdir().unwrap();
+    let checkpoint = directory.path().join("checkpoint");
+    fs::write(&checkpoint, "host checkpoint").unwrap();
+    let tessera = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .current_dir(directory.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let capture = tessera(&["replay", "record", FILES_V2, "checkpoint.replay"]);
+    assert!(capture.status.success(), "{capture:?}");
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(directory.path().join("checkpoint.replay")).unwrap())
+            .unwrap();
+    let records = artifact["records"].as_array().unwrap();
+    assert_eq!(records.len(), 3);
+    let event = |index: usize| &records[index]["observation"];
+    assert!(
+        event(0)["request"]["site"]
+            .as_str()
+            .unwrap()
+            .starts_with("fs.replace_atomic#")
+    );
+    assert_eq!(event(1)["request"]["site"], "process.power_loss");
+    assert_eq!(event(1)["request"]["task"], 0);
+    assert_eq!(event(1)["state"]["task"], 1);
+    assert_ne!(event(0)["state"]["files"], event(1)["state"]["files"]);
+    assert_eq!(event(2)["request"]["site"], "entry.crash");
+    assert_eq!(event(2)["outcome"]["crashed"]["point"], "after_rename");
+    let strict = tessera(&["replay", "checkpoint.replay", "--json"]);
+    assert!(strict.status.success(), "{strict:?}");
+    let report: serde_json::Value = serde_json::from_slice(&strict.stdout).unwrap();
+    assert_eq!(report["matched"], 3);
+    // Both F17 and files/2 use object-valued choices. A replacement script
+    // cannot supply F17's preservation oracle.
+    let reduction = tessera(&[
+        "replay",
+        "minimize",
+        "checkpoint.replay",
+        "smaller",
+        "--json",
+    ]);
+    assert!(!reduction.status.success());
+    let refusal = String::from_utf8(reduction.stdout).unwrap();
+    assert!(refusal.contains("unsupported_obligation"), "{refusal}");
+    assert!(!directory.path().join("smaller").exists());
+    assert_eq!(fs::read_to_string(checkpoint).unwrap(), "host checkpoint");
+}
+
+#[test]
+fn exact_scalar_recording_refuses_task_scopes_without_provider_effects() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut spec: serde_json::Value = serde_json::from_slice(&fs::read(FIXTURE).unwrap()).unwrap();
+    spec["inputs"]["source"] = serde_json::json!(
+        "use std.task as task\nrun(unit) : Unit → Int ← 17\nmain() : () → Int ← task.scope(run)\n"
+    );
+    spec["inputs"]["input"] = serde_json::json!("");
+    fs::write(
+        directory.path().join("task.json"),
+        serde_json::to_vec(&spec).unwrap(),
+    )
+    .unwrap();
+    let rejected = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(directory.path())
+        .args(["replay", "record", "task.json", "task.replay"])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("incompatible"),
+        "{rejected:?}"
+    );
+    assert!(!directory.path().join("task.replay").exists());
+}
 
 #[test]
 fn f17_reexecutes_all_seven_transitions_and_keeps_host_configuration() {

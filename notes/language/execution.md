@@ -200,6 +200,10 @@ write rights at both endpoints and is limited to direct children of the
 root, where the kernel can act directly on the authorized directory
 handle. Finer-grained delegation is future work.
 
+The ordered interpreter also supports [scoped TCP and HTTP](../../GUIDE.md#bind-scoped-tcp-and-http)
+when an embedder binds a transport. Run-owned handles close on exit,
+and HTTP checks each redirect against the same authority ceilings.
+
 ### Enforcement
 
 1. Describe possible effects before launch, including dynamic targets.

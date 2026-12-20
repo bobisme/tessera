@@ -46,6 +46,8 @@ pub enum Outcome {
     MissingProvider,
     DiskFull,
     Closed,
+    Protocol,
+    TimedOut,
 }
 
 impl Outcome {
@@ -69,6 +71,8 @@ impl Outcome {
             Err(ProviderError::Modeled(IoError::RootedChild)) => Self::RootedChild,
             Err(ProviderError::Modeled(IoError::DiskFull)) => Self::DiskFull,
             Err(ProviderError::Modeled(IoError::Closed)) => Self::Closed,
+            Err(ProviderError::Modeled(IoError::Protocol)) => Self::Protocol,
+            Err(ProviderError::Modeled(IoError::TimedOut)) => Self::TimedOut,
             Err(ProviderError::Abort(_)) => Self::Aborted,
         }
     }

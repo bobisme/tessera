@@ -1,0 +1,17 @@
+use std.fs (replaceFileAtomic)
+use std.io (printOrFail as print)
+use std.task as task
+use std.time as clock
+
+replace(bytes, unit) ←
+  _ ← clock.sleep(clock.nanoseconds(5))
+  file ← task.openFile("source")?
+  _ ← task.readFile(file, 1)?
+  replaceFileAtomic("checkpoint", bytes)
+
+run(bytes, unit) ←
+  _ ← print("root")
+  child ← task.spawn(replace(bytes), ["time.timer", "fs.readFile", "fs.replace_atomic"])
+  task.join(child)
+
+main(bytes) : Bytes → Option (Result Unit IOError) ← task.scope(run(bytes))

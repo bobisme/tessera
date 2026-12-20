@@ -30,6 +30,37 @@ fn execute(source: &str, grants: &EffectGrants) -> (Result<String, ExecutionFail
 }
 
 #[test]
+fn task_schedule_does_not_hide_channel_io_or_timer_effects() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    fs::write(
+        &path,
+        r#"use std.task as task
+wait(receiver, deadline) ← task.receiveUntil(receiver, deadline)
+open(path) ← task.openFile(path)
+main() : () → Int ← 0
+"#,
+    )
+    .unwrap();
+    let project = Project::load(&path).unwrap();
+    for (name, effects) in [
+        (
+            "wait",
+            &["task.schedule", "time.monotonic", "time.timer"][..],
+        ),
+        ("open", &["task.schedule", "fs.readFile"][..]),
+    ] {
+        let summary = project
+            .effects(&Target {
+                module: path.clone(),
+                definition: Some(name.into()),
+            })
+            .unwrap();
+        assert_eq!(summary.inferred, effects.iter().copied().collect());
+    }
+}
+
+#[test]
 fn deadline_receive_records_simultaneous_handoff_and_distinguishes_timeout() {
     let source = r#"use std.task as task
 use std.time as clock
@@ -268,7 +299,7 @@ main(xs) : Seq Int → Seq Int ← parMap(work, xs)
 }
 
 #[test]
-fn task_spawn_cannot_duplicate_streams_and_task_plans_are_not_replay_eligible() {
+fn task_spawn_cannot_duplicate_streams() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.tes");
     fs::write(
@@ -291,8 +322,8 @@ main() : () → Unit ← task.scope(run)
     assert!(error.contains("Stream"), "{error}");
     let failure = tessera::simulation::compile(&linked)
         .err()
-        .expect("simulation admitted tasks");
-    assert_eq!(failure.class, FailureClass::UnsupportedTarget);
+        .expect("simulation admitted an invalid stream capture");
+    assert!(failure.message.contains("Stream"), "{failure}");
 }
 
 #[test]

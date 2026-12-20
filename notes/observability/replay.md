@@ -28,6 +28,16 @@ missing. Strict replay requires the recorded build. An experiment allows a
 changed build or explicitly supplied replacement source, but still requires
 compatible dependencies, target, runtime, numerical policy and models.
 
+The [files/2 fixture](../../tests/fixtures/replay/files-v2.json) declares
+the atomic rename policy in `initial.atomic_rename` and records a replacement
+interrupted by power loss. Exact replay compares the replacement attempt,
+recovery under the new task epoch and the interrupted entry boundary.
+The filesystem state key includes visible and durable mappings and contents
+separately. A files/2 recording must supply the persistence policy even
+when atomic rename is disabled (`"unsupported"`). Unsupported models and
+mixed file model versions are refused. The F17 scenario still requires
+`files/1` and `process/1`.
+
 The local executor admits `text-files/1`, `stdout/1`, ordinary
 `random-system/1`, `files/1`, and `process/1`. It compares each request before dispatch,
 then compares the modeled outcome and state. A report gives the matched
@@ -70,6 +80,28 @@ under this model. It gives no general guarantee about another filesystem,
 all possible schedules, or bitwise floating-point results on a different
 device. A recorder error invalidates the affected interval; it does not
 change the application's result.
+
+## Rust scheduler replay
+
+`simulation::scheduler::Scheduler::record` enables an ordered in-memory
+transcript. `recorded_events` exposes serializable `ReplayEvent`s;
+`Scheduler::replay_events` consumes them while the caller supplies the same
+Rust task driver, configuration, packet bodies and harness operations.
+Dispatch events include the entire sorted runnable set and the recorded
+choice, including singleton choices. A missing task diverges before its
+dispatch callback. Timer, send, link and loss requests are checked before
+queue or link changes. Each admission event carries the full ordered
+equal-tick batch, including timer identities, each copy's causal send ID
+and the modeled disposition. Replay compares the batch before advancing
+time or waking a task. The harness must still supply loss and link requests;
+the transcript checks those inputs rather than inventing missing actions.
+
+Temporary external-input blockage can resume. Completion and deadlock
+require the corresponding terminal record and refuse unused records.
+This interface checks scheduling and delivery metadata: it does not
+capture packet bytes or arbitrary Rust driver state, attest provenance,
+or accept the scalar entry replay wire format. Diagnostic tracing is
+independent of these records.
 
 ## Fixture F17
 

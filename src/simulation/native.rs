@@ -11,7 +11,7 @@ mod fault_coverage;
 mod parse;
 pub use fault_coverage::{
     FaultCoverage, FaultHit, FaultObservation, FaultProposal, FaultSuggestions, FaultWitness,
-    RecoveryEvidence,
+    RecoveryEvidence, ReplacementCoverage, ReplacementObservation,
 };
 
 const DEFAULT_BUDGETS: Budgets = Budgets {
@@ -53,8 +53,12 @@ pub struct CaseReport {
     pub line: usize,
     pub models: BTreeSet<ProviderVersion>,
     pub budgets: Budgets,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub atomic_rename: Option<AtomicRename>,
     pub trials: Vec<Trial>,
     pub fault_coverage: Vec<FaultCoverage>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replacement_coverage: Vec<ReplacementCoverage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fault_suggestions: Option<FaultSuggestions>,
 }
@@ -70,6 +74,8 @@ pub struct Trial {
     pub tick: u64,
     pub transitions: Vec<Transition>,
     pub armed_faults: Vec<FaultObservation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub armed_replacements: Vec<ReplacementObservation>,
     #[serde(flatten)]
     pub outcome: Verdict,
 }
@@ -80,6 +86,7 @@ pub enum Verdict {
     Passed,
     Failed { failure: ExecutionFailure },
     Inconclusive { limit: Limit },
+    Crashed { injection: CrashInjection },
 }
 
 struct Case {
@@ -88,6 +95,7 @@ struct Case {
     config: Config,
     grants: EffectGrants,
     faults: Vec<ScriptedFault>,
+    replacements: Vec<ScriptedReplacement>,
     schedules: Vec<Schedule>,
     assertions: Vec<Assertion>,
     invariants: Vec<StateAssertion>,
@@ -95,6 +103,11 @@ struct Case {
 
 struct ScriptedFault {
     rule: FaultRule,
+    optional_bit: Option<u32>,
+}
+
+struct ScriptedReplacement {
+    rule: ReplacementFault,
     optional_bit: Option<u32>,
 }
 
@@ -115,6 +128,8 @@ enum Action {
     Advance,
     CorrectWall(i64),
     Restart,
+    PowerLoss,
+    SyncDirectory,
     OpenTruncate {
         binding: String,
         path: String,
@@ -123,6 +138,21 @@ enum Action {
         binding: String,
         handle: String,
         bytes: Vec<u8>,
+    },
+    PrefixWrite {
+        binding: String,
+        handle: String,
+        bytes: Vec<u8>,
+        limit: usize,
+        buffered: bool,
+    },
+    FlushHandle {
+        binding: String,
+        handle: String,
+    },
+    SyncFile {
+        binding: String,
+        handle: String,
     },
     CloseHandle {
         binding: String,
@@ -137,6 +167,9 @@ impl Action {
             Self::Entry { binding, .. }
             | Self::OpenTruncate { binding, .. }
             | Self::WriteHandle { binding, .. }
+            | Self::PrefixWrite { binding, .. }
+            | Self::FlushHandle { binding, .. }
+            | Self::SyncFile { binding, .. }
             | Self::CloseHandle { binding, .. } => Some(binding),
             _ => None,
         }
@@ -158,6 +191,7 @@ enum Check {
         binding: String,
         expected: Result<(), Option<String>>,
     },
+    Crashed(String),
 }
 
 #[derive(Clone)]
@@ -170,6 +204,10 @@ struct StateAssertion {
 #[derive(Clone)]
 enum StateCheck {
     File {
+        path: String,
+        expected: Option<String>,
+    },
+    DurableFile {
         path: String,
         expected: Option<String>,
     },
@@ -188,6 +226,9 @@ impl StateCheck {
     fn passes(&self, world: &World) -> bool {
         match self {
             Self::File { path, expected } => world.file(path) == expected.as_deref(),
+            Self::DurableFile { path, expected } => {
+                world.durable_file_bytes(path) == expected.as_deref().map(str::as_bytes)
+            }
             Self::Stdout(expected) => world.stdout() == expected,
             Self::Stderr(expected) => world.stderr() == expected,
             Self::Now(expected) => world.now() == *expected,
@@ -231,7 +272,9 @@ impl Exploration {
             << case
                 .faults
                 .iter()
-                .filter(|fault| fault.optional_bit.is_some())
+                .map(|fault| fault.optional_bit)
+                .chain(case.replacements.iter().map(|rule| rule.optional_bit))
+                .flatten()
                 .count();
         let faults = match self.faults {
             Axis::Exact(mask) if mask < masks => vec![mask],
@@ -361,15 +404,24 @@ impl Case {
             }
         }
         let fault_coverage = fault_coverage::summarize(&self.faults, &trials);
+        let replacement_coverage =
+            fault_coverage::summarize_replacements(&self.replacements, &trials);
         let fault_suggestions =
             suggest_faults.then(|| fault_coverage::suggest(&self, plan, &trials));
+        let atomic_rename = self
+            .config
+            .providers
+            .contains(&ProviderVersion::FilesV2)
+            .then_some(self.config.atomic_rename);
         CaseReport {
             name: self.name,
             line: self.line,
             models: self.config.providers,
             budgets: self.config.budgets,
+            atomic_rename,
             trials,
             fault_coverage,
+            replacement_coverage,
             fault_suggestions,
         }
     }
@@ -395,12 +447,30 @@ impl Case {
             })
             .map(|fault| &fault.rule)
             .chain(added);
-        let (outcome, armed_faults) = match world.arm_faults(rules.clone().cloned()) {
+        let replacements = self
+            .replacements
+            .iter()
+            .filter(|rule| {
+                rule.optional_bit
+                    .is_none_or(|bit| fault_mask & (1 << bit) != 0)
+            })
+            .map(|rule| &rule.rule);
+        let armed = world.arm_faults(rules.clone().cloned()).and_then(|()| {
+            if self.replacements.is_empty() {
+                return Ok(());
+            }
+            world.arm_replacement_faults(replacements.clone().cloned())
+        });
+        let (outcome, armed_faults, armed_replacements) = match armed {
             Ok(()) => {
                 let result = self.exercise(plan, &mut world, &self.schedules[schedule]);
-                (result, fault_coverage::observe(rules, &world.transitions))
+                (
+                    result,
+                    fault_coverage::observe(rules, &world.transitions),
+                    fault_coverage::observe_replacements(replacements, &world.transitions),
+                )
             }
-            Err(stop) => (Err(stop), Vec::new()),
+            Err(stop) => (Err(stop), Vec::new(), Vec::new()),
         };
         Trial {
             seed,
@@ -412,10 +482,12 @@ impl Case {
             tick: world.now(),
             transitions: world.transitions,
             armed_faults,
+            armed_replacements,
             outcome: match outcome {
                 Ok(()) => Verdict::Passed,
                 Err(Stop::Failed(failure)) => Verdict::Failed { failure },
                 Err(Stop::Inconclusive(limit)) => Verdict::Inconclusive { limit },
+                Err(Stop::Crashed(injection)) => Verdict::Crashed { injection },
             },
         }
     }
@@ -448,9 +520,15 @@ impl Case {
         for action in &schedule.actions {
             match action {
                 Action::Entry { binding, args } => {
-                    let result = world.with_entry([&self.grants; 3], None, |bindings| {
+                    let result = match world.with_entry([&self.grants; 3], None, |bindings| {
                         plan.run_simulation(args, bindings)
-                    })?;
+                    }) {
+                        Ok(result) => Ok(result),
+                        Err(Stop::Crashed(injection)) if self.assertions.iter().any(|assertion| {
+                            matches!(&assertion.check, Check::Crashed(expected) if expected == binding)
+                        }) => Err(injection),
+                        Err(stop) => return Err(stop),
+                    };
                     results.insert(binding.as_str(), result);
                 }
                 Action::Timer { source, delay } => {
@@ -463,13 +541,21 @@ impl Case {
                 Action::Restart => {
                     world.restart()?;
                 }
+                Action::PowerLoss => {
+                    world.power_loss()?;
+                }
+                Action::SyncDirectory => {
+                    world
+                        .sync_directory()?
+                        .expect("virtual directory sync is infallible");
+                }
                 Action::OpenTruncate { binding, path } => {
                     let opened = world.open_truncate(path, [&self.grants; 3])?;
                     let result = opened.as_ref().map(|_| ()).map_err(|&error| error);
                     if let Ok(handle) = opened {
                         handles.insert(binding.as_str(), handle);
                     }
-                    results.insert(binding.as_str(), io_result(result));
+                    results.insert(binding.as_str(), Ok(io_result(result)));
                 }
                 Action::WriteHandle {
                     binding,
@@ -478,15 +564,47 @@ impl Case {
                 } => {
                     let handle = opened_handle(&handles, handle)?;
                     let result = world.write_handle(handle, bytes)?;
-                    results.insert(binding.as_str(), io_result(result));
+                    results.insert(binding.as_str(), Ok(io_result(result)));
+                }
+                Action::PrefixWrite {
+                    binding,
+                    handle,
+                    bytes,
+                    limit,
+                    buffered,
+                } => {
+                    let handle = opened_handle(&handles, handle)?;
+                    let result = if *buffered {
+                        world.buffer_write(handle, bytes, *limit)?
+                    } else {
+                        world.write_prefix(handle, bytes, *limit)?
+                    };
+                    let output = result.as_ref().ok().map(|count| format!("Ok({count})"));
+                    let mut entry = io_result(result.map(|_| ()));
+                    if let Some(output) = output {
+                        entry.output = output;
+                    }
+                    results.insert(binding.as_str(), Ok(entry));
+                }
+                Action::FlushHandle { binding, handle } => {
+                    let handle = opened_handle(&handles, handle)?;
+                    results.insert(binding.as_str(), Ok(io_result(world.flush_handle(handle)?)));
+                }
+                Action::SyncFile { binding, handle } => {
+                    let handle = opened_handle(&handles, handle)?;
+                    results.insert(binding.as_str(), Ok(io_result(world.sync_file(handle)?)));
                 }
                 Action::CloseHandle { binding, handle } => {
                     let handle = opened_handle(&handles, handle)?;
                     let result = world.close_handle(handle)?;
-                    results.insert(binding.as_str(), io_result(result));
+                    results.insert(binding.as_str(), Ok(io_result(result)));
                 }
                 Action::Acknowledge(binding) => {
-                    let result = match &results[binding.as_str()].result {
+                    let result = match results[binding.as_str()]
+                        .as_ref()
+                        .ok()
+                        .and_then(|entry| entry.result.as_ref())
+                    {
                         Some(Ok(())) => Ok(()),
                         Some(Err(ReturnedError {
                             io: Some(error), ..
@@ -507,16 +625,23 @@ impl Case {
         for assertion in &self.assertions {
             let passed = match &assertion.check {
                 Check::State(check) => check.passes(world),
-                Check::Output { binding, expected } => {
-                    &results[binding.as_str()].output == expected
-                }
+                Check::Output { binding, expected } => results[binding.as_str()]
+                    .as_ref()
+                    .is_ok_and(|entry| &entry.output == expected),
                 Check::Result { binding, expected } => {
-                    match (&results[binding.as_str()].result, expected) {
+                    match (
+                        results[binding.as_str()]
+                            .as_ref()
+                            .ok()
+                            .and_then(|entry| entry.result.as_ref()),
+                        expected,
+                    ) {
                         (Some(Ok(())), Ok(())) | (Some(Err(_)), Err(None)) => true,
                         (Some(Err(actual)), Err(Some(expected))) => &actual.display == expected,
                         _ => false,
                     }
                 }
+                Check::Crashed(binding) => results[binding.as_str()].is_err(),
             };
             if world.providers().contains(&ProviderVersion::ProcessV1) {
                 world.expect(format!("line {}", assertion.line), |_| {

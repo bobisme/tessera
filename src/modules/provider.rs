@@ -1,4 +1,5 @@
 //! Explicit host dispatch for the ordered scalar interpreter.
+use super::network::{ConnectTarget, NetworkTransport, ResolveTarget, SocketScope};
 use super::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest, bounded_read};
 use super::{Duration, Instant, Timestamp, VirtualClock, time::SystemClock};
 use crate::crypto::{EntropyError, OsEntropyProvider, SecretBytes, SigningKey};
@@ -11,10 +12,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     io::{Cursor, Read, Write},
+    net::SocketAddr,
     sync::Arc,
 };
 
 pub use crate::composite::scalars::IoError;
+mod network;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
@@ -33,6 +36,10 @@ pub enum Capability {
     MonotonicClock,
     WallClock,
     Timer,
+    NetResolve,
+    NetConnect,
+    NetListen,
+    NetStream,
 }
 
 impl Capability {
@@ -53,6 +60,10 @@ impl Capability {
             Self::MonotonicClock,
             Self::WallClock,
             Self::Timer,
+            Self::NetResolve,
+            Self::NetConnect,
+            Self::NetListen,
+            Self::NetStream,
         ]
         .into_iter()
         .find(|capability| capability.name() == name)
@@ -75,6 +86,10 @@ impl Capability {
             Self::MonotonicClock => "time.monotonic",
             Self::WallClock => "time.wall",
             Self::Timer => "time.timer",
+            Self::NetResolve => "net.resolve",
+            Self::NetConnect => "net.connect",
+            Self::NetListen => "net.listen",
+            Self::NetStream => "net.stream",
         }
     }
 }
@@ -132,6 +147,45 @@ pub trait EffectProvider {
         false
     }
 
+    /// Opt into deterministic, resumable scheduling for scalar task scopes.
+    fn schedules_tasks(&self) -> bool {
+        false
+    }
+
+    fn choose_task(
+        &mut self,
+        _runnable: Vec<crate::simulation::scheduler::SpawnPath>,
+    ) -> Result<usize, ExecutionFailure> {
+        unreachable!("only task-scheduling providers choose tasks")
+    }
+
+    fn set_task_path(&mut self, _path: &crate::simulation::scheduler::SpawnPath) {}
+
+    fn schedule_task_timer(
+        &mut self,
+        _request: crate::simulation::SleepRequest,
+    ) -> Result<crate::simulation::Timer, ProviderError> {
+        Err(missing(Capability::Timer).into())
+    }
+
+    fn admit_task_timers(
+        &mut self,
+        _advance: bool,
+        _deadline: Option<&Instant>,
+    ) -> Result<Vec<crate::simulation::Timer>, ExecutionFailure> {
+        Ok(Vec::new())
+    }
+
+    fn cancel_task_timer(&mut self, _timer: crate::simulation::Timer) {}
+
+    fn task_timer_pending(&self, _timer: crate::simulation::Timer) -> bool {
+        false
+    }
+
+    fn virtual_tick(&self) -> Option<u64> {
+        None
+    }
+
     #[doc(hidden)]
     fn replay_position(&self) -> Option<(u64, u64)> {
         None
@@ -159,6 +213,14 @@ pub trait EffectProvider {
     /// Open a new independent cursor for the authorized provider key.
     fn open_read(&mut self, _path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
         Err(missing(Capability::ReadFile).into())
+    }
+
+    fn read_file(
+        &mut self,
+        file: &mut dyn ScopedFile,
+        limit: u64,
+    ) -> Result<Vec<u8>, ProviderError> {
+        file.read_up_to(limit)
     }
 
     /// Ordered dispatch calls this in both observed and ordinary execution.
@@ -413,6 +475,9 @@ pub struct EffectGrants {
     monotonic_clock: bool,
     wall_clock: bool,
     timer: bool,
+    net_resolve: BTreeSet<ResolveTarget>,
+    net_connect: BTreeSet<ConnectTarget>,
+    net_listen: BTreeSet<SocketAddr>,
 }
 
 fn native_keys<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeSet<OsString>, D::Error> {
@@ -504,6 +569,21 @@ impl EffectGrants {
         self.timer = true;
         self
     }
+
+    pub fn net_resolve(mut self, target: ResolveTarget) -> Self {
+        self.net_resolve.insert(target);
+        self
+    }
+
+    pub fn net_connect(mut self, target: ConnectTarget) -> Self {
+        self.net_connect.insert(target);
+        self
+    }
+
+    pub fn net_listen(mut self, endpoint: SocketAddr) -> Self {
+        self.net_listen.insert(endpoint);
+        self
+    }
 }
 
 /// Run-scoped provider and independently supplied authority ceilings.
@@ -514,6 +594,8 @@ pub struct EffectBindings<'a> {
     trace: Option<&'a mut EffectTrace>,
     virtual_tick: Option<u64>,
     replay_site: usize,
+    network: Option<&'a mut dyn NetworkTransport>,
+    sockets: SocketScope,
     task_ceiling: Option<BTreeSet<Capability>>,
 }
 
@@ -531,6 +613,8 @@ impl<'a> EffectBindings<'a> {
             trace: None,
             virtual_tick: None,
             replay_site: 0,
+            network: None,
+            sockets: Default::default(),
             task_ceiling: None,
         }
     }
@@ -541,12 +625,20 @@ impl<'a> EffectBindings<'a> {
         self
     }
 
+    /// Bind a transport without granting any network authority.
+    pub fn with_network(mut self, transport: &'a mut dyn NetworkTransport) -> Self {
+        self.network = Some(transport);
+        self
+    }
+
     pub(crate) fn at_virtual_tick(mut self, tick: u64) -> Self {
         self.virtual_tick = Some(tick);
         self
     }
 
-    pub(crate) fn restrict<'run>(
+    /// Borrow launcher providers for one application, with fresh owned
+    /// resources and any additional package restrictions.
+    pub(crate) fn for_application<'run>(
         &'run mut self,
         restrictions: &'run [EffectGrants],
     ) -> EffectBindings<'run> {
@@ -557,6 +649,13 @@ impl<'a> EffectBindings<'a> {
             trace: self.trace.as_deref_mut(),
             virtual_tick: self.virtual_tick,
             replay_site: self.replay_site,
+            network: self
+                .network
+                .as_deref_mut()
+                .map(|network| network as &mut dyn NetworkTransport),
+            // An ordered invocation owns its sockets. No resource survives
+            // into a later run using the same launcher bindings.
+            sockets: Default::default(),
             task_ceiling: self.task_ceiling.clone(),
         }
     }
@@ -569,10 +668,13 @@ impl<'a> EffectBindings<'a> {
     }
 
     pub(crate) fn preflight(&self, capability: Capability) -> Result<(), ExecutionFailure> {
-        let supported = if capability == Capability::CryptoEntropy {
-            self.provider.os_entropy().is_some()
-        } else {
-            self.provider.supports(capability)
+        let supported = match capability {
+            Capability::CryptoEntropy => self.provider.os_entropy().is_some(),
+            Capability::NetResolve
+            | Capability::NetConnect
+            | Capability::NetListen
+            | Capability::NetStream => self.network.is_some(),
+            _ => self.provider.supports(capability),
         };
         if supported {
             Ok(())
@@ -614,11 +716,56 @@ impl<'a> EffectBindings<'a> {
     }
 
     pub(crate) fn before_step(&mut self) -> Result<(), ExecutionFailure> {
+        self.virtual_tick = self.provider.virtual_tick().or(self.virtual_tick);
         self.provider.before_step()
     }
 
     pub(crate) fn requires_source_steps(&self) -> bool {
         self.provider.requires_source_steps()
+    }
+
+    pub(crate) fn schedules_tasks(&self) -> bool {
+        self.provider.schedules_tasks()
+    }
+
+    pub(crate) fn choose_task(
+        &mut self,
+        runnable: Vec<crate::simulation::scheduler::SpawnPath>,
+    ) -> Result<usize, ExecutionFailure> {
+        self.provider.choose_task(runnable)
+    }
+
+    pub(crate) fn set_task_path(&mut self, path: &crate::simulation::scheduler::SpawnPath) {
+        self.provider.set_task_path(path);
+    }
+
+    pub(crate) fn schedule_task_timer(
+        &mut self,
+        request: crate::simulation::SleepRequest,
+    ) -> Result<crate::simulation::Timer, ProviderError> {
+        self.clock_call(
+            Capability::Timer,
+            |g| g.timer,
+            |p| p.schedule_task_timer(request),
+        )
+    }
+
+    pub(crate) fn admit_task_timers(
+        &mut self,
+        advance: bool,
+        deadline: Option<&Instant>,
+    ) -> Result<Vec<crate::simulation::Timer>, ExecutionFailure> {
+        let timers = self.provider.admit_task_timers(advance, deadline)?;
+        self.virtual_tick = self.provider.virtual_tick().or(self.virtual_tick);
+        Ok(timers)
+    }
+
+    pub(crate) fn cancel_task_timer(&mut self, timer: crate::simulation::Timer) {
+        self.provider.cancel_task_timer(timer);
+    }
+
+    pub(crate) fn task_timer_pending(&self, timer: crate::simulation::Timer) -> bool {
+        self.provider.task_timer_pending(timer)
     }
 
     pub(crate) fn replay_site(&mut self, index: usize) {
@@ -751,6 +898,25 @@ impl<'a> EffectBindings<'a> {
                 result
             }
             None => invoke(),
+        }
+    }
+
+    pub(crate) fn read_file(
+        &mut self,
+        file: &mut dyn ScopedFile,
+        limit: u64,
+    ) -> Result<Vec<u8>, ProviderError> {
+        let attempts = self
+            .trace
+            .as_deref_mut()
+            .and_then(|trace| trace.call(Capability::ReadFile, self.virtual_tick));
+        match attempts {
+            Some(mut attempts) => {
+                let result = attempts.io(|| self.provider.read_file(file, limit), false);
+                attempts.finish(Outcome::provider(&result));
+                result
+            }
+            None => self.provider.read_file(file, limit),
         }
     }
 
@@ -1126,7 +1292,13 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
                 self.clock.is_some()
             }
             Capability::ReadText | Capability::ReadFile => self.read_directory.is_some(),
-            Capability::WriteText | Capability::Rename | Capability::ReplaceFileAtomic => false,
+            Capability::WriteText
+            | Capability::Rename
+            | Capability::ReplaceFileAtomic
+            | Capability::NetResolve
+            | Capability::NetConnect
+            | Capability::NetListen
+            | Capability::NetStream => false,
         }
     }
 
@@ -1355,6 +1527,10 @@ impl EffectProvider for VirtualProvider {
             Capability::Stdin => self.stdin.is_some(),
             Capability::RandomSystem => self.seeds.is_some(),
             Capability::CryptoEntropy => false,
+            Capability::NetResolve
+            | Capability::NetConnect
+            | Capability::NetListen
+            | Capability::NetStream => false,
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
                 self.clock.is_some()
             }
@@ -1513,9 +1689,17 @@ pub(crate) enum HostOp {
     Task(TaskOp),
     Channel(ChannelOp),
     Process(ProcessOp),
+    Network(NetworkOp),
 }
 
 impl HostOp {
+    pub(crate) fn catalogue_name(self) -> &'static str {
+        match self {
+            Self::Network(op) => op.catalogue_name(),
+            _ => self.name(),
+        }
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::WithFile => "withFile",
@@ -1540,6 +1724,7 @@ impl HostOp {
             Self::Task(op) => op.name(),
             Self::Channel(op) => op.name(),
             Self::Process(op) => op.name(),
+            Self::Network(op) => op.name(),
         }
     }
 
@@ -1562,6 +1747,7 @@ impl HostOp {
             Self::Task(op) => return op.capability(),
             Self::Channel(op) => return op.capability(),
             Self::Process(op) => return op.capability(),
+            Self::Network(op) => return op.capability(),
         })
     }
 
@@ -1580,17 +1766,34 @@ impl HostOp {
                 | Self::PrintError
                 | Self::SystemSeed
         ) || matches!(self, Self::Process(op) if op.returns_result())
+            || matches!(self, Self::Network(_))
     }
 
-    pub(crate) fn effect(self) -> Option<&'static str> {
-        if matches!(self, Self::Task(_) | Self::Channel(_)) {
-            return Some("task.schedule");
+    pub(crate) fn capabilities(self) -> impl Iterator<Item = Capability> {
+        match self {
+            Self::Network(NetworkOp::HttpGet) => [self.capability(), Some(Capability::NetResolve)],
+            Self::Channel(op) if op.timed() => {
+                [Some(Capability::MonotonicClock), self.capability()]
+            }
+            _ => [self.capability(), None],
         }
-        self.capability().map(|capability| match capability {
-            Capability::ReadFile => Capability::ReadText.name(),
-            Capability::Rename | Capability::ReplaceFileAtomic => Capability::WriteText.name(),
-            capability => capability.name(),
-        })
+        .into_iter()
+        .flatten()
+    }
+
+    pub(crate) fn effects(self) -> impl Iterator<Item = &'static str> {
+        let schedule = matches!(self, Self::Task(_) | Self::Channel(_));
+        schedule.then_some("task.schedule").into_iter().chain(
+            self.capabilities()
+                .filter(move |_| !schedule)
+                .map(|capability| match capability {
+                    Capability::ReadFile => Capability::ReadText.name(),
+                    Capability::Rename | Capability::ReplaceFileAtomic => {
+                        Capability::WriteText.name()
+                    }
+                    capability => capability.name(),
+                }),
+        )
     }
 
     pub(crate) fn arity(self) -> usize {
@@ -1619,6 +1822,7 @@ impl HostOp {
             Self::Task(op) => op.arity(),
             Self::Channel(op) => op.arity(),
             Self::Process(op) => op.arity(),
+            Self::Network(op) => op.arity(),
         }
     }
 
@@ -1656,7 +1860,7 @@ macro_rules! host_ops {
                 match self { $(Self::$variant => $arity,)* }
             }
 
-            fn capability(self) -> Option<Capability> {
+            pub(crate) fn capability(self) -> Option<Capability> {
                 match self { $(Self::$variant => $cap,)* }
             }
         }
@@ -1735,5 +1939,35 @@ host_ops! { ProcessOp {
 impl ProcessOp {
     pub(crate) fn returns_result(self) -> bool {
         matches!(self, Self::Join | Self::Decode | Self::Args | Self::EnvGet)
+    }
+}
+
+host_ops! { NetworkOp {
+    Resolve, "resolve", 2, Some(Capability::NetResolve);
+    Connect, "connect", 1, Some(Capability::NetConnect);
+    Listen, "listen", 1, Some(Capability::NetListen);
+    Accept, "accept", 1, Some(Capability::NetListen);
+    Read, "read", 2, Some(Capability::NetStream);
+    Write, "write", 2, Some(Capability::NetStream);
+    Close, "close", 1, Some(Capability::NetStream);
+    HttpGet, "get", 2, Some(Capability::NetConnect);
+    Receive, "receive", 2, Some(Capability::NetStream);
+    Respond, "respond", 3, Some(Capability::NetStream);
+} }
+
+impl NetworkOp {
+    fn catalogue_name(self) -> &'static str {
+        match self {
+            Self::Resolve => "std.net.resolve",
+            Self::Connect => "std.net.connect",
+            Self::Listen => "std.net.listen",
+            Self::Accept => "std.net.accept",
+            Self::Read => "std.net.read",
+            Self::Write => "std.net.write",
+            Self::Close => "std.net.close",
+            Self::HttpGet => "std.http.get",
+            Self::Receive => "std.http.receive",
+            Self::Respond => "std.http.respond",
+        }
     }
 }

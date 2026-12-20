@@ -1,0 +1,31 @@
+{
+  "models": ["files/2"],
+  "inputs": {
+    "entry": "main",
+    "source": "use std.fs (replaceFileAtomic)\nmain(path, bytes) : String × Bytes → Result Unit IOError ← replaceFileAtomic(path, bytes)\n",
+    "input": "[\"checkpoint\",[110,101,119]]",
+    "policy": {
+      "operator": {"writes": ["checkpoint"]},
+      "package": {"writes": ["checkpoint"]},
+      "delegated": {"writes": ["checkpoint"]}
+    },
+    "initial": {
+      "files": {"checkpoint":"old"},
+      "args": [],
+      "environment": {},
+      "epoch": 0,
+      "seed": 31,
+      "atomic_rename": "persists_on_directory_sync",
+      "budgets": {"fuel": 100, "events": 10, "horizon": 100000}
+    },
+    "choices": {
+      "replacement_faults": [{
+        "task": 0,
+        "destination": "checkpoint",
+        "occurrence": 1,
+        "writes": [{"limit":1}],
+        "crash": {"crash": "power_loss", "point": "after_rename"}
+      }]
+    }
+  }
+}

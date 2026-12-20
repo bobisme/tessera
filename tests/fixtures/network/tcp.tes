@@ -1,0 +1,10 @@
+use std.net (resolve, connect, read, write, close)
+
+main(host, port, endpoint, count) : String × Int × String × Int → Result (⟨answers: Seq String ∥ body: Bytes ∥ closed: Result Bytes IOError⟩) IOError ←
+  answers ← resolve(host, port)?
+  socket ← connect(endpoint)?
+  mapped ← parMap(x ↦ x + 1, [1, 2])
+  body ← read(socket, count - length(mapped) + 2)?
+  _ ← write(socket, body)?
+  _ ← close(socket)?
+  ⟨answers: answers ∥ body: body ∥ closed: read(socket, count)⟩ → Ok

@@ -1,0 +1,32 @@
+use std.task as task
+
+produce(sender, ready, unit) ←
+  a ← task.openFile("outer")?
+  _ ← discard(task.send(sender, a))
+  b ← task.openFile("inner")?
+  _ ← discard(task.send(ready, true))
+  sent ← task.send(sender, b)
+  match sent
+    Ok(_) → Ok(0)
+    Err(unsent) →
+      bytes ← task.readFile(unsent, 1)?
+      Ok(length(bytes))
+
+consume(receiver, gate, unit) ←
+  _ ← task.receive(gate)
+  _ ← task.receive(receiver)
+  ()
+
+run(unit) ←
+  fifo ← task.fileChannel(1)
+  ready ← task.channel(1, false)
+  gate ← task.channel(1, false)
+  producer ← task.spawn(produce(fifo.sender, ready.sender), ["fs.readFile"])
+  consumer ← task.spawn(consume(fifo.receiver, gate.receiver), [])
+  _ ← task.receive(ready.receiver)
+  _ ← task.yield()
+  _ ← task.yield()
+  _ ← task.cancel(consumer)
+  task.join(producer)
+
+main() : () → Option (Result Int IOError) ← task.scope(run)

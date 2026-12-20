@@ -202,3 +202,19 @@ revalidated for behavior, without replacing these timings.
 
 See the [checked investigation report](../../notes/investigations/bn-2zgj.md)
 for the measured results and limitations.
+
+## Scheduler replay
+
+Run `cargo run --offline --release --example scheduler-replay` on an idle
+machine. To pin the process on Linux, build first with
+`cargo build --offline --release --example scheduler-replay` and run
+`taskset -c 12 target/release/examples/scheduler-replay` (choose an available
+logical CPU). The program rotates four modes over the same two workloads.
+It prints wall-clock nanoseconds per run, all sorted samples, and separate
+loss counts. Timings exclude scheduler construction, transcript cloning
+for replay, serialization and I/O. The ordinary trace measures this
+workload's timer diagnostics; the dedicated transcript also records
+scheduler and network boundaries.
+
+See the [checked investigation](../../notes/investigations/bn-3lv5/report.md)
+for the measured results and limits.

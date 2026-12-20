@@ -1,6 +1,9 @@
 ## Inspect a virtual file from a native scenario.
 pub file(path) ← ?
 
+## Inspect the bytes persisted at a durable virtual directory entry as text.
+pub durableFile(path) ← ?
+
 ## Inspect captured virtual standard output from a native scenario.
 pub stdout() ← ?
 

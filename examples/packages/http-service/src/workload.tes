@@ -1,0 +1,122 @@
+use service (Service, Action, Load, Read, Step, open, load, step, handle, Arrived, Received, Handled, Finished, Failed, Expired, Shutdown, Tick, Idle, Analyze, Reply, Close)
+
+type Fill ← ⟨service: Service ∥ next: Int⟩
+type Timing ← ⟨id: Int ∥ status: Int ∥ queueTicks: Int ∥ bodyWaitTicks: Int ∥ handlerTicks: Int⟩
+type Measurement ← ⟨saturated: Load ∥ resumedAccepting: Bool ∥ queued21: Bool ∥ first: Option Timing ∥ fifth: Option Timing ∥ closed: Int ∥ stopped: Bool⟩
+
+## Admit requests until the transport must stop accepting. The peer that
+## presents request 21 keeps it, and no worker receives a body yet.
+fill() : () → Service ← iterate(admit, 21, ⟨service: open() ∥ next: 1⟩).service
+
+admit(current) : Fill → Fill ←
+  occupancy ← load(current.service)
+  if occupancy.accepting then accept(current) else current
+
+accept(current) : Fill → Fill ←
+  admitted ← step(current.service, 0, Arrived(current.next))
+  ⟨service: admitted.service ∥ next: current.next + 1⟩
+
+## Schedule request 1's body, allow two ticks for each handler, and
+## deliver request 5's body as soon as its worker takes it off the queue.
+## The fixture admits hold times from 0 through 90 ticks.
+main(hold) : Int → Option Measurement ←
+  if 0 ≤ hold ∧ hold ≤ 90 then Some(measure(hold)) else None()
+
+measure(hold) : Int → Measurement ←
+  saturated ← fill()
+  firstBody ← step(saturated, hold, Received(1))
+  firstReply ← finishHandling(firstBody, hold + 2, encodeUtf8("{}"), 0)
+  firstDone ← step(firstReply.transition.service, hold + 2, Finished(1))
+  beforeAccept ← load(firstDone.service)
+  newArrival ← step(firstDone.service, hold + 2, Arrived(21))
+  occupancy ← load(newArrival.service)
+  fifthBody ← step(newArrival.service, hold + 2, Received(5))
+  fifthReply ← finishHandling(fifthBody, hold + 4, encodeUtf8("{"), queueTime(firstDone.read))
+  stop ← step(fifthReply.transition.service, hold + 4, Shutdown())
+  done ← step(stop.service, hold + 9, Tick())
+  remaining ← load(done.service)
+  ⟨saturated: load(saturated)
+   resumedAccepting: beforeAccept.accepting
+   queued21: occupancy.queued = 16 ∧ newArrival.read = None()
+   first: firstReply.timing
+   fifth: fifthReply.timing
+   closed: closedCount(done.action)
+   stopped: remaining.stopped⟩
+
+queueTime(read) : Option Read → Int ←
+  match read
+    Some(start) if start.id = 5 → start.queueTime
+    _ → -1
+
+finishHandling(received, now, bytes, queued) : Step × Int × Bytes × Int → ⟨transition: Step ∥ timing: Option Timing⟩ ←
+  match received.action
+    Analyze(id, waited) →
+      response ← handle(bytes)
+      handled ← step(received.service, now, Handled(id))
+      timing ← match handled.action
+        Reply(replyId, elapsed) →
+          Some(⟨id: replyId ∥ status: response.status ∥ queueTicks: queued ∥ bodyWaitTicks: waited ∥ handlerTicks: elapsed⟩)
+        _ → None()
+      ⟨transition: handled ∥ timing: timing⟩
+    _ → ⟨transition: received ∥ timing: None()⟩
+
+closedCount(action) : Action → Int ←
+  match action
+    Close(active, waiting) → length(active) + length(waiting)
+    _ → 0
+
+# A declared oversize body is refused before simulated transport reads.
+oversized() : () → Bool ←
+  admitted ← step(open(), 0, Arrived(1))
+  match admitted.read
+    Some(read) → declareLength(admitted.service, read, 65)
+    None → false
+
+# The fixture supplies only a framing length, so no body is buffered.
+declareLength(service, read, lengthOnWire) : Service × Read × Int → Bool ←
+  match lengthOnWire > read.limit
+    true →
+      failed ← step(service, 1, Failed(read.id))
+      failed.action = Close([1], []) ∧ failed.read = None() ∧ read.limit = 64
+    false → false
+
+# A handler result and deadline arriving together close in either order.
+deadlineRace(timerFirst) : Bool → Bool ←
+  admitted ← step(open(), 0, Arrived(1))
+  body ← step(admitted.service, 99, Received(1))
+  first ← if timerFirst then Expired(1) else Handled(1)
+  second ← if timerFirst then Handled(1) else Expired(1)
+  closed ← step(body.service, 100, first)
+  late ← step(closed.service, 100, second)
+  closed.action = Close([1], []) ∧ late.action = Idle()
+
+# A partial write failure releases the slot and cannot start a second response.
+partialWrite() : () → Bool ←
+  admitted ← step(open(), 0, Arrived(1))
+  body ← step(admitted.service, 1, Received(1))
+  response ← handle(encodeUtf8("{}"))
+  writing ← step(body.service, 2, Handled(1))
+  duplicate ← step(writing.service, 2, Handled(1))
+  # The fake connection commits a three-byte response body prefix, then fails.
+  sent ← writePrefix(writing.action, response.body)
+  failed ← step(duplicate.service, 3, Failed(1))
+  retry ← step(failed.service, 3, Handled(1))
+  late ← step(retry.service, 100, Expired(1))
+  occupancy ← load(late.service)
+  sent = encodeUtf8("obj") ∧ writePrefix(duplicate.action, response.body) = encodeUtf8("") ∧ failed.action = Close([1], []) ∧ retry.action = Idle() ∧ late.action = Idle() ∧ occupancy.working = 0
+
+writePrefix(action, bytes) : Action × Bytes → Bytes ←
+  match action
+    Reply(_, _) → slice(0, 3, bytes)
+    _ → encodeUtf8("")
+
+# Shutdown stops admission and releases all remaining connections when grace expires.
+shutdown() : () → Bool ←
+  stop ← step(fill(), 0, Shutdown())
+  rejected ← step(stop.service, 1, Arrived(21))
+  again ← step(rejected.service, 4, Shutdown())
+  done ← step(again.service, 5, Tick())
+  repeat ← step(done.service, 6, Tick())
+  occupancy ← load(done.service)
+  before ← load(again.service)
+  rejected.action = Idle() ∧ before.working = 4 ∧ before.queued = 16 ∧ not(before.accepting) ∧ done.action = Close([1,2,3,4], [5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]) ∧ occupancy.stopped ∧ repeat.action = Idle()

@@ -133,6 +133,46 @@ harness cannot see; retain those separately when the agent runner has them.
 
 The [agent pilot](agent-trials/README.md) records eight fresh agent sessions
 on these tasks. No matched human trial data are available.
+
+### Comparing participant trials
+
+After the build and tokenizer setup above, replay the retained agent pilot
+and report the missing human cohort:
+
+```sh
+target/authoring-venv/bin/python performance/authoring/compare.py target/debug/tessera \
+  --agent performance/authoring/agent-trials/trial-*.jsonl
+```
+
+When genuine human logs are available, add `--human` followed by their paths.
+Supply the same Tessera binary used for the trials and their shared judge
+seed (`--seed`, default `2903`). Each input must be a full `matched.py` JSONL
+log with the declared participant type. The command checks starter hash,
+seed and tokenizer, then compares each transcript byte-for-byte against
+replay. This checks the assigned task and arm, the visible context, the
+judge replies and all recorded metrics. A duplicate path, log with no
+footer, or mismatch fails the command with the affected filename.
+The declarations and the operator's study protocol establish participant
+provenance; replay verifies the exchange with the supplied binary.
+
+The JSON report lists both cohorts side by side for every task and arm.
+`missingInputs` names cohorts with no logs, overall and per cell; the pilot
+has `human` missing in all eight cells. The counts distinguish starts,
+partial trials, missing submissions, and passed or failed first submissions.
+A trial that ends at EOF before passing or exhausting a budget is partial;
+`firstPass` is `null` when there was no submission. The per-trial metrics
+include the failed attempts, repairs, navigation, calls and replies, and
+source and visible token counts defined above. No human–agent outcome can
+be inferred for a cell with a missing cohort.
+
+To run the regression checks with the same setup:
+
+```sh
+target/authoring-venv/bin/python performance/authoring/test_compare.py
+```
+
+### Other authoring experiments
+
 The [earlier agent experiment](../agents/README.md) compares
 Rust, Tessera pipelines and synthesis on different tasks and a different
 snapshot. The [prior tokenizer experiment](../../notes/brainstorm.md#what-a-glyph-costs)

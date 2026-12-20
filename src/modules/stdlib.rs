@@ -1,6 +1,6 @@
 //! The toolchain owns these sources. Their URI-shaped identities cannot
 //! collide with the canonical, absolute paths of user packages.
-use super::{ChannelOp, CryptoOp, HostOp, Package, ProcessOp, TaskOp, TimeOp};
+use super::{ChannelOp, CryptoOp, HostOp, NetworkOp, Package, ProcessOp, TaskOp, TimeOp};
 use std::path::{Path, PathBuf};
 
 pub const EDITION: &str = "1";
@@ -28,6 +28,8 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "lib.tes" => Some(include_str!("../../stdlib/1/lib.tes")),
         "fs.tes" => Some(include_str!("../../stdlib/1/fs.tes")),
         "io.tes" => Some(include_str!("../../stdlib/1/io.tes")),
+        "net.tes" => Some(include_str!("../../stdlib/1/net.tes")),
+        "http.tes" => Some(include_str!("../../stdlib/1/http.tes")),
         "cli.tes" => Some(include_str!("../../stdlib/1/cli.tes")),
         "env.tes" => Some(include_str!("../../stdlib/1/env.tes")),
         "path.tes" => Some(include_str!("../../stdlib/1/path.tes")),
@@ -93,6 +95,10 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         ("random.tes", "systemSeed") => Some(HostOp::SystemSeed),
         ("crypto.tes", name) => CryptoOp::named(name).map(HostOp::Crypto),
         ("time.tes", name) => TimeOp::named(name).map(HostOp::Time),
+        ("net.tes", "resolve" | "connect" | "listen" | "accept" | "read" | "write" | "close")
+        | ("http.tes", "get" | "receive" | "respond") => {
+            NetworkOp::named(name).map(HostOp::Network)
+        }
         ("task.tes", name) => TaskOp::named(name)
             .map(HostOp::Task)
             .or_else(|| ChannelOp::named(name).map(HostOp::Channel)),
@@ -138,6 +144,7 @@ pub const PRELUDE: &[&str] = &[
     "Map",
     "Matrix",
     "NativeString",
+    "NetHandle",
     "Never",
     "None",
     "Ok",

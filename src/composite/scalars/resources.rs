@@ -186,7 +186,7 @@ pub(super) fn eval_read(
     })?;
     let provider = run.provider.as_deref_mut().expect("explicit provider");
     let file = run.files.get_mut(&scope).expect("active file scope");
-    match provider.file_operation(|| file.read_up_to(limit)) {
+    match provider.read_file(file.as_mut(), limit) {
         Ok(bytes) => Ok(Scalar::ok(Scalar::Bytes(bytes.into()))),
         Err(error) => provider_error(step, "readUpTo", error),
     }

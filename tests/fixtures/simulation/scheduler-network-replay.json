@@ -1,0 +1,13 @@
+[
+  {"event":"dispatch","choice":{"index":0,"tick":0,"runnable":[[]],"chosen":[]}},
+  {"event":"send","now":0,"message":{"source":0,"ordinal":1},"destination":2,"wake":{"external":7},"delays":[3,3]},
+  {"event":"loss","now":0,"message":{"source":0,"ordinal":1},"copy":0},
+  {"event":"timer","now":0,"timer":{"tick":3,"source":0,"ordinal":0,"task":0},"target":{"notify":{"external":9}}},
+  {"event":"admit","tick":3,"arrivals":[
+    {"kind":"timer","timer":{"tick":3,"source":0,"ordinal":0,"task":0}},
+    {"kind":"network","message":{"source":0,"ordinal":1},"copy":0,"destination":2,"fault":"lose","disposition":"lost"},
+    {"kind":"network","message":{"source":0,"ordinal":1},"copy":1,"destination":2,"fault":"none","disposition":"delivered"}
+  ]},
+  {"event":"dispatch","choice":{"index":1,"tick":3,"runnable":[[]],"chosen":[]}},
+  {"event":"finish","now":3,"terminal":"complete"}
+]

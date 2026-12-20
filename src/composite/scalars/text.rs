@@ -449,6 +449,9 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
             .as_i64()
             .map(|n| Scalar::Timestamp(crate::modules::Timestamp::from_unix_nanos(n))),
         Kind::Instant => return Err("instants cannot be supplied as external arguments".into()),
+        Kind::NetHandle => {
+            return Err("network handles cannot be supplied as external arguments".into());
+        }
         Kind::Path | Kind::NativeString => {
             return Err("native values cannot be supplied as external arguments".into());
         }

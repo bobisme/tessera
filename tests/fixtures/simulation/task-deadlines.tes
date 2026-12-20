@@ -1,0 +1,19 @@
+use std.task as task
+use std.time as clock
+
+produce(sender, delay, value, unit) ←
+  _ ← clock.sleep(clock.nanoseconds(delay))
+  discard(task.send(sender, value))
+
+run(unit) ←
+  fifo ← task.channel(2, 0)
+  start ← clock.monotonicNow()
+  _ ← task.spawn(produce(fifo.sender, 10, 10), ["time.timer"])
+  _ ← task.spawn(produce(fifo.sender, 5, 5), ["time.timer"])
+  hit ← task.receiveUntil(fifo.receiver, clock.after(start, clock.nanoseconds(5)))
+  missed ← task.receiveUntil(fifo.receiver, clock.after(start, clock.nanoseconds(7)))
+  late ← task.receive(fifo.receiver)
+  elapsed ← clock.asNanoseconds(clock.since(clock.monotonicNow(), start))
+  ⟨hit: hit ∥ missed: missed ∥ late: late ∥ elapsed: elapsed⟩
+
+main() : () → ⟨hit: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ missed: ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ∥ late: Option Int ∥ elapsed: Int⟩ ← task.scope(run)

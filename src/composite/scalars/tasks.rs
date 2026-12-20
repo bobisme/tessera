@@ -1,6 +1,7 @@
 use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarOp, Step, resources};
-use crate::modules::{Capability, TaskOp};
+use crate::modules::{Capability, Instant, SocketDeadline, SocketOwner, TaskOp};
 use crate::observe::coverage::ScalarEvent;
+use crate::simulation::{SleepRequest, Timer};
 use crate::task::{Path, Scope, Ticket};
 use crate::{ExecutionFailure, FailureClass};
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,9 +90,37 @@ pub(super) struct Tasks {
     active: usize,
     channels: Channels,
     timed_scopes: BTreeSet<u64>,
+    network_deadline: Option<SocketDeadline>,
 }
 
 impl Tasks {
+    pub(super) fn socket_owner(&self) -> SocketOwner {
+        SocketOwner {
+            path: self.actor.path.clone(),
+            scope: self
+                .actor
+                .owned_scope
+                .or(self.actor.running.map(|(scope, _)| scope)),
+        }
+    }
+
+    pub(super) fn network_deadline(&self) -> Option<&SocketDeadline> {
+        self.network_deadline.as_ref()
+    }
+
+    pub(super) fn in_task_scope(&self) -> bool {
+        self.actor.owned_scope.is_some() || self.actor.running.is_some()
+    }
+
+    fn wake_timers(&mut self, timers: &[Timer]) {
+        if timers.is_empty() {
+            return;
+        }
+        for scope in self.scopes.values_mut() {
+            scope.wake_timers(timers);
+        }
+    }
+
     pub(super) fn check_cancelled(&self) -> Result<(), Exit> {
         if self
             .actor
@@ -178,17 +207,21 @@ impl Plan {
         step: &Step,
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<(), Exit> {
-        let stopped = run
-            .tasks
-            .scopes
-            .get_mut(&scope)
-            .unwrap()
-            .cancel(&run.tasks.actor.path, ticket)?;
+        let owning_scope = run.tasks.scopes.get_mut(&scope).unwrap();
+        let stopped = owning_scope.cancel(&run.tasks.actor.path, ticket)?;
+        if let Some(provider) = run.provider.as_deref_mut() {
+            for timer in owning_scope.take_cancelled_timers() {
+                provider.cancel_task_timer(timer);
+            }
+        }
         let mut cleanup =
             run.tasks
                 .channels
                 .receiver_exit(ticket, step, run.provider.as_deref_mut());
         if let Some(path) = stopped {
+            if let Some(provider) = run.provider.as_deref_mut() {
+                provider.close_task_sockets(&path);
+            }
             cleanup.extend(run.tasks.channels.release_owner(
                 &path,
                 step,
@@ -297,13 +330,23 @@ impl Plan {
                     {
                         return Ok(Scalar::Option(value.map(Into::into)));
                     }
-                    if !self.task_turn::<RECORD>(id, run, record) {
+                    if !self.task_turn::<RECORD>(id, run, record)? {
                         return Err(deadlock(op.name()).into());
                     }
                     run.tasks.check_cancelled()?;
                 }
             }
             TaskOp::Yield => {
+                if run.task_checkpoint.is_some()
+                    && run
+                        .provider
+                        .as_ref()
+                        .is_some_and(|provider| provider.schedules_tasks())
+                {
+                    // The virtual child saves its next instruction and lets
+                    // the dispatcher choose again with this child runnable.
+                    return Ok(Scalar::Unit);
+                }
                 if let Some((id, _)) = run.tasks.actor.running
                     && run.tasks.timed_scopes.contains(&id)
                     && run
@@ -326,7 +369,7 @@ impl Plan {
                         )
                         .into());
                     }
-                    self.task_turn::<RECORD>(id, run, record);
+                    self.dispatch_task::<RECORD>(id, false, None, run, record)?;
                     run.tasks.check_cancelled()?;
                 }
                 Ok(Scalar::Unit)
@@ -367,13 +410,30 @@ impl Plan {
                 run.tasks.scopes.get_mut(&id).unwrap().cancel_all();
                 Err(Exit::Cancelled)
             }
-            Err(Exit::Blocked(_)) => unreachable!("a scope owner drives its own children"),
-            Err(Exit::Yielded) => unreachable!("a scope does not yield its own frame"),
+            Err(Exit::Blocked(_) | Exit::Paused | Exit::Yielded | Exit::Sleeping(_)) => {
+                unreachable!("a scope owner drives its own children")
+            }
         };
-        while self.task_turn::<RECORD>(id, run, record) {}
+        loop {
+            match self.task_turn::<RECORD>(id, run, record) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(Exit::Failure(failure)) => {
+                    run.tasks.scopes.get_mut(&id).unwrap().owner_failed(failure);
+                    break;
+                }
+                Err(_) => unreachable!("dispatch only returns a checked failure"),
+            }
+        }
         let mut scope = run.tasks.scopes.remove(&id).unwrap();
         if scope.waiting() {
             scope.owner_failed(deadlock("scope"));
+        }
+        if let Some(provider) = run.provider.as_deref_mut() {
+            provider.close_scope_sockets(id);
+            for timer in scope.take_cancelled_timers() {
+                provider.cancel_task_timer(timer);
+            }
         }
         let step = &self.steps[body.steps.end];
         let cleanup = run
@@ -404,9 +464,59 @@ impl Plan {
         id: u64,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
-    ) -> bool {
-        let Some((slot, path, mut job)) = run.tasks.scopes.get_mut(&id).unwrap().next() else {
-            return false;
+    ) -> Result<bool, Exit> {
+        self.dispatch_task::<RECORD>(id, true, None, run, record)
+    }
+
+    fn dispatch_task<const RECORD: bool>(
+        &self,
+        id: u64,
+        advance: bool,
+        deadline: Option<&Instant>,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<bool, Exit> {
+        let virtual_turn = run
+            .provider
+            .as_ref()
+            .is_some_and(|provider| provider.schedules_tasks());
+        let job = if virtual_turn {
+            let provider = run.provider.as_deref_mut().unwrap();
+            let scope = run.tasks.scopes.get_mut(&id).unwrap();
+            for timer in scope.take_cancelled_timers() {
+                provider.cancel_task_timer(timer);
+            }
+            let timers = provider.admit_task_timers(false, deadline)?;
+            run.tasks.wake_timers(&timers);
+            while advance
+                && run.tasks.scopes[&id].sleeping()
+                && !run.tasks.scopes[&id].has_runnable()
+            {
+                let timers = provider.admit_task_timers(true, deadline)?;
+                if timers.is_empty() {
+                    break;
+                }
+                run.tasks.wake_timers(&timers);
+            }
+            let scope = run.tasks.scopes.get_mut(&id).unwrap();
+            let (paths, slots): (Vec<_>, Vec<_>) = scope.runnable().into_iter().unzip();
+            if paths.is_empty() {
+                return Ok(false);
+            }
+            let selected = run.provider.as_deref_mut().unwrap().choose_task(paths)?;
+            let slot = *slots.get(selected).ok_or_else(|| {
+                ExecutionFailure::new(
+                    FailureClass::Diagnostic,
+                    "task.schedule",
+                    "provider chose a non-runnable task",
+                )
+            })?;
+            Some(scope.take_runnable(slot))
+        } else {
+            run.tasks.scopes.get_mut(&id).unwrap().next()
+        };
+        let Some((slot, path, mut job)) = job else {
+            return Ok(false);
         };
         let actor = std::mem::replace(
             &mut run.tasks.actor,
@@ -429,10 +539,10 @@ impl Plan {
             Frame::Parked(values) => values,
         };
         let values = std::mem::replace(&mut run.values, values);
-        let saved_ceiling = run
-            .provider
-            .as_deref_mut()
-            .and_then(|provider| provider.replace_task_ceiling(Some(job.ceiling.clone())));
+        let saved_ceiling = run.provider.as_deref_mut().and_then(|provider| {
+            provider.set_task_path(&run.tasks.actor.path);
+            provider.replace_task_ceiling(Some(job.ceiling.clone()))
+        });
         run.tasks.active += 1;
         // The child itself already catches propagation. Expose the outer
         // Result region's statements as resumable without replaying its prefix.
@@ -453,10 +563,16 @@ impl Plan {
         } else {
             job.body.clone()
         };
-        let exit =
-            self.evaluate_steps_from::<RECORD>(body.steps, Some(&mut job.checkpoint), run, record);
+        let exit = self.evaluate_steps_from::<RECORD>(
+            body.steps,
+            Some(&mut job.checkpoint),
+            virtual_turn,
+            run,
+            record,
+        );
         run.tasks.active -= 1;
         if let Some(provider) = run.provider.as_deref_mut() {
+            provider.set_task_path(&actor.path);
             provider.replace_task_ceiling(saved_ceiling);
         }
         let job_values = std::mem::replace(&mut run.values, values);
@@ -470,7 +586,16 @@ impl Plan {
             Err(Exit::Blocked(wait)) => {
                 job.frame = Frame::Parked(job_values);
                 run.tasks.scopes.get_mut(&id).unwrap().park(slot, job, wait);
-                return true;
+                return Ok(true);
+            }
+            Err(Exit::Paused) => {
+                job.frame = Frame::Parked(job_values);
+                run.tasks
+                    .scopes
+                    .get_mut(&id)
+                    .unwrap()
+                    .yield_ready(slot, job);
+                return Ok(true);
             }
             Err(Exit::Yielded) => {
                 let mut values = job_values;
@@ -482,9 +607,24 @@ impl Plan {
                     .get_mut(&id)
                     .unwrap()
                     .yield_ready(slot, job);
-                return true;
+                return Ok(true);
+            }
+            Err(Exit::Sleeping(timer)) => {
+                let mut values = job_values;
+                values[job.checkpoint + 1] = Scalar::Unit;
+                job.checkpoint += 1;
+                job.frame = Frame::Parked(values);
+                run.tasks
+                    .scopes
+                    .get_mut(&id)
+                    .unwrap()
+                    .sleep(slot, job, timer);
+                return Ok(true);
             }
         };
+        if let Some(provider) = run.provider.as_deref_mut() {
+            provider.close_task_sockets(&exited.path);
+        }
         let step = &self.steps[job.body.steps.end];
         let mut cleanup =
             run.tasks
@@ -512,7 +652,63 @@ impl Plan {
         let scope = run.tasks.scopes.get_mut(&id).unwrap();
         scope.wake(|wait| channels.ready(wait));
         scope.complete(slot, outcome);
-        true
+        Ok(true)
+    }
+
+    pub(super) fn virtual_sleep<const RECORD: bool>(
+        &self,
+        request: SleepRequest,
+        step: &Step,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, Exit> {
+        let direct_child = run.task_checkpoint.is_some() && run.tasks.actor.owned_scope.is_none();
+        if !direct_child && run.tasks.actor.owned_scope.is_none() {
+            return Err(ExecutionFailure::unsupported_target(
+                step.op.name(),
+                "simulation",
+                "blocking child sleep requires a direct child statement",
+            )
+            .into());
+        }
+        let timer = run
+            .provider
+            .as_deref_mut()
+            .unwrap()
+            .schedule_task_timer(request)
+            .map_err(|error| resources::cleanup_failure(step, step.op.name(), error))?;
+        if direct_child {
+            return Err(Exit::Sleeping(timer));
+        }
+        let scope = run.tasks.actor.owned_scope.unwrap();
+        let result = (|| {
+            while run.provider.as_ref().unwrap().task_timer_pending(timer) {
+                let provider = run.provider.as_deref_mut().unwrap();
+                let arrivals = provider.admit_task_timers(false, None)?;
+                run.tasks.wake_timers(&arrivals);
+                if arrivals.contains(&timer) {
+                    break;
+                }
+                if self.dispatch_task::<RECORD>(scope, false, None, run, record)? {
+                    run.tasks.check_cancelled()?;
+                } else {
+                    let arrivals = run
+                        .provider
+                        .as_deref_mut()
+                        .unwrap()
+                        .admit_task_timers(true, None)?;
+                    run.tasks.wake_timers(&arrivals);
+                }
+            }
+            Ok(Scalar::Unit)
+        })();
+        if result.is_err() {
+            run.provider
+                .as_deref_mut()
+                .unwrap()
+                .cancel_task_timer(timer);
+        }
+        result
     }
 }
 

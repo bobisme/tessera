@@ -1,0 +1,7 @@
+use std.http (get)
+
+main(url, maxBytes) : String × Int → Result (⟨status: Int ∥ body: Bytes⟩) IOError
+  effects
+    net.connect
+    net.resolve
+  ← get(url, maxBytes)

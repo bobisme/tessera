@@ -1,0 +1,7 @@
+[
+  {"name":"heal then retry","seed":42,"stale":[2],"retry":[2,4],"lose_retry":false,"versions":[2,2,2],"verdict":"Converged"},
+  {"name":"stale after retry duplicates","seed":43,"stale":[6],"retry":[2,4],"lose_retry":false,"versions":[2,2,2],"verdict":"Converged"},
+  {"name":"missing retry, original","seed":42,"stale":[2,6],"retry":[],"lose_retry":false,"versions":[2,2,1],"verdict":"ConvergenceViolation"},
+  {"name":"missing retry, reduced","seed":42,"stale":[],"retry":[],"lose_retry":false,"versions":[2,2,1],"verdict":"ConvergenceViolation"},
+  {"name":"permanent post-heal loss","seed":42,"stale":[2],"retry":[2,4],"lose_retry":true,"versions":[2,2,1],"verdict":"DeliveryAssumptionUnmet"}
+]

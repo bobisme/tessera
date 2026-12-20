@@ -1,0 +1,25 @@
+use std.net (listen, accept)
+use std.http (receive, respond)
+use std.task as task
+use std.time as clock
+
+serve(endpoint, unit) : String × Unit → Result Unit IOError ←
+  listener ← listen(endpoint)?
+  connection ← accept(listener)?
+  request ← receive(connection, 4)?
+  _ ← clock.sleep(clock.milliseconds(500))
+  sent ← respond(request.reply, 200, request.body)
+  _ ← task.yield()
+  sent
+
+run(endpoint, unit) ←
+  deadline ← clock.after(clock.monotonicNow(), clock.milliseconds(500))
+  child ← task.spawn(serve(endpoint), ["net.listen", "net.stream", "time.timer"])
+  waited ← task.joinUntil(child, deadline)
+  afterCancel ← listen(endpoint)
+  ⟨timedOut: waited.timedOut ∥ rebound: isOk(afterCancel)⟩
+
+main(endpoint) : String → ⟨timedOut: Bool ∥ rebound: Bool ∥ outer: Bool⟩ ←
+  ended ← task.scope(run(endpoint))
+  outer ← listen(endpoint)
+  ⟨timedOut: ended.timedOut ∥ rebound: ended.rebound ∥ outer: isOk(outer)⟩

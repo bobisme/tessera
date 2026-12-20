@@ -1,0 +1,4 @@
+use service (handle)
+
+## Run the pure HTTP handler on supplied request bytes.
+main(body) : Bytes → ⟨status: Int ∥ body: Bytes⟩ ← handle(body)

@@ -1,5 +1,6 @@
 use super::*;
 use crate::source::{Kind, TextLiteral, Token, lower_text, scan};
+use serde::Deserialize;
 
 pub(super) fn cases(file: &Path, source: &str) -> Result<Vec<Case>, String> {
     let mut names = BTreeSet::new();
@@ -147,6 +148,7 @@ fn case(file: &Path, offset: usize, text: &str) -> Result<Case, String> {
         config: Config::new(0, DEFAULT_BUDGETS),
         grants: EffectGrants::default(),
         faults: Vec::new(),
+        replacements: Vec::new(),
         schedules: Vec::new(),
         assertions: Vec::new(),
         invariants: Vec::new(),
@@ -194,7 +196,7 @@ fn case(file: &Path, offset: usize, text: &str) -> Result<Case, String> {
         }
         match phase {
             2 => setup(&mut case, &body)?,
-            3 => case.faults = faults(&body)?,
+            3 => faults(&mut case, &body)?,
             4 => add_schedule(&mut case, line, &body)?,
             5 => expectations(&mut case, &body)?,
             _ => unreachable!(),
@@ -219,15 +221,22 @@ fn setup(case: &mut Case, body: &[Line<'_>]) -> Result<(), String> {
                     "stdout/1" => ProviderVersion::StdoutV1,
                     "random-system/1" => ProviderVersion::RandomSystemV1,
                     "files/1" => ProviderVersion::FilesV1,
+                    "files/2" => ProviderVersion::FilesV2,
                     "process/1" => ProviderVersion::ProcessV1,
                     "arguments/1" => ProviderVersion::ArgumentsV1,
                     "environment/1" => ProviderVersion::EnvironmentV1,
                     "stderr/1" => ProviderVersion::StderrV1,
+                    "read-files/1" => ProviderVersion::ReadFilesV1,
+                    "virtual-monotonic/1" => ProviderVersion::VirtualMonotonicV1,
                     _ => return Err(line.err("unknown or unavailable simulation model")),
                 };
                 if !config.providers.insert(provider) {
                     return Err(line.err("duplicate simulation model"));
                 }
+            }
+            ("atomicRename", [policy]) if settings.insert(name) => {
+                config.atomic_rename = AtomicRename::deserialize(policy.clone())
+                    .map_err(|_| line.err("unknown atomic rename persistence policy"))?;
             }
             ("writeFile", [Value::String(path), Value::String(text)]) => {
                 if config.file_bytes.contains_key(path)
@@ -283,8 +292,13 @@ fn setup(case: &mut Case, body: &[Line<'_>]) -> Result<(), String> {
             ("grantArgs", []) => *grants = std::mem::take(grants).args(),
             ("grantEnv", [Value::String(key)]) => *grants = std::mem::take(grants).env(key),
             ("grantRandomSystem", []) => *grants = std::mem::take(grants).random_system(),
+            ("grantMonotonic", []) => *grants = std::mem::take(grants).monotonic_clock(),
+            ("grantTimer", []) => *grants = std::mem::take(grants).timer(),
             _ => return Err(line.err("unknown, repeated or malformed setup directive")),
         }
+    }
+    if settings.contains("atomicRename") && !config.providers.contains(&ProviderVersion::FilesV2) {
+        return Err(body[0].err("atomicRename requires files/2"));
     }
     Ok(())
 }
@@ -339,7 +353,13 @@ fn operation(line: Line<'_>) -> Result<(Operation, usize), String> {
         ("stdin", []) => Operation::Stdin,
         ("openTruncate", [Value::String(path)]) => Operation::OpenTruncate(path.clone()),
         ("writeHandle", [Value::String(path)]) => Operation::WriteHandle(path.clone()),
+        ("writePrefix", [Value::String(path)]) => Operation::WriteHandle(path.clone()),
+        ("bufferWrite", [Value::String(path)]) => Operation::BufferWrite(path.clone()),
+        ("flushHandle", [Value::String(path)]) => Operation::FlushHandle(path.clone()),
+        ("syncFile", [Value::String(path)]) => Operation::SyncFile(path.clone()),
+        ("syncDirectory", []) => Operation::SyncDirectory,
         ("closeHandle", [Value::String(path)]) => Operation::CloseHandle(path.clone()),
+        ("replaceFileAtomic", [Value::String(path)]) => Operation::ReplaceFileAtomic(path.into()),
         ("args", []) => Operation::Arguments,
         ("env", [Value::String(key)]) => Operation::Environment(key.clone()),
         ("systemSeed", []) => Operation::SystemSeed,
@@ -349,77 +369,121 @@ fn operation(line: Line<'_>) -> Result<(Operation, usize), String> {
     Ok((op, end))
 }
 
-fn faults(body: &[Line<'_>]) -> Result<Vec<ScriptedFault>, String> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplacementSettings {
+    #[serde(default)]
+    writes: Vec<WriteStep>,
+    crash: Option<CrashInjection>,
+    #[serde(default)]
+    fail_directory_sync: bool,
+}
+
+fn faults(case: &mut Case, body: &[Line<'_>]) -> Result<(), String> {
     let mut optional = 0u32;
     let mut selectors = BTreeSet::new();
-    body.iter()
-        .map(|&line| {
-            let mut start = 0;
-            let optional_bit = if line.word(start) == "optional" {
+    for &line in body {
+        let mut start = 0;
+        let optional_bit = if line.word(start) == "optional" {
+            start += 1;
+            if optional == 63 {
+                return Err(line.err("at most 63 optional faults are permitted"));
+            }
+            let bit = optional;
+            optional += 1;
+            Some(bit)
+        } else {
+            None
+        };
+        let task = if line.word(start) == "task" {
+            let task = line
+                .word(start + 1)
+                .parse::<u64>()
+                .map_err(|_| line.err("expected an unsigned task epoch after 'task'"))?;
+            start += 2;
+            TaskId(task)
+        } else {
+            TaskId::ROOT
+        };
+        let occurrence = match line.word(start) {
+            "next" => {
                 start += 1;
-                if optional == 63 {
-                    return Err(line.err("at most 63 optional faults are permitted"));
-                }
-                let bit = optional;
-                optional += 1;
-                Some(bit)
-            } else {
-                None
-            };
-            let task = if line.word(start) == "task" {
-                let task = line
+                NonZeroUsize::MIN
+            }
+            "at" => {
+                let ordinal = line
                     .word(start + 1)
-                    .parse::<u64>()
-                    .map_err(|_| line.err("expected an unsigned task epoch after 'task'"))?;
+                    .parse::<NonZeroUsize>()
+                    .map_err(|_| line.err("expected a positive fault occurrence after 'at'"))?;
                 start += 2;
-                TaskId(task)
-            } else {
-                TaskId::ROOT
-            };
-            let occurrence = match line.word(start) {
-                "next" => {
-                    start += 1;
-                    NonZeroUsize::MIN
-                }
-                "at" => {
-                    let ordinal = line
-                        .word(start + 1)
-                        .parse::<NonZeroUsize>()
-                        .map_err(|_| line.err("expected a positive fault occurrence after 'at'"))?;
-                    start += 2;
-                    ordinal
-                }
-                _ => return Err(line.err("expected 'next' or 'at N' before the fault operation")),
-            };
-            let (operation, end) = operation(line.tail(start))?;
-            let end = start + end;
-            if line.word(end) != "fails" || line.tokens.len() != end + 2 {
-                return Err(line.err("expected 'fails ERROR' after the fault operation"));
+                ordinal
             }
-            let error = match line.word(end + 1) {
-                "NotFound" => IoError::NotFound,
-                "Unavailable" => IoError::Unavailable,
-                "DiskFull" => IoError::DiskFull,
-                "BrokenPipe" => IoError::BrokenPipe,
-                _ => return Err(line.err("unsupported simulated I/O fault")),
+            _ => return Err(line.err("expected 'next' or 'at N' before the fault operation")),
+        };
+        let (operation, end) = operation(line.tail(start))?;
+        let end = start + end;
+        if !selectors.insert((task, operation.clone(), occurrence)) {
+            return Err(line.err("duplicate fault selector"));
+        }
+        if let Operation::ReplaceFileAtomic(destination) = operation {
+            if !case.config.providers.contains(&ProviderVersion::FilesV2)
+                || case.config.atomic_rename == AtomicRename::Unsupported
+            {
+                return Err(line.err("replacement faults require files/2 with atomic rename"));
+            }
+            let (name, args) = line.tail(end).whole_call()?;
+            let ("with", [settings]) = (name, args.as_slice()) else {
+                return Err(line.err("expected with({...}) after the replacement selector"));
             };
-            if !super::super::supports_fault(&operation, error) {
-                return Err(line.err("unsupported fault for the selected operation"));
+            let settings = ReplacementSettings::deserialize(settings.clone())
+                .map_err(|_| line.err("invalid replacement fault settings"))?;
+            if !files_v2::replacement_name(&destination)
+                || settings
+                    .crash
+                    .is_some_and(|point| point.point == CrashPoint::AfterWrite(0))
+                || settings.writes.is_empty()
+                    && settings.crash.is_none()
+                    && !settings.fail_directory_sync
+            {
+                return Err(line.err("invalid replacement fault"));
             }
-            if !selectors.insert((task, operation.clone(), occurrence)) {
-                return Err(line.err("duplicate fault selector"));
-            }
-            Ok(ScriptedFault {
-                rule: FaultRule {
+            case.replacements.push(ScriptedReplacement {
+                rule: ReplacementFault {
                     task,
-                    operation,
+                    destination,
                     occurrence,
-                    error,
+                    writes: settings.writes,
+                    crash: settings.crash,
+                    fail_directory_sync: settings.fail_directory_sync,
                 },
                 optional_bit,
-            })
-        })
-        .collect()
+            });
+            continue;
+        }
+        if line.word(end) != "fails" || line.tokens.len() != end + 2 {
+            return Err(line.err("expected 'fails ERROR' after the fault operation"));
+        }
+        let error = match line.word(end + 1) {
+            "NotFound" => IoError::NotFound,
+            "Unavailable" => IoError::Unavailable,
+            "DiskFull" => IoError::DiskFull,
+            "BrokenPipe" => IoError::BrokenPipe,
+            _ => return Err(line.err("unsupported simulated I/O fault")),
+        };
+        if !super::super::supports_fault(&operation, error) {
+            return Err(line.err("unsupported fault for the selected operation"));
+        }
+        case.faults.push(ScriptedFault {
+            rule: FaultRule {
+                task,
+                operation,
+                occurrence,
+                error,
+            },
+            optional_bit,
+        });
+    }
+    Ok(())
 }
 
 fn add_schedule(case: &mut Case, header: Line<'_>, body: &[Line<'_>]) -> Result<(), String> {
@@ -452,6 +516,16 @@ fn add_schedule(case: &mut Case, header: Line<'_>, body: &[Line<'_>]) -> Result<
                     ("writeHandle", [Value::String(handle), data]) if handles.contains(handle.as_str()) => {
                         Ok(Action::WriteHandle { binding, handle: handle.clone(), bytes: bytes(line, data)? })
                     }
+                    ("writePrefix" | "bufferWrite", [Value::String(handle), data, limit]) if handles.contains(handle.as_str()) => {
+                        Ok(Action::PrefixWrite { binding, handle: handle.clone(), bytes: bytes(line, data)?,
+                            limit: bounded(line, limit, usize::MAX)?, buffered: name == "bufferWrite" })
+                    }
+                    ("flushHandle", [Value::String(handle)]) if handles.contains(handle.as_str()) => {
+                        Ok(Action::FlushHandle { binding, handle: handle.clone() })
+                    }
+                    ("syncFile", [Value::String(handle)]) if handles.contains(handle.as_str()) => {
+                        Ok(Action::SyncFile { binding, handle: handle.clone() })
+                    }
                     ("closeHandle", [Value::String(handle)]) if handles.contains(handle.as_str()) => {
                         Ok(Action::CloseHandle { binding, handle: handle.clone() })
                     }
@@ -467,6 +541,8 @@ fn add_schedule(case: &mut Case, header: Line<'_>, body: &[Line<'_>]) -> Result<
                 ("advance", []) => Ok(Action::Advance),
                 ("correctWall", [timestamp]) => Ok(Action::CorrectWall(signed(line, timestamp)?)),
                 ("restart", []) => Ok(Action::Restart),
+                ("powerLoss", []) => Ok(Action::PowerLoss),
+                ("syncDirectory", []) => Ok(Action::SyncDirectory),
                 ("acknowledge", [Value::String(binding)]) if bindings.contains(binding.as_str()) => {
                     Ok(Action::Acknowledge(binding.clone()))
                 }
@@ -523,6 +599,9 @@ fn assertion(case: &Case, line: Line<'_>) -> Result<Check, String> {
         }
     };
     if line.word(1) == "is" && line.tokens.len() == 3 {
+        if line.word(2) == "Crashed" {
+            return Ok(Check::Crashed(known(line.name(0)?)?));
+        }
         let expected = match line.word(2) {
             "Ok" => Ok(()),
             "Err" => Err(None),
@@ -571,6 +650,14 @@ fn state_check(expr: Line<'_>, line: Line<'_>) -> Result<StateCheck, String> {
     let expected = expr.tail(end + 1);
     match (name, args.as_slice(), expected.tokens.len()) {
         ("file", [Value::String(path)], 1) => Ok(StateCheck::File {
+            path: path.clone(),
+            expected: if expected.word(0) == "None" {
+                None
+            } else {
+                Some(expected.literal(0)?)
+            },
+        }),
+        ("durableFile", [Value::String(path)], 1) => Ok(StateCheck::DurableFile {
             path: path.clone(),
             expected: if expected.word(0) == "None" {
                 None

@@ -1,5 +1,9 @@
 # Language capability matrix
 
+The [seven-workload gate](programs.md#what-to-build-and-measure) uses this
+probe with application fixtures and enforces expectations alongside the
+runtime, proof and editor tests.
+
 Run from the repository root with Python 3.11+ and a native Rust compiler:
 
 ```sh

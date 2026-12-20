@@ -25,6 +25,8 @@ pub enum IoError {
     RootedChild,
     DiskFull,
     Closed,
+    Protocol,
+    TimedOut,
 }
 
 impl IoError {
@@ -45,6 +47,8 @@ impl IoError {
             Self::RootedChild => "rooted_child",
             Self::DiskFull => "disk_full",
             Self::Closed => "closed",
+            Self::Protocol => "protocol",
+            Self::TimedOut => "timed_out",
         }
     }
 }
@@ -127,6 +131,7 @@ pub(crate) enum Kind {
     Transition(Arc<Kind>),
     NativeString,
     Path,
+    NetHandle,
 }
 
 impl Kind {
@@ -175,6 +180,7 @@ impl Kind {
                 | Self::Transition(_)
                 | Self::NativeString
                 | Self::Path
+                | Self::NetHandle
         )
     }
 
@@ -280,6 +286,7 @@ impl fmt::Display for Kind {
             Self::Transition(state) => write!(f, "Transition {}", state.type_argument()),
             Self::NativeString => f.write_str("NativeString"),
             Self::Path => f.write_str("Path"),
+            Self::NetHandle => f.write_str("NetHandle"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
@@ -322,6 +329,7 @@ pub(crate) enum Scalar {
     OwnedFile(u64, u64),
     NativeString(Arc<OsStr>),
     Path(Arc<OsStr>),
+    NetHandle((u64, u64)),
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
@@ -484,6 +492,7 @@ impl fmt::Display for Scalar {
             Self::OwnedFile(..) => f.write_str("<owned file>"),
             Self::NativeString(_) => f.write_str("<native string>"),
             Self::Path(_) => f.write_str("<path>"),
+            Self::NetHandle(_) => f.write_str("<network handle>"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
             Self::Transition { stop, state } => {

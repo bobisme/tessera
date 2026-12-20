@@ -1820,6 +1820,47 @@ a new open sees the replacement. When a callback propagates
 `CommitDurabilityUnknown`, any enclosing scope's cleanup error is secondary
 to that failure.
 
+### Run the single-writer store
+
+[`persistent-store.tes`](examples/persistent-store.tes) stores string keys
+and values in one UTF-8 JSON object. `get` returns `Found(value)` or
+`Missing`. `put` validates the whole existing object, updates one key,
+encodes the complete next map, and returns `Saved` only after
+`replaceFileAtomic` succeeds. Invalid JSON, duplicate keys, non-string
+values and documents outside the standard JSON limits are rejected.
+Use an existing store file; initialize a new one with `{}`.
+
+Use the example launcher to bind a supported directory and exact file
+grants. In a fresh directory on a supported local Linux filesystem:
+
+```sh
+mkdir demo-store
+printf '%s\n' '{"x":"1"}' > demo-store/store.json
+cargo run --example persistent_store -- demo-store store.json put x 2
+cargo run --example persistent_store -- demo-store store.json get x
+```
+
+Keep writers serialized outside the application: concurrent puts can
+read the same old map and overwrite each other's changes. If `put`
+returns `Replace(CommitDurabilityUnknown)`, it did not acknowledge the
+write. A subsequent `get` reports the visible version at the time it
+opens the file.
+
+Run the same Tessera entry against the virtual `files/2` provider:
+
+```sh
+tessera sim examples/persistent-store.tes --json
+cargo test --offline --test persistent_store --test replay --test replay_regression
+```
+
+The store scenarios update synthetic `x` from `"1"` to `"2"`. They check
+that a short temporary write followed by disk full preserves `"1"` across
+restart and removes the temporary, that a directory-sync failure can
+recover either complete version according to the chosen model, and that
+an acknowledged update recovers `"2"` after power loss. The tests also
+replay the store entry's interrupted replacement and run the
+[F17 strict replay and reviewed regression](notes/observability/replay.md#propose-and-review-a-synthetic-regression).
+
 To observe ordered effects from a Rust host, create an authorized
 [`observe::effects::EffectTrace`](notes/observability/collection.md#ordered-effects-and-simulation)
 and attach it with `EffectBindings::with_trace`. Read the pending metadata
@@ -2021,6 +2062,29 @@ handles, discards pending timers and starts a new epoch at the next
 See the [native F17 fixture](tests/fixtures/simulation/f17-read.tes) for
 the seven transition records of a failed preservation check.
 
+Select `files/2` to test visible and durable state independently.
+Enable atomic replacement with `sim.atomicRename("persists_on_directory_sync")`
+or `"persists_on_rename"`. A replacement fault uses the same task and
+occurrence selector as other faults, with a `with({...})` script:
+
+```tessera
+  fault
+    next replaceFileAtomic("checkpoint") with({"writes":[{"limit":1}],"crash":{"crash":"power_loss","point":"after_rename"}})
+```
+
+Write steps accept `{"limit":N}`, `"interrupted"` or `"disk_full"`.
+`"fail_directory_sync": true` models uncertain durability after rename.
+`outcome is Crashed` permits the harness to continue after an injected
+crash without manufacturing a returned result. `sim.powerLoss()` runs
+recovery explicitly; `sim.durableFile(path)` inspects durable text.
+Use `sim.writePrefix(handle, bytes, limit)` or
+`sim.bufferWrite(handle, bytes, limit)` to get the accepted byte count.
+`sim.flushHandle(handle)` publishes buffered bytes, `sim.syncFile(handle)`
+persists visible bytes, and `sim.syncDirectory()` persists name mappings.
+Replacement coverage reports which scripts reached dispatch, crashed at
+their configured checkpoint, recovered and subsequently retried successfully.
+See the [files/2 scenarios](tests/fixtures/simulation/files-v2.tes).
+
 Exploration takes a Cartesian product of consecutive seeds, ascending
 optional-fault masks and declared schedules, up to 256 trials per case.
 The default runs the declared seed (or zero), mask zero and the first
@@ -2036,8 +2100,8 @@ operation on the same resource, and separately any later process restart,
 with their event and task identifiers. These observations do not establish
 state preservation; use scenario assertions for that.
 
-Add `--suggest-faults` to explore review-only proposals. It tries unselected
-optional faults and generates supported fault rules for operations reached in
+Add `--suggest-faults` to explore review-only I/O error proposals. It tries
+unselected optional I/O errors and generates supported fault rules for operations reached in
 the baseline. Each proposal identifies its seed, schedule and fault mask,
 any new selector to add, the observed fault and any recovery hits, and the
 scenario verdict. It re-executes reduced fault masks to remove optional
@@ -2048,6 +2112,37 @@ command's exit status.
 
 Exit status is 0 for passing trials, 1 for a failure, and 2 if there were
 only passing and budget-limited trials with at least one inconclusive result.
+
+### Run the bounded HTTP service workload
+
+The [example service](examples/packages/http-service/src/service.tes) uses a
+pure handler that accepts up to 64 UTF-8 bytes. It returns 200 and the document's
+top-level JSON kind, or 400 for invalid JSON. Its event loop admits four active
+connections and 16 waiting connections. A transport must pause accept at
+capacity and report read, handler, write and timer events. The service emits
+worker assignments and close commands, leaving byte buffers with the transport.
+
+```sh
+echo '[[123,125]]' | tessera run examples/packages/http-service -
+echo '20' | tessera run examples/packages/http-service/src/workload.tes -
+cargo test --offline --test http_service
+```
+
+The first command handles `{}`. The second runs a deterministic workload in
+memory, with the first request body withheld for 20 ticks. It reports queue
+time, body wait and handler time separately without recording request bodies.
+It schedules two ticks for each handler. See the
+[workload measurements](notes/investigations/bn-2og1/report.md) for the baseline
+and two body withholding schedules.
+
+The [single-connection worker](examples/packages/http-service/src/worker.tes)
+uses `std.net` and `std.http` with a task deadline. The embedding supplies a
+transport, an exact listen grant, and the monotonic clock and timer grants.
+The worker owns its listener and reply throughout the exchange. The tests
+bind an in-memory transport, exercise the real HTTP framing and verify
+cleanup before the task joins. Four-worker saturation and FIFO wait are
+exercised by the event driver because the transport is synchronous and
+task-owned handles cannot cross task boundaries.
 
 ### Run untrusted scalar code
 
@@ -2183,6 +2278,74 @@ time operations need no clock grants. Time operations currently run in
 the ordered interpreter; native kernels do not execute them. Integration
 suites can use pure time operations, but their virtual file and output
 provider does not bind clocks.
+
+## Bind scoped TCP and HTTP
+
+The ordered scalar interpreter exposes `std.net` and `std.http` to Rust
+embedders. Bind a `NetworkTransport` with `EffectBindings::with_network`.
+The stock CLI does not bind a network transport. `tessera effects PATH`
+and `tessera plan PATH --explain` show possible network operations, and a
+missing transport fails preflight.
+
+Resolve, connect and listen use independent, exact allowlists. Every
+operator, package and delegated grant set must allow an operation. For
+example, the following optional package ceiling allows one named HTTP
+destination and one numeric TCP listener:
+
+```toml
+[grants]
+net_resolve = [{ host = "fixture.test", port = 8080 }]
+net_connect = [{ scheme = "http", host = "fixture.test", endpoint = "127.0.0.1:8080" }]
+net_listen = ["127.0.0.1:8081"]
+```
+
+Rust exposes corresponding `.net_resolve(ResolveTarget)`,
+`.net_connect(ConnectTarget)` and `.net_listen(SocketAddr)` methods.
+Resolve grants use canonical DNS names or numeric IPs. Connect grants
+include scheme, host and numeric endpoint (including port). Direct TCP
+uses `ConnectTarget::tcp`; IP-literal HTTP needs no resolution grant.
+Every HTTP redirect is checked anew, and the adapter verifies the
+actual peer before writing. A listener and every accepted connection
+must have the granted local address. `LoopbackTransport` supports
+loopback TCP and cleartext HTTP with an explicit static host map.
+An embedding that supplies HTTPS must authenticate the URL host using
+its TLS transport.
+
+`std.net` provides `resolve`, `connect`, `listen`, `accept`, `read`,
+`write` and `close`. `net.stream` operations use the originating connect
+or listen grant. `NetHandle` is scoped to one invocation; aliases share
+the same resource, and all remaining resources close at the end of the
+run. `parMap` callbacks cannot capture or receive network handles,
+including handles inside another value.
+A successful positive-size read returns up to 8 KiB, or empty at
+EOF. Failed writes close the connection because a prefix may already
+have reached the peer.
+
+Child tasks need the inherited capability as well as the endpoint grant:
+`net.resolve`, `net.connect`, or `net.listen` as appropriate, and
+`net.stream` together with the originating endpoint right for stream I/O.
+HTTP checks these rights again for each redirect. Sockets opened inside a
+task scope close on exit or cancellation; a child cannot capture a network
+handle, pass it through a channel, or return one to its parent.
+
+`std.http.get(url, maxBytes)` returns `⟨status, body⟩`. It sends only GET
+and follows up to four redirects. For a server, use `std.net.listen`
+and `std.net.accept`, then `std.http.receive(connection, maxBytes)` to
+consume the connection and obtain `⟨method, target, body, reply⟩`.
+`std.http.respond(reply, status, body)` consumes the reply handle even
+if a write fails. It completes short writes in order and closes the
+connection; there is no second response on that connection.
+
+The HTTP adapter uses `ureq-proto` for HTTP/1.x framing. It supports one
+exchange per connection, with no upgrades, decompression, or
+`Expect: 100-continue`. It bounds headers to 8 KiB, bodies to the supplied
+limit (at most 1 MiB), and wire framing overhead separately. Socket
+operations use two-second deadlines; the GET deadline covers the entire
+redirect chain. A task driven by a deadline uses the shorter remaining
+budget. The synchronous transport must honor that budget; task cancellation
+is cooperative. Errors such as `Denied`, `LimitExceeded`, `Protocol` and
+`TimedOut` are ordinary `IOError` results. An embedder using the Rust
+`log` facade should leave wire-level `ureq_proto` trace logging disabled.
 
 ## Format source
 

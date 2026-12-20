@@ -1,7 +1,7 @@
 use super::{Case, ScriptedFault, Trial, Verdict};
 use crate::simulation::{
-    FaultRule, IoError, Operation, OperationOutcome, OrderedPlan, TaskId, Transition,
-    supports_fault,
+    FaultRule, IoError, Operation, OperationOutcome, OrderedPlan, ReplacementFault, TaskId,
+    Transition, supports_fault,
 };
 use serde::Serialize;
 use std::{
@@ -38,6 +38,107 @@ pub struct FaultWitness {
 pub struct RecoveryEvidence {
     pub event: usize,
     pub task: TaskId,
+}
+
+#[derive(Serialize)]
+pub struct ReplacementCoverage {
+    pub rule: ReplacementFault,
+    pub optional_bit: Option<u32>,
+    pub armed_trials: usize,
+    pub reached_trials: usize,
+    pub crashed_trials: usize,
+    pub recovered_trials: usize,
+    pub retry_succeeded_trials: usize,
+}
+
+#[derive(Serialize)]
+pub struct ReplacementObservation {
+    pub rule: ReplacementFault,
+    pub event: Option<usize>,
+    pub outcome: Option<OperationOutcome>,
+    pub recovery: Option<RecoveryEvidence>,
+    pub retry: Option<RecoveryEvidence>,
+}
+
+pub(super) fn observe_replacements<'a>(
+    rules: impl Iterator<Item = &'a ReplacementFault>,
+    transitions: &[Transition],
+) -> Vec<ReplacementObservation> {
+    rules
+        .map(|rule| {
+            let operation = Operation::ReplaceFileAtomic(rule.destination.clone());
+            let mut observation = ReplacementObservation {
+                rule: rule.clone(),
+                event: None,
+                outcome: None,
+                recovery: None,
+                retry: None,
+            };
+            if let Some((index, event)) = transitions.iter().enumerate().find(|(_, event)| {
+                event.task == rule.task
+                    && event.operation == operation
+                    && event.fault == Some(rule.occurrence)
+            }) {
+                observation.event = Some(event.event);
+                observation.outcome = Some(event.outcome);
+                if event.outcome == OperationOutcome::Ok {
+                    return observation;
+                }
+                let subsequent = &transitions[index + 1..];
+                observation.recovery = subsequent
+                    .iter()
+                    .find(|event| {
+                        matches!(event.operation, Operation::Restart | Operation::PowerLoss)
+                            && event.outcome == OperationOutcome::Ok
+                            && event.task > rule.task
+                    })
+                    .map(Into::into);
+                observation.retry = subsequent
+                    .iter()
+                    .find(|event| {
+                        event.operation == operation && event.outcome == OperationOutcome::Ok
+                    })
+                    .map(Into::into);
+            }
+            observation
+        })
+        .collect()
+}
+
+pub(super) fn summarize_replacements(
+    faults: &[super::ScriptedReplacement],
+    trials: &[Trial],
+) -> Vec<ReplacementCoverage> {
+    let key = |rule: &ReplacementFault| (rule.task, rule.destination.clone(), rule.occurrence);
+    let mut totals = faults
+        .iter()
+        .map(|fault| ReplacementCoverage {
+            rule: fault.rule.clone(),
+            optional_bit: fault.optional_bit,
+            armed_trials: 0,
+            reached_trials: 0,
+            crashed_trials: 0,
+            recovered_trials: 0,
+            retry_succeeded_trials: 0,
+        })
+        .collect::<Vec<_>>();
+    let indices = totals
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (key(&row.rule), index))
+        .collect::<BTreeMap<_, _>>();
+    for observation in trials.iter().flat_map(|trial| &trial.armed_replacements) {
+        let row = &mut totals[indices[&key(&observation.rule)]];
+        row.armed_trials += 1;
+        row.reached_trials += usize::from(observation.event.is_some());
+        row.crashed_trials += usize::from(matches!(
+            observation.outcome,
+            Some(OperationOutcome::Crashed(_))
+        ));
+        row.recovered_trials += usize::from(observation.recovery.is_some());
+        row.retry_succeeded_trials += usize::from(observation.retry.is_some());
+    }
+    totals
 }
 
 impl From<&Transition> for RecoveryEvidence {

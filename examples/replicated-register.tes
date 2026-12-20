@@ -1,0 +1,41 @@
+pub type Register ← ⟨version: Int ∥ value: String⟩
+pub type RegisterError ← ConflictingVersion(Int) | UnknownReplica(Int)
+
+pub type Replicas ← ⟨a: Register ∥ b: Register ∥ c: Register⟩
+pub type Delivery ← ⟨replica: Int ∥ incoming: Register⟩
+pub type Convergence ← Converged | ConvergenceViolation | DeliveryAssumptionUnmet
+pub type Observation ← ⟨versions: Vec Int 3 ∥ convergence: Convergence⟩
+
+monotone(local, updated) : Register × Result Register RegisterError → Bool ←
+  match updated
+    Ok(next) → next.version ≥ local.version
+    Err(error) → true
+
+receive(local, incoming)
+  : Register × Register → Result Register RegisterError
+  spec
+    ensures monotone(local, result)
+  ←
+    if incoming.version = local.version ∧ incoming.value ≠ local.value
+      then Err(ConflictingVersion(incoming.version))
+      else Ok(if incoming.version > local.version then incoming else local)
+
+deliver(replicas, delivery) : Replicas × Delivery → Result Replicas RegisterError ←
+  target ← delivery.replica
+  valid ← (if 0 ≤ target < 3 then Ok(()) else Err(UnknownReplica(target)))?
+  local ← if target = 0 then replicas.a else if target = 1 then replicas.b else replicas.c
+  next ← receive(local, delivery.incoming)?
+  updated ← ⟨a: if target = 0 then next else replicas.a ∥ b: if target = 1 then next else replicas.b ∥ c: if target = 2 then next else replicas.c⟩
+  Ok(updated)
+
+sameWrite(local, latest) : Register × Register → Bool ←
+  local.version = latest.version ∧ local.value = latest.value
+
+main(initial, latest, deliveries, deliveryOpportunity)
+  : Register × Register × Seq Delivery × Bool → Result Observation RegisterError
+  ←
+    replicas ← tryFold(deliver, ⟨a: initial ∥ b: initial ∥ c: initial⟩, deliveries)?
+    versions ← [replicas.a.version,replicas.b.version,replicas.c.version]
+    converged ← sameWrite(replicas.a, latest) ∧ sameWrite(replicas.b, latest) ∧ sameWrite(replicas.c, latest)
+    convergence ← if converged then Converged else if deliveryOpportunity then ConvergenceViolation else DeliveryAssumptionUnmet
+    Ok(⟨versions: versions ∥ convergence: convergence⟩)

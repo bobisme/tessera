@@ -333,7 +333,7 @@ pub(super) fn sorted_json(value: &Scalar) -> Value {
         Transition { stop, state } => {
             json!({ if *stop { "Stop" } else { "Continue" }: sorted_json(state) })
         }
-        NativeString(_) | Path(_) => {
+        NativeString(_) | Path(_) | NetHandle(_) => {
             unreachable!("native values do not have a JSON representation")
         }
         Map(entries) => Value::Array(

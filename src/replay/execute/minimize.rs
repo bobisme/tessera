@@ -30,7 +30,10 @@ pub struct MinimizeReport {
 pub fn minimize(recording: &Recording) -> Result<(MinimizeReport, Recording), MinimizeRefusal> {
     let verified =
         admit(recording, Mode::Strict).map_err(|_| MinimizeRefusal::InsufficientRecording)?;
-    if !verified.inputs.choices.is_object() {
+    if !matches!(
+        super::decode_required(&verified.inputs.choices, &[]),
+        Ok(super::Choices::Incident(_))
+    ) {
         return Err(MinimizeRefusal::UnsupportedObligation);
     }
     let original = reexecute(recording, None, Mode::Strict);

@@ -298,7 +298,7 @@ impl Plan {
                     )
                 })?;
                 let (_, file) = run.tasks.channels.owned(first, &actor.path)?;
-                return match provider.file_operation(|| file.file.read_up_to(count)) {
+                return match provider.read_file(file.file.as_mut(), count) {
                     Ok(bytes) => Ok(Scalar::ok(Scalar::Bytes(bytes.into()))),
                     Err(error) => resources::provider_error(step, "readFile", error),
                 };
@@ -401,7 +401,7 @@ impl Plan {
                         "blocking channel operations require a direct child statement or a scope owner",
                     ).into());
                 }
-                if !self.task_turn::<RECORD>(scope, run, record) {
+                if !self.task_turn::<RECORD>(scope, run, record)? {
                     return Err(deadlock(op.name()).into());
                 }
                 run.tasks.check_cancelled()?;

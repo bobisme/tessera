@@ -381,7 +381,7 @@ Three applications guide the next design decisions:
 | Persistent store | [Deterministic simulation](notes/language/systems.md#deterministic-simulation) of failed writes and restarts. Turn a sufficiently complete [execution trace](notes/observability/replay.md) into a regression test without touching live files. |
 | Shakespeare training driver | Reusable functions, structured parameters, explicit random streams and checkpoints. [Built-in observability](notes/observability/README.md) should explain a run without forcing every intermediate tensor into memory. |
 
-The [language design index](notes/language/README.md) connects these proposals to [seven application reviews](notes/language/programs.md), including native testing, coverage and replay. The implementation is still experimental.
+The [language design index](notes/language/README.md) connects these proposals to [seven application reviews](notes/language/programs.md). Run the [workload gates](notes/language/programs.md#what-to-build-and-measure) to check the executable examples, expected diagnostics, cross-package proof, editor integration and CPU checkpoint resume. The implementation is still experimental.
 
 ## Scope and further reading
 

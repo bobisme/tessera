@@ -5,10 +5,12 @@ pub use self.collections
 pub use self.crypto
 pub use self.env
 pub use self.fs
+pub use self.http
 pub use self.io
 pub use self.json
 pub use self.linalg
 pub use self.math
+pub use self.net
 pub use self.nn
 pub use self.observe
 pub use self.path

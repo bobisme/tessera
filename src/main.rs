@@ -997,6 +997,11 @@ fn build_native(
             eprintln!("Selected {plan:?} for {} training elements", xs.len());
         }
         graph.linked_rust_for(plan, &linked)?
+    } else if graph.scalar_inputs() {
+        // Scalar lowering rejects interpreter-only operations before emitting Rust.
+        graph
+            .linked_rust_for(tessera::composite::NativePlan::Auto, &linked)
+            .map_err(unsupported)?
     } else {
         graph.linked_rust_for(tessera::composite::NativePlan::Auto, &linked)?
     };

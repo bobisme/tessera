@@ -1,5 +1,7 @@
 //! State machine shared by the scalar interpreter and task drivers.
+use crate::simulation::Timer;
 use crate::{ExecutionFailure, FailureClass};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt,
@@ -13,10 +15,16 @@ pub(crate) struct Wait {
     pub(crate) send: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Path(Vec<u64>);
+/// A stable task identity: zero-based child ordinals from the root.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Path(Vec<u64>);
 
 impl Path {
+    pub fn ordinals(&self) -> &[u64] {
+        &self.0
+    }
+
     pub(crate) fn child(&self, ordinal: u64) -> Option<Self> {
         if self.0.len() >= 64 {
             return None;
@@ -43,6 +51,7 @@ pub(crate) struct Ticket(pub(crate) u64, pub(crate) usize);
 enum State<J, V> {
     Ready(J),
     Waiting(J, Wait),
+    Sleeping(J, Timer),
     Running { cancel: bool },
     Finished(Option<V>),
     Joined,
@@ -58,6 +67,7 @@ pub(crate) struct Scope<J, V> {
     owner: Path,
     children: Vec<Child<J, V>>,
     ready: VecDeque<usize>,
+    cancelled_timers: Vec<Timer>,
     primary: Option<(Path, ExecutionFailure)>,
     secondary: BTreeMap<Path, ExecutionFailure>,
 }
@@ -69,6 +79,7 @@ impl<J, V> Scope<J, V> {
             owner,
             children: Vec::new(),
             ready: VecDeque::new(),
+            cancelled_timers: Vec::new(),
             primary: None,
             secondary: BTreeMap::new(),
         }
@@ -94,17 +105,47 @@ impl<J, V> Scope<J, V> {
 
     pub(crate) fn next(&mut self) -> Option<(usize, Path, J)> {
         while let Some(slot) = self.ready.pop_front() {
-            let child = &mut self.children[slot];
-            if matches!(child.state, State::Ready(_)) {
-                let State::Ready(job) =
-                    std::mem::replace(&mut child.state, State::Running { cancel: false })
-                else {
-                    unreachable!()
-                };
-                return Some((slot, child.path.clone(), job));
+            if let Some(job) = self.take_ready(slot) {
+                return Some(job);
             }
         }
         None
+    }
+
+    pub(crate) fn runnable(&self) -> Vec<(Path, usize)> {
+        let mut runnable: Vec<_> = self
+            .children
+            .iter()
+            .enumerate()
+            .filter(|(_, child)| matches!(child.state, State::Ready(_)))
+            .map(|(slot, child)| (child.path.clone(), slot))
+            .collect();
+        runnable.sort_unstable();
+        runnable
+    }
+
+    pub(crate) fn has_runnable(&self) -> bool {
+        self.children
+            .iter()
+            .any(|child| matches!(child.state, State::Ready(_)))
+    }
+
+    pub(crate) fn take_runnable(&mut self, slot: usize) -> (usize, Path, J) {
+        self.ready.retain(|&ready| ready != slot);
+        self.take_ready(slot).expect("selected runnable child")
+    }
+
+    fn take_ready(&mut self, slot: usize) -> Option<(usize, Path, J)> {
+        let child = &mut self.children[slot];
+        if !matches!(child.state, State::Ready(_)) {
+            return None;
+        }
+        let State::Ready(job) =
+            std::mem::replace(&mut child.state, State::Running { cancel: false })
+        else {
+            unreachable!()
+        };
+        Some((slot, child.path.clone(), job))
     }
 
     pub(crate) fn park(&mut self, slot: usize, job: J, wait: Wait) {
@@ -118,6 +159,37 @@ impl<J, V> Scope<J, V> {
         assert!(matches!(child.state, State::Running { cancel: false }));
         child.state = State::Ready(job);
         self.ready.push_back(slot);
+    }
+
+    pub(crate) fn sleep(&mut self, slot: usize, job: J, timer: Timer) {
+        let child = &mut self.children[slot];
+        assert!(matches!(child.state, State::Running { cancel: false }));
+        child.state = State::Sleeping(job, timer);
+    }
+
+    pub(crate) fn wake_timers(&mut self, timers: &[Timer]) {
+        for (slot, child) in self.children.iter_mut().enumerate() {
+            if matches!(&child.state, State::Sleeping(_, timer) if timers.binary_search(timer).is_ok())
+            {
+                let State::Sleeping(job, _) =
+                    std::mem::replace(&mut child.state, State::Finished(None))
+                else {
+                    unreachable!()
+                };
+                child.state = State::Ready(job);
+                self.ready.push_back(slot);
+            }
+        }
+    }
+
+    pub(crate) fn take_cancelled_timers(&mut self) -> Vec<Timer> {
+        std::mem::take(&mut self.cancelled_timers)
+    }
+
+    pub(crate) fn sleeping(&self) -> bool {
+        self.children
+            .iter()
+            .any(|child| matches!(child.state, State::Sleeping(..)))
     }
 
     pub(crate) fn wake(&mut self, mut ready: impl FnMut(Wait) -> bool) {
@@ -137,7 +209,7 @@ impl<J, V> Scope<J, V> {
     pub(crate) fn waiting(&self) -> bool {
         self.children
             .iter()
-            .any(|child| matches!(child.state, State::Waiting(..)))
+            .any(|child| matches!(child.state, State::Waiting(..) | State::Sleeping(..)))
     }
 
     pub(crate) fn cancelled(&self, slot: usize) -> bool {
@@ -175,16 +247,24 @@ impl<J, V> Scope<J, V> {
 
     pub(crate) fn cancel_all(&mut self) {
         for child in &mut self.children {
-            Self::request_cancel(child);
+            if let Some(timer) = Self::request_cancel(child) {
+                self.cancelled_timers.push(timer);
+            }
         }
     }
 
-    fn request_cancel(child: &mut Child<J, V>) {
+    fn request_cancel(child: &mut Child<J, V>) -> Option<Timer> {
         match &mut child.state {
             State::Ready(_) | State::Waiting(..) => child.state = State::Finished(None),
+            State::Sleeping(_, timer) => {
+                let timer = *timer;
+                child.state = State::Finished(None);
+                return Some(timer);
+            }
             State::Running { cancel } => *cancel = true,
             State::Finished(_) | State::Joined => {}
         }
+        None
     }
 
     fn owned_child(
@@ -213,9 +293,15 @@ impl<J, V> Scope<J, V> {
         ticket: Ticket,
     ) -> Result<Option<Path>, ExecutionFailure> {
         let child = self.owned_child(owner, ticket, "cancel")?;
-        let stopped = matches!(child.state, State::Ready(_) | State::Waiting(..));
-        Self::request_cancel(child);
-        Ok(stopped.then(|| child.path.clone()))
+        let stopped = matches!(
+            child.state,
+            State::Ready(_) | State::Waiting(..) | State::Sleeping(..)
+        )
+        .then(|| child.path.clone());
+        if let Some(timer) = Self::request_cancel(child) {
+            self.cancelled_timers.push(timer);
+        }
+        Ok(stopped)
     }
 
     pub(crate) fn join_ready(

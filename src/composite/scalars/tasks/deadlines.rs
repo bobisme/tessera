@@ -1,9 +1,9 @@
 use super::super::{Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
-use crate::modules::{ChannelOp, EffectBindings, Instant, ProviderError};
+use crate::modules::{ChannelOp, EffectBindings, Instant, ProviderError, SocketDeadline};
 use crate::observe::coverage::ScalarEvent;
 use crate::task::Ticket;
 use crate::{ExecutionFailure, FailureClass};
-use std::cmp::Ordering;
+use std::{cmp::Ordering, time};
 
 impl ChannelOp {
     pub(super) fn deadline_kind(self, input: &Kind, deadline: &Kind) -> Result<Kind, String> {
@@ -49,23 +49,29 @@ fn sample(
     provider: &mut EffectBindings<'_>,
     step: &Step,
     deadline: &Instant,
-) -> Result<Ordering, Exit> {
+) -> Result<(Ordering, Option<SocketDeadline>), Exit> {
     provider
         .require_task_timer()
         .map_err(|error| timer_error(step, error))?;
+    let host_sample = (!provider.schedules_tasks()).then(time::Instant::now);
     let now = provider
         .monotonic_now()
         .map_err(|error| timer_error(step, error))?;
     let reached = now
         .reached(deadline)
         .map_err(|error| resources::at(step, step.op.name(), error))?;
-    Ok(if !reached {
+    let ordering = if !reached {
         Ordering::Less
     } else if now == *deadline {
         Ordering::Equal
     } else {
         Ordering::Greater
-    })
+    };
+    let io_deadline = host_sample
+        .map(|sample| SocketDeadline::new(deadline.clone(), &now, sample))
+        .transpose()
+        .map_err(|error| resources::at(step, step.op.name(), error))?;
+    Ok((ordering, io_deadline))
 }
 
 impl Plan {
@@ -96,7 +102,7 @@ impl Plan {
             _ => unreachable!("checked deadline operation"),
         };
         let provider = run.provider.as_deref_mut().expect("clock bindings");
-        let mut time = sample(provider, step, &deadline)?;
+        let (mut time, mut io_deadline) = sample(provider, step, &deadline)?;
         if matches!(op, ChannelOp::DrainUntil) {
             let id = channel.unwrap();
             self.channel_operation::<RECORD>(index, ChannelOp::CloseSend, None, run, record)?;
@@ -108,7 +114,7 @@ impl Plan {
                     unreachable!("buffered message");
                 };
                 values.push(value.as_ref().clone());
-                time = sample(run.provider.as_deref_mut().unwrap(), step, &deadline)?;
+                (time, _) = sample(run.provider.as_deref_mut().unwrap(), step, &deadline)?;
             }
             let timed_out = run.tasks.channels.open[&id].fifo.pending();
             self.channel_operation::<RECORD>(index, ChannelOp::CloseReceive, None, run, record)?;
@@ -154,19 +160,36 @@ impl Plan {
                 };
                 return Ok(outcome(value, !winner, ready && time.is_eq()));
             }
+            if let (Some(inner), Some(outer)) = (&mut io_deadline, &run.tasks.network_deadline) {
+                inner
+                    .intersect(outer)
+                    .map_err(|error| resources::at(step, op.name(), error))?;
+            }
             let inserted = run.tasks.timed_scopes.insert(scope);
-            let ran = self.task_turn::<RECORD>(scope, run, record);
+            let previous = std::mem::replace(&mut run.tasks.network_deadline, io_deadline);
+            let ran = self.dispatch_task::<RECORD>(scope, true, Some(&deadline), run, record);
+            run.tasks.network_deadline = previous;
             if inserted {
                 run.tasks.timed_scopes.remove(&scope);
             }
+            let ran = ran?;
             run.tasks.check_cancelled()?;
-            let provider = run.provider.as_deref_mut().unwrap();
             if !ran {
-                provider
-                    .sleep_until(&deadline)
-                    .map_err(|error| timer_error(step, error))?;
+                let provider = run.provider.as_deref_mut().unwrap();
+                if provider.schedules_tasks() {
+                    self.virtual_sleep::<RECORD>(
+                        crate::simulation::SleepRequest::Until(deadline.clone()),
+                        step,
+                        run,
+                        record,
+                    )?;
+                } else {
+                    provider
+                        .sleep_until(&deadline)
+                        .map_err(|error| timer_error(step, error))?;
+                }
             }
-            time = sample(provider, step, &deadline)?;
+            (time, io_deadline) = sample(run.provider.as_deref_mut().unwrap(), step, &deadline)?;
             if !ran && time.is_lt() {
                 return Err(ExecutionFailure::new(
                     FailureClass::HostAbort,

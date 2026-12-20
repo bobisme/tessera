@@ -256,6 +256,14 @@ fn blocks(toks: &[Vec<Token>], tree: &Tree<'_>) -> Vec<(Block, usize, usize)> {
             Some(t) if t.text == "use" => Block::Import,
             Some(t) if t.text == "type" || opaque_type(line) => Block::Type,
             Some(t) if matches!(t.text, "test" | "property") => Block::Test,
+            // Scenario directives and run bindings belong to the simulation harness.
+            Some(t)
+                if h == 0
+                    && t.text == "sim"
+                    && line.get(1).is_some_and(|t| t.kind == Lex::Text) =>
+            {
+                Block::Other
+            }
             Some(t) if h == 0 && matches!(t.text, "requires" | "ensures") && !arrow => {
                 Block::Header
             }

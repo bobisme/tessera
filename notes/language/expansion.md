@@ -115,7 +115,9 @@ use the received handle or the `Err` payload, never the original alias.
 Closing reception joins and releases queued files. The scope joins
 outstanding work and releases other owned files in reverse acquisition
 order. The file loan from `withFile` cannot be moved or captured by `spawn`.
-The virtual scheduler does not yet admit `std.task` programs.
+The [virtual scheduler](systems.md#virtual-task-scheduling) can run these
+scopes and replay their dispatch choices. Use `virtual-monotonic/1` for
+sleep and deadlines. Scalar replay artifacts still exclude task scopes.
 
 The CPU interpreter exposes absolute monotonic deadlines to scope owners:
 

@@ -296,7 +296,7 @@ pub(crate) fn lower_scalars<'a>(
     parser.linked_types = Some(linked);
     parser.scalar_result = Some(result);
     parser.track_scalar_effects =
-        hosts.is_some_and(|hosts| hosts.values().any(|op| op.effect().is_some()));
+        hosts.is_some_and(|hosts| hosts.values().any(|op| op.capability().is_some()));
     if integration {
         parser.check_test_token_budget()?;
         parser.integration_calls_left = Some(crate::testing::MAX_NODES);

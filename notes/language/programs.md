@@ -1,13 +1,15 @@
 # Seven application reviews
 
-`bn-69oy` applies the proposed rules to seven programs. Code is a design
-sketch: helper names stand for application code or future library functions.
-The [reference cases](check.py) exercise small expected results in Python.
-They neither parse the sketches nor establish compiler conformance.
+The inline sketches explain the intended behavior. The
+[workload gates](#what-to-build-and-measure) exercise the linked programs
+with Tessera. The [Python reference cases](check.py) check small examples
+independently.
 
 ## 1. A statistics package
 
-Use the [two packages](modules.md) and export `mean` through `stats`.
+The [analysis consumer](../../examples/packages/analysis/src/main.tes)
+imports from [stats](../../examples/packages/stats/src/lib.tes). See the
+[module rules](modules.md) for how the package exports `mean`.
 In a consumer:
 
 ```tessera
@@ -70,6 +72,9 @@ effects with CLI launches under exact read grants.
 
 ## 3. A JSON parser
 
+Run the [JSON example](../../examples/std-json.tes) and compare it against
+the [independent corpus](../../tests/json_conformance.rs).
+
 ```tessera
 parse(input) ←
   tokens ← tokenize(input)?
@@ -108,6 +113,12 @@ Truncate the destination before writing as a deliberately broken variant:
 [F17](../observability/replay.md) should distinguish it. Test cleanup failure
 as secondary evidence. Do not put production keys or values into fixtures.
 
+[The Tessera store](../../examples/persistent-store.tes) implements this
+with a bounded JSON object of string values. Its embedded `files/2`
+scenarios exercise the real entry. The F17 `files/1` recording and
+reviewed synthetic regression preserve the truncation counterexample;
+the store's separate acknowledgment check rejects a successful no-op.
+
 ## 5. A concurrent HTTP service
 
 ```tessera
@@ -127,6 +138,11 @@ Timeout races must produce at most one committed response; after a partial
 write close the connection instead of sending a second status. On shutdown
 join workers and release buffers. Distinguish queue latency from handler
 time and omit bodies from traces.
+
+The [Tessera example](../../examples/packages/http-service/src/service.tes)
+exposes the pure handler and the admission and response event loop.
+See [the simulated workload](../../GUIDE.md#run-the-bounded-http-service-workload)
+for reproducing the saturation and timing checks.
 
 ## 6. A simulated replicated register
 
@@ -149,7 +165,36 @@ Record the schedule, partition and seed. Reduce the case and check that the
 same convergence assertion fails. If the model permits indefinite loss,
 report the unmet fairness assumption instead of claiming a protocol bug.
 
+Run the [replicated register example](../../examples/replicated-register.tes)
+against `network/1` and the virtual scheduler with
+`cargo test --offline --test replicated_register`. The
+[input fixtures](../../tests/fixtures/simulation/replicated-register.json)
+store seeds and delivery delays. The Rust driver partitions C, heals at tick 1,
+scripts the retry and faults, and records and replays the scheduler transcript.
+The Tessera entry consumes the admitted deliveries in order and checks the
+monotone-version postcondition on each merge. To replay admitted deliveries
+directly, pass `[initial, latest, deliveries, deliveryOpportunity]` as JSON
+to `tessera run examples/replicated-register.tes INPUT`. Each register has
+`version` and `value`; each delivery has `replica` (0 for A, 1 for B, 2 for C)
+and `incoming` (a register).
+
+The convergence check is at the drained tick-8 boundary and assumes the
+healed link can deliver a retry within that bound. With that opportunity,
+omitting the send is a `ConvergenceViolation` even when there are no pending
+packets. The regression runs the original and each reduction candidate with
+a fresh scheduler and world. The minimizer removes the stale copies, then
+reruns the reduced schedule and checks it against the frozen `[2,2,1]`
+fixture. Local minimality covers removal of stale copies and preserves
+the entry, convergence obligation, failure class and tick-8 boundary.
+When every retry copy is scripted to be lost, the same versions yield
+`DeliveryAssumptionUnmet`; the bounded run supplies no eventual-delivery
+guarantee, and the minimizer refuses the original.
+
 ## 7. The Shakespeare training driver
+
+The [Tessera entry](../../examples/shakespeare.tes) and
+[CPU driver](../../examples/shakespeare_train/main.rs) exercise grouped
+gradients, validation, generation and checkpoint resume.
 
 Match the responsibilities of [batched.py](../../examples/batched.py)
 and [batched.tes](../../examples/batched.tes) before replacing the driver:
@@ -196,6 +241,48 @@ CPU coverage must remain available without any GPU dependency.
 
 ## What to build and measure
 
+Run the [seven-workload gate](../../tests/workload_gates.py) from the
+repository root. It needs Python 3.11+, Rust, Git, Neovim and Lean 4.36.0
+on `PATH`, cached Cargo dependencies and a Linux host for the confined
+directory provider. The network tests use memory transports and loopback.
+
+```sh
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+python3 -B tests/workload_gates.py > target/workloads.json
+```
+
+If Lean is installed through mise, prefix the Python command with
+`mise x lean@4.36.0 --`. Use `--gpu` to request the NVIDIA backend
+differential. The default run needs no GPU. Device execution is reported
+separately from GPU lowering, with `unrun` and `hardware unavailable`
+distinct from a passing test.
+
+| Workload | What the gate runs |
+|---|---|
+| Statistics | Locked packages, module edits, a cross-package Lean selection proof and invalidation of stale evidence |
+| Word count | Whole-file and streaming CLIs, malformed Unicode, bounded reads and report round trips |
+| JSON | Tessera traversal, independent decoder comparisons and malformed input offsets |
+| Store | Restricted directory access, crash and recovery boundaries, replay, minimization and reviewed regression proposals |
+| HTTP | A simulated four-worker queue and a single worker bound to an in-memory HTTP transport |
+| Register | Partition, delivery, retry, causal replay, reduction and the permanent-loss control |
+| Training | Grouped gradients, rollback, validation and CPU checkpoint resume on test data |
+
+The JSON report identifies the binary, source dependencies, input, tool
+and policy. The unbound interpreter probes for effectful entries must fail
+on the stated line for the expected missing provider. Their provider-backed
+regressions run separately. The statistics CPU build is required; other
+native builds may explicitly report `unsupported`. A changed rejection,
+internal error, missing proof, failed editor check or failed suite exits
+nonzero. Inspect `failed_gates` and `checks` for the corresponding command
+and diagnostic. Test totals include nested Rust harness summaries.
+
+On Linux at `487c2b0`, all seven workloads passed with Lean 4.36.0.
+The 77 tool results across eight application entries (two for word count)
+and three controls included 41 acceptances, 19 expected rejections and
+17 unsupported targets. The selection proof and stale-proof regression
+both passed. GPU execution was unrun.
+
 The smallest useful chain is a library and consumer, a checked text CLI,
 then a fault-tested file replacement. Each adds one boundary: imports,
 host access, then recovery. Keep the larger four workloads as constraints
@@ -223,7 +310,8 @@ repeated annotations and external scripts. Use the same starting snapshots
 for a statistics edit, cross-package error and decoder projection change.
 Compare the first diagnostic, navigation to both conflicting arguments,
 repair and rerun. Publish actual observations separately from targets.
-These two implementation/measurement Bones remain open.
+See the [authoring baseline](../../performance/authoring/README.md) for the
+scripted workflows, participant protocol and available trials.
 
 ### Conflicts resolved by the examples
 

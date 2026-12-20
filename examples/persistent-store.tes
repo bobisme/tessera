@@ -1,0 +1,126 @@
+use std.fs (replaceFileAtomic, tryReadBytes)
+use std.json as json
+use std.json (Error as JsonError, Json)
+
+type StoreError ← Usage | Read(IOError) | InvalidJson(JsonError) | NotObject | NonTextValue(String) | Encode(JsonError) | Replace(IOError)
+type Reply ← Found(String) | Missing | Saved
+
+validateText(unit, entry) : Unit × (String, Json) → Result Unit StoreError ←
+  match entry.1
+    json.Text(_) → Ok(())
+    _ → Err(NonTextValue(entry.0))
+
+decodeStore(bytes) : Bytes → Result (Map String Json) StoreError ←
+  document ← (json.decode(bytes, json.defaults()) → mapErr(InvalidJson))?
+  match document
+    json.Object(entries) →
+      validated ← tryFold(validateText, (), mapEntries(entries))?
+      Ok(entries)
+    _ → Err(NotObject)
+
+readStore(path) : String → Result (Map String Json) StoreError ←
+  bytes ← (tryReadBytes(path, json.defaults().bytes) → mapErr(Read))?
+  decodeStore(bytes)
+
+get(path, key) : String × String → Result Reply StoreError ←
+  entries ← readStore(path)?
+  if containsKey(key, entries) then found(key, mapGet(key, entries)) else Ok(Missing)
+
+found(key, value) : String × Json → Result Reply StoreError ←
+  match value
+    json.Text(text) → Ok(Found(text))
+    _ → Err(NonTextValue(key))
+
+put(path, key, value) : String × String × String → Result Reply StoreError ←
+  entries ← readStore(path)?
+  next ← mapInsert(key, json.Text(value), entries)
+  text ← (json.encode(json.Object(next), json.defaults()) → mapErr(Encode))?
+  match replaceFileAtomic(path, encodeUtf8(text))
+    Ok(_) → Ok(Saved)
+    Err(error) → Err(Replace(error))
+
+main(command, path, key, value) : String × String × String × String → Result Reply StoreError ←
+  match command
+    _ if command = "get" → get(path, key)
+    _ if command = "put" → put(path, key, value)
+    _ → Err(Usage)
+
+sim "failed staging write preserves x after restart"
+  setup
+    sim.model("files/2")
+    sim.model("process/1")
+    sim.atomicRename("persists_on_directory_sync")
+    sim.writeFile("store.json", "{\"x\":\"1\"}")
+    sim.grantRead("store.json")
+    sim.grantWrite("store.json")
+  fault
+    next replaceFileAtomic("store.json") with({ "writes": [{"limit":1},"disk_full"] })
+  run
+    saved ← main("put", "store.json", "x", "2")
+    sim.restart()
+    recovered ← main("get", "store.json", "x", "")
+  expect
+    after replaceFileAtomic("store.json") sim.file("store.json") = "{\"x\":\"1\"}"
+    after replaceFileAtomic("store.json") sim.file(".7317-00000000000000000000000000000000") = None
+    sim.output(saved) = "⟨result: Err(Replace(DiskFull))⟩"
+    sim.output(recovered) = "⟨result: Ok(Found(\"1\"))⟩"
+    sim.durableFile("store.json") = "{\"x\":\"1\"}"
+
+sim "directory sync failure can recover x as one"
+  setup
+    sim.model("files/2")
+    sim.model("process/1")
+    sim.atomicRename("persists_on_directory_sync")
+    sim.writeFile("store.json", "{\"x\":\"1\"}")
+    sim.grantRead("store.json")
+    sim.grantWrite("store.json")
+  fault
+    next replaceFileAtomic("store.json") with({ "writes": [{"limit":1}], "fail_directory_sync": true })
+  run
+    saved ← main("put", "store.json", "x", "2")
+    sim.powerLoss()
+    recovered ← main("get", "store.json", "x", "")
+  expect
+    after replaceFileAtomic("store.json") sim.file("store.json") = "{\"x\":\"2\"}"
+    sim.output(saved) = "⟨result: Err(Replace(CommitDurabilityUnknown))⟩"
+    sim.output(recovered) = "⟨result: Ok(Found(\"1\"))⟩"
+    sim.durableFile("store.json") = "{\"x\":\"1\"}"
+
+sim "directory sync failure can recover x as two"
+  setup
+    sim.model("files/2")
+    sim.model("process/1")
+    sim.atomicRename("persists_on_rename")
+    sim.writeFile("store.json", "{\"x\":\"1\"}")
+    sim.grantRead("store.json")
+    sim.grantWrite("store.json")
+  fault
+    next replaceFileAtomic("store.json") with({ "writes": [{"limit":1}], "fail_directory_sync": true })
+  run
+    saved ← main("put", "store.json", "x", "2")
+    sim.powerLoss()
+    recovered ← main("get", "store.json", "x", "")
+  expect
+    after replaceFileAtomic("store.json") sim.file("store.json") = "{\"x\":\"2\"}"
+    sim.output(saved) = "⟨result: Err(Replace(CommitDurabilityUnknown))⟩"
+    sim.output(recovered) = "⟨result: Ok(Found(\"2\"))⟩"
+    sim.durableFile("store.json") = "{\"x\":\"2\"}"
+
+sim "acknowledged put survives power loss"
+  setup
+    sim.model("files/2")
+    sim.model("process/1")
+    sim.atomicRename("persists_on_directory_sync")
+    sim.writeFile("store.json", "{\"x\":\"1\"}")
+    sim.grantRead("store.json")
+    sim.grantWrite("store.json")
+  run
+    saved ← main("put", "store.json", "x", "2")
+    sim.acknowledge("saved")
+    sim.powerLoss()
+    recovered ← main("get", "store.json", "x", "")
+  expect
+    sim.output(saved) = "⟨result: Ok(Saved())⟩"
+    sim.acknowledged("saved") = "Ok"
+    sim.output(recovered) = "⟨result: Ok(Found(\"2\"))⟩"
+    sim.durableFile("store.json") = "{\"x\":\"2\"}"

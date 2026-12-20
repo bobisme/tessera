@@ -451,7 +451,8 @@ tessera plan examples/std-word-count.tes --primitives
 | `path`, `fs`, `io`, `cli`, `env`, `time` | Typed wrappers, buffering and recovery | Scoped capabilities for actual operations |
 | `random`, `crypto` | Reproducible numerical keys and typed provider interfaces | System seed, secure entropy and maintained libraries |
 | `test`, `sim`, `observe` | Assertions, generators, models and typed queries | Test runner, event store and simulator |
-| `net`, `http`, `task` | Protocol and structured concurrency interfaces | Future transports and scheduler |
+| `net`, `http` | Scoped TCP and bounded HTTP/1.x | [Explicit transports and grants](../../GUIDE.md#bind-scoped-tcp-and-http) |
+| `task` | Structured concurrency interfaces | Future scheduler integration |
 
 The next host-interface slice is one file-to-text program. Expose each
 runtime primitive with a typed signature, effects, supported targets and a
@@ -531,7 +532,6 @@ Each world owns a monotonic nanosecond tick, a separate wall-clock epoch,
 timers, virtual file contents and streams, explicitly provided arguments
 and environment, and deterministic resource budgets. The language can
 read the supplied process inputs when their models and grants are present.
-The world scheduler's clock and timers are still driven by the Rust harness.
 Choices use the versioned numerical key with
 separate scheduler, fault, application and diagnostics labels and
 explicit indices. A world can opt into `RandomSystemV1` for Rust calls to
@@ -546,10 +546,10 @@ pure work. Metered execution visits the selected instructions even when
 the plan has a precomputed value for them, so folding and instruction
 output cannot change when fuel runs out.
 Events charge per dispatched effect, timer insertion, timer delivery,
-wall correction, choice request, restart, acknowledgment and explicit harness
-check. Virtual time advances only when the
-harness asks to jump to the next timer, admitting all timers at that tick
-together in `(tick, source, local ordinal)` order. Exceeding a limit
+wall correction, choice request, restart or power loss, acknowledgment and explicit harness
+check. When the harness or task scheduler jumps to the next timer, all
+timers at that tick are admitted together in `(tick, source, local ordinal)`
+order. Exceeding a limit
 returns `Stop::Inconclusive`, leaving the rejected transition unapplied;
 ordinary execution errors return `Stop::Failed`. These limits do not
 measure wall-clock time or bound the cost of a single instruction.
@@ -585,6 +585,72 @@ Harness events (for example timer admission or restart) do not invoke effect
 invariants. `World::expect` records an explicit harness postcondition at a
 chosen boundary and halts the world on violation.
 
+### Virtual task scheduling
+
+`World::run` executes linked `std.task` scopes with the scalar interpreter's
+same tickets, bounded FIFO channels, grant ceilings, and owned-file cleanup.
+At `join`, a blocked owner channel operation, `yield`, or scope exit, the
+owner dispatches one runnable child of that scope. The virtual scheduler
+chooses among the sorted child spawn paths. A child returns control after a
+direct modeled operation or yield, on completion or blockage, or after 64
+direct instructions. Nested scalar control regions run within their
+instruction and remain subject to world fuel. Blocking child channel
+operations require a direct child statement; nested task scopes drive their
+own children.
+
+Use `World::task_choices()` to capture dispatches and `World::new_replay`
+to replay them against a fresh environment. Choice records include the
+index, current tick, sorted runnable paths and chosen path. A replay
+rejects a different runnable set before dispatching it. Scope deadlock is
+a checked failure. A budget stop is inconclusive; scope cleanup still
+releases owned and queued files. `ReadFilesV1` explicitly enables read
+cursors over the virtual byte snapshot at open. Each read is metered, and
+cleanup releases cursors without charging an event. `World::task_id(path)`
+maps a dispatched path to its run-local effect identity; IDs are assigned
+on first dispatch.
+
+Select `ProviderVersion::VirtualMonotonicV1` (`virtual-monotonic/1`) and
+grant monotonic reads and timers separately to use `std.time` with
+`std.task`. A direct child sleep parks that child. The scope admits due
+timers before dispatch and jumps to the next pending tick only when it
+cannot dispatch a child. A timed join or receive caps that idle jump at
+its deadline; readiness observed at the same tick wins and records `tied`.
+Cancellation removes the loser's pending timer. The monotonic domain is
+independent of wall corrections. A nested blocking child sleep requires
+a direct statement, as for a blocking channel operation.
+
+Exact scalar replay artifacts refuse task scopes. Dispatch replay in
+`World` and the causal Rust scheduler transcript below use their own
+separate contracts.
+
+`simulation::scheduler::Scheduler` drives Rust task bodies through `turn`.
+The driver evaluates one bounded instruction per callback and reports
+the next operation, yield, spawn, sleep, wait, notification or completion.
+Pure instructions can continue within a turn up to the configured quantum;
+each evaluated instruction charges world fuel. The driver holds task
+payloads and modeled state. `schedule_delivery` enqueues a notification
+for a wait key without accessing host input. `turn` reports admitted
+batches separately from task dispatches.
+
+`send_message` queues `network/1` attempts on the same clock. A future
+network attempt can advance the clock when all tasks are blocked, and a
+due attempt is admitted before a runnable task can run. Mixed batches
+order by numeric source ID; timers precede network copies from the same
+source. Queueing and admission cost one event per copy; each link or loss
+request also costs one event. The entire batch must fit the event budget
+and horizon before anything wakes.
+Delivered packets wake current waiters on the packet's key; lost and
+partitioned copies do not. Drivers receive the batch as `Turn::Admitted`.
+
+The scheduler records each dispatch's index, tick, sorted spawn paths and
+selected path, including singleton choices. `Scheduler::replay` uses these
+records to select tasks and rejects the first mismatched dispatch or unused
+choices at completion or deadlock. External-input blockage can resume
+after the driver schedules a delivery, including during replay.
+Use `Scheduler::record` and `Scheduler::replay_events` for checks that also
+cover timer requests and ordered timer/network admission batches. See
+[Rust scheduler replay](../observability/replay.md#rust-scheduler-replay).
+
 ### Virtual files and process restart
 
 Select `ProviderVersion::FilesV1` for `files/1`. Initialize exact virtual
@@ -612,11 +678,40 @@ with its original task epoch. See the [F17 fixture](../observability/replay.md#f
 for the seven recorded boundaries from the initial read through the failed
 preservation check after restart.
 
-Concurrent task scheduling, pending deliveries and replay are future
-layers over the world. The following design uses the
-[task semantics](expansion.md#concurrency) below the test harness.
+### Virtual persistence and power loss
+
+Select `ProviderVersion::FilesV2` to model buffered, visible and durable
+bytes and separate visible and durable directory mappings. If both file
+versions are listed, `FilesV2` supplies the namespace. The initial files
+are durable. Ordinary text writes and `open_truncate` update visible
+state. `World::write_prefix` accepts up to a supplied limit into visible
+data. `buffer_write` stages the accepted prefix on the handle;
+`flush_handle` publishes it. `sync_file` persists visible bytes and
+`sync_directory` persists name mappings independently. Closing or
+restarting discards unflushed buffers. `World::power_loss` also restores
+the durable bytes and mappings. Both recovery modes advance the task
+epoch, invalidate previous handles and preserve harness acknowledgments.
+
+Set `Config::atomic_rename` to `PersistsOnDirectorySync` or
+`PersistsOnRename` to enable `std.fs.rename` and `std.fs.replaceFileAtomic`.
+Both assume a single virtual directory, atomic rename and no implicit
+writeback except the configured early rename persistence. Replacement
+requires the exact destination grant from all three grant sets and
+reserves internal staging names. Use `World::arm_replacement_faults` to
+select a request by destination, task and one-based occurrence, script
+short, interrupted or failed writes, fail directory sync, or inject
+restart or power loss at a `CrashPoint`. A crash aborts the entry as
+`Stop::Crashed`; the transition log records the interruption under the
+old task and recovery under the new one. Replacement dispatch and
+recovery each charge one event. A return after directory sync may be
+acknowledged explicitly; visibility alone does not acknowledge a result.
+An injected directory sync error after rename reports
+`CommitDurabilityUnknown`, leaving the installed file visible until any
+later recovery.
 
 ### One transition
+
+This general transition design uses the [task semantics](expansion.md#concurrency).
 
 1. At the current tick, admit due timers and deliveries in stable order
    `(tick, source ID, local ordinal)`. Record optional modeled tie choices.
@@ -647,6 +742,18 @@ runnable set. Host logging cannot perturb the virtual clock.
 | `files/2` | Separate buffered, visible and durable data plus directory mappings. Short writes commit a prefix. File sync persists content, directory sync persists namespace. Process restart loses handles; power loss restores durable state. Advertise atomic rename support explicitly. |
 | `network/1` | Messages have immutable IDs and send-before-delivery edges. Model latency, duplication, drop and partition at delivery. A healed partition permits future delivery; a dropped message needs protocol retry. |
 | `process/1` | Restart from entry with a new task epoch; retain only declared external state. The harness remembers acknowledgments. |
+
+The standalone Rust `simulation::network::Network` implements `network/1`
+without host networking. A send takes an explicit list of relative delays,
+one per copy. All copies share a message ID (source and send ordinal) and
+payload; a protocol retry makes a new send. `step` attempts at most one
+delivery, in order of due tick, source, send ordinal and copy index, up to
+the harness's inclusive virtual deadline. If nothing is due, it advances
+to that deadline. Each attempt reports its send and outcome. A cut link
+blocks deliveries in both directions. A partition or a scripted loss
+consumes the affected copy; healing leaves only still-pending attempts.
+The harness supplies the faults and the drain deadline and checks progress
+within that bound.
 
 Test replacement after every modeled operation. Before rename the previous
 acknowledged version must survive. Between rename and directory sync allow

@@ -1,0 +1,20 @@
+## Resolve an explicitly granted host and port using the bound transport.
+pub resolve(host, port) : String × Int → Result (Seq String) IOError ← ?
+
+## Connect to a numeric TCP endpoint, such as "127.0.0.1:8080".
+pub connect(endpoint) : String → Result NetHandle IOError ← ?
+
+## Open a listener at an explicitly granted numeric address and nonzero port.
+pub listen(endpoint) : String → Result NetHandle IOError ← ?
+
+## Accept one connection from this listener.
+pub accept(listener) : NetHandle → Result NetHandle IOError ← ?
+
+## Read at most limit bytes; a positive-length read returns empty at EOF.
+pub read(connection, limit) : NetHandle × Int → Result Bytes IOError ← ?
+
+## Write all bytes in order. A failed write closes the connection.
+pub write(connection, bytes) : NetHandle × Bytes → Result Unit IOError ← ?
+
+## Close a socket or abandon a pending HTTP response.
+pub close(handle) : NetHandle → Result Unit IOError ← ?

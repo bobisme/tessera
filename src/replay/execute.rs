@@ -6,7 +6,9 @@ use crate::{
     ExecutionFailure, FailureClass,
     modules::{Capability, EffectGrants, IoError, OrderedPlan, Project},
     simulation::{
-        self, Budgets, Config, FaultRule, Operation, ProviderVersion, Stop, TaskId, World,
+        self, Budgets, Config, FaultRule, Operation, ProviderVersion, ReplacementFault, Stop,
+        TaskId, World,
+        files_v2::{AtomicRename, CrashInjection, WriteStep},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -24,8 +26,10 @@ const TEXT_FILES: &str = "text-files/1";
 const STDOUT: &str = "stdout/1";
 const RANDOM_SYSTEM: &str = "random-system/1";
 const FILES: &str = "files/1";
+const PERSISTENT_FILES: &str = "files/2";
 const PROCESS: &str = "process/1";
 const RETURN: &str = "entry.return";
+const CRASH: &str = "entry.crash";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +61,9 @@ struct Initial {
     environment: BTreeMap<String, String>,
     files: BTreeMap<String, String>,
     #[serde(default)]
+    file_bytes: BTreeMap<String, Vec<u8>>,
+    atomic_rename: Option<AtomicRename>,
+    #[serde(default)]
     stdin: Vec<u8>,
     budgets: Limits,
 }
@@ -82,6 +89,41 @@ struct Fault {
 enum Choices {
     Faults(Vec<Fault>),
     Incident(f17::Fixture),
+    Replacement(ReplacementChoices),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplacementChoices {
+    replacement_faults: Vec<ReplacementChoice>,
+    #[serde(default)]
+    faults: Vec<Fault>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplacementChoice {
+    task: u64,
+    destination: String,
+    occurrence: NonZeroUsize,
+    #[serde(default)]
+    writes: Vec<WriteStep>,
+    crash: Option<CrashInjection>,
+    #[serde(default)]
+    fail_directory_sync: bool,
+}
+
+impl From<&ReplacementChoice> for ReplacementFault {
+    fn from(choice: &ReplacementChoice) -> Self {
+        Self {
+            task: TaskId(choice.task),
+            destination: choice.destination.clone().into(),
+            occurrence: choice.occurrence,
+            writes: choice.writes.clone(),
+            crash: choice.crash,
+            fail_directory_sync: choice.fail_directory_sync,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -132,9 +174,16 @@ impl From<&Fault> for FaultRule {
 }
 
 fn supported_models() -> BTreeSet<String> {
-    [TEXT_FILES, STDOUT, RANDOM_SYSTEM, FILES, PROCESS]
-        .map(String::from)
-        .into()
+    [
+        TEXT_FILES,
+        STDOUT,
+        RANDOM_SYSTEM,
+        FILES,
+        PERSISTENT_FILES,
+        PROCESS,
+    ]
+    .map(String::from)
+    .into()
 }
 
 fn model_for(
@@ -142,6 +191,12 @@ fn model_for(
     models: &BTreeSet<String>,
 ) -> Result<&'static str, Eligibility> {
     match capability {
+        Capability::ReplaceFileAtomic => Ok(PERSISTENT_FILES),
+        Capability::ReadText | Capability::WriteText | Capability::Rename
+            if models.contains(PERSISTENT_FILES) =>
+        {
+            Ok(PERSISTENT_FILES)
+        }
         Capability::ReadText | Capability::WriteText | Capability::Rename => {
             Ok(if models.contains(FILES) {
                 FILES
@@ -170,6 +225,16 @@ fn prepare<T>(
         &["seed", "epoch", "files", "args", "environment", "budgets"],
     )?;
     let choices: Choices = decode_required(&inputs.choices, &[])?;
+    let persistent = models.contains(PERSISTENT_FILES);
+    let atomic_rename = match (persistent, initial.atomic_rename) {
+        (true, Some(policy)) => policy,
+        (true, None) => return Err(Eligibility::Withheld),
+        (false, None) => AtomicRename::Unsupported,
+        (false, Some(_)) => return Err(Eligibility::Incompatible),
+    };
+    if persistent && (models.contains(FILES) || models.contains(TEXT_FILES)) {
+        return Err(Eligibility::Incompatible);
+    }
     if initial.budgets.fuel > 100_000 || initial.budgets.events > MAX_EVENTS {
         return Err(Eligibility::Invalid);
     }
@@ -182,18 +247,36 @@ fn prepare<T>(
     if plan.scalar_plan().has_secret_data() {
         return Err(Eligibility::SecretDependent);
     }
+    if plan.scalar_plan().has_task_scheduling() {
+        return Err(Eligibility::Incompatible);
+    }
     for capability in plan.scalar_plan().replay_capabilities() {
         if !models.contains(model_for(capability, models)?) {
+            return Err(Eligibility::Incompatible);
+        }
+        if persistent
+            && matches!(
+                capability,
+                Capability::ReplaceFileAtomic | Capability::Rename
+            )
+            && atomic_rename == AtomicRename::Unsupported
+        {
             return Err(Eligibility::Incompatible);
         }
         if capability == Capability::Stdin && inputs.initial.get("stdin").is_none() {
             return Err(Eligibility::Withheld);
         }
     }
-    let (faults, incident) = match &choices {
-        Choices::Faults(faults) => (faults.as_slice(), None),
+    let (faults, incident, replacements) = match &choices {
+        Choices::Faults(faults) => (faults.as_slice(), None, &[][..]),
+        Choices::Replacement(choices) if persistent => (
+            choices.faults.as_slice(),
+            None,
+            choices.replacement_faults.as_slice(),
+        ),
+        Choices::Replacement(_) => return Err(Eligibility::Incompatible),
         Choices::Incident(incident) => {
-            if !models.contains(FILES) || !models.contains(PROCESS) {
+            if persistent || !models.contains(FILES) || !models.contains(PROCESS) {
                 return Err(Eligibility::Incompatible);
             }
             let path = OsStr::new(&incident.path);
@@ -208,12 +291,13 @@ fn prepare<T>(
                 .files
                 .get(&incident.path)
                 .ok_or(Eligibility::Withheld)?;
-            if initial.budgets.events < incident.expected_events()
+            if initial.file_bytes.contains_key(&incident.path)
+                || initial.budgets.events < incident.expected_events()
                 || !incident.has_required_inputs(previous)
             {
                 return Err(Eligibility::Invalid);
             }
-            (incident.faults.as_slice(), Some(incident))
+            (incident.faults.as_slice(), Some(incident), &[][..])
         }
     };
     let mut config = Config::new(
@@ -228,6 +312,8 @@ fn prepare<T>(
     config.args = initial.args;
     config.environment = initial.environment;
     config.files = initial.files;
+    config.file_bytes = initial.file_bytes;
+    config.atomic_rename = atomic_rename;
     config.stdin = initial.stdin;
     for model in models {
         let version = match model.as_str() {
@@ -235,6 +321,7 @@ fn prepare<T>(
             STDOUT => ProviderVersion::StdoutV1,
             RANDOM_SYSTEM => ProviderVersion::RandomSystemV1,
             FILES => ProviderVersion::FilesV1,
+            PERSISTENT_FILES => ProviderVersion::FilesV2,
             PROCESS => ProviderVersion::ProcessV1,
             _ => return Err(Eligibility::Incompatible),
         };
@@ -244,6 +331,11 @@ fn prepare<T>(
     world
         .arm_faults(faults.iter().map(FaultRule::from))
         .map_err(|_| Eligibility::Invalid)?;
+    if !replacements.is_empty() {
+        world
+            .arm_replacement_faults(replacements.iter().map(ReplacementFault::from))
+            .map_err(|_| Eligibility::Invalid)?;
+    }
     Ok(run(world, &plan, &policy, incident))
 }
 
@@ -267,8 +359,13 @@ fn run(
 ) {
     let result = world.run_with_channel(plan, raw, false, policy.grants(), Some(channel));
     let request = Request {
-        site: RETURN.into(),
-        task: TaskId::ROOT.0,
+        site: if matches!(result, Err(Stop::Crashed(_))) {
+            CRASH
+        } else {
+            RETURN
+        }
+        .into(),
+        task: world.task().0,
         tick: world.now(),
         attempt: 0,
         arguments: Value::Null,
@@ -278,6 +375,7 @@ fn run(
             Ok((value, _)) => json!({"ok": value}),
             Err(Stop::Inconclusive(limit)) => json!({"inconclusive": format!("{limit:?}")}),
             Err(Stop::Failed(error)) => json!({"failed": error}),
+            Err(Stop::Crashed(injection)) => json!({"crashed": injection}),
         };
         let _ = channel.after(Observation {
             request,
@@ -357,19 +455,18 @@ impl Report {
 
 fn admit(recording: &Recording, mode: Mode) -> Result<Verified<'_>, Eligibility> {
     let verified = recording.verify(&Identity::current(), &supported_models(), mode)?;
-    let complete = if verified.inputs.choices.is_object() {
-        let fixture: f17::Fixture =
-            decode_required(&verified.inputs.choices, &["path", "replacement", "faults"])?;
+    let choices: Choices = decode_required(&verified.inputs.choices, &[])?;
+    let complete = if let Choices::Incident(fixture) = choices {
         let observations = verified.observations();
         observations.len() == fixture.expected_events()
             && observations
                 .last()
                 .is_some_and(|last| last.request.site == f17::CHECK)
     } else {
-        verified
-            .observations()
-            .last()
-            .is_some_and(|last| last.request.site == RETURN)
+        verified.observations().last().is_some_and(|last| {
+            last.request.site == RETURN
+                || (verified.models.contains(PERSISTENT_FILES) && last.request.site == CRASH)
+        })
     };
     if !complete {
         return Err(Eligibility::Truncated);
@@ -528,6 +625,39 @@ mod tests {
 
     fn fixture() -> Scenario {
         serde_json::from_str(FIXTURE).unwrap()
+    }
+
+    #[test]
+    fn exact_replay_refuses_unsupported_or_underspecified_models() {
+        let files_v2 = || {
+            serde_json::from_str::<Scenario>(include_str!(
+                "../../tests/fixtures/replay/files-v2.json"
+            ))
+            .unwrap()
+        };
+        let mut scenario = files_v2();
+        scenario
+            .inputs
+            .initial
+            .as_object_mut()
+            .unwrap()
+            .remove("atomic_rename");
+        assert_eq!(record(scenario).err(), Some(Eligibility::Withheld));
+        let mut scenario = files_v2();
+        scenario.inputs.initial["atomic_rename"] = json!("unsupported");
+        assert_eq!(record(scenario).err(), Some(Eligibility::Incompatible));
+        let mut scenario = fixture();
+        scenario.models.insert(PERSISTENT_FILES.into());
+        scenario.inputs.initial["atomic_rename"] = json!("persists_on_directory_sync");
+        assert_eq!(record(scenario).err(), Some(Eligibility::Incompatible));
+
+        let Scenario { mut models, inputs } = files_v2();
+        models.insert("network/1".into());
+        let recording = Recorder::new(Identity::current(), models, inputs).finish();
+        assert_eq!(check(&recording), Err(Eligibility::Incompatible));
+        let report = reexecute(&recording, None, Mode::Strict);
+        assert_eq!(report.eligibility, Eligibility::Incompatible);
+        assert_eq!(report.matched, 0);
     }
 
     #[test]
@@ -725,6 +855,20 @@ mod tests {
             plan.scalar_plan()
                 .replay_capabilities()
                 .any(|cap| cap == Capability::ReadFile)
+        );
+        assert_eq!(record(scenario).err(), Some(Eligibility::Incompatible));
+        let mut scenario = fixture();
+        scenario.inputs.source = concat!(
+            "use std.http (get)\n",
+            "main(url) : String → Result (⟨status: Int ∥ body: Bytes⟩) IOError ← get(url, 1)\n",
+        )
+        .into();
+        let project = Project::from_restricted_source(scenario.inputs.source.clone()).unwrap();
+        let linked = project.link_entry(Some("main"), false).unwrap();
+        let plan = simulation::compile(&linked).unwrap();
+        assert_eq!(
+            plan.scalar_plan().replay_capabilities().collect::<Vec<_>>(),
+            [Capability::NetConnect, Capability::NetResolve]
         );
         assert_eq!(record(scenario).err(), Some(Eligibility::Incompatible));
         let mut scenario = fixture();

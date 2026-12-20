@@ -2,33 +2,43 @@
 //! Identical configuration, inputs and harness calls give identical modeled
 //! state and choices. No application effect is forwarded to the host.
 
-use serde::Serialize;
+pub mod files_v2;
+pub mod native;
+pub mod network;
+
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     num::{NonZeroU32, NonZeroUsize},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 mod files;
 pub mod minimize;
 
-use files::Files;
 pub use files::WriteHandle;
+use files::{FileSystem, io_error};
+use files_v2::{AtomicRename, Crash, CrashInjection, CrashPoint, FilesV2, ReplaceError, WriteStep};
 
 use crate::{
     ExecutionFailure, FailureClass,
     abi::providers::WallImport,
     modules::{
-        Capability, DEFAULT_READ_LIMIT, EffectBindings, EffectGrants, EffectProvider, IoError,
-        Linked, OrderedPlan, ProviderError, ReadOutput, ReadRequest, Timestamp, bounded_read,
+        Capability, ClockDomain, DEFAULT_READ_LIMIT, Duration, EffectBindings, EffectGrants,
+        EffectProvider, Instant, IoError, Linked, OrderedPlan, ProviderError, ReadOutput,
+        ReadRequest, ScopedFile, Timestamp, bounded_read,
     },
     observe::effects::{Attempts, Clock, EffectTrace, Kind},
     random::{Distribution, Key, RandomError, SimulationStreams, VirtualSeedProvider},
     replay::{Channel, Observation, Request},
 };
 
-pub mod native;
+pub mod scheduler;
+use scheduler::{Choice, ChoiceLog, SpawnPath};
 
 pub(crate) struct ApplicationResult {
     pub(crate) output: String,
@@ -39,7 +49,6 @@ pub(crate) struct ReturnedError {
     pub(crate) display: String,
     pub(crate) io: Option<IoError>,
 }
-
 /// Compile using only the supported interpreter; never select a native backend.
 pub fn compile(linked: &Linked) -> Result<OrderedPlan<'_>, ExecutionFailure> {
     linked.simulation_plan()
@@ -62,10 +71,17 @@ pub enum ProviderVersion {
     EnvironmentV1,
     #[serde(rename = "stderr/1")]
     StderrV1,
+    /// Independent read cursors over the byte snapshot at open.
+    #[serde(rename = "read-files/1")]
+    ReadFilesV1,
+    #[serde(rename = "virtual-monotonic/1")]
+    VirtualMonotonicV1,
     #[serde(rename = "files/1")]
     FilesV1,
     #[serde(rename = "process/1")]
     ProcessV1,
+    #[serde(rename = "files/2")]
+    FilesV2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -73,7 +89,8 @@ pub struct Budgets {
     /// One unit per evaluated scalar instruction, including pure instructions.
     pub fuel: usize,
     /// One unit per dispatched effect, timer insertion, timer delivery,
-    /// wall correction, requested choice or process lifecycle boundary.
+    /// wall correction, requested choice, network copy queued or admitted,
+    /// network link/loss request or process lifecycle boundary.
     pub events: usize,
     /// Furthest permitted monotonic tick in nanoseconds, inclusive.
     pub horizon: u64,
@@ -91,6 +108,8 @@ pub enum Limit {
 pub enum Stop {
     Inconclusive(Limit),
     Failed(ExecutionFailure),
+    /// An injected crash stopped the entry; the world is ready to recover.
+    Crashed(CrashInjection),
 }
 
 pub type Outcome<T> = Result<T, Stop>;
@@ -114,6 +133,8 @@ pub struct Config {
     pub files: BTreeMap<String, String>,
     /// Initial arbitrary bytes; take precedence over text for duplicate keys.
     pub file_bytes: BTreeMap<String, Vec<u8>>,
+    /// `files/2` does not advertise atomic rename by default.
+    pub atomic_rename: AtomicRename,
     /// Process input belongs to the harness; restart never rewinds it.
     pub stdin: Vec<u8>,
     pub budgets: Budgets,
@@ -131,6 +152,7 @@ impl Config {
             environment: BTreeMap::new(),
             files: BTreeMap::new(),
             file_bytes: BTreeMap::new(),
+            atomic_rename: AtomicRename::Unsupported,
             stdin: Vec::new(),
             budgets,
         }
@@ -138,12 +160,20 @@ impl Config {
 }
 
 /// The ordering is part of the timer model: tick, source, then local ordinal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct Timer {
     pub tick: u64,
     pub source: u64,
     pub ordinal: u64,
+    #[serde(default)]
     pub task: TaskId,
+}
+
+pub enum SleepRequest {
+    For(Duration),
+    Until(Instant),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,8 +183,9 @@ pub enum ChoiceStream {
     Application,
 }
 
-/// Stable identity used by a fault selector. Today only the root task runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+/// Run-local identity used by fault selectors and timers. The scheduler
+/// compares spawn paths; the synchronous world distinguishes process epochs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TaskId(pub u64);
 
 impl TaskId {
@@ -167,20 +198,30 @@ impl TaskId {
 #[serde(tag = "kind", content = "resource", rename_all = "snake_case")]
 pub enum Operation {
     ReadText(String),
+    ReadNative(OsString),
+    OpenFile(String),
+    ReadFile,
     WriteText(String),
     Rename { source: String, destination: String },
     OpenTruncate(String),
     WriteHandle(String),
+    BufferWrite(String),
+    FlushHandle(String),
+    SyncFile(String),
+    SyncDirectory,
     CloseHandle(String),
+    ReplaceFileAtomic(OsString),
     Stdout,
     Stderr,
     Stdin,
     Arguments,
     Environment(String),
     SystemSeed,
+    MonotonicNow,
     WallNow,
     Acknowledge,
     Restart,
+    PowerLoss,
     Check,
 }
 
@@ -195,6 +236,18 @@ pub struct FaultRule {
     pub error: IoError,
 }
 
+/// One admitted replacement may use short writes, fail directory sync, or
+/// crash at a named checkpoint. Selectors count from one after arming.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReplacementFault {
+    pub task: TaskId,
+    pub destination: OsString,
+    pub occurrence: NonZeroUsize,
+    pub writes: Vec<WriteStep>,
+    pub crash: Option<CrashInjection>,
+    pub fail_directory_sync: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "error", rename_all = "snake_case")]
 pub enum OperationOutcome {
@@ -202,6 +255,7 @@ pub enum OperationOutcome {
     IoError(#[serde(serialize_with = "serialize_io_error")] IoError),
     RandomError(RandomError),
     Aborted(FailureClass),
+    Crashed(CrashInjection),
 }
 
 fn serialize_io_error<S: serde::Serializer>(
@@ -242,19 +296,28 @@ fn supports_fault(operation: &Operation, error: IoError) -> bool {
     matches!(
         (operation, error),
         (
-            Operation::ReadText(_) | Operation::Rename { .. },
+            Operation::ReadText(_)
+                | Operation::ReadNative(_)
+                | Operation::OpenFile(_)
+                | Operation::Rename { .. },
             IoError::NotFound
         ) | (Operation::Stdout | Operation::Stderr, IoError::BrokenPipe)
             | (
-                Operation::OpenTruncate(_) | Operation::WriteHandle(_) | Operation::WriteText(_),
+                Operation::OpenTruncate(_)
+                    | Operation::WriteHandle(_)
+                    | Operation::BufferWrite(_)
+                    | Operation::WriteText(_),
                 IoError::DiskFull,
             )
             | (
                 Operation::ReadText(_)
+                    | Operation::ReadNative(_)
+                    | Operation::OpenFile(_)
                     | Operation::WriteText(_)
                     | Operation::Rename { .. }
                     | Operation::OpenTruncate(_)
                     | Operation::WriteHandle(_)
+                    | Operation::BufferWrite(_)
                     | Operation::Stdin
                     | Operation::Stdout
                     | Operation::Stderr,
@@ -291,7 +354,7 @@ impl Violation {
 pub struct World {
     providers: BTreeSet<ProviderVersion>,
     wall_import: Option<WallImport>,
-    files: Files,
+    files: FileSystem,
     stdout: String,
     stderr: String,
     stdin: std::io::Cursor<Vec<u8>>,
@@ -311,15 +374,36 @@ pub struct World {
     events: usize,
     limit: Option<Limit>,
     faults: BTreeMap<(TaskId, Operation), FaultSchedule>,
+    replacement_faults: BTreeMap<(TaskId, OsString), ReplacementSchedule>,
+    interrupted: Option<CrashInjection>,
     transitions: Vec<Transition>,
     invariants: Vec<Invariant>,
     violation: Option<Violation>,
     trace: Option<EffectTrace>,
+    task_choices: ChoiceLog,
+    task_ids: BTreeMap<SpawnPath, TaskId>,
+    released_files: Arc<AtomicUsize>,
+    monotonic_domain: ClockDomain,
+    next_child_id: u64,
+}
+
+#[derive(Default)]
+struct ReplacementSchedule {
+    seen: usize,
+    rules: BTreeMap<NonZeroUsize, ReplacementFault>,
 }
 
 impl World {
     pub fn new(config: Config) -> Self {
         Self::build(config, None)
+    }
+
+    /// Replay the task dispatch decisions of one language entry run.
+    pub fn new_replay(config: Config, choices: Vec<Choice>) -> Self {
+        Self {
+            task_choices: ChoiceLog::replay(choices),
+            ..Self::new(config)
+        }
     }
 
     /// Attach an independently authorized recorder for this world's lifetime.
@@ -346,13 +430,16 @@ impl World {
     fn build(mut config: Config, trace: Option<EffectTrace>) -> Self {
         let streams = SimulationStreams::new(&Key::new(config.seed));
         let seed_provider = streams.seed_provider();
-        let mut files = Files::default();
-        for (path, text) in config.files {
-            files.replace(&path, text.into_bytes());
-        }
-        for (path, bytes) in config.file_bytes {
-            files.replace(&path, bytes);
-        }
+        let initial = config
+            .files
+            .into_iter()
+            .map(|(path, text)| (path, text.into_bytes()))
+            .chain(config.file_bytes);
+        let files = FileSystem::new(
+            config.providers.contains(&ProviderVersion::FilesV2),
+            config.atomic_rename,
+            initial,
+        );
         if config
             .wall_import
             .as_ref()
@@ -385,10 +472,17 @@ impl World {
             events: 0,
             limit: None,
             faults: BTreeMap::new(),
+            replacement_faults: BTreeMap::new(),
+            interrupted: None,
             transitions: Vec::new(),
             invariants: Vec::new(),
             violation: None,
             trace,
+            task_choices: ChoiceLog::default(),
+            task_ids: BTreeMap::from([(SpawnPath::default(), TaskId::ROOT)]),
+            released_files: Arc::default(),
+            monotonic_domain: ClockDomain::default(),
+            next_child_id: u64::MAX,
         }
     }
 
@@ -414,6 +508,45 @@ impl World {
         Ok(())
     }
 
+    /// Replace the replacement fault script and reset its occurrence counts.
+    /// Denied operations and skipped calls never consume configured faults.
+    pub fn arm_replacement_faults(
+        &mut self,
+        rules: impl IntoIterator<Item = ReplacementFault>,
+    ) -> Outcome<()> {
+        self.require_model(ProviderVersion::FilesV2, "simulation.replacementFault")?;
+        let invalid = |message| {
+            ExecutionFailure::new(
+                FailureClass::Precondition,
+                "simulation.replacementFault",
+                message,
+            )
+        };
+        if !self.files.atomic() {
+            return Err(invalid("the filesystem does not support atomic replacement").into());
+        }
+        let mut faults = BTreeMap::<_, ReplacementSchedule>::new();
+        for rule in rules {
+            if !files_v2::replacement_name(&rule.destination) {
+                return Err(invalid("invalid replacement destination").into());
+            }
+            if rule
+                .crash
+                .is_some_and(|crash| crash.point == CrashPoint::AfterWrite(0))
+            {
+                return Err(invalid("write attempt numbers start at one").into());
+            }
+            let schedule = faults
+                .entry((rule.task, rule.destination.clone()))
+                .or_default();
+            if schedule.rules.insert(rule.occurrence, rule).is_some() {
+                return Err(invalid("duplicate replacement selector").into());
+            }
+        }
+        self.replacement_faults = faults;
+        Ok(())
+    }
+
     /// Check committed state after each dispatched effect, including modeled
     /// errors, in registration order. Checks should depend only on modeled
     /// data. The first violation halts the world without rolling back effects.
@@ -433,14 +566,34 @@ impl World {
         &self.transitions
     }
 
+    /// Recorded scalar task dispatches, excluding synchronous scope owners.
+    pub fn task_choices(&self) -> &[Choice] {
+        self.task_choices.records()
+    }
+
+    /// Run-local effect identity assigned when a path is first dispatched.
+    pub fn task_id(&self, path: &SpawnPath) -> Option<TaskId> {
+        self.task_ids.get(path).copied()
+    }
+
+    /// Number of virtual file handles explicitly released by the interpreter.
+    pub fn released_files(&self) -> usize {
+        self.released_files.load(Ordering::Relaxed)
+    }
+
     /// Open a writer under the intersection of the three file-write grants.
-    /// Successful open immediately creates or durably truncates the file.
+    /// Successful open creates or truncates the file; only `files/1`
+    /// makes the change durable immediately.
     pub fn open_truncate(
         &mut self,
         path: &str,
         grants: [&EffectGrants; 3],
     ) -> Outcome<Result<WriteHandle, IoError>> {
-        self.require_model(ProviderVersion::FilesV1, "fs.openTruncate")?;
+        if self.providers.contains(&ProviderVersion::FilesV2) {
+            self.check_running()?;
+        } else {
+            self.require_model(ProviderVersion::FilesV1, "fs.openTruncate")?;
+        }
         if !grants
             .into_iter()
             .all(|grant| grant.allows_write(path.as_ref()))
@@ -448,6 +601,7 @@ impl World {
             return Ok(Err(IoError::Denied));
         }
         self.dispatch_virtual(Operation::OpenTruncate(path.into()), |world| {
+            world.files.check_name(path.as_ref())?;
             // The successful open's event number never repeats in this world.
             let ordinal = world.events;
             world.files.open_truncate(path, ordinal);
@@ -485,11 +639,76 @@ impl World {
         })
     }
 
+    /// Accept up to `limit` bytes into visible data under `files/2`.
+    pub fn write_prefix(
+        &mut self,
+        handle: &WriteHandle,
+        bytes: &[u8],
+        limit: usize,
+    ) -> Outcome<Result<usize, IoError>> {
+        self.dispatch_persistent_writer(handle, "fs.write", Operation::WriteHandle, |fs, handle| {
+            fs.write(handle, bytes, limit)
+        })
+    }
+
+    /// Accept up to `limit` bytes into the writer's process-local buffer.
+    pub fn buffer_write(
+        &mut self,
+        handle: &WriteHandle,
+        bytes: &[u8],
+        limit: usize,
+    ) -> Outcome<Result<usize, IoError>> {
+        self.dispatch_persistent_writer(
+            handle,
+            "fs.bufferWrite",
+            Operation::BufferWrite,
+            |fs, handle| fs.buffer_write(handle, bytes, limit),
+        )
+    }
+
+    pub fn flush_handle(&mut self, handle: &WriteHandle) -> Outcome<Result<(), IoError>> {
+        self.dispatch_persistent_writer(handle, "fs.flush", Operation::FlushHandle, FilesV2::flush)
+    }
+
+    pub fn sync_file(&mut self, handle: &WriteHandle) -> Outcome<Result<(), IoError>> {
+        self.dispatch_persistent_writer(
+            handle,
+            "fs.syncFile",
+            Operation::SyncFile,
+            FilesV2::sync_file,
+        )
+    }
+
+    fn dispatch_persistent_writer<T>(
+        &mut self,
+        handle: &WriteHandle,
+        name: &str,
+        operation: impl FnOnce(String) -> Operation,
+        apply: impl FnOnce(&mut FilesV2, &files_v2::WriteHandle) -> Result<T, files_v2::FileError>,
+    ) -> Outcome<Result<T, IoError>> {
+        self.require_model(ProviderVersion::FilesV2, name)?;
+        let Some(path) = self.writer_path(handle) else {
+            return Ok(Err(IoError::Closed));
+        };
+        self.dispatch_virtual(operation(path.into()), |world| {
+            Ok(world.files.on_writer(handle.ordinal, apply)?)
+        })
+    }
+
+    /// Harness operation that persists the virtual directory, not file data.
+    pub fn sync_directory(&mut self) -> Outcome<Result<(), IoError>> {
+        self.require_model(ProviderVersion::FilesV2, "fs.syncDirectory")?;
+        self.dispatch_virtual(Operation::SyncDirectory, |world| {
+            world.files.persistent().sync_directory();
+            Ok(())
+        })
+    }
+
     fn writer_path(&self, handle: &WriteHandle) -> Option<&str> {
         if handle.task != self.task || !Arc::ptr_eq(&handle.owner, &self.process_owner) {
             return None;
         }
-        Some(&self.files.writer(handle.ordinal)?.path)
+        self.files.writer_path(handle.ordinal)
     }
 
     pub fn task(&self) -> TaskId {
@@ -500,19 +719,32 @@ impl World {
     /// from scratch under the new task identity.
     pub fn restart(&mut self) -> Outcome<TaskId> {
         self.require_model(ProviderVersion::ProcessV1, "process.restart")?;
+        self.recover(Crash::Restart)
+    }
+
+    /// Lose buffered and visible state that did not persist and advance the
+    /// process epoch. Harness state, including acknowledgments, survives.
+    pub fn power_loss(&mut self) -> Outcome<TaskId> {
+        self.require_model(ProviderVersion::FilesV2, "process.powerLoss")?;
+        self.recover(Crash::PowerLoss)
+    }
+
+    fn recover(&mut self, crash: Crash) -> Outcome<TaskId> {
+        let (operation, name) = match crash {
+            Crash::Restart => (Operation::Restart, "process.restart"),
+            Crash::PowerLoss => (Operation::PowerLoss, "process.powerLoss"),
+        };
         let task = TaskId(self.task.0.checked_add(1).ok_or_else(|| {
-            ExecutionFailure::new(
-                FailureClass::ResourceLimit,
-                "process.restart",
-                "task epoch overflow",
-            )
+            ExecutionFailure::new(FailureClass::ResourceLimit, name, "task epoch overflow")
         })?);
         self.charge_events(1)?;
-        self.files.close_all();
+        self.files.crash(crash);
         self.timers.clear();
         self.timer_ordinals.clear();
         self.task = task;
-        self.push_operation(task, Operation::Restart, OperationOutcome::Ok, None);
+        self.task_ids.clear();
+        self.task_ids.insert(SpawnPath::default(), task);
+        self.push_operation(task, operation, OperationOutcome::Ok, None);
         Ok(task)
     }
 
@@ -612,6 +844,14 @@ impl World {
         grants: [&EffectGrants; 3],
         channel: Option<&mut dyn Channel>,
     ) -> Outcome<(String, Vec<String>)> {
+        if channel.is_some() && plan.scalar_plan().has_task_scheduling() {
+            return Err(ExecutionFailure::unsupported_target(
+                "std.task",
+                "exact scalar replay",
+                "task scopes require scheduler replay",
+            )
+            .into());
+        }
         self.with_entry(grants, channel, |bindings| {
             plan.run_entry(raw, inspect, bindings)
         })
@@ -633,9 +873,50 @@ impl World {
             bindings = bindings.with_trace(trace).at_virtual_tick(tick);
         }
         let result = run(&mut bindings);
+        let channel = provider.2.take();
         self.trace = trace;
+        let interrupted = self.interrupted.take();
         // A world limit is distinct from an application ResourceLimit failure.
         self.check_running()?;
+        if let Some(injection) = interrupted {
+            if let Some(channel) = channel.filter(|channel| channel.active()) {
+                let request = Request {
+                    site: match injection.crash {
+                        Crash::Restart => "process.restart",
+                        Crash::PowerLoss => "process.power_loss",
+                    }
+                    .into(),
+                    task: self.task.0,
+                    tick: self.now(),
+                    attempt: 0,
+                    arguments: serde_json::json!(injection.point),
+                };
+                channel.before(&request)?;
+                let recovered = self.recover(injection.crash);
+                channel.after(Observation {
+                    request,
+                    outcome: match &recovered {
+                        Ok(task) => serde_json::json!({"ok": task}),
+                        Err(stop) => serde_json::json!({"stopped": format!("{stop:?}")}),
+                    },
+                    state: self.replay_state(),
+                })?;
+                recovered?;
+            } else {
+                self.recover(injection.crash)?;
+            }
+            return Err(Stop::Crashed(injection));
+        }
+        let reached_quiescence = match &result {
+            Ok(_) => true,
+            Err(failure) => {
+                !self.task_choices.records().is_empty()
+                    && failure.operation.as_deref() != Some("simulation.scheduler")
+            }
+        };
+        if reached_quiescence {
+            self.task_choices.finish()?;
+        }
         result.map_err(Stop::Failed)
     }
 
@@ -684,7 +965,12 @@ impl World {
     }
 
     pub fn file_bytes(&self, path: &str) -> Option<&[u8]> {
-        self.files.bytes(path)
+        self.files.bytes(path.as_ref())
+    }
+
+    /// Inspect durable content at the durable directory mapping.
+    pub fn durable_file_bytes(&self, path: impl AsRef<OsStr>) -> Option<&[u8]> {
+        self.files.durable_bytes(path.as_ref())
     }
 
     pub fn stdout(&self) -> &str {
@@ -749,6 +1035,12 @@ impl World {
 
     pub fn schedule_timer(&mut self, source: u64, delay_ns: i64) -> Outcome<Timer> {
         self.check_running()?;
+        let timer = self.prepare_timer(self.task, source, delay_ns)?;
+        self.enqueue_timer(timer)?;
+        Ok(timer)
+    }
+
+    fn prepare_timer(&self, task: TaskId, source: u64, delay_ns: i64) -> Outcome<Timer> {
         let invalid = |message| ExecutionFailure::new(FailureClass::Precondition, "timer", message);
         let delay = u64::try_from(delay_ns).map_err(|_| invalid("negative timer delay"))?;
         let tick = self
@@ -756,45 +1048,57 @@ impl World {
             .checked_add(delay)
             .ok_or_else(|| invalid("timer deadline overflow"))?;
         let ordinal = self.timer_ordinals.get(&source).copied().unwrap_or(0);
-        let next = ordinal
+        ordinal
             .checked_add(1)
             .ok_or_else(|| invalid("timer ordinal overflow"))?;
-        self.charge_events(1)?;
-        let timer = Timer {
+        Ok(Timer {
             tick,
             source,
             ordinal,
-            task: self.task,
-        };
-        self.timer_ordinals.insert(source, next);
+            task,
+        })
+    }
+
+    fn enqueue_timer(&mut self, timer: Timer) -> Outcome<()> {
+        self.charge_events(1)?;
+        self.timer_ordinals.insert(timer.source, timer.ordinal + 1);
         let enqueue = self.trace.as_mut().and_then(|trace| {
             trace.record(Clock::VirtualNanoseconds(self.tick), Kind::TimerEnqueued)
         });
         self.timers.insert(timer, enqueue);
-        Ok(timer)
+        Ok(())
     }
 
     /// When no work is runnable, jump to the next pending tick and admit
     /// its entire timer batch in stable order. Budget rejection is atomic.
     pub fn advance_to_next_timer(&mut self) -> Outcome<Vec<Timer>> {
         self.check_running()?;
-        let Some((first, _)) = self.timers.first_key_value() else {
+        let Some(tick) = self.next_timer_tick() else {
             return Ok(Vec::new());
         };
-        let tick = first.tick;
+        self.admit_at(tick, 0)
+    }
+
+    fn next_timer_tick(&self) -> Option<u64> {
+        self.timers.first_key_value().map(|(timer, _)| timer.tick)
+    }
+
+    fn timers_at(&self, tick: u64) -> impl Iterator<Item = Timer> + '_ {
+        self.timers
+            .keys()
+            .copied()
+            .take_while(move |timer| timer.tick == tick)
+    }
+
+    fn admit_at(&mut self, tick: u64, extra: usize) -> Outcome<Vec<Timer>> {
         if tick > self.budgets.horizon {
             return Err(self.exhaust(Limit::Horizon {
                 next: tick,
                 permitted: self.budgets.horizon,
             }));
         }
-        let batch: Vec<_> = self
-            .timers
-            .keys()
-            .copied()
-            .take_while(|t| t.tick == tick)
-            .collect();
-        self.charge_events(batch.len())?;
+        let batch: Vec<_> = self.timers_at(tick).collect();
+        self.charge_events(batch.len().saturating_add(extra))?;
         self.tick = tick;
         for timer in &batch {
             if let Some(Some(enqueue)) = self.timers.remove(timer)
@@ -928,12 +1232,62 @@ fn choose(key: &Key, index: u64, alternatives: NonZeroU32) -> Outcome<u32> {
 /// Dispatch is closed over the world's models. There is no fallback provider.
 struct WorldProvider<'a, 'replay>(&'a mut World, TaskId, Option<&'replay mut dyn Channel>);
 
+struct SimulatedFile {
+    inner: Box<dyn ScopedFile>,
+    released: Arc<AtomicUsize>,
+}
+
+impl ScopedFile for SimulatedFile {
+    fn read_up_to(&mut self, limit: u64) -> Result<Vec<u8>, ProviderError> {
+        self.inner.read_up_to(limit)
+    }
+
+    fn join_pending(&mut self) -> Result<(), ProviderError> {
+        self.inner.join_pending()
+    }
+
+    fn release(self: Box<Self>) -> Result<(), ProviderError> {
+        self.released.fetch_add(1, Ordering::Relaxed);
+        self.inner.release()
+    }
+}
+
 impl WorldProvider<'_, '_> {
+    fn tick_i64(&self) -> Result<i64, ExecutionFailure> {
+        i64::try_from(self.0.now()).map_err(|_| {
+            ExecutionFailure::new(
+                FailureClass::Arithmetic,
+                "monotonicNow",
+                "virtual tick is outside signed nanoseconds",
+            )
+        })
+    }
+
+    fn wait_virtual(&mut self, request: SleepRequest) -> Result<(), ProviderError> {
+        let timer = self.schedule_task_timer(request)?;
+        while self.0.timers.contains_key(&timer) {
+            if let Err(stop) = self.0.advance_to_next_timer() {
+                self.cancel_task_timer(timer);
+                return Err(interpreter_stop(stop).into());
+            }
+        }
+        Ok(())
+    }
+
     fn dispatch_io<T>(
         &mut self,
         operation: Operation,
         attempts: Option<&mut Attempts<'_>>,
         apply: impl FnOnce(&mut World) -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError> {
+        self.dispatch_with_replacement_fault(operation, attempts, |world, _| apply(world))
+    }
+
+    fn dispatch_with_replacement_fault<T>(
+        &mut self,
+        operation: Operation,
+        attempts: Option<&mut Attempts<'_>>,
+        apply: impl FnOnce(&mut World, Option<ReplacementFault>) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
         let Self(world, task, _) = self;
         world.charge_events(1).map_err(interpreter_stop)?;
@@ -946,9 +1300,24 @@ impl WorldProvider<'_, '_> {
                 .remove(&occurrence)
                 .map(|error| (occurrence, error))
         });
+        let replacement = match &key.1 {
+            Operation::ReplaceFileAtomic(path) => world
+                .replacement_faults
+                .get_mut(&(*task, path.clone()))
+                .and_then(|schedule| {
+                    schedule.seen += 1;
+                    schedule
+                        .rules
+                        .remove(&NonZeroUsize::new(schedule.seen).expect("admitted occurrence"))
+                }),
+            _ => None,
+        };
+        let fault_ordinal = fault
+            .map(|(occurrence, _)| occurrence)
+            .or_else(|| replacement.as_ref().map(|rule| rule.occurrence));
         let attempt = || match fault {
             Some((_, error)) => Err(error.into()),
-            None => apply(world),
+            None => apply(world, replacement),
         };
         let result = match attempts {
             Some(attempts) => attempts.io(
@@ -956,6 +1325,9 @@ impl WorldProvider<'_, '_> {
                 !matches!(
                     key.1,
                     Operation::ReadText(_)
+                        | Operation::ReadNative(_)
+                        | Operation::OpenFile(_)
+                        | Operation::ReadFile
                         | Operation::Stdin
                         | Operation::Arguments
                         | Operation::Environment(_)
@@ -963,19 +1335,59 @@ impl WorldProvider<'_, '_> {
             ),
             None => attempt(),
         };
-        let outcome = match &result {
-            Ok(_) => OperationOutcome::Ok,
-            Err(ProviderError::Modeled(error)) => OperationOutcome::IoError(*error),
-            Err(ProviderError::Abort(error)) => OperationOutcome::Aborted(error.class),
+        let outcome = match (&result, world.interrupted) {
+            (Err(ProviderError::Abort(_)), Some(injection)) => OperationOutcome::Crashed(injection),
+            (Ok(_), _) => OperationOutcome::Ok,
+            (Err(ProviderError::Modeled(error)), _) => OperationOutcome::IoError(*error),
+            (Err(ProviderError::Abort(error)), _) => OperationOutcome::Aborted(error.class),
         };
-        world.record_operation(
-            key.0,
-            key.1,
-            outcome,
-            fault.map(|(occurrence, _)| occurrence),
-        )?;
+        world.record_operation(key.0, key.1, outcome, fault_ordinal)?;
         result
     }
+
+    fn replace_file(
+        &mut self,
+        path: &OsStr,
+        bytes: &[u8],
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        self.dispatch_with_replacement_fault(
+            Operation::ReplaceFileAtomic(path.into()),
+            attempts,
+            |world, fault| {
+                let writes = fault
+                    .as_ref()
+                    .map_or(&[][..], |fault| fault.writes.as_slice());
+                let crash = fault.as_ref().and_then(|fault| fault.crash);
+                let fail_sync = fault
+                    .as_ref()
+                    .is_some_and(|fault| fault.fail_directory_sync);
+                match world
+                    .files
+                    .persistent()
+                    .run_replacement(path, bytes, writes, crash, fail_sync)
+                {
+                    Ok(()) => Ok(()),
+                    Err(ReplaceError::BeforeRename { source, .. }) => Err(io_error(source).into()),
+                    Err(ReplaceError::CommitDurabilityUnknown) => {
+                        Err(IoError::CommitDurabilityUnknown.into())
+                    }
+                    Err(ReplaceError::Crashed(injection)) => {
+                        world.interrupted = Some(injection);
+                        Err(crash_abort(injection).into())
+                    }
+                }
+            },
+        )
+    }
+}
+
+fn crash_abort(injection: CrashInjection) -> ExecutionFailure {
+    ExecutionFailure::new(
+        FailureClass::HostAbort,
+        "fs.replace_atomic",
+        format!("simulated {:?} at {:?}", injection.crash, injection.point),
+    )
 }
 
 fn interpreter_stop(stop: Stop) -> ExecutionFailure {
@@ -986,15 +1398,20 @@ fn interpreter_stop(stop: Stop) -> ExecutionFailure {
             format!("simulation budget exhausted: {limit:?}"),
         ),
         Stop::Failed(failure) => failure,
+        Stop::Crashed(injection) => crash_abort(injection),
     }
 }
 
 impl EffectProvider for WorldProvider<'_, '_> {
     fn supports(&self, capability: Capability) -> bool {
         let version = match capability {
+            Capability::Rename if self.0.providers.contains(&ProviderVersion::FilesV2) => {
+                return self.0.files.atomic();
+            }
             Capability::ReadText | Capability::WriteText | Capability::Rename => {
                 return self.0.providers.contains(&ProviderVersion::TextFilesV1)
-                    || self.0.providers.contains(&ProviderVersion::FilesV1);
+                    || self.0.providers.contains(&ProviderVersion::FilesV1)
+                    || self.0.providers.contains(&ProviderVersion::FilesV2);
             }
             // Simulation never delegates secure entropy to the host.
             Capability::CryptoEntropy => return false,
@@ -1010,11 +1427,14 @@ impl EffectProvider for WorldProvider<'_, '_> {
             }
             Capability::RandomSystem => ProviderVersion::RandomSystemV1,
             Capability::WallClock => ProviderVersion::VirtualWallV1,
+            Capability::ReadFile => ProviderVersion::ReadFilesV1,
             Capability::Stdin => ProviderVersion::ProcessV1,
-            Capability::ReadFile
-            | Capability::MonotonicClock
-            | Capability::Timer
-            | Capability::ReplaceFileAtomic => return false,
+            Capability::ReplaceFileAtomic => return self.0.files.atomic(),
+            Capability::NetResolve
+            | Capability::NetConnect
+            | Capability::NetListen
+            | Capability::NetStream => return false,
+            Capability::MonotonicClock | Capability::Timer => ProviderVersion::VirtualMonotonicV1,
         };
         self.0.providers.contains(&version)
     }
@@ -1025,6 +1445,121 @@ impl EffectProvider for WorldProvider<'_, '_> {
 
     fn requires_source_steps(&self) -> bool {
         true
+    }
+
+    fn schedules_tasks(&self) -> bool {
+        true
+    }
+
+    fn choose_task(&mut self, runnable: Vec<SpawnPath>) -> Result<usize, ExecutionFailure> {
+        let mut log = std::mem::take(&mut self.0.task_choices);
+        let result = log.select(self.0, runnable);
+        self.0.task_choices = log;
+        result.map_err(interpreter_stop)
+    }
+
+    fn set_task_path(&mut self, path: &SpawnPath) {
+        self.1 = *self.0.task_ids.entry(path.clone()).or_insert_with(|| {
+            let id = TaskId(self.0.next_child_id);
+            self.0.next_child_id -= 1;
+            id
+        });
+    }
+
+    fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
+        self.0.charge_events(1).map_err(interpreter_stop)?;
+        let tick = self.tick_i64();
+        let outcome = tick.as_ref().map_or_else(
+            |failure| OperationOutcome::Aborted(failure.class),
+            |_| OperationOutcome::Ok,
+        );
+        self.0
+            .record_operation(self.1, Operation::MonotonicNow, outcome, None)?;
+        Ok(self.0.monotonic_domain.instant(tick?))
+    }
+
+    fn sleep(&mut self, duration: Duration) -> Result<(), ProviderError> {
+        self.wait_virtual(SleepRequest::For(duration))
+    }
+
+    fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
+        self.wait_virtual(SleepRequest::Until(deadline.clone()))
+    }
+
+    fn schedule_task_timer(&mut self, request: SleepRequest) -> Result<Timer, ProviderError> {
+        let delay = match request {
+            SleepRequest::For(duration) => {
+                self.0
+                    .monotonic_domain
+                    .instant(self.tick_i64()?)
+                    .checked_add(duration)?;
+                duration.as_nanos()
+            }
+            SleepRequest::Until(deadline) => {
+                let deadline = self.0.monotonic_domain.ticks(&deadline)?;
+                deadline.saturating_sub(self.tick_i64()?).max(0)
+            }
+        };
+        let timer = self
+            .0
+            .prepare_timer(self.1, self.1.0, delay)
+            .map_err(interpreter_stop)?;
+        self.0.enqueue_timer(timer).map_err(interpreter_stop)?;
+        Ok(timer)
+    }
+
+    fn admit_task_timers(
+        &mut self,
+        advance: bool,
+        deadline: Option<&Instant>,
+    ) -> Result<Vec<Timer>, ExecutionFailure> {
+        let Some(tick) = self.0.next_timer_tick() else {
+            return Ok(Vec::new());
+        };
+        let ceiling = deadline
+            .map(|deadline| self.0.monotonic_domain.ticks(deadline))
+            .transpose()?;
+        if (!advance && tick > self.0.now())
+            || ceiling
+                .is_some_and(|ceiling| u64::try_from(ceiling).map_or(true, |limit| tick > limit))
+        {
+            return Ok(Vec::new());
+        }
+        self.0.admit_at(tick, 0).map_err(interpreter_stop)
+    }
+
+    fn cancel_task_timer(&mut self, timer: Timer) {
+        self.0.timers.remove(&timer);
+    }
+
+    fn task_timer_pending(&self, timer: Timer) -> bool {
+        self.0.timers.contains_key(&timer)
+    }
+
+    fn virtual_tick(&self) -> Option<u64> {
+        Some(self.0.now())
+    }
+
+    fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
+        let key = path.to_str().ok_or(IoError::NotFound)?;
+        let inner = self.dispatch_io(Operation::OpenFile(key.into()), None, |world| {
+            world.files.check_name(path)?;
+            Ok(std::io::Cursor::new(
+                world.files.bytes(path).ok_or(IoError::NotFound)?.to_vec(),
+            ))
+        })?;
+        Ok(Box::new(SimulatedFile {
+            inner: Box::new(inner),
+            released: Arc::clone(&self.0.released_files),
+        }))
+    }
+
+    fn read_file(
+        &mut self,
+        file: &mut dyn ScopedFile,
+        limit: u64,
+    ) -> Result<Vec<u8>, ProviderError> {
+        self.dispatch_io(Operation::ReadFile, None, |_| file.read_up_to(limit))
     }
 
     fn replay_position(&self) -> Option<(u64, u64)> {
@@ -1118,9 +1653,26 @@ impl EffectProvider for WorldProvider<'_, '_> {
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<(), ProviderError> {
         self.dispatch_io(Operation::WriteText(path.into()), attempts, |world| {
-            world.files.replace(path, text.as_bytes().to_owned());
-            Ok(())
+            world.files.check_name(path.as_ref())?;
+            Ok(world.files.write_text(path, text.as_bytes())?)
         })
+    }
+
+    fn replace_file_atomic_with_attempts(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        self.replace_file(path.as_ref(), bytes, attempts)
+    }
+
+    fn replace_native_file_atomic(
+        &mut self,
+        path: &OsStr,
+        bytes: &[u8],
+    ) -> Result<(), ProviderError> {
+        self.replace_file(path, bytes, None)
     }
 
     fn read_bounded_with_attempts(
@@ -1129,9 +1681,16 @@ impl EffectProvider for WorldProvider<'_, '_> {
         request: ReadRequest,
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<ReadOutput, ProviderError> {
-        let key = path.to_str().ok_or(IoError::InvalidText)?;
-        self.dispatch_io(Operation::ReadText(key.into()), attempts, |world| {
-            let mut source = world.files.bytes(key).ok_or(IoError::NotFound)?;
+        let operation = match path.to_str() {
+            Some(key) => Operation::ReadText(key.into()),
+            None if self.0.providers.contains(&ProviderVersion::FilesV2) => {
+                Operation::ReadNative(path.into())
+            }
+            None => return Err(IoError::InvalidText.into()),
+        };
+        self.dispatch_io(operation, attempts, |world| {
+            world.files.check_name(path)?;
+            let mut source = world.files.bytes(path).ok_or(IoError::NotFound)?;
             bounded_read::read(&mut source, request, |_| IoError::Unavailable)
         })
     }
@@ -1201,7 +1760,11 @@ impl EffectProvider for WorldProvider<'_, '_> {
                 destination: destination.into(),
             },
             attempts,
-            |world| Ok(world.files.rename(source, destination)?),
+            |world| {
+                world.files.check_name(source.as_ref())?;
+                world.files.check_name(destination.as_ref())?;
+                Ok(world.files.rename(source, destination)?)
+            },
         )
     }
 }

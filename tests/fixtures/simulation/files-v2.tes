@@ -1,0 +1,65 @@
+use std.fs (replaceFileAtomic)
+
+main(path, value) : String × Bytes → Result Unit IOError ←
+  replaceFileAtomic(path, value)
+
+sim "power loss before directory sync recovers the old version"
+  setup
+    sim.model("files/2")
+    sim.model("process/1")
+    sim.atomicRename("persists_on_directory_sync")
+    sim.writeFile("checkpoint", "old")
+    sim.grantWrite("checkpoint")
+  fault
+    next replaceFileAtomic("checkpoint") with({"writes":[{"limit":1}],"crash":{"crash":"power_loss","point":"after_rename"}})
+  run
+    crashed ← main("checkpoint", [110,101,119])
+    retry ← main("checkpoint", [110,101,119])
+    sim.acknowledge("retry")
+    sim.powerLoss()
+  expect
+    crashed is Crashed
+    retry is Ok
+    sim.file("checkpoint") = "new"
+    sim.durableFile("checkpoint") = "new"
+    sim.acknowledged("retry") = "Ok"
+    sim.task() = 2
+
+sim "optional short write retries and commits fully"
+  setup
+    sim.model("files/2")
+    sim.atomicRename("persists_on_rename")
+    sim.writeFile("checkpoint", "old")
+    sim.grantWrite("checkpoint")
+  fault
+    optional next replaceFileAtomic("checkpoint") with({"writes":[{"limit":1},"interrupted"]})
+  run
+    outcome ← main("checkpoint", [110,101,119])
+  expect
+    outcome is Ok
+    sim.durableFile("checkpoint") = "new"
+
+sim "file and directory sync are independent of buffered writes"
+  setup
+    sim.model("files/2")
+    sim.atomicRename("persists_on_directory_sync")
+    sim.writeFile("checkpoint", "old")
+    sim.grantWrite("checkpoint")
+    sim.grantWrite("other")
+  run
+    separate ← main("other", [])
+    writer ← sim.openTruncate("checkpoint")
+    prefix ← sim.writePrefix("writer", [110,101,119], 1)
+    buffered ← sim.bufferWrite("writer", [101,119], 2)
+    synced ← sim.syncFile("writer")
+    flushed ← sim.flushHandle("writer")
+    sim.syncDirectory()
+    sim.powerLoss()
+  expect
+    after flushHandle("checkpoint") sim.file("checkpoint") = "new"
+    synced is Ok
+    flushed is Ok
+    sim.output(prefix) = "Ok(1)"
+    sim.output(buffered) = "Ok(2)"
+    sim.file("checkpoint") = "n"
+    sim.durableFile("checkpoint") = "n"

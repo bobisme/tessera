@@ -5,6 +5,7 @@ const CASES: &str = "tests/fixtures/simulation/native.tes";
 const F17: &str = "tests/fixtures/simulation/f17-read.tes";
 const STREAMS: &str = "tests/fixtures/simulation/native-streams.tes";
 const FAULT_COVERAGE: &str = "tests/fixtures/simulation/fault-coverage.tes";
+const FILES_V2: &str = "tests/fixtures/simulation/files-v2.tes";
 
 fn tessera(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -21,6 +22,42 @@ fn report(output: &Output) -> Value {
             String::from_utf8_lossy(&output.stderr)
         )
     })
+}
+
+#[test]
+fn files_v2_scenarios_cover_crashes_recovery_and_optional_short_writes() {
+    let args = ["sim", FILES_V2, "--faults", "2", "--json"];
+    let output = tessera(&args);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, tessera(&args).stdout);
+    let evidence = report(&output);
+    let case = &evidence["cases"][0];
+    assert_eq!(case["models"], json!(["process/1", "files/2"]));
+    assert_eq!(case["atomic_rename"], "persists_on_directory_sync");
+    assert_eq!(case["trials"][0]["status"], "passed");
+    let transition = &case["trials"][0]["transitions"];
+    assert_eq!(transition[0]["outcome"]["kind"], "crashed");
+    assert_eq!(transition[1]["operation"]["kind"], "power_loss");
+    let coverage = &case["replacement_coverage"][0];
+    for field in [
+        "armed_trials",
+        "reached_trials",
+        "crashed_trials",
+        "recovered_trials",
+        "retry_succeeded_trials",
+    ] {
+        assert_eq!(coverage[field], 1, "{field}");
+    }
+    let trial = &case["trials"][0]["armed_replacements"][0];
+    assert_eq!(trial["recovery"], json!({"event": 2, "task": 1}));
+    assert_eq!(trial["retry"], json!({"event": 3, "task": 1}));
+    let optional = &evidence["cases"][1];
+    assert_eq!(optional["trials"].as_array().unwrap().len(), 2);
+    assert_eq!(optional["replacement_coverage"][0]["optional_bit"], 0);
+    assert_eq!(optional["replacement_coverage"][0]["armed_trials"], 1);
+    assert_eq!(optional["replacement_coverage"][0]["reached_trials"], 1);
+    assert_eq!(optional["replacement_coverage"][0]["crashed_trials"], 0);
+    assert_eq!(evidence["cases"][2]["trials"][0]["status"], "passed");
 }
 
 #[test]

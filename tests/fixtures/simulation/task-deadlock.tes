@@ -1,0 +1,12 @@
+use std.task as task
+
+wait(receiver, unit) ← task.receive(receiver)
+
+run(unit) ←
+  a ← task.channel(1, "")
+  b ← task.channel(1, "")
+  first ← task.spawn(wait(a.receiver), [])
+  _ ← task.spawn(wait(b.receiver), [])
+  task.join(first)
+
+main() : () → Option (Option String) ← task.scope(run)

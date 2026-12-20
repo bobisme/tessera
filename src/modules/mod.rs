@@ -27,17 +27,24 @@ pub use link::Linked;
 pub use link::OrderedPlan;
 pub(crate) mod bounded_read;
 mod directory_provider;
+pub(crate) mod http;
+mod network;
 mod provider;
 pub use bounded_read::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest};
 pub use directory_provider::{DirectoryProvider, ReplaceError, ReplaceStage};
-pub use provider::ScopedFile;
 mod file_write;
 pub use file_write::{WriteAllError, write_all};
+pub use network::{
+    ConnectTarget, LoopbackTransport, MAX_BODY_BYTES, NetworkListener, NetworkScheme,
+    NetworkStream, NetworkTransport, ResolveTarget,
+};
+pub(crate) use network::{SocketDeadline, SocketOwner};
+pub use provider::ScopedFile;
 pub use provider::{
     Capability, EffectBindings, EffectGrants, EffectProvider, IoError, OsSeedProvider,
     ProviderError, StreamProvider, VirtualProvider,
 };
-pub(crate) use provider::{ChannelOp, CryptoOp, HostOp, ProcessOp, TaskOp, TimeOp};
+pub(crate) use provider::{ChannelOp, CryptoOp, HostOp, NetworkOp, ProcessOp, TaskOp, TimeOp};
 mod time;
 pub use time::VirtualClock;
 pub(crate) mod time_values;

@@ -1,0 +1,16 @@
+use std.net (listen, accept)
+use std.http (receive)
+
+valid(outcome, value) : Result Int IOError × Int → Bool ←
+  match outcome
+    Ok(output) → output ≥ value
+    Err(error) → true
+
+main(endpoint, maxBytes, value) : String × Int × Int → Result Int IOError
+  spec
+    ensures valid(result, value)
+  ←
+    listener ← listen(endpoint)?
+    connection ← accept(listener)?
+    request ← receive(connection, maxBytes)?
+    Ok(if request.method = "POST" then value + 1 else value)

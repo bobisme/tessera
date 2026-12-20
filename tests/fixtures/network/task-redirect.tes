@@ -1,0 +1,13 @@
+use std.http (get)
+use std.task as task
+
+fetch(url, unit) : String × Unit → Result (⟨status: Int ∥ body: Bytes⟩) IOError ← get(url, 16)
+nested(url, unit) ←
+  child ← task.spawn(fetch(url), ["net.resolve", "net.connect"])
+  task.join(child)
+childScope(url, unit) ← task.scope(nested(url))
+run(url, unit) ←
+  child ← task.spawn(childScope(url), ["net.connect"])
+  task.join(child)
+
+main(url) : String → Option (Option (Result (⟨status: Int ∥ body: Bytes⟩) IOError)) ← task.scope(run(url))

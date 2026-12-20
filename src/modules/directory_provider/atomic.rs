@@ -221,7 +221,7 @@ mod tests {
             return;
         };
         let error = replace_entry(&root, DESTINATION, TEMPORARY, NEW, |step| match step {
-            BeforeRename(Write) => Err(io::Error::other("write")),
+            BeforeRename(Write) => Err(io::Error::from_raw_os_error(libc::ENOSPC)),
             BeforeRename(Close) => Err(io::Error::other("close")),
             Cleanup => Err(io::Error::other("cleanup")),
             _ => Ok(()),
@@ -232,13 +232,17 @@ mod tests {
             source,
             close_error: Some(close),
             cleanup_error: Some(cleanup),
-        } = error
+        } = &error
         else {
             panic!("{error:?}")
         };
-        assert_eq!(source.to_string(), "write");
+        assert_eq!(source.raw_os_error(), Some(libc::ENOSPC));
         assert_eq!(close.to_string(), "close");
         assert_eq!(cleanup.to_string(), "cleanup");
+        assert!(matches!(
+            super::super::linux::modeled_replace(error),
+            ProviderError::Modeled(IoError::DiskFull)
+        ));
         assert_eq!(restarted_read(directory.path()), b"old");
         assert!(directory.path().join(".7317-test").exists());
     }

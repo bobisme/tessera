@@ -238,21 +238,15 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<Scalar, Exit> {
         let inputs = run.inputs;
-        // Even unrelated live continuations must stay in the parent evaluator.
-        // Admission has already ruled out stream accesses in the worker body.
-        let values: Vec<_> = run
-            .values
-            .iter()
-            .zip(&self.slots)
-            .map(|(value, kind)| (!kind.has_stream()).then_some(value))
-            .collect();
+        // Copy only admitted captures; unrelated sockets and stream
+        // continuations stay in the parent evaluator.
+        let captures: std::collections::BTreeSet<_> =
+            super::streams::captures(body, &self.steps[body.steps.clone()]).collect();
+        let values = &run.values;
         let chunks = crate::parallel::Workers::available().map_chunks(items, |_, chunk| {
             let mut worker = Evaluation {
                 inputs,
-                values: values
-                    .iter()
-                    .map(|value| value.map_or(Scalar::Unit, Scalar::clone))
-                    .collect(),
+                values: vec![Scalar::Unit; values.len()],
                 warnings: Vec::new(),
                 output: None,
                 provider: None,
@@ -262,6 +256,9 @@ impl Plan {
                 tasks: Default::default(),
                 task_checkpoint: None,
             };
+            for &slot in &captures {
+                worker.values[slot] = values[slot].clone();
+            }
             let mut output = Vec::with_capacity(chunk.len());
             for value in chunk {
                 worker.values[item] = value.clone();

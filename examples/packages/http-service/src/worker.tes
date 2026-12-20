@@ -1,0 +1,32 @@
+use service (bodyLimit, handle)
+use std.http as http
+use std.net as net
+use std.task as task
+use std.time as clock
+
+## Serve one HTTP exchange using the bound transport. Return Some(status)
+## after sending a response, or None if the task deadline prevents a reply.
+## The delay parameter lets the fixture control when the handler completes.
+main(endpoint, budgetNs, delayNs) : String × Int × Int → Result (Option Int) IOError ←
+  task.scope(run(endpoint, clock.nanoseconds(budgetNs), clock.nanoseconds(delayNs)))
+
+run(endpoint, budget, delay, unit) : String × Duration × Duration × Unit → Result (Option Int) IOError ←
+  deadline ← clock.after(clock.monotonicNow(), budget)
+  worker ← task.spawn(exchange(endpoint, deadline, delay), ["net.listen", "net.stream", "time.monotonic", "time.timer"])
+  joined ← task.joinUntil(worker, deadline)
+  match joined.value
+    Some(outcome) → outcome
+    None → Ok(None())
+
+exchange(endpoint, deadline, delay, unit) : String × Instant × Duration × Unit → Result (Option Int) IOError ←
+  listener ← net.listen(endpoint)?
+  connection ← net.accept(listener)?
+  closed ← net.close(listener)?
+  request ← http.receive(connection, bodyLimit())?
+  elapsed ← clock.sleep(delay)
+  answer ← handle(request.body)
+  match clock.reached(clock.monotonicNow(), deadline)
+    true → Ok(None())
+    false →
+      sent ← http.respond(request.reply, answer.status, answer.body)?
+      Ok(Some(answer.status))

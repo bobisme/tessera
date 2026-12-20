@@ -1,0 +1,15 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+lose(unit) ←
+  _ ← clock.sleep(clock.nanoseconds(50))
+  _ ← print("loser continued")
+  42
+
+run(unit) ←
+  start ← clock.monotonicNow()
+  child ← task.spawn(lose, ["time.timer", "io.stdout"])
+  task.joinUntil(child, clock.after(start, clock.nanoseconds(5)))
+
+main() : () → ⟨value: Option Int ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run)

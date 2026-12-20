@@ -1,0 +1,7 @@
+[
+  {"index":0,"tick":0,"runnable":[[]],"chosen":[]},
+  {"index":1,"tick":0,"runnable":[[],[0]],"chosen":[]},
+  {"index":2,"tick":0,"runnable":[[0]],"chosen":[0]},
+  {"index":3,"tick":10,"runnable":[[],[0]],"chosen":[0]},
+  {"index":4,"tick":10,"runnable":[[]],"chosen":[]}
+]

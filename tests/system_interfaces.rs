@@ -283,6 +283,7 @@ fn world_uses_explicit_process_models_and_charges_admitted_requests() {
         environment: [("TESSERA_PRESENT".into(), "fixture".into())].into(),
         files: Default::default(),
         file_bytes: Default::default(),
+        atomic_rename: Default::default(),
         stdin: Vec::new(),
         wall_import: None,
         budgets: Budgets {

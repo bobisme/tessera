@@ -265,6 +265,16 @@ pub static PRIMITIVES: &[Primitive] = &[
     scoped_entry!("printError", ["text"], "String → Result Unit IOError", &["missing_provider","host_abort"], "Write and flush a line to stderr.", &["io.stderr"], "StderrV1"),
     scoped_entry!("tryPrint", ["text"], "String → Result Unit IOError", &["missing_provider","host_abort"], "Write and flush a line to stdout.", &["io.stdout"], "StdoutV1"),
     scoped_entry!("printOrFail", ["text"], "String → Unit", &["missing_provider","host_operation","host_abort"], "Write and flush a line to stdout; stop on error.", &["io.stdout"], "StdoutV1"),
+    scoped_entry!("std.net.resolve", ["host","port"], "String × Int → Result (Seq String) IOError", &["missing_provider"], "Resolve a granted host and port to a bounded list of numeric endpoints.", &["net.resolve"], "bound transport"),
+    scoped_entry!("std.net.connect", ["endpoint"], "String → Result NetHandle IOError", &["missing_provider"], "Connect to an explicitly granted numeric TCP endpoint.", &["net.connect"], "bound transport"),
+    scoped_entry!("std.net.listen", ["endpoint"], "String → Result NetHandle IOError", &["missing_provider"], "Listen at an explicitly granted numeric TCP endpoint.", &["net.listen"], "bound transport"),
+    scoped_entry!("std.net.accept", ["listener"], "NetHandle → Result NetHandle IOError", &["missing_provider"], "Accept one bounded wait on this listener.", &["net.listen"], "bound transport"),
+    scoped_entry!("std.net.read", ["connection","limit"], "NetHandle × Int → Result Bytes IOError", &["missing_provider"], "Read at most the requested byte count from the stream.", &["net.stream"], "bound transport"),
+    scoped_entry!("std.net.write", ["connection","bytes"], "NetHandle × Bytes → Result Unit IOError", &["missing_provider"], "Write all bytes in order or close on failure.", &["net.stream"], "bound transport"),
+    scoped_entry!("std.net.close", ["handle"], "NetHandle → Result Unit IOError", &["missing_provider"], "Close a run-owned socket or pending reply.", &["net.stream"], "bound transport"),
+    scoped_entry!("std.http.get", ["url","maxBytes"], "String × Int → Result (⟨status: Int ∥ body: Bytes⟩) IOError", &["missing_provider"], "Bound HTTP reads and independently authorize every redirect.", &["net.connect","net.resolve"], "bound transport"),
+    scoped_entry!("std.http.receive", ["connection","maxBytes"], "NetHandle × Int → Result (⟨method: String ∥ target: String ∥ body: Bytes ∥ reply: NetHandle⟩) IOError", &["missing_provider"], "Consume an accepted connection to read a bounded HTTP request.", &["net.stream"], "bound transport"),
+    scoped_entry!("std.http.respond", ["reply","status","body"], "NetHandle × Int × Bytes → Result Unit IOError", &["missing_provider"], "Consume the reply handle and send one final response.", &["net.stream"], "bound transport"),
 ];
 
 pub fn find(name: &str) -> impl Iterator<Item = &'static Primitive> + '_ {

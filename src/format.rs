@@ -698,10 +698,35 @@ mod tests {
                 let module = crate::modules::parse(&path, &src).unwrap();
                 if module.definitions.iter().any(|def| def.spec.is_some()) {
                     let formatted = crate::modules::parse(&path, &once).unwrap();
-                    let header = |module: &crate::modules::Module| {
-                        module.select_spec(None, false).unwrap().header().unwrap()
+                    // Typed contracts need signature checking and may not have
+                    // a vector header. Compare each clause on its own as well.
+                    let contracts = |module: &crate::modules::Module| {
+                        module
+                            .definitions
+                            .iter()
+                            .filter(|d| d.spec.is_some())
+                            .map(|d| {
+                                let clauses = d
+                                    .clauses
+                                    .iter()
+                                    .map(|clause| {
+                                        crate::source::scan(&clause.text)
+                                            .tokens
+                                            .into_iter()
+                                            .map(|token| clause.text[token.span].to_owned())
+                                            .collect::<Vec<_>>()
+                                    })
+                                    .collect::<Vec<_>>();
+                                (d.name.text.clone(), clauses, d.header())
+                            })
+                            .collect::<Vec<_>>()
                     };
-                    assert_eq!(header(&module), header(&formatted), "{}", path.display());
+                    assert_eq!(
+                        contracts(&module),
+                        contracts(&formatted),
+                        "{}",
+                        path.display()
+                    );
                 }
             }
             assert_eq!(

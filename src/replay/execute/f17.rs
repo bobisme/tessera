@@ -68,6 +68,7 @@ fn boundary<T>(
             Ok((_, outcome)) => outcome.clone(),
             Err(Stop::Failed(error)) => json!({"failed": error}),
             Err(Stop::Inconclusive(limit)) => json!({"inconclusive": format!("{limit:?}")}),
+            Err(Stop::Crashed(injection)) => json!({"crashed": injection}),
         };
         channel.after(Observation {
             request,
