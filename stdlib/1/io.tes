@@ -1,2 +1,5 @@
 ## Write a line to standard output. Requires a console provider.
 pub print(text) ← ?
+
+## Write a line, returning a modeled I/O error as a value.
+pub tryPrint(text) ← ?

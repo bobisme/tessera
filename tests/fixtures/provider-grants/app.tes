@@ -1,0 +1,5 @@
+use worker (fetch)
+
+main(enabled, path)
+  : Bool × String → Result String IOError
+  ← if enabled then fetch(path) else ioTextOk("disabled")

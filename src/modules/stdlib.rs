@@ -19,6 +19,7 @@ pub(super) fn package() -> Package {
         library: Some(root().join("lib.tes")),
         main: None,
         dependencies: Default::default(),
+        grants: None,
     }
 }
 
@@ -58,6 +59,9 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         ("fs.tes", "readText") => Some(HostOp::ReadText),
         ("fs.tes", "writeText") => Some(HostOp::WriteText),
         ("io.tes", "print") => Some(HostOp::Print),
+        ("fs.tes", "tryReadText") => Some(HostOp::TryReadText),
+        ("fs.tes", "tryWriteText") => Some(HostOp::TryWriteText),
+        ("io.tes", "tryPrint") => Some(HostOp::TryPrint),
         _ => None,
     }
 }
@@ -131,6 +135,7 @@ pub const PRELUDE: &[&str] = &[
     "grad",
     "graphemes",
     "isOk",
+    "ioTextOk",
     "keysByCount",
     "lagDiff",
     "layerNorm",

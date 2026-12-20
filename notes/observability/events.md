@@ -274,11 +274,15 @@ validation are counted separately from execution of the body.
 
 For an explicitly provider-backed `modules::OrderedPlan`, use
 `OrderedScalarCoverage::new` with either ordered dispatch (`Mode::Optimized`)
-or typed-block dispatch (`Mode::Reference`). Each collector is bound to
-one mode. The provider runs once; the collector counts attempted host
-expressions and their checked outcomes without storing arguments, effect
-payloads, or diagnostics. The metadata grant must cover outcomes derived
-from the provider and is separate from permission to perform effects.
+or typed-block dispatch (`Mode::Reference`). Pass the same `EffectBindings`
+as for unobserved execution. Both modes preflight before counting input
+admission and enforce the linked package and launcher grants at each
+operation. The collector counts attempted host expressions without
+storing arguments, effect payloads, or diagnostics. An `Err(Denied)`
+returned by `try*` counts as a successful expression evaluation; a host
+abort or a denied bare operation counts as a failure. The metadata grant
+must cover provider-dependent outcomes and is separate from permission
+to perform effects.
 
 `with_trace` adds a separately authorized bounded recorder to the same
 integer execution. Dropped trace events leave the direct counters intact. Call

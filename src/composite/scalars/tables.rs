@@ -304,6 +304,9 @@ fn sorted_json(value: &Scalar) -> Value {
         }),
         Utf8Result(Ok(s)) => json!({"ok": s.as_ref()}),
         Utf8Result(Err(offset)) => json!({"byteOffset": offset}),
+        IoTextResult(Ok(s)) => json!({"ok": s.as_ref()}),
+        IoUnitResult(Ok(())) => json!({"ok": null}),
+        IoTextResult(Err(e)) | IoUnitResult(Err(e)) => json!({"err": e.code()}),
         Map(entries) => Value::Array(
             entries
                 .sorted()

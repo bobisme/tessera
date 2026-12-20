@@ -1,6 +1,7 @@
 //! Local package identity is the canonical directory, never the dependency
 //! alias or declared name. Only explicit dependency edges may cross roots.
 use super::{
+    EffectGrants,
     git::{Fetch, Resolution},
     identifier,
 };
@@ -40,6 +41,8 @@ pub struct Package {
     pub library: Option<PathBuf>,
     pub main: Option<PathBuf>,
     pub dependencies: BTreeMap<String, PathBuf>,
+    #[serde(skip)]
+    pub(crate) grants: Option<EffectGrants>,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +51,7 @@ struct Manifest {
     package: Metadata,
     #[serde(default)]
     dependencies: BTreeMap<String, Dependency>,
+    grants: Option<EffectGrants>,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +196,7 @@ impl Workspace {
             library: None,
             main: None,
             dependencies: BTreeMap::new(),
+            grants: None,
         };
         Self {
             lock_changes: vec![],
@@ -366,6 +371,7 @@ fn load(
             library,
             main,
             dependencies,
+            grants: manifest.grants,
         },
     );
     stack.pop();

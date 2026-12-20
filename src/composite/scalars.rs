@@ -1,6 +1,6 @@
 //! Type-check scalar slots lowered by the pipeline parser.
 use super::{Graph, Op, parser, stages::Stage, types};
-use crate::modules::{EffectProvider, HostOp};
+use crate::modules::{Capability, EffectBindings, HostOp, ProviderError};
 use crate::observe::{
     Progress,
     coverage::{BranchKind, ScalarEvent, StepShape},
@@ -18,6 +18,7 @@ mod runtime;
 mod table_storage;
 mod tables;
 mod text;
+pub use runtime::IoError;
 pub(crate) use runtime::Unary;
 use runtime::{Binary, Kind, Scalar};
 pub(crate) use text::TextOp;
@@ -47,6 +48,8 @@ impl Kind {
             "String" => Self::String,
             "Bytes" => Self::Bytes,
             ty if ty.split_whitespace().eq(["Result", "String", "Utf8Error"]) => Self::Utf8Result,
+            ty if ty.split_whitespace().eq(["Result", "String", "IOError"]) => Self::IoTextResult,
+            ty if ty.split_whitespace().eq(["Result", "Unit", "IOError"]) => Self::IoUnitResult,
             ty => {
                 return types::interval(ty)
                     .map(|range| Self::Int(Some(range)))
@@ -479,6 +482,8 @@ impl ScalarOp {
                 unreachable!("collection literal has its own operation")
             }
             Self::Constant(Scalar::Utf8Result(_), _) => Kind::Utf8Result,
+            Self::Constant(Scalar::IoTextResult(_), _) => Kind::IoTextResult,
+            Self::Constant(Scalar::IoUnitResult(_), _) => Kind::IoUnitResult,
             Self::Collection(ref elements) => collections::literal_kind(elements, slots, hint)?,
             Self::Product(ref layout, _) => {
                 Kind::from_layout(layout, |&id| Some(slots[id].clone())).unwrap()
@@ -498,9 +503,11 @@ impl ScalarOp {
                 if slots[src] != Kind::String || rhs.is_some_and(|id| slots[id] != Kind::String) {
                     return Err(format!("{} expects String arguments", op.name()));
                 }
-                match op {
-                    HostOp::ReadText => Kind::String,
-                    HostOp::WriteText | HostOp::Print => Kind::Unit,
+                match (op.capability(), op.returns_result()) {
+                    (Capability::ReadText, false) => Kind::String,
+                    (Capability::ReadText, true) => Kind::IoTextResult,
+                    (_, false) => Kind::Unit,
+                    (_, true) => Kind::IoUnitResult,
                 }
             }
             Self::Select { ref arms, .. } => {
@@ -566,13 +573,32 @@ pub(crate) struct Plan {
     ordering: Option<order::Ordering>,
 }
 
-struct Evaluation<'inputs, 'provider> {
+struct Evaluation<'inputs, 'provider, 'grants> {
     inputs: &'inputs [Scalar],
     values: Vec<Scalar>,
     warnings: Vec<String>,
     output: Option<String>,
-    provider: Option<&'provider mut dyn EffectProvider>,
+    provider: Option<&'provider mut EffectBindings<'grants>>,
     reference: bool,
+}
+
+fn host_value<T>(
+    op: HostOp,
+    result: Result<T, ProviderError>,
+    bare: impl FnOnce(T) -> Scalar,
+    modeled: impl FnOnce(Result<T, IoError>) -> Scalar,
+) -> Result<Scalar, ExecutionFailure> {
+    match result {
+        Ok(value) if op.returns_result() => Ok(modeled(Ok(value))),
+        Ok(value) => Ok(bare(value)),
+        Err(ProviderError::Modeled(error)) if op.returns_result() => Ok(modeled(Err(error))),
+        Err(ProviderError::Modeled(error)) => Err(ExecutionFailure::new(
+            FailureClass::HostOperation,
+            op.name(),
+            format!("{}: {error}", op.name()),
+        )),
+        Err(ProviderError::Abort(failure)) => Err(failure),
+    }
 }
 
 pub(crate) fn recognized(source: &str) -> bool {
@@ -1023,7 +1049,7 @@ impl Plan {
     fn evaluate_steps<const RECORD: bool>(
         &self,
         range: Range<usize>,
-        run: &mut Evaluation<'_, '_>,
+        run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<(), ExecutionFailure> {
         let order = self.ordering.as_ref().filter(|_| !run.reference);
@@ -1057,7 +1083,7 @@ impl Plan {
     fn evaluate_step<const RECORD: bool>(
         &self,
         i: usize,
-        run: &mut Evaluation<'_, '_>,
+        run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, ExecutionFailure> {
         let step = &self.steps[i];
@@ -1111,14 +1137,24 @@ impl Plan {
                     _ => unreachable!("checked provider argument"),
                 };
                 let provider = run.provider.as_deref_mut().expect("explicit provider");
-                let value = match op {
-                    HostOp::ReadText => provider
-                        .read_text(text(step.src))
-                        .map(|text| Scalar::String(text.into())),
-                    HostOp::WriteText => provider
-                        .write_text(text(step.src), text(rhs.unwrap()))
-                        .map(|()| Scalar::Unit),
-                    HostOp::Print => provider.print(text(step.src)).map(|()| Scalar::Unit),
+                let input = text(step.src);
+                let value = match op.capability() {
+                    Capability::ReadText => host_value(
+                        *op,
+                        provider.read_text(input).map(Into::into),
+                        Scalar::String,
+                        Scalar::IoTextResult,
+                    ),
+                    capability => host_value(
+                        *op,
+                        if capability == Capability::Stdout {
+                            provider.print(input)
+                        } else {
+                            provider.write_text(input, text(rhs.unwrap()))
+                        },
+                        |()| Scalar::Unit,
+                        Scalar::IoUnitResult,
+                    ),
                 };
                 Ok(value.map_err(|mut failure| {
                     failure.operation.get_or_insert_with(|| op.name().into());
@@ -1205,28 +1241,42 @@ impl Plan {
         raw: &str,
         inspect: bool,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.run_ordered(raw, inspect, None, false)
+        self.run_ordered(raw, inspect, None, false, false)
+    }
+
+    pub(crate) fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
+        for step in &self.steps {
+            if let ScalarOp::Host(op, _) = step.op {
+                bindings.preflight(op.capability()).map_err(|mut failure| {
+                    failure.declaration = step.origin.clone().map(Box::new);
+                    failure.call = step.call.clone().map(Box::new);
+                    failure
+                })?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn run_ordered(
         &self,
         raw: &str,
         inspect: bool,
-        provider: Option<&mut dyn EffectProvider>,
+        provider: Option<&mut EffectBindings<'_>>,
         reference: bool,
+        entry: bool,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.run_evaluation::<false>(raw, inspect, provider, reference, |_| {})
+        self.run_evaluation::<false>(raw, inspect, provider, reference, entry, |_| {})
     }
 
     pub(crate) fn run_recording(
         &self,
         raw: &str,
         inspect: bool,
-        provider: Option<&mut dyn EffectProvider>,
+        provider: Option<&mut EffectBindings<'_>>,
         reference: bool,
         record: impl FnMut(ScalarEvent),
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.run_evaluation::<true>(raw, inspect, provider, reference, record)
+        self.run_evaluation::<true>(raw, inspect, provider, reference, false, record)
     }
 
     // The unobserved specialization does not construct events or call a sink.
@@ -1234,8 +1284,9 @@ impl Plan {
         &self,
         raw: &str,
         inspect: bool,
-        provider: Option<&mut dyn EffectProvider>,
+        provider: Option<&mut EffectBindings<'_>>,
         reference: bool,
+        entry: bool,
         mut record: impl FnMut(ScalarEvent),
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
         if RECORD {
@@ -1278,6 +1329,19 @@ impl Plan {
             )));
         }
         checked?;
+        if entry
+            && let Layout::Leaf(id) = self.result_layout
+            && let Scalar::IoTextResult(Err(error)) | Scalar::IoUnitResult(Err(error)) =
+                run.values[id]
+        {
+            let mut failure = ExecutionFailure::new(
+                FailureClass::HostOperation,
+                "result",
+                format!("entry returned Err({error})"),
+            );
+            failure.declaration = self.signature.clone().map(Box::new);
+            return Err(failure);
+        }
         let mut output = run.output.unwrap_or_default();
         output.push_str(&crate::products::render_outputs(
             &self.outputs,

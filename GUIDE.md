@@ -1084,16 +1084,52 @@ to succeed. A lazy branch runs only its selected region and rejoins that
 region before continuing. Repeated calls run separately even with the same
 arguments; a checked failure stops execution before the next step.
 
-Rust embedders can link a project, compile it with `Linked::ordered_plan`,
-and supply an explicit `modules::EffectProvider` to `OrderedPlan::run`. Use
-`OrderedPlan::reference` with a separate, identically initialized provider to
-compare results and effect transcripts against source-order execution.
-The interpreter supports `readText(String) → String`,
-`writeText(String, String) → Unit`, and `print(String) → Unit`. Provider
-errors stop the plan and carry the operation's source location. Language-level
-I/O `Result` values, CLI provider configuration, and native builds for these
-plans are unavailable. `tessera run` diagnoses the absent provider before
-reading runtime arguments.
+Rust embedders can compile with `Linked::ordered_plan` and pass
+`EffectBindings::new(&mut provider, &operator, &package, &delegated)` to
+`OrderedPlan::run`. Each `EffectGrants::default()` denies everything. Add
+exact provider keys with `.read("name")` and `.write("name")`, and enable the
+output stream with `.stdout()`. Each operation requires permission from
+all three grant sets. The provider is trusted to honor each request; the
+bundled `VirtualProvider` stores files and output in memory and never
+opens OS paths. Use `OrderedPlan::reference` with a separate, identically
+initialized provider to compare results and committed effects.
+
+A package can further restrict the run in `tessera.toml`:
+
+```toml
+[grants]
+reads = ["settings"]
+writes = ["output"]
+stdout = true
+```
+
+When present, omitted entries in `[grants]` deny that right. The entry
+package and every reachable dependency package with a `[grants]` table
+restrict the whole run. This is a run-wide policy, including dependencies
+used only in a possible branch. A package cannot grant rights the
+launcher did not provide.
+
+Preflight checks that the provider supports every possible host operation
+before reading launcher input or running a step. A missing implementation
+is reported as `missing_provider`, even if the operation occurs only in
+a skipped branch. A supported operation checks its grant only when the
+program requests it. `tryReadText(String)` returns `Result String IOError`;
+`tryWriteText(String, String)` and `tryPrint(String)` return
+`Result Unit IOError`. A denied operation returns `Err(Denied)` without
+calling the provider. A virtual read of an authorized but absent key
+returns `Err(NotFound)`. `isOk` tests these results and `ioTextOk` constructs
+an `Ok` text result. These operations can return `Err` as a normal value;
+a provider abort still stops execution. The existing `readText`,
+`writeText`, and `print` signatures return bare values and report modeled
+errors as `host_operation` failures with source locations.
+
+Use `tessera run PATH INPUT --stdout` (or `inspect`) to bind language
+output to the process stdout. Each `print` writes a line before the CLI
+prints the final result. The launcher reads arguments from `INPUT`
+(or stdin for `-`); that does not give the language access to the input
+stream or file. A top-level I/O `Err` gives a nonzero exit without
+rolling back earlier effects. The CLI has no filesystem provider for
+language code; native builds of these plans are unavailable.
 
 ## Format source
 

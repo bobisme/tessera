@@ -25,8 +25,11 @@ pub use git::Fetch;
 pub use link::Linked;
 pub use link::OrderedPlan;
 mod provider;
-pub use provider::EffectProvider;
 pub(crate) use provider::HostOp;
+pub use provider::{
+    Capability, EffectBindings, EffectGrants, EffectProvider, IoError, ProviderError,
+    StreamProvider, VirtualProvider,
+};
 mod resolve;
 mod stdlib;
 mod syntax;

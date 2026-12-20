@@ -2,6 +2,30 @@
 use super::table_storage::{Key, Table};
 use std::{cmp::Ordering, fmt, sync::Arc};
 
+/// Expected operation errors. No OS diagnostics or target data escape here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IoError {
+    Denied,
+    NotFound,
+    Unavailable,
+}
+
+impl IoError {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Denied => "denied",
+            Self::NotFound => "not_found",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+impl fmt::Display for IoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Int(Option<(i64, i64)>),
@@ -19,6 +43,8 @@ pub(super) enum Kind {
     Tuple(Arc<[Kind]>),
     Record(Arc<[(String, Kind)]>),
     Utf8Result,
+    IoTextResult,
+    IoUnitResult,
 }
 
 impl Kind {
@@ -46,12 +72,20 @@ impl Kind {
                 | Self::Tuple(_)
                 | Self::Record(_)
                 | Self::Utf8Result
+                | Self::IoTextResult
+                | Self::IoUnitResult
         )
     }
 
     fn type_argument(&self) -> String {
         match self {
-            Self::Seq(_) | Self::Map(..) | Self::Set(_) | Self::Dense(..) | Self::Utf8Result => {
+            Self::Seq(_)
+            | Self::Map(..)
+            | Self::Set(_)
+            | Self::Dense(..)
+            | Self::Utf8Result
+            | Self::IoTextResult
+            | Self::IoUnitResult => {
                 format!("({self})")
             }
             _ => self.to_string(),
@@ -90,6 +124,8 @@ impl fmt::Display for Kind {
                 }
             }
             Self::Utf8Result => f.write_str("Result String Utf8Error"),
+            Self::IoTextResult => f.write_str("Result String IOError"),
+            Self::IoUnitResult => f.write_str("Result Unit IOError"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
@@ -114,6 +150,8 @@ pub(crate) enum Scalar {
         cells: Arc<[Scalar]>,
     },
     Utf8Result(Result<Arc<str>, usize>),
+    IoTextResult(Result<Arc<str>, IoError>),
+    IoUnitResult(Result<(), IoError>),
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
 }
@@ -188,6 +226,11 @@ impl fmt::Display for Scalar {
             Self::Dense { shape, cells } => write_dense(f, shape, &mut cells.iter()),
             Self::Utf8Result(Ok(x)) => write!(f, "Ok({x:?})"),
             Self::Utf8Result(Err(offset)) => write!(f, "Err(Utf8Error(byteOffset: {offset}))"),
+            Self::IoTextResult(Ok(text)) => write!(f, "Ok({text:?})"),
+            Self::IoUnitResult(Ok(())) => f.write_str("Ok(())"),
+            Self::IoTextResult(Err(error)) | Self::IoUnitResult(Err(error)) => {
+                write!(f, "Err({error})")
+            }
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }

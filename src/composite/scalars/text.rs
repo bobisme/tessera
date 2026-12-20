@@ -27,6 +27,7 @@ pub(crate) enum TextOp {
     SortBy,
     Distinct,
     IsOk,
+    IoTextOk,
     GetOr,
     ErrorOffset,
     Table(TableOp),
@@ -52,6 +53,7 @@ impl TextOp {
             "sortBy" => Self::SortBy,
             "distinct" => Self::Distinct,
             "isOk" => Self::IsOk,
+            "ioTextOk" => Self::IoTextOk,
             "utf8Or" => Self::GetOr,
             "utf8ErrorOffset" => Self::ErrorOffset,
             _ => Self::Table(TableOp::named(name)?),
@@ -78,6 +80,7 @@ impl TextOp {
             Self::SortBy => "sortBy",
             Self::Distinct => "distinct",
             Self::IsOk => "isOk",
+            Self::IoTextOk => "ioTextOk",
             Self::GetOr => "utf8Or",
             Self::ErrorOffset => "utf8ErrorOffset",
             Self::Table(op) => op.name(),
@@ -168,7 +171,8 @@ impl TextOp {
             (Self::Filter, Dense(el, shape)) if shape.len() == 1 => {
                 Dense(el.clone(), [None].into())
             }
-            (Self::IsOk, Utf8Result) => Bool,
+            (Self::IsOk, Utf8Result | IoTextResult | IoUnitResult) => Bool,
+            (Self::IoTextOk, String) => IoTextResult,
             (Self::GetOr, Utf8Result) => String,
             (Self::ErrorOffset, Utf8Result) => Kind::INT,
             _ => return Err(format!("{} does not accept {value}", self.name())),
@@ -279,6 +283,9 @@ impl TextOp {
                 .ok_or_else(|| format!("slice {start}..{end} is out of bounds"))?
             }
             (Self::IsOk, Utf8Result(result)) => Bool(result.is_ok()),
+            (Self::IsOk, IoTextResult(result)) => Bool(result.is_ok()),
+            (Self::IsOk, IoUnitResult(result)) => Bool(result.is_ok()),
+            (Self::IoTextOk, String(text)) => IoTextResult(Ok(text.clone())),
             (Self::GetOr, Utf8Result(result)) => {
                 let Some(String(fallback)) = extra.next() else {
                     unreachable!("checked String fallback");
@@ -374,6 +381,9 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
         }
         Kind::Utf8Result => {
             return Err("UTF-8 decode results must be constructed by decodeUtf8".into());
+        }
+        Kind::IoTextResult | Kind::IoUnitResult => {
+            return Err("I/O results cannot be supplied as external arguments".into());
         }
         Kind::Unit if value.is_null() => Some(Scalar::Unit),
         Kind::Unit => None,

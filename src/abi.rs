@@ -312,7 +312,9 @@ impl Status {
 
     pub fn checked_failure(failure: &ExecutionFailure) -> Self {
         let code = match failure.class {
-            FailureClass::UnsupportedTarget => FAILURE_UNSUPPORTED_TARGET,
+            FailureClass::UnsupportedTarget | FailureClass::MissingProvider => {
+                FAILURE_UNSUPPORTED_TARGET
+            }
             FailureClass::ResourceLimit => FAILURE_RESOURCE_LIMIT,
             FailureClass::Arithmetic => FAILURE_ARITHMETIC,
             FailureClass::Bounds => FAILURE_BOUNDS,
@@ -321,7 +323,8 @@ impl Status {
             FailureClass::Postcondition => FAILURE_POSTCONDITION,
             FailureClass::HostAbort => FAILURE_HOST_ABORT,
             FailureClass::MissingImplementation => FAILURE_MISSING_IMPLEMENTATION,
-            FailureClass::Diagnostic => FAILURE_DIAGNOSTIC,
+            // ABI v1 has no provider dispatch or dedicated host-operation code.
+            FailureClass::Diagnostic | FailureClass::HostOperation => FAILURE_DIAGNOSTIC,
         };
         Self {
             tag: STATUS_CHECKED_FAILURE,

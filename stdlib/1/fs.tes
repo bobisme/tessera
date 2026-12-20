@@ -3,3 +3,9 @@ pub readText(path) ← ?
 
 ## Write UTF-8 text to a file. Requires a filesystem provider.
 pub writeText(path, text) ← ?
+
+## Read UTF-8, returning a modeled I/O error as a value.
+pub tryReadText(path) ← ?
+
+## Write UTF-8, returning a modeled I/O error as a value.
+pub tryWriteText(path, text) ← ?

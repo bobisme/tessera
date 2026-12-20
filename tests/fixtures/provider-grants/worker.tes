@@ -1,0 +1,3 @@
+use std.fs (tryReadText)
+
+pub fetch(path) ← tryReadText(path)

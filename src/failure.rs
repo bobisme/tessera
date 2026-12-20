@@ -13,6 +13,8 @@ pub enum FailureClass {
     Postcondition,
     HostAbort,
     MissingImplementation,
+    MissingProvider,
+    HostOperation,
     Diagnostic,
 }
 

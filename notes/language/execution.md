@@ -148,8 +148,10 @@ The current provider-backed scalar interpreter lowers strict steps and
 inlined calls into success-dependent chains. Lazy regions get independent
 chains entered by their control node; its successor waits for the selected
 chain to finish. The [guide](../../GUIDE.md#inspect-possible-effects)
-describes the explicit provider API and supported signatures. The
-language-level I/O `Result` and authority model below are still proposed.
+describes the provider API, preflight, run-wide grant intersection, explicit
+CLI stdout and modeled I/O results. Virtual file keys are exact strings.
+An OS filesystem provider, finer-grained delegation, and the additional
+host capabilities below are future work.
 
 ### Enforcement
 

@@ -1,7 +1,7 @@
 use std::{fs, process::Command};
 use tessera::{
     ExecutionFailure, FailureClass,
-    modules::{EffectProvider, Project},
+    modules::{Capability, EffectBindings, EffectGrants, EffectProvider, Project, ProviderError},
     observe::{
         CapturePolicy, Classification, Grant::Metadata, Mode, coverage::OrderedScalarCoverage,
     },
@@ -21,7 +21,11 @@ struct World {
 }
 
 impl EffectProvider for World {
-    fn read_text(&mut self, path: &str) -> Result<String, ExecutionFailure> {
+    fn supports(&self, _: Capability) -> bool {
+        true
+    }
+
+    fn read_text(&mut self, path: &str) -> Result<String, ProviderError> {
         self.events.push(Event::Read(path.into()));
         self.reads += 1;
         if path == "denied" {
@@ -29,17 +33,18 @@ impl EffectProvider for World {
                 FailureClass::HostAbort,
                 "readText",
                 "fixture provider denied read",
-            ));
+            )
+            .into());
         }
         Ok(format!("version {}", self.reads))
     }
 
-    fn write_text(&mut self, path: &str, text: &str) -> Result<(), ExecutionFailure> {
+    fn write_text(&mut self, path: &str, text: &str) -> Result<(), ProviderError> {
         self.events.push(Event::Write(path.into(), text.into()));
         Ok(())
     }
 
-    fn print(&mut self, text: &str) -> Result<(), ExecutionFailure> {
+    fn print(&mut self, text: &str) -> Result<(), ProviderError> {
         self.events.push(Event::Print(text.into()));
         Ok(())
     }
@@ -59,6 +64,16 @@ fn fixture(source: &str) -> (tempfile::TempDir, std::path::PathBuf) {
 
 const APP: &str = include_str!("fixtures/ordered-effects/app.tes");
 
+fn grants() -> EffectGrants {
+    EffectGrants::default()
+        .read("path")
+        .read("denied")
+        .write("version 1")
+        .write("version 2")
+        .write("disabled")
+        .stdout()
+}
+
 #[test]
 fn plan_and_reference_preserve_committed_effects_and_first_failure() {
     use Event::*;
@@ -66,6 +81,7 @@ fn plan_and_reference_preserve_committed_effects_and_first_failure() {
     let project = Project::load(entry.to_str().unwrap()).unwrap();
     let linked = project.link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = grants();
     let explain = plan.explain();
     assert_eq!(explain.matches("[fs.read]").count(), 2, "{explain}");
     assert_eq!(explain.matches("[io.stdout]").count(), 2, "{explain}");
@@ -104,20 +120,38 @@ fn plan_and_reference_preserve_committed_effects_and_first_failure() {
     ] {
         let mut planned = World::default();
         let mut reference = World::default();
-        let actual = plan.run(input, false, &mut planned);
-        assert_eq!(actual, plan.reference(input, false, &mut reference));
+        let actual = plan.run(
+            input,
+            false,
+            &mut EffectBindings::new(&mut planned, &grants, &grants, &grants),
+        );
+        assert_eq!(
+            actual,
+            plan.reference(
+                input,
+                false,
+                &mut EffectBindings::new(&mut reference, &grants, &grants, &grants)
+            )
+        );
         assert_eq!(planned.events, reference.events);
         assert_eq!(planned.events, expected);
-        let grants = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+        let policy = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
         assert!(
-            OrderedScalarCoverage::new(&plan, Mode::Optimized, grants, Classification::Sensitive)
+            OrderedScalarCoverage::new(&plan, Mode::Optimized, policy, Classification::Sensitive)
                 .is_err()
         );
         for mode in [Mode::Optimized, Mode::Reference] {
             let mut covered = World::default();
             let mut coverage =
-                OrderedScalarCoverage::new(&plan, mode, grants, Classification::Public).unwrap();
-            assert_eq!(coverage.run(input, false, &mut covered), actual);
+                OrderedScalarCoverage::new(&plan, mode, policy, Classification::Public).unwrap();
+            assert_eq!(
+                coverage.run(
+                    input,
+                    false,
+                    &mut EffectBindings::new(&mut covered, &grants, &grants, &grants),
+                ),
+                actual
+            );
             assert_eq!(covered.events, expected);
             let report = coverage.report();
             assert_eq!(report.branch_arms.raw, 4);
@@ -201,14 +235,26 @@ main(enabled, path)
     let project = Project::load(entry.to_str().unwrap()).unwrap();
     let linked = project.link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = grants();
     for (input, reads, path, text) in [
         (r#"[true, "path"]"#, 3, "version 2", "version 3"),
         (r#"[false, "path"]"#, 2, "version 1", "version 2"),
     ] {
         let mut planned = World::default();
         let mut reference = World::default();
-        let actual = plan.run(input, true, &mut planned);
-        assert_eq!(actual, plan.reference(input, true, &mut reference));
+        let actual = plan.run(
+            input,
+            true,
+            &mut EffectBindings::new(&mut planned, &grants, &grants, &grants),
+        );
+        assert_eq!(
+            actual,
+            plan.reference(
+                input,
+                true,
+                &mut EffectBindings::new(&mut reference, &grants, &grants, &grants)
+            )
+        );
         assert!(actual.is_ok());
         let mut expected = Vec::from_iter((0..reads).map(|_| Event::Read("path".into())));
         expected.push(Event::Write(path.into(), text.into()));
@@ -225,11 +271,23 @@ fn piped_text_is_evaluated_first_and_written_to_the_explicit_path() {
     let project = Project::load(entry.to_str().unwrap()).unwrap();
     let linked = project.link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = grants();
     let mut planned = World::default();
     let mut reference = World::default();
     let input = r#"["path"]"#;
-    let actual = plan.run(input, true, &mut planned);
-    assert_eq!(actual, plan.reference(input, true, &mut reference));
+    let actual = plan.run(
+        input,
+        true,
+        &mut EffectBindings::new(&mut planned, &grants, &grants, &grants),
+    );
+    assert_eq!(
+        actual,
+        plan.reference(
+            input,
+            true,
+            &mut EffectBindings::new(&mut reference, &grants, &grants, &grants)
+        )
+    );
     assert!(actual.is_ok());
     assert_eq!(planned.events, reference.events);
     assert_eq!(
@@ -263,13 +321,24 @@ main(path)
     let project = Project::load(entry.to_str().unwrap()).unwrap();
     let linked = project.link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = grants();
     let mut planned = World::default();
     let mut reference = World::default();
-    let error = plan.run(r#"["path"]"#, false, &mut planned).unwrap_err();
+    let error = plan
+        .run(
+            r#"["path"]"#,
+            false,
+            &mut EffectBindings::new(&mut planned, &grants, &grants, &grants),
+        )
+        .unwrap_err();
     assert_eq!(
         error,
-        plan.reference(r#"["path"]"#, false, &mut reference)
-            .unwrap_err()
+        plan.reference(
+            r#"["path"]"#,
+            false,
+            &mut EffectBindings::new(&mut reference, &grants, &grants, &grants)
+        )
+        .unwrap_err()
     );
     assert_eq!(error.class, FailureClass::Arithmetic);
     assert_eq!(error.operation.as_deref(), Some("quotient"));
@@ -301,7 +370,7 @@ fn cli_explains_provider_plans_and_requires_dispatch_at_setup() {
     let failure = cli(&["run", "--json"]);
     assert!(!failure.status.success());
     let error: serde_json::Value = serde_json::from_slice(&failure.stderr).unwrap();
-    assert_eq!(error["class"], "unsupported_target", "{error}");
+    assert_eq!(error["class"], "missing_provider", "{error}");
     assert_eq!(error["target"], "provider", "{error}");
     let native = cli(&[
         "build",

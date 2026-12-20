@@ -2,7 +2,7 @@ use super::{Counts, Inventory};
 use crate::{
     ExecutionFailure,
     composite::{Program, scalars::Plan},
-    modules::{EffectProvider, OrderedPlan},
+    modules::{EffectBindings, OrderedPlan},
     observe::{CapturePolicy, Classification, Mode, Progress, events::Count, opaque_id},
 };
 use serde::Serialize;
@@ -294,17 +294,18 @@ impl<'a> OrderedScalarCoverage<'a> {
         })
     }
 
-    /// Dispatch once through the selected mode using the supplied provider.
+    /// Dispatch once with the same preflight and grants as the unobserved plan.
+    /// A preflight failure does not count as an admission attempt.
     pub fn run(
         &mut self,
         raw: &str,
         inspect: bool,
-        provider: &mut dyn EffectProvider,
+        bindings: &mut EffectBindings<'_>,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
         self.plan.run_recording(
             raw,
             inspect,
-            provider,
+            bindings,
             self.mode == Mode::Reference,
             |event| {
                 self.counts.count(event);

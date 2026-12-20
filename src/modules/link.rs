@@ -1,6 +1,8 @@
 //! Bridge resolved helpers and scoped vector contracts to the graph frontend.
 //! Replace only resolved references, never parameters, fields or comments.
-use super::{Definition, EffectProvider, Fragment, HostOp, Project, Reference, Target, stdlib};
+use super::{
+    Definition, EffectBindings, EffectGrants, Fragment, HostOp, Project, Reference, Target, stdlib,
+};
 use crate::composite::scalars;
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
@@ -56,6 +58,7 @@ pub struct Linked {
     pub(crate) entry_name: Option<String>,
     pub(crate) completion_sites: BTreeMap<usize, Target>,
     hosts: BTreeMap<String, HostOp>,
+    package_grants: Vec<EffectGrants>,
 }
 
 /// A resolved, type-checked scalar plan with explicit host dispatch.
@@ -73,29 +76,46 @@ impl OrderedPlan<'_> {
         &self,
         raw: &str,
         inspect: bool,
-        provider: &mut dyn EffectProvider,
+        bindings: &mut EffectBindings<'_>,
         reference: bool,
         record: impl FnMut(crate::observe::coverage::ScalarEvent),
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.scalar
-            .run_recording(raw, inspect, Some(provider), reference, record)
-            .map_err(|failure| self.linked.execution_failure(failure))
+        self.with_bindings(bindings, |bindings| {
+            self.scalar
+                .run_recording(raw, inspect, Some(bindings), reference, record)
+        })
     }
 
     pub fn explain(&self) -> String {
         self.scalar.describe()
     }
 
-    /// Execute the lowered sequence with an explicitly supplied provider.
+    /// Check all possible operations before reading launcher input or dispatching.
+    pub fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
+        self.scalar
+            .preflight(bindings)
+            .map_err(|failure| self.linked.execution_failure(failure))
+    }
+
+    /// Execute the lowered sequence with an explicitly bound provider and grants.
     pub fn run(
         &self,
         raw: &str,
         inspect: bool,
-        provider: &mut dyn EffectProvider,
+        bindings: &mut EffectBindings<'_>,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.scalar
-            .run_ordered(raw, inspect, Some(provider), false)
-            .map_err(|failure| self.linked.execution_failure(failure))
+        self.execute(raw, inspect, bindings, false, false)
+    }
+
+    /// Execute as a launcher entry: a returned top-level I/O `Err` is an
+    /// unsuccessful exit. Earlier host actions remain committed.
+    pub fn run_entry(
+        &self,
+        raw: &str,
+        inspect: bool,
+        bindings: &mut EffectBindings<'_>,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.execute(raw, inspect, bindings, false, true)
     }
 
     /// Traverse the typed source blocks directly, without the lowered schedule.
@@ -103,11 +123,33 @@ impl OrderedPlan<'_> {
         &self,
         raw: &str,
         inspect: bool,
-        provider: &mut dyn EffectProvider,
+        bindings: &mut EffectBindings<'_>,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.scalar
-            .run_ordered(raw, inspect, Some(provider), true)
-            .map_err(|failure| self.linked.execution_failure(failure))
+        self.execute(raw, inspect, bindings, true, false)
+    }
+
+    fn execute(
+        &self,
+        raw: &str,
+        inspect: bool,
+        bindings: &mut EffectBindings<'_>,
+        reference: bool,
+        entry: bool,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.with_bindings(bindings, |bindings| {
+            self.scalar
+                .run_ordered(raw, inspect, Some(bindings), reference, entry)
+        })
+    }
+
+    fn with_bindings<T>(
+        &self,
+        bindings: &mut EffectBindings<'_>,
+        run: impl FnOnce(&mut EffectBindings<'_>) -> Result<T, ExecutionFailure>,
+    ) -> Result<T, ExecutionFailure> {
+        self.preflight(bindings)?;
+        let mut bindings = bindings.restrict(&self.linked.package_grants);
+        run(&mut bindings).map_err(|failure| self.linked.execution_failure(failure))
     }
 }
 
@@ -121,6 +163,7 @@ impl Linked {
             entry_name: None,
             completion_sites: BTreeMap::new(),
             hosts: BTreeMap::new(),
+            package_grants: vec![],
         }
     }
 
@@ -662,6 +705,14 @@ impl Project {
             hosts: ids
                 .iter()
                 .filter_map(|(target, id)| Some((id.clone(), host_op(target)?)))
+                .collect(),
+            package_grants: order
+                .iter()
+                .map(|target| &self.files[&target.module].package_root)
+                .chain([&self.workspace.root])
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|root| self.workspace.packages[root].grants.clone())
                 .collect(),
         };
         if array_signature {

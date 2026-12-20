@@ -1258,6 +1258,11 @@ fn execute(
     } else {
         None
     };
+    let stdout = matches!(args.first().map(String::as_str), Some("run" | "inspect"))
+        && args.last().is_some_and(|arg| arg == "--stdout");
+    if stdout {
+        args.pop();
+    }
     if args.first().is_some_and(|s| s == "build") {
         return build_native(&args, only.as_deref(), requested, json_failure);
     }
@@ -1266,6 +1271,9 @@ fn execute(
         && flag == "--dims"
         && rest.len() <= 1
     {
+        if stdout {
+            return Err("--stdout requires an ordered host-effect entry".into());
+        }
         let linked = program_source(path, only.as_deref(), requested, json_failure)?;
         if linked.ordered_plan()?.is_some() {
             return Err("--dims requires an array signature".into());
@@ -1324,7 +1332,7 @@ fn execute(
     );
     let help = format!("{help}\n       tessera abi header");
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan HOST_EFFECTS.tes [--explain]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan HOST_EFFECTS.tes [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--json]"
     );
     let help = format!(
         "{help}\n       {}\n       {}\n       {}\n       {}",
@@ -1372,7 +1380,14 @@ fn execute(
             .map_err(|_| "could not format dictionary".into());
     }
     let linked = program_source(path, only.as_deref(), requested, json_failure)?;
-    execute_source(&args, usage, &linked, trace_out.as_deref(), trace_issue)
+    execute_source(
+        &args,
+        usage,
+        &linked,
+        trace_out.as_deref(),
+        trace_issue,
+        stdout,
+    )
 }
 
 fn report_warnings(project: &tessera::modules::Project) {
@@ -1416,12 +1431,43 @@ fn program_source(
     project.link_entry_with_failure(only, file.is_dir() || file.ends_with("tessera.toml"))
 }
 
+fn launch_ordered(
+    plan: &tessera::modules::OrderedPlan<'_>,
+    input: &str,
+    inspect: bool,
+    stdout: bool,
+) -> Result<String, tessera::ExecutionFailure> {
+    use tessera::modules::{EffectBindings, EffectGrants, StreamProvider};
+
+    let mut provider = StreamProvider::new(stdout.then(io::stdout));
+    let mut grants = EffectGrants::default();
+    if stdout {
+        grants = grants.stdout();
+    }
+    // The CLI launches a local task with its operator's ceiling. The plan
+    // further restricts it using the linked package manifests.
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    plan.preflight(&bindings)?;
+    let raw = if input == "-" {
+        io::read_to_string(io::stdin().lock())
+    } else {
+        fs::read_to_string(input)
+    }
+    .map_err(|e| format!("input {input}: {e}"))?;
+    let (result, warnings) = plan.run_entry(&raw, inspect, &mut bindings)?;
+    for warning in warnings {
+        eprintln!("{warning}");
+    }
+    Ok(result)
+}
+
 fn execute_source(
     args: &[String],
     usage: &str,
     linked: &tessera::modules::Linked,
     trace_out: Option<&str>,
     trace_issue: &mut Option<&'static str>,
+    stdout: bool,
 ) -> Result<String, tessera::ExecutionFailure> {
     let source = &linked.source;
     let diagnostic = |e| linked.diagnostic(e);
@@ -1429,12 +1475,21 @@ fn execute_source(
     if let Some(plan) = linked.ordered_plan()? {
         return match (args[0].as_str(), args.get(2).map(String::as_str)) {
             ("plan", None | Some("--explain")) => Ok(plan.explain()),
+            (cmd @ ("run" | "inspect"), input) => {
+                if trace_out.is_some() {
+                    return Err(trace_cli::UNSUPPORTED.into());
+                }
+                launch_ordered(&plan, input.unwrap_or("-"), cmd == "inspect", stdout)
+            }
             _ => Err(tessera::ExecutionFailure::unsupported_target(
                 &args[0],
                 "provider",
-                "ordered host effects require an explicit provider; use tessera plan to inspect the graph",
+                "ordered host effects support only run, inspect, or plan --explain",
             )),
         };
+    }
+    if stdout {
+        return Err("--stdout requires an ordered host-effect entry".into());
     }
     if !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source) {
         if trace_out.is_some() {
