@@ -171,7 +171,7 @@ impl Server {
                     if linked.ordered_plan()?.is_some() {
                         continue;
                     }
-                    if linked.has_nominal_types()
+                    if linked.requires_linked_scalars()
                         || !tessera::report_header(&linked.source)
                             && tessera::composite::Program::uses_extensions(&linked.source)
                     {

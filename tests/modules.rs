@@ -612,6 +612,152 @@ fn standard_statistics_check_empty_and_integer_inputs() {
 }
 
 #[test]
+fn standard_array_wrappers_match_local_operations_and_gradients() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let double = include_str!("../examples/std-attention.tes");
+    let single = "use std.linalg (projectF32)
+use std.nn as nn
+main(x,w) : Matrix F32 2 3 × Matrix F32 3 2 → ⟨value: Matrix F32 2 2 ∥ loss: F32 ∥ dw: Matrix F32 3 2 ∥ dx: Matrix F32 2 3⟩ ←
+  q ← x → projectF32(w)
+  k ← nn.layerNormRowsF32(q)
+  value ← nn.causalAttentionF32((q @ (k → transpose)) × 0.75,q)
+  loss ← sum (value²)
+  ⟨value: value ∥ loss: loss ∥ dw: grad(loss,w) ∥ dx: grad(loss,x)⟩";
+    fs::write(root.join("input"), "1 2 -1 3 0 4  0.5 1 2 -2 1 0.5").unwrap();
+    for (source, projection, norm, attention, reference) in [
+        (
+            double,
+            "x → project(w)",
+            "nn.layerNormRows(q)",
+            "nn.scaledAttention(q, k, q)",
+            "attention(q,k,q)",
+        ),
+        (
+            single,
+            "x → projectF32(w)",
+            "nn.layerNormRowsF32(q)",
+            "nn.causalAttentionF32((q @ (k → transpose)) × 0.75,q)",
+            "causalSoftmax((q @ (k → transpose)) × 0.75) @ q",
+        ),
+    ] {
+        let local = source
+            .lines()
+            .filter(|line| !line.starts_with("use "))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace(projection, "x @ w")
+            .replace(norm, "q → layerNorm 1")
+            .replace(attention, reference);
+        fs::write(root.join("imported.tes"), source).unwrap();
+        fs::write(root.join("local.tes"), local).unwrap();
+        let expected = cli(root, &["run", "local.tes", "input"]).unwrap();
+        let actual = cli(root, &["run", "imported.tes", "input"]).unwrap();
+        assert_eq!(actual, expected);
+        assert!(
+            actual.contains("loss: ") && actual.contains("dw: [[") && actual.contains("dx: [["),
+            "{actual}"
+        );
+        let plan = cli(root, &["plan", "imported.tes"]).unwrap();
+        for module in ["/1/linalg.tes", "/1/nn.tes"] {
+            assert!(plan.contains(module), "{plan}");
+        }
+        assert!(
+            cli(root, &["check", "imported.tes", "--no-lean"])
+                .unwrap()
+                .contains("type checked")
+        );
+    }
+}
+
+#[test]
+fn standard_array_wrappers_preserve_precision_and_checked_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("api.tes"),
+        "pub use std.linalg (*)\npub use std.nn (*)",
+    )
+    .unwrap();
+    let report = cli(root, &["exports", "api.tes", "--json", "--expanded"]).unwrap();
+    let exports: Vec<serde_json::Value> = serde_json::from_str(&report).unwrap();
+    for (name, module) in [
+        ("project", "linalg"),
+        ("projectF32", "linalg"),
+        ("layerNormRows", "nn"),
+        ("layerNormRowsF32", "nn"),
+        ("scaledAttention", "nn"),
+        ("causalAttentionF32", "nn"),
+    ] {
+        let export = exports.iter().find(|row| row["name"] == name).unwrap();
+        let origin = format!("tessera-std:/{}/1/{module}.tes", env!("CARGO_PKG_VERSION"));
+        assert_eq!(export["origin"]["module"], origin);
+        assert_eq!(export["effects"]["inferred"], serde_json::json!([]));
+        assert!(!export["docs"].as_array().unwrap().is_empty());
+    }
+
+    fs::write(root.join("input"), "1 1 1  16777216 1 -16777216").unwrap();
+    for (precision, name, value) in [("F64", "project", 1), ("F32", "projectF32", 0)] {
+        let source = format!(
+            "use std.linalg ({name})\n\
+             main(w,x) : Matrix {precision} 3 1 × Matrix {precision} 1 3 → Matrix {precision} 1 1 ← {name}(w,x)"
+        );
+        fs::write(root.join("project.tes"), &source).unwrap();
+        let actual = cli(root, &["run", "project.tes", "input"]).unwrap();
+        assert_eq!(actual.trim(), format!("⟨result: [[{value}]]⟩"));
+        fs::write(
+            root.join("mismatch.tes"),
+            source.replace(
+                &format!("Matrix {precision} 1 3"),
+                &format!("Matrix {precision} 1 2"),
+            ),
+        )
+        .unwrap();
+        let mismatch = cli(root, &["plan", "mismatch.tes"]).unwrap_err();
+        assert!(
+            mismatch.contains("linalg.tes") && mismatch.contains("conflict"),
+            "{mismatch}"
+        );
+    }
+
+    for (source, dims, input, diagnostic) in [
+        (
+            "use std.linalg (projectF32)\nmain(w,x) : Matrix F32 1 1 × Matrix F32 1 1 → Matrix F32 1 1 ← projectF32(w,x)",
+            "",
+            "2e20 2e20",
+            "non-finite matrix product",
+        ),
+        (
+            "use std.nn (layerNormRowsF32)\nmain(x) : Matrix F32 1 d → Matrix F32 1 d ← layerNormRowsF32(x)",
+            "d=0",
+            "",
+            "normalization needs a nonempty axis",
+        ),
+        (
+            "use std.nn (layerNormRowsF32)\nmain(x) : Matrix F32 1 2 → Matrix F32 1 2 ← layerNormRowsF32(x)",
+            "",
+            "-2e20 2e20",
+            "non-finite layerNorm statistics",
+        ),
+        (
+            "use std.nn (scaledAttention)\nmain(q,k,v) : Matrix F64 1 1 × Matrix F64 n 1 × Matrix F64 n 1 → Matrix F64 1 1 ← scaledAttention(q,k,v)",
+            "n=0",
+            "1",
+            "attention needs nonempty depth and keys",
+        ),
+    ] {
+        fs::write(root.join("invalid.tes"), source).unwrap();
+        fs::write(root.join("invalid.input"), input).unwrap();
+        let error = cli(
+            root,
+            &["run", "invalid.tes", "invalid.input", "--dims", dims],
+        )
+        .unwrap_err();
+        assert!(error.contains(diagnostic), "{error}");
+    }
+}
+
+#[test]
 fn std_roots_and_conflicting_import_bindings_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let pkg = package(dir.path(), "app", "");

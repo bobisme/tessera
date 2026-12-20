@@ -116,6 +116,9 @@ impl<'a> ScalarCoverage<'a> {
     }
 
     fn for_plan(plan: &'a Plan, target: &'static str) -> Result<Self, String> {
+        if plan.has_secret_data() {
+            return Err("coverage cannot disclose Secret data".into());
+        }
         let mut coverage = Self {
             plan,
             target,

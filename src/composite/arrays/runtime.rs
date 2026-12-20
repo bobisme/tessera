@@ -213,7 +213,12 @@ trait Element: Copy + Default + fmt::Display {
     }
     fn checked_abs(self) -> Option<Self>;
     fn signum(self) -> Self;
-    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> TensorResult<Tensor<Self>>;
+    fn product(
+        a: &Tensor<Self>,
+        b: &Tensor<Self>,
+        fast: bool,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Tensor<Self>>;
 }
 impl Element for i64 {
     const NAME: &'static str = "Int";
@@ -245,8 +250,13 @@ impl Element for i64 {
     fn signum(self) -> Self {
         self.signum()
     }
-    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> TensorResult<Tensor<Self>> {
-        a.integer_product(b, fast)
+    fn product(
+        a: &Tensor<Self>,
+        b: &Tensor<Self>,
+        fast: bool,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Tensor<Self>> {
+        a.integer_product(b, fast, path)
     }
 }
 fn finite(x: f64) -> Option<f64> {
@@ -362,12 +372,25 @@ impl Element for f32 {
     fn signum(self) -> Self {
         if self == 0. { 0. } else { self.signum() }
     }
-    fn product(a: &Tensor<Self>, b: &Tensor<Self>, _: bool) -> TensorResult<Tensor<Self>> {
+    fn product(
+        a: &Tensor<Self>,
+        b: &Tensor<Self>,
+        fast: bool,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Tensor<Self>> {
         let h = a.shape.len() - 2;
         let (m, k, n) = (a.shape[h], a.shape[h + 1], b.shape[h + 1]);
         let mut shape = a.shape.clone();
         shape[h + 1] = n;
         let mut data = vec![0.; volume_checked(&shape)?];
+        path.select(
+            if k == 0 || data.is_empty() {
+                ArrayPath::Empty
+            } else {
+                ArrayPath::CheckedProduct
+            },
+            (fast && k != 0 && !data.is_empty()).then_some(ArrayFallback::UnsupportedPrecision),
+        );
         if k > 0 {
             for (p, x) in data.iter_mut().enumerate() {
                 let batch = p / (m * n);
@@ -417,19 +440,26 @@ impl Element for f64 {
     fn signum(self) -> Self {
         if self == 0.0 { 0.0 } else { self.signum() }
     }
-    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> TensorResult<Tensor<Self>> {
+    fn product(
+        a: &Tensor<Self>,
+        b: &Tensor<Self>,
+        fast: bool,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Tensor<Self>> {
         let axis = a.shape.len() - 2;
         let (m, k, n) = (a.shape[axis], a.shape[axis + 1], b.shape[axis + 1]);
         let mut d = a.shape.clone();
         d[axis + 1] = n;
         let mut out = vec![0.; volume_checked(&d)?];
         if k == 0 || out.is_empty() {
+            path.select(ArrayPath::Empty, None);
             return Tensor::new(d, out);
         }
         for batch in 0..volume_checked(&d[..axis])? {
             let left = a.offset(batch * m * k);
             let right = b.offset(batch * k * n);
             if fast && a.strides[axis..] == [k, 1] && b.strides[axis..] == [n, 1] {
+                path.select(ArrayPath::DenseProduct, None);
                 let lhs = &a.data[left..left + m * k];
                 let rhs = &b.data[right..right + k * n];
                 let block = &mut out[batch * m * n..(batch + 1) * m * n];
@@ -450,6 +480,7 @@ impl Element for f64 {
                 let start = (batch * m + i) * n;
                 let dst = &mut out[start..start + n];
                 if fast && b.strides[axis + 1] == 1 {
+                    path.select(ArrayPath::ColumnProduct, Some(ArrayFallback::Layout));
                     // Independent columns, sequential terms. Infinity or NaN
                     // cannot become finite again through further additions.
                     for t in 0..k {
@@ -463,6 +494,14 @@ impl Element for f64 {
                         return Err(TensorFailure::arithmetic("non-finite matrix product"));
                     }
                 } else {
+                    path.select(
+                        ArrayPath::CheckedProduct,
+                        Some(if fast {
+                            ArrayFallback::Layout
+                        } else {
+                            ArrayFallback::Reference
+                        }),
+                    );
                     for (j, v) in dst.iter_mut().enumerate() {
                         for t in 0..k {
                             let x = a.data[row + t * a.strides[axis + 1]];
@@ -517,15 +556,28 @@ fn tile_product(a: &[i64], b: &[i64], dst: &mut [i64], k: usize, n: usize) {
         }
     }
 }
-fn dense_product(a: &[i64], b: &[i64], dst: &mut [i64], k: usize, n: usize, _narrow: bool) {
+fn dense_product(
+    a: &[i64],
+    b: &[i64],
+    dst: &mut [i64],
+    k: usize,
+    n: usize,
+    _narrow: bool,
+    path: &mut impl SelectPath,
+) {
     #[cfg(target_arch = "x86_64")]
     if _narrow
         && n.is_multiple_of(16)
         && a.len().is_multiple_of(4 * k)
         && is_x86_feature_detected!("avx512f")
     {
+        path.select(ArrayPath::Avx512Product, None);
         return unsafe { tile_product(a, b, dst, k, n) };
     }
+    path.select(
+        ArrayPath::DenseProduct,
+        Some(ArrayFallback::SimdRequirements),
+    );
     for (lhs, out) in a.chunks_exact(k).zip(dst.chunks_exact_mut(n)) {
         for (&x, right) in lhs.iter().zip(b.chunks_exact(n)) {
             for (v, &y) in out.iter_mut().zip(right) {
@@ -612,12 +664,23 @@ impl<T: Element> Tensor<T> {
         Ok(d)
     }
     fn swap(&self, a: usize, b: usize, fast: bool) -> TensorResult<Self> {
+        self.swap_path(a, b, fast, &mut ())
+    }
+    fn swap_path(
+        &self,
+        a: usize,
+        b: usize,
+        fast: bool,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Self> {
         let mut out = self.clone();
         out.shape.swap(a, b);
         out.strides.swap(a, b);
         if fast {
+            path.select(ArrayPath::View, None);
             Ok(out)
         } else {
+            path.select(ArrayPath::Materialized, Some(ArrayFallback::Reference));
             Self::new(out.shape.clone(), out.values().collect())
         }
     }
@@ -711,7 +774,23 @@ impl<T: Element> Tensor<T> {
             .ok_or_else(|| TensorFailure::Arithmetic("sum overflow".into()))?;
         Self::new(vec![], vec![s])
     }
-    fn reduce(&self, axis: usize, fast: bool) -> TensorResult<Self> {
+    fn sum_checked_path(&self, path: &mut impl SelectPath) -> Result<Self, TensorFailure> {
+        path.select(
+            if self.data.is_empty() {
+                ArrayPath::Empty
+            } else {
+                ArrayPath::Direct
+            },
+            None,
+        );
+        self.sum_checked()
+    }
+    fn reduce_path(
+        &self,
+        axis: usize,
+        fast: bool,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Self> {
         let mut d = self.shape.clone();
         let k = d.remove(axis);
         let mut steps = self.strides.clone();
@@ -720,6 +799,7 @@ impl<T: Element> Tensor<T> {
         let mut out = vec![T::default(); n];
         if fast && self.strides == strides(&self.shape) && k > 0 && n > 0 {
             let inner = volume_checked(&self.shape[axis + 1..])?;
+            path.select(ArrayPath::DenseReduction, None);
             for (block, acc) in self
                 .data
                 .chunks_exact(k * inner)
@@ -734,6 +814,18 @@ impl<T: Element> Tensor<T> {
                 }
             }
         } else if k > 0 {
+            if n == 0 {
+                path.select(ArrayPath::Empty, None);
+            } else {
+                path.select(
+                    ArrayPath::StridedReduction,
+                    Some(if fast {
+                        ArrayFallback::Layout
+                    } else {
+                        ArrayFallback::Reference
+                    }),
+                );
+            }
             let view = Self {
                 shape: d.clone(),
                 strides: steps,
@@ -747,6 +839,8 @@ impl<T: Element> Tensor<T> {
                         .ok_or_else(|| TensorFailure::arithmetic("axis sum overflow"))?;
                 }
             }
+        } else {
+            path.select(ArrayPath::Empty, None);
         }
         Self::new(d, out)
     }
@@ -774,10 +868,30 @@ impl<T: Element> Tensor<T> {
         Ok((values, inv))
     }
     fn normalize(&self, axis: usize, layer: bool) -> TensorResult<Self> {
+        self.normalize_path(axis, layer, &mut ())
+    }
+    fn normalize_path(
+        &self,
+        axis: usize,
+        layer: bool,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Self> {
         let width = self.shape[axis];
         if width == 0 {
+            path.select(
+                ArrayPath::GuardRejected(ArrayGuard::NonemptyNormalizationAxis),
+                None,
+            );
             return Err(TensorFailure::bounds("normalization needs a nonempty axis"));
         }
+        path.select(
+            if self.data.is_empty() {
+                ArrayPath::Empty
+            } else {
+                ArrayPath::Direct
+            },
+            None,
+        );
         if T::NAME == "F32" {
             let mut data = Vec::with_capacity(self.data.len());
             for r in 0..self.shape[0] {
@@ -813,7 +927,13 @@ impl<T: Element> Tensor<T> {
         Self::new(self.shape.clone(), data)
     }
 
-    fn attention(&self, key: &Self, value: &Self, fast: bool) -> TensorResult<Self> {
+    fn attention_path(
+        &self,
+        key: &Self,
+        value: &Self,
+        fast: bool,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Self> {
         let a = self.shape.len() - 2;
         let (q, d, k, n) = (
             self.shape[a],
@@ -822,6 +942,10 @@ impl<T: Element> Tensor<T> {
             value.shape[a + 1],
         );
         if d == 0 || k == 0 {
+            path.select(
+                ArrayPath::GuardRejected(ArrayGuard::NonemptyAttentionDepthAndKeys),
+                None,
+            );
             return Err(TensorFailure::bounds(
                 "attention needs nonempty depth and keys",
             ));
@@ -834,6 +958,14 @@ impl<T: Element> Tensor<T> {
         let result_len = volume_checked(&shape)?;
         let scale = (d as f64).sqrt();
         if !fast {
+            path.select(
+                if q == 0 || shape[..a].contains(&0) {
+                    ArrayPath::Empty
+                } else {
+                    ArrayPath::SeparateAttention
+                },
+                Some(ArrayFallback::Reference),
+            );
             let scores = self.matmul(&key.swap(a, a + 1, false)?, false)?;
             let divisor = Self::new(vec![], vec![T::from_real(scale)])?;
             return scores
@@ -843,8 +975,10 @@ impl<T: Element> Tensor<T> {
         }
         let mut result = vec![T::default(); result_len];
         if q == 0 || shape[..a].contains(&0) {
+            path.select(ArrayPath::Empty, None);
             return Self::new(shape, result);
         }
+        path.select(ArrayPath::FusedAttention, None);
         let mut scores = vec![0.; k];
         for batch in 0..volume_checked(&shape[..a])? {
             let qb = self.offset(batch * q * d);
@@ -904,7 +1038,10 @@ impl<T: Element> Tensor<T> {
         Self::new(shape, result)
     }
     fn matmul(&self, r: &Self, fast: bool) -> TensorResult<Self> {
-        T::product(self, r, fast)
+        self.matmul_path(r, fast, &mut ())
+    }
+    fn matmul_path(&self, r: &Self, fast: bool, path: &mut impl SelectPath) -> TensorResult<Self> {
+        T::product(self, r, fast, path)
     }
 }
 
@@ -998,12 +1135,13 @@ fn layout<D: Clone + Eq>(
     Ok((keys, dims.into_iter().flatten().collect()))
 }
 impl<T: Element> Tensor<T> {
-    fn contract(
+    fn contract_path(
         &self,
         r: Option<&Self>,
         labels: &[&str],
         out: &str,
         fast: bool,
+        path: &mut impl SelectPath,
     ) -> TensorResult<Self> {
         let mut operands = vec![self];
         operands.extend(r);
@@ -1021,12 +1159,25 @@ impl<T: Element> Tensor<T> {
         let (shape, red) = d.split_at(out.len());
         let mut data = vec![T::default(); volume_checked(shape)?];
         if data.is_empty() || red.contains(&0) {
+            path.select(ArrayPath::Empty, None);
             return Self::new(shape.to_vec(), data);
         }
         let terms = volume_checked(red)?;
         let mut coord = vec![0; keys.len()];
         let mut pos = [0usize, 0];
         let dot = r.filter(|_| fast && red.len() == 1 && steps[out.len()] == [1, 1]);
+        if dot.is_some() {
+            path.select(ArrayPath::ContiguousDot, None);
+        } else {
+            path.select(
+                ArrayPath::GeneralContraction,
+                Some(if fast {
+                    ArrayFallback::Layout
+                } else {
+                    ArrayFallback::Reference
+                }),
+            );
+        }
         for acc in &mut data {
             if let Some(y) = dot {
                 let lhs = &self.data[pos[0]..pos[0] + terms];
@@ -1080,12 +1231,21 @@ fn advance(coord: &mut [usize], d: &[usize], steps: &[[usize; 2]], pos: &mut [us
     }
 }
 impl Tensor<i64> {
-    fn integer_product(&self, r: &Self, fast: bool) -> TensorResult<Self> {
+    fn integer_product(
+        &self,
+        r: &Self,
+        fast: bool,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Self> {
         let a = self.shape.len() - 2;
         if r.shape.len() != a + 2
             || self.shape[..a] != r.shape[..a]
             || self.shape[a + 1] != r.shape[a]
         {
+            path.select(
+                ArrayPath::GuardRejected(ArrayGuard::CompatibleProductDimensions),
+                None,
+            );
             return Err(TensorFailure::bounds("matmul dimension mismatch"));
         }
         let (m, k, n) = (self.shape[a], self.shape[a + 1], r.shape[a + 1]);
@@ -1093,6 +1253,7 @@ impl Tensor<i64> {
         d[a + 1] = n;
         let mut out = vec![0i64; volume_checked(&d)?];
         if out.is_empty() || k == 0 {
+            path.select(ArrayPath::Empty, None);
             return Self::new(d, out);
         }
         let bound = |v: &Self| v.data.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0) as u128;
@@ -1114,6 +1275,7 @@ impl Tensor<i64> {
                     k,
                     n,
                     lmax.max(rmax) <= i32::MAX as u128,
+                    path,
                 );
                 continue;
             }
@@ -1122,6 +1284,7 @@ impl Tensor<i64> {
                 let start = (batch * m + i) * n;
                 let dst = &mut out[start..start + n];
                 if bounded && r.strides[a + 1] == 1 {
+                    path.select(ArrayPath::ColumnProduct, Some(ArrayFallback::Layout));
                     for t in 0..k {
                         let x = self.data[row + t * self.strides[a + 1]];
                         let base = right + t * r.strides[a];
@@ -1130,6 +1293,16 @@ impl Tensor<i64> {
                         }
                     }
                 } else {
+                    path.select(
+                        ArrayPath::CheckedProduct,
+                        Some(if !fast {
+                            ArrayFallback::Reference
+                        } else if !bounded {
+                            ArrayFallback::ArithmeticBound
+                        } else {
+                            ArrayFallback::Layout
+                        }),
+                    );
                     for (j, v) in dst.iter_mut().enumerate() {
                         for t in 0..k {
                             let x = self.data[row + t * self.strides[a + 1]];

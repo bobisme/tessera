@@ -451,14 +451,6 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
             Kind::Comment => {
                 comments.insert(token.line, token.column);
             }
-            Kind::Text if text[token.span.clone()].starts_with("f\"") => {
-                return Err(format!(
-                    "{}:{}:{}: cannot execute interpolation: disclosure rights are unavailable",
-                    file.display(),
-                    token.line + 1,
-                    token.column + 1
-                ));
-            }
             Kind::Text if text[token.span.clone()].contains('\n') => {
                 return Err(format!(
                     "{}:{}:{}: multiline strings are not supported by module linking yet",

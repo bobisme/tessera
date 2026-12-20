@@ -1,0 +1,376 @@
+use std::{fs, process::Command};
+use tessera::{
+    FailureClass,
+    composite::{NativePlan, Program},
+    observe::{
+        CapturePolicy, Classification, Grant, Mode,
+        arrays::{
+            ArrayFallback, ArrayGuard, ArrayInput, ArrayPath, ArrayPrecision, ArrayRecorder,
+            ArraySite,
+        },
+    },
+};
+
+const MATMUL: &str = include_str!("../examples/matmul.tes");
+const ATTENTION: &str = include_str!("../examples/attention.tes");
+const GUARD: &str = "f : Matrix F32 m 2 → Matrix F32 m 2
+fixed : Matrix F32 3 2 → Matrix F32 3 2
+fixed(x) ← x
+f(x) ← fixed(x)";
+const REUSED: &str = include_str!("fixtures/array-helpers/shared-view.tes");
+
+fn recorder(capacity: usize) -> ArrayRecorder {
+    let grant = Grant::Metadata;
+    ArrayRecorder::new(
+        CapturePolicy::new(grant, grant, grant, grant),
+        Classification::Public,
+        capacity,
+    )
+    .unwrap()
+}
+
+#[test]
+fn records_actual_product_fallback_and_empty_work() {
+    let plan = Program::parse(MATMUL).unwrap();
+    let mut recorder = recorder(8);
+    let dims = "m=1,k=1,n=1";
+    let cases = [
+        (
+            [3, 5],
+            dims,
+            ArrayPath::ColumnProduct,
+            Some(ArrayFallback::Layout),
+        ),
+        (
+            [i64::MAX, 2],
+            dims,
+            ArrayPath::CheckedProduct,
+            Some(ArrayFallback::ArithmeticBound),
+        ),
+    ];
+    for (inputs, dims, path, fallback) in cases {
+        let result = plan.run_array_observed(
+            ArrayInput::Int(&inputs),
+            dims,
+            Mode::Optimized,
+            &mut recorder,
+        );
+        assert_eq!(
+            result.map_err(|failure| failure.to_string()),
+            plan.run_dims(&inputs, dims)
+        );
+        let product = recorder.records().last().unwrap();
+        assert_eq!(product.path, path);
+        assert_eq!(product.fallback, fallback);
+        assert_eq!(product.precision, ArrayPrecision::Int64);
+        assert_eq!(product.succeeded, inputs[0] == 3);
+        assert_eq!(
+            product.failure_class,
+            (!product.succeeded).then_some(FailureClass::Arithmetic)
+        );
+    }
+    assert_eq!(
+        plan.run_array_observed(
+            ArrayInput::Int(&[]),
+            "m=2,k=0,n=2",
+            Mode::Optimized,
+            &mut recorder
+        )
+        .unwrap(),
+        plan.run_dims(&[], "m=2,k=0,n=2").unwrap(),
+    );
+    assert_eq!(recorder.records().last().unwrap().path, ArrayPath::Empty);
+
+    let tiled = [2; 4 + 16];
+    assert_eq!(
+        plan.run_array_observed(
+            ArrayInput::Int(&tiled),
+            "m=4,k=1,n=16",
+            Mode::Optimized,
+            &mut recorder,
+        )
+        .map_err(|failure| failure.to_string()),
+        plan.run_dims(&tiled, "m=4,k=1,n=16"),
+    );
+    #[cfg(target_arch = "x86_64")]
+    let has_avx512 = std::arch::is_x86_feature_detected!("avx512f");
+    #[cfg(not(target_arch = "x86_64"))]
+    let has_avx512 = false;
+    let tiled_path = if has_avx512 {
+        (ArrayPath::Avx512Product, None)
+    } else {
+        (
+            ArrayPath::DenseProduct,
+            Some(ArrayFallback::SimdRequirements),
+        )
+    };
+    let product = recorder.records().last().unwrap();
+    assert_eq!((product.path, product.fallback), tiled_path);
+}
+
+#[test]
+fn records_first_failed_guard_including_terminal_boundary() {
+    let plan = Program::parse(GUARD).unwrap();
+    let mut recorder = recorder(8);
+    for input in [&[1., 2.][..], &[1., 2., 3., 4., 5., 6.]] {
+        let expected = plan.run_f32_with_failure(input, "", false);
+        let result =
+            plan.run_array_observed(ArrayInput::F32(input), "", Mode::Optimized, &mut recorder);
+        assert_eq!(result, expected);
+        let guard = recorder.records().last().unwrap();
+        assert!(matches!(guard.site, ArraySite::Guard(_, _)));
+        assert_eq!(guard.succeeded, result.is_ok());
+        assert_eq!(
+            guard.failure_class,
+            result.as_ref().err().map(|error| error.class)
+        );
+        assert_eq!(guard.precision, ArrayPrecision::Float32);
+        assert!(
+            !recorder
+                .records()
+                .iter()
+                .any(|event| matches!(event.site, ArraySite::Step(_)))
+        );
+    }
+}
+
+#[test]
+fn records_one_fused_attention_duration_and_reference_selection() {
+    let plan = Program::parse(ATTENTION).unwrap();
+    let mut recorder = recorder(8);
+    let input = [1., 2., 3.];
+    let dims = "b=1,h=1,q=1,k=1,d=1,v=1";
+    for (mode, path, fallback) in [
+        (Mode::Optimized, ArrayPath::FusedAttention, None),
+        (
+            Mode::Reference,
+            ArrayPath::SeparateAttention,
+            Some(ArrayFallback::Reference),
+        ),
+    ] {
+        let result = plan.run_array_observed(ArrayInput::F64(&input), dims, mode, &mut recorder);
+        assert_eq!(result.unwrap(), "⟨result: [[[[3]]]]⟩");
+        let steps: Vec<_> = recorder
+            .records()
+            .iter()
+            .filter(|event| matches!(event.site, ArraySite::Step(_)))
+            .collect();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].path, path);
+        assert_eq!(steps[0].fallback, fallback);
+        assert_eq!(steps[0].precision, ArrayPrecision::Float64);
+    }
+    let failure = plan
+        .run_array_observed(
+            ArrayInput::F64(&[3.]),
+            "b=1,h=1,q=1,k=1,d=0,v=1",
+            Mode::Optimized,
+            &mut recorder,
+        )
+        .unwrap_err();
+    assert!(failure.to_string().contains("nonempty depth and keys"));
+    let rejected = recorder.records().last().unwrap();
+    assert_eq!(
+        rejected.path,
+        ArrayPath::GuardRejected(ArrayGuard::NonemptyAttentionDepthAndKeys)
+    );
+    assert!(!rejected.succeeded);
+    assert_eq!(rejected.failure_class, Some(failure.class));
+
+    for (input, dims, path) in [
+        (&[2., 3.][..], "b=1,h=1,q=0,k=1,d=1,v=1", ArrayPath::Empty),
+        (
+            &[2., 3.][..],
+            "b=1,h=1,q=1,k=1,d=1,v=0",
+            ArrayPath::FusedAttention,
+        ),
+    ] {
+        assert_eq!(
+            plan.run_array_observed(ArrayInput::F64(input), dims, Mode::Optimized, &mut recorder)
+                .map_err(|failure| failure.to_string()),
+            plan.run_real(input, dims),
+        );
+        assert_eq!(recorder.records().last().unwrap().path, path);
+    }
+
+    let mut limited = self::recorder(1);
+    assert!(
+        plan.run_array_observed(ArrayInput::F64(&input), dims, Mode::Optimized, &mut limited)
+            .is_ok()
+    );
+    assert_eq!(limited.records().len(), 1);
+    assert_eq!(limited.dropped(), 4);
+    assert!(
+        plan.run_array_observed(
+            ArrayInput::F64(&input),
+            "invalid",
+            Mode::Optimized,
+            &mut limited
+        )
+        .is_err()
+    );
+    assert_eq!(limited.dropped(), 0);
+    assert!(!limited.records()[0].succeeded);
+    assert!(ArrayRecorder::new(CapturePolicy::default(), Classification::Public, 1).is_err());
+}
+
+fn compile_generated(source: &str, assertions: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let rust = dir.path().join("array.rs");
+    let binary = dir.path().join("array");
+    fs::write(
+        &rust,
+        format!("{source}\n#[test]\nfn parity() {{ {assertions} }}"),
+    )
+    .unwrap();
+    let output = Command::new("rustc")
+        .args(["--edition=2024", "--test", "-O"])
+        .arg(&rust)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = Command::new(&binary).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn generated_variants_keep_results_and_first_failure() {
+    let plan = Program::parse(ATTENTION).unwrap();
+    let common = r#"
+        let dims = "b=1,h=1,q=1,k=1,d=1,v=1";
+        let xs = [1., 2., 3.];
+        let fail = [f64::MAX, f64::MAX, f64::MAX];
+        assert_eq!(kernel_dims(&xs, dims).unwrap(), "⟨result: [[[[3]]]]⟩");
+        assert_eq!(kernel_dims(&fail, dims).unwrap_err(), "line 2: non-finite matrix product");
+        let typed = kernel_dims_checked(&fail, dims).unwrap_err();
+        assert_eq!(typed.class(), FailureClass::Arithmetic);
+        assert!(typed.json().contains("\"operation\":\"attention\""));
+    "#;
+    for (mode, path) in [
+        (NativePlan::Auto, "FusedAttention"),
+        (NativePlan::Materialized, "SeparateAttention"),
+    ] {
+        let compiled_out = plan.rust_for(mode).unwrap();
+        assert!(!compiled_out.contains("ArrayRecorder"));
+        assert!(!compiled_out.contains("Instant"));
+        compile_generated(&compiled_out, common);
+        compile_generated(
+            &plan.rust_array_observed(mode).unwrap(),
+            &format!(
+                r#"
+            {common}
+            let mut recorder = ArrayRecorder::for_public_metadata(8).unwrap();
+            for input in [xs, fail] {{
+                let observed = kernel_dims_observed(&input, dims, &mut recorder);
+                assert_eq!(observed.as_ref().map_err(|error| error.to_string()), kernel_dims(&input, dims).as_ref().map_err(Clone::clone));
+                assert_eq!(observed.as_ref().err().map(NativeFailure::json),
+                           kernel_dims_checked(&input, dims).as_ref().err().map(NativeFailure::json));
+                let records = recorder.records();
+                assert_eq!(records.len(), 5);
+                assert_eq!(records[4].path, ArrayPath::{path});
+                assert_eq!(records[4].precision, ArrayPrecision::Float64);
+                assert_eq!(records[4].succeeded, observed.is_ok());
+                assert_eq!(records[4].failure_class, observed.as_ref().err().map(NativeFailure::class));
+                if let Err(error) = observed {{ assert_eq!(error.class(), FailureClass::Arithmetic); }}
+            }}
+            let dims = "b=1,h=1,q=1,k=1,d=0,v=1";
+            let rejected = kernel_dims_observed(&[3.], dims, &mut recorder).unwrap_err();
+            assert_eq!(rejected.json(), kernel_dims_checked(&[3.], dims).unwrap_err().json());
+            let record = recorder.records().last().unwrap();
+            assert_eq!(record.path, ArrayPath::GuardRejected(ArrayGuard::NonemptyAttentionDepthAndKeys));
+            assert_eq!(record.failure_class, Some(FailureClass::Bounds));
+            let binding = kernel_dims_observed(&[3.], "b=1,h=1,q=1,k=1,d=1,v=1", &mut recorder).unwrap_err();
+            assert_eq!(binding.class(), FailureClass::Precondition);
+            assert!(binding.json().contains("\"counts\":{{\"unit\":\"elements\",\"observed\":1,\"permitted\":3}}"));
+            assert_eq!(recorder.records().len(), 1);
+            assert_eq!(recorder.records()[0].site, ArraySite::Bind);
+        "#
+            ),
+        );
+    }
+    let plan = Program::parse(GUARD).unwrap();
+    compile_generated(
+        &plan.rust_array_observed(NativePlan::Auto).unwrap(),
+        r#"
+        let mut recorder = ArrayRecorder::for_public_metadata(8).unwrap();
+        for input in [&[1., 2.][..], &[1., 2., 3., 4., 5., 6.]] {
+            let observed = kernel_dims_observed(input, "", &mut recorder);
+            let plain = kernel_dims_checked(input, "");
+            assert_eq!(observed.as_ref().ok(), plain.as_ref().ok());
+            assert_eq!(observed.as_ref().err().map(NativeFailure::json),
+                       plain.as_ref().err().map(NativeFailure::json));
+            let guard = recorder.records().last().unwrap();
+            assert!(matches!(guard.site, ArraySite::Guard(_, _)));
+            assert_eq!(guard.succeeded, plain.is_ok());
+            assert_eq!(guard.failure_class, plain.as_ref().err().map(NativeFailure::class));
+            if let Err(error) = observed {
+                assert!(error.to_string().contains("3 conflicts with 1"));
+                assert_eq!(error.class(), FailureClass::Bounds);
+            }
+        }
+        "#,
+    );
+}
+
+#[test]
+fn observes_reuse_without_recounting_the_selected_work() {
+    let plan = Program::parse(REUSED).unwrap();
+    let input = [1, 2, 3, 4, 5, 6];
+    let mut recorder = recorder(16);
+    for (mode, native, path, count) in [
+        (Mode::Optimized, NativePlan::Auto, ArrayPath::View, 1),
+        (
+            Mode::Reference,
+            NativePlan::Materialized,
+            ArrayPath::Materialized,
+            2,
+        ),
+    ] {
+        let result = plan.run_array_observed(ArrayInput::Int(&input), "", mode, &mut recorder);
+        assert_eq!(result.unwrap(), plan.run_dims(&input, "").unwrap());
+        let records = recorder.records();
+        assert_eq!(records.iter().filter(|r| r.path == path).count(), count);
+        let mut reused = 0;
+        for record in records {
+            if let ArrayPath::Reused { from } = record.path {
+                let ArraySite::Step(to) = record.site else {
+                    panic!("reuse outside a step")
+                };
+                assert!(from < to);
+                assert!(
+                    records
+                        .iter()
+                        .any(|producer| producer.site == ArraySite::Step(from)
+                            && !matches!(producer.path, ArrayPath::Reused { .. }))
+                );
+                reused += 1;
+            }
+        }
+        assert_eq!(reused > 0, count == 1);
+        compile_generated(
+            &plan.rust_array_observed(native).unwrap(),
+            &format!(
+                r#"
+            let mut recorder = ArrayRecorder::for_public_metadata(16).unwrap();
+            let input = [1, 2, 3, 4, 5, 6];
+            let observed = kernel_dims_observed(&input, "", &mut recorder).unwrap();
+            assert_eq!(observed, kernel_dims(&input, "").unwrap());
+            let records = recorder.records();
+            assert_eq!(records.iter().filter(|r| r.path == ArrayPath::{path:?}).count(), {count});
+            let reused = records.iter().filter(|r| matches!(r.path, ArrayPath::Reused {{ .. }})).count();
+            assert_eq!(reused, {reused});
+        "#
+            ),
+        );
+    }
+}

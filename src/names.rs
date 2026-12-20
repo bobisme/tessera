@@ -343,8 +343,12 @@ fn constructors<'a>(lines: &[Vec<Token<'a>>]) -> Vec<Token<'a>> {
     if let [only] = out.as_slice()
         && !opaque_type(&lines[0])
         && !lines.iter().any(|line| {
-            line.windows(2)
-                .any(|pair| pair[0].span == only.span && pair[1].text == "(")
+            line.windows(2).any(|pair| {
+                pair[0].span == only.span
+                    && pair[1].text == "("
+                    && !(pair[0].span.end < pair[1].span.start
+                        && crate::modules::variants::type_application_head(only.text))
+            })
         })
     {
         out.clear();

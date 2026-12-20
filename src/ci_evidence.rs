@@ -347,7 +347,7 @@ fn entry_graph(
     definition: &tessera::modules::Definition,
 ) -> Result<Graph, String> {
     let linked = project.link_definition(file, definition)?;
-    if linked.has_nominal_types()
+    if linked.requires_linked_scalars()
         || linked.ordered_plan()?.is_some()
         || !tessera::report_header(&linked.source)
             && tessera::composite::Program::uses_extensions(&linked.source)

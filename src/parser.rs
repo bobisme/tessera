@@ -1,4 +1,4 @@
-use super::composite::scalars::{Block, ScalarOp, TextOp, Unary};
+use super::composite::scalars::{Block, Interpolation, ScalarOp, TextOp, Unary};
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 use crate::modules::HostOp;
@@ -790,6 +790,54 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn project(&mut self, value: Operand, key: &str, span: SourceSpan) -> Result<Operand, String> {
+        let line = span.line;
+        if let Some(parts) = self.product_parts(value) {
+            return match parts {
+                Product::Record(fields) => fields
+                    .into_iter()
+                    .find_map(|(label, value)| (label == key).then_some(value)),
+                Product::Tuple(values) => source::natural(key)
+                    .ok()
+                    .and_then(|index| values.get(index).copied()),
+            }
+            .ok_or_else(|| format!("line {line}: product has no field {key}"));
+        }
+        if self.scalars.is_some() && (identifier(key) || source::natural(key).is_ok()) {
+            return self.scalar(value, ScalarOp::Field(key.into()), span);
+        }
+        Err(format!("line {line}: projection requires a product"))
+    }
+
+    fn interpolate(&mut self, raw: &str, span: SourceSpan) -> Result<Operand, String> {
+        let line = span.line;
+        let scan = source::scan(raw);
+        let source::TextLiteral::Interpolated(parts) = source::lower_text(raw, &scan.tokens[0])?
+        else {
+            unreachable!("interpolation token")
+        };
+        let mut lowered = Vec::with_capacity(parts.len());
+        for part in parts {
+            lowered.push(match part {
+                source::TextPart::Text(text) => Interpolation::Text(text),
+                source::TextPart::Path { fields, span: path } => {
+                    let mut site = span.clone();
+                    site.start += path.start;
+                    site.end = span.start + path.end;
+                    let name = fields[0];
+                    let mut value = *self.names.get(name).ok_or_else(|| {
+                        format!("line {line}: interpolation requires a local binding, got {name}")
+                    })?;
+                    for field in &fields[1..] {
+                        value = self.project(value, field, site.clone())?;
+                    }
+                    Interpolation::Value(self.scalar_value(value, &site)?.slot(line)?)
+                }
+            });
+        }
+        self.scalar(Operand::Slot(0), ScalarOp::Interpolate(lowered), span)
+    }
+
     fn record<T>(
         &mut self,
         mut field: impl FnMut(&mut Self) -> Result<T, String>,
@@ -861,6 +909,9 @@ impl<'a> Parser<'a> {
                 ScalarOp::Collection(elements),
                 self.token_span(start),
             )?
+        } else if self.scalars.is_some() && name.starts_with("f\"") {
+            self.pos += 1;
+            self.interpolate(name, self.token_span(start))?
         } else if self.scalars.is_some() && name.starts_with(['"', '\'']) {
             self.pos += 1;
             let literal = ScalarOp::text_literal(name).map_err(|e| format!("line {line}: {e}"))?;
@@ -1136,24 +1187,8 @@ impl<'a> Parser<'a> {
             if !self.eat(".") {
                 break;
             }
-            let (key, line) = self.current();
-            let Some(parts) = self.product_parts(id) else {
-                if self.scalars.is_some() && (identifier(key) || source::natural(key).is_ok()) {
-                    self.pos += 1;
-                    id = self.scalar(id, ScalarOp::Field(key.into()), self.token_span(postfix))?;
-                    continue;
-                }
-                return Err(format!("line {line}: projection requires a product"));
-            };
-            id = match parts {
-                Product::Record(fields) => fields
-                    .into_iter()
-                    .find_map(|(label, value)| (label == key).then_some(value)),
-                Product::Tuple(values) => source::natural(key)
-                    .ok()
-                    .and_then(|index| values.get(index).copied()),
-            }
-            .ok_or_else(|| format!("line {line}: product has no field {key}"))?;
+            let key = self.current().0;
+            id = self.project(id, key, self.token_span(postfix))?;
             self.pos += 1;
         }
         while self.current().0 == "²" {

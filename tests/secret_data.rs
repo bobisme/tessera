@@ -1,0 +1,307 @@
+use std::{fs, path::Path, process::Command};
+use tessera::{
+    FailureClass,
+    composite::Program,
+    modules::{EffectBindings, EffectGrants, Project, VirtualProvider},
+    observe::{
+        CapturePolicy, Classification, Grant::Metadata, Mode, coverage::OrderedScalarCoverage,
+    },
+    types::describe,
+};
+
+const SENTINEL: &str = "synthetic-fixture-value";
+
+#[test]
+fn comparison_keying_and_serialization_reject_nested_secret_types() {
+    for (input, result, body, operation) in [
+        ("⟨item: (Int, Secret String)⟩", "Bool", "x = x", "equality"),
+        ("(Int, Secret Int)", "Bool", "x < x", "order"),
+        (
+            "Seq (Secret Int)",
+            "Seq (Secret Int)",
+            "distinct(x)",
+            "distinct",
+        ),
+        (
+            "Map Int (⟨nested: Seq (Secret String)⟩)",
+            "String",
+            "serializeSorted(x)",
+            "serializeSorted",
+        ),
+        ("(Secret Int,)", "Bool", "equalEach(x, x)", "equalEach"),
+        ("Secret Bool", "Int", "if x then 1 else 2", "if"),
+        (
+            "(Bool, Secret Int)",
+            "Int",
+            "match x\n  (true, _) → 1\n  (false, _) → 0",
+            "match",
+        ),
+    ] {
+        let source = format!("f : {input} → {result}\nf(x) ← {body}");
+        let error = describe(&source).unwrap_err();
+        assert!(
+            error.contains(operation) && error.contains("Secret"),
+            "{error}"
+        );
+    }
+    let source = "f : Map (Secret Int) String → Unit\nf(x) ← ()";
+    assert!(describe(source).unwrap_err().contains("not a hashable key"));
+}
+
+#[test]
+fn length_does_not_make_a_classified_collection_public() {
+    for (result, expression, diagnostic) in [
+        ("Int", "amount", "result cannot disclose Secret"),
+        (
+            "⟨count: Int⟩",
+            "⟨count: amount⟩",
+            "result cannot disclose Secret",
+        ),
+        ("Bool", "item.count = 0", "equality cannot disclose Secret"),
+        (
+            "String",
+            "f\"count {item.count}\"",
+            "interpolation cannot disclose Secret",
+        ),
+    ] {
+        let source = format!(
+            "f : Seq (Secret String) → {result}\nf(x) ←\n  amount ← length(x)\n  item ← ⟨count: amount⟩\n  {expression}"
+        );
+        let error = describe(&source).unwrap_err();
+        assert!(error.contains(diagnostic), "{error}");
+    }
+    let source = "f : ⟨first: Secret String ∥ title: String⟩ → String\nf(x) ← f\"{x.first}\"";
+    assert!(
+        describe(source)
+            .unwrap_err()
+            .contains("interpolation cannot disclose Secret")
+    );
+
+    let program = Program::parse("f : () → (Seq (Secret String),)\nf() ← ([],)").unwrap();
+    let error = program.run_scalars("", false).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("result formatting cannot disclose Secret")
+    );
+}
+
+#[test]
+fn a_json_argument_cannot_supply_a_secret_even_when_ignored() {
+    let program = Program::parse("f : (Secret String,) → Int\nf(x) ← 1").unwrap();
+    for inspect in [false, true] {
+        let failure = program
+            .run_scalars(&format!(r#"[["{SENTINEL}"]]"#), inspect)
+            .unwrap_err();
+        let (class, operation) = if inspect {
+            (FailureClass::Diagnostic, "inspect")
+        } else {
+            (FailureClass::Precondition, "input")
+        };
+        assert_eq!(failure.class, class);
+        assert_eq!(failure.operation.as_deref(), Some(operation));
+        assert!(!failure.to_string().contains(SENTINEL));
+        assert!(failure.message.contains(if inspect {
+            "inspection"
+        } else {
+            "JSON arguments"
+        }));
+    }
+}
+
+#[test]
+fn interpolation_formats_public_fields_and_escaped_braces() {
+    let source = "f : ⟨n: Int ∥ label: String⟩ → String\nf(x) ← f\"{{{x.n}}}: {x.label}\"";
+    let program = Program::parse(source).unwrap();
+    let (output, _) = program
+        .run_scalars(r#"[{"n":7,"label":"hi"}]"#, false)
+        .unwrap();
+    assert_eq!(output, r#"⟨result: "{7}: hi"⟩"#);
+}
+
+#[test]
+fn provider_can_return_public_data_but_inspection_and_coverage_cannot_observe_secret_slots() {
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/secret-data/entry.tes");
+    let project = Project::load(&entry).unwrap();
+    assert!(project.warnings().next().is_none());
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().read("public");
+    let mut world = VirtualProvider::default().with_file("public", SENTINEL);
+    let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+    for reference in [false, true] {
+        let mut run = |inspect| {
+            if reference {
+                plan.reference(r#"["public"]"#, inspect, &mut bindings)
+            } else {
+                plan.run(r#"["public"]"#, inspect, &mut bindings)
+            }
+        };
+        let error = run(true).unwrap_err();
+        assert!(error.message.contains("inspection") && !error.to_string().contains(SENTINEL));
+        assert_eq!(
+            run(false).unwrap().0,
+            format!("⟨result: Ok(\"{SENTINEL}\")⟩")
+        );
+    }
+    let policy = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+    let error = OrderedScalarCoverage::new(&plan, Mode::Optimized, policy, Classification::Public)
+        .err()
+        .unwrap();
+    assert!(error.contains("coverage cannot disclose Secret"));
+}
+
+#[test]
+fn linked_aliases_cannot_downgrade_a_secret_at_a_helper_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.tes");
+    fs::write(
+        dir.path().join("library.tes"),
+        include_str!("fixtures/secret-data/library.tes"),
+    )
+    .unwrap();
+    for (source, diagnostic) in [
+        (
+            "use library (empty, count)\npub main() : () → Int ← count(empty())",
+            "result cannot disclose Secret",
+        ),
+        (
+            "use library (empty, count)\npublicValue(x) : Int → Int ← x\nmain() : () → Int ← publicValue(count(empty()))",
+            "type ascription cannot erase a Secret classification",
+        ),
+        (
+            "use library (empty, count)\npub leak(x) ← count(empty())\nmain(x) ← x",
+            "requires an explicit signature",
+        ),
+        (
+            "use library (empty, count)\nuse std.io (tryPrint)\nmain() : () → Result Unit IOError ← tryPrint(count(empty()))",
+            "tryPrint cannot disclose Secret",
+        ),
+    ] {
+        fs::write(&entry, source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .arg("type")
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(diagnostic), "{error}");
+    }
+}
+
+#[test]
+fn opacity_and_recursive_nominal_payloads_do_not_hide_classification() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.tes");
+    fs::write(
+        &entry,
+        "type PrivateRows ← Seq (Secret String)\n\
+         pub opaque type Parent ← Parent(Seq Child)\n\
+         type Child ← Recur(Seq Parent) | Payload(PrivateRows)\n\
+         main() : () → Parent ← Parent([])",
+    )
+    .unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    let program = linked.composite_program().unwrap();
+    assert!(
+        program
+            .run_scalars("", false)
+            .unwrap_err()
+            .message
+            .contains("result formatting cannot disclose Secret")
+    );
+}
+
+#[test]
+fn classified_results_fail_before_provider_effects() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.tes");
+    fs::write(
+        &entry,
+        r#"use std.io (tryPrint)
+main() : () → ⟨result: Seq (Secret String)⟩ ←
+  _ ← tryPrint("synthetic-fixture-value")
+  ⟨result: []⟩
+"#,
+    )
+    .unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().stdout();
+    let mut provider = VirtualProvider::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    let error = plan.run_entry("", false, &mut bindings).unwrap_err();
+    assert_eq!(error.class, FailureClass::Diagnostic);
+    assert_eq!(error.operation.as_deref(), Some("result"));
+    assert!(!error.to_string().contains(SENTINEL));
+    assert!(provider.stdout().is_empty());
+}
+
+#[test]
+fn cli_diagnostics_reject_classified_input_without_opening_it_or_exporting() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.tes");
+    let input = dir.path().join(SENTINEL);
+    let executable = dir.path().join("native");
+    fs::write(&entry, "main(x) : Secret String → Int ← 1").unwrap();
+    let tessera = || Command::new(env!("CARGO_BIN_EXE_tessera"));
+    for (command, operation, class) in [
+        ("run", "input", "precondition"),
+        ("inspect", "inspect", "diagnostic"),
+    ] {
+        let output = tessera()
+            .arg(command)
+            .arg(&entry)
+            .arg(&input)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let diagnostic: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(diagnostic["operation"], operation);
+        assert_eq!(diagnostic["class"], class);
+        assert!(!diagnostic.to_string().contains(SENTINEL));
+    }
+    let output = tessera()
+        .arg("build")
+        .arg(&entry)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!executable.exists());
+    let diagnostic: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains("Secret data")
+    );
+    let training = tessera()
+        .arg("build")
+        .arg(&entry)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--train")
+        .arg(&input)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!training.status.success());
+    assert!(!executable.exists());
+    let diagnostic: serde_json::Value = serde_json::from_slice(&training.stderr).unwrap();
+    assert!(!diagnostic.to_string().contains(SENTINEL));
+
+    let policy = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+    let program = Program::parse("f : Secret String → Int\nf(x) ← 1").unwrap();
+    let error =
+        tessera::observe::coverage::ScalarCoverage::new(&program, policy, Classification::Public)
+            .err()
+            .unwrap();
+    assert!(error.contains("coverage cannot disclose Secret"));
+}

@@ -2,7 +2,7 @@
 // serialized at build time; only runtime messages and counts need encoding.
 define_failure_class!();
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Site {
     pub operation: &'static str,
     pub declaration: &'static str,
@@ -30,6 +30,7 @@ impl Site {
     }
 }
 
+#[derive(Debug)]
 pub struct NativeFailure {
     site: Site,
     class: FailureClass,
@@ -38,12 +39,16 @@ pub struct NativeFailure {
 }
 
 impl NativeFailure {
+    pub fn class(&self) -> FailureClass {
+        self.class
+    }
+
     pub fn with_counts(mut self, unit: &'static str, observed: usize, permitted: usize) -> Self {
         self.counts = Some((unit, observed, permitted));
         self
     }
 
-    fn json(&self) -> String {
+    pub fn json(&self) -> String {
         use std::fmt::Write;
         let class = self.class.as_str();
         let mut out = format!(

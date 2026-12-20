@@ -270,6 +270,16 @@ respect to intermediate expressions and vector objectives are unsupported.
 
 ### Training a self-attention layer
 
+The [stacked decoder with helpers](examples/stacked-functions.tes) keeps
+the same 41 inputs and 39 gradients as the [inline fixture](examples/stacked.tes).
+It defines the causal head and feed-forward update once, then calls the
+same four-head block with two distinct sets of weights. Compare them with
+`tessera plan examples/stacked-functions.tes`: both expand to 203 operation
+slots (plus slot `%0`, the first input). The composed plan adds call-site
+information. When a head receives the same ordered argument slots twice,
+the CPU can reuse its forward values; reverse contributions still follow
+both uses and a tied weight receives their sum.
+
 [attention-step.tes](examples/attention-step.tes) takes the seven layer
 inputs plus a target tensor. It returns the pre-update sum of squared
 errors and six parameter arrays after a simultaneous gradient descent

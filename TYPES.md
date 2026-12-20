@@ -249,6 +249,26 @@ objects with exactly the declared fields. Record order comes from the
 type. Use literal dense extents or independent `_` extents. Generated
 native kernels and nominal variant comparisons are outside these operations.
 
+### Secret types
+
+`Secret T` classifies a value. Programs cannot construct it from `T`, unwrap
+it, or use ordinary comparison, hashing, formatting, or provider I/O on it.
+The restriction applies to collections, tuples, records and nominal variants
+that contain a Secret type, including through aliases and opaque payloads.
+A projection keeps the selected field's type: a separate public field
+remains public. A derived value can also be classified: taking the `length`
+of `Seq (Secret String)` produces `Secret Int`.
+
+A typed helper may accept or return classified data in an explicit
+signature. Changing its signature to a public result cannot remove the
+classification. `run` refuses to render a classified result and JSON
+arguments cannot supply one. The CLI reports those failures before opening
+the input. `inspect` and scalar coverage refuse plans with classified inputs
+or intermediate slots, even if the result is public.
+`type` and `plan` can still show the types. The CPU scalar interpreter
+enforces these rules; provider-backed secret creation and consumption are
+planned separately.
+
 ### Maps, sets and text frequencies
 
 `Map K V` and `Set K` use the same hashable keys as `distinct`. Parenthesize

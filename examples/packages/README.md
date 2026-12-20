@@ -150,7 +150,7 @@ checkout, installation step or submodule initialization.
 ## Toolchain standard modules
 
 The edition 1 toolchain embeds `std.array`, `std.math`, `std.stats`,
-`std.text`, `std.bytes` and `std.collections`.
+`std.linalg`, `std.nn`, `std.text`, `std.bytes` and `std.collections`.
 They work in standalone files and packages without a manifest dependency,
 lockfile entry or fetch. The local `stats` package above illustrates package
 mechanics; `std.stats` is available wherever Tessera is installed.
@@ -180,6 +180,11 @@ Use `use std.array (sum as total)` or `use std.math as math` and
 `math.sqrt`: selective imports that overlap a prelude name need an alias.
 `tessera modules examples/std-stats.tes --json` lists the embedded modules
 and their defining source URIs.
+
+Use [the attention example](../std-attention.tes) to see typed matrix
+projection, row normalization, attention, and gradients through standard
+module calls. See the [linear algebra and neural-network interfaces](../../notes/language/systems.md#linear-algebra-and-neural-networks)
+for names, shapes, precision and checked failures.
 
 Run `echo '["A a b!"]' | tessera run examples/std-word-count.tes` to try
 `std.text` and `std.collections` on the CPU interpreter. See the

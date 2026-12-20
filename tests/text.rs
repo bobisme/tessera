@@ -144,7 +144,10 @@ fn literal_lowering_preserves_multiline_bytes_and_type_boundaries() {
         ("f : () → String\nf() ← 'é'", "inferred result: Rune"),
         ("f : () → Bool\nf() ← 'é' = \"é\"", "same kind"),
         ("f : () → Rune\nf() ← \"é\"[1.0]", "Int offsets"),
-        ("f : () → String\nf() ← f\"{item}\"", "disclosure rights"),
+        (
+            "f : () → String\nf() ← f\"{item}\"",
+            "requires a local binding",
+        ),
     ] {
         let error = Program::parse(source).err().expect("invalid program");
         assert!(error.contains(expected), "{source}: {error}");

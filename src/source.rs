@@ -459,7 +459,7 @@ pub(crate) fn execution_tokens(source: &str, text_values: bool) -> Result<Vec<To
     check(&scanned)?;
     for token in &scanned.tokens {
         let message = match token.kind {
-            Kind::Text if source[token.span.clone()].starts_with("f\"") => {
+            Kind::Text if !text_values && source[token.span.clone()].starts_with("f\"") => {
                 "cannot execute interpolation: disclosure rights are unavailable"
             }
             Kind::Text | Kind::Rune if !text_values => {

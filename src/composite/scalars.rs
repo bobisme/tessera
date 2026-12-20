@@ -56,6 +56,13 @@ impl Kind {
             "Bytes" => Self::Bytes,
             "RandomKey" => Self::RandomKey,
             ty if ty
+                .split_once(char::is_whitespace)
+                .is_some_and(|(head, _)| head == "Secret") =>
+            {
+                let (_, inner) = ty.split_once(char::is_whitespace)?;
+                Self::Secret(Self::parse_at(inner, depth + 1, names)?.into())
+            }
+            ty if ty
                 .split_whitespace()
                 .eq(["Result", "RandomKey", "RandomSeedError"]) =>
             {
@@ -174,10 +181,19 @@ impl Kind {
     }
 
     fn require_bool(&self, operation: &str) -> Result<(), String> {
+        self.require_public(operation)?;
         if *self == Self::Bool {
             Ok(())
         } else {
             Err(format!("{operation} needs scalar Bool, got {self}"))
+        }
+    }
+
+    fn require_public(&self, operation: &str) -> Result<(), String> {
+        if self.is_secret() {
+            Err(format!("{operation} cannot disclose Secret data"))
+        } else {
+            Ok(())
         }
     }
 }
@@ -186,6 +202,26 @@ pub(crate) fn validate_type(text: &str, names: &BTreeMap<String, Nominal>) -> Re
     Kind::parse_at(text, 0, names)
         .ok_or_else(|| format!("unsupported or unknown scalar type '{text}'"))?
         .check_table_keys()
+}
+
+pub(crate) fn mentions_secret(signature: &str) -> bool {
+    type_names(signature).any(|name| name == "Secret")
+}
+
+pub(crate) fn type_names(text: &str) -> impl Iterator<Item = &str> {
+    let mut tokens = source::scan(text).tokens.into_iter().peekable();
+    std::iter::from_fn(move || {
+        while let Some(token) = tokens.next() {
+            if token.kind == source::Kind::Name
+                && !tokens
+                    .peek()
+                    .is_some_and(|next| &text[next.span.clone()] == ":")
+            {
+                return Some(&text[token.span]);
+            }
+        }
+        None
+    })
 }
 
 fn product_value<T, V>(
@@ -358,6 +394,12 @@ pub(crate) struct Block {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) enum Interpolation {
+    Text(String),
+    Value(usize),
+}
+
+#[derive(Clone, Debug)]
 pub(crate) enum ScalarOp {
     Argument(usize),
     Constant(Scalar, Option<f32>),
@@ -371,6 +413,7 @@ pub(crate) enum ScalarOp {
     Unary(Unary),
     Binary(Binary, usize),
     Text(TextOp, [Option<usize>; 2]),
+    Interpolate(Vec<Interpolation>),
     Host(HostOp, Option<usize>),
     Select { arms: [Block; 2], lazy: bool },
     Logical { rhs: Block, and: bool },
@@ -483,6 +526,17 @@ impl ScalarOp {
             .flatten()
             .chain(elements.iter().copied())
             .chain(links.iter().map(|link| link.result))
+            .chain(
+                match self {
+                    Self::Interpolate(parts) => parts.as_slice(),
+                    _ => &[],
+                }
+                .iter()
+                .filter_map(|part| match part {
+                    Interpolation::Value(id) => Some(*id),
+                    Interpolation::Text(_) => None,
+                }),
+            )
     }
 
     fn kind(
@@ -530,25 +584,72 @@ impl ScalarOp {
                     .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?;
                 expected.check_table_keys()?;
                 if !expected.accepts(&slots[src]) {
+                    if slots[src].is_secret() {
+                        return Err("type ascription cannot erase a Secret classification".into());
+                    }
                     return Err(format!("expected {expected}, got {}", slots[src]));
                 }
                 expected
             }
-            Self::Field(ref key) => slots[src]
-                .field(key)
-                .map(|(_, kind)| kind.clone())
-                .ok_or_else(|| format!("type {} has no product field {key}", slots[src]))?,
-            Self::MatchProject(ref field) => field.kind(&slots[src], names)?,
-            Self::Match(ref branch) => branch.kind(slots)?,
-            Self::Unary(op) => op.kind(slots[src].clone())?,
-            Self::Binary(op, rhs) => op.kind(&slots[src], &slots[rhs])?,
-            Self::Text(op, args) => op.kind(
-                &slots[src],
-                args.into_iter().flatten().map(|i| &slots[i]),
-                hint,
-            )?,
+            Self::Field(ref key) => {
+                let kind = &slots[src];
+                if matches!(kind, Kind::Secret(_)) {
+                    kind.require_public("projection")?;
+                }
+                kind.field(key)
+                    .map(|(_, field)| field.clone())
+                    .ok_or_else(|| format!("type {kind} has no product field {key}"))?
+            }
+            Self::Unary(op) => {
+                slots[src].require_public(op.name())?;
+                op.kind(slots[src].clone())?
+            }
+            Self::Binary(op, rhs) => {
+                slots[src].require_public(op.name())?;
+                slots[rhs].require_public(op.name())?;
+                op.kind(&slots[src], &slots[rhs])?
+            }
+            Self::Text(op, args) => {
+                let arg = &slots[src];
+                // A collection's length inherits its classification. A
+                // Secret wrapper itself cannot be opened to compute length.
+                if !matches!(op, TextOp::Length) || matches!(arg, Kind::Secret(_)) {
+                    arg.require_public(op.name())?;
+                }
+                for id in args.into_iter().flatten() {
+                    slots[id].require_public(op.name())?;
+                }
+                let kind = op.kind(arg, args.into_iter().flatten().map(|id| &slots[id]), hint)?;
+                if arg.is_secret() {
+                    Kind::Secret(kind.into())
+                } else {
+                    kind
+                }
+            }
+            Self::MatchProject(ref field) => {
+                slots[src].require_public("match")?;
+                field.kind(&slots[src], names)?
+            }
+            Self::Match(ref branch) => {
+                slots[src].require_public("match")?;
+                branch.kind(slots)?
+            }
+            Self::Interpolate(_) => {
+                for operand in self.operands() {
+                    let kind = &slots[operand];
+                    kind.require_public("interpolation")?;
+                    if !kind.numeric() && !matches!(kind, Kind::Bool | Kind::Rune | Kind::String) {
+                        return Err(format!("interpolation cannot format {kind}"));
+                    }
+                }
+                Kind::String
+            }
             Self::Host(HostOp::SystemSeed, _) => Kind::SeedResult,
             Self::Host(op, rhs) => {
+                slots[src].require_public(op.name())?;
+                if let Some(rhs) = rhs {
+                    slots[rhs].require_public(op.name())?;
+                }
                 if slots[src] != Kind::String || rhs.is_some_and(|id| slots[id] != Kind::String) {
                     return Err(format!("{} expects String arguments", op.name()));
                 }
@@ -596,6 +697,7 @@ impl ScalarOp {
             Self::Unary(op) => op.name(),
             Self::Binary(op, _) => op.name(),
             Self::Text(op, _) => op.name(),
+            Self::Interpolate(_) => "interpolation",
             Self::Host(op, _) => op.name(),
             Self::Select { lazy: true, .. } => "if",
             Self::Select { lazy: false, .. } => "where",
@@ -623,6 +725,7 @@ pub(crate) struct Plan {
     output_kinds: Vec<Kind>,
     result_layout: crate::products::Layout<usize>,
     structured: bool,
+    has_secret_data: bool,
     signature: Option<SourceSpan>,
     ordering: Option<order::Ordering>,
     folds: folding::Folds,
@@ -677,7 +780,7 @@ pub(crate) fn recognized(source: &str) -> bool {
 }
 
 pub(crate) fn signature(sig: &str) -> bool {
-    sig.split_once('→').is_some_and(|(args, _)| {
+    sig.split_once('→').is_some_and(|(args, result)| {
         let explicit_collection = source::scan(sig)
             .tokens
             .iter()
@@ -686,7 +789,7 @@ pub(crate) fn signature(sig: &str) -> bool {
         // and dense signatures use the interpreter's JSON argument convention.
         args.trim() == "()"
             || products::split(args, '×').all(|arg| match Kind::parse(arg) {
-                Some(Kind::Dense(..)) => explicit_collection,
+                Some(Kind::Dense(..)) => explicit_collection || mentions_secret(result),
                 Some(_) => true,
                 None => false,
             })
@@ -1043,6 +1146,10 @@ impl Plan {
             }
             let actual = &slots[*id];
             if !expected.accepts(actual) {
+                if actual.is_secret() && !expected.is_secret() {
+                    error = Some(format!("line {line}: result cannot disclose Secret data"));
+                    return false;
+                }
                 if graph.output_layout.is_none()
                     && let Some((key, _)) = field
                 {
@@ -1061,6 +1168,7 @@ impl Plan {
             }));
         }
         let folds = folding::Folds::plan(&steps, &slots, budget);
+        let has_secret_data = inputs.iter().chain(&slots).any(Kind::is_secret);
         let mut plan = Self {
             inputs,
             slots,
@@ -1069,6 +1177,7 @@ impl Plan {
             output_kinds,
             result_layout: layout,
             structured: graph.output_layout.is_some(),
+            has_secret_data,
             signature: graph.span(line),
             ordering: None,
             folds,
@@ -1170,6 +1279,12 @@ impl Plan {
                         write!(text, " = {} %{}", op.name(), step.src).unwrap();
                         for arg in args.iter().flatten() {
                             write!(text, ", %{arg}").unwrap();
+                        }
+                    }
+                    ScalarOp::Interpolate(_) => {
+                        text.push_str(" = interpolation");
+                        for id in step.op.operands() {
+                            write!(text, " %{id}").unwrap();
                         }
                     }
                     ScalarOp::Host(op, rhs) => {
@@ -1341,6 +1456,20 @@ impl Plan {
                 args.iter().flatten().map(|&i| values[i].clone()),
                 &self.slots[i + 1],
             ),
+            ScalarOp::Interpolate(parts) => {
+                let mut text = String::new();
+                for part in parts {
+                    match part {
+                        Interpolation::Text(literal) => text.push_str(literal),
+                        Interpolation::Value(id) => match &values[*id] {
+                            Scalar::String(value) => text.push_str(value),
+                            Scalar::Rune(value) => text.push(*value),
+                            value => write!(text, "{value}").unwrap(),
+                        },
+                    }
+                }
+                Ok(Scalar::String(text.into()))
+            }
             ScalarOp::Host(op, rhs) => {
                 let text = |id: usize| match &values[id] {
                     Scalar::String(text) => text.as_ref(),
@@ -1539,6 +1668,44 @@ impl Plan {
         self.run_evaluation::<true>(raw, inspect, provider, reference, false, record)
     }
 
+    pub(crate) fn has_secret_data(&self) -> bool {
+        self.has_secret_data
+    }
+
+    pub(crate) fn check_disclosure(&self, inspect: bool) -> Result<(), ExecutionFailure> {
+        if !self.has_secret_data() {
+            return Ok(());
+        }
+        let (class, operation, message) = if inspect {
+            (
+                FailureClass::Diagnostic,
+                "inspect",
+                "inspection cannot disclose Secret data",
+            )
+        } else if self
+            .outputs
+            .iter()
+            .any(|(_, id)| self.slots[*id].is_secret())
+        {
+            (
+                FailureClass::Diagnostic,
+                "result",
+                "result formatting cannot disclose Secret data",
+            )
+        } else if self.inputs.iter().any(Kind::is_secret) {
+            (
+                FailureClass::Precondition,
+                "input",
+                "JSON arguments cannot supply Secret data; a trusted provider is required",
+            )
+        } else {
+            return Ok(());
+        };
+        let mut failure = ExecutionFailure::new(class, operation, message);
+        failure.declaration = self.signature.clone().map(Box::new);
+        Err(failure)
+    }
+
     // The unobserved specialization does not construct events or call a sink.
     fn run_evaluation<const RECORD: bool>(
         &self,
@@ -1549,6 +1716,10 @@ impl Plan {
         entry: bool,
         mut record: impl FnMut(ScalarEvent),
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        if RECORD && self.has_secret_data() {
+            return Err("recording cannot disclose Secret data".into());
+        }
+        self.check_disclosure(inspect)?;
         if inspect
             && self
                 .steps
@@ -1704,7 +1875,7 @@ impl Plan {
                 ScalarOp::Binary(op, rhs) => write!(
                     code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), Kind::{kind:?}, |x| warnings.push(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, format!(\"line {line}: {{e}}\")))?"
                 ).unwrap(),
-                ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_)
+                ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Interpolate(_) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_)
                 | ScalarOp::Construct(..) | ScalarOp::Ascribe(_) | ScalarOp::Match(..)
                 | ScalarOp::MatchProject(..) => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], .. } => {
@@ -1735,6 +1906,12 @@ impl Plan {
     }
 
     pub(super) fn rust(&self, sites: &super::native::Sites<'_>) -> Result<String, String> {
+        if self.has_secret_data() {
+            return Err(
+                "Secret data requires the CPU scalar interpreter; native kernels are unavailable"
+                    .into(),
+            );
+        }
         if self
             .steps
             .iter()

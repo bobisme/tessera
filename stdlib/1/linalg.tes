@@ -1,0 +1,7 @@
+## Project a batch of rows through a weight matrix with an ordered F64 matrix product.
+pub project(weights, rows) : Matrix F64 i o × Matrix F64 n i → Matrix F64 n o ←
+  rows @ weights
+
+## Project a batch of rows through a weight matrix with an ordered F32 matrix product.
+pub projectF32(weights, rows) : Matrix F32 i o × Matrix F32 n i → Matrix F32 n o ←
+  rows @ weights

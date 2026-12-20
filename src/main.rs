@@ -155,7 +155,7 @@ fn check_project(
                 ));
                 continue;
             }
-            if linked.has_nominal_types()
+            if linked.requires_linked_scalars()
                 || !tessera::report_header(&linked.source)
                     && tessera::composite::Program::uses_extensions(&linked.source)
             {
@@ -946,6 +946,9 @@ fn build_native(
             .gpu_rust_with_failure(&target)
             .map_err(|e| linked.execution_failure(e))?
     } else if let Some(file) = profile {
+        if graph.scalar_inputs() {
+            return Err("training does not support scalar signatures".into());
+        }
         if graph.real_inputs() {
             return Err("training requires integer inputs".into());
         }
@@ -1329,7 +1332,7 @@ fn execute(
         if let Some(plan) = linked.ordered_plan()? {
             return Ok(plan.explain());
         }
-        if linked.has_nominal_types() {
+        if linked.requires_linked_scalars() {
             return linked
                 .composite_program_with_failure()
                 .map(|p| p.explain())
@@ -1340,7 +1343,7 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
@@ -1502,6 +1505,7 @@ fn launch_ordered(
     // The CLI launches a local task with its operator's ceiling. The plan
     // further restricts it using the linked package manifests.
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    plan.check_disclosure(inspect)?;
     plan.preflight(&bindings)?;
     let raw = if input == "-" {
         io::read_to_string(io::stdin().lock())
@@ -1544,7 +1548,7 @@ fn execute_source(
         };
     }
     host.require_ordered_entry()?;
-    if linked.has_nominal_types()
+    if linked.requires_linked_scalars()
         || !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source)
     {
         if trace_out.is_some() {
@@ -1555,6 +1559,7 @@ fn execute_source(
         // for the original fragment. Execution always uses the mixed graph.
         if args[0] == "plan"
             && arg.is_some()
+            && arg != Some("--rust-observed")
             && let Ok(program) = tessera::indexed::Program::parse(source)
         {
             return match (program.plan(), arg) {
@@ -1572,10 +1577,17 @@ fn execute_source(
             ("plan", Some("--explain")) if mixed.scalar_inputs() => Ok(mixed.explain()),
             ("plan", Some("--primitives")) => Ok(mixed.primitive_plan().to_string()),
             ("plan", Some("--rust")) => Ok(mixed.rust()?),
+            ("plan", Some("--rust-observed")) => {
+                Ok(mixed
+                    .linked_rust_array_observed(tessera::composite::NativePlan::Auto, linked)?)
+            }
             ("plan", Some("--ptx")) => Ok(mixed.ptx(false)?),
             ("plan", Some("--ptx-tree")) => Ok(mixed.ptx(true)?),
             ("plan", Some("--lean")) => Ok(tessera::composite::Program::algebra(&[mixed])?),
             (cmd @ ("run" | "inspect"), _) if mixed.scalar_inputs() => {
+                mixed
+                    .check_scalar_disclosure(cmd == "inspect")
+                    .map_err(|failure| linked.execution_failure(failure))?;
                 let file = arg.unwrap_or("-");
                 let raw = if file == "-" {
                     io::read_to_string(io::stdin())

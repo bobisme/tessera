@@ -35,6 +35,7 @@ pub(crate) struct Nominal {
     pub name: String,
     pub snapshot: [u8; 32],
     pub opaque: bool,
+    pub secret: bool,
 }
 
 impl fmt::Display for Nominal {
@@ -65,6 +66,7 @@ pub(super) enum Kind {
     Nominal(Nominal),
     RandomKey,
     SeedResult,
+    Secret(Arc<Kind>),
 }
 
 impl Kind {
@@ -97,7 +99,22 @@ impl Kind {
                 | Self::Nominal(_)
                 | Self::RandomKey
                 | Self::SeedResult
+                | Self::Secret(_)
         )
+    }
+
+    pub(super) fn is_secret(&self) -> bool {
+        match self {
+            Self::Secret(_) => true,
+            Self::Nominal(id) => id.secret,
+            Self::Seq(element) | Self::Set(element) | Self::Dense(element, _) => {
+                element.is_secret()
+            }
+            Self::Map(key, value) => key.is_secret() || value.is_secret(),
+            Self::Tuple(items) => items.iter().any(Self::is_secret),
+            Self::Record(fields) => fields.iter().any(|(_, kind)| kind.is_secret()),
+            _ => false,
+        }
     }
 
     pub(super) fn contains_nominal(&self) -> bool {
@@ -120,7 +137,8 @@ impl Kind {
             | Self::Utf8Result
             | Self::IoTextResult
             | Self::IoUnitResult
-            | Self::SeedResult => {
+            | Self::SeedResult
+            | Self::Secret(_) => {
                 format!("({self})")
             }
             _ => self.to_string(),
@@ -164,6 +182,7 @@ impl fmt::Display for Kind {
             Self::Nominal(id) => id.fmt(f),
             Self::RandomKey => f.write_str("RandomKey"),
             Self::SeedResult => f.write_str("Result RandomKey RandomSeedError"),
+            Self::Secret(inner) => write!(f, "Secret {}", inner.type_argument()),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }

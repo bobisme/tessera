@@ -119,7 +119,61 @@ The existing `tessera run --trace-out` and `MetadataRecorder` publish the
 single-invocation contiguous prefix format described in [Events](events.md).
 That CLI writes its requested local file synchronously after evaluation.
 The in-memory flight ring is not a salvage or replay file. Panic, process
-exit and device/array execution are outside the checked-failure guarantee.
+exit and device/array execution are outside that collector's checked-failure
+guarantee.
+
+## CPU array path observations
+
+`Program::run_array_observed` takes typed `ArrayInput` (`Int`, `F32` or `F64`),
+the normal dimensions string, `Mode::Optimized` or `Mode::Reference`, and an
+`observe::arrays::ArrayRecorder`. Require a metadata grant and public
+classification for the records and everything controlling their presence,
+path and result. The recorder retains at most 4,096 fixed-size records from
+one invocation. A new call clears the old prefix and its drop count. A full
+recorder counts omitted sites and still runs the requested plan.
+
+Each record is a timed CPU site: shape binding, operand admission, a helper
+shape guard or a lowered destination slot. It records success or a typed failure class,
+the array element precision (`Int64`, `Float32` or `Float64`), and the path
+actually entered. For example, an integer matrix product can take a checked
+fallback after the arithmetic bound rejects wrapping accumulation, or select
+an AVX-512 kernel only if the existing CPU and operand checks pass. The
+AVX-512 kernel uses narrow inputs with full-width integer accumulation.
+`Empty` means the computation's loop body did not run, even if it produced
+nonempty zeros. `GuardRejected` identifies a kernel precondition that failed;
+`NotEntered` covers other failures before path selection. A failed helper
+shape guard has its own record and no record for its unentered body. `Direct`
+sites have no further path detail. `Reused { from }` records the lookup of an
+existing forward slot, so its duration does not count the producer's work again.
+Forward attention emits
+one record for the fused or separate schedule, including its internal work;
+there are no component durations to count again.
+
+Generate opt-in Rust source with `tessera plan ARRAY.tes --rust-observed`.
+The generated `kernel_dims_observed` takes a recorder created with
+`ArrayRecorder::for_public_metadata(capacity)`. That standalone constructor
+requires the host to establish the same disclosure policy before capture.
+The generated `main` and `kernel_dims` still run with collection off. The
+observed entry returns the same typed `NativeFailure` as the unobserved
+`kernel_dims_checked`; the original `kernel_dims` keeps its string errors. The
+regular `--rust` export includes no recorder or timing code. The Rust
+`Program::rust_array_observed(NativePlan::Materialized)` API can also produce
+the reference schedule.
+
+The recorder describes each executor's own order: standalone Rust loads its
+arguments up front; the interpreter admits later operands as their slots are
+reached. Existing application output and failure reporting stay unchanged.
+The timer is monotonic host time around each site, including its setup and
+validation. These durations exclude output formatting and do not measure
+interpreter/GPU overlap. Reverse differentiation is a single site at its
+first gradient use; its internal paths and the separate budgeted and device
+executors are outside this API. This local path recorder has no file format,
+streaming sink, sampling or replay; it is separate from checked-integer
+`Collection` channels.
+
+The [measurement report](../investigations/bn-2ml3-case/report.md) covers
+the pre-integration implementation; it does not measure the integrated
+typed failures, reuse or runtime guard records.
 
 ## Passive binding summaries
 

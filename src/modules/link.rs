@@ -97,6 +97,13 @@ impl OrderedPlan<'_> {
         self.scalar.describe()
     }
 
+    /// Reject classified inputs and result/inspection sinks before opening input.
+    pub fn check_disclosure(&self, inspect: bool) -> Result<(), ExecutionFailure> {
+        self.scalar
+            .check_disclosure(inspect)
+            .map_err(|failure| self.linked.execution_failure(failure))
+    }
+
     /// Check all possible operations before reading launcher input or dispatching.
     pub fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         self.scalar
@@ -143,6 +150,7 @@ impl OrderedPlan<'_> {
         reference: bool,
         entry: bool,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.check_disclosure(inspect)?;
         self.with_bindings(bindings, |bindings| {
             self.scalar
                 .run_ordered(raw, inspect, Some(bindings), reference, entry)
@@ -230,6 +238,12 @@ impl Linked {
         .map_err(|e| self.diagnostic(e))
     }
     pub fn has_nominal_types(&self) -> bool {
+        self.linked_types
+            .as_ref()
+            .is_some_and(|types| !types.names.is_empty())
+    }
+
+    pub fn requires_linked_scalars(&self) -> bool {
         self.linked_types.is_some()
     }
 
@@ -668,7 +682,8 @@ impl Project {
         let reachable = self.reachable(&start);
         let provider_entry = reachable.iter().any(|target| host_op(target).is_some())
             && (has_scalar_signature(&self.with_expanded_signature(entry, main)?)
-                || self.uses_nominal_types(&reachable, &self.nominal_names())?);
+                || self.uses_nominal_types(&reachable, &self.nominal_names())?
+                || self.uses_secret_types(&reachable)?);
         for target in &reachable {
             let def = self
                 .definition(target)
@@ -737,7 +752,8 @@ impl Project {
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
         let main = &signatures[&start];
-        let scalar_signature = nominal || has_scalar_signature(main);
+        let linked_scalar = nominal || signatures.values().any(Definition::has_secret_signature);
+        let scalar_signature = linked_scalar || has_scalar_signature(main);
         let array_inputs = crate::composite::arrays::array_inputs;
         let array_entry = !scalar_signature
             && main.signature_parts().is_some_and(|(input, result)| {
@@ -764,7 +780,7 @@ impl Project {
                 }
                 crate::composite::arrays::recognized(&source)
             });
-        let vector = !nominal && !array_entry && main.vector_signature()?.is_some();
+        let vector = !linked_scalar && !array_entry && main.vector_signature()?.is_some();
         let array_signature = !main.signature.is_empty() && !vector;
         let array_helper = |def: &Definition| {
             array_entry
@@ -786,10 +802,10 @@ impl Project {
                 )
             };
             let product_input = def.product_input()?;
-            if nominal {
+            if linked_scalar {
                 if completions || def.spec.is_some() {
                     return Err(format!(
-                        "{}: nominal variants do not support contracts or completion analysis",
+                        "{}: linked scalar execution does not support contracts or completion analysis",
                         loc()
                     ));
                 }
@@ -797,7 +813,7 @@ impl Project {
                     && def.signature_parts().is_none()
                 {
                     return Err(format!(
-                        "{}: nominal scalar execution requires an explicit signature",
+                        "{}: linked scalar execution requires an explicit signature",
                         loc()
                     ));
                 }
@@ -883,12 +899,13 @@ impl Project {
             .enumerate()
             .map(|(i, t)| (t, format!("{prefix}{i}")))
             .collect();
-        let linked_types = if nominal {
+        let linked_types = if linked_scalar {
             let mut types = LinkedTypes {
-                names: names
-                    .iter()
-                    .map(|(target, name)| (name.clone(), self.nominal(target)))
-                    .collect(),
+                names: if nominal {
+                    self.classified_nominals(&names)?
+                } else {
+                    BTreeMap::new()
+                },
                 ..Default::default()
             };
             for target in names.keys() {
@@ -917,7 +934,7 @@ impl Project {
                     types.constructors.insert(
                         ids[target].clone(),
                         Constructor {
-                            nominal: self.nominal(&ty),
+                            nominal: types.names[&names[&ty]].clone(),
                             case: case.name.text.clone(),
                             payload,
                         },
@@ -978,7 +995,7 @@ impl Project {
             package_grants: self.provider_restrictions(order.iter()),
         };
         if array_signature {
-            let signature = if !nominal
+            let signature = if !linked_scalar
                 && !array_entry
                 && let Some(sig) = main.integer_vector()?
             {
@@ -1081,7 +1098,7 @@ impl Project {
                 }
             }
         }
-        if completions || nominal {
+        if completions || linked_scalar {
             return Ok(out);
         }
         let typed_helpers: Vec<_> = order

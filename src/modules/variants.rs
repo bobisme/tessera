@@ -30,14 +30,25 @@ fn fragment(owner: &Fragment, text: &str) -> Fragment {
     }
 }
 
+pub(crate) fn type_application_head(name: &str) -> bool {
+    matches!(
+        name,
+        "Array" | "Map" | "Matrix" | "Option" | "Result" | "Secret" | "Seq" | "Set" | "Vec"
+    )
+}
+
 pub(super) fn parse(body: &Fragment, opaque: bool) -> Result<Option<Variant>, String> {
     let parts = products::split(&body.text, '|').collect::<Vec<_>>();
     // A bare name remains a transparent alias. Write Case() for a
     // single nullary constructor.
     if parts.len() == 1 && !opaque {
         let name = &parts[0][..source::name_len(parts[0])];
+        let rest = &parts[0][name.len()..];
+        // Type applications such as `Seq (Secret String)` are aliases.
+        let application = rest.starts_with(char::is_whitespace) && type_application_head(name);
         if !name.starts_with(char::is_uppercase)
-            || !parts[0][name.len()..].trim_start().starts_with('(')
+            || !rest.trim_start().starts_with('(')
+            || application
         {
             return Ok(None);
         }
@@ -163,24 +174,27 @@ impl Project {
         Ok(false)
     }
 
-    pub(super) fn validate_public_variant_boundaries(&self, file: &Path) -> Result<(), String> {
+    pub(super) fn validate_public_scalar_boundaries(&self, file: &Path) -> Result<(), String> {
         let names = self.nominal_names();
-        if names.is_empty() {
-            return Ok(());
-        }
         for def in &self.files[file].module.definitions {
             if def.public && !def.is_type_declaration() && def.signature.is_empty() {
                 let target = Target {
                     module: file.to_owned(),
                     definition: Some(def.name.text.clone()),
                 };
-                if self.uses_nominal_types(&self.reachable(&target), &names)? {
-                    return Err(format!(
-                        "{}: public declaration '{}' using nominal variants requires an explicit signature",
-                        location(file, &def.name),
-                        def.name.text
-                    ));
-                }
+                let reachable = self.reachable(&target);
+                let reason = if self.uses_nominal_types(&reachable, &names)? {
+                    "nominal variants"
+                } else if self.uses_secret_types(&reachable)? {
+                    "Secret types"
+                } else {
+                    continue;
+                };
+                return Err(format!(
+                    "{}: public declaration '{}' using {reason} requires an explicit signature",
+                    location(file, &def.name),
+                    def.name.text
+                ));
             }
         }
         Ok(())
@@ -282,7 +296,48 @@ impl Project {
                 .as_ref()
                 .unwrap()
                 .opaque,
+            secret: false,
         }
+    }
+
+    pub(super) fn classified_nominals(
+        &self,
+        names: &BTreeMap<Target, String>,
+    ) -> Result<BTreeMap<String, Nominal>, String> {
+        let mut types: BTreeMap<_, _> = names
+            .iter()
+            .map(|(target, name)| (name.clone(), self.nominal(target)))
+            .collect();
+        let ids: BTreeSet<_> = names.values().map(String::as_str).collect();
+        let mut parents = BTreeMap::<&str, Vec<&str>>::new();
+        let mut work = Vec::new();
+        for (target, name) in names {
+            let def = self
+                .definition(target)
+                .ok_or("missing nominal definition")?;
+            for part in def.type_parts() {
+                let payload = self.expand_part(&target.module, part, 0, names)?;
+                for dependency in scalars::type_names(&payload) {
+                    if dependency == "Secret" {
+                        work.push(name.as_str());
+                    } else if let Some(&id) = ids.get(dependency) {
+                        parents.entry(id).or_default().push(name);
+                    }
+                }
+            }
+        }
+        // Propagate backwards so recursively defined variants are marked
+        // through every path, including a cycle guarded by Seq.
+        let mut classified = BTreeSet::new();
+        while let Some(name) = work.pop() {
+            if classified.insert(name) {
+                work.extend(parents.get(name).into_iter().flatten().copied());
+            }
+        }
+        for name in classified {
+            types.get_mut(name).unwrap().secret = true;
+        }
+        Ok(types)
     }
 
     pub(super) fn validate_variant_payloads(&self, file: &Path) -> Result<(), String> {

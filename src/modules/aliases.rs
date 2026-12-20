@@ -1,6 +1,9 @@
 use super::{Definition, Fragment, Project, Target};
 use crate::source::{self, Kind};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// A label in a record is not a reference; a dotted path may cross namespaces.
 pub(super) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
@@ -49,6 +52,21 @@ pub(super) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
 }
 
 impl Project {
+    pub(super) fn uses_secret_types(&self, reachable: &BTreeSet<Target>) -> Result<bool, String> {
+        for target in reachable {
+            let def = self
+                .definition(target)
+                .ok_or("missing resolved definition")?;
+            if self
+                .with_expanded_signature(&target.module, def)?
+                .has_secret_signature()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn validate_public_types(&self, file: &Path) -> Result<(), String> {
         let resolved = &self.files[file];
         for def in resolved.module.definitions.iter().filter(|def| def.public) {
@@ -170,6 +188,12 @@ impl Project {
 }
 
 impl Definition {
+    pub(super) fn has_secret_signature(&self) -> bool {
+        self.signature
+            .iter()
+            .any(|part| crate::composite::scalars::mentions_secret(&part.text))
+    }
+
     pub fn product_input(&self) -> Result<bool, String> {
         Ok(self
             .signature_parts()

@@ -1,0 +1,9 @@
+use std.linalg (project)
+use std.nn as nn
+
+main(x, w) : Matrix F64 2 3 × Matrix F64 3 2 → ⟨value: Matrix F64 2 2 ∥ loss: F64 ∥ dw: Matrix F64 3 2 ∥ dx: Matrix F64 2 3⟩ ←
+  q ← x → project(w)
+  k ← nn.layerNormRows(q)
+  value ← nn.scaledAttention(q, k, q)
+  loss ← sum (value²)
+  ⟨value: value ∥ loss: loss ∥ dw: grad(loss, w) ∥ dx: grad(loss, x)⟩

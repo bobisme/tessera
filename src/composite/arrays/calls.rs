@@ -270,21 +270,19 @@ impl Guard {
         })
     }
 
-    pub fn rust(&self, code: &mut String, sites: &super::super::native::Sites<'_>) {
+    pub fn rust(&self, sites: &super::super::native::Sites<'_>) -> String {
         let site = sites.failure_site(self.origin.failure(
             "array_call_shape",
             String::new(),
             &self.related,
         ));
         let line = self.origin.call.line;
-        writeln!(
-            code,
-            "guard_extents({},{},{:?}).map_err(|e|tensor_failure(e,{site},Some({line})))?;",
+        format!(
+            "guard_extents({},{},{:?}).map_err(|e|tensor_failure(e,{site},Some({line})))",
             self.left.rust(),
             self.right.rust(),
             self.detail
         )
-        .unwrap();
     }
 }
 

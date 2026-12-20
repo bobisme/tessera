@@ -1,10 +1,15 @@
 //! Rank-aware elaboration of the pipeline graph. A symbol names one extent
 //! everywhere in a signature, including separate operands and helper calls.
 use super::*;
+use crate::observe::arrays::{
+    ArrayFallback, ArrayGuard, ArrayInput, ArrayPath, ArrayPrecision, ArrayRecorder, ArraySite,
+    RecordArray, SelectPath,
+};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, parser::ArrayCallEvent};
 use stages::Stage;
 include!("arrays/runtime.rs");
 include!("arrays/failure.rs");
+const PATH_RUNTIME: &str = include_str!("../observe/array_paths.rs");
 
 pub(super) fn checked_volume(shape: &[usize]) -> Result<usize, String> {
     volume(shape)
@@ -48,6 +53,16 @@ pub(crate) enum ArrayOp {
     Length,
 }
 use ArrayOp::*;
+impl ArrayOp {
+    fn initial_path(&self) -> ArrayPath {
+        match self {
+            Swap(..) | Reduce(_) | Matmul(_) | Contract(..) | Attention(..) | Normalize(..) => {
+                ArrayPath::NotEntered
+            }
+            _ => ArrayPath::Direct,
+        }
+    }
+}
 struct Input {
     real: bool,
     single: bool,
@@ -990,7 +1005,18 @@ impl Plan {
         fast: bool,
         trace: bool,
     ) -> Result<String, ExecutionFailure> {
-        let (slots, mut out) = self.execute_slots(xs, dims, fast, trace)?;
+        self.evaluate_recorded(xs, dims, fast, trace, &mut ())
+    }
+
+    fn evaluate_recorded<T: Element>(
+        &self,
+        xs: &[T],
+        dims: &str,
+        fast: bool,
+        trace: bool,
+        recorder: &mut impl RecordArray,
+    ) -> Result<String, ExecutionFailure> {
+        let (slots, mut out) = self.execute_slots(xs, dims, fast, trace, recorder)?;
         out.push_str(&crate::products::render_outputs(
             &self.outputs,
             self.structured.then_some(&self.result_layout),
@@ -1041,7 +1067,7 @@ impl Plan {
             }
         }
 
-        let (slots, _) = self.execute_slots(xs, dims, !inspect, false)?;
+        let (slots, _) = self.execute_slots(xs, dims, !inspect, false, &mut ())?;
         let leaf = |i| tensor(&slots[i], 0, 0);
         let fields: Vec<_> = match &self.result_layout {
             Layout::Record(fields) if self.structured => fields
@@ -1082,32 +1108,46 @@ impl Plan {
         dims: &str,
         fast: bool,
         trace: bool,
+        recorder: &mut impl RecordArray,
     ) -> Result<(Vec<Tensor<T>>, String), ExecutionFailure> {
-        if self.inputs[0].real != (T::NAME != "Int") || self.inputs[0].single != (T::NAME == "F32")
-        {
-            return Err(self.input_failure(
-                "input",
-                TensorFailure::precondition("array input element type mismatch"),
-            ));
-        }
         fn refs(s: &Shape) -> Vec<&str> {
             s.iter().map(String::as_str).collect()
         }
-        let axes = self
-            .inputs
-            .iter()
-            .map(|i| refs(&i.shape))
-            .collect::<Vec<_>>();
-        let env = bind_checked(
-            &axes.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-            xs.len(),
-            dims,
-        )
-        .map_err(|error| self.input_failure("input_shape", error))?;
+        let precision = self.precision();
+        let (axes, env) =
+            recorder.measure(ArraySite::Bind, precision, ArrayPath::Direct, |_| {
+                if self.inputs[0].real != (T::NAME != "Int")
+                    || self.inputs[0].single != (T::NAME == "F32")
+                {
+                    return Err(self.input_failure(
+                        "input",
+                        TensorFailure::precondition("array input element type mismatch"),
+                    ));
+                }
+                let axes = self
+                    .inputs
+                    .iter()
+                    .map(|i| refs(&i.shape))
+                    .collect::<Vec<_>>();
+                let env = bind_checked(
+                    &axes.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+                    xs.len(),
+                    dims,
+                )
+                .map_err(|error| self.input_failure("input_shape", error))?;
+                Ok((axes, env))
+            })?;
         let mut pos = 0;
-        let mut input =
-            |i: usize| Tensor::input(xs, &mut pos, &axes[i], &env, self.inputs[i].range);
-        let mut slots = vec![input(0).map_err(|error| self.input_failure("input", error))?];
+        let mut input = |i: usize| {
+            Tensor::input(xs, &mut pos, &axes[i], &env, self.inputs[i].range)
+                .map_err(|error| self.input_failure("input", error))
+        };
+        let mut slots =
+            vec![
+                recorder.measure(ArraySite::Input(0), precision, ArrayPath::Direct, |_| {
+                    input(0)
+                })?,
+            ];
         let mut gradients = BTreeMap::new();
         let mut out = String::new();
         if trace {
@@ -1115,59 +1155,71 @@ impl Plan {
         }
         for (index, step) in self.execution_boundaries() {
             let extent = |slot: usize, axis: usize| slots[slot].shape[axis];
-            self.check_guards(index, &extent)?;
+            self.check_guards_recorded(index, &extent, recorder)?;
             let Some(step) = step else { break };
-            if fast && let Some(slot) = step.shared_forward {
-                slots.push(slots[slot].clone());
+            if fast && let Some(from) = step.shared_forward {
+                let reused = recorder.measure(
+                    ArraySite::Step(index + 1),
+                    precision,
+                    ArrayPath::Reused { from },
+                    |_| Ok::<_, ExecutionFailure>(slots[from].clone()),
+                )?;
+                slots.push(reused);
                 continue;
             }
-            let x = &slots[step.src];
-            let result = match &step.op {
-                Grad(loss) => {
-                    let adj = match gradients.entry(*loss) {
-                        std::collections::btree_map::Entry::Vacant(e) => e.insert(
-                            reverse(
-                                &slots.iter().collect::<Vec<_>>(),
-                                &self.targets(*loss),
-                                &self.rules(*loss),
-                                fast,
-                                trace.then_some(&mut out),
-                            )
-                            .map_err(|error| {
-                                let origin = error
-                                    .backward_slot()
-                                    .map_or(step, |slot| &self.steps[slot - 1]);
-                                origin.failure(error)
-                            })?,
-                        ),
-                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                    };
-                    adj.get(step.src, x)
-                }
-                Argument(i) => Ok(input(*i).map_err(|error| self.input_failure("input", error))?),
-                Embedding(i) => x.embedding(&slots[*i]),
-                CrossEntropy(i) => x.row_loss(Some(&slots[*i])),
-                Causal => x.row_loss(None),
-                Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
-                Normalize(i, layer) => x.normalize(*i, *layer),
-                Attention(k, v) => x.attention(&slots[*k], &slots[*v], fast),
-                Contract(labels, out, b) => {
-                    x.contract(b.map(|i| &slots[i]), &refs(labels), out, fast)
-                }
-                Swap(a, b) => x.swap(*a, *b, fast),
-                Reduce(k) => x.reduce(*k, fast),
-                Matmul(b) => x.matmul(&slots[*b], fast),
-                Binary(op, b) => x.binary_checked(&slots[*b], op),
-                Unary(op) => x.unary_checked(op),
-                Sum => x.sum_checked(),
-                Length => x.length(),
-                Flatten => x.reshape(vec![x.data.len()]),
-                Reshape(d) => step
-                    .reshape_shape(x, d, &env, &extent)
-                    .and_then(|shape| x.reshape(shape)),
-                Transpose => unreachable!(),
+            let site = match step.op {
+                Argument(i) => ArraySite::Input(i),
+                _ => ArraySite::Step(index + 1),
             };
-            let v = result.map_err(|e| step.failure(e))?;
+            let x = &slots[step.src];
+            let v = recorder.measure(site, precision, step.op.initial_path(), |path| {
+                let result = match &step.op {
+                    Grad(loss) => {
+                        let adj = match gradients.entry(*loss) {
+                            std::collections::btree_map::Entry::Vacant(e) => e.insert(
+                                reverse(
+                                    &slots.iter().collect::<Vec<_>>(),
+                                    &self.targets(*loss),
+                                    &self.rules(*loss),
+                                    fast,
+                                    trace.then_some(&mut out),
+                                )
+                                .map_err(|error| {
+                                    let origin = error
+                                        .backward_slot()
+                                        .map_or(step, |slot| &self.steps[slot - 1]);
+                                    origin.failure(error)
+                                })?,
+                            ),
+                            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                        };
+                        adj.get(step.src, x)
+                    }
+                    Argument(i) => return input(*i),
+                    Embedding(i) => x.embedding(&slots[*i]),
+                    CrossEntropy(i) => x.row_loss(Some(&slots[*i])),
+                    Causal => x.row_loss(None),
+                    Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
+                    Normalize(i, layer) => x.normalize_path(*i, *layer, path),
+                    Attention(k, v) => x.attention_path(&slots[*k], &slots[*v], fast, path),
+                    Contract(labels, out, b) => {
+                        x.contract_path(b.map(|i| &slots[i]), &refs(labels), out, fast, path)
+                    }
+                    Swap(a, b) => x.swap_path(*a, *b, fast, path),
+                    Reduce(k) => x.reduce_path(*k, fast, path),
+                    Matmul(b) => x.matmul_path(&slots[*b], fast, path),
+                    Binary(op, b) => x.binary_checked(&slots[*b], op),
+                    Unary(op) => x.unary_checked(op),
+                    Sum => x.sum_checked_path(path),
+                    Length => x.length(),
+                    Flatten => x.reshape(vec![x.data.len()]),
+                    Reshape(d) => step
+                        .reshape_shape(x, d, &env, &extent)
+                        .and_then(|shape| x.reshape(shape)),
+                    Transpose => unreachable!(),
+                };
+                result.map_err(|e| step.failure(e))
+            })?;
             if trace {
                 writeln!(out, "%{} : {}{:?} = {v}", slots.len(), T::NAME, v.shape).unwrap()
             }
@@ -1187,22 +1239,66 @@ impl Plan {
         index: usize,
         extent: &impl Fn(usize, usize) -> usize,
     ) -> Result<(), ExecutionFailure> {
+        self.check_guards_recorded(index, extent, &mut ())
+    }
+
+    fn check_guards_recorded(
+        &self,
+        index: usize,
+        extent: &impl Fn(usize, usize) -> usize,
+        recorder: &mut impl RecordArray,
+    ) -> Result<(), ExecutionFailure> {
         if let Some(checks) = self.guards.get(&index) {
-            for check in checks {
-                check.check(extent)?;
+            for (guard, check) in checks.iter().enumerate() {
+                recorder.measure(
+                    ArraySite::Guard(index, guard),
+                    self.precision(),
+                    ArrayPath::Direct,
+                    |_| check.check(extent),
+                )?;
             }
         }
         Ok(())
     }
+
+    fn precision(&self) -> ArrayPrecision {
+        if self.inputs[0].single {
+            ArrayPrecision::Float32
+        } else if self.inputs[0].real {
+            ArrayPrecision::Float64
+        } else {
+            ArrayPrecision::Int64
+        }
+    }
 }
 
 impl Plan {
-    pub(super) fn rust(&self, fast: bool, sites: &super::native::Sites<'_>) -> String {
+    pub(super) fn rust(
+        &self,
+        fast: bool,
+        sites: &super::native::Sites<'_>,
+        observed: bool,
+    ) -> String {
         let mut code = String::from("#![allow(dead_code,unused_variables)]\n");
         super::native::runtime(&mut code);
         let input_site = sites.site("input", self.signature.clone(), None);
         let shape_site = sites.site("input_shape", self.signature.clone(), None);
         writeln!(code, "const INPUT_SITE: Site = {input_site};\nmod array_runtime {{\nuse super::{{FailureClass, INPUT_SITE, NativeFailure, Site}};\nconst SHAPE_SITE: Site = {shape_site};").unwrap();
+        code.push_str(PATH_RUNTIME);
+        if observed {
+            code.push_str(include_str!("../observe/array_recording.rs"));
+            code.push_str(
+                "impl ArrayFailure for NativeFailure {
+                    fn array_failure_class(&self)->FailureClass {self.class()}
+                }
+                impl ArrayRecorder {
+                    /// The host affirms that the metadata and everything controlling it are public.
+                    pub fn for_public_metadata(capacity:usize)->Result<Self,&'static str>{
+                        Self::allocate(capacity)
+                    }
+                }\n",
+            );
+        }
         let elem = if self.inputs[0].single {
             "f32"
         } else if self.inputs[0].real {
@@ -1237,31 +1333,75 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             .map(|i| format!("&{:?}", i.shape))
             .collect::<Vec<_>>()
             .join(",");
-        writeln!(code,"pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{{let env=bind_checked(&[{dims}],xs.len(),dims).map_err(|e|tensor_failure(e,SHAPE_SITE,None))?;let mut pos=0;").unwrap();
+        let precision = self.precision();
+        let measured = |site, initial, expr: String| {
+            if observed {
+                format!(
+                    "recorder.measure(ArraySite::{site:?},ArrayPrecision::{precision:?},ArrayPath::{initial:?},|path|{expr})"
+                )
+            } else {
+                expr
+            }
+        };
+        if observed {
+            code.push_str(
+                "pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{run_recorded(xs,dims,&mut ())}\n\
+                pub fn run_observed(xs:&[Scalar],dims:&str,recorder:&mut ArrayRecorder)->Result<String,NativeFailure>{\
+                    recorder.reset();run_recorded(xs,dims,recorder)}\n\
+                fn run_recorded(xs:&[Scalar],dims:&str,recorder:&mut impl RecordArray)->Result<String,NativeFailure>{\n",
+            );
+        } else {
+            code.push_str("pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{\n");
+        }
+        let bind = measured(
+            ArraySite::Bind,
+            ArrayPath::Direct,
+            format!(
+                "bind_checked(&[{dims}],xs.len(),dims).map_err(|e|tensor_failure(e,SHAPE_SITE,None))"
+            ),
+        );
+        writeln!(code, "let env={bind}?;let mut pos=0;").unwrap();
         for (i, input) in self.inputs.iter().enumerate() {
-            writeln!(
-                code,
-                "let v{i}=Tensor::input(xs,&mut pos,&{:?},&env,{:?}).map_err(|e|tensor_failure(e,INPUT_SITE,None))?;",
-                input.shape, input.range
-            )
-            .unwrap();
+            let load = measured(
+                ArraySite::Input(i),
+                ArrayPath::Direct,
+                format!(
+                    "Tensor::input(xs,&mut pos,&{:?},&env,{:?}).map_err(|e|tensor_failure(e,INPUT_SITE,None))",
+                    input.shape, input.range
+                ),
+            );
+            writeln!(code, "let v{i}={load}?;").unwrap();
         }
         let mut generated = std::collections::BTreeSet::new();
         let step_site = |s: &Step| sites.site(s.operation(), s.origin.clone(), s.call.clone());
+        let path = if observed { "path" } else { "&mut ()" };
         for (i, step) in self.execution_boundaries() {
             if let Some(checks) = self.guards.get(&i) {
-                for check in checks {
-                    check.rust(&mut code, sites);
+                for (guard, check) in checks.iter().enumerate() {
+                    let work = measured(
+                        ArraySite::Guard(i, guard),
+                        ArrayPath::Direct,
+                        check.rust(sites),
+                    );
+                    writeln!(code, "{work}?;").unwrap();
                 }
             }
             let Some(s) = step else { break };
-            if fast && let Some(slot) = s.shared_forward {
-                writeln!(code, "let v{}=v{slot}.clone();", i + 1).unwrap();
+            let slot = i + 1;
+            if fast && let Some(from) = s.shared_forward {
+                let work = measured(
+                    ArraySite::Step(slot),
+                    ArrayPath::Reused { from },
+                    format!("Ok::<_,NativeFailure>(v{from}.clone())"),
+                );
+                writeln!(code, "let v{slot}={work}?;").unwrap();
                 continue;
             }
             let x = format!("v{}", s.src);
             let site = step_site(s);
             let line = s.line;
+            let at_step = |expr| measured(ArraySite::Step(slot), s.op.initial_path(), expr);
+            let typed = |expr| format!("{expr}.map_err(|e|tensor_failure(e,{site},Some({line})))");
             let expr = match &s.op {
                 Grad(loss) => {
                     if generated.insert(*loss) {
@@ -1280,14 +1420,19 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                             .map(|s| format!("({}, {})", step_site(s), s.line))
                             .collect::<Vec<_>>()
                             .join(",");
-                        writeln!(
-                            code,
-                            "let adj{loss}=reverse(&[{refs}],&{:?},&[{rules}],{fast},None).map_err(|e|{{let (site,line)=e.backward_slot().map_or(({site},{line}),|slot|[{origins}][slot-1]);tensor_failure(e,site,Some(line))}})?;",
+                        let reverse = format!(
+                            "reverse(&[{refs}],&{:?},&[{rules}],{fast},None).map_err(|e|{{let (site,line)=e.backward_slot().map_or(({site},{line}),|slot|[{origins}][slot-1]);tensor_failure(e,site,Some(line))}})",
                             self.targets(*loss)
-                        )
-                        .unwrap();
+                        );
+                        let value = typed(format!("adj.get({},&{x})", s.src));
+                        let work = at_step(format!(
+                            "{{let adj={reverse}?;let value={value}?;Ok::<_,NativeFailure>((adj,value))}}"
+                        ));
+                        writeln!(code, "let (adj{loss},v{slot})={work}?;").unwrap();
+                    } else {
+                        let work = at_step(typed(format!("adj{loss}.get({},&{x})", s.src)));
+                        writeln!(code, "let v{slot}={work}?;").unwrap();
                     }
-                    writeln!(code, "let v{}=adj{loss}.get({},&{x}).map_err(|e|tensor_failure(e,{site},Some({line})))?;", i + 1, s.src).unwrap();
                     continue;
                 }
                 Argument(_) => continue,
@@ -1295,26 +1440,24 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                 CrossEntropy(i) => format!("row_loss(Some(&v{i}))"),
                 Causal => "row_loss(None)".into(),
                 Literal(x) => {
-                    writeln!(
-                        code,
-                        "let v{}=Tensor::new(vec![],vec![{x:?}f64 as Scalar]).map_err(|e|tensor_failure(e,{site},Some({line})))?;",
-                        i + 1
-                    )
-                    .unwrap();
+                    let literal = at_step(typed(format!(
+                        "Tensor::new(vec![],vec![{x:?}f64 as Scalar])"
+                    )));
+                    writeln!(code, "let v{slot}={literal}?;").unwrap();
                     continue;
                 }
-                Normalize(axis, layer) => format!("normalize({axis},{layer})"),
-                Attention(k, v) => format!("attention(&v{k},&v{v},{fast})"),
+                Normalize(axis, layer) => format!("normalize_path({axis},{layer},{path})"),
+                Attention(k, v) => format!("attention_path(&v{k},&v{v},{fast},{path})"),
                 Contract(labels, out, b) => format!(
-                    "contract({},&{labels:?},{out:?},{fast})",
+                    "contract_path({},&{labels:?},{out:?},{fast},{path})",
                     b.map_or("None".into(), |i| format!("Some(&v{i})"))
                 ),
-                Swap(a, b) => format!("swap({a},{b},{fast})"),
-                Reduce(k) => format!("reduce({k},{fast})"),
-                Matmul(b) => format!("matmul(&v{b},{fast})"),
+                Swap(a, b) => format!("swap_path({a},{b},{fast},{path})"),
+                Reduce(k) => format!("reduce_path({k},{fast},{path})"),
+                Matmul(b) => format!("matmul_path(&v{b},{fast},{path})"),
                 Binary(op, b) => format!("binary_checked(&v{b},{op:?})"),
                 Unary(op) => format!("unary_checked({op:?})"),
-                Sum => "sum_checked()".into(),
+                Sum => format!("sum_checked_path({path})"),
                 Length => "length()".into(),
                 Flatten => format!("reshape(vec![{x}.data.len()])"),
                 Reshape(d) if !s.reshape_axes.is_empty() => {
@@ -1324,12 +1467,8 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                 Reshape(d) => format!("reshape_named(&{d:?},&env)"),
                 Transpose => unreachable!(),
             };
-            writeln!(
-                code,
-                "let v{}={x}.{expr}.map_err(|e|tensor_failure(e,{site},Some({line})))?;",
-                i + 1
-            )
-            .unwrap();
+            let work = at_step(typed(format!("{x}.{expr}")));
+            writeln!(code, "let v{slot}={work}?;").unwrap();
         }
         let result = crate::products::render_outputs(
             &self.outputs,
@@ -1337,10 +1476,18 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             |id| format!("{{v{id}}}"),
         );
         writeln!(code, "Ok(format!({result:?}))}}}}").unwrap();
+        if observed {
+            code.push_str(
+                "pub use array_runtime::{ArrayFallback,ArrayGuard,ArrayPath,ArrayPrecision,ArrayRecord,ArrayRecorder,ArraySite};\n\
+                pub fn kernel_dims_observed(xs:&[Scalar],dims:&str,recorder:&mut ArrayRecorder)->Result<String,NativeFailure>{\
+                    array_runtime::run_observed(xs,dims,recorder)}\n",
+            );
+        }
         code.push_str(r#"
 use array_runtime::Scalar;
 pub fn kernel(xs:&[Scalar])->Option<String>{array_runtime::run(xs,"").ok()}
-pub fn kernel_dims(xs:&[Scalar],dims:&str)->Result<String,String>{array_runtime::run(xs,dims).map_err(|e|e.to_string())}
+pub fn kernel_dims(xs:&[Scalar],dims:&str)->Result<String,String>{kernel_dims_checked(xs,dims).map_err(|e|e.to_string())}
+pub fn kernel_dims_checked(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{array_runtime::run(xs,dims)}
 fn main()->std::process::ExitCode{
     native_main(|args| {
         let dims = match args {
@@ -1445,7 +1592,7 @@ impl Program {
             );
         }
         let (slots, _) = p
-            .execute_slots(xs, dims, true, false)
+            .execute_slots(xs, dims, true, false, &mut ())
             .map_err(|e| e.to_string())?;
         Ok(p.outputs
             .iter()
@@ -1521,6 +1668,25 @@ impl Program {
             .as_ref()
             .ok_or("--dims requires an array signature")?
             .eval(xs, dims, true, false)
+    }
+
+    /// Runs the ordinary CPU array interpreter and replaces the recorder's
+    /// metadata. Reference mode uses the materialized dispatch.
+    pub fn run_array_observed(
+        &self,
+        input: ArrayInput<'_>,
+        dims: &str,
+        mode: crate::observe::Mode,
+        recorder: &mut ArrayRecorder,
+    ) -> Result<String, ExecutionFailure> {
+        recorder.reset();
+        let plan = self.arrays.as_ref().ok_or("expected CPU array plan")?;
+        let fast = mode == crate::observe::Mode::Optimized;
+        match input {
+            ArrayInput::Int(xs) => plan.evaluate_recorded(xs, dims, fast, false, recorder),
+            ArrayInput::F32(xs) => plan.evaluate_recorded(xs, dims, fast, false, recorder),
+            ArrayInput::F64(xs) => plan.evaluate_recorded(xs, dims, fast, false, recorder),
+        }
     }
     pub fn reference_dims(&self, xs: &[i64], dims: &str) -> Result<String, String> {
         self.arrays

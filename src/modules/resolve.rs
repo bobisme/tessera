@@ -198,6 +198,12 @@ impl Resolved {
                 location(&self.module.file, site)
             ));
         }
+        if site.text == "Secret" {
+            return Err(format!(
+                "{}: 'Secret' is reserved for classified types",
+                location(&self.module.file, site)
+            ));
+        }
         if let Some(first) = self.bindings.get_mut(&site.text) {
             if first.target == target
                 && first.site.line != site.line
@@ -924,7 +930,7 @@ impl Project {
         self.validate_public_types(file)?;
         self.validate_variant_cycles(file)?;
         self.validate_variant_payloads(file)?;
-        self.validate_public_variant_boundaries(file)?;
+        self.validate_public_scalar_boundaries(file)?;
         stack.pop();
         Ok(())
     }

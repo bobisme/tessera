@@ -40,8 +40,8 @@ definition. No interpolation in ordinary strings: JSON must round-trip.
 The scanner retains literal spellings and [`lower_text`](../../src/source/literal.rs)
 decodes them on demand. The [CPU scalar interpreter](../../TYPES.md#text-and-bytes)
 executes plain text and rune expressions. Interpolated field paths retain
-their source byte ranges for tooling; interpolation requires disclosure
-rights and is not executable yet.
+their source byte ranges for tooling. Scalar interpolation resolves local
+paths and checks that the selected values are public before formatting them.
 
 ### Layout and precedence
 

@@ -3,7 +3,9 @@ pub use self.bytes
 pub use self.collections
 pub use self.fs
 pub use self.io
+pub use self.linalg
 pub use self.math
+pub use self.nn
 pub use self.observe
 pub use self.random
 pub use self.stats

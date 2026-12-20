@@ -394,6 +394,7 @@ impl Program {
             .join(",");
         Ok(format!(
             r#"#![allow(dead_code,non_snake_case)]
+{PATH_RUNTIME}
 {}
 type Scalar={};
 const INPUTS:&[&[&str]]=&[{inputs}];

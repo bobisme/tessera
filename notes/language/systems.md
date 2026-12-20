@@ -58,6 +58,13 @@ boundary and attempt to interpolate a secret. Expect a typed failure,
 a type error and a disclosure diagnostic respectively. Validate provider
 bindings with their published functional test vectors.
 
+The [scalar type system](../../TYPES.md#secret-types) enforces these disclosure
+restrictions before dispatch. A product or nominal variant containing a
+Secret type is classified as a whole. Selecting an independent public field
+can still supply a public result; a derived size of a classified sequence
+retains its classification. JSON admission, result display, inspection and
+coverage do not provide alternative ways to access classified values.
+
 ### System seeds and simulation streams v1
 
 Use `tessera random system-seed` to request an OS seed and print its numerical
@@ -288,8 +295,8 @@ one introduced by `(*)`) must use a non-conflicting alias or be qualified.
 
 The toolchain embeds the standard library as Tessera source. Edition `1`
 ships `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`),
-`std.stats` (`mean`, `variance`, `stddev`), `std.random`, and the text, bytes and
-collections modules below:
+`std.stats` (`mean`, `variance`, `stddev`), `std.random`, `std.linalg`,
+`std.nn`, and the text, bytes and collections modules below:
 
 ```tessera
 use std.array (sum as total)
@@ -329,6 +336,36 @@ deviations by length, and standard deviation takes the square root.
 An empty vector fails in the mean, and an overflowing or nonfinite
 intermediate is an error. See [the CPU example](../../examples/std-stats.tes)
 for the floating-point entry signature.
+
+### Linear algebra and neural networks
+
+`std.linalg` and `std.nn` expose typed, pure matrix wrappers. Dimensions
+are inferred at each call; repeated dimensions must agree. `F64` is
+`Real`. Each function preserves its declared precision, including the
+reverse pass for a caller's `grad`.
+
+| Export | Matrix shapes and calculation | Checked failures |
+|---|---|---|
+| `std.linalg.project`, `projectF32` | Weights `[i,o]` and rows `[n,i]` → `[n,o]`; ordered `rows @ weights` in F64 or F32. Use `rows → project(weights)` in a pipeline. | The inner extents must match. A nonfinite product result fails; zero inner extent yields zeros. |
+| `std.nn.layerNormRows`, `layerNormRowsF32` | Rows `[n,d]` → `[n,d]`; center each row and divide by `sqrt(population variance + 1e-5)` in F64 or F32. No gain or bias. | Width must be positive. F64 rescales to keep squares finite; F32 checks for nonfinite statistics. |
+| `std.nn.scaledAttention` | F64 queries `[q,d]`, keys `[k,d]`, values `[k,v]` → `[q,v]`. Apply stable row softmax to `QKᵀ / √d`, then weight `V`. No mask or dropout. | Depth and key count must be positive. A nonfinite score or result fails, and the logical `[q,k]` score matrix is subject to the array size limit. |
+| `std.nn.causalAttentionF32` | F32 scores `[t,t]` and values `[t,v]` → `[t,v]`. Normalize over positions up to and including each query, then weight the values. The caller computes and scales the scores (for example, `QKᵀ × 0.25` at depth 16). | The score matrix must be square and match the sequence extent of the values. Scores must be finite even outside the mask, and a nonfinite weighted result fails. |
+
+These wrappers use the existing `@`, `layerNorm`,
+`attention` and `causalSoftmax` primitives.
+Inputs must be finite and ordinary array size checks apply. Use the
+[underlying primitives](../../ARRAYS.md#transformer-attention) directly
+for other ranks or normalization axes. CPU execution is covered by
+regressions; optional GPU builds use the target's existing whole-graph
+support and numerical policy.
+
+The [imported attention example](../../examples/std-attention.tes) evaluates
+an F64 attention loss and gradients with respect to inputs and weights:
+
+```sh
+echo '1 2 -1 3 0 4  0.5 1 2 -2 1 0.5' | tessera run examples/std-attention.tes -
+tessera plan examples/std-attention.tes
+```
 
 ### Text, bytes and collections
 

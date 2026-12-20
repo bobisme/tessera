@@ -1,0 +1,1 @@
+{"actor":"agent:array-observation","case_id":"case-vj6","command_id":"batch-0fad5eec443c5c414a84e3da335ddd8e.source-1","extract_text":true,"paths":["target/tmp/measure-array-observation.py"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"measure-array-observation.py","verification_limits":[]}}

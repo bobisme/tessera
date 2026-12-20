@@ -79,6 +79,34 @@ fn unsupported_integration_cases_cannot_pass_the_suite() {
 }
 
 #[test]
+fn integration_cannot_reinterpret_a_classified_signature_as_untyped() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    fs::write(
+        root.join("tests/integration/classified.tes"),
+        r#"use std.io (tryPrint)
+disclose(x) : Secret String → Result Unit IOError ← tryPrint(x)
+
+test "classified helper"
+  assert isOk(disclose("synthetic-fixture-value"))
+"#,
+    )
+    .unwrap();
+    let args = ["--integration", "--grants", "grants.toml", "--json"];
+    let result = report(test(root, &args), 1);
+    assert_eq!(result["passed"], 5);
+    assert_eq!(result["failed"], 1);
+    assert!(result["cases"].as_array().unwrap().iter().any(|case| {
+        case["status"] == "failed"
+            && case["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("integration helpers must be unannotated"))
+    }));
+    assert!(!result.to_string().contains("synthetic-fixture-value"));
+}
+
+#[test]
 fn integration_uses_isolated_virtual_providers_and_is_separate_from_pure_suites() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

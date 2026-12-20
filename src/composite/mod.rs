@@ -253,6 +253,14 @@ impl Program {
         self.scalars.as_ref()
     }
 
+    /// Reject classified inputs and result/inspection sinks before opening input.
+    pub fn check_scalar_disclosure(&self, inspect: bool) -> Result<(), ExecutionFailure> {
+        self.scalars
+            .as_ref()
+            .ok_or("expected scalar signature")?
+            .check_disclosure(inspect)
+    }
+
     /// Run a scalar entry and return its output and numeric precision warnings.
     /// Entries with text inputs take a JSON argument array; other entries use
     /// whitespace-delimited arguments.

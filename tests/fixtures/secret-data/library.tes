@@ -1,0 +1,5 @@
+pub type PrivateRows ← Seq (Secret String)
+pub type PrivateCount ← Secret Int
+
+pub empty() : () → PrivateRows ← []
+pub count(rows) : PrivateRows → PrivateCount ← length(rows)

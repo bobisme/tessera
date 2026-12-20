@@ -203,7 +203,7 @@ fn compares_resolved_constructor_payloads_and_keeps_opaque_cases_private() {
 pub type Cell ← Cell(Int)
 pub type Link ← Cell
 pub type Tree ← Node(Seq Link) | Empty
-pub opaque type Token ← Secret(Int)
+pub opaque type Token ← HiddenToken(Int)
 ";
     let new = "\
 pub type Cell ← Cell( Int )

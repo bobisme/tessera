@@ -1,5 +1,6 @@
 //! Static descriptions of the checked integer interpreter. Selected work is
 //! a dispatch decision, not evidence that the work was attempted.
+pub mod arrays;
 pub mod collection;
 pub mod coverage;
 pub mod events;

@@ -1,0 +1,102 @@
+"""Run inside bn-2ml3 after generating target/tmp/{matmul,attention}-before.rs."""
+import hashlib
+import os
+from pathlib import Path
+import platform
+import random
+import statistics
+import subprocess
+
+scratch = Path("target/tmp")
+choices = ("before", "off", "on")
+cpu = min(os.sched_getaffinity(0))
+os.sched_setaffinity(0, {cpu})
+rng = random.Random(20261220)
+flags = ["--edition=2024", "-O", "-C", "codegen-units=1"]
+
+def run(args, **kwargs):
+    return subprocess.check_output([str(x) for x in args], text=True, **kwargs)
+
+print("Host:", platform.uname().machine, next(s.split(":")[1].strip()
+      for s in Path("/proc/cpuinfo").read_text().splitlines() if s.startswith("model name")))
+print("Pin:", cpu, "governor:",
+      Path(f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_governor").read_text().strip())
+print("Rust:", run(["rustc", "--version"]).strip(), "flags:", " ".join(flags))
+print("Baseline revision:", "9e48874")
+print("Protocol: five warmup blocks, 30 randomized three-way blocks, 2,000 paired bootstrap resamples (median ratio), no p99.")
+for name, dims, count, repeats, failure in [
+    ("matmul", "m=1,k=1,n=1", 2, 40_000, "9223372036854775807 2"),
+    ("attention", "b=1,h=1,q=32,k=32,d=16,v=16", 1536, 150, "1"),
+]:
+    binaries = {}
+    input_text = " ".join(str(i % 13 - 6) for i in range(count))
+    for choice in choices:
+        src = scratch / f"{name}-{choice}.rs"
+        if choice != "before":
+            export = "--rust" if choice == "off" else "--rust-observed"
+            src.write_text(run(["target/debug/tessera", "plan", f"examples/{name}.tes", export]))
+        plain = scratch / f"{name}-{choice}-cli"
+        run(["rustc", *flags, src, "-o", plain])
+        result = run([plain, "--dims", dims], input=input_text)
+        failed = subprocess.run([plain, "--dims", dims], input=failure, text=True, capture_output=True)
+        pair = (result, failed.returncode, failed.stderr)
+        if choice == "before":
+            expected = pair
+        assert pair == expected and failed.returncode != 0
+        print(f"{name} {choice}: stdout SHA256 {hashlib.sha256(result.encode()).hexdigest()[:12]}, "
+              f"failing CLI {failed.stderr.strip()!r}, file {plain.stat().st_size} bytes")
+        generated = src.read_text()
+        if choice == "off":
+            assert "ArrayRecorder" not in generated and "Instant" not in generated
+            assert "std::time::Instant::now" not in run(["nm", "-C", plain])
+        src_data = generated.replace("fn main()", "fn standalone_main()")
+        setup = "" if choice != "on" else "let mut recorder = ArrayRecorder::for_public_metadata(64).unwrap();"
+        call = "kernel_dims(xs, dims)" if choice != "on" else "kernel_dims_observed(xs, dims, &mut recorder)"
+        post = "" if choice != "on" else """
+            assert_eq!(recorder.dropped(), 0);
+            let last = recorder.records().last().unwrap();
+            eprint!("{:?} {:?} {:?} records={} dropped={}", last.path, last.fallback,
+                       last.precision, recorder.records().len(), recorder.dropped());
+        """
+        harness = scratch / f"{name}-{choice}-bench.rs"
+        harness.write_text(src_data + f"""
+fn main(){{
+    use std::hint::black_box;
+    let xs:Vec<Scalar>=(0..{count}).map(|i|(i%13-6) as Scalar).collect();
+    let dims="{dims}";
+    {setup}
+    let mut evaluate=||{{
+        let xs=black_box(xs.as_slice());
+        let dims=black_box(dims);
+        black_box({call}).unwrap()
+    }};
+    for _ in 0..10 {{ black_box(evaluate()); }}
+    let now=std::time::Instant::now();
+    for _ in 0..{repeats} {{ black_box(evaluate()); }}
+    println!("{{}}",now.elapsed().as_nanos());
+    {post}
+}}
+""")
+        binary = scratch / f"{name}-{choice}-bench"
+        run(["rustc", *flags, harness, "-o", binary])
+        binaries[choice] = binary
+    trials = []
+    for block in range(35):
+        order = list(choices)
+        rng.shuffle(order)
+        times = {}
+        for choice in order:
+            trial = subprocess.run([binaries[choice]], text=True, capture_output=True, check=True)
+            times[choice] = int(trial.stdout)
+            if block == 0 and choice == "on":
+                print(f"{name} observed: {trial.stderr}")
+        if block >= 5:
+            trials.append([times[c] for c in choices])
+    print(f"{name}: iterations per batch={repeats}; median ns/call: " +
+          ", ".join(f"{c}={statistics.median(t[i] for t in trials)/repeats:.1f}" for i,c in enumerate(choices)))
+    for i, j in [(1, 0), (2, 1)]:
+        ratios = [t[i]/t[j] for t in trials]
+        boot = sorted(statistics.median(rng.choices(ratios, k=len(ratios))) for _ in range(2000))
+        print(f"{name} {choices[i]}/{choices[j]}: {statistics.median(ratios):.4f} "
+              f"(paired 95% interval {boot[50]:.4f} to {boot[1949]:.4f})")
+    print(f"{name} raw batch ns (before,off,on): {trials}")

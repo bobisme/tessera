@@ -191,6 +191,28 @@ if use{src} {{for &x in v{src}.iter() {{
         self.rust_with_sites(choice, Sites(None))
     }
 
+    /// Emit standalone CPU array Rust with an additional opt-in recorder entry.
+    pub fn rust_array_observed(&self, choice: NativePlan) -> Result<String, String> {
+        self.rust_array_observed_with_sites(choice, Sites(None))
+    }
+
+    pub fn linked_rust_array_observed(
+        &self,
+        choice: NativePlan,
+        linked: &crate::modules::Linked,
+    ) -> Result<String, String> {
+        self.rust_array_observed_with_sites(choice, Sites(Some(linked)))
+    }
+
+    fn rust_array_observed_with_sites(
+        &self,
+        choice: NativePlan,
+        sites: Sites<'_>,
+    ) -> Result<String, String> {
+        let plan = self.arrays.as_ref().ok_or("expected CPU array plan")?;
+        Ok(plan.rust(choice != NativePlan::Materialized, &sites, true))
+    }
+
     pub fn linked_rust_for(
         &self,
         choice: NativePlan,
@@ -204,7 +226,7 @@ if use{src} {{for &x in v{src}.iter() {{
             return p.rust(&sites);
         }
         if let Some(p) = &self.arrays {
-            return Ok(p.rust(choice != NativePlan::Materialized, &sites));
+            return Ok(p.rust(choice != NativePlan::Materialized, &sites, false));
         }
         let mut code =
             String::from("#![allow(unused_variables,unused_parens,unused_mut,dead_code)]\n");

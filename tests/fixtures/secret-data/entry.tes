@@ -1,0 +1,6 @@
+use library (empty, count)
+use std.fs (tryReadText)
+
+main(path) : String → Result String IOError ←
+  classified ← ⟨count: count(empty()) ∥ publicPath: path⟩
+  tryReadText(f"{classified.publicPath}")

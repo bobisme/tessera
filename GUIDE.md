@@ -795,9 +795,11 @@ checked as signed 64-bit values before conversion to the array's real type.
 The source tools recognize quoted text, Unicode runes, and multiline text
 blocks. `#` inside a literal is content. In `f"…"` interpolation, braces
 enclose a name or dotted field path (`{item.price}`), and `{{` and `}}` give
-literal braces. Ordinary strings leave braces alone. The numeric evaluators
-do not execute text or rune expressions and reject interpolation because
-they cannot check disclosure rights.
+literal braces. Ordinary strings leave braces alone. The CPU scalar
+interpreter interpolates public numbers, booleans, runes and strings from
+local bindings. For example, `f"total {total}"` formats a public `Int`.
+Interpolating a [classified value](TYPES.md#secret-types) is a type error.
+The numeric evaluators do not execute text, rune or interpolation expressions.
 
 ## Run native tests
 
@@ -1541,6 +1543,13 @@ how much evidence was lost. See the [trace format and limits](notes/observabilit
 Rust hosts can use the [bounded collection API](notes/observability/collection.md#checked-integer-collection-api)
 to count, sample or select metadata across repeated checked integer runs,
 and retain the most recent complete records when a run fails.
+
+For CPU arrays, a separate [path recorder](notes/observability/collection.md#cpu-array-path-observations)
+reports selected kernels, fallbacks, guard outcomes and elapsed CPU time.
+Rust hosts can call `Program::run_array_observed` in the interpreter or
+generate an opt-in `kernel_dims_observed` with
+`tessera plan ARRAY.tes --rust-observed`. Use the regular `--rust` export
+to leave timing and collection code out of the generated source.
 
 Use `tessera trace query failed.json` for JSON with observed attempts,
 static plan facts and a completeness summary. Use
