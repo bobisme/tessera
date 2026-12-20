@@ -708,6 +708,50 @@ literal braces. Ordinary strings leave braces alone. The numeric evaluators
 do not execute text or rune expressions and reject interpolation because
 they cannot check disclosure rights.
 
+## List native tests
+
+```sh
+tessera test --list .
+tessera test --list . --json
+```
+
+The command lists cases without executing them. A package path selects all
+its modules under `src/` and `tests/`, including modules the entry point
+does not import. `PATH` defaults to `.`. A standalone file selects its own
+suite. Dependency and nested package suites are excluded.
+
+```tessera
+total(xs) ← sum xs
+
+test "total of a singleton"
+  assert total([2]) = 2
+
+test total
+  "singleton": [2] ⇒ 2
+  [1, 2, 3] ⇒ 6
+
+property "sorting preserves length"
+  for xs : Vec Int n
+    assert length(sort(xs)) = n
+```
+
+Colocated cases can use private names in their module. In `tests/`, use
+`use package (name)` or `use package as api` to access the library's exports;
+dependency aliases and `std` also expose their public interfaces. External
+suites can define their own helpers.
+
+Case IDs contain the package-relative logical module (such as `src/lib` or
+`tests/stats`), declaration kind and name, and, for tables, a quoted row
+label or a one-based row number. A label follows the syntax `"label": args ⇒
+expected` and must be unique in its table. Labels keep row IDs stable as
+rows move; unlabeled IDs follow row order. Interpret IDs within a source
+revision.
+
+Ordinary checks, runs, and builds omit test declarations and never load
+external suites. Listing validates declaration structure and resolves module
+references. It does not type-check or execute assertions, compare values,
+or generate property inputs.
+
 ## Format source
 
 ```sh

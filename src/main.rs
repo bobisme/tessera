@@ -1,4 +1,5 @@
 use std::{env, fs, io, process::ExitCode};
+mod native_tests;
 mod service;
 mod terminal;
 mod worker;
@@ -11,7 +12,8 @@ const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--i
 // sees the same comment-free text with the author's line numbers intact.
 fn read_source(path: &str) -> Result<String, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))
+    tessera::source::strip(&tessera::modules::production_source(&text))
+        .map_err(|e| format!("{path}: {e}"))
 }
 
 fn load(path: &str) -> Result<tessera::Graph, String> {
@@ -33,6 +35,7 @@ fn check_sources(
     }
     if !package && !Workspace::owns_file(file)? {
         let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
+        let text = tessera::modules::production_source(&text);
         if !tessera::modules::has_interface(&text) && !has_main(&text) {
             standalone_warnings(file, &text);
             let graph = tessera::parse(&text).map_err(|e| format!("{path}: {e}"))?;
@@ -988,6 +991,9 @@ fn execute() -> Result<String, String> {
     {
         return Err("--edition requires a standalone source command".into());
     }
+    if args.first().is_some_and(|s| s == "test") {
+        return native_tests::list(&args[1..]);
+    }
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
@@ -1102,6 +1108,7 @@ fn execute() -> Result<String, String> {
     let help = format!(
         "{help}\n       tessera (modules|exports) PATH [--json]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
+    let help = format!("{help}\n       tessera test --list [PATH] [--json]");
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
     );
@@ -1149,6 +1156,7 @@ fn program_source(
     let file = std::path::Path::new(path);
     if !file.is_dir() && !file.ends_with("tessera.toml") {
         let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
+        let text = tessera::modules::production_source(&text);
         if only.is_none()
             && !has_main(&text)
             && !tessera::modules::has_interface(&text)

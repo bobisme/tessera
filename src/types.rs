@@ -79,7 +79,7 @@ pub(crate) fn parse_calls(
     source: &str,
     calls: Option<&mut Vec<parser::ModuleCall>>,
 ) -> Result<(Graph, Input), String> {
-    let source = &source::strip(source)?;
+    let source = &source::strip(&crate::modules::production_source(source))?;
     let Some((line, name, ty)) = signature(source) else {
         return Ok((parser::lower(source, true, calls)?, Input::default()));
     };

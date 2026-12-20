@@ -201,14 +201,18 @@ impl Workspace {
         Ok(owning.is_some())
     }
     pub fn discover(input: impl AsRef<Path>) -> Result<Self, String> {
-        Self::resolve(input.as_ref(), None)
+        Self::resolve(input.as_ref(), None, false)
+    }
+
+    pub(super) fn discover_for_tests(input: &Path) -> Result<Self, String> {
+        Self::resolve(input, None, true)
     }
 
     pub fn fetch(input: impl AsRef<Path>, options: Fetch) -> Result<Self, String> {
-        Self::resolve(input.as_ref(), Some(options))
+        Self::resolve(input.as_ref(), Some(options), false)
     }
 
-    fn resolve(input: &Path, options: Option<Fetch>) -> Result<Self, String> {
+    fn resolve(input: &Path, options: Option<Fetch>, tests: bool) -> Result<Self, String> {
         let path = canonical(input)?;
         let dir = if path.is_dir() {
             path.as_path()
@@ -232,7 +236,9 @@ impl Workspace {
         let mut resolution = Resolution::new(root, options)?;
         load(root, &mut packages, &mut vec![], &mut resolution)?;
         let package = &packages[root];
-        let entry = if path.is_dir() || path == root.join(MANIFEST) {
+        let entry = if tests && path.is_file() && path.starts_with(root.join("tests")) {
+            source_file(root, &root.join("tests"), &path)?.ok_or("missing test source file")?
+        } else if path.is_dir() || path == root.join(MANIFEST) {
             package
                 .main
                 .as_ref()
@@ -282,7 +288,11 @@ fn load(
     let file = root.join(MANIFEST);
     let manifest = read_manifest(root, &file).map_err(|e| format!("{}: {e}", file.display()))?;
     let source = canonical(&root.join("src"))?;
-    if !source.is_dir() || !source.starts_with(root) || owner(&source)? != Some(root) {
+    if !source.is_dir()
+        || !source.starts_with(root)
+        || source.starts_with(root.join("tests"))
+        || owner(&source)? != Some(root)
+    {
         return Err(format!(
             "{}: src must be a directory within the package",
             root.display()

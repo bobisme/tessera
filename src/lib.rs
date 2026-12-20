@@ -30,7 +30,7 @@ pub fn parse(source: &str) -> Result<Graph, String> {
 }
 
 fn parse_calls(source: &str, calls: Option<&mut Vec<parser::ModuleCall>>) -> Result<Graph, String> {
-    let source = &source::strip(source)?;
+    let source = &source::strip(&modules::production_source(source))?;
     // General indexed programs still belong to the composite frontend.
     if source.contains('∑')
         && !report_header(source)

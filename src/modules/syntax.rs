@@ -38,6 +38,8 @@ pub struct Module {
     pub edition: &'static str,
     pub imports: Vec<Import>,
     pub definitions: Vec<Definition>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<super::TestDeclaration>,
 }
 
 #[derive(Debug, Serialize)]
@@ -353,12 +355,24 @@ pub fn parse(file: impl AsRef<Path>, text: &str) -> Result<Module, String> {
 
 pub fn parse_edition(file: impl AsRef<Path>, text: &str, edition: &str) -> Result<Module, String> {
     let file = file.as_ref();
+    let (production, tests) = super::native::declarations(file, text)?;
+    let mut module = parse_code(file, &production, edition)?;
+    module.tests = tests;
+    Ok(module)
+}
+
+pub(super) fn parse_production(file: &Path, text: &str) -> Result<Module, String> {
+    parse_code(file, &super::production_source(text), super::EDITION)
+}
+
+pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Module, String> {
     let mut module = Module {
         edition: super::supported_edition(edition)
             .map_err(|e| format!("{}: {e}", file.display()))?,
         file: file.to_owned(),
         imports: vec![],
         definitions: vec![],
+        tests: vec![],
     };
     let scan = crate::source::scan(text);
     if let Some(problem) = scan.problems.first() {

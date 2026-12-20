@@ -89,6 +89,7 @@ impl Program {
         Some((self.arrays.as_ref()?.labels(), &self.graph))
     }
     pub fn uses_extensions(source: &str) -> bool {
+        let source = &crate::modules::production_source(source);
         types::signature(source).is_some()
             || source.contains('∑')
             || source.lines().any(|line| {
@@ -118,7 +119,7 @@ impl Program {
         library: &mut CircuitLibrary,
         trials: usize,
     ) -> Result<Self, String> {
-        let source = &crate::source::strip(source)?;
+        let source = &crate::source::strip(&crate::modules::production_source(source))?;
         if arrays::recognized(source) {
             let (graph, arrays) = arrays::Plan::parse(source)?;
             let schedule = Schedule::new(&graph);

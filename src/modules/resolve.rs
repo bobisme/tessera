@@ -1,9 +1,10 @@
 use super::{
-    Fragment, Import, Module, PRELUDE, Selection, Workspace, package::source_file, parse, stdlib,
+    Fragment, Import, Module, PRELUDE, Selection, TestCase, TestCaseId, TestDeclarationId,
+    Workspace, native, package::source_file, stdlib, syntax::parse_production,
 };
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -79,6 +80,11 @@ pub struct Project {
     overlays: BTreeMap<PathBuf, String>,
     pub workspace: Workspace,
     pub files: BTreeMap<PathBuf, Resolved>,
+}
+
+pub struct NativeSuite {
+    pub project: Project,
+    pub cases: Vec<TestCase>,
 }
 
 fn location(file: &Path, at: &Fragment) -> String {
@@ -190,7 +196,7 @@ impl Project {
 
     pub fn from_stdin(source: String) -> Result<Self, String> {
         let entry = PathBuf::from("-");
-        if !parse(&entry, &source)?.imports.is_empty() {
+        if !parse_production(&entry, &source)?.imports.is_empty() {
             return Err("Module imports require a file path.".into());
         }
         let workspace = Workspace::standalone(entry.clone(), PathBuf::new());
@@ -275,7 +281,7 @@ impl Project {
             let name = logical_name(relative)?;
             local_file(&root, &package.source, &name)?;
         }
-        project.visit(&root, &entry, &mut vec![])?;
+        project.visit(&root, &entry, false, &mut vec![])?;
         Ok(project)
     }
 
@@ -293,12 +299,174 @@ impl Project {
             overlays: BTreeMap::new(),
         };
         for file in modules.into_values() {
-            project.visit(&root, &file, &mut vec![])?;
+            project.visit(&root, &file, false, &mut vec![])?;
         }
         Ok(project)
     }
 
-    fn visit(&mut self, root: &Path, file: &Path, stack: &mut Vec<PathBuf>) -> Result<(), String> {
+    /// Discover the selected package, including modules outside its entry closure.
+    /// A standalone file selects just that file's suite.
+    pub fn discover_tests(path: impl AsRef<Path>) -> Result<NativeSuite, String> {
+        let workspace = Workspace::discover_for_tests(path.as_ref())?;
+        let root = workspace.root.clone();
+        let package = &workspace.packages[&root];
+        let mut modules = BTreeMap::new();
+        let mut external = BTreeMap::new();
+        if package.version.is_some() {
+            inventory(&root, &package.source, &package.source, &mut modules)?;
+            let tests = root.join("tests");
+            if tests.symlink_metadata().is_ok_and(|meta| meta.is_symlink()) {
+                return Err(format!(
+                    "{}: tests must be an ordinary directory",
+                    tests.display()
+                ));
+            }
+            if tests
+                .try_exists()
+                .map_err(|e| format!("{}: {e}", tests.display()))?
+            {
+                inventory(&root, &tests, &tests, &mut external)?;
+            }
+        } else {
+            modules.insert(
+                workspace.entry.file_stem().unwrap().into(),
+                workspace.entry.clone(),
+            );
+        }
+        let mut project = Self {
+            workspace,
+            files: BTreeMap::new(),
+            overlays: BTreeMap::new(),
+        };
+        let mut selected = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        for (prefix, inventory) in [("src", modules), ("tests", external)] {
+            for (name, file) in inventory {
+                if !seen.insert(file.clone()) {
+                    return Err(format!(
+                        "{}: file belongs to multiple logical test modules",
+                        file.display()
+                    ));
+                }
+                let text =
+                    fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                let (production, tests) = native::declarations(&file, &text)?;
+                let module = format!("{prefix}/{}", name.display());
+                project
+                    .overlays
+                    .insert(file.clone(), production.into_owned());
+                selected.insert(module, (file, prefix == "tests", tests));
+            }
+        }
+        let mut cases = Vec::new();
+        for (module, (file, external, tests)) in selected {
+            project.visit(&root, &file, external, &mut vec![])?;
+            for test in &tests {
+                let case_id = |row| TestCaseId {
+                    module: module.clone(),
+                    declaration: test.id.clone(),
+                    row,
+                };
+                if let TestDeclarationId::Table(name) = &test.id {
+                    let reference = project
+                        .test_references(&file, std::slice::from_ref(&test.header))?
+                        .pop();
+                    if reference
+                        .as_ref()
+                        .is_some_and(|r| r.site.end != test.header.end)
+                        || (reference.is_none() && !PRELUDE.contains(&name.as_str()))
+                    {
+                        return Err(format!(
+                            "{}: expected a callable name as table target",
+                            location(&file, &test.header)
+                        ));
+                    }
+                    let target = reference.map(|r| r.target);
+                    for row in &test.rows {
+                        let mut refs =
+                            project.test_references(&file, std::slice::from_ref(&row.arguments))?;
+                        refs.extend(
+                            project.test_references(&file, std::slice::from_ref(&row.expected))?,
+                        );
+                        cases.push(TestCase {
+                            id: case_id(Some(row.id.clone())),
+                            file: file.clone(),
+                            site: row.arguments.clone(),
+                            target: target.clone(),
+                            references: refs,
+                        });
+                    }
+                } else {
+                    cases.push(TestCase {
+                        id: case_id(None),
+                        file: file.clone(),
+                        site: test.header.clone(),
+                        target: None,
+                        references: project.test_references(&file, &test.body)?,
+                    });
+                }
+            }
+            project.files.get_mut(&file).unwrap().module.tests = tests;
+        }
+        Ok(NativeSuite { project, cases })
+    }
+
+    fn test_references(&self, file: &Path, body: &[Fragment]) -> Result<Vec<Reference>, String> {
+        crate::names::test_references(body)
+            .iter()
+            .filter_map(|path| self.resolve_reference(&self.files[file], path).transpose())
+            .collect()
+    }
+
+    fn resolve_reference(
+        &self,
+        resolved: &Resolved,
+        path: &[Fragment],
+    ) -> Result<Option<Reference>, String> {
+        let file = &resolved.module.file;
+        let mut site = path[0].clone();
+        let Some(binding) = resolved.bindings.get(&site.text) else {
+            if crate::names::builtin(&site.text) {
+                return Ok(None);
+            }
+            return Err(format!(
+                "{}: unknown name '{}'",
+                location(file, &site),
+                site.text
+            ));
+        };
+        let mut target = &binding.target;
+        for part in &path[1..] {
+            if target.definition.is_some() {
+                break; // field projection
+            }
+            target = self.files[&target.module]
+                .exported(&part.text)
+                .map_err(|e| format!("{}: {e}", location(file, part)))?;
+            site.end = part.end;
+            site.text.push('.');
+            site.text.push_str(&part.text);
+        }
+        if target.definition.is_none() {
+            return Err(format!(
+                "{}: expected member of namespace '{}'",
+                location(file, &site),
+                site.text
+            ));
+        }
+        Ok(Some(Reference {
+            site,
+            target: target.clone(),
+        }))
+    }
+
+    fn visit(
+        &mut self,
+        root: &Path,
+        file: &Path,
+        external_test: bool,
+        stack: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
         if self.files.contains_key(file) {
             return Ok(());
         }
@@ -317,7 +485,8 @@ impl Project {
             }
         };
         let edition = &self.workspace.packages[root].edition;
-        let module = super::parse_edition(file, &text, edition)
+        let text = super::production_source(&text);
+        let module = super::syntax::parse_code(file, &text, edition)
             .map_err(|e| format!("{e} (edition {edition})"))?;
         let mut resolved = Resolved {
             package_root: root.to_owned(),
@@ -340,7 +509,7 @@ impl Project {
         for i in 0..resolved.module.imports.len() {
             let import = &resolved.module.imports[i];
             let entries = self
-                .import(root, file, import, stack)
+                .import(root, file, import, external_test, stack)
                 .map_err(|e| format!("{}: {e}", location(file, &import.path[0])))?;
             let public = import.public;
             for (site, target) in entries {
@@ -365,40 +534,12 @@ impl Project {
             }
             let mut refs = vec![];
             for path in crate::names::body_references(def) {
-                let mut site = path[0].clone();
-                let Some(binding) = resolved.bindings.get(&site.text) else {
-                    if crate::names::builtin(&site.text) {
-                        continue;
-                    }
-                    return Err(format!(
-                        "{}: unknown name '{}'",
-                        location(file, &site),
-                        site.text
-                    ));
-                };
-                let mut target = &binding.target;
-                for part in &path[1..] {
-                    if target.definition.is_some() {
-                        break;
-                    } // field projection
-                    target = self.files[&target.module]
-                        .exported(&part.text)
-                        .map_err(|e| format!("{}: {e}", location(file, part)))?;
-                    site.end = part.end;
+                if let Some(mut reference) = self.resolve_reference(&resolved, &path)? {
+                    let site = &mut reference.site;
+                    let body = def.body.iter().find(|b| b.line == site.line).unwrap();
+                    site.text = body.text[site.start - body.start..site.end - body.start].into();
+                    refs.push(reference);
                 }
-                if target.definition.is_none() {
-                    return Err(format!(
-                        "{}: expected member of namespace '{}'",
-                        location(file, &site),
-                        site.text
-                    ));
-                }
-                let body = def.body.iter().find(|b| b.line == site.line).unwrap();
-                site.text = body.text[site.start - body.start..site.end - body.start].into();
-                refs.push(Reference {
-                    site,
-                    target: target.clone(),
-                });
             }
             resolved.references.insert(def.name.text.clone(), refs);
         }
@@ -413,6 +554,7 @@ impl Project {
         root: &Path,
         file: &Path,
         import: &Import,
+        external_test: bool,
         stack: &mut Vec<PathBuf>,
     ) -> Result<Vec<(Fragment, Target)>, String> {
         let path = &import.path;
@@ -426,6 +568,17 @@ impl Project {
             return self.package_import(std, import, stack);
         }
         let package = &self.workspace.packages[root];
+        if external_test {
+            if first == "package" {
+                return self.package_import(root, import, stack);
+            }
+            if let Some(child) = package.dependencies.get(first).cloned() {
+                return self.package_import(&child, import, stack);
+            }
+            return Err(
+                "external test imports must use 'package', a dependency alias or 'std'".into(),
+            );
+        }
         let src = &package.source;
         let relative = file.strip_prefix(src).map_err(|e| e.to_string())?;
         let mut here = relative.with_extension("");
@@ -485,7 +638,7 @@ impl Project {
                 src.display()
             )
         })?;
-        self.visit(root, &current, stack)?;
+        self.visit(root, &current, false, stack)?;
         self.select(import, current)
     }
 
@@ -499,7 +652,7 @@ impl Project {
             .library
             .clone()
             .ok_or("missing dependency library")?;
-        self.visit(root, &current, stack)?;
+        self.visit(root, &current, false, stack)?;
         // Crossing a package boundary exposes only explicitly re-exported namespaces.
         for part in &import.path[1..] {
             let target = self.files[&current].exported(&part.text)?;

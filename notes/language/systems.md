@@ -227,6 +227,9 @@ claim globally minimal or exhaustive coverage from seeded trials.
 
 ## Native tests
 
+Discovery is available through `tessera test --list [PATH] [--json]`;
+execution and evidence collection below describe the runner design.
+
 Discover top-level tests in the selected package's source and `tests/`
 modules in canonical module order. Include private helpers for colocated
 tests; external tests use public APIs. Exclude dependency tests by default
@@ -235,6 +238,10 @@ give each case fresh state, budgets and no ambient host access. A test
 can opt into a named simulated world. Explicitly granted integration tests
 form a separate suite. Identity includes module, declaration and row label
 or ordinal, scoped to a source revision.
+
+External modules import the selected package via `use package`, which exposes
+the library's exports and re-exports. A row may start with a quoted label
+followed by `:`. Unlabeled rows use their one-based position in the table.
 
 ```tessera
 test "empty average violates the contract"

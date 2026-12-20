@@ -485,16 +485,6 @@ enum Mode {
     Body,
 }
 
-/// Resolve the body of a module definition, whose line zero is empty.
-fn resolve<'a>(
-    lines: &[Vec<Token<'a>>],
-    globals: &HashMap<&'a str, usize>,
-    symbols: &mut Vec<Symbol>,
-    free: impl FnMut(usize, usize),
-) {
-    resolve_in(lines, Mode::Body, globals, symbols, None, free);
-}
-
 /// Look up a header name, or declare it as a shape variable when `shapes`.
 fn header_name<'a>(
     t: &Token<'a>,
@@ -864,14 +854,38 @@ pub(crate) fn body_references(
             });
         }
     }
-    // `resolve` treats line zero as the declaration and the rest as bindings.
+    free_references(&def.body, Mode::Body, &params, &mut locals)
+}
+
+pub(crate) fn test_references(
+    body: &[crate::modules::Fragment],
+) -> Vec<Vec<crate::modules::Fragment>> {
+    free_references(body, Mode::Block, &HashMap::new(), &mut vec![])
+}
+
+fn free_references(
+    body: &[crate::modules::Fragment],
+    mode: Mode,
+    params: &HashMap<&str, usize>,
+    locals: &mut Vec<Symbol>,
+) -> Vec<Vec<crate::modules::Fragment>> {
+    use crate::modules::Fragment;
+    // `resolve_in` treats line zero as the declaration and the rest as bindings.
     let mut lines = vec![vec![]];
-    for part in &def.body {
+    for part in body {
         lines.extend(lex(&part.text, part.line, part.start));
     }
     let mut refs = vec![];
-    resolve(&lines, &params, &mut locals, |l, mut k| {
+    resolve_in(&lines, mode, params, locals, None, |l, mut k| {
         let line = &lines[l];
+        if mode == Mode::Block
+            && k >= 2
+            && line[k - 2].text == "expectFailure"
+            && line[k - 1].text == "("
+            && line[k].text == "Precondition"
+        {
+            return;
+        }
         let mut path = vec![];
         loop {
             let t = &line[k];

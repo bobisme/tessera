@@ -10,7 +10,7 @@ struct Parser<'a, 's> {
 
 impl Program {
     pub fn parse(source: &str) -> Result<Self, String> {
-        let source = &crate::source::strip(source)?;
+        let source = &crate::source::strip(&crate::modules::production_source(source))?;
         let mut tokens: Vec<_> = crate::source::runtime_tokens(source)?
             .into_iter()
             .map(|t| (&source[t.span], t.line + 1))
