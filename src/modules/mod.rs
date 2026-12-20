@@ -25,8 +25,10 @@ mod package;
 pub use git::Fetch;
 pub use link::Linked;
 pub use link::OrderedPlan;
+pub(crate) mod bounded_read;
 mod directory_provider;
 mod provider;
+pub use bounded_read::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest};
 pub use directory_provider::DirectoryProvider;
 pub use provider::ScopedFile;
 pub use provider::{

@@ -469,14 +469,15 @@ Unsupported targets must identify the missing primitive before execution.
   newline to their independently granted stdout and stderr streams and
   return a result, including `BrokenPipe` for closed readers. See
   [native paths and process inputs](../../GUIDE.md#native-paths-process-inputs-and-standard-streams).
-* Prefer bounded `readBytes(path,limit)` and `readText(path,limit)` for
-  untrusted input. A convenience `readText(path)` uses a published host
-  quota. Decode strict UTF-8 without newline translation. In a stream,
-  preserve partial code points between chunks; report the original byte
-  offset on failure. Distinguish EOF, short progress, interruption and
-  no progress. Read a virtual file split inside `λ`, then truncate its
-  last byte. Expect one rune in the first case and a decode error in the
-  second. See [release rules](execution.md#resources-and-durability).
+* Edition 1 offers bounded file and stdin reads in `std.fs` and `std.io`.
+  Use explicit byte limits for untrusted input; `std.fs.readText(path)`
+  and `std.fs.tryReadText(path)` default to 8 MiB. Text is strict UTF-8
+  with no newline translation. The decoder carries partial code points
+  between chunks and reports the original zero-based byte offset of
+  malformed or truncated input. Both providers distinguish EOF, short
+  progress, interruption and no progress. See
+  [bounded reads](../../GUIDE.md#bounded-reads) for signatures, effects,
+  error behavior and provider support.
 * `Instant` is monotonic within one clock domain; `Timestamp` is wall
   time. `Duration` uses checked signed integer nanoseconds. Reject negative
   sleeps and cross-domain subtraction. `1s = 1000ms`. A wall clock
@@ -499,6 +500,16 @@ Unsupported targets must identify the missing primitive before execution.
   insertion order, escapes control characters and requires public data.
   Test `{"a":1,"\u0061":2}` as a duplicate. Canonical serialization is
   a separately specified format, never an incidental map traversal.
+  Edition 1 implements this in [`std.json`](../../stdlib/1/json.tes)
+  with Tessera loops over explicit frames. The CPU primitives read and
+  escape one token at a time: `String` indexes Unicode scalars, and
+  converting an entire input to UTF-8 would copy unread text. Private
+  append-only buffers keep large frames and the encoded output from
+  repeatedly copying immutable collection prefixes. The writer reads
+  one map entry at a time, so it need not materialize `mapEntries` before
+  checking the next member's limits. Tessera's counted `iterate` has no
+  early exit, so the codec runs it in doubling batches and leaves a
+  completed state untouched. See [bounded JSON](../../GUIDE.md#bounded-json).
 
 ## Deterministic simulation
 
@@ -527,7 +538,8 @@ pure work. Metered execution visits the selected instructions even when
 the plan has a precomputed value for them, so folding and instruction
 output cannot change when fuel runs out.
 Events charge per dispatched effect, timer insertion, timer delivery,
-wall correction and choice request. Virtual time advances only when the
+wall correction, choice request, restart, acknowledgment and explicit harness
+check. Virtual time advances only when the
 harness asks to jump to the next timer, admitting all timers at that tick
 together in `(tick, source, local ordinal)` order. Exceeding a limit
 returns `Stop::Inconclusive`, leaving the rejected transition unapplied;
@@ -540,19 +552,20 @@ Arm faults explicitly after setup. `World::arm_faults` replaces the previous
 script and resets occurrence counts. A rule matches the typed operation,
 exact virtual key (both keys for rename), task identity, and one-based ordinal
 among admitted requests with those same fields. The synchronous interpreter
-uses `TaskId::ROOT`. Bare and `try*` calls use the same modeled operation.
+starts at `TaskId::ROOT` and uses a new task identity after every restart.
+Bare and `try*` calls use the same modeled operation.
 Only requests admitted past preflight, grants and budgets count. Skipped
 calls, harness reads, and diagnostics do not count. Each rule fires once;
 invalid or duplicate rules leave the existing script intact.
 
-Read and rename can fail with `NotFound` or `Unavailable`; write can fail
-with `Unavailable`; stdout and stderr can fail with `Unavailable` or
+Read and rename can fail with `NotFound` or `Unavailable`; open and file writes can fail
+with `Unavailable` or `DiskFull`; stdout and stderr can fail with `Unavailable` or
 `BrokenPipe`. A scripted failure skips the provider entirely,
 so a failed write commits zero bytes and a failed rename changes no keys.
 `Denied` continues to come from grants. System seed requests are recorded
 but cannot be faulted by the I/O script.
 
-`World::transitions` retains completed effect boundaries, bounded in count
+`World::transitions` retains completed effect and process boundaries, bounded in count
 by the event budget. Each record contains the event number, tick, task,
 operation and its virtual keys, modeled outcome and any activated fault
 ordinal. It contains no file contents, printed text or numerical seeds.
@@ -560,9 +573,38 @@ Registered invariants see committed state and the recorded outcome after
 every dispatched effect, including failed model requests. The first
 violation returns `Stop::Failed` with a named postcondition failure and
 halts further execution in that world without rolling back committed effects.
-Harness events (for example timer admission) do not invoke effect invariants.
+Harness events (for example timer admission or restart) do not invoke effect
+invariants. `World::expect` records an explicit harness postcondition at a
+chosen boundary and halts the world on violation.
 
-Task scheduling, handles, pending deliveries and replay are future
+### Virtual files and process restart
+
+Select `ProviderVersion::FilesV1` for `files/1`. Initialize exact virtual
+keys with `Config::files` or `Config::file_bytes`. The interpreter's
+ordinary file effects and the harness's `World::open_truncate`,
+`write_handle` and `close_handle` use the same namespace. Opening requires
+all three file-write grants and creates or truncates the file immediately.
+An open writer follows the file across rename and starts at offset zero.
+Successful writes update durable contents and advance the writer; a scripted
+failure does neither. Closing invalidates every copy of the handle. A
+foreign, closed or stale handle returns `Closed` before dispatch.
+
+Select `ProviderVersion::ProcessV1` for `process/1`. The harness supplies
+`Config::stdin` bytes. Reads require a separate stdin grant and use the
+same bounded decoder as real files. Restart preserves the input cursor,
+including the extra byte consumed when checking for overflow. Denied
+reads consume neither input nor scripted faults. `World::restart` closes
+writers and drops pending timers. The next `World::run` starts the entry
+from scratch under the new task epoch. The world retains durable files,
+clock time, declared arguments and environment, captured output, virtual seed
+history, and harness state (including budgets and fault scripts). Observe
+stdout and stderr separately; `World::print_stderr` requires independent
+stderr grants. `World::acknowledge` retains a delivered result in the harness
+with its original task epoch. See the [F17 fixture](../observability/replay.md#fixture-f17)
+for the seven recorded boundaries from the initial read through the failed
+preservation check after restart.
+
+Concurrent task scheduling, pending deliveries and replay are future
 layers over the world. The following design uses the
 [task semantics](expansion.md#concurrency) below the test harness.
 

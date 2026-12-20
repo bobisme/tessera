@@ -6,26 +6,32 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     num::{NonZeroU32, NonZeroUsize},
+    sync::Arc,
 };
+
+mod files;
+
+pub use files::WriteHandle;
 
 use crate::{
     ExecutionFailure, FailureClass,
     abi::providers::WallImport,
     modules::{
         Capability, EffectBindings, EffectGrants, EffectProvider, IoError, Linked, OrderedPlan,
-        ProviderError, Timestamp, VirtualProvider,
+        ProviderError, ReadOutput, ReadRequest, Timestamp, bounded_read,
     },
     observe::effects::{Attempts, Clock, EffectTrace, Kind},
-    random::{Distribution, Key, RandomError, SimulationStreams},
+    random::{Distribution, Key, RandomError, SimulationStreams, VirtualSeedProvider},
 };
+
+use files::Files;
 
 /// Compile using only the supported interpreter; never select a native backend.
 pub fn compile(linked: &Linked) -> Result<OrderedPlan<'_>, ExecutionFailure> {
     linked.simulation_plan()
 }
 
-/// Versioned models for the application's effect dispatch. The text file
-/// model uses exact keys and immediate replacement, with no handles.
+/// Versioned models for the application's virtual effects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProviderVersion {
     TextFilesV1,
@@ -35,6 +41,8 @@ pub enum ProviderVersion {
     ArgumentsV1,
     EnvironmentV1,
     StderrV1,
+    FilesV1,
+    ProcessV1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +50,7 @@ pub struct Budgets {
     /// One unit per evaluated scalar instruction, including pure instructions.
     pub fuel: usize,
     /// One unit per dispatched effect, timer insertion, timer delivery,
-    /// wall correction or requested choice.
+    /// wall correction, requested choice or process lifecycle boundary.
     pub events: usize,
     /// Furthest permitted monotonic tick in nanoseconds, inclusive.
     pub horizon: u64,
@@ -79,6 +87,10 @@ pub struct Config {
     pub args: Vec<String>,
     pub environment: BTreeMap<String, String>,
     pub files: BTreeMap<String, String>,
+    /// Initial arbitrary bytes; take precedence over text for duplicate keys.
+    pub file_bytes: BTreeMap<String, Vec<u8>>,
+    /// Process input belongs to the harness; restart never rewinds it.
+    pub stdin: Vec<u8>,
     pub budgets: Budgets,
 }
 
@@ -93,6 +105,8 @@ impl Config {
             args: Vec::new(),
             environment: BTreeMap::new(),
             files: BTreeMap::new(),
+            file_bytes: BTreeMap::new(),
+            stdin: Vec::new(),
             budgets,
         }
     }
@@ -104,6 +118,7 @@ pub struct Timer {
     pub tick: u64,
     pub source: u64,
     pub ordinal: u64,
+    pub task: TaskId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,12 +143,19 @@ pub enum Operation {
     ReadText(String),
     WriteText(String),
     Rename { source: String, destination: String },
+    OpenTruncate(String),
+    WriteHandle(String),
+    CloseHandle(String),
     Stdout,
     Stderr,
+    Stdin,
     Arguments,
     Environment(String),
     SystemSeed,
     WallNow,
+    Acknowledge,
+    Restart,
+    Check,
 }
 
 /// Override one admitted I/O request with an expected operation error.
@@ -165,6 +187,14 @@ pub struct Transition {
     pub outcome: OperationOutcome,
     /// Present only if a scripted fault fired at this occurrence.
     pub fault: Option<NonZeroUsize>,
+}
+
+/// A result delivered to the harness, which survives process restart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Acknowledgment {
+    pub label: String,
+    pub task: TaskId,
+    pub result: Result<(), IoError>,
 }
 
 #[derive(Default)]
@@ -201,7 +231,14 @@ impl Violation {
 pub struct World {
     providers: BTreeSet<ProviderVersion>,
     wall_import: Option<WallImport>,
-    virtual_provider: VirtualProvider,
+    files: Files,
+    stdout: String,
+    stderr: String,
+    stdin: std::io::Cursor<Vec<u8>>,
+    seed_provider: VirtualSeedProvider,
+    process_owner: Arc<()>,
+    task: TaskId,
+    acknowledgments: Vec<Acknowledgment>,
     args: Vec<String>,
     environment: BTreeMap<String, String>,
     tick: u64,
@@ -248,15 +285,13 @@ impl World {
 
     fn build(mut config: Config, trace: Option<EffectTrace>) -> Self {
         let streams = SimulationStreams::new(&Key::new(config.seed));
-        let mut virtual_provider = config.files.into_iter().fold(
-            VirtualProvider::default().with_args(config.args.iter().map(OsString::from).collect()),
-            |provider, (path, text)| provider.with_file(path, text),
-        );
-        for (name, value) in &config.environment {
-            virtual_provider = virtual_provider.with_env(name, value);
+        let seed_provider = streams.seed_provider();
+        let mut files = Files::default();
+        for (path, text) in config.files {
+            files.replace(&path, text.into_bytes());
         }
-        if config.providers.contains(&ProviderVersion::RandomSystemV1) {
-            virtual_provider = virtual_provider.with_seed_provider(streams.seed_provider());
+        for (path, bytes) in config.file_bytes {
+            files.replace(&path, bytes);
         }
         if config
             .wall_import
@@ -270,7 +305,14 @@ impl World {
         Self {
             providers: config.providers,
             wall_import: config.wall_import,
-            virtual_provider,
+            files,
+            stdout: String::new(),
+            stderr: String::new(),
+            stdin: std::io::Cursor::new(config.stdin),
+            seed_provider,
+            process_owner: Arc::new(()),
+            task: TaskId::ROOT,
+            acknowledgments: Vec::new(),
             args: config.args,
             environment: config.environment,
             tick: 0,
@@ -304,9 +346,18 @@ impl World {
                 (Operation::ReadText(_) | Operation::Rename { .. }, IoError::NotFound)
                 | (Operation::Stdout | Operation::Stderr, IoError::BrokenPipe)
                 | (
+                    Operation::OpenTruncate(_)
+                    | Operation::WriteHandle(_)
+                    | Operation::WriteText(_),
+                    IoError::DiskFull,
+                )
+                | (
                     Operation::ReadText(_)
                     | Operation::WriteText(_)
                     | Operation::Rename { .. }
+                    | Operation::OpenTruncate(_)
+                    | Operation::WriteHandle(_)
+                    | Operation::Stdin
                     | Operation::Stdout
                     | Operation::Stderr,
                     IoError::Unavailable,
@@ -341,6 +392,165 @@ impl World {
         &self.transitions
     }
 
+    /// Open a writer under the intersection of the three file-write grants.
+    /// Successful open immediately creates or durably truncates the file.
+    pub fn open_truncate(
+        &mut self,
+        path: &str,
+        grants: [&EffectGrants; 3],
+    ) -> Outcome<Result<WriteHandle, IoError>> {
+        self.require_model(ProviderVersion::FilesV1, "fs.openTruncate")?;
+        if !grants
+            .into_iter()
+            .all(|grant| grant.allows_write(path.as_ref()))
+        {
+            return Ok(Err(IoError::Denied));
+        }
+        self.dispatch_virtual(Operation::OpenTruncate(path.into()), |world| {
+            // The successful open's event number never repeats in this world.
+            let ordinal = world.events;
+            world.files.open_truncate(path, ordinal);
+            Ok(WriteHandle {
+                owner: Arc::clone(&world.process_owner),
+                task: world.task,
+                ordinal,
+            })
+        })
+    }
+
+    /// A failed write leaves both durable contents and the writer offset alone.
+    pub fn write_handle(
+        &mut self,
+        handle: &WriteHandle,
+        bytes: &[u8],
+    ) -> Outcome<Result<(), IoError>> {
+        self.check_running()?;
+        let Some(path) = self.writer_path(handle) else {
+            return Ok(Err(IoError::Closed));
+        };
+        self.dispatch_virtual(Operation::WriteHandle(path.into()), |world| {
+            Ok(world.files.write(handle.ordinal, bytes)?)
+        })
+    }
+
+    pub fn close_handle(&mut self, handle: &WriteHandle) -> Outcome<Result<(), IoError>> {
+        self.check_running()?;
+        let Some(path) = self.writer_path(handle) else {
+            return Ok(Err(IoError::Closed));
+        };
+        self.dispatch_virtual(Operation::CloseHandle(path.into()), |world| {
+            world.files.close(handle.ordinal);
+            Ok(())
+        })
+    }
+
+    fn writer_path(&self, handle: &WriteHandle) -> Option<&str> {
+        if handle.task != self.task || !Arc::ptr_eq(&handle.owner, &self.process_owner) {
+            return None;
+        }
+        Some(&self.files.writer(handle.ordinal)?.path)
+    }
+
+    pub fn task(&self) -> TaskId {
+        self.task
+    }
+
+    /// Restart at the entry boundary. The next `run` evaluates the entry
+    /// from scratch under the new task identity.
+    pub fn restart(&mut self) -> Outcome<TaskId> {
+        self.require_model(ProviderVersion::ProcessV1, "process.restart")?;
+        let task = TaskId(self.task.0.checked_add(1).ok_or_else(|| {
+            ExecutionFailure::new(
+                FailureClass::ResourceLimit,
+                "process.restart",
+                "task epoch overflow",
+            )
+        })?);
+        self.charge_events(1)?;
+        self.files.close_all();
+        self.timers.clear();
+        self.timer_ordinals.clear();
+        self.task = task;
+        self.push_operation(task, Operation::Restart, OperationOutcome::Ok, None);
+        Ok(task)
+    }
+
+    /// Record an application result delivered to the external harness.
+    pub fn acknowledge(
+        &mut self,
+        label: impl Into<String>,
+        result: Result<(), IoError>,
+    ) -> Outcome<()> {
+        self.require_model(ProviderVersion::ProcessV1, "process.acknowledge")?;
+        self.charge_events(1)?;
+        self.acknowledgments.push(Acknowledgment {
+            label: label.into(),
+            task: self.task,
+            result,
+        });
+        self.push_operation(
+            self.task,
+            Operation::Acknowledge,
+            result.map_or_else(OperationOutcome::IoError, |_| OperationOutcome::Ok),
+            None,
+        );
+        Ok(())
+    }
+
+    pub fn acknowledgments(&self) -> &[Acknowledgment] {
+        &self.acknowledgments
+    }
+
+    /// Evaluate a harness postcondition at a specified boundary, after any
+    /// intervening restarts or recovery reads.
+    pub fn expect(
+        &mut self,
+        name: impl Into<String>,
+        check: impl FnOnce(&World) -> Result<(), String>,
+    ) -> Outcome<()> {
+        self.charge_events(1)?;
+        let result = check(self);
+        self.push_operation(
+            self.task,
+            Operation::Check,
+            if result.is_ok() {
+                OperationOutcome::Ok
+            } else {
+                OperationOutcome::Aborted(FailureClass::Postcondition)
+            },
+            None,
+        );
+        result.map_err(|detail| self.fail_invariant(name.into(), detail).into())
+    }
+
+    fn require_model(&self, version: ProviderVersion, operation: &str) -> Outcome<()> {
+        self.check_running()?;
+        if self.providers.contains(&version) {
+            return Ok(());
+        }
+        Err(ExecutionFailure::new(
+            FailureClass::MissingProvider,
+            operation,
+            format!("no {version:?} model configured"),
+        )
+        .into())
+    }
+
+    fn dispatch_virtual<T>(
+        &mut self,
+        operation: Operation,
+        apply: impl FnOnce(&mut World) -> Result<T, ProviderError>,
+    ) -> Outcome<Result<T, IoError>> {
+        let task = self.task;
+        let result = WorldProvider(self, task).dispatch_io(operation, None, apply);
+        self.check_running()?;
+        match result {
+            Ok(value) => Ok(Ok(value)),
+            Err(ProviderError::Modeled(error)) => Ok(Err(error)),
+            Err(ProviderError::Abort(failure)) => Err(Stop::Failed(failure)),
+        }
+    }
+
     pub fn run(
         &mut self,
         plan: &OrderedPlan<'_>,
@@ -353,7 +563,8 @@ impl World {
         self.check_running()?;
         let mut trace = self.trace.take();
         let tick = self.tick;
-        let mut provider = WorldProvider(self, TaskId::ROOT);
+        let task = self.task;
+        let mut provider = WorldProvider(self, task);
         let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated);
         if let Some(trace) = &mut trace {
             bindings = bindings.with_trace(trace).at_virtual_tick(tick);
@@ -377,7 +588,8 @@ impl World {
         self.check_running()?;
         let mut trace = self.trace.take();
         let tick = self.tick;
-        let mut provider = WorldProvider(self, TaskId::ROOT);
+        let task = self.task;
+        let mut provider = WorldProvider(self, task);
         let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated);
         if let Some(trace) = &mut trace {
             bindings = bindings.with_trace(trace).at_virtual_tick(tick);
@@ -406,15 +618,36 @@ impl World {
     }
 
     pub fn file(&self, path: &str) -> Option<&str> {
-        self.virtual_provider.file(path)
+        std::str::from_utf8(self.file_bytes(path)?).ok()
+    }
+
+    pub fn file_bytes(&self, path: &str) -> Option<&[u8]> {
+        self.files.bytes(path)
     }
 
     pub fn stdout(&self) -> &str {
-        self.virtual_provider.stdout()
+        &self.stdout
     }
 
     pub fn stderr(&self) -> &str {
-        self.virtual_provider.stderr()
+        &self.stderr
+    }
+
+    /// Append a diagnostic line to the independently granted virtual stderr.
+    pub fn print_stderr(
+        &mut self,
+        text: &str,
+        grants: [&EffectGrants; 3],
+    ) -> Outcome<Result<(), IoError>> {
+        self.require_model(ProviderVersion::ProcessV1, "io.stderr")?;
+        if !grants.into_iter().all(EffectGrants::allows_stderr) {
+            return Ok(Err(IoError::Denied));
+        }
+        self.dispatch_virtual(Operation::Stderr, |world| {
+            world.stderr.push_str(text);
+            world.stderr.push('\n');
+            Ok(())
+        })
     }
 
     pub fn now(&self) -> u64 {
@@ -454,6 +687,7 @@ impl World {
             tick,
             source,
             ordinal,
+            task: self.task,
         };
         self.timer_ordinals.insert(source, next);
         let enqueue = self.trace.as_mut().and_then(|trace| {
@@ -555,13 +789,13 @@ impl World {
         Ok(())
     }
 
-    fn record_operation(
+    fn push_operation(
         &mut self,
         task: TaskId,
         operation: Operation,
         outcome: OperationOutcome,
         fault: Option<NonZeroUsize>,
-    ) -> Result<(), ExecutionFailure> {
+    ) {
         self.transitions.push(Transition {
             event: self.events,
             tick: self.tick,
@@ -570,17 +804,31 @@ impl World {
             outcome,
             fault,
         });
+    }
+
+    fn fail_invariant(&mut self, name: String, detail: String) -> ExecutionFailure {
+        let violation = Violation {
+            name,
+            event: self.events,
+            detail,
+        };
+        let failure = violation.failure();
+        self.violation = Some(violation);
+        failure
+    }
+
+    fn record_operation(
+        &mut self,
+        task: TaskId,
+        operation: Operation,
+        outcome: OperationOutcome,
+        fault: Option<NonZeroUsize>,
+    ) -> Result<(), ExecutionFailure> {
+        self.push_operation(task, operation, outcome, fault);
         let transition = self.transitions.last().expect("just recorded an operation");
         for invariant in &self.invariants {
             if let Err(detail) = (invariant.check)(self, transition) {
-                let violation = Violation {
-                    name: invariant.name.clone(),
-                    event: transition.event,
-                    detail,
-                };
-                let failure = violation.failure();
-                self.violation = Some(violation);
-                return Err(failure);
+                return Err(self.fail_invariant(invariant.name.clone(), detail));
             }
         }
         Ok(())
@@ -608,7 +856,7 @@ impl WorldProvider<'_> {
         &mut self,
         operation: Operation,
         attempts: Option<&mut Attempts<'_>>,
-        apply: impl FnOnce(&mut VirtualProvider) -> Result<T, ProviderError>,
+        apply: impl FnOnce(&mut World) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
         let Self(world, task) = self;
         world.charge_events(1).map_err(interpreter_stop)?;
@@ -623,14 +871,17 @@ impl WorldProvider<'_> {
         });
         let attempt = || match fault {
             Some((_, error)) => Err(error.into()),
-            None => apply(&mut world.virtual_provider),
+            None => apply(world),
         };
         let result = match attempts {
             Some(attempts) => attempts.io(
                 attempt,
                 !matches!(
                     key.1,
-                    Operation::ReadText(_) | Operation::Arguments | Operation::Environment(_)
+                    Operation::ReadText(_)
+                        | Operation::Stdin
+                        | Operation::Arguments
+                        | Operation::Environment(_)
                 ),
             ),
             None => attempt(),
@@ -665,16 +916,24 @@ impl EffectProvider for WorldProvider<'_> {
     fn supports(&self, capability: Capability) -> bool {
         let version = match capability {
             Capability::ReadText | Capability::WriteText | Capability::Rename => {
-                ProviderVersion::TextFilesV1
+                return self.0.providers.contains(&ProviderVersion::TextFilesV1)
+                    || self.0.providers.contains(&ProviderVersion::FilesV1);
             }
             // Simulation never delegates secure entropy to the host.
             Capability::CryptoEntropy => return false,
-            Capability::Stdout => ProviderVersion::StdoutV1,
-            Capability::Stderr => ProviderVersion::StderrV1,
             Capability::Arguments => ProviderVersion::ArgumentsV1,
             Capability::Environment => ProviderVersion::EnvironmentV1,
+            Capability::Stderr => {
+                return self.0.providers.contains(&ProviderVersion::StderrV1)
+                    || self.0.providers.contains(&ProviderVersion::ProcessV1);
+            }
+            Capability::Stdout => {
+                return self.0.providers.contains(&ProviderVersion::StdoutV1)
+                    || self.0.providers.contains(&ProviderVersion::ProcessV1);
+            }
             Capability::RandomSystem => ProviderVersion::RandomSystemV1,
             Capability::WallClock => ProviderVersion::VirtualWallV1,
+            Capability::Stdin => ProviderVersion::ProcessV1,
             Capability::ReadFile | Capability::MonotonicClock | Capability::Timer => return false,
         };
         self.0.providers.contains(&version)
@@ -716,8 +975,8 @@ impl EffectProvider for WorldProvider<'_> {
     ) -> Result<Result<u64, RandomError>, ExecutionFailure> {
         self.0.charge_events(1).map_err(interpreter_stop)?;
         let result = match attempts {
-            Some(attempts) => attempts.seed(|| self.0.virtual_provider.system_seed()),
-            None => self.0.virtual_provider.system_seed(),
+            Some(attempts) => attempts.seed(|| self.0.seed_provider.system_seed()),
+            None => self.0.seed_provider.system_seed(),
         };
         let outcome = match &result {
             Ok(Ok(_)) => OperationOutcome::Ok,
@@ -734,9 +993,15 @@ impl EffectProvider for WorldProvider<'_> {
         path: &str,
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<String, ProviderError> {
-        self.dispatch_io(Operation::ReadText(path.into()), attempts, |provider| {
-            provider.read_text(path)
+        self.dispatch_io(Operation::ReadText(path.into()), attempts, |world| {
+            let bytes = world.files.bytes(path).ok_or(IoError::NotFound)?;
+            let text = std::str::from_utf8(bytes).map_err(|_| IoError::Unavailable)?;
+            Ok(text.into())
         })
+    }
+
+    fn supports_bounded_read(&self) -> bool {
+        self.supports(Capability::ReadText)
     }
 
     fn write_text_with_attempts(
@@ -745,8 +1010,32 @@ impl EffectProvider for WorldProvider<'_> {
         text: &str,
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<(), ProviderError> {
-        self.dispatch_io(Operation::WriteText(path.into()), attempts, |provider| {
-            provider.write_text(path, text)
+        self.dispatch_io(Operation::WriteText(path.into()), attempts, |world| {
+            world.files.replace(path, text.as_bytes().to_owned());
+            Ok(())
+        })
+    }
+
+    fn read_bounded_with_attempts(
+        &mut self,
+        path: &std::ffi::OsStr,
+        request: ReadRequest,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<ReadOutput, ProviderError> {
+        let key = path.to_str().ok_or(IoError::InvalidText)?;
+        self.dispatch_io(Operation::ReadText(key.into()), attempts, |world| {
+            let mut source = world.files.bytes(key).ok_or(IoError::NotFound)?;
+            bounded_read::read(&mut source, request, |_| IoError::Unavailable)
+        })
+    }
+
+    fn read_stdin_with_attempts(
+        &mut self,
+        request: ReadRequest,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<ReadOutput, ProviderError> {
+        self.dispatch_io(Operation::Stdin, attempts, |world| {
+            bounded_read::read(&mut world.stdin, request, |_| IoError::Unavailable)
         })
     }
 
@@ -755,7 +1044,11 @@ impl EffectProvider for WorldProvider<'_> {
         text: &str,
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<(), ProviderError> {
-        self.dispatch_io(Operation::Stdout, attempts, |provider| provider.print(text))
+        self.dispatch_io(Operation::Stdout, attempts, |world| {
+            world.stdout.push_str(text);
+            world.stdout.push('\n');
+            Ok(())
+        })
     }
 
     fn print_error_with_attempts(
@@ -763,8 +1056,10 @@ impl EffectProvider for WorldProvider<'_> {
         text: &str,
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<(), ProviderError> {
-        self.dispatch_io(Operation::Stderr, attempts, |provider| {
-            provider.print_error(text)
+        self.dispatch_io(Operation::Stderr, attempts, |world| {
+            world.stderr.push_str(text);
+            world.stderr.push('\n');
+            Ok(())
         })
     }
 
@@ -772,7 +1067,9 @@ impl EffectProvider for WorldProvider<'_> {
         &mut self,
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<Vec<OsString>, ProviderError> {
-        self.dispatch_io(Operation::Arguments, attempts, EffectProvider::args)
+        self.dispatch_io(Operation::Arguments, attempts, |world| {
+            Ok(world.args.iter().map(OsString::from).collect())
+        })
     }
 
     fn env_with_attempts(
@@ -780,8 +1077,8 @@ impl EffectProvider for WorldProvider<'_> {
         name: &str,
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<Option<OsString>, ProviderError> {
-        self.dispatch_io(Operation::Environment(name.into()), attempts, |provider| {
-            provider.env(name)
+        self.dispatch_io(Operation::Environment(name.into()), attempts, |world| {
+            Ok(world.environment.get(name).map(OsString::from))
         })
     }
 
@@ -797,7 +1094,7 @@ impl EffectProvider for WorldProvider<'_> {
                 destination: destination.into(),
             },
             attempts,
-            |provider| provider.rename(source, destination),
+            |world| Ok(world.files.rename(source, destination)?),
         )
     }
 }

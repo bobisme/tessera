@@ -12,10 +12,17 @@ pub enum IoError {
     Denied,
     NotFound,
     Unavailable,
+    InvalidLimit,
+    LimitExceeded,
+    InvalidUtf8(usize),
+    NoProgress,
+    Interrupted,
     BrokenPipe,
     InvalidText,
     InvalidName,
     RootedChild,
+    DiskFull,
+    Closed,
 }
 
 impl IoError {
@@ -24,17 +31,27 @@ impl IoError {
             Self::Denied => "denied",
             Self::NotFound => "not_found",
             Self::Unavailable => "unavailable",
+            Self::InvalidLimit => "invalid_limit",
+            Self::LimitExceeded => "limit_exceeded",
+            Self::InvalidUtf8(_) => "invalid_utf8",
+            Self::NoProgress => "no_progress",
+            Self::Interrupted => "interrupted",
             Self::BrokenPipe => "broken_pipe",
             Self::InvalidText => "invalid_text",
             Self::InvalidName => "invalid_name",
             Self::RootedChild => "rooted_child",
+            Self::DiskFull => "disk_full",
+            Self::Closed => "closed",
         }
     }
 }
 
 impl fmt::Display for IoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::InvalidUtf8(offset) => write!(f, "InvalidUtf8(byteOffset: {offset})"),
+            _ => write!(f, "{self:?}"),
+        }
     }
 }
 
@@ -282,6 +299,7 @@ pub(crate) enum Scalar {
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
+    JsonBuffer(super::json::Buffer),
     Transition {
         stop: bool,
         state: Arc<Scalar>,
@@ -443,6 +461,7 @@ impl fmt::Display for Scalar {
             Self::Variant(id, _, _) if id.opaque => {
                 write!(f, "<opaque {}>", id.name)
             }
+            Self::JsonBuffer(_) => f.write_str("<JSON buffer>"),
             Self::Variant(_, case, items) => {
                 f.write_str(case)?;
                 f.write_str("(")?;

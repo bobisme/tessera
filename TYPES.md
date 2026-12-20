@@ -554,8 +554,9 @@ Run a nullary example with `tessera run example.tes </dev/null`. `type`,
 function boundaries. A `UserId` is distinct from `Int`, from other declared
 types, and from the `UserId` in a different package revision. Import
 renaming and re-exporting preserve its identity. Recursion may pass through
-a variant case with a `Seq` payload (including through an alias); direct
-recursive payloads and cycles made only of aliases are rejected.
+a variant case with a `Seq` payload or a value in `Map` (including through
+an alias); direct recursive payloads and cycles made only of aliases are
+rejected.
 
 A public variant exports its cases. A public opaque variant exports its type
 and keeps all its constructors private:

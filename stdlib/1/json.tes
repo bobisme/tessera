@@ -1,0 +1,342 @@
+## JSON numbers retain their original spelling and have no implicit numeric conversion.
+pub opaque type DecimalToken ← RawDecimal(String)
+
+## Arrays and objects preserve input order. Object keys are decoded strings.
+pub type Json ← Null | Boolean(Bool) | Number(DecimalToken) | Text(String) | List(Seq Json) | Object(Map String Json)
+
+## A decoded object key or zero-based array index in an error path.
+pub type PathPart ← Field(String) | Element(Int)
+
+pub type Limits ← ⟨bytes: Int ∥ depth: Int ∥ nodes: Int ∥ tokenBytes: Int⟩
+pub type Error ← ⟨byteOffset: Int ∥ path: Seq PathPart ∥ code: String⟩
+
+## Bound a document to 1 MiB, depth 64, 100,000 values and 64 KiB per token.
+pub defaults() : () → Limits ← ⟨bytes: 1048576 ∥ depth: 64 ∥ nodes: 100000 ∥ tokenBytes: 65536⟩
+
+## Decode one complete document from strict UTF-8.
+pub decode(input, limits) : Bytes × Limits → Result Json Error ←
+  readDocument(RawBytes(input), limits)
+
+## Decode already-valid Unicode text, counting UTF-8 bytes.
+pub decodeText(input, limits) : String × Limits → Result Json Error ←
+  readDocument(RawText(input), limits)
+
+## Write compact JSON, preserving object insertion order and number spelling.
+pub encode(value, limits) : Json × Limits → Result String Error ←
+  writeDocument(value, limits)
+
+## Construct a token from an exact JSON number spelling, without whitespace.
+pub decimal(text) : String → Result DecimalToken Error ←
+  match decodeText(text, defaults())
+    Ok(Number(token)) if decimalSpelling(token) = text → Ok(token)
+    Err(error) → Err(error)
+    _ → Err(⟨byteOffset: 0 ∥ path: [] ∥ code: "expectedNumber"⟩)
+
+## Recover the exact spelling of a validated number.
+pub decimalSpelling(token) : DecimalToken → String ←
+  match token
+    RawDecimal(text) → text
+
+# A private append-only collection snapshot. Buffers are used for members
+# of one frame, decoded key membership, or completed output fragments.
+type Buffer ← EmptyBuffer()
+type ValuePath ← Seq PathPart
+
+validLimits(limits) : Limits → Bool ←
+  limits.bytes ≥ 0 ∧ limits.depth ≥ 0 ∧ limits.depth ≤ 128 ∧ limits.nodes ≥ 0 ∧ limits.tokenBytes ≥ 0
+
+problem(at, path, code) : Int × ValuePath × String → Error ←
+  ⟨byteOffset: at ∥ path: path ∥ code: code⟩
+
+countValue(at, depth, nodes, path, limits) : Int × Int × Int × ValuePath × Limits → Result Int Error ←
+  match ()
+    _ if depth > limits.depth → Err(problem(at, path, "depthLimit"))
+    _ if nodes = limits.nodes → Err(problem(at, path, "nodeLimit"))
+    _ → Ok(nodes + 1)
+
+# Iterate has a count rather than an early exit. Doubling batch size keeps
+# the number of inert steps after the final transition below the work done
+# so far. Terminal states are never re-scanned or re-encoded.
+doubleBatch(count) : Int → Int ←
+  if count ≤ 4611686018427387903 then count × 2 else count
+
+type ReadFrame ← ⟨object: Bool ∥ path: ValuePath ∥ members: Buffer ∥ keys: Buffer ∥ index: Int ∥ field: String⟩
+type ReadPhase ← ReadValue(ValuePath) | ReadMember(Bool) | ReadColon(ValuePath) | ReadSeparator | ReadEnd(Json) | ReadDone(Json)
+type ReadState ← ⟨offset: Int ∥ nodes: Int ∥ frames: Seq ReadFrame ∥ phase: ReadPhase⟩
+type Reading ← Result ReadState Error
+type ReadBatch ← ⟨count: Int ∥ reading: Reading⟩
+type ReadInput ← RawBytes(Bytes) | RawText(String)
+type Look ← ⟨at: Int ∥ rune: Int⟩
+type Token ← ⟨at: Int ∥ text: String⟩
+
+readState(at, nodes, frames, phase) : Int × Int × Seq ReadFrame × ReadPhase → ReadState ←
+  ⟨offset: at ∥ nodes: nodes ∥ frames: frames ∥ phase: phase⟩
+
+readFrame(object, path, members, keys, index, field) : Bool × ValuePath × Buffer × Buffer × Int × String → ReadFrame ←
+  ⟨object: object ∥ path: path ∥ members: members ∥ keys: keys ∥ index: index ∥ field: field⟩
+
+startRead() : () → Reading ← Ok(readState(0, 0, [], ReadValue([])))
+
+readBatchState(count, reading) : Int × Reading → ReadBatch ←
+  ⟨count: count ∥ reading: reading⟩
+
+readDocument(input, limits) : ReadInput × Limits → Result Json Error ←
+  initial ← readBatchState(1, startRead())
+  batch ← pending ↦ readBatch(input, limits, pending)
+  if validLimits(limits) then readResult(iterate(batch, 63, initial).reading) else Err(problem(0, [], "invalidLimits"))
+
+readBatch(input, limits, pending) : ReadInput × Limits × ReadBatch → ReadBatch ←
+  tick ← state ↦ readTick(input, limits, state)
+  if readActive(pending.reading) then readBatchState(doubleBatch(pending.count), iterate(tick, pending.count, pending.reading)) else pending
+
+readActive(reading) : Reading → Bool ←
+  match reading
+    Ok(⟨offset: _ ∥ nodes: _ ∥ frames: _ ∥ phase: ReadDone(_)⟩) → false
+    Err(_) → false
+    _ → true
+
+readResult(reading) : Reading → Result Json Error ←
+  state ← reading?
+  match state.phase
+    ReadDone(value) → Ok(value)
+    _ → Err(problem(state.offset, [], "byteLimit"))
+
+readTick(input, limits, reading) ←
+  match reading
+    Err(_) → reading
+    Ok(state) → readStep(input, limits, state)
+
+readStep(input, limits, state) ←
+  match state.phase
+    ReadValue(path) → readValue(input, limits, path, state)
+    ReadMember(first) → readMember(input, limits, first, state)
+    ReadColon(path) → readColon(input, limits, path, state)
+    ReadSeparator → readSeparator(input, limits, state)
+    ReadEnd(value) → readEnd(input, limits, value, state)
+    ReadDone(_) → Ok(state)
+
+lexError(path, fault) ← problem(fault.at, path, fault.code)
+
+readLook(input, limits, path, at) : ReadInput × Limits × ValuePath × Int → Result Look Error ←
+  attach ← fault ↦ lexError(path, fault)
+  mapErr(attach, jsonLook(at, limits, input))
+
+readToken(input, limits, path, at) : ReadInput × Limits × ValuePath × Int → Result Token Error ←
+  attach ← fault ↦ lexError(path, fault)
+  mapErr(attach, jsonToken(at, limits, input))
+
+readValue(input, limits, path, state) : ReadInput × Limits × ValuePath × ReadState → Reading ←
+  next ← readLook(input, limits, path, state.offset)?
+  readValueStart(input, limits, path, state, next.at, next.rune)
+
+readValueStart(input, limits, path, state, at, rune) ←
+  # ASCII [, {, ", n, f, t, -, and decimal digits can start a value.
+  valid ← rune = 91 ∨ rune = 123 ∨ rune = 34 ∨ rune = 110 ∨ rune = 102 ∨ rune = 116 ∨ rune = 45 ∨ (rune ≥ 48 ∧ rune ≤ 57)
+  match rune
+    -1 → Err(problem(at, path, "unexpectedEnd"))
+    _ if valid → readAdmitted(input, limits, path, state, at, rune)
+    _ → Err(problem(at, path, "syntax"))
+
+readAdmitted(input, limits, path, state, at, rune) : ReadInput × Limits × ValuePath × ReadState × Int × Int → Reading ←
+  nodes ← countValue(at, length(state.frames), state.nodes, path, limits)?
+  match rune
+    _ if rune = 91 ∨ rune = 123 →
+      frame ← readFrame(rune = 123, path, EmptyBuffer(), EmptyBuffer(), 0, "")
+      Ok(readState(at + 1, nodes, jsonPush(frame, state.frames), ReadMember(true)))
+    _ →
+      token ← readToken(input, limits, path, at)?
+      value ← match rune
+        34 → Text(token.text)
+        110 → Null()
+        102 → Boolean(false)
+        116 → Boolean(true)
+        _ → Number(RawDecimal(token.text))
+      Ok(readAccept(token.at, nodes, state.frames, value))
+
+readAccept(at, nodes, frames, value) : Int × Int × Seq ReadFrame × Json → ReadState ←
+  size ← length(frames)
+  match size
+    0 → readState(at, nodes, frames, ReadEnd(value))
+    _ →
+      frame ← frames[size-1]
+      members ← if frame.object then jsonPush((frame.field, value), frame.members) else jsonPush(value, frame.members)
+      next ← readFrame(frame.object, frame.path, members, frame.keys, frame.index + 1, "")
+      readState(at, nodes, jsonPush(next, slice(0, size - 1, frames)), ReadSeparator)
+
+readClose(at, state, frame) : Int × ReadState × ReadFrame → ReadState ←
+  value ← if frame.object then Object(mapFromEntries(jsonFinish(("", Null()), frame.members))) else List(jsonFinish(Null(), frame.members))
+  readAccept(at + 1, state.nodes, slice(0, length(state.frames) - 1, state.frames), value)
+
+readMember(input, limits, first, state) ←
+  frame ← state.frames[length(state.frames)-1]
+  readMemberStart(input, limits, first, state, frame)
+
+readArrayMember(at, state, frame) : Int × ReadState × ReadFrame → Reading ←
+  Ok(readState(at, state.nodes, state.frames, ReadValue(jsonPush(Element(frame.index), frame.path))))
+
+readMemberStart(input, limits, first, state, frame) : ReadInput × Limits × Bool × ReadState × ReadFrame → Reading ←
+  match readLook(input, limits, frame.path, state.offset)
+    Err(error) if not(frame.object) ∧ error.code = "invalidUtf8" →
+      Err(problem(error.byteOffset, jsonPush(Element(frame.index), frame.path), error.code))
+    Err(error) → Err(error)
+    Ok(next) → readMemberAt(input, limits, first, state, frame, next)
+
+readMemberAt(input, limits, first, state, frame, next) ←
+  closing ← if frame.object then 125 else 93
+  match next.rune
+    _ if first ∧ next.rune = closing → Ok(readClose(next.at, state, frame))
+    34 if frame.object → readKeyToken(input, limits, state, frame, next.at)
+    -1 if frame.object → Err(problem(next.at, frame.path, "unexpectedEnd"))
+    _ if frame.object → Err(problem(next.at, frame.path, "syntax"))
+    _ → readArrayMember(next.at, state, frame)
+
+readKeyToken(input, limits, state, frame, at) : ReadInput × Limits × ReadState × ReadFrame × Int → Reading ←
+  token ← readToken(input, limits, frame.path, at)?
+  path ← jsonPush(Field(token.text), frame.path)
+  match jsonRemember(token.text, frame.keys)
+    None → Err(problem(at, path, "duplicateKey"))
+    Some(keys) →
+      next ← readFrame(true, frame.path, frame.members, keys, frame.index, token.text)
+      frames ← jsonPush(next, slice(0, length(state.frames) - 1, state.frames))
+      Ok(readState(token.at, state.nodes, frames, ReadColon(path)))
+
+readColon(input, limits, path, state) : ReadInput × Limits × ValuePath × ReadState → Reading ←
+  next ← readLook(input, limits, path, state.offset)?
+  match next.rune
+    58 → Ok(readState(next.at + 1, state.nodes, state.frames, ReadValue(path)))
+    -1 → Err(problem(next.at, path, "unexpectedEnd"))
+    _ → Err(problem(next.at, path, "syntax"))
+
+readSeparator(input, limits, state) : ReadInput × Limits × ReadState → Reading ←
+  frame ← state.frames[length(state.frames)-1]
+  next ← readLook(input, limits, frame.path, state.offset)?
+  closing ← if frame.object then 125 else 93
+  match next.rune
+    _ if next.rune = closing → Ok(readClose(next.at, state, frame))
+    44 → Ok(readState(next.at + 1, state.nodes, state.frames, ReadMember(false)))
+    -1 → Err(problem(next.at, frame.path, "unexpectedEnd"))
+    _ → Err(problem(next.at, frame.path, "syntax"))
+
+readEnd(input, limits, value, state) : ReadInput × Limits × Json × ReadState → Reading ←
+  next ← readLook(input, limits, [], state.offset)?
+  if next.rune = -1 then Ok(readState(next.at, state.nodes, [], ReadDone(value))) else Err(problem(next.at, [], "trailingData"))
+
+type WriteOutput ← ⟨at: Int ∥ chunks: Buffer⟩
+type WriteItems ← ListItems(Seq Json) | ObjectItems(Map String Json)
+type WriteFrame ← ⟨items: WriteItems ∥ index: Int ∥ path: ValuePath⟩
+type WritePhase ← EmitValue(Json, ValuePath) | EmitMember | EmitDone
+type WriteState ← ⟨output: WriteOutput ∥ nodes: Int ∥ frames: Seq WriteFrame ∥ phase: WritePhase⟩
+type Writing ← Result WriteState Error
+type WriteBatch ← ⟨count: Int ∥ writing: Writing⟩
+
+writeState(output, nodes, frames, phase) : WriteOutput × Int × Seq WriteFrame × WritePhase → WriteState ←
+  ⟨output: output ∥ nodes: nodes ∥ frames: frames ∥ phase: phase⟩
+
+writeFrame(items, index, path) : WriteItems × Int × ValuePath → WriteFrame ←
+  ⟨items: items ∥ index: index ∥ path: path⟩
+
+startWrite(value) : Json → Writing ← Ok(writeState(⟨at: 0 ∥ chunks: EmptyBuffer()⟩, 0, [], EmitValue(value, [])))
+
+writeBatchState(count, writing) : Int × Writing → WriteBatch ←
+  ⟨count: count ∥ writing: writing⟩
+
+writeDocument(value, limits) : Json × Limits → Result String Error ←
+  initial ← writeBatchState(1, startWrite(value))
+  batch ← pending ↦ writeBatch(limits, pending)
+  if validLimits(limits) then writeResult(iterate(batch, 63, initial).writing) else Err(problem(0, [], "invalidLimits"))
+
+writeBatch(limits, pending) : Limits × WriteBatch → WriteBatch ←
+  tick ← state ↦ writeTick(limits, state)
+  if writeActive(pending.writing) then writeBatchState(doubleBatch(pending.count), iterate(tick, pending.count, pending.writing)) else pending
+
+writeActive(writing) : Writing → Bool ←
+  match writing
+    Ok(⟨output: _ ∥ nodes: _ ∥ frames: _ ∥ phase: EmitDone⟩) → false
+    Err(_) → false
+    _ → true
+
+writeResult(writing) : Writing → Result String Error ←
+  state ← writing?
+  match state.phase
+    EmitDone → Ok(jsonFinish("", state.output.chunks))
+    _ → Err(problem(state.output.at, [], "byteLimit"))
+
+writeTick(limits, writing) : Limits × Writing → Writing ←
+  match writing
+    Err(_) → writing
+    Ok(state) →
+      match state.phase
+        EmitValue(value, path) → writeValue(limits, value, path, state)
+        EmitMember → writeMember(limits, state)
+        EmitDone → writing
+
+writeValue(limits, value, path, state) : Limits × Json × ValuePath × WriteState → Writing ←
+  nodes ← countValue(state.output.at, length(state.frames), state.nodes, path, limits)?
+  admitted ← writeState(state.output, nodes, state.frames, state.phase)
+  match value
+    Null → writeLeaf(limits, "null", false, path, admitted)
+    Boolean(flag) → writeLeaf(limits, if flag then "true" else "false", false, path, admitted)
+    Number(token) → writeLeaf(limits, decimalSpelling(token), false, path, admitted)
+    Text(text) → writeLeaf(limits, text, true, path, admitted)
+    List(items) → writeOpen(limits, "[", ListItems(items), path, admitted)
+    Object(items) → writeOpen(limits, "{", ObjectItems(items), path, admitted)
+
+writeLeaf(limits, text, quoted, path, state) : Limits × String × Bool × ValuePath × WriteState → Writing ←
+  output ← writeFragment(limits, text, quoted, true, path, state.output)?
+  phase ← if length(state.frames) = 0 then EmitDone() else EmitMember()
+  Ok(writeState(output, state.nodes, state.frames, phase))
+
+writeOpen(limits, byte, items, path, state) : Limits × String × WriteItems × ValuePath × WriteState → Writing ←
+  output ← writeFragment(limits, byte, false, false, path, state.output)?
+  frames ← jsonPush(writeFrame(items, 0, path), state.frames)
+  Ok(writeState(output, state.nodes, frames, EmitMember()))
+
+writeFragment(limits, text, quoted, token, path, output) : Limits × String × Bool × Bool × ValuePath × WriteOutput → Result WriteOutput Error ←
+  remaining ← limits.bytes - output.at
+  tokenFirst ← token ∧ limits.tokenBytes < remaining
+  cap ← if tokenFirst then limits.tokenBytes else remaining
+  code ← if tokenFirst then "tokenLimit" else "byteLimit"
+  fragment ← match quoted
+    true → jsonQuote(cap, text)
+    false →
+      size ← jsonByteLength(text)
+      if size ≤ cap then Some((text, size)) else None()
+  match fragment
+    Some((chunk, size)) → Ok(⟨at: output.at + size ∥ chunks: jsonPush(chunk, output.chunks)⟩)
+    None → Err(problem(output.at + cap, path, code))
+
+writeMember(limits, state) : Limits × WriteState → Writing ←
+  size ← length(state.frames)
+  frame ← state.frames[size-1]
+  rest ← slice(0, size - 1, state.frames)
+  match frame.items
+    ListItems(items) →
+      if frame.index = length(items) then writeClose(limits, "]", frame.path, rest, state) else writeListItem(limits, frame, items[frame.index], rest, state)
+    ObjectItems(items) →
+      match frame.index = length(items)
+        true → writeClose(limits, "}", frame.path, rest, state)
+        false →
+          entry ← jsonEntry(frame.index, items)
+          writeObjectItem(limits, frame, entry.0, entry.1, rest, state)
+
+writeClose(limits, byte, path, rest, state) : Limits × String × ValuePath × Seq WriteFrame × WriteState → Writing ←
+  output ← writeFragment(limits, byte, false, false, path, state.output)?
+  phase ← if length(rest) = 0 then EmitDone() else EmitMember()
+  Ok(writeState(output, state.nodes, rest, phase))
+
+writeComma(limits, frame, output) : Limits × WriteFrame × WriteOutput → Result WriteOutput Error ←
+  if frame.index = 0 then Ok(output) else writeFragment(limits, ",", false, false, frame.path, output)
+
+writeListItem(limits, frame, value, rest, state) : Limits × WriteFrame × Json × Seq WriteFrame × WriteState → Writing ←
+  output ← writeComma(limits, frame, state.output)?
+  path ← jsonPush(Element(frame.index), frame.path)
+  frames ← jsonPush(writeFrame(frame.items, frame.index + 1, frame.path), rest)
+  Ok(writeState(output, state.nodes, frames, EmitValue(value, path)))
+
+writeObjectItem(limits, frame, key, value, rest, state) : Limits × WriteFrame × String × Json × Seq WriteFrame × WriteState → Writing ←
+  comma ← writeComma(limits, frame, state.output)?
+  path ← jsonPush(Field(key), frame.path)
+  field ← writeFragment(limits, key, true, true, path, comma)?
+  output ← writeFragment(limits, ":", false, false, path, field)?
+  frames ← jsonPush(writeFrame(frame.items, frame.index + 1, frame.path), rest)
+  Ok(writeState(output, state.nodes, frames, EmitValue(value, path)))

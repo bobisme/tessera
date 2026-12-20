@@ -310,8 +310,15 @@ fn sorted_json(value: &Scalar) -> Value {
             _ => json!({"err": sorted_json(error)}),
         },
         Utf8Error(offset) => json!({"byteOffset": offset}),
-        IoError(failure) => json!(failure.error.code()),
-        Variant(..) => unreachable!("nominal values have no sorted JSON representation"),
+        IoError(failure) => match failure.error {
+            super::IoError::InvalidUtf8(offset) => {
+                json!({"code": "invalid_utf8", "byteOffset": offset})
+            }
+            error => json!(error.code()),
+        },
+        Variant(..) | JsonBuffer(_) => {
+            unreachable!("nominal values have no sorted JSON representation")
+        }
         RandomKey(key) => json!(key.0.as_ref()),
         RandomSeedError(error) => json!(error),
         EntropyError(error) => json!(error),

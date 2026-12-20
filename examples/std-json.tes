@@ -1,0 +1,7 @@
+use std.json (Error, decodeText, defaults, encode)
+
+## Read one public JSON document from a Tessera String argument.
+main(text) : String → Result String Error ←
+  limits ← defaults()
+  value ← decodeText(text, limits)?
+  encode(value, limits)

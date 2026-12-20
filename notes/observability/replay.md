@@ -1,8 +1,8 @@
 # From a failed update to a test
 
 Design for `bn-2x33` and `bn-3uyc`. This is a synthetic incident and a
-proposed simulation interface. No real incident or filesystem simulator
-is assumed.
+proposed exact-replay interface. The synthetic F17 scenario is exercised
+by the Rust simulation fixture in `tests/simulation.rs`.
 
 ## Eligibility
 

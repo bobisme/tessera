@@ -1,0 +1,4 @@
+use std.fs (tryReadBytes, tryReadText)
+
+main(path, limit) : String × Int → ⟨bytes: Result Bytes IOError ∥ text: Result String IOError⟩ ←
+  ⟨bytes: tryReadBytes(path, limit) ∥ text: tryReadText(path, limit)⟩

@@ -150,7 +150,7 @@ checkout, installation step or submodule initialization.
 ## Toolchain standard modules
 
 The edition 1 toolchain embeds `std.array`, `std.math`, `std.stats`,
-`std.linalg`, `std.nn`, `std.text`, `std.bytes` and `std.collections`.
+`std.linalg`, `std.nn`, `std.text`, `std.bytes`, `std.collections` and `std.json`.
 They work in standalone files and packages without a manifest dependency,
 lockfile entry or fetch. The local `stats` package above illustrates package
 mechanics; `std.stats` is available wherever Tessera is installed.

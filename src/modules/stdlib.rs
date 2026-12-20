@@ -31,6 +31,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "cli.tes" => Some(include_str!("../../stdlib/1/cli.tes")),
         "env.tes" => Some(include_str!("../../stdlib/1/env.tes")),
         "path.tes" => Some(include_str!("../../stdlib/1/path.tes")),
+        "json.tes" => Some(include_str!("../../stdlib/1/json.tes")),
         "array.tes" => Some(include_str!("../../stdlib/1/array.tes")),
         "array/reductions.tes" => Some(include_str!("../../stdlib/1/array/reductions.tes")),
         "bytes.tes" => Some(include_str!("../../stdlib/1/bytes.tes")),
@@ -54,6 +55,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
 pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
     match file.strip_prefix(root()).ok().and_then(Path::to_str) {
         Some("text.tes") => matches!(name, "unicodeLower" | "unicodeWords"),
+        Some("json.tes") => crate::composite::scalars::JsonOp::named(name).is_some(),
         Some("random.tes") => crate::composite::scalars::RandomOp::named(name).is_some(),
         _ => false,
     }
@@ -74,6 +76,10 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         | ("cli.tes", "args" | "decode")
         | ("env.tes", "get") => ProcessOp::named(name).map(HostOp::Process),
         ("fs.tes", "tryReadText") => Some(HostOp::TryReadText),
+        ("fs.tes", "readBytes") => Some(HostOp::ReadBytes),
+        ("fs.tes", "tryReadBytes") => Some(HostOp::TryReadBytes),
+        ("io.tes", "readText") => Some(HostOp::ReadStdinText),
+        ("io.tes", "readBytes") => Some(HostOp::ReadStdinBytes),
         ("fs.tes", "tryWriteText") => Some(HostOp::TryWriteText),
         ("fs.tes", "tryRename") => Some(HostOp::TryRename),
         ("io.tes", "tryPrint") => Some(HostOp::TryPrint),

@@ -48,6 +48,12 @@ impl<V> Table<V> {
             .map(|(key, value)| (key.as_ref(), value))
     }
 
+    pub(super) fn entry_at(&self, index: usize) -> Option<(&Key, &V)> {
+        self.entries
+            .get(index)
+            .map(|(key, value)| (key.as_ref(), value))
+    }
+
     pub(super) fn sorted(&self) -> Vec<(&Key, &V)> {
         let mut entries: Vec<_> = self.iter().collect();
         entries.sort_unstable_by_key(|(key, _)| *key);

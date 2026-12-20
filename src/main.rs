@@ -1434,7 +1434,7 @@ fn execute(
         restricted::USAGE
     );
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--stderr] [--args] [--env=NAME]... [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json] [-- ARG...]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdin] [--stdout] [--stderr] [--args] [--env=NAME]... [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json] [-- ARG...]"
     );
     let help = [
         help.as_str(),
@@ -1457,6 +1457,9 @@ fn execute(
         return Err(usage.into());
     }
     let path = &args[1];
+    if grants.stdin && path == "-" {
+        return Err("--stdin requires a program path, not source on stdin".into());
+    }
     if trace_out.is_some()
         && (path.starts_with('-')
             || args
@@ -1539,6 +1542,7 @@ fn program_source(
 
 #[derive(Default)]
 struct LaunchGrants {
+    stdin: bool,
     stdout: bool,
     stderr: bool,
     args: Option<Vec<std::ffi::OsString>>,
@@ -1567,6 +1571,7 @@ impl LaunchGrants {
                     continue;
                 }
                 let enabled = match flag.as_str() {
+                    "--stdin" => &mut grants.stdin,
                     "--stdout" => &mut grants.stdout,
                     "--stderr" => &mut grants.stderr,
                     "--args" => &mut grant_args,
@@ -1594,6 +1599,7 @@ impl LaunchGrants {
 
     fn require_ordered_entry(&self) -> Result<(), tessera::ExecutionFailure> {
         for (requested, flag) in [
+            (self.stdin, "--stdin"),
             (self.stdout, "--stdout"),
             (self.stderr, "--stderr"),
             (self.args.is_some(), "--args"),
@@ -1626,6 +1632,13 @@ fn launch_ordered(
 
     let mut provider = StreamProvider::new(requested.stdout.then(io::stdout));
     let mut grants = EffectGrants::default();
+    if requested.stdin {
+        if input == "-" {
+            return Err("--stdin requires a separate launcher INPUT file".into());
+        }
+        provider = provider.with_stdin(io::stdin());
+        grants = grants.stdin();
+    }
     if requested.system_clock() {
         provider = provider.with_system_clock();
     }

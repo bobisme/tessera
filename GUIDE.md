@@ -1543,7 +1543,8 @@ Rust embedders can compile with `Linked::ordered_plan` and pass
 `EffectBindings::new(&mut provider, &operator, &package, &delegated)` to
 `OrderedPlan::run`. Each `EffectGrants::default()` denies everything. Add
 exact provider keys with `.read("name")` and `.write("name")`, and enable
-streams separately with `.stdout()` and `.stderr()`. Each operation requires permission from
+streams separately with `.stdin()`, `.stdout()`, and `.stderr()`.
+Each operation requires permission from
 all three grant sets. The provider is trusted to honor each request; the
 bundled `VirtualProvider` stores files and output in memory and never
 opens OS paths. Use `OrderedPlan::reference` with a separate, identically
@@ -1555,6 +1556,7 @@ A package can further restrict the run in `tessera.toml`:
 [grants]
 reads = ["settings"]
 writes = ["output"]
+stdin = true
 stdout = true
 stderr = true
 args = true
@@ -1571,8 +1573,8 @@ Preflight checks that the provider supports every possible host operation
 before reading launcher input or running a step. A missing implementation
 is reported as `missing_provider`, even if the operation occurs only in
 a skipped branch. A supported operation checks its grant only when the
-program requests it. `tryReadText(String)` returns `Result String IOError`;
-`tryWriteText(String, String)`, `tryRename(String, String)`, and `tryPrint(String)` return
+program requests it. `tryReadText(path)` returns `Result String IOError`;
+`tryWriteText(path, String)`, `tryRename(source, destination)`, and `tryPrint(String)` return
 `Result Unit IOError`. A denied operation returns `Err(Denied)` without
 calling the provider. A virtual read of an authorized but absent key
 returns `Err(NotFound)`. `isOk` tests these results and `ioTextOk` constructs
@@ -1642,14 +1644,14 @@ the provider requires Linux with kernel support for constrained,
 regular-only `openat2` and has no fallback. The handle continues to refer
 to the same directory if the launcher path is renamed or replaced.
 
-Text operations accept exact relative names such as `settings/theme`,
+File operations accept exact relative names such as `settings/theme`,
 with no empty, `.` or `..` components. Resolution through the final open
 rejects symlinks (including ones that point inside the root) and mount
-crossings. Text operations reject special files and files with more than
+crossings. Reads and writes reject special files and files with more than
 one hard link at the time of the handle check. Use a trusted filesystem
 where users outside the launcher's trust boundary cannot create hard
-links to the files while they are in use. The provider offers no resource
-quotas. `writeText` may create a file or truncate one and may leave
+links to the files while they are in use. Reads use the byte limits below.
+`writeText` may create a file or truncate one and may leave
 partial contents on an I/O failure.
 
 `rename` and `tryRename` have the `fs.write` effect. Both names need
@@ -1668,13 +1670,52 @@ after the call. The view shows provider attempts, modeled results and
 reported commits without including file paths or contents. A simulated
 world can also record timer handoffs with its virtual clock.
 
-### Bind CLI output
+### Bounded reads
+
+| Call | Returns | Effect |
+| --- | --- | --- |
+| `std.fs.readBytes(path, limit)` | `Bytes` | `fs.read` |
+| `std.fs.tryReadBytes(path, limit)` | `Result Bytes IOError` | `fs.read` |
+| `std.fs.readText(path[, limit])` | `String` | `fs.read` |
+| `std.fs.tryReadText(path[, limit])` | `Result String IOError` | `fs.read` |
+| `std.io.readBytes(limit)` | `Result Bytes IOError` | `io.stdin` |
+| `std.io.readText(limit)` | `Result String IOError` | `io.stdin` |
+
+File paths are exact `Path` or `String` provider keys; native names are
+never converted to display text for lookup. Limits are nonnegative `Int` byte
+counts. Omitting the file text limit uses **8 MiB (8,388,608 bytes)**.
+A read succeeds only at EOF. A byte beyond the limit gives `LimitExceeded`
+and no partial value; zero permits only empty input. For streams the
+overflow probe consumes that extra byte. A negative or non-representable
+limit gives `InvalidLimit` without reading. The non-`try` file calls stop
+the run on a modeled error.
+
+Text is strict UTF-8. It preserves CRLF, lone CR, and non-normalized text.
+An invalid or truncated sequence gives `InvalidUtf8` with the zero-based
+byte offset of the start of the malformed sequence. Positive short reads
+are progress; `WouldBlock` gives `NoProgress`. The built-in collectors
+retry interrupted reads and give `Interrupted` on the sixteenth
+consecutive interruption. A denied request is never attempted.
+
+The ordered CPU interpreter supports these operations with explicit
+providers. Rust embedders can use `DirectoryProvider` (supported Linux
+kernels) or `VirtualProvider` for files, `StreamProvider::with_stdin` for
+an input reader, and `VirtualProvider::with_stdin` for in-memory input.
+The simulation world models bounded files with `TextFilesV1`; it has no
+stdin model. Native code generation does not support these operations.
+
+### Bind CLI input and output
+
+Use `tessera run PATH INPUT --stdin` (or `inspect`) to give `std.io` access
+to process stdin. Use a program path and a separate file for launcher
+arguments (`INPUT`); neither may read from stdin. If the package declares
+`[grants]`, it must also set `stdin = true`.
 
 Use `tessera run PATH INPUT --stdout` (or `inspect`) to bind language
 output to the process stdout. Each `print` writes a line before the CLI
 prints the final result. The launcher reads arguments from `INPUT`
-(or stdin for `-`); that does not give the language access to the input
-stream or file. A top-level I/O `Err` gives a nonzero exit without
+(or stdin for `-`). The argument file itself is not accessible through
+`std.io`. A top-level I/O `Err` gives a nonzero exit without
 rolling back earlier effects. OS filesystem bindings are only available
 through the Rust API. Native builds of these plans are unavailable.
 
@@ -1786,6 +1827,47 @@ limit. Source and arguments are limited to 64 KiB each, and a reply to 256 KiB.
 Byte, wall-time and reported CPU quota failures are `resource_limit`. An
 abrupt exit without a report (including some allocation or stack failures)
 is `host_abort`. No partial result is returned.
+
+### Bounded JSON
+
+Use `std.json` to decode one JSON document and work with its values in
+Tessera. `decode(input, limits)` accepts `Bytes` and checks UTF-8;
+`decodeText(input, limits)` accepts a `String`. Both return
+`Result Json Error`. The `Json` cases are `Null`, `Boolean(Bool)`,
+`Number(DecimalToken)`, `Text(String)`, `List(Seq Json)` and
+`Object(Map String Json)`. Use a `match` to inspect a value.
+
+```sh
+echo '[" {\"z\":1.00e+7,\"a\":true} "]' | tessera run examples/std-json.tes
+tessera plan examples/std-json.tes --primitives
+```
+
+`encode(value, limits)` returns `Result String Error`. It accepts public
+`Json` values, writes compact JSON in object insertion order, and escapes
+control characters in strings. `decimal("1.00e+7")` validates an exact
+number spelling without converting it to machine arithmetic;
+`decimalSpelling(token)` recovers that spelling. `encode` preserves the
+spelling but may normalize whitespace and string escapes. It does not
+produce canonical JSON.
+
+`defaults()` returns `⟨bytes: 1048576 ∥ depth: 64 ∥ nodes: 100000 ∥
+tokenBytes: 65536⟩`. Supply a record of nonnegative limits to change them;
+depth cannot exceed 128. The root is at depth zero, and every JSON value,
+including a list or object, counts as one node. Object keys count toward
+the byte and token limits, but are not nodes. Token limits count the
+encoded bytes of a string (including quotes), number or literal; brackets,
+separators and whitespace count only toward the document byte limit.
+Encoding measures these budgets against the compact output.
+
+An `Error` contains `byteOffset` (zero-based), `path` (a sequence of
+decoded `Field(String)` and zero-based `Element(Int)` steps), and `code`.
+For encoding, the offset is measured in the would-be output. Errors inside
+a member name report its containing object until the name has been
+decoded; `duplicateKey` reports the decoded name and the opening quote
+of its second occurrence. Other codes include `syntax`, `unexpectedEnd`,
+`trailingData`, `invalidUtf8`, `invalidScalar`, `invalidLimits`,
+`byteLimit`, `depthLimit`, `nodeLimit`, `tokenLimit` and `expectedNumber`.
+These operations run on the CPU interpreter without a provider.
 
 ### Clocks, durations and deadlines
 

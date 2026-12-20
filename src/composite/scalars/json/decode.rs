@@ -1,0 +1,247 @@
+use super::{Error, Limits, Parsed};
+use std::sync::Arc;
+
+pub(super) fn look(bytes: &[u8], offset: usize, limits: Limits) -> Parsed<(usize, i64)> {
+    let mut reader = Reader {
+        bytes,
+        offset,
+        limits,
+    };
+    reader.whitespace()?;
+    if reader.peek()?.is_none() {
+        return Ok((reader.offset, -1));
+    }
+    Ok((reader.offset, i64::from(u32::from(reader.scalar(None)?))))
+}
+
+pub(super) fn token(bytes: &[u8], offset: usize, limits: Limits) -> Parsed<(usize, Arc<str>)> {
+    let mut reader = Reader {
+        bytes,
+        offset,
+        limits,
+    };
+    let spelling = match reader.required()? {
+        b'"' => reader.string()?,
+        b'n' => {
+            reader.literal(b"null")?;
+            "null".into()
+        }
+        b't' => {
+            reader.literal(b"true")?;
+            "true".into()
+        }
+        b'f' => {
+            reader.literal(b"false")?;
+            "false".into()
+        }
+        b'-' | b'0'..=b'9' => reader.number()?,
+        _ => return Err(reader.invalid_here("syntax")),
+    };
+    Ok((reader.offset, spelling))
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+    limits: Limits,
+}
+
+impl<'a> Reader<'a> {
+    fn peek(&self) -> Parsed<Option<u8>> {
+        if self.offset == self.bytes.len() {
+            Ok(None)
+        } else if self.offset == self.limits.bytes {
+            Err(Error::new(self.offset, "byteLimit"))
+        } else {
+            Ok(Some(self.bytes[self.offset]))
+        }
+    }
+
+    fn required(&self) -> Parsed<u8> {
+        self.peek()?
+            .ok_or_else(|| Error::new(self.offset, "unexpectedEnd"))
+    }
+
+    fn whitespace(&mut self) -> Parsed<()> {
+        while matches!(self.peek()?, Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.offset += 1;
+        }
+        Ok(())
+    }
+
+    fn invalid_here(&self, code: &'static str) -> Error {
+        // Inspect at most the scalar at the failing byte. An unrelated bad
+        // sequence later in the input must not replace this error.
+        match self.scalar(None) {
+            Ok(_) => Error::new(self.offset, code),
+            Err(error) => error,
+        }
+    }
+
+    fn token_end(&self, start: usize) -> usize {
+        start.saturating_add(self.limits.token_bytes)
+    }
+
+    fn token_byte(&self, start: usize) -> Parsed<u8> {
+        let byte = self.required()?;
+        if self.offset == self.token_end(start) {
+            return Err(Error::new(self.offset, "tokenLimit"));
+        }
+        Ok(byte)
+    }
+
+    fn scalar(&self, token_start: Option<usize>) -> Parsed<char> {
+        let byte = match token_start {
+            Some(start) => self.token_byte(start)?,
+            None => self.required()?,
+        };
+        let width = match byte {
+            0..=0x7f => return Ok(char::from(byte)),
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return Err(Error::new(self.offset, "invalidUtf8")),
+        };
+        let token_end = token_start.map_or(usize::MAX, |start| self.token_end(start));
+        let cap = self.limits.bytes.min(token_end);
+        let end = (self.offset + width).min(self.bytes.len()).min(cap);
+        match std::str::from_utf8(&self.bytes[self.offset..end]) {
+            Ok(text) => Ok(text.chars().next().expect("nonempty decoded scalar")),
+            Err(error) if error.error_len().is_none() && end == cap && end < self.bytes.len() => {
+                let code = if cap == self.limits.bytes {
+                    "byteLimit"
+                } else {
+                    "tokenLimit"
+                };
+                Err(Error::new(cap, code))
+            }
+            Err(_) => Err(Error::new(self.offset, "invalidUtf8")),
+        }
+    }
+
+    fn literal(&mut self, spelling: &[u8]) -> Parsed<()> {
+        let start = self.offset;
+        for &expected in spelling {
+            if self.token_byte(start)? != expected {
+                return Err(self.invalid_here("syntax"));
+            }
+            self.offset += 1;
+        }
+        Ok(())
+    }
+
+    fn eat_token(&mut self, start: usize, condition: impl FnOnce(u8) -> bool) -> Parsed<bool> {
+        if self.peek()?.is_some_and(condition) {
+            self.token_byte(start)?;
+            self.offset += 1;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn digits(&mut self, start: usize) -> Parsed<()> {
+        if !self.required()?.is_ascii_digit() {
+            return Err(self.invalid_here("syntax"));
+        }
+        while self.eat_token(start, |b| b.is_ascii_digit())? {}
+        Ok(())
+    }
+
+    fn number(&mut self) -> Parsed<Arc<str>> {
+        let start = self.offset;
+        self.eat_token(start, |b| b == b'-')?;
+        if self.eat_token(start, |b| b == b'0')? {
+            if self.peek()?.is_some_and(|b| b.is_ascii_digit()) {
+                return Err(Error::new(self.offset, "syntax"));
+            }
+        } else {
+            self.digits(start)?;
+        }
+        if self.eat_token(start, |b| b == b'.')? {
+            self.digits(start)?;
+        }
+        if self.eat_token(start, |b| matches!(b, b'e' | b'E'))? {
+            self.eat_token(start, |b| matches!(b, b'+' | b'-'))?;
+            self.digits(start)?;
+        }
+        let spelling = std::str::from_utf8(&self.bytes[start..self.offset]).expect("ASCII number");
+        Ok(spelling.into())
+    }
+
+    fn string(&mut self) -> Parsed<Arc<str>> {
+        let start = self.offset;
+        self.token_byte(start)?;
+        self.offset += 1;
+        let mut text = String::new();
+        loop {
+            let byte = self.token_byte(start)?;
+            match byte {
+                b'"' => {
+                    self.offset += 1;
+                    return Ok(text.into());
+                }
+                b'\\' => text.push(self.escape(start)?),
+                0..=0x1f => return Err(Error::new(self.offset, "syntax")),
+                _ => {
+                    let ch = self.scalar(Some(start))?;
+                    self.offset += ch.len_utf8();
+                    text.push(ch);
+                }
+            }
+        }
+    }
+
+    fn escape(&mut self, start: usize) -> Parsed<char> {
+        let escape = self.offset;
+        self.offset += 1;
+        let byte = self.token_byte(start)?;
+        self.offset += 1;
+        Ok(match byte {
+            b'"' | b'\\' | b'/' => char::from(byte),
+            b'b' => '\u{8}',
+            b'f' => '\u{c}',
+            b'n' => '\n',
+            b'r' => '\r',
+            b't' => '\t',
+            b'u' => return self.unicode_escape(start, escape),
+            _ => {
+                self.offset -= 1;
+                return Err(self.invalid_here("syntax"));
+            }
+        })
+    }
+
+    fn unicode_escape(&mut self, start: usize, escape: usize) -> Parsed<char> {
+        let first = self.hex_quad(start)?;
+        let invalid = || Error::new(escape, "invalidScalar");
+        if let Some(ch) = char::from_u32(first) {
+            return Ok(ch);
+        }
+        if first >= 0xdc00
+            || !self.eat_token(start, |b| b == b'\\')?
+            || !self.eat_token(start, |b| b == b'u')?
+        {
+            return Err(invalid());
+        }
+        let second = self.hex_quad(start)?;
+        if !(0xdc00..=0xdfff).contains(&second) {
+            return Err(invalid());
+        }
+        let scalar = 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00);
+        Ok(char::from_u32(scalar).expect("valid surrogate pair"))
+    }
+
+    fn hex_quad(&mut self, start: usize) -> Parsed<u32> {
+        let mut value = 0;
+        for _ in 0..4 {
+            let byte = self.token_byte(start)?;
+            let Some(digit) = char::from(byte).to_digit(16) else {
+                return Err(self.invalid_here("syntax"));
+            };
+            self.offset += 1;
+            value = value * 16 + digit;
+        }
+        Ok(value)
+    }
+}

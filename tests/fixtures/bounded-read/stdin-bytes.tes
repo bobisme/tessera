@@ -1,0 +1,4 @@
+use std.io (readBytes)
+
+main(limit) : Int → ⟨first: Result Bytes IOError ∥ second: Result Bytes IOError⟩ ←
+  ⟨first: readBytes(limit) ∥ second: readBytes(limit)⟩

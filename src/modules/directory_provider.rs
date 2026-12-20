@@ -42,7 +42,10 @@ impl super::EffectProvider for DirectoryProvider {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::DirectoryProvider;
-    use crate::modules::{Capability, EffectProvider, IoError, ProviderError, ScopedFile};
+    use crate::modules::{
+        Capability, DEFAULT_READ_LIMIT, EffectProvider, IoError, ProviderError, ReadOutput,
+        ReadRequest, ScopedFile, bounded_read,
+    };
     use rustix::fs::{ResolveFlags, fstat, renameat};
     use std::{
         ffi::{CStr, CString, OsStr},
@@ -165,14 +168,29 @@ mod linux {
         }
 
         fn read_native_text(&mut self, name: &OsStr) -> Result<String, ProviderError> {
-            let mut file = self.open(name, libc::O_RDONLY)?;
-            let mut text = String::new();
-            file.read_to_string(&mut text).map_err(modeled)?;
+            let ReadOutput::Text(text) =
+                self.read_bounded(name, ReadRequest::Text(DEFAULT_READ_LIMIT))?
+            else {
+                unreachable!("text read")
+            };
             Ok(text)
         }
 
         fn open_read(&mut self, name: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
             Ok(Box::new(self.open(name, libc::O_RDONLY)?))
+        }
+
+        fn supports_bounded_read(&self) -> bool {
+            true
+        }
+
+        fn read_bounded(
+            &mut self,
+            name: &OsStr,
+            request: ReadRequest,
+        ) -> Result<ReadOutput, ProviderError> {
+            let mut file = self.open(name, libc::O_RDONLY)?;
+            bounded_read::read(&mut file, request, modeled)
         }
 
         fn write_text(&mut self, name: &str, text: &str) -> Result<(), ProviderError> {

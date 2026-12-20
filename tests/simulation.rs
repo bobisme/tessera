@@ -762,3 +762,346 @@ fn modeled_failures_also_run_the_invariant_before_returning_to_the_entry() {
     assert_eq!(world.transitions().len(), 1);
     assert_eq!(world.file("data"), Some("virtual λ"));
 }
+
+fn files_and_process(budgets: Budgets) -> Config {
+    let mut config = Config::new(0, budgets);
+    config
+        .providers
+        .extend([ProviderVersion::FilesV1, ProviderVersion::ProcessV1]);
+    config
+}
+
+#[test]
+fn process_input_is_granted_metered_and_not_rewound_by_restart() {
+    let entry = Project::load("tests/fixtures/simulation/process-input.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = simulation::compile(&entry).unwrap();
+    let mut config = files_and_process(BUDGETS);
+    config.stdin = b"xyabc".to_vec();
+    let mut world = World::new(config);
+    let allow = EffectGrants::default().stdin();
+    let deny = EffectGrants::default();
+    let read = |world: &mut World, grants: &EffectGrants, input| {
+        world
+            .run(&plan, input, false, &allow, &allow, grants)
+            .unwrap()
+            .0
+    };
+    assert_eq!(read(&mut world, &deny, "5"), "⟨input: Err(Denied)⟩");
+    assert!(world.transitions().is_empty());
+    // Limit checking consumes one probe byte and leaves the tail available.
+    assert_eq!(read(&mut world, &allow, "1"), "⟨input: Err(LimitExceeded)⟩");
+    world.restart().unwrap();
+    assert_eq!(read(&mut world, &allow, "3"), "⟨input: Ok(\"abc\")⟩");
+    assert_eq!(read(&mut world, &allow, "0"), "⟨input: Ok(\"\")⟩");
+    assert_eq!(
+        world
+            .transitions()
+            .iter()
+            .filter(|t| t.operation == Operation::Stdin)
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn denied_reads_do_not_consume_the_next_modeled_fault() {
+    let entry = Project::load("tests/fixtures/bounded-read/file.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = simulation::compile(&entry).unwrap();
+    let mut config = files_and_process(BUDGETS);
+    config.file_bytes.insert("data".into(), vec![0xff]);
+    let mut world = World::new(config);
+    world
+        .arm_faults([FaultRule {
+            task: TaskId::ROOT,
+            operation: Operation::ReadText("data".into()),
+            occurrence: 1.try_into().unwrap(),
+            error: IoError::Unavailable,
+        }])
+        .unwrap();
+    let allow = EffectGrants::default().read("data");
+    let read = |world: &mut World, grants: &EffectGrants| {
+        world
+            .run(&plan, r#"["data", 1]"#, false, grants, &allow, &allow)
+            .unwrap()
+            .0
+    };
+    assert_eq!(
+        read(&mut world, &EffectGrants::default()),
+        "⟨bytes: Err(Denied), text: Err(Denied)⟩"
+    );
+    assert!(world.transitions().is_empty());
+    assert_eq!(
+        read(&mut world, &allow),
+        "⟨bytes: Err(Unavailable), text: Err(InvalidUtf8(byteOffset: 0))⟩"
+    );
+    assert_eq!(world.transitions().len(), 2);
+}
+
+#[test]
+fn f17_reproduces_all_seven_transitions_and_the_preservation_failure() {
+    let path = "config.txt";
+    let linked = Project::load("tests/fixtures/simulation/f17-read.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = simulation::compile(&linked).unwrap();
+    let grants = EffectGrants::default().read(path).write(path);
+    let read = |world: &mut World| {
+        world
+            .run(&plan, r#"["config.txt"]"#, false, &grants, &grants, &grants)
+            .unwrap()
+            .0
+    };
+    let mut config = files_and_process(Budgets {
+        events: 7,
+        ..BUDGETS
+    });
+    config.files.insert(path.into(), "version=1".into());
+    let mut world = World::new(config);
+    world
+        .arm_faults([FaultRule {
+            task: TaskId::ROOT,
+            operation: Operation::WriteHandle(path.into()),
+            occurrence: NonZeroUsize::MIN,
+            error: IoError::DiskFull,
+        }])
+        .unwrap();
+
+    assert_eq!(read(&mut world), r#"⟨result: "version=1"⟩"#);
+    let writer = world.open_truncate(path, [&grants; 3]).unwrap().unwrap();
+    assert_eq!(world.file(path), Some(""));
+    let result = world.write_handle(&writer, b"version=2").unwrap();
+    assert_eq!(result, Err(IoError::DiskFull));
+    assert_eq!(world.file_bytes(path), Some(b"".as_slice()));
+    world.acknowledge("updateConfig", result).unwrap();
+    let restarted = world.restart().unwrap();
+    assert_eq!(restarted, TaskId(1));
+    assert_eq!(
+        world.write_handle(&writer, b"stale"),
+        Ok(Err(IoError::Closed))
+    );
+    assert_eq!(read(&mut world), r#"⟨result: ""⟩"#);
+    let Err(Stop::Failed(error)) = world.expect("preserve_previous_after_disk_full", |world| {
+        assert_eq!(world.acknowledgments().len(), 1);
+        let ack = &world.acknowledgments()[0];
+        assert_eq!(ack.label, "updateConfig");
+        assert_eq!(ack.task, TaskId::ROOT);
+        assert_eq!(ack.result, Err(IoError::DiskFull));
+        if world.file(path) != Some("version=1") {
+            return Err("previous configuration missing after restart".into());
+        }
+        Ok(())
+    }) else {
+        panic!("F17 must violate the preservation requirement");
+    };
+    assert_eq!(error.class, FailureClass::Postcondition);
+    assert_eq!(
+        error.message,
+        "preserve_previous_after_disk_full at event 7: previous configuration missing after restart"
+    );
+
+    use OperationOutcome::{Aborted, IoError as Io, Ok as Applied};
+    let expected = [
+        (
+            TaskId::ROOT,
+            Operation::ReadText(path.into()),
+            Applied,
+            None,
+        ),
+        (
+            TaskId::ROOT,
+            Operation::OpenTruncate(path.into()),
+            Applied,
+            None,
+        ),
+        (
+            TaskId::ROOT,
+            Operation::WriteHandle(path.into()),
+            Io(IoError::DiskFull),
+            Some(NonZeroUsize::MIN),
+        ),
+        (
+            TaskId::ROOT,
+            Operation::Acknowledge,
+            Io(IoError::DiskFull),
+            None,
+        ),
+        (restarted, Operation::Restart, Applied, None),
+        (restarted, Operation::ReadText(path.into()), Applied, None),
+        (
+            restarted,
+            Operation::Check,
+            Aborted(FailureClass::Postcondition),
+            None,
+        ),
+    ];
+    assert_eq!(world.transitions().len(), expected.len());
+    for (index, (actual, (task, operation, outcome, fault))) in
+        world.transitions().iter().zip(expected).enumerate()
+    {
+        assert_eq!(actual.event, index + 1);
+        assert_eq!(actual.tick, 0);
+        assert_eq!(
+            (actual.task, &actual.operation, actual.outcome, actual.fault),
+            (task, &operation, outcome, fault)
+        );
+    }
+}
+
+#[test]
+fn isolated_writers_preserve_offsets_and_never_write_to_host() {
+    let host = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(host.path(), "host state").unwrap();
+    let path = host.path().to_str().unwrap();
+    let grant = EffectGrants::default().write(path);
+    let denied = EffectGrants::default();
+    let mut a = World::new(files_and_process(BUDGETS));
+    let mut b = World::new(files_and_process(BUDGETS));
+
+    assert!(matches!(
+        a.open_truncate(path, [&grant, &grant, &denied]),
+        Ok(Err(IoError::Denied))
+    ));
+    assert_eq!(a.file(path), None);
+    let handle = a.open_truncate(path, [&grant; 3]).unwrap().unwrap();
+    let other = b.open_truncate(path, [&grant; 3]).unwrap().unwrap();
+    assert_eq!(
+        b.write_handle(&handle, b"foreign"),
+        Ok(Err(IoError::Closed))
+    );
+    b.write_handle(&other, b"other").unwrap().unwrap();
+    a.arm_faults([FaultRule {
+        task: TaskId::ROOT,
+        operation: Operation::WriteHandle(path.into()),
+        occurrence: NonZeroUsize::new(2).unwrap(),
+        error: IoError::DiskFull,
+    }])
+    .unwrap();
+    a.write_handle(&handle, b"first").unwrap().unwrap();
+    assert_eq!(a.write_handle(&handle, b"lost"), Ok(Err(IoError::DiskFull)));
+    a.write_handle(&handle, b"\xff").unwrap().unwrap();
+    a.close_handle(&handle).unwrap().unwrap();
+    assert_eq!(a.write_handle(&handle, b"closed"), Ok(Err(IoError::Closed)));
+    assert_eq!(a.file_bytes(path), Some(b"first\xff".as_slice()));
+    assert_eq!(a.file(path), None);
+    assert_eq!(b.file(path), Some("other"));
+    assert_eq!(std::fs::read_to_string(host.path()).unwrap(), "host state");
+}
+
+#[test]
+fn rejected_restart_and_open_leave_the_original_process_and_file_intact() {
+    let path = "config";
+    let grant = EffectGrants::default().write(path);
+    let mut config = files_and_process(Budgets {
+        events: 1,
+        ..BUDGETS
+    });
+    config.files.insert(path.into(), "version=1".into());
+    let mut world = World::new(config);
+    world
+        .arm_faults([FaultRule {
+            task: TaskId::ROOT,
+            operation: Operation::OpenTruncate(path.into()),
+            occurrence: NonZeroUsize::MIN,
+            error: IoError::DiskFull,
+        }])
+        .unwrap();
+    assert!(matches!(
+        world.open_truncate(path, [&grant; 3]),
+        Ok(Err(IoError::DiskFull))
+    ));
+    assert_eq!(world.file(path), Some("version=1"));
+    assert_eq!(
+        world.restart(),
+        Err(Stop::Inconclusive(Limit::Events { permitted: 1 }))
+    );
+    assert_eq!(world.task(), TaskId::ROOT);
+    assert_eq!(world.file(path), Some("version=1"));
+}
+
+#[test]
+fn virtual_rename_preserves_open_file_identity() {
+    let linked = Project::load("tests/fixtures/provider-grants/rename.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = simulation::compile(&linked).unwrap();
+    let grants = EffectGrants::default().write("data").write("copy");
+    let mut world = World::new(files_and_process(BUDGETS));
+    let source = world.open_truncate("data", [&grants; 3]).unwrap().unwrap();
+    let displaced = world.open_truncate("copy", [&grants; 3]).unwrap().unwrap();
+    world.write_handle(&source, b"replace").unwrap().unwrap();
+    world
+        .run(
+            &plan,
+            r#"["data","copy"]"#,
+            false,
+            &grants,
+            &grants,
+            &grants,
+        )
+        .unwrap();
+    world.write_handle(&source, b"ment").unwrap().unwrap();
+    world.write_handle(&displaced, b"old").unwrap().unwrap();
+    assert_eq!(world.file("data"), None);
+    assert_eq!(world.file("copy"), Some("replacement"));
+    world.close_handle(&displaced).unwrap().unwrap();
+    world
+        .run(
+            &plan,
+            r#"["copy","copy"]"#,
+            false,
+            &grants,
+            &grants,
+            &grants,
+        )
+        .unwrap();
+    world.restart().unwrap();
+    assert_eq!(world.file("copy"), Some("replacement"));
+}
+
+#[test]
+fn process_restart_discards_pending_timers_and_keeps_external_outputs() {
+    let mut config = files_and_process(BUDGETS);
+    config.files.insert("data".into(), "virtual".into());
+    config.args.push("modeled".into());
+    config.environment.insert("PATH".into(), "fake".into());
+    let mut world = World::new(config);
+    let linked = Project::load(COPY).unwrap().link().unwrap();
+    let plan = simulation::compile(&linked).unwrap();
+    let grants = EffectGrants::default()
+        .read("data")
+        .write("copy")
+        .stdout()
+        .stderr();
+    let denied = EffectGrants::default().stdout();
+    assert_eq!(
+        world.print_stderr("denied", [&grants, &denied, &grants]),
+        Ok(Err(IoError::Denied))
+    );
+    world
+        .print_stderr("diagnostic", [&grants; 3])
+        .unwrap()
+        .unwrap();
+    world
+        .run(&plan, r#"[true,"data"]"#, false, &grants, &grants, &grants)
+        .unwrap();
+    let timer = world.schedule_timer(0, 1).unwrap();
+    world.restart().unwrap();
+    assert!(world.advance_to_next_timer().unwrap().is_empty());
+    let after = world.schedule_timer(0, 1).unwrap();
+    assert_eq!(timer.ordinal, after.ordinal);
+    assert_ne!(timer, after);
+    assert_eq!(world.advance_to_next_timer().unwrap(), [after]);
+    assert_eq!(world.args(), &["modeled"]);
+    assert_eq!(world.env("PATH"), Some("fake"));
+    assert_eq!(world.file("copy"), Some("virtual"));
+    assert_eq!(world.stdout(), "virtual\n");
+    assert_eq!(world.stderr(), "diagnostic\n");
+}

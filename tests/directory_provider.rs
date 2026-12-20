@@ -98,6 +98,7 @@ mod linux {
     #[test]
     fn native_names_and_invalid_file_text_are_distinct() {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        use tessera::modules::{ReadOutput, ReadRequest};
         let fixture = tempfile::tempdir().unwrap();
         let Some(mut provider) = provider(fixture.path()) else {
             return;
@@ -107,10 +108,21 @@ mod linux {
         fs::write(fixture.path().join("file�"), b"\xff").unwrap();
         assert_eq!(provider.read_native_text(native).unwrap(), "text");
         assert!(matches!(
+            provider.read_bounded(native, ReadRequest::Bytes(4)),
+            Ok(ReadOutput::Bytes(bytes)) if bytes == b"text"
+        ));
+        assert!(matches!(
+            provider.read_bounded(native, ReadRequest::Text(3)),
+            Err(ProviderError::Modeled(IoError::LimitExceeded))
+        ));
+        assert!(matches!(
             provider.read_text("file�"),
-            Err(ProviderError::Modeled(IoError::InvalidText))
+            Err(ProviderError::Modeled(IoError::InvalidUtf8(0)))
         ));
         assert_denied(provider.read_native_text(OsStr::from_bytes(b"../file\xff")));
+        assert_denied(
+            provider.read_bounded(OsStr::from_bytes(b"../file\xff"), ReadRequest::Bytes(4)),
+        );
     }
 
     #[test]

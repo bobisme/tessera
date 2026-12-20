@@ -18,6 +18,8 @@ mod collections;
 mod crypto;
 mod folding;
 pub use folding::FoldBudget;
+mod json;
+pub(crate) use json::JsonOp;
 mod keys;
 mod order;
 pub(crate) mod patterns;
@@ -757,6 +759,7 @@ impl ScalarOp {
                 | Scalar::SecretBytes(_)
                 | Scalar::SigningKey(_)
                 | Scalar::Variant(..)
+                | Scalar::JsonBuffer(_)
                 | Scalar::Transition { .. },
                 _,
             ) => {
@@ -857,6 +860,29 @@ impl ScalarOp {
             Self::Host(HostOp::Process(op), args) => {
                 op.kind([&slots[src], &slots[args[0].unwrap_or(0)]])?
             }
+            Self::Host(op, args) if let Some(text) = op.read_is_text() => {
+                slots[src].require_public(op.name())?;
+                let limit = if op.capability() == Some(Capability::Stdin) {
+                    Some(src)
+                } else {
+                    if !matches!(slots[src], Kind::Path | Kind::String) {
+                        return Err(format!("{} expects a Path or String", op.name()));
+                    }
+                    args[0]
+                };
+                if let Some(limit) = limit {
+                    slots[limit].require_public(op.name())?;
+                    if !slots[limit].integer() {
+                        return Err(format!("{} expects an Int byte limit", op.name()));
+                    }
+                }
+                let value = if text { Kind::String } else { Kind::Bytes };
+                if op.returns_result() {
+                    Kind::result(value, Kind::IoError)
+                } else {
+                    value
+                }
+            }
             Self::Host(op, args) => {
                 for (index, id) in std::iter::once(src)
                     .chain(args.into_iter().flatten())
@@ -864,7 +890,7 @@ impl ScalarOp {
                 {
                     slots[id].require_public(op.name())?;
                     let path = match op.capability() {
-                        Some(Capability::ReadText | Capability::Rename) => true,
+                        Some(Capability::Rename) => true,
                         Some(Capability::WriteText) => index == 0,
                         _ => false,
                     };
@@ -873,11 +899,10 @@ impl ScalarOp {
                         return Err(format!("{} expects {expected} arguments", op.name()));
                     }
                 }
-                match (op.capability(), op.returns_result()) {
-                    (Some(Capability::ReadText), false) => Kind::String,
-                    (Some(Capability::ReadText), true) => Kind::result(Kind::String, Kind::IoError),
-                    (_, false) => Kind::Unit,
-                    (_, true) => Kind::result(Kind::Unit, Kind::IoError),
+                if op.returns_result() {
+                    Kind::result(Kind::Unit, Kind::IoError)
+                } else {
+                    Kind::Unit
                 }
             }
             Self::Sum(op) => op.kind(&slots[src], slots)?,
@@ -2178,8 +2203,35 @@ impl Plan {
                                     }
                                 })
                             }
-                            HostOp::ReadText | HostOp::TryReadText => {
+                            HostOp::ReadText | HostOp::TryReadText if args[0].is_none() => {
                                 host_value(*op, provider.read_text(path(step.src)), Scalar::String)
+                            }
+                            HostOp::ReadText
+                            | HostOp::TryReadText
+                            | HostOp::ReadBytes
+                            | HostOp::TryReadBytes
+                            | HostOp::ReadStdinText
+                            | HostOp::ReadStdinBytes => {
+                                let (path, limit) = if op.capability() == Some(Capability::Stdin) {
+                                    (None, step.src)
+                                } else {
+                                    (Some(path(step.src)), args[0].expect("explicit byte limit"))
+                                };
+                                let Scalar::Int(limit) = values[limit] else {
+                                    unreachable!("checked Int limit")
+                                };
+                                host_value(
+                                    *op,
+                                    provider.read_bounded(path, limit, op.read_is_text().unwrap()),
+                                    |value| match value {
+                                        crate::modules::ReadOutput::Bytes(bytes) => {
+                                            Scalar::Bytes(bytes.into())
+                                        }
+                                        crate::modules::ReadOutput::Text(text) => {
+                                            Scalar::String(text.into())
+                                        }
+                                    },
+                                )
                             }
                             HostOp::Print | HostOp::TryPrint | HostOp::PrintOrFail => {
                                 host_value(*op, provider.print(text(step.src)), |()| Scalar::Unit)
@@ -2393,7 +2445,14 @@ impl Plan {
                 _ => None,
             };
             if let Some(capability) = capability {
-                bindings.preflight(capability).map_err(|mut failure| {
+                let support = if capability == Capability::ReadText
+                    && matches!(step.op, ScalarOp::Host(_, [Some(_), _]))
+                {
+                    bindings.preflight_bounded_read()
+                } else {
+                    bindings.preflight(capability)
+                };
+                support.map_err(|mut failure| {
                     failure.declaration = step.origin.clone().map(Box::new);
                     failure.call = step.call.clone().map(Box::new);
                     failure
@@ -2807,6 +2866,9 @@ impl Plan {
                  pub type EntropyError = std::convert::Infallible;\n\
                  pub type SecretBytes = std::convert::Infallible;\n\
                  pub type SigningKey = std::convert::Infallible;\n\
+             }\n\
+             mod json {\n\
+                 pub type Buffer = std::convert::Infallible;\n\
              }\n",
         );
         let site = sites.site("input", self.signature.clone(), None);

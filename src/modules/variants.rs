@@ -328,7 +328,7 @@ impl Project {
             }
         }
         // Propagate backwards so recursively defined variants are marked
-        // through every path, including a cycle guarded by Seq.
+        // through every path, including cycles through collection values.
         let mut classified = BTreeSet::new();
         while let Some(name) = work.pop() {
             if classified.insert(name) {
@@ -404,7 +404,7 @@ impl Project {
                 } else if !done.contains(name) {
                     if !active.insert(name) {
                         return Err(format!(
-                            "{}: unguarded recursive type '{name}'; put a recursive payload behind Seq",
+                            "{}: unguarded recursive type '{name}'; put a recursive payload behind Seq or in a Map value",
                             file.display()
                         ));
                     }
@@ -435,12 +435,14 @@ fn unguarded_paths(part: &Fragment) -> Result<Vec<Vec<Fragment>>, String> {
                     match head {
                         "Seq" => return,
                         "Map" | "Set" => {
-                            for arg in products::split_where(tail.trim(), char::is_whitespace)
-                                .filter(|s| !s.is_empty())
+                            // A Map value can be absent, like a Seq element.
+                            // Keys still need finite, hashable types.
+                            let key = products::split_where(tail.trim(), char::is_whitespace)
+                                .find(|s| !s.is_empty());
+                            if let Some(key) = key
+                                && let Ok(key) = products::parse_type_with_unit(key, true)
                             {
-                                if let Ok(arg) = products::parse_type_with_unit(arg, true) {
-                                    visit(arg, owner, out);
-                                }
+                                visit(key, owner, out);
                             }
                             return;
                         }

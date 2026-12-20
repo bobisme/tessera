@@ -917,11 +917,17 @@ impl<'a> Parser<'a> {
         let arity = self.callee_arity(callee);
         let reserve = usize::from(flowing.is_some());
         let explicit = self.on_callee_line() && self.eat("(");
+        let optional_limit = explicit
+            && self
+                .hosts
+                .and_then(|hosts| hosts.get(name))
+                .is_some_and(|op| op.has_optional_read_limit());
+        let max_arity = arity + usize::from(optional_limit);
         if explicit {
             while !self.eat(")") {
                 let at = self.pos;
-                if actuals.len() + reserve >= arity {
-                    return self.extra_argument(name, arity, start, self.token_span(at));
+                if actuals.len() + reserve >= max_arity {
+                    return self.extra_argument(name, max_arity, start, self.token_span(at));
                 }
                 actuals.push(self.actual(name, actuals.len(), true)?);
                 if !self.eat(",") {
@@ -945,7 +951,7 @@ impl<'a> Parser<'a> {
         }
 
         if let Some(input) = flowing {
-            if actuals.len() == arity {
+            if actuals.len() == max_arity {
                 return self.extra_argument(name, arity, start, input.1);
             }
             if actuals.len() + 1 < arity {
@@ -954,7 +960,7 @@ impl<'a> Parser<'a> {
             actuals.push(input);
         }
         let site = self.expression_span(start);
-        let result = if actuals.len() == arity && (arity != 0 || explicit) {
+        let result = if (arity..=max_arity).contains(&actuals.len()) && (arity != 0 || explicit) {
             self.invoke_callee(callee, actuals, site, start, restriction)?
         } else if explicit && actuals.is_empty() {
             return Err(self.missing_arguments(name, arity, 0, site.line));

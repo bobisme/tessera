@@ -1,4 +1,4 @@
-## Read a file as UTF-8. Requires a filesystem provider.
+## Read a Path or String key as strict UTF-8 with an optional byte limit (default 8 MiB).
 pub readText(path) ← ?
 
 ## Open one file for a callback, with an immutable ReadOnly mode.
@@ -7,14 +7,20 @@ pub withFile(path, mode, callback) ← ?
 ## Read at most count bytes from the cursor lent by withFile.
 pub readUpTo(count, file) ← ?
 
+## Read the whole file at a Path or String key as bytes, failing if it exceeds the limit.
+pub readBytes(path, limit) ← ?
+
 ## Write UTF-8 text to a file. Requires a filesystem provider.
 pub writeText(path, text) ← ?
 
 ## Rename a directory entry. Requires write grants on both names.
 pub rename(source, destination) ← ?
 
-## Read UTF-8, returning a modeled I/O error as a value.
+## Read a Path or String key as strict UTF-8 with an optional byte limit, returning modeled errors.
 pub tryReadText(path) ← ?
+
+## Read the whole file at a Path or String key as bytes, returning modeled errors.
+pub tryReadBytes(path, limit) ← ?
 
 ## Write UTF-8, returning a modeled I/O error as a value.
 pub tryWriteText(path, text) ← ?

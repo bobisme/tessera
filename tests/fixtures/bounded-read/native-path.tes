@@ -1,0 +1,8 @@
+use std.cli (args)
+use std.fs (tryReadBytes, tryReadText)
+use std.path (display, fromNative)
+
+main() : () → Result (⟨raw: Result Bytes IOError ∥ strict: Result String IOError ∥ small: Result Bytes IOError ∥ displayKey: Result Bytes IOError⟩) IOError ←
+  argv ← args()?
+  path ← fromNative(argv[0])
+  Ok(⟨raw: tryReadBytes(path, 2) ∥ strict: tryReadText(path, 2) ∥ small: tryReadBytes(path, 1) ∥ displayKey: tryReadBytes(display(path), 2)⟩)

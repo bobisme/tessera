@@ -1,4 +1,5 @@
 //! Explicit host dispatch for the ordered scalar interpreter.
+use super::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest, bounded_read};
 use super::{Duration, Instant, Timestamp, VirtualClock, time::SystemClock};
 use crate::crypto::{EntropyError, OsEntropyProvider, SecretBytes, SigningKey};
 use crate::observe::effects::{Attempts, EffectTrace, Outcome};
@@ -8,7 +9,7 @@ use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
-    io::Write,
+    io::{Cursor, Read, Write},
     sync::Arc,
 };
 
@@ -20,6 +21,7 @@ pub enum Capability {
     ReadFile,
     WriteText,
     Rename,
+    Stdin,
     Stdout,
     Stderr,
     Arguments,
@@ -38,6 +40,7 @@ impl Capability {
             Self::ReadFile => "fs.readFile",
             Self::WriteText => "fs.write",
             Self::Rename => "fs.rename",
+            Self::Stdin => "io.stdin",
             Self::Stdout => "io.stdout",
             Self::Stderr => "io.stderr",
             Self::Arguments => "cli.args",
@@ -104,6 +107,7 @@ pub trait EffectProvider {
         false
     }
 
+    /// Read strict UTF-8 with [`DEFAULT_READ_LIMIT`] as the byte quota.
     fn read_text(&mut self, _path: &str) -> Result<String, ProviderError> {
         Err(missing(Capability::ReadText).into())
     }
@@ -124,6 +128,51 @@ pub trait EffectProvider {
         match attempts {
             Some(attempts) => attempts.read(|| self.read_text(path)),
             None => self.read_text(path),
+        }
+    }
+
+    /// Read at most the requested number of content bytes, probing one
+    /// extra byte to detect overflow. Return the requested output variant.
+    fn read_bounded(
+        &mut self,
+        _path: &OsStr,
+        _request: ReadRequest,
+    ) -> Result<ReadOutput, ProviderError> {
+        Err(IoError::Unavailable.into())
+    }
+
+    /// Support explicit byte and text limits under the existing `fs.read`
+    /// authority. Legacy providers may still implement only `read_text`.
+    fn supports_bounded_read(&self) -> bool {
+        false
+    }
+
+    fn read_bounded_with_attempts(
+        &mut self,
+        path: &OsStr,
+        request: ReadRequest,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<ReadOutput, ProviderError> {
+        match attempts {
+            Some(attempts) => attempts.read(|| self.read_bounded(path, request)),
+            None => self.read_bounded(path, request),
+        }
+    }
+
+    /// Consume the bound input stream through EOF, or stop at overflow or
+    /// another error. Return the requested output variant.
+    fn read_stdin(&mut self, _request: ReadRequest) -> Result<ReadOutput, ProviderError> {
+        Err(missing(Capability::Stdin).into())
+    }
+
+    fn read_stdin_with_attempts(
+        &mut self,
+        request: ReadRequest,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<ReadOutput, ProviderError> {
+        match attempts {
+            Some(attempts) => attempts.read(|| self.read_stdin(request)),
+            None => self.read_stdin(request),
         }
     }
 
@@ -286,6 +335,7 @@ pub struct EffectGrants {
     reads: BTreeSet<OsString>,
     #[serde(deserialize_with = "native_keys")]
     writes: BTreeSet<OsString>,
+    stdin: bool,
     stdout: bool,
     stderr: bool,
     args: bool,
@@ -325,6 +375,11 @@ impl EffectGrants {
         self
     }
 
+    pub fn stdin(mut self) -> Self {
+        self.stdin = true;
+        self
+    }
+
     pub fn stdout(mut self) -> Self {
         self.stdout = true;
         self
@@ -333,6 +388,14 @@ impl EffectGrants {
     pub fn stderr(mut self) -> Self {
         self.stderr = true;
         self
+    }
+
+    pub(crate) fn allows_write(&self, path: &OsStr) -> bool {
+        self.writes.contains(path)
+    }
+
+    pub(crate) fn allows_stderr(&self) -> bool {
+        self.stderr
     }
 
     pub fn args(mut self) -> Self {
@@ -433,6 +496,17 @@ impl<'a> EffectBindings<'a> {
         }
     }
 
+    pub(crate) fn preflight_bounded_read(&self) -> Result<(), ExecutionFailure> {
+        self.preflight(Capability::ReadText)?;
+        if self.provider.supports_bounded_read() {
+            Ok(())
+        } else {
+            let mut failure = missing(Capability::ReadText);
+            failure.message = "no bounded file read provider bound for fs.read".into();
+            Err(failure)
+        }
+    }
+
     fn allows(&self, predicate: impl Fn(&EffectGrants) -> bool) -> bool {
         self.grants
             .into_iter()
@@ -449,28 +523,50 @@ impl<'a> EffectBindings<'a> {
     }
 
     pub(crate) fn read_text(&mut self, path: &OsStr) -> Result<Arc<str>, ProviderError> {
-        let allowed = self.allows(|grants| grants.reads.contains(path));
-        let mut attempts = self
-            .trace
-            .as_deref_mut()
-            .and_then(|trace| trace.call(Capability::ReadText, self.virtual_tick));
-        let result = if allowed {
-            match (path.to_str(), attempts.as_mut()) {
-                (Some(path), attempts) => self.provider.read_text_with_attempts(path, attempts),
-                (None, Some(attempts)) => attempts.read(|| self.provider.read_native_text(path)),
-                (None, None) => self.provider.read_native_text(path),
-            }
-        } else {
-            Err(IoError::Denied.into())
-        }
-        .map(Arc::<str>::from);
-        if let Some(mut attempts) = attempts {
-            if result.is_ok() {
-                attempts.allocated_read_result();
-            }
-            attempts.finish(Outcome::provider(&result));
-        }
-        result
+        self.dispatch(
+            Capability::ReadText,
+            |grants| grants.reads.contains(path),
+            |provider, attempts| {
+                let text = match (path.to_str(), attempts) {
+                    (Some(path), attempts) => provider.read_text_with_attempts(path, attempts),
+                    (None, Some(attempts)) => attempts.read(|| provider.read_native_text(path)),
+                    (None, None) => provider.read_native_text(path),
+                }?;
+                // Older embedding providers implement only the text hook.
+                if text.len() > DEFAULT_READ_LIMIT {
+                    return Err(IoError::LimitExceeded.into());
+                }
+                Ok(text.into())
+            },
+        )
+    }
+
+    pub(crate) fn read_bounded(
+        &mut self,
+        path: Option<&OsStr>,
+        limit: i64,
+        text: bool,
+    ) -> Result<ReadOutput, ProviderError> {
+        self.dispatch(
+            if path.is_some() {
+                Capability::ReadText
+            } else {
+                Capability::Stdin
+            },
+            |grants| path.map_or(grants.stdin, |path| grants.reads.contains(path)),
+            |provider, attempts| {
+                let limit = usize::try_from(limit).map_err(|_| IoError::InvalidLimit)?;
+                let request = if text {
+                    ReadRequest::Text(limit)
+                } else {
+                    ReadRequest::Bytes(limit)
+                };
+                match path {
+                    Some(path) => provider.read_bounded_with_attempts(path, request, attempts),
+                    None => provider.read_stdin_with_attempts(request, attempts),
+                }
+            },
+        )
     }
 
     pub(crate) fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
@@ -503,7 +599,7 @@ impl<'a> EffectBindings<'a> {
     pub(crate) fn write_text(&mut self, path: &OsStr, text: &str) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::WriteText,
-            |grants| grants.writes.contains(path),
+            |grants| grants.allows_write(path),
             |provider, attempts| match path.to_str() {
                 Some(path) => provider.write_text_with_attempts(path, text, attempts),
                 None => observe_mutation(attempts, || provider.write_native_text(path, text)),
@@ -584,7 +680,10 @@ impl<'a> EffectBindings<'a> {
         } else {
             Err(IoError::Denied.into())
         };
-        if let Some(attempts) = attempts {
+        if let Some(mut attempts) = attempts {
+            if matches!(capability, Capability::ReadText | Capability::Stdin) && result.is_ok() {
+                attempts.allocated_read_result();
+            }
             attempts.finish(Outcome::provider(&result));
         }
         result
@@ -731,9 +830,10 @@ fn missing(capability: Capability) -> ExecutionFailure {
     failure
 }
 
-/// The launcher supplies the writer and can independently bind system time,
-/// numerical seed and secure entropy providers.
+/// The launcher can independently bind standard streams, process inputs,
+/// system time, numerical seeds and secure entropy.
 pub struct StreamProvider<W> {
+    stdin: Option<Box<dyn Read + Send>>,
     stdout: Option<W>,
     stderr: Option<Box<dyn Write>>,
     args: Option<Vec<OsString>>,
@@ -746,6 +846,7 @@ pub struct StreamProvider<W> {
 impl<W: Write> StreamProvider<W> {
     pub fn new(stdout: Option<W>) -> Self {
         Self {
+            stdin: None,
             stdout,
             stderr: None,
             args: None,
@@ -754,6 +855,11 @@ impl<W: Write> StreamProvider<W> {
             seeds: None,
             entropy: None,
         }
+    }
+
+    pub fn with_stdin(mut self, stdin: impl Read + Send + 'static) -> Self {
+        self.stdin = Some(Box::new(stdin));
+        self
     }
 
     pub fn with_stderr(mut self, stderr: impl Write + 'static) -> Self {
@@ -791,6 +897,7 @@ impl<W: Write> StreamProvider<W> {
 impl<W: Write> EffectProvider for StreamProvider<W> {
     fn supports(&self, capability: Capability) -> bool {
         match capability {
+            Capability::Stdin => self.stdin.is_some(),
             Capability::Stdout => self.stdout.is_some(),
             Capability::Stderr => self.stderr.is_some(),
             Capability::Arguments => self.args.is_some(),
@@ -805,6 +912,17 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             | Capability::WriteText
             | Capability::Rename => false,
         }
+    }
+
+    fn read_stdin(&mut self, request: ReadRequest) -> Result<ReadOutput, ProviderError> {
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| missing(Capability::Stdin))?;
+        bounded_read::read(stdin, request, |error| match error.kind() {
+            std::io::ErrorKind::PermissionDenied => IoError::Denied,
+            _ => IoError::Unavailable,
+        })
     }
 
     fn os_entropy(&self) -> Option<&OsEntropyProvider> {
@@ -892,7 +1010,8 @@ fn write_line(writer: &mut impl Write, text: &str) -> Result<(), ProviderError> 
 /// interprets a file key as an operating-system path.
 #[derive(Default)]
 pub struct VirtualProvider {
-    files: BTreeMap<OsString, String>,
+    files: BTreeMap<OsString, Vec<u8>>,
+    stdin: Option<Cursor<Vec<u8>>>,
     stdout: String,
     stderr: String,
     args: Vec<OsString>,
@@ -902,13 +1021,29 @@ pub struct VirtualProvider {
 }
 
 impl VirtualProvider {
-    pub fn with_file(mut self, path: impl Into<String>, text: impl Into<String>) -> Self {
-        self.files.insert(path.into().into(), text.into());
+    pub fn with_file(self, path: impl Into<String>, text: impl Into<String>) -> Self {
+        self.with_native_file(path.into(), text)
+    }
+
+    pub fn with_file_bytes(self, path: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
+        self.with_native_file_bytes(path.into(), bytes)
+    }
+
+    pub fn with_native_file(self, path: impl Into<OsString>, text: impl Into<String>) -> Self {
+        self.with_native_file_bytes(path, text.into().into_bytes())
+    }
+
+    pub fn with_native_file_bytes(
+        mut self,
+        path: impl Into<OsString>,
+        bytes: impl Into<Vec<u8>>,
+    ) -> Self {
+        self.files.insert(path.into(), bytes.into());
         self
     }
 
-    pub fn with_native_file(mut self, path: impl Into<OsString>, text: impl Into<String>) -> Self {
-        self.files.insert(path.into(), text.into());
+    pub fn with_stdin(mut self, bytes: impl Into<Vec<u8>>) -> Self {
+        self.stdin = Some(Cursor::new(bytes.into()));
         self
     }
 
@@ -931,8 +1066,16 @@ impl VirtualProvider {
         self.native_file(OsStr::new(path))
     }
 
+    pub fn file_bytes(&self, path: &str) -> Option<&[u8]> {
+        self.native_file_bytes(OsStr::new(path))
+    }
+
     pub fn native_file(&self, path: &OsStr) -> Option<&str> {
-        self.files.get(path).map(String::as_str)
+        std::str::from_utf8(self.native_file_bytes(path)?).ok()
+    }
+
+    pub fn native_file_bytes(&self, path: &OsStr) -> Option<&[u8]> {
+        self.files.get(path).map(Vec::as_slice)
     }
 
     pub fn stdout(&self) -> &str {
@@ -958,6 +1101,7 @@ impl VirtualProvider {
 impl EffectProvider for VirtualProvider {
     fn supports(&self, capability: Capability) -> bool {
         match capability {
+            Capability::Stdin => self.stdin.is_some(),
             Capability::RandomSystem => self.seeds.is_some(),
             Capability::CryptoEntropy => false,
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
@@ -986,10 +1130,33 @@ impl EffectProvider for VirtualProvider {
     }
 
     fn read_native_text(&mut self, path: &OsStr) -> Result<String, ProviderError> {
-        self.files
-            .get(path)
-            .cloned()
-            .ok_or(IoError::NotFound.into())
+        let ReadOutput::Text(text) =
+            self.read_bounded(path, ReadRequest::Text(DEFAULT_READ_LIMIT))?
+        else {
+            unreachable!("text read")
+        };
+        Ok(text)
+    }
+
+    fn supports_bounded_read(&self) -> bool {
+        true
+    }
+
+    fn read_bounded(
+        &mut self,
+        path: &OsStr,
+        request: ReadRequest,
+    ) -> Result<ReadOutput, ProviderError> {
+        let mut source = self.native_file_bytes(path).ok_or(IoError::NotFound)?;
+        bounded_read::read(&mut source, request, |_| IoError::Unavailable)
+    }
+
+    fn read_stdin(&mut self, request: ReadRequest) -> Result<ReadOutput, ProviderError> {
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| missing(Capability::Stdin))?;
+        bounded_read::read(stdin, request, |_| IoError::Unavailable)
     }
 
     fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
@@ -1002,7 +1169,7 @@ impl EffectProvider for VirtualProvider {
     }
 
     fn write_native_text(&mut self, path: &OsStr, text: &str) -> Result<(), ProviderError> {
-        self.files.insert(path.into(), text.into());
+        self.files.insert(path.into(), text.as_bytes().to_owned());
         Ok(())
     }
 
@@ -1053,7 +1220,7 @@ impl EffectProvider for VirtualProvider {
     }
 }
 
-impl ScopedFile for std::io::Cursor<String> {
+impl ScopedFile for std::io::Cursor<Vec<u8>> {
     fn read_up_to(&mut self, limit: u64) -> Result<Vec<u8>, ProviderError> {
         use std::io::Read;
         let mut bytes = Vec::new();
@@ -1078,6 +1245,10 @@ pub(crate) enum HostOp {
     Print,
     PrintOrFail,
     TryReadText,
+    ReadBytes,
+    TryReadBytes,
+    ReadStdinText,
+    ReadStdinBytes,
     TryWriteText,
     TryRename,
     TryPrint,
@@ -1091,9 +1262,11 @@ pub(crate) enum HostOp {
 impl HostOp {
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::ReadText => "readText",
             Self::WithFile => "withFile",
             Self::ReadUpTo => "readUpTo",
+            Self::ReadText | Self::ReadStdinText => "readText",
+            Self::ReadBytes | Self::ReadStdinBytes => "readBytes",
+            Self::TryReadBytes => "tryReadBytes",
             Self::WriteText => "writeText",
             Self::Rename => "rename",
             Self::Print => "print",
@@ -1112,8 +1285,11 @@ impl HostOp {
 
     pub(crate) fn capability(self) -> Option<Capability> {
         Some(match self {
-            Self::ReadText | Self::TryReadText => Capability::ReadText,
             Self::WithFile | Self::ReadUpTo => Capability::ReadFile,
+            Self::ReadText | Self::TryReadText | Self::ReadBytes | Self::TryReadBytes => {
+                Capability::ReadText
+            }
+            Self::ReadStdinText | Self::ReadStdinBytes => Capability::Stdin,
             Self::WriteText | Self::TryWriteText => Capability::WriteText,
             Self::Rename | Self::TryRename => Capability::Rename,
             Self::Print | Self::TryPrint | Self::PrintOrFail => Capability::Stdout,
@@ -1129,6 +1305,9 @@ impl HostOp {
         matches!(
             self,
             Self::TryReadText
+                | Self::TryReadBytes
+                | Self::ReadStdinText
+                | Self::ReadStdinBytes
                 | Self::TryWriteText
                 | Self::TryRename
                 | Self::TryPrint
@@ -1152,8 +1331,11 @@ impl HostOp {
             Self::WithFile => 3,
             Self::ReadUpTo => 2,
             Self::WriteText | Self::TryWriteText | Self::Rename | Self::TryRename => 2,
+            Self::ReadBytes | Self::TryReadBytes => 2,
             Self::ReadText
             | Self::TryReadText
+            | Self::ReadStdinText
+            | Self::ReadStdinBytes
             | Self::Print
             | Self::TryPrint
             | Self::PrintOrFail
@@ -1161,6 +1343,18 @@ impl HostOp {
             Self::Crypto(op) => op.arity(),
             Self::Time(op) => op.arity(),
             Self::Process(op) => op.arity(),
+        }
+    }
+
+    pub(crate) fn has_optional_read_limit(self) -> bool {
+        matches!(self, Self::ReadText | Self::TryReadText)
+    }
+
+    pub(crate) fn read_is_text(self) -> Option<bool> {
+        match self {
+            Self::ReadText | Self::TryReadText | Self::ReadStdinText => Some(true),
+            Self::ReadBytes | Self::TryReadBytes | Self::ReadStdinBytes => Some(false),
+            _ => None,
         }
     }
 }

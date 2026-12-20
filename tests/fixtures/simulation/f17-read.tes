@@ -1,0 +1,3 @@
+use std.fs (readText)
+
+main(path) : String → String ← readText(path)

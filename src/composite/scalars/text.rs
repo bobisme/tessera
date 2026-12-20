@@ -1,4 +1,5 @@
 use super::collections;
+use super::json::JsonOp;
 use super::random::RandomOp;
 use super::runtime::{Kind, Scalar};
 use super::tables::{self, TableOp};
@@ -32,6 +33,7 @@ pub(crate) enum TextOp {
     GetOr,
     ErrorOffset,
     Table(TableOp),
+    Json(JsonOp),
     Random(RandomOp),
 }
 
@@ -60,7 +62,10 @@ impl TextOp {
             "utf8ErrorOffset" => Self::ErrorOffset,
             _ => match TableOp::named(name) {
                 Some(op) => Self::Table(op),
-                None => Self::Random(RandomOp::named(name)?),
+                None => match JsonOp::named(name) {
+                    Some(op) => Self::Json(op),
+                    None => Self::Random(RandomOp::named(name)?),
+                },
             },
         })
     }
@@ -89,6 +94,7 @@ impl TextOp {
             Self::GetOr => "utf8Or",
             Self::ErrorOffset => "utf8ErrorOffset",
             Self::Table(op) => op.name(),
+            Self::Json(op) => op.name(),
             Self::Random(op) => op.name(),
         }
     }
@@ -96,6 +102,7 @@ impl TextOp {
     pub(crate) fn arity(self) -> usize {
         match self {
             Self::Slice => 3,
+            Self::Json(op) => op.arity(),
             Self::Table(op) => op.arity(),
             Self::Random(op) => op.arity(),
             Self::Index | Self::GetOr | Self::Filter | Self::EqualEach | Self::SortBy => 2,
@@ -116,6 +123,7 @@ impl TextOp {
         use Kind::*;
         match self {
             Self::Table(op) => return op.kind(value, extras),
+            Self::Json(op) => return op.kind(value, extras),
             Self::Random(op) => return op.kind(value, extras),
             Self::EqualEach => {
                 return collections::mask_kind(extras.next().expect("checked arity"), value, false);
@@ -204,6 +212,7 @@ impl TextOp {
         };
         Ok(match (self, value) {
             (Self::Random(op), value) => return op.apply(value, extra),
+            (Self::Json(op), value) => op.apply(value, extra),
             (Self::Encode, String(s)) => Bytes(s.as_bytes().into()),
             (Self::Decode, Bytes(b)) => Result(
                 std::str::from_utf8(b)

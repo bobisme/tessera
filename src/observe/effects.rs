@@ -31,6 +31,11 @@ pub enum Outcome {
     Denied,
     NotFound,
     Unavailable,
+    InvalidLimit,
+    LimitExceeded,
+    InvalidUtf8,
+    NoProgress,
+    Interrupted,
     BrokenPipe,
     InvalidText,
     InvalidName,
@@ -38,6 +43,8 @@ pub enum Outcome {
     Exhausted,
     Aborted,
     MissingProvider,
+    DiskFull,
+    Closed,
 }
 
 impl Outcome {
@@ -47,10 +54,17 @@ impl Outcome {
             Err(ProviderError::Modeled(IoError::Denied)) => Self::Denied,
             Err(ProviderError::Modeled(IoError::NotFound)) => Self::NotFound,
             Err(ProviderError::Modeled(IoError::Unavailable)) => Self::Unavailable,
+            Err(ProviderError::Modeled(IoError::InvalidLimit)) => Self::InvalidLimit,
+            Err(ProviderError::Modeled(IoError::LimitExceeded)) => Self::LimitExceeded,
+            Err(ProviderError::Modeled(IoError::InvalidUtf8(_))) => Self::InvalidUtf8,
+            Err(ProviderError::Modeled(IoError::NoProgress)) => Self::NoProgress,
+            Err(ProviderError::Modeled(IoError::Interrupted)) => Self::Interrupted,
             Err(ProviderError::Modeled(IoError::BrokenPipe)) => Self::BrokenPipe,
             Err(ProviderError::Modeled(IoError::InvalidText)) => Self::InvalidText,
             Err(ProviderError::Modeled(IoError::InvalidName)) => Self::InvalidName,
             Err(ProviderError::Modeled(IoError::RootedChild)) => Self::RootedChild,
+            Err(ProviderError::Modeled(IoError::DiskFull)) => Self::DiskFull,
+            Err(ProviderError::Modeled(IoError::Closed)) => Self::Closed,
             Err(ProviderError::Abort(_)) => Self::Aborted,
         }
     }
@@ -75,7 +89,7 @@ pub enum Kind {
         started: Clock,
         outcome: Outcome,
     },
-    /// The interpreter allocated the shared text result of a provider read.
+    /// The interpreter allocated the shared result of a provider read.
     AllocatedReadResult {
         call: u64,
         attempt: Option<u64>,
@@ -277,10 +291,10 @@ pub struct Attempts<'a> {
 }
 
 impl Attempts<'_> {
-    pub fn read(
+    pub fn read<T>(
         &mut self,
-        attempt: impl FnOnce() -> Result<String, ProviderError>,
-    ) -> Result<String, ProviderError> {
+        attempt: impl FnOnce() -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError> {
         self.run(attempt, Outcome::provider)
     }
 

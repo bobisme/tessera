@@ -282,6 +282,8 @@ fn world_uses_explicit_process_models_and_charges_admitted_requests() {
         args: vec!["simulated".into()],
         environment: [("TESSERA_PRESENT".into(), "fixture".into())].into(),
         files: Default::default(),
+        file_bytes: Default::default(),
+        stdin: Vec::new(),
         wall_import: None,
         budgets: Budgets {
             fuel: 300,

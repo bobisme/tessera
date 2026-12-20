@@ -1,0 +1,3 @@
+use std.io (readText)
+
+main(limit) : Int → Result String IOError ← readText(limit)

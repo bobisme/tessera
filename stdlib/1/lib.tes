@@ -6,6 +6,7 @@ pub use self.crypto
 pub use self.env
 pub use self.fs
 pub use self.io
+pub use self.json
 pub use self.linalg
 pub use self.math
 pub use self.nn

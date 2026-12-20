@@ -9,3 +9,9 @@ pub tryPrint(text) : String → Result Unit IOError ← ?
 
 ## Write to standard output, stopping execution on failure.
 pub printOrFail(text) : String → Unit ← ?
+
+## Read standard input through EOF as strict UTF-8, subject to a byte limit.
+pub readText(limit) : Int → Result String IOError ← ?
+
+## Read standard input through EOF as bytes, subject to a byte limit.
+pub readBytes(limit) : Int → Result Bytes IOError ← ?
