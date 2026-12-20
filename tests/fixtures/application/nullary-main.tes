@@ -1,0 +1,12 @@
+type Choice ← Empty | Both(Int, Int)
+
+choose(first, second) : Int × Int → Choice ← Both(first, second)
+
+main() : () → (Int, Choice) ←
+  withFirst ← choose(7)
+  choice ← 42 → withFirst
+  result ← match choice
+    Both(a, b) if a > b → quotient(1, 0)
+    Both(a, b) → a + b
+    Empty → 0
+  (result, choice)

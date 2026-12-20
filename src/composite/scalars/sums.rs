@@ -45,6 +45,13 @@ fn mapped_accumulators_reuse_only_unretained_states() {
     }
 }
 
+pub(super) fn linear_items(value: &Scalar) -> &Arc<[Scalar]> {
+    match value {
+        Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items,
+        _ => unreachable!("checked sequence or vector"),
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Sum {
     None,
@@ -194,10 +201,7 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
-        let items = match &run.values[self.steps[index].src] {
-            Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items.clone(),
-            _ => unreachable!("checked map input"),
-        };
+        let items = linear_items(&run.values[self.steps[index].src]).clone();
         // A repeated block may leave its previous output in this SSA
         // destination. Its operands (including the mapper) precede this
         // definition. Snapshotting the input above also pins any alias.
@@ -226,6 +230,41 @@ impl Plan {
         Ok(Scalar::Seq(output.into()))
     }
 
+    pub(super) fn eval_par_map(
+        &self,
+        items: &[Scalar],
+        item: usize,
+        body: &Block,
+        run: &mut Evaluation<'_, '_, '_>,
+    ) -> Result<Scalar, Exit> {
+        let inputs = run.inputs;
+        let values = &run.values;
+        let chunks = crate::parallel::Workers::available().map_chunks(items, |_, chunk| {
+            let mut worker = Evaluation {
+                inputs,
+                values: values.clone(),
+                warnings: Vec::new(),
+                output: None,
+                provider: None,
+                reference: false,
+                worker: true,
+            };
+            let mut output = Vec::with_capacity(chunk.len());
+            for value in chunk {
+                worker.values[item] = value.clone();
+                output.push(self.eval_boundary::<false>(body, &mut worker, &mut |_| {})?);
+            }
+            Ok::<_, Exit>((output, worker.warnings))
+        });
+        let mut output = Vec::with_capacity(items.len());
+        for chunk in chunks {
+            let (items, warnings) = chunk?;
+            output.extend(items);
+            run.warnings.extend(warnings);
+        }
+        Ok(Scalar::Seq(output.into()))
+    }
+
     pub(super) fn eval_try_fold<const RECORD: bool>(
         &self,
         index: usize,
@@ -241,10 +280,7 @@ impl Plan {
         else {
             unreachable!("tryFold operation");
         };
-        let items = match &run.values[step.src] {
-            Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items.clone(),
-            _ => unreachable!("checked tryFold input"),
-        };
+        let items = linear_items(&run.values[step.src]).clone();
         let mut state: Arc<Scalar> = run.values[*seed].clone().into();
         for item in items.iter() {
             run.values[*state_slot] = state.as_ref().clone();

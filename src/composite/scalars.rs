@@ -34,12 +34,36 @@ mod tables;
 mod text;
 mod time;
 pub(crate) use repetition::{Repeat, Repetition};
+use runtime::Binary;
 pub use runtime::IoError;
 pub(crate) use runtime::Unary;
-use runtime::{Binary, Kind, Scalar};
+pub(crate) use runtime::{Kind, Scalar};
 pub(crate) use text::TextOp;
 
 impl Kind {
+    fn rust(&self) -> String {
+        match self {
+            Self::Dense(el, shape) => {
+                format!("Kind::Dense(({}).into(), {:?}.into())", el.rust(), shape)
+            }
+            Self::Seq(el) => format!("Kind::Seq(({}).into())", el.rust()),
+            Self::Tuple(items) => {
+                let items = items.iter().map(Self::rust).collect::<Vec<_>>().join(", ");
+                format!("Kind::Tuple(vec![{items}].into())")
+            }
+            Self::Record(fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|(key, kind)| format!("({key:?}.into(), {})", kind.rust()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("Kind::Record(vec![{fields}].into())")
+            }
+            Self::Nominal(id) => format!("Kind::Nominal({})", id.rust()),
+            _ => format!("Kind::{self:?}"),
+        }
+    }
+
     fn parse(text: &str) -> Option<Self> {
         Self::parse_at(text, 0, &BTreeMap::new())
     }
@@ -126,7 +150,7 @@ impl Kind {
         }
     }
 
-    fn accepts(&self, actual: &Self) -> bool {
+    pub(super) fn accepts(&self, actual: &Self) -> bool {
         self == actual
             || *actual == Self::Bottom
             || match (self, actual) {
@@ -243,6 +267,18 @@ impl Kind {
     }
 }
 
+impl Nominal {
+    fn rust(&self) -> String {
+        // Only nominal equality is observable in the kernel. Encode path bytes
+        // injectively without requiring the original path to be Unicode.
+        let module = format!("{:?}", self.module.as_os_str().as_encoded_bytes());
+        format!(
+            "Nominal {{ module: {:?}.into(), name: {:?}.into(), snapshot: {:?}, opaque: {}, secret: {} }}",
+            module, self.name, self.snapshot, self.opaque, self.secret,
+        )
+    }
+}
+
 pub(crate) fn validate_type(text: &str, names: &BTreeMap<String, Nominal>) -> Result<(), String> {
     Kind::parse_at(text, 0, names)
         .ok_or_else(|| format!("unsupported or unknown scalar type '{text}'"))?
@@ -273,7 +309,7 @@ pub(crate) fn type_names(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn product_value<T, V>(
+pub(super) fn product_value<T, V>(
     layout: &Layout<T>,
     leaf: &impl Fn(&T) -> Option<V>,
     tuple: impl Copy + Fn(Vec<V>) -> V,
@@ -294,6 +330,26 @@ fn product_value<T, V>(
                 .collect::<Option<_>>()?,
         )),
     }
+}
+
+pub(super) fn rust_product<T>(
+    layout: &Layout<T>,
+    value: &str,
+    leaf: impl Fn(&T) -> String,
+) -> String {
+    product_value(
+        layout,
+        &|id| Some(leaf(id)),
+        |items| format!("{value}::Tuple(vec![{}].into())", items.join(", ")),
+        |fields| {
+            let fields = fields
+                .iter()
+                .map(|(key, value)| format!("({key:?}.into(), {value})"))
+                .collect::<Vec<_>>();
+            format!("{value}::Record(vec![{}].into())", fields.join(", "))
+        },
+    )
+    .unwrap()
 }
 
 impl Unary {
@@ -466,6 +522,7 @@ pub(crate) enum ScalarOp {
     Text(TextOp, [Option<usize>; 2]),
     Interpolate(Vec<Interpolation>),
     Host(HostOp, [Option<usize>; 2]),
+    ArrayCall(std::sync::Arc<super::arrays::ArrayCall>, Vec<usize>),
     Sum(Sum),
     Boundary(Block),
     MapErrInput,
@@ -476,7 +533,9 @@ pub(crate) enum ScalarOp {
     Map {
         item: usize,
         body: Block,
+        parallel: bool,
     },
+    ParSum,
     MapItem,
     FoldItem,
     FoldState,
@@ -623,6 +682,7 @@ impl ScalarOp {
         let (elements, links) = match self {
             Self::Collection(elements)
             | Self::Product(_, elements)
+            | Self::ArrayCall(_, elements)
             | Self::Construct(_, elements) => (elements.as_slice(), &[][..]),
             Self::Chain(links) => (&[][..], links.as_slice()),
             Self::Match(branch) => (&[][..], branch.blocks.as_slice()),
@@ -696,6 +756,7 @@ impl ScalarOp {
                 Kind::from_layout(layout, |&id| Some(slots[id].clone())).unwrap()
             }
             Self::Construct(ref ctor, _) => Kind::Nominal(ctor.nominal.clone()),
+            Self::ArrayCall(ref call, ref args) => call.kind(args.iter().map(|&id| &slots[id]))?,
             Self::Ascribe(ref ty) => {
                 let expected = Kind::parse_at(ty, 0, names)
                     .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?;
@@ -824,6 +885,16 @@ impl ScalarOp {
                 })?
             }
             Self::Map { ref body, .. } => Kind::seq(slots[body.result].clone()),
+            Self::ParSum => {
+                slots[src].require_public("parSum")?;
+                if !slots[src].linear_element().is_some_and(Kind::integer) {
+                    return Err(format!(
+                        "parSum expects an integer sequence or vector, got {}",
+                        slots[src]
+                    ));
+                }
+                Kind::Int(None)
+            }
             Self::TryFold { seed, ref body, .. } => {
                 let state = &slots[seed];
                 slots[body.result].require_public("tryFold")?;
@@ -892,13 +963,18 @@ impl ScalarOp {
             Self::Text(op, _) => op.name(),
             Self::Interpolate(_) => "interpolation",
             Self::Host(op, _) => op.name(),
+            Self::ArrayCall(..) => "array_call",
             Self::Sum(op) => op.name(),
             Self::Boundary(_) => "result boundary",
             Self::MapErrInput | Self::MapItem | Self::FoldItem | Self::FoldState => {
                 "callback argument"
             }
             Self::MapErr { .. } => "mapErr",
-            Self::Map { .. } => "map",
+            Self::Map { parallel: true, .. } => "parMap",
+            Self::Map {
+                parallel: false, ..
+            } => "map",
+            Self::ParSum => "parSum",
             Self::TryFold { .. } => "tryFold",
             Self::Select { lazy: true, .. } => "if",
             Self::Select { lazy: false, .. } => "where",
@@ -945,6 +1021,20 @@ struct Evaluation<'inputs, 'provider, 'grants> {
     output: Option<String>,
     provider: Option<&'provider mut EffectBindings<'grants>>,
     reference: bool,
+    worker: bool,
+}
+
+impl Evaluation<'_, '_, '_> {
+    fn parallel<const RECORD: bool>(&self) -> bool {
+        !RECORD
+            && !self.reference
+            && !self.worker
+            && self.output.is_none()
+            && self
+                .provider
+                .as_ref()
+                .is_none_or(|provider| !provider.requires_source_steps())
+    }
 }
 
 enum Exit {
@@ -1006,6 +1096,8 @@ pub(crate) fn recognized(source: &str) -> bool {
                             | "sortBy"
                             | "distinct"
                             | "tryFold"
+                            | "parMap"
+                            | "parSum"
                             | "mapErr"
                             | "discard"
                             | "Some"
@@ -1191,6 +1283,7 @@ fn collection_contexts(
                     set(body.result, Some(element.as_ref().clone()));
                 }
             }
+            ScalarOp::ParSum => set(step.src, Some(Kind::seq(Kind::INT))),
             ScalarOp::TryFold { seed, body, .. } => {
                 if let Some(Kind::Result(ok, error)) = hint {
                     set(*seed, Some(ok.as_ref().clone()));
@@ -1381,6 +1474,7 @@ impl Plan {
                     | ScalarOp::Collection(_)
                     | ScalarOp::Product(..)
                     | ScalarOp::Construct(..)
+                    | ScalarOp::ArrayCall(..)
                     | ScalarOp::Sum(Sum::None)
             ) {
                 consumed[src] = true;
@@ -1417,6 +1511,25 @@ impl Plan {
             let Step {
                 src, ref op, line, ..
             } = current[0];
+            // The body contains the specialized invocation and all its
+            // possible branches, but excludes already evaluated captures.
+            if let ScalarOp::Map {
+                body,
+                parallel: true,
+                ..
+            } = op
+                && let Some(effect) =
+                    previous[body.steps.clone()]
+                        .iter()
+                        .find_map(|step| match step.op {
+                            ScalarOp::Host(host, _) => host.effect(),
+                            _ => None,
+                        })
+            {
+                return Err(format!(
+                    "line {line}: parMap callback must be pure; it can perform {effect}"
+                ));
+            }
             if let ScalarOp::Ascribe(ty) = op {
                 match parse(ty) {
                     Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
@@ -1733,6 +1846,12 @@ impl Plan {
                             write!(text, " [{effect}]").unwrap();
                         }
                     }
+                    ScalarOp::ArrayCall(call, args) => {
+                        write!(text, " = array call {}", call.name()).unwrap();
+                        for arg in args {
+                            write!(text, " %{arg}").unwrap();
+                        }
+                    }
                     ScalarOp::Sum(op) => {
                         write!(text, " = {} %{src}", op.name(), src = step.src).unwrap()
                     }
@@ -1743,8 +1862,23 @@ impl Plan {
                         write!(text, " = mapErr %{}, %{} (on Err)", step.src, mapper.result)
                             .unwrap()
                     }
-                    ScalarOp::Map { body, .. } => {
-                        write!(text, " = map %{}, %{} (ordered)", step.src, body.result).unwrap()
+                    ScalarOp::Map { body, parallel, .. } => {
+                        let scheduling = if *parallel {
+                            "CPU workers, ordered outcomes"
+                        } else {
+                            "ordered"
+                        };
+                        write!(
+                            text,
+                            " = {} %{}, %{} ({scheduling})",
+                            step.op.name(),
+                            step.src,
+                            body.result
+                        )
+                        .unwrap()
+                    }
+                    ScalarOp::ParSum => {
+                        write!(text, " = parSum %{} (checked prefixes)", step.src).unwrap()
                     }
                     ScalarOp::TryFold { seed, body, .. } => write!(
                         text,
@@ -1882,6 +2016,24 @@ impl Plan {
                 ctor.case.as_str().into(),
                 args.iter().map(|&id| values[id].clone()).collect(),
             )),
+            ScalarOp::ArrayCall(call, args) => {
+                return call
+                    .run(
+                        args.iter().map(|&id| &values[id]),
+                        !run.reference && run.output.is_none(),
+                    )
+                    .map_err(|mut failure| {
+                        failure.related = failure
+                            .related
+                            .into_vec()
+                            .into_iter()
+                            .chain(failure.call.take().map(|span| *span))
+                            .chain(step.call.clone())
+                            .collect();
+                        failure.call = step.origin.clone().map(Box::new);
+                        failure.into()
+                    });
+            }
             ScalarOp::Collection(elements) => collections::literal(
                 elements.iter().map(|&id| values[id].clone()).collect(),
                 &self.slots[i + 1],
@@ -1897,11 +2049,7 @@ impl Plan {
                 let (index, _) = self.slots[step.src]
                     .field(key)
                     .expect("checked product field");
-                Ok(match &values[step.src] {
-                    Scalar::Tuple(items) => items[index].clone(),
-                    Scalar::Record(fields) => fields[index].1.clone(),
-                    _ => unreachable!("checked product"),
-                })
+                Ok(values[step.src].field(index).clone())
             }
             ScalarOp::Unary(op) => op.apply(values[step.src].clone()),
             ScalarOp::Binary(op, rhs)
@@ -2024,8 +2172,34 @@ impl Plan {
             ScalarOp::MapErr { input, mapper } => {
                 return self.eval_map_err::<RECORD>(step.src, *input, mapper, run, record);
             }
-            ScalarOp::Map { item, body } => {
+            ScalarOp::Map {
+                item,
+                body,
+                parallel,
+            } => {
+                if *parallel && run.parallel::<RECORD>() {
+                    let items = sums::linear_items(&values[step.src]).clone();
+                    if items.len() > 1 {
+                        return self.eval_par_map(&items, *item, body, run);
+                    }
+                }
                 return self.eval_map::<RECORD>(i, *item, body, run, record);
+            }
+            ScalarOp::ParSum => {
+                let workers = if run.parallel::<RECORD>() {
+                    crate::parallel::Workers::available()
+                } else {
+                    crate::parallel::Workers::serial()
+                };
+                workers
+                    .checked_sum(sums::linear_items(&values[step.src]), |value| {
+                        let Scalar::Int(integer) = value else {
+                            unreachable!("checked parSum element");
+                        };
+                        *integer
+                    })
+                    .map(Scalar::Int)
+                    .map_err(|index| format!("integer overflow at index {index}"))
             }
             ScalarOp::TryFold { .. } => {
                 return self.eval_try_fold::<RECORD>(i, run, record);
@@ -2265,6 +2439,7 @@ impl Plan {
             output: inspect.then(String::new),
             provider,
             reference,
+            worker: false,
         };
         if RECORD {
             record(ScalarEvent::Entry(Progress::Enter(None)));
@@ -2392,6 +2567,7 @@ impl Plan {
             match &step.op {
                 ScalarOp::Argument(index) => write!(code, "arg{index}.clone()").unwrap(),
                 ScalarOp::Constant(Scalar::F32(x), _) => write!(code, "Scalar::F32({x:?}f32)").unwrap(),
+                ScalarOp::Constant(Scalar::String(x), _) => write!(code, "Scalar::String({x:?}.into())").unwrap(),
                 ScalarOp::Constant(x, _) => write!(code, "Scalar::{x:?}").unwrap(),
                 ScalarOp::Unary(op) => write!(
                     code, "Unary::{op:?}.apply(v{src}.clone()).map_err(|e| {site}.fail(FailureClass::{class:?}, format!(\"line {line}: {{e}}\")))?"
@@ -2399,18 +2575,66 @@ impl Plan {
                 ScalarOp::Binary(op, rhs) => write!(
                     code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), Kind::{kind:?}, |x| warnings.push(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, format!(\"line {line}: {{e}}\")))?"
                 ).unwrap(),
-                ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Interpolate(_) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_)
-                | ScalarOp::Construct(..) | ScalarOp::Ascribe(_) | ScalarOp::Match(..)
-                | ScalarOp::MatchProject(..) | ScalarOp::Sum(_) | ScalarOp::Boundary(_)
+                ScalarOp::Product(layout, _) => code.push_str(&rust_product(layout, "Scalar", |&id| format!("v{id}.clone()"))),
+                ScalarOp::Collection(ids) => {
+                    let cells = ids.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
+                    match kind {
+                        Kind::Dense(_, shape) => write!(code, "pack(&[{cells}], &{shape:?}, false, dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?},e))?").unwrap(),
+                        Kind::Seq(_) => write!(code, "{{let value = Scalar::Seq(vec![{cells}].into()); check_value(&value, &{}).map_err(|e| {site}.fail(FailureClass::{class:?},e))?; value}}", kind.rust()).unwrap(),
+                        _ => unreachable!("checked collection type"),
+                    }
+                }
+                ScalarOp::Text(TextOp::Length, _) => write!(code, "v{src}.length()").unwrap(),
+                ScalarOp::Text(TextOp::Words, _) => write!(code, "v{src}.words(word_whitespace)").unwrap(),
+                ScalarOp::Text(TextOp::Stack, _) => {
+                    let Kind::Dense(_, shape) = kind else { unreachable!("checked stack type") };
+                    write!(code, "{{let Scalar::Seq(items) = &v{src} else {{ unreachable!() }}; pack(items, &{shape:?}, true, dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?},e))?}}").unwrap();
+                }
+                ScalarOp::ArrayCall(_, args) => {
+                    let args = args.iter().map(|id| format!("&v{id}")).collect::<Vec<_>>().join(", ");
+                    let call = sites.site("array_call", None, step.origin.clone());
+                    write!(code, "super::array_call_{i}::run(&[{args}]).map_err(|e| e.at_call(({call}).call))?").unwrap();
+                }
+                ScalarOp::Field(key) => write!(code, "v{src}.field({}).clone()", self.slots[src].field(key).unwrap().0).unwrap(),
+                ScalarOp::Construct(ctor, args) => {
+                    let cells = args.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
+                    write!(code, "Scalar::Variant({}, {:?}.into(), vec![{cells}].into())", ctor.nominal.rust(), ctor.case).unwrap();
+                }
+                ScalarOp::Ascribe(_) => write!(code, "{{check_value(&v{src}, &{}).map_err(|e| {site}.fail(FailureClass::{class:?},e))?;v{src}.clone()}}", kind.rust()).unwrap(),
+                ScalarOp::MatchProject(field) => {
+                    write!(code, "v{src}.field({}).clone()", field.native_index(&self.slots[src])).unwrap();
+                }
+                ScalarOp::Match(branch) => {
+                    writeln!(code, "'match{i}: {{").unwrap();
+                    for (arm, [guard, body]) in branch.arms.iter().zip(branch.blocks.as_chunks::<2>().0) {
+                        writeln!(code, "if {} {{", arm.pattern.rust_test(&format!("(&v{src})"))).unwrap();
+                        self.rust_steps(guard.steps.clone(), code, sites);
+                        if arm.guarded {
+                            writeln!(code, "if v{}.boolean() {{", guard.result).unwrap();
+                        }
+                        self.rust_steps(body.steps.clone(), code, sites);
+                        writeln!(code, "break 'match{i} v{}.clone();\n}}", body.result).unwrap();
+                        if arm.guarded {
+                            code.push_str("}\n");
+                        }
+                    }
+                    code.push_str("unreachable!(\"checked exhaustive match\")\n}");
+                }
+                ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Interpolate(_)
+                | ScalarOp::Sum(_) | ScalarOp::Boundary(_)
                 | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::Map { .. }
-                | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState
+                | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
                 | ScalarOp::LoopInput { .. } | ScalarOp::Transition { .. } => unreachable!("interpreter-only operation"),
-                ScalarOp::Select { arms: [yes, no], .. } => {
+                ScalarOp::Select { arms: [yes, no], lazy } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
-                    self.rust_steps(yes.steps.clone(), code, sites);
+                    if *lazy {
+                        self.rust_steps(yes.steps.clone(), code, sites);
+                    }
                     writeln!(code, "v{}.clone()\n}} else {{", yes.result).unwrap();
-                    self.rust_steps(no.steps.clone(), code, sites);
+                    if *lazy {
+                        self.rust_steps(no.steps.clone(), code, sites);
+                    }
                     write!(code, "v{}.clone()\n}}", no.result).unwrap();
                 }
                 ScalarOp::Logical { rhs, and } => {
@@ -2434,6 +2658,17 @@ impl Plan {
     }
 
     pub(super) fn rust(&self, sites: &super::native::Sites<'_>) -> Result<String, String> {
+        if let Some(step) = self.steps.iter().find(|step| {
+            matches!(
+                step.op,
+                ScalarOp::Map { parallel: true, .. } | ScalarOp::ParSum
+            )
+        }) {
+            return Err(format!(
+                "{} requires the CPU interpreter; native kernels are unavailable",
+                step.op.name()
+            ));
+        }
         if self.has_secret_data() {
             return Err(
                 "Secret data requires the CPU scalar interpreter; native kernels are unavailable"
@@ -2450,24 +2685,45 @@ impl Plan {
                     .into(),
             );
         }
-        if self.steps.iter().any(|step| {
-            matches!(
-                step.op,
-                ScalarOp::Ascribe(_) | ScalarOp::Sum(_) | ScalarOp::Match(_)
-            )
-        }) || self
-            .slots
-            .iter()
-            .chain(&self.inputs)
-            .any(Kind::needs_interpreter)
+        let text_inputs =
+            !self.inputs.is_empty() && self.inputs.iter().all(|kind| *kind == Kind::String);
+        if (!text_inputs && self.inputs.iter().any(Kind::needs_interpreter))
+            || self.slots.iter().any(|kind| !kind.native_value())
+            || self.steps.iter().enumerate().any(|(i, step)| {
+                matches!(
+                    step.op,
+                    ScalarOp::Host(..)
+                        | ScalarOp::Interpolate(_)
+                        | ScalarOp::Sum(_)
+                        | ScalarOp::Boundary(_)
+                        | ScalarOp::MapErrInput
+                        | ScalarOp::MapErr { .. }
+                        | ScalarOp::Map { .. }
+                        | ScalarOp::MapItem
+                        | ScalarOp::FoldItem
+                        | ScalarOp::FoldState
+                        | ScalarOp::TryFold { .. }
+                        | ScalarOp::LoopInput { .. }
+                        | ScalarOp::Transition { .. }
+                ) || matches!(step.op, ScalarOp::Text(op, _) if !matches!(op, TextOp::Length | TextOp::Words | TextOp::Stack))
+                    || matches!(step.op, ScalarOp::Binary(op, _) if op.is_order() && matches!(self.slots[i + 1], Kind::Dense(..)))
+            })
         {
             return Err(
-                "text, collection, nominal and time values and match require the CPU interpreter; native kernels are unavailable".into(),
+                "this entry uses inputs or operations that require the CPU interpreter; native kernels are unavailable".into(),
             );
         }
         let mut code =
             String::from("#![allow(dead_code, unused_imports, unused_mut, unused_variables)]\n");
         super::native::runtime(&mut code);
+        code.push_str("\nmod array_view {\n");
+        code.push_str(include_str!("../array_view.rs"));
+        code.push_str("\n}\n");
+        for (index, step) in self.steps.iter().enumerate() {
+            if let ScalarOp::ArrayCall(call, _) = &step.op {
+                call.rust(&mut code, index);
+            }
+        }
         code.push_str(
             "mod random {\n\
                  // Standalone numeric kernels cannot construct interpreter-only values.\n\
@@ -2492,14 +2748,48 @@ impl Plan {
         code.push_str("\n}\nmod scalar {\n");
         code.push_str(include_str!("scalars/runtime.rs"));
         code.push_str("\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n");
+        code.push_str(include_str!("scalars/dense_runtime.rs"));
+        code.push_str(
+            r#"
+fn dense_volume(shape: &[usize]) -> Result<usize, String> {
+    use super::array_view::{ViewError, element_count};
+    element_count(shape).map_err(|error| match error {
+        ViewError::Overflow => "array element count overflow".into(),
+        error => error.to_string(),
+    })
+}
+"#,
+        );
+        let whitespace =
+            icu_properties::CodePointSetData::new::<icu_properties::props::WhiteSpace>()
+                .iter_ranges()
+                .map(|range| format!("{}..={}", range.start(), range.end()))
+                .collect::<Vec<_>>()
+                .join(" | ");
+        writeln!(
+            code,
+            "fn word_whitespace(ch: char) -> bool {{ matches!(ch as u32, {whitespace}) }}"
+        )
+        .unwrap();
+        if text_inputs {
+            code.push_str(include_str!("scalars/native_text_input.rs"));
+        }
         code.push_str(
             "\npub fn run(raw: &str) -> Result<(String, Vec<String>), NativeFailure> {\n",
         );
-        code.push_str("let words = raw.split_whitespace().collect::<Vec<_>>();\n");
+        if text_inputs {
+            code.push_str("let words = read_text_arguments(raw).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e))?;\n");
+        } else {
+            code.push_str("let words = raw.split_whitespace().collect::<Vec<_>>();\n");
+        }
         let n = self.inputs.len();
         writeln!(code, "if words.len() != {n} {{ return Err(INPUT_SITE.fail(FailureClass::Precondition, format!(\"expected {n} scalar arguments, got {{}}\", words.len()))); }}").unwrap();
         for (i, kind) in self.inputs.iter().enumerate() {
-            writeln!(code, "let arg{i} = input(Kind::{kind:?}, words[{i}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, format!(\"argument {}: {{e}}\")))?;", i + 1).unwrap();
+            if text_inputs {
+                writeln!(code, "let arg{i} = words[{i}].clone();").unwrap();
+            } else {
+                writeln!(code, "let arg{i} = input(Kind::{kind:?}, words[{i}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, format!(\"argument {}: {{e}}\")))?;", i + 1).unwrap();
+            }
         }
         if self.inputs.is_empty() {
             code.push_str("let v0 = Scalar::Unit;\n");
@@ -2508,6 +2798,11 @@ impl Plan {
         }
         code.push_str("let mut warnings = Vec::new();\n");
         self.rust_steps(0..self.steps.len(), &mut code, sites);
+        let site = sites.site("result", self.signature.clone(), None);
+        for ((name, id), kind) in self.outputs.iter().zip(&self.output_kinds) {
+            let prefix = format!("{name}: ");
+            writeln!(code, "check_value(&v{id}, &{}).map_err(|e| {site}.fail(FailureClass::Postcondition, format!(\"{{}}{{e}}\", {prefix:?})))?;", kind.rust()).unwrap();
+        }
         let fields = crate::products::render_outputs(
             &self.outputs,
             self.structured.then_some(&self.result_layout),

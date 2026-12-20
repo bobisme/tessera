@@ -5,6 +5,82 @@ use std::{
 use tessera::{FailureClass, composite::Program};
 
 #[test]
+fn parallel_sum_keeps_original_checked_integer_prefixes() {
+    for (argument, expression) in [("Seq Int", "parSum(xs)"), ("Vec Int _", "xs → parSum")] {
+        let plan = Program::parse(&format!("f : {argument} → Int\nf(xs) ← {expression}")).unwrap();
+        for inspect in [false, true] {
+            let failure = plan
+                .run_scalars("[[9223372036854775807,1,-1]]", inspect)
+                .unwrap_err();
+            assert_eq!(failure.class, FailureClass::Arithmetic);
+            assert_eq!(failure.operation.as_deref(), Some("parSum"));
+            assert!(failure.to_string().contains("index 1"), "{failure}");
+        }
+        assert_eq!(
+            plan.run_scalars("[[2,-7,14,-2]]", false).unwrap().0,
+            "⟨result: 7⟩"
+        );
+        assert_eq!(plan.run_scalars("[[]]", false).unwrap().0, "⟨result: 0⟩");
+    }
+    let error = Program::parse("f : Seq Real → Real\nf(xs) ← parSum(xs)")
+        .err()
+        .expect("parSum must reject floating-point reassociation");
+    assert!(error.contains("parSum expects an integer"), "{error}");
+    let empty = Program::parse("f : () → Int\nf() ← parSum([])").unwrap();
+    assert_eq!(empty.run_scalars("", false).unwrap().0, "⟨result: 0⟩");
+    let nested =
+        Program::parse("f : Seq (Seq Int) → Seq Int\nf(xs) ← xs → parMap(parSum)").unwrap();
+    assert_eq!(
+        nested.run_scalars("[[[1,2],[3],[]]]", false).unwrap().0,
+        "⟨result: [3, 3, 0]⟩"
+    );
+}
+
+#[test]
+fn parallel_primitives_run_and_explain_through_the_cli() {
+    let fixture = "tests/fixtures/parallel.tes";
+    let plan = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["plan", fixture])
+        .output()
+        .unwrap();
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    let explanation = String::from_utf8(plan.stdout).unwrap();
+    assert!(
+        explanation.contains("CPU workers, ordered outcomes"),
+        "{explanation}"
+    );
+    assert!(explanation.contains("checked prefixes"), "{explanation}");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["run", fixture, "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"[[10,-6,4]]")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap().trim(),
+        "⟨result: 8⟩"
+    );
+}
+
+#[test]
 fn options_and_results_are_first_class() {
     let plan = Program::parse(
         "f : Option Int × Result Int String → ⟨present: Option Int ∥ value: Int ∥ passed: Result Int String⟩\n\

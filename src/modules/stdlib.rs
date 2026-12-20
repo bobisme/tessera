@@ -182,6 +182,8 @@ pub const PRELUDE: &[&str] = &[
     "none",
     "not",
     "pair",
+    "parMap",
+    "parSum",
     "positive",
     "product",
     "quotient",

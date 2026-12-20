@@ -29,6 +29,7 @@ pub mod modules;
 pub mod names;
 mod numeric;
 pub mod observe;
+mod parallel;
 mod parser;
 mod plan;
 pub use plan::Explanation;

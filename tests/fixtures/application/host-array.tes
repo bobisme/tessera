@@ -1,0 +1,15 @@
+use std.fs (readText)
+use std.io (printOrFail as print)
+use std.text (words)
+
+measure(rows) : Matrix Int n 2 → (Vec Int n, Int) ←
+  totals ← rows → sumAxis 1
+  (totals, totals → sum)
+
+main(path) : String → (Vec Int _, Int) ←
+  text ← readText(path)
+  counts ← [length(words(text)), length(text)]
+  report ← [counts, [0, 1]] → measure
+  total ← report.1
+  _ ← print(f"measured {total}")
+  report

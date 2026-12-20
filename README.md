@@ -70,6 +70,7 @@ These features run in the current toolchain. Support varies by program kind: int
 - Pairs with `pair(a, b)`, `.first` and `.second`.
 - [Scalar control flow](TYPES.md#scalar-control-flow): lazy `if`, short-circuit Boolean operators and comparison chains, and strict `where`.
 - [Typed options and results](TYPES.md#option-and-result), with scoped `?`, explicit error conversion and ordered `tryFold` in scalar programs.
+- [Pure parallel maps and checked integer sums](GUIDE.md#run-pure-callbacks-in-parallel) in the CPU interpreter.
 - Line comments with `#` and documentation comments with `##`, visible on editor hover.
 
 ### Numbers, types and shapes

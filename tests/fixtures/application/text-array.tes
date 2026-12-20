@@ -1,0 +1,10 @@
+use std.text (words)
+
+measure(rows) : Matrix Int n 2 → (Vec Int n, Int) ←
+  totals ← rows → sumAxis 1
+  (totals, totals → sum)
+
+main(text) : String → (Vec Int _, Int) ←
+  counts ← [length(words(text)), length(text)]
+  rows ← [counts, [0, 1]]
+  rows → measure

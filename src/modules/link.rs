@@ -422,9 +422,15 @@ impl Linked {
         message
     }
 
-    pub fn execution_failure(&self, mut failure: ExecutionFailure) -> ExecutionFailure {
+    pub(crate) fn remap_execution_failure(
+        &self,
+        mut failure: ExecutionFailure,
+    ) -> ExecutionFailure {
         failure.message = self.diagnostic(failure.message);
         let remap = |mut span: SourceSpan| {
+            if span.file.is_some() {
+                return Some(span);
+            }
             if let Some(file) = &self.standalone {
                 span.file = Some(file.clone());
                 Some(span)
@@ -444,6 +450,11 @@ impl Linked {
             .into_iter()
             .filter_map(remap)
             .collect();
+        failure
+    }
+
+    pub fn execution_failure(&self, failure: ExecutionFailure) -> ExecutionFailure {
+        let mut failure = self.remap_execution_failure(failure);
         if matches!(
             failure.operation.as_deref(),
             Some("array_call_shape" | "array_call_type")
@@ -760,9 +771,20 @@ impl Project {
     pub(crate) fn lower(
         &self,
         start: Target,
+        reachable: BTreeSet<Target>,
+        check_helpers: bool,
+        completions: bool,
+    ) -> Result<Linked, String> {
+        self.lower_mode(start, reachable, check_helpers, completions, false)
+    }
+
+    fn lower_mode(
+        &self,
+        start: Target,
         mut reachable: BTreeSet<Target>,
         check_helpers: bool,
         completions: bool,
+        ranked_entry: bool,
     ) -> Result<Linked, String> {
         let entry = start.module.clone();
         let names = self.nominal_names();
@@ -782,34 +804,36 @@ impl Project {
             .collect::<Result<BTreeMap<_, _>, String>>()?;
         let main = &signatures[&start];
         let classified = nominal || signatures.values().any(Definition::has_secret_signature);
-        let scalar_signature = classified || has_scalar_signature(main, repetition);
+        let scalar_signature =
+            !ranked_entry && (classified || has_scalar_signature(main, repetition));
         let linked_scalar = classified || scalar_signature && repetition;
         let array_inputs = crate::composite::arrays::array_inputs;
-        let array_entry = !scalar_signature
-            && main.signature_parts().is_some_and(|(input, result)| {
-                let mut source = format!("entry : {input} → {result}\n");
-                if main.spec.is_none()
-                    && array_inputs(&input)
-                    && reachable.iter().any(|target| {
-                        target != &start
-                            && signatures[target]
-                                .signature_parts()
-                                .is_some_and(|(args, ret)| {
-                                    crate::composite::arrays::helper_inputs(&args)
-                                        && (crate::composite::arrays::recognized(&format!(
-                                            "helper : {args} → {ret}\n"
-                                        )) || !array_inputs(&args))
-                                })
-                    })
-                {
-                    return true;
-                }
-                for part in &main.body {
-                    source.push_str(&part.text);
-                    source.push('\n');
-                }
-                crate::composite::arrays::recognized(&source)
-            });
+        let array_entry = ranked_entry
+            || !scalar_signature
+                && main.signature_parts().is_some_and(|(input, result)| {
+                    let mut source = format!("entry : {input} → {result}\n");
+                    if main.spec.is_none()
+                        && array_inputs(&input)
+                        && reachable.iter().any(|target| {
+                            target != &start
+                                && signatures[target].signature_parts().is_some_and(
+                                    |(args, ret)| {
+                                        crate::composite::arrays::helper_inputs(&args)
+                                            && (crate::composite::arrays::recognized(&format!(
+                                                "helper : {args} → {ret}\n"
+                                            )) || !array_inputs(&args))
+                                    },
+                                )
+                        })
+                    {
+                        return true;
+                    }
+                    for part in &main.body {
+                        source.push_str(&part.text);
+                        source.push('\n');
+                    }
+                    crate::composite::arrays::recognized(&source)
+                });
         let vector = !linked_scalar && !array_entry && main.vector_signature()?.is_some();
         let array_signature = !main.signature.is_empty() && !vector;
         let array_helper = |def: &Definition| {
@@ -972,6 +996,48 @@ impl Project {
                         },
                     );
                 } else if let Some((input, result)) = signatures[target].signature_parts() {
+                    if crate::composite::arrays::ArrayCall::supports(&input, &result) {
+                        let reachable = self.reachable(target);
+                        let pure = !reachable.iter().any(|callee| {
+                            let def = &signatures[callee];
+                            host_op(callee).is_some()
+                                || def.spec.is_some()
+                                || def.effects.as_ref().is_some_and(|e| !e.is_empty())
+                        });
+                        let call = if pure {
+                            self.lower_mode(target.clone(), reachable, false, false, true)
+                                .and_then(|linked| {
+                                    crate::composite::arrays::ArrayCall::compile(
+                                        &signatures[target].name.text,
+                                        linked,
+                                    )
+                                })
+                        } else {
+                            Err(format!(
+                                "{}:{}: crossing into array helper '{}' requires a pure graph without contracts",
+                                target.module.display(),
+                                signatures[target].name.line + 1,
+                                signatures[target].name.text
+                            ))
+                        };
+                        match call {
+                            Ok(call) => {
+                                types.arrays.insert(ids[target].clone(), call.into());
+                                continue;
+                            }
+                            Err(error) => {
+                                // Fixed dense types can also describe an ordinary
+                                // scalar helper, e.g. a collection sort. A signature
+                                // with named dimensions requires the ranked frontend.
+                                let scalar_signature = crate::products::split(&input, '×')
+                                    .chain([result.as_str()])
+                                    .all(|ty| scalars::validate_type(ty, &types.names).is_ok());
+                                if !scalar_signature {
+                                    return Err(error);
+                                }
+                            }
+                        }
+                    }
                     let args = if input == "()" {
                         vec![]
                     } else {
@@ -1081,7 +1147,12 @@ impl Project {
             }
         }
         for target in &order {
-            if out.hosts.contains_key(&ids[target]) {
+            if out.hosts.contains_key(&ids[target])
+                || out
+                    .linked_types
+                    .as_ref()
+                    .is_some_and(|types| types.arrays.contains_key(&ids[target]))
+            {
                 continue;
             }
             let file = &target.module;

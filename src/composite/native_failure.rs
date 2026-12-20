@@ -48,6 +48,12 @@ impl NativeFailure {
         self
     }
 
+    #[allow(dead_code)] // Used by embedded array kernels.
+    fn at_call(mut self, call: &'static str) -> Self {
+        self.site.call = call;
+        self
+    }
+
     pub fn json(&self) -> String {
         use std::fmt::Write;
         let class = self.class.as_str();

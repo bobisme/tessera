@@ -79,6 +79,14 @@ pub(crate) enum Projection {
 }
 
 impl Projection {
+    pub(super) fn native_index(&self, subject: &Kind) -> usize {
+        match self {
+            Self::Field(key) => subject.field(key).unwrap().0,
+            Self::Payload(_, index) => *index,
+            Self::SumPayload(_) => unreachable!("native Option/Result matching is unsupported"),
+        }
+    }
+
     pub(super) fn kind(
         &self,
         subject: &Kind,
@@ -105,19 +113,59 @@ impl Projection {
 
     pub(super) fn value<'a>(&self, subject: &'a Scalar, ty: &Kind) -> &'a Scalar {
         match (self, subject) {
-            (Self::Field(key), Scalar::Tuple(items)) => &items[ty.field(key).unwrap().0],
-            (Self::Field(key), Scalar::Record(items)) => &items[ty.field(key).unwrap().0].1,
-            (Self::Payload(_, i), Scalar::Variant(_, _, items)) => &items[*i],
             (Self::SumPayload(case), subject) => case
                 .value(subject)
                 .flatten()
                 .expect("sum payload is projected only after its pattern matches"),
-            _ => unreachable!("projection runs only after its pattern matches"),
+            _ => subject.field(self.native_index(ty)),
         }
     }
 }
 
 impl Pattern {
+    pub(super) fn rust_test(&self, value: &str) -> String {
+        let test_fields = |base: &str, fields: &[Self]| {
+            fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| {
+                    format!(
+                        " && ({})",
+                        field.rust_test(&format!("{base}.field({index})"))
+                    )
+                })
+                .collect::<String>()
+        };
+        match self {
+            Self::Any | Self::Unit => "true".into(),
+            Self::Bool(value_expected) => format!("{value}.boolean() == {value_expected}"),
+            Self::Int(lo, hi) => format!(
+                "matches!({value}, Scalar::Int(number) if ({lo}i64..={hi}i64).contains(number))"
+            ),
+            Self::Tuple(fields) => format!("true{}", test_fields(value, fields)),
+            Self::Record(fields) => {
+                let mut test = String::from("true");
+                for (index, (_, field)) in fields.iter().enumerate() {
+                    use std::fmt::Write;
+                    write!(
+                        test,
+                        " && ({})",
+                        field.rust_test(&format!("{value}.field({index})"))
+                    )
+                    .unwrap();
+                }
+                test
+            }
+            Self::Case(ctor, fields) => format!(
+                "matches!({value}, Scalar::Variant(id, case, _) if *id == {} && case.as_ref() == {:?}){}",
+                ctor.nominal.rust(),
+                ctor.case,
+                test_fields(value, fields),
+            ),
+            Self::Sum(..) => unreachable!("native Option/Result matching is unsupported"),
+        }
+    }
+
     fn uses_removed_case(&self, delta: &CaseDelta<'_>) -> bool {
         match self {
             Self::Case(ctor, items) => {

@@ -6,9 +6,301 @@ use std::{
 };
 
 use tessera::{
+    FailureClass,
     composite::Program,
     modules::{EffectBindings, EffectGrants, Project, VirtualProvider},
 };
+
+#[test]
+fn nullary_cpu_entry_matches_interpreter_for_products_and_variants() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.tes"),
+        include_str!("fixtures/application/nullary-main.tes"),
+    )
+    .unwrap();
+    let plain = cli(root, &["run", "main.tes"], "");
+    assert!(plain.status.success(), "{plain:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&plain.stdout).trim(),
+        "⟨result: (49, Both(7, 42))⟩"
+    );
+    let build = cli(root, &["build", "main.tes", "-o", "native"], "");
+    assert!(build.status.success(), "{build:?}");
+    let native = run(&mut Command::new(root.join("native")), "");
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(native.stdout, plain.stdout);
+    for failure in [
+        cli(root, &["run", "main.tes", "--json"], "1"),
+        run(Command::new(root.join("native")).arg("--json"), "1"),
+    ] {
+        assert!(!failure.status.success(), "{failure:?}");
+        let detail: serde_json::Value = serde_json::from_slice(&failure.stderr).unwrap();
+        assert_eq!(detail["class"], "precondition");
+        assert_eq!(detail["operation"], "input");
+    }
+}
+
+#[test]
+fn host_text_crosses_into_a_checked_ranked_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let entry = root.join("main.tes");
+    let source = include_str!("fixtures/application/host-array.tes");
+    fs::write(&entry, source).unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    assert!(plan.explain().contains("array call measure"));
+    let grants = EffectGrants::default().read("notes").stdout();
+    for reference in [false, true] {
+        let mut world = VirtualProvider::default().with_file("notes", "one two");
+        let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+        let (result, warnings) = if reference {
+            plan.reference(r#"["notes"]"#, false, &mut bindings)
+        } else {
+            plan.run_entry(r#"["notes"]"#, false, &mut bindings)
+        }
+        .unwrap();
+        assert_eq!(result, "⟨result: ([9, 1], 10)⟩");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(world.stdout(), "measured 10\n");
+    }
+    let build = cli(root, &["build", "main.tes", "-o", "native", "--json"], "");
+    assert!(!build.status.success(), "{build:?}");
+    assert!(!root.join("native").exists());
+    let detail: serde_json::Value = serde_json::from_slice(&build.stderr).unwrap();
+    assert_eq!(detail["class"], "unsupported_target");
+    assert_eq!(detail["operation"], "readText");
+
+    let wrong = source
+        .replace(
+            "  counts ←",
+            r#"  _ ← print("too early")
+  counts ←"#,
+        )
+        .replace("[counts, [0, 1]] → measure", "text → measure");
+    fs::write(&entry, wrong).unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    let message = linked.ordered_plan().err().expect("reject at planning");
+    assert!(
+        message.contains(
+            "array crossing to measure: argument 1 expects a dense Int array, got String"
+        ),
+        "{message}"
+    );
+    let output = run(
+        Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .current_dir(root)
+            .args(["run", "main.tes", "unopened-input", "--stdout"]),
+        "",
+    );
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("array crossing to measure"),
+        "{output:?}"
+    );
+
+    let effect_inside = source.replace("  totals ←", "  _ ← print(\"inside helper\")\n  totals ←");
+    fs::write(&entry, effect_inside).unwrap();
+    let message = match Project::load(&entry).unwrap().link() {
+        Ok(_) => panic!("a ranked helper cannot dispatch host operations"),
+        Err(message) => message,
+    };
+    assert!(
+        message.contains("crossing into array helper 'measure' requires a pure graph"),
+        "{message}"
+    );
+}
+
+#[test]
+fn pure_text_to_array_pipeline_matches_native_cpu() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.tes"),
+        include_str!("fixtures/application/text-array.tes"),
+    )
+    .unwrap();
+    let build = cli(root, &["build", "main.tes", "-o", "native"], "");
+    assert!(build.status.success(), "{build:?}");
+    for (input, expected) in [
+        (r#"["one two"]"#, "⟨result: ([9, 1], 10)⟩"),
+        (r#"["é\u202f\uD83D\uDE00"]"#, "⟨result: ([5, 1], 6)⟩"),
+        (r#"[""]"#, "⟨result: ([0, 1], 1)⟩"),
+    ] {
+        let interpreter = cli(root, &["run", "main.tes"], input);
+        let native = run(&mut Command::new(root.join("native")), input);
+        assert!(interpreter.status.success(), "{interpreter:?}");
+        assert!(native.status.success(), "{native:?}");
+        assert_eq!(native.stdout, interpreter.stdout);
+        assert_eq!(String::from_utf8_lossy(&native.stdout).trim(), expected);
+    }
+    let input = r#"["unpaired \uD800"]"#;
+    for output in [
+        cli(root, &["run", "main.tes", "--json"], input),
+        run(Command::new(root.join("native")).arg("--json"), input),
+    ] {
+        assert!(!output.status.success(), "{output:?}");
+        let detail: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(detail["class"], "precondition");
+        assert_eq!(detail["operation"], "input");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn pure_mixed_native_preserves_dynamic_shape_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.tes"),
+        "pairSum(xs) : Vec Int 2 → Int ← sum(xs)\n\
+         main(text) : String → Int ←\n  \
+           n ← length(text)\n  \
+           values ← if n = 0 then [n] else [n, n]\n  \
+           values → pairSum\n",
+    )
+    .unwrap();
+    let build = cli(root, &["build", "main.tes", "-o", "native"], "");
+    assert!(build.status.success(), "{build:?}");
+    let input = r#"[""]"#;
+    let outputs = [
+        cli(root, &["run", "main.tes", "--json"], input),
+        run(Command::new(root.join("native")).arg("--json"), input),
+    ];
+    let details = outputs.map(|output| {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stderr).unwrap()
+    });
+    for key in ["class", "operation", "declaration", "call"] {
+        assert_eq!(details[0][key], details[1][key], "{details:?}");
+    }
+    assert_eq!(details[0]["class"], "precondition");
+    assert_eq!(details[0]["operation"], "array_call_shape");
+}
+
+#[test]
+fn product_extents_are_rejected_before_host_effects_at_the_crossing() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("main.tes"),
+        "use std.io (printOrFail as print)\n\
+         compute(left,right) : Matrix Int b c × Vec Int b*c → Vec Int b*c ← right\n\
+         main() : () → Vec Int _ ←\n  \
+           _ ← print(\"before\")\n  \
+           compute([[1, 2], [3, 4]], [5, 6, 7])\n",
+    )
+    .unwrap();
+    let output = cli(dir.path(), &["run", "main.tes", "--stdout"], "");
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("product extents are unsupported at the scalar boundary"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn dynamic_array_guard_stops_later_effects() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    fs::write(
+        &path,
+        r#"use std.io (printOrFail as print)
+dot(a,b) : Vec Int n × Vec Int n → Int ← sum(a × b)
+main(a,b) : Seq Int × Seq Int → Int ←
+  ab ← stack(b) → dot(stack(a))
+  _ ← print("computed")
+  ab
+"#,
+    )
+    .unwrap();
+    let linked = Project::load(&path).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let mut world = VirtualProvider::default();
+    let grants = EffectGrants::default().stdout();
+    let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+    let failure = plan.run("[[1, 2], [3]]", false, &mut bindings).unwrap_err();
+    assert_eq!(failure.class, FailureClass::Precondition);
+    assert_eq!(failure.operation.as_deref(), Some("array_call_shape"));
+    assert_eq!(failure.declaration.unwrap().line, 2);
+    assert_eq!(failure.call.unwrap().line, 4);
+    assert_eq!(
+        plan.run("[[1, 2], [3, 4]]", false, &mut bindings)
+            .unwrap()
+            .0,
+        "⟨result: 11⟩"
+    );
+    assert_eq!(world.stdout(), "computed\n");
+}
+
+#[test]
+fn parallel_ranked_calls_preserve_first_failure_and_committed_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    fs::write(
+        &path,
+        r#"use std.io (printOrFail)
+dot(a,b) : Vec Int n × Vec Int n → Int ← sum(a × b)
+score(row) ← dot(stack(row), [2, 3])
+main(rows) : Seq (Seq Int) → Seq Int ←
+  _ ← printOrFail("start")
+  scores ← rows → parMap(score)
+  _ ← printOrFail("end")
+  scores
+"#,
+    )
+    .unwrap();
+    let linked = Project::load(path).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().stdout();
+    for (raw, class) in [
+        (
+            "[[[1,2],[1],[9223372036854775807,0]]]",
+            FailureClass::Precondition,
+        ),
+        (
+            "[[[1,2],[9223372036854775807,0],[1]]]",
+            FailureClass::Arithmetic,
+        ),
+    ] {
+        let run = |reference| {
+            let mut world = VirtualProvider::default();
+            let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+            let failure = if reference {
+                plan.reference(raw, false, &mut bindings)
+            } else {
+                plan.run(raw, false, &mut bindings)
+            }
+            .unwrap_err();
+            assert_eq!(world.stdout(), "start\n");
+            assert_eq!(failure.class, class);
+            failure
+        };
+        assert_eq!(run(false), run(true));
+    }
+}
+
+#[test]
+fn fixed_dense_scalar_helpers_keep_their_existing_collection_operations() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("main.tes"),
+        "order(xs) : Vec Int 2 → Vec Int 2 ← sort(xs)\n\
+         main(xs) : Seq Int → Vec Int 2 ← stack(xs) → order\n",
+    )
+    .unwrap();
+    let output = cli(dir.path(), &["run", "main.tes"], "[[2, 1]]");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "⟨result: [1, 2]⟩"
+    );
+}
 
 fn cli(root: &Path, args: &[&str], input: &str) -> std::process::Output {
     run(

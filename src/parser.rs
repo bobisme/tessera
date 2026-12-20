@@ -816,6 +816,9 @@ impl<'a> Parser<'a> {
         if let Some(op) = self.hosts.and_then(|hosts| hosts.get(name)) {
             return Some(op.arity());
         }
+        if let Some(call) = self.linked_types.and_then(|linked| linked.arrays.get(name)) {
+            return Some(call.arity());
+        }
         if self.scalars.is_some() {
             if Repetition::named(name).is_some() {
                 return Some(3);
@@ -826,7 +829,7 @@ impl<'a> Parser<'a> {
             if let Some(op) = TextOp::named(name) {
                 return Some(op.arity());
             }
-            if Unary::named(name).is_some() || Sum::unary(name).is_some() {
+            if name == "parSum" || Unary::named(name).is_some() || Sum::unary(name).is_some() {
                 return Some(1);
             }
         }
@@ -1169,7 +1172,7 @@ impl<'a> Parser<'a> {
             && !self.defs.contains_key(name)
             && matches!(
                 name,
-                "None" | "none" | "getOr" | "map" | "mapErr" | "tryFold"
+                "None" | "none" | "getOr" | "map" | "parMap" | "mapErr" | "tryFold"
             )
     }
 
@@ -1188,7 +1191,7 @@ impl<'a> Parser<'a> {
             }
             return self.scalar(Operand::Slot(0), ScalarOp::Sum(Sum::None), span);
         }
-        if matches!(name, "map" | "mapErr" | "tryFold") {
+        if matches!(name, "map" | "parMap" | "mapErr" | "tryFold") {
             return self.sum_callback_call(name, flowing, span);
         }
         self.expect("(")?;
@@ -1247,7 +1250,7 @@ impl<'a> Parser<'a> {
                 arguments.push(p.scalar(seed, ScalarOp::FoldState, span.clone())?);
                 arguments.push(p.scalar(input, ScalarOp::FoldItem, span.clone())?);
             } else {
-                let item = if name == "map" {
+                let item = if matches!(name, "map" | "parMap") {
                     ScalarOp::MapItem
                 } else {
                     ScalarOp::MapErrInput
@@ -1272,10 +1275,11 @@ impl<'a> Parser<'a> {
                 arguments: [arguments[0].slot(span.line)?, arguments[1].slot(span.line)?],
                 body,
             }
-        } else if name == "map" {
+        } else if matches!(name, "map" | "parMap") {
             ScalarOp::Map {
                 item: arguments[0].slot(span.line)?,
                 body,
+                parallel: name == "parMap",
             }
         } else {
             ScalarOp::MapErr {
@@ -2534,7 +2538,22 @@ impl<'a> Parser<'a> {
             }
             return self.scalar(first, ScalarOp::Host(op, extra), site);
         }
+        if let Some(call) = self.linked_types.and_then(|linked| linked.arrays.get(name)) {
+            let operands = args
+                .into_iter()
+                .map(|(arg, span)| self.scalar_value(arg, &span)?.slot(span.line))
+                .collect::<Result<_, String>>()?;
+            return self.scalar(
+                Operand::Slot(0),
+                ScalarOp::ArrayCall(call.clone(), operands),
+                site,
+            );
+        }
         if self.scalars.is_some() {
+            if name == "parSum" {
+                let value = self.scalar_value(args[0].0, &site)?;
+                return self.scalar(value, ScalarOp::ParSum, site);
+            }
             if let Some(op) = Sum::unary(name) {
                 let value = self.scalar_value(args[0].0, &site)?;
                 return self.scalar(value, ScalarOp::Sum(op), site);

@@ -770,9 +770,12 @@ its logical elements into dense storage without changing the values.
 
 Use `f()` to invoke a nullary helper. A bare `f` can be passed or bound as a
 function without running its body. An entry with no inputs needs the scalar
-signature `() → ResultType` and an explicit `main()` declaration.
-Run and inspect accept these forms, and CPU build accepts them for graphs it can
-otherwise compile. Function values are resolved while lowering the graph; they
+signature `() → ResultType`, an explicit `main()` declaration, and empty input.
+`run`, `inspect`, and standalone CPU `build` support pure nullary entries
+returning numeric/Boolean products and nominal variants with supported payloads.
+They preserve the order of checked operations and evaluate only the selected
+`match` arm. See the [nullary entry example](tests/fixtures/application/nullary-main.tes).
+Function values are resolved while lowering the graph; they
 aren't runtime inputs, outputs, or conditional results. Scoped resource borrows
 such as `withFile` are not yet executable.
 
@@ -793,6 +796,35 @@ when several calls use the same emitted body.
 Recursive expansion reports a call chain. A program that exhausts the
 call, depth, graph-node, or CPU array specialization limit receives a
 diagnostic before execution.
+
+### Call ranked array helpers from a typed entry
+
+A scalar or provider-backed entry can call a pure typed array helper with
+dense numeric inputs. For example, the
+[host-to-array fixture](tests/fixtures/application/host-array.tes) reads text
+through an explicitly bound filesystem provider, counts words and characters,
+then passes a numeric matrix to a `sumAxis` plan. The array helper returns a
+tuple of row totals and their sum. `plan --explain` identifies the call in
+execution order.
+
+The boundary requires matching rank and element precision. It binds dimension
+names afresh from actual shapes at each invocation and applies the same checked
+operations as an ordinary array entry. A `Seq` must be converted with `stack`
+before crossing; passing text directly, contracts on ranked helpers, or host
+operations inside a ranked helper are rejected while planning. A shape mismatch
+that depends on runtime values fails at the call and suppresses later effects.
+Product extents such as `b*c` are unsupported in signatures at this boundary.
+The interpreter executes mixed graphs through the explicit provider API.
+Standalone native `build` rejects provider-backed entries before publishing a
+binary. A pure entry can also build a standalone CPU executable for a mixed
+pipeline using `words`, `length`, dense literals or `stack`, and ranked calls.
+For an all-`String` entry, both executors read a JSON array of strings from stdin:
+
+```sh
+tessera build tests/fixtures/application/text-array.tes -o target/text-array
+printf '["one two"]\n' | target/text-array
+# ⟨result: ([9, 1], 10)⟩
+```
 
 ## Comments and documentation
 
@@ -1427,6 +1459,33 @@ A repetition's input collection or count must be public: the number of
 steps or effects can reveal its value. Wrapping a `Secret` state in
 `Continue` or `Stop` preserves its classification; `foldWhile` cannot
 branch on a classified transition.
+
+## Run pure callbacks in parallel
+
+Use `parMap` for independent calls on the CPU interpreter:
+
+```tessera
+f : Seq Int → Seq Int
+f(xs) ← xs → parMap(x ↦ x × x)
+```
+
+`parMap(mapper, items)` returns a result for each item in input order.
+If several calls fail, it reports the callback failure for the earliest
+item. A callback with a possible effect such as `fs.read` is rejected,
+even when a captured flag would skip the read. Values captured before
+the call are evaluated once in the usual source order. Use `map` if
+the callback itself has effects.
+
+`parSum(items)` and `items → parSum` accept `Seq Int` or a scalar
+interpreter vector such as `Vec Int _`. The empty sum is `0`. Each
+original left-to-right prefix is checked, so `[9223372036854775807, 1, -1]`
+fails at zero-based index `1`. `parSum` does not accept floating-point
+inputs; existing floating-point reductions keep their original order.
+
+`tessera plan` shows the parallel operation. Ordinary interpreter runs
+can use up to 32 CPU workers, limited by available CPUs and input
+length. Inspection, recorded runs and source-step metering use ordered
+execution. The generated native backend does not support these operations.
 
 ## Inspect possible effects
 

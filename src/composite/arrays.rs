@@ -264,6 +264,9 @@ impl Step {
         }
     }
 }
+mod bridge;
+pub(crate) use bridge::ArrayCall;
+
 pub(super) struct Plan {
     source_id: blake3::Hash,
     inputs: Vec<Input>,
@@ -1725,9 +1728,64 @@ impl Plan {
         code.push_str("\nmod array_view {\n");
         code.push_str(include_str!("../array_view.rs"));
         code.push_str("\n}\n");
+        self.rust_module(&mut code, fast, sites, observed, None);
+        if observed {
+            code.push_str(
+                "pub use array_runtime::{ArrayFallback,ArrayGuard,ArrayPath,ArrayPrecision,ArrayRecord,ArrayRecorder,ArraySite};\n\
+                pub fn kernel_dims_observed(xs:&[Scalar],dims:&str,recorder:&mut ArrayRecorder)->Result<String,NativeFailure>{\
+                    array_runtime::run_observed(xs,dims,recorder)}\n",
+            );
+        }
+        code.push_str(r#"
+use array_runtime::Scalar;
+pub fn kernel(xs:&[Scalar])->Option<String>{array_runtime::run(xs,"").ok()}
+pub fn kernel_dims(xs:&[Scalar],dims:&str)->Result<String,String>{kernel_dims_checked(xs,dims).map_err(|e|e.to_string())}
+pub fn kernel_dims_checked(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{array_runtime::run(xs,dims)}
+fn main()->std::process::ExitCode{
+    native_main(|args| {
+        let dims = match args {
+            [] => "",
+            [flag, d] if flag == "--dims" => d,
+            _ => return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "expected --dims m=2,n=3")),
+        };
+        let raw = native_stdin()?;
+        let xs = raw.split_whitespace().map(str::parse::<Scalar>).collect::<Result<Vec<_>,_>>()
+            .map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e.to_string()))?;
+        array_runtime::run(&xs, dims)
+    })
+}
+"#);
+        code
+    }
+
+    fn rust_module(
+        &self,
+        code: &mut String,
+        fast: bool,
+        sites: &super::native::Sites<'_>,
+        observed: bool,
+        embedded: Option<(usize, &str)>,
+    ) {
+        let module = embedded.map_or("array_runtime".into(), |(id, _)| format!("array_call_{id}"));
+        writeln!(code, "mod {module} {{").unwrap();
+        code.push_str(
+            "use super::{FailureClass, NativeFailure, Site, array_view};\nuse array_view::LIMIT;\n",
+        );
+        if embedded.is_some() {
+            code.push_str("use super::scalar::Scalar as Value;\n");
+            code.push_str(include_str!("arrays/bridge_runtime.rs"));
+        }
         let input_site = sites.site("input", self.signature.clone(), None);
-        let shape_site = sites.site("input_shape", self.signature.clone(), None);
-        writeln!(code, "const INPUT_SITE: Site = {input_site};\nmod array_runtime {{\nuse super::{{FailureClass, INPUT_SITE, NativeFailure, Site, array_view}};\nuse array_view::LIMIT;\nconst SHAPE_SITE: Site = {shape_site};").unwrap();
+        let shape_site = sites.site(
+            if embedded.is_some() {
+                "array_call_shape"
+            } else {
+                "input_shape"
+            },
+            self.signature.clone(),
+            None,
+        );
+        writeln!(code, "pub(super) const INPUT_SITE: Site = {input_site};\nconst SHAPE_SITE: Site = {shape_site};").unwrap();
         code.push_str(PATH_RUNTIME);
         if observed {
             code.push_str(include_str!("../observe/array_recording.rs"));
@@ -1743,12 +1801,12 @@ impl Plan {
                 }\n",
             );
         }
-        let elem = if self.inputs[0].single {
-            "f32"
+        let (elem, variant) = if self.inputs[0].single {
+            ("f32", "F32")
         } else if self.inputs[0].real {
-            "f64"
+            ("f64", "Real")
         } else {
-            "i64"
+            ("i64", "Int")
         };
         writeln!(code, "pub type Scalar={elem};").unwrap();
         code.push_str(include_str!("arrays/runtime.rs"));
@@ -1773,7 +1831,7 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
         }
         let precision = self.precision();
         if fast {
-            self.specializations.rust(&mut code, observed, precision);
+            self.specializations.rust(code, observed, precision);
         }
         let dims = self
             .inputs
@@ -1790,7 +1848,15 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                 expr
             }
         };
-        if observed {
+        if let Some((_, name)) = embedded {
+            writeln!(code, "pub(super) fn run(args: &[&Value]) -> Result<Value, NativeFailure> {{\nlet mut env = Bindings::new();").unwrap();
+            for (i, input) in self.inputs.iter().enumerate() {
+                writeln!(code, "let Value::Dense {{ shape: shape{i}, cells: cells{i} }} = args[{i}] else {{ unreachable!(\"checked dense argument\") }};\nbind_dense_axes({name:?},{i},&{:?},shape{i}.iter().copied().map(Some),&mut env).map_err(|e| SHAPE_SITE.fail(FailureClass::Precondition,e))?;", refs(&input.shape)).unwrap();
+            }
+            for (i, input) in self.inputs.iter().enumerate() {
+                writeln!(code, "let cells: Vec<Scalar> = cells{i}.iter().map(|cell| match cell {{ Value::{variant}(number) => *number, _ => unreachable!(\"checked dense element\") }}).collect();\nlet v{i} = Scalar::validate(&cells, {:?}).and_then(|()| Tensor::new(shape{i}.to_vec(),cells)).map_err(|e|tensor_failure(e,INPUT_SITE,None))?;", input.range).unwrap();
+            }
+        } else if observed {
             code.push_str(
                 "pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{run_recorded(xs,dims,&mut ())}\n\
                 pub fn run_observed(xs:&[Scalar],dims:&str,recorder:&mut ArrayRecorder)->Result<String,NativeFailure>{\
@@ -1800,24 +1866,26 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
         } else {
             code.push_str("pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{\n");
         }
-        let bind = measured(
-            ArraySite::Bind,
-            ArrayPath::Direct,
-            format!(
-                "bind_checked(&[{dims}],xs.len(),dims).map_err(|e|tensor_failure(e,SHAPE_SITE,None))"
-            ),
-        );
-        writeln!(code, "let env={bind}?;let mut pos=0;").unwrap();
-        for (i, input) in self.inputs.iter().enumerate() {
-            let load = measured(
-                ArraySite::Input(i),
+        if embedded.is_none() {
+            let bind = measured(
+                ArraySite::Bind,
                 ArrayPath::Direct,
                 format!(
-                    "Tensor::input(xs,&mut pos,&{:?},&env,{:?}).map_err(|e|tensor_failure(e,INPUT_SITE,None))",
-                    input.shape, input.range
+                    "bind_checked(&[{dims}],xs.len(),dims).map_err(|e|tensor_failure(e,SHAPE_SITE,None))"
                 ),
             );
-            writeln!(code, "let v{i}={load}?;").unwrap();
+            writeln!(code, "let env={bind}?;let mut pos=0;").unwrap();
+            for (i, input) in self.inputs.iter().enumerate() {
+                let load = measured(
+                    ArraySite::Input(i),
+                    ArrayPath::Direct,
+                    format!(
+                        "Tensor::input(xs,&mut pos,&{:?},&env,{:?}).map_err(|e|tensor_failure(e,INPUT_SITE,None))",
+                        input.shape, input.range
+                    ),
+                );
+                writeln!(code, "let v{i}={load}?;").unwrap();
+            }
         }
         let mut generated = std::collections::BTreeSet::new();
         let step_site = |s: &Step| sites.site(s.operation(), s.origin.clone(), s.call.clone());
@@ -1852,7 +1920,7 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                 // receives its current row and captures, without its own records.
                 let recorder = observed.then_some(if record { "recorder" } else { "&mut ()" });
                 call.rust(
-                    &mut code,
+                    code,
                     self.steps[call.body.clone()]
                         .iter()
                         .map(|step| (step_site(step), step.line)),
@@ -1954,7 +2022,7 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                     continue;
                 }
                 Reshape(d) if !s.reshape_axes.is_empty() => {
-                    calls::rust_bindings(&s.reshape_axes, &mut code);
+                    calls::rust_bindings(&s.reshape_axes, code);
                     format!("{x}.reshape_named(&{d:?},&local)")
                 }
                 Reshape(d) => format!("{x}.reshape_named(&{d:?},&env)"),
@@ -1963,39 +2031,28 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             let work = at_step(typed(expr));
             writeln!(code, "let v{slot}={work}?;").unwrap();
         }
-        let result = crate::products::render_outputs(
-            &self.outputs,
-            self.structured.then_some(&self.result_layout),
-            |id| format!("{{v{id}}}"),
-        );
-        writeln!(code, "Ok(format!({result:?}))}}}}").unwrap();
-        if observed {
-            code.push_str(
-                "pub use array_runtime::{ArrayFallback,ArrayGuard,ArrayPath,ArrayPrecision,ArrayRecord,ArrayRecorder,ArraySite};\n\
-                pub fn kernel_dims_observed(xs:&[Scalar],dims:&str,recorder:&mut ArrayRecorder)->Result<String,NativeFailure>{\
-                    array_runtime::run_observed(xs,dims,recorder)}\n",
+        let result = if embedded.is_some() {
+            scalars::rust_product(&self.result_layout, "Value", |&id| {
+                if self.slots[id].is_empty() {
+                    format!("Value::{variant}(*v{id}.get(0).expect(\"rank-zero tensor\"))")
+                } else {
+                    format!(
+                        "Value::Dense {{ shape: v{id}.shape.clone().into(), cells: v{id}.values().map(Value::{variant}).collect() }}"
+                    )
+                }
+            })
+        } else {
+            let formatted = crate::products::render_outputs(
+                &self.outputs,
+                self.structured.then_some(&self.result_layout),
+                |id| format!("{{v{id}}}"),
             );
-        }
-        code.push_str(r#"
-use array_runtime::Scalar;
-pub fn kernel(xs:&[Scalar])->Option<String>{array_runtime::run(xs,"").ok()}
-pub fn kernel_dims(xs:&[Scalar],dims:&str)->Result<String,String>{kernel_dims_checked(xs,dims).map_err(|e|e.to_string())}
-pub fn kernel_dims_checked(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{array_runtime::run(xs,dims)}
-fn main()->std::process::ExitCode{
-    native_main(|args| {
-        let dims = match args {
-            [] => "",
-            [flag, d] if flag == "--dims" => d,
-            _ => return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "expected --dims m=2,n=3")),
+            format!("format!({formatted:?})")
         };
-        let raw = native_stdin()?;
-        let xs = raw.split_whitespace().map(str::parse::<Scalar>).collect::<Result<Vec<_>,_>>()
-            .map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e.to_string()))?;
-        array_runtime::run(&xs, dims)
-    })
-}
-"#);
-        code
+        writeln!(code, "Ok({result})}}}}").unwrap();
+        if embedded.is_none() {
+            code.push_str("use array_runtime::INPUT_SITE;\n");
+        }
     }
 }
 

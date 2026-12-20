@@ -268,7 +268,7 @@ impl Analysis<'_> {
                     return Value::Primitive(name, captured);
                 }
                 let callback_arity = match name.as_str() {
-                    "map" | "mapRows" | "iterate" | "mapErr" => 1,
+                    "map" | "mapRows" | "parMap" | "iterate" | "mapErr" => 1,
                     "fold" | "scan" | "foldWhile" | "tryFold" => 2,
                     _ => 0,
                 };

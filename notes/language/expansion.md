@@ -6,13 +6,24 @@ the first package and CPU implementation small.
 
 ## Concurrency
 
-Use two distinct interfaces. `parMap` schedules independent **pure** calls
-and returns results in input order. It must report the earliest logical
-failure, even when a later worker finishes first. A reduction requiring
+The CPU interpreter exposes two interfaces. `parMap` schedules independent
+**pure** calls and returns results in input order. It reports the earliest
+logical failure, even when a later worker finishes first. A reduction requiring
 left-to-right checked semantics cannot silently become a tree. For example
 `[Int.max,1,-1]` fails in a left fold but a regrouping could succeed.
 Allow tree reduction only with proved relevant laws or an explicit policy
 specifying the alternative rounding and failure behavior.
+
+`parSum` implements checked integer addition without changing that rule.
+It computes each partition's total and minimum and maximum prefixes in
+widened exact arithmetic. In input order, add the incoming accumulator to
+both extrema and check that they fit. If so, all of that partition's
+original prefixes fit; otherwise replay that partition left to right to
+locate the first overflow. For `[Int.max,1,-1]` this still reports index `1`
+(zero-based). This validation does not justify a floating-point tree:
+widening alone cannot preserve intermediate rounding. For example, the
+ordered floating sum of `[1e16,-1e16,1]` is `1`; adding the last two
+elements first produces `0`.
 
 Structured task scopes own child tasks. Each child inherits at most the
 parent's delegated capability set, receives a stable spawn path and has one

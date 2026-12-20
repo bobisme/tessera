@@ -231,20 +231,11 @@ impl TextOp {
                     Cow::Owned(lower) => lower.into(),
                 })
             }
-            (Self::Words, String(s)) => {
+            (Self::Words, String(_)) => {
                 let whitespace = CodePointSetData::new::<WhiteSpace>();
-                Seq(s
-                    .split(|ch| whitespace.contains(ch))
-                    .filter(|word| !word.is_empty())
-                    .map(|word| String(word.into()))
-                    .collect())
+                value.words(|ch| whitespace.contains(ch))
             }
-            (Self::Length, String(s)) => Int(s.chars().count() as i64),
-            (Self::Length, Bytes(b)) => Int(b.len() as i64),
-            (Self::Length, Seq(xs)) => Int(xs.len() as i64),
-            (Self::Length, Dense { shape, .. }) => Int(shape[0] as i64),
-            (Self::Length, Map(entries)) => Int(entries.len() as i64),
-            (Self::Length, Set(items)) => Int(items.len() as i64),
+            (Self::Length, _) => value.length(),
             (Self::Table(op), _) => op.apply(value, extra, kind)?,
             (Self::Stack, _) => collections::stack(value, kind)?,
             (Self::Filter, _) => {

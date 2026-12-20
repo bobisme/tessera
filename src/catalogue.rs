@@ -199,6 +199,8 @@ pub static PRIMITIVES: &[Primitive] = &[
         simulation: "depends on callback",
         ..entry!("map", ["mapper", "items"], &[], "((T → U), Seq T | Vec T _) → Seq U", "same length as input", ORDER, "[]", &[], "Invoke the mapper in logical order, preserving its effects and stopping on the first checked failure.", &["interpreter"], None)
     },
+    entry!("parMap", ["mapper", "items"], &[], "((T → U), Seq T | Vec T _) → Seq U", "same length as input", ORDER, "[]", &[], "Invoke a pure mapper on CPU workers, preserving output order and earliest logical failure.", &["interpreter"], None),
+    entry!("parSum", ["items"], &[], "Seq Int | Vec Int _ → Int", "scalar", ORDER, "0", &["arithmetic"], "Sum integers on CPU workers with validation of every original checked prefix.", &["interpreter"], None),
     entry!("tryFold", ["step", "seed", "items"], &[], "((S × T → Result S E), S, Seq T) → Result S E", "one result", ORDER, "Ok(seed)", &[], "Update state in order and stop at the first Err or checked failure.", CPU, None),
     scoped_entry!("nanoseconds", ["value"], "Int → Duration", &[], "Construct signed nanoseconds.", &[], "pure"),
     scoped_entry!("milliseconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1ms = 1,000,000ns.", &[], "pure"),

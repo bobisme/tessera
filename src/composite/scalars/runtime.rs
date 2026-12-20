@@ -55,7 +55,7 @@ impl fmt::Display for Nominal {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Int(Option<(i64, i64)>),
     Real,
     F32,
@@ -131,6 +131,16 @@ impl Kind {
                 | Self::NativeString
                 | Self::Path
         )
+    }
+
+    pub(super) fn native_value(&self) -> bool {
+        match self {
+            Self::Tuple(items) => items.iter().all(Self::native_value),
+            Self::Record(fields) => fields.iter().all(|(_, kind)| kind.native_value()),
+            Self::Dense(el, _) | Self::Seq(el) => el.native_value(),
+            Self::Nominal(_) | Self::String => true,
+            _ => !self.needs_interpreter(),
+        }
     }
 
     pub(super) fn is_secret(&self) -> bool {
@@ -291,6 +301,39 @@ impl<T> PartialEq for Opaque<T> {
 }
 
 impl Scalar {
+    pub(super) fn length(&self) -> Self {
+        let length = match self {
+            Self::String(text) => text.chars().count(),
+            Self::Bytes(bytes) => bytes.len(),
+            Self::Seq(items) => items.len(),
+            Self::Dense { shape, .. } => shape[0],
+            Self::Map(entries) => entries.len(),
+            Self::Set(items) => items.len(),
+            _ => unreachable!("checked length operand"),
+        };
+        Self::Int(length as i64)
+    }
+
+    pub(super) fn words(&self, whitespace: impl FnMut(char) -> bool) -> Self {
+        let Self::String(text) = self else {
+            unreachable!("checked words operand")
+        };
+        Self::Seq(
+            text.split(whitespace)
+                .filter(|word| !word.is_empty())
+                .map(|word| Self::String(word.into()))
+                .collect(),
+        )
+    }
+
+    pub(super) fn field(&self, index: usize) -> &Self {
+        match self {
+            Self::Tuple(items) | Self::Variant(_, _, items) => &items[index],
+            Self::Record(fields) => &fields[index].1,
+            _ => unreachable!("checked product or variant field"),
+        }
+    }
+
     pub(super) fn ok(value: Self) -> Self {
         Self::Result(Ok(value.into()))
     }

@@ -252,6 +252,69 @@ pub main(xs) : {input} → {input}
     }
 }
 
+#[test]
+fn parallel_map_rejects_effectful_invocations_after_specialization() {
+    for mapper in ["loadIf(false)", "loader(false)", "partial(false)"] {
+        let (_dir, entry) = fixture(&format!(
+            "use callbacks (loadIf, loader, partial)
+main(paths) : Seq String → Seq (Result String IOError) ←
+  paths → parMap({mapper})"
+        ));
+        let linked = Project::load(entry).unwrap().link().unwrap();
+        let message = linked.ordered_plan().err().expect("effectful parMap");
+        assert!(
+            message.contains("parMap callback must be pure"),
+            "{message}"
+        );
+        assert!(message.contains("fs.read"), "{message}");
+    }
+}
+
+#[test]
+fn parallel_map_keeps_capture_effects_and_the_first_callback_failure() {
+    let (_dir, entry) = fixture(
+        r#"use std.io (print)
+capture(base) ←
+  _ ← print("capture")
+  base
+step(base, n) ← if n < 0 then quotient(base, 0) else n + base
+main(ns) : Seq Int → Seq Int ←
+  result ← parMap(step(capture(8)), ns)
+  _ ← print("after")
+  result
+"#,
+    );
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().stdout();
+    assert!(plan.explain().contains("CPU workers, ordered outcomes"));
+    for run in [OrderedPlan::run, OrderedPlan::reference] {
+        let mut world = World::default();
+        let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+        assert_eq!(
+            run(&plan, "[[6,1,5,0]]", false, &mut bindings).unwrap().0,
+            "⟨result: [14, 9, 13, 8]⟩"
+        );
+        assert_eq!(
+            world.events,
+            [Event::Print("capture".into()), Event::Print("after".into())]
+        );
+
+        let mut world = World::default();
+        let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+        let failure = run(
+            &plan,
+            "[[2,9223372036854775807,-1,4]]",
+            false,
+            &mut bindings,
+        )
+        .unwrap_err();
+        assert_eq!(failure.class, FailureClass::Arithmetic);
+        assert_eq!(failure.operation.as_deref(), Some("add"));
+        assert_eq!(world.events, [Event::Print("capture".into())]);
+    }
+}
+
 fn grants() -> EffectGrants {
     EffectGrants::default()
         .read("path")

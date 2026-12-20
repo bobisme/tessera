@@ -1,0 +1,1 @@
+main(xs) : Seq Int → Int ← xs → parMap(x ↦ x) → parSum
