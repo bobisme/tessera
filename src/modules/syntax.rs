@@ -89,6 +89,8 @@ pub struct Definition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub type_alias: Option<Fragment>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) codec: Option<super::codec::Request>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub variant: Option<super::variants::Variant>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) constructor_of: Option<String>,
@@ -402,6 +404,7 @@ fn definition(
         arrow,
         body,
         type_alias: None,
+        codec: None,
         variant: None,
         constructor_of: None,
     })
@@ -545,9 +548,27 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 .token("←")
                 .ok_or_else(|| head.error("expected '←' after the structural alias name"))?;
             let alias = head.finish();
-            if alias.text.is_empty() || i > start {
+            if alias.text.is_empty() {
                 return Err(head.error("expected a single-line structural alias body"));
             }
+            let codec = match &lines[start..i] {
+                [] => None,
+                [line] => {
+                    let mut line = *line;
+                    if line.rest.split_whitespace().next() != Some("codec") {
+                        return Err(line.error("expected 'codec VERSION'"));
+                    }
+                    let site = line.take("codec".len());
+                    let version = line
+                        .rest
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|&v| v > 0 && line.rest.bytes().all(|b| b.is_ascii_digit()))
+                        .ok_or_else(|| line.error("expected a positive 32-bit codec version"))?;
+                    Some(super::codec::Request { site, version })
+                }
+                _ => return Err(head.error("expected at most one 'codec VERSION' line")),
+            };
             let variant = super::variants::parse(&alias, opaque).map_err(|e| head.error(&e))?;
             if variant.is_none() {
                 crate::products::parse_type(&alias.text).map_err(|e| head.error(&e))?;
@@ -568,6 +589,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                     arrow: arrow.clone(),
                     body: vec![],
                     type_alias: None,
+                    codec: None,
                     variant: None,
                     constructor_of: Some(name.text.clone()),
                 })
@@ -584,6 +606,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 arrow,
                 body: vec![],
                 type_alias: Some(alias),
+                codec,
                 variant,
                 constructor_of: None,
             });

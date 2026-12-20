@@ -70,6 +70,9 @@ part of the producer interface.
 
 ## Error boundaries
 
+The typed scalar interpreter implements the operations documented in
+[Option and Result](../../TYPES.md#option-and-result).
+
 Use `Option a = None | Some(a)` for ordinary absence and
 `Result a e = Ok(a) | Err(e)` for expected failure with information.
 Both are ordinary values. Ignoring a result requires explicit handling or
@@ -234,6 +237,11 @@ closures, gradient tapes, pending kernels or inspection snapshots refer
 to them. `compact` explicitly copies a small retained view out of a large
 backing allocation. Do not promise zero-copy reshape of a transpose.
 
+The CPU array runtime implements checked immutable host views, `sliceAxis`
+and `compact`. Interpreter slots retain their backing storage through
+inspection and the reverse pass. The Rust result-view API can also retain
+an owner after evaluation returns; see [owning CPU views](../../ARRAYS.md#owning-cpu-views-from-rust).
+
 Prefer static lifetime planning in dense graphs and reference counting
 for escaping immutable data. No strong cycles of mutable containers,
 self-referential closures or unrestricted interior mutation in the first
@@ -257,15 +265,40 @@ payload budget for the two-buffer example before allocating the second.
 `[2⁶²,4]` must fail checked element arithmetic. Distinguish budget denial
 from host allocation failure. Inspection should explain why reuse failed.
 
-For a named parameter group, differentiate selected floating leaves in
-declaration order. Preserve paths, shapes and precision in the gradient
-record. Exclude token IDs and metadata through explicit selection. A
-parameter used twice accumulates both contributions to one logical leaf.
-Two distinct parameters with equal contents or shared physical storage
-remain distinct. Require explicit tying to share an optimizer slot.
+The CPU host interface `Program::group_inputs` binds an `InputGroup`
+record to a checked array entry. Declare each input exactly once by its
+entry parameter name. For example, `first.weight → w1` and
+`second.weight → w2` are two paths in one record. Supply values as
+`ArrayRecord`s with shaped, row-major `TensorLeaf`s. Fields project by
+full path; the two `weight` names live in separate scopes, and duplicates
+within a scope are rejected. The record is structural: values carry no
+nominal type or identity. The schema supplies declaration order and
+maps fields to entry argument slots; value construction order does not
+affect binding. Tensor extents must satisfy the array signature, including
+equal occurrences of a symbolic axis. The existing flat APIs still
+consume payloads in entry argument order.
+
+On a grouped forward program, `.gradients("result", &[&["weights"]])`
+selects the `weights` subtree for differentiation of the single scalar
+output. A request may instead select several nonoverlapping paths.
+Executing the request evaluates the forward graph once and runs one
+reverse sweep for all selected floating leaves. The result contains
+the loss and a pruned gradient record with the original paths, shapes
+and precision. The request's `optimizer_slots()` lists those paths
+and their original entry input indices in depth-first declaration
+order. Leave metadata out of the selection; inputs that feed discrete
+token IDs or labels are rejected if selected.
+
+A parameter used twice, including through a local alias, accumulates
+both contributions to one logical leaf. Two distinct parameters with
+equal contents or shared physical storage remain distinct. This interface
+expresses a shared weight using one entry parameter read by multiple
+operations. Mapping one input under multiple record paths is rejected;
+sharing an optimizer slot across declared leaves requires an explicit tie.
 An AdamW step commits weights, moments and step together after validation.
-Retain originals or stage replacements until commit. Compare with the
-[current rollback behavior](../../GPU.md) under injected numerical failure.
+Retain originals or stage replacements until commit. The CPU decoder
+regression compares grouped and explicit gradients through a flat AdamW
+test oracle, including snapshot restore and an injected numerical failure.
 
 ## Resources and durability
 

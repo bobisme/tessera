@@ -218,6 +218,19 @@ impl Analysis<'_> {
                     }
                     self.apply(captured.remove(0), vec![Value::Data], at, None);
                 }
+                if matches!(name.as_str(), "mapErr" | "tryFold") {
+                    let callback_args = if name == "mapErr" { 1 } else { 2 };
+                    if captured.len() < callback_args + 1 {
+                        return Value::Primitive(name, captured);
+                    }
+                    self.apply(
+                        captured.remove(0),
+                        vec![Value::Data; callback_args],
+                        at,
+                        None,
+                    );
+                    return Value::Data;
+                }
                 if let Some(arity) = catalogue::find(&name).map(|p| p.arity).min()
                     && captured.len() < arity
                 {

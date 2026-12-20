@@ -64,6 +64,95 @@ fn ignores_version_labels_docs_and_formatting_but_checks_expanded_types() {
 }
 
 #[test]
+fn reviews_codec_versions_and_nested_wire_fields_through_reexports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let model = "\
+pub type Fields ← ⟨last: Int ∥ first: Bool⟩
+pub type Row ← ⟨id: Int ∥ fields: Fields⟩
+  codec 1
+";
+    let write_model = |name: &str, package_version, source: &str| {
+        package(
+            root,
+            name,
+            package_version,
+            "",
+            "pub use model (Row as Event)\n",
+        );
+        fs::write(root.join(name).join("src/model.tes"), source).unwrap();
+    };
+    write_model("old", "1.0.0", model);
+    write_model(
+        "new",
+        "2.0.0",
+        &format!(
+            "## Shifted declarations.\n{}",
+            model.replace("Fields", "Members")
+        ),
+    );
+    assert!(diff(root, &["old", "new"]).is_empty());
+
+    write_model("new", "1.0.0", &model.replace("codec 1", "codec 2"));
+    package(
+        root,
+        "app",
+        "1.0.0",
+        "dep={path='../old'}",
+        "use dep (Event as Incoming)\nread(x) : Incoming → Incoming ← x\n",
+    );
+    let changes = diff(root, &["old", "new", "--consumer", "app"]);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    let change = &changes[0];
+    assert_eq!(change["name"], "Event");
+    assert_eq!(change["aspect"], "codec_version");
+    assert_eq!(change["risk"], "potentially_breaking");
+    assert_eq!(change["before"], serde_json::json!(["1"]));
+    assert_eq!(change["after"], serde_json::json!(["2"]));
+    assert!(change["sites"].as_array().unwrap().iter().any(|site| {
+        site["kind"] == "reference" && site["file"] == "src/lib.tes" && site["line"] == 2
+    }));
+
+    for fields in ["first: Bool ∥ last: Int", "tail: Int ∥ first: Bool"] {
+        write_model(
+            "new",
+            "1.0.0",
+            &model.replace("last: Int ∥ first: Bool", fields),
+        );
+        let changes = diff(root, &["old", "new"]);
+        let change = changes
+            .iter()
+            .find(|c| c["aspect"] == "codec_layout")
+            .unwrap();
+        assert_eq!(change["name"], "Event");
+        assert_eq!(change["risk"], "potentially_breaking");
+        assert_eq!(
+            change["before"],
+            serde_json::json!(["⟨id: Int ∥ fields: ⟨last: Int ∥ first: Bool⟩⟩"])
+        );
+        assert_eq!(
+            change["after"],
+            serde_json::json!([format!("⟨id: Int ∥ fields: ⟨{fields}⟩⟩")])
+        );
+        assert!(!changes.iter().any(|c| c["aspect"] == "codec_version"));
+    }
+
+    write_model("new", "1.0.0", &model.replace("  codec 1\n", ""));
+    for (from, to, risk, absent) in [
+        ("old", "new", "potentially_breaking", "after"),
+        ("new", "old", "added", "before"),
+    ] {
+        let changes = diff(root, &[from, to]);
+        assert_eq!(changes.len(), 3, "{changes:?}");
+        for change in changes {
+            assert_eq!(change["name"], "Event");
+            assert_eq!(change["risk"], risk);
+            assert_eq!(change[absent], serde_json::json!([]));
+        }
+    }
+}
+
+#[test]
 fn finds_wildcard_collision_and_renamed_call_at_consumer_source() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

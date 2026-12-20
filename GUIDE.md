@@ -1103,6 +1103,43 @@ public declaration locators within the page, pinned to their source snapshot.
 For text values, CPU code generation is
 unavailable even though the interpreter can run the program.
 
+### Derive a public record codec
+
+Add an indented `codec VERSION` after a public record type alias. The
+version is a positive 32-bit integer and is independent of the package
+version and language edition.
+
+```tessera
+pub type Reading ← ⟨id: Int ∥ active: Bool⟩
+  codec 1
+```
+
+```sh
+printf '%s\n' '{"active":true,"id":7}' | tessera codec encode readings.tes Reading
+# [1,[["id",7],["active",true]]]
+printf '%s\n' '[1,[["id",7],["active",true]]]' | tessera codec decode readings.tes Reading
+# {"active":true,"id":7}
+```
+
+The optional last argument to either command is an input file (`-` for
+stdin). Input is limited to 8 MiB. Select re-exported types by their public
+names, including namespace paths. `exports --json` exposes the ordered schema
+and declaration spans; `exports` and `reference` show the version and layout.
+
+`ordered-json/1` encodes the version and payload as a two-element JSON
+array. The payload for each record is an array of `[field name, value]`
+pairs in declaration order. Logical input and decoded output use JSON
+objects for records. Tuples use JSON arrays; `Unit` uses `null`. Supported
+leaves are `Int` (signed 64-bit), finite `Real`/`F64`, `Bool`, and `String`.
+Encoding rejects duplicate, missing and extra fields. Decoding requires
+the exact version, field names, order, and value types.
+
+The derivation follows public transparent aliases and rejects private
+type paths, opaque and unsupported nominal types, and `Secret`, including
+inside nested fields. A failure identifies the source type and the codec
+request. Derivation and reference rendering only read declarations. The
+CLI codec transforms explicit input; it never runs the program.
+
 ### Check and publish reference examples
 
 ```sh
@@ -1158,7 +1195,14 @@ effects, checked failures, implementation status and code generation targets.
 It compares public variant cases and resolved constructor payload types.
 Opaque representations stay private.
 It also flags changes to selected explicit numeric operations in reachable
-bodies. It ignores version labels, comments and whitespace.
+bodies. It ignores package version labels, comments and whitespace.
+
+For public types with a derived codec, the report compares `codec_format`,
+`codec_version`, and `codec_layout`. A renamed, reordered, added, removed,
+or retyped field changes the wire layout, including in nested records.
+Schema version changes are potentially breaking even when the layout and
+package version stay the same. Codec comparisons ignore declaration spans
+and transparent alias spellings.
 
 `--consumer` loads the application's production modules against the old
 library. The same old files must be reachable. Review candidate import and
@@ -1175,10 +1219,10 @@ cover an addition; it does not preserve references to a removed constructor.
 `evidence_required` flags new promises and removed assumptions, including
 clause replacements. The comparison is structural: it does not decide logical
 implication, compare arbitrary bodies, recompile the consumer against the
-new library or compare serialized formats. Match review covers changes
-to case names, skips uncheckable bodies, and does not predict the effect
-of changed payload types on coverage. An empty `changes` array gives no
-behavioral guarantee.
+new library or infer wire formats implemented by library code. Match review
+covers changes to case names, skips uncheckable bodies, and does not predict
+the effect of changed payload types on coverage. An empty `changes` array
+gives no behavioral guarantee.
 Exit status records whether the review ran successfully.
 
 ### Preview an edition migration
@@ -1347,6 +1391,13 @@ rename. It renames directory entries, which can move a directory and
 its subtree or replace a symlink itself; it never follows a symlink at
 either endpoint. Grant rename endpoints only when those entry changes
 are intended.
+
+To observe ordered effects from a Rust host, create an authorized
+[`observe::effects::EffectTrace`](notes/observability/collection.md#ordered-effects-and-simulation)
+and attach it with `EffectBindings::with_trace`. Read the pending metadata
+after the call. The view shows provider attempts, modeled results and
+reported commits without including file paths or contents. A simulated
+world can also record timer handoffs with its virtual clock.
 
 ### Bind CLI output
 

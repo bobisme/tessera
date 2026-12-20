@@ -61,12 +61,14 @@ pub(super) enum Kind {
     Dense(Arc<Kind>, Arc<[Option<usize>]>),
     Tuple(Arc<[Kind]>),
     Record(Arc<[(String, Kind)]>),
-    Utf8Result,
-    IoTextResult,
-    IoUnitResult,
+    Bottom,
+    Option(Arc<Kind>),
+    Result(Arc<Kind>, Arc<Kind>),
+    Utf8Error,
+    IoError,
     Nominal(Nominal),
     RandomKey,
-    SeedResult,
+    RandomSeedError,
     Secret(Arc<Kind>),
     Duration,
     Instant,
@@ -97,12 +99,14 @@ impl Kind {
                 | Self::Dense(..)
                 | Self::Tuple(_)
                 | Self::Record(_)
-                | Self::Utf8Result
-                | Self::IoTextResult
-                | Self::IoUnitResult
+                | Self::Bottom
+                | Self::Option(_)
+                | Self::Result(..)
+                | Self::Utf8Error
+                | Self::IoError
                 | Self::Nominal(_)
                 | Self::RandomKey
-                | Self::SeedResult
+                | Self::RandomSeedError
                 | Self::Secret(_)
                 | Self::Duration
                 | Self::Instant
@@ -114,10 +118,13 @@ impl Kind {
         match self {
             Self::Secret(_) => true,
             Self::Nominal(id) => id.secret,
-            Self::Seq(element) | Self::Set(element) | Self::Dense(element, _) => {
-                element.is_secret()
+            Self::Seq(element)
+            | Self::Set(element)
+            | Self::Dense(element, _)
+            | Self::Option(element) => element.is_secret(),
+            Self::Map(key, value) | Self::Result(key, value) => {
+                key.is_secret() || value.is_secret()
             }
-            Self::Map(key, value) => key.is_secret() || value.is_secret(),
             Self::Tuple(items) => items.iter().any(Self::is_secret),
             Self::Record(fields) => fields.iter().any(|(_, kind)| kind.is_secret()),
             _ => false,
@@ -130,11 +137,9 @@ impl Kind {
             | Self::Map(..)
             | Self::Set(_)
             | Self::Dense(..)
-            | Self::Utf8Result
-            | Self::IoTextResult
-            | Self::IoUnitResult
-            | Self::SeedResult
-            | Self::Secret(_) => {
+            | Self::Secret(_)
+            | Self::Option(_)
+            | Self::Result(..) => {
                 format!("({self})")
             }
             _ => self.to_string(),
@@ -172,12 +177,16 @@ impl fmt::Display for Kind {
                     ),
                 }
             }
-            Self::Utf8Result => f.write_str("Result String Utf8Error"),
-            Self::IoTextResult => f.write_str("Result String IOError"),
-            Self::IoUnitResult => f.write_str("Result Unit IOError"),
+            Self::Bottom => f.write_str("Never"),
+            Self::Option(el) => write!(f, "Option {}", el.type_argument()),
+            Self::Result(ok, err) => {
+                write!(f, "Result {} {}", ok.type_argument(), err.type_argument())
+            }
+            Self::Utf8Error => f.write_str("Utf8Error"),
+            Self::IoError => f.write_str("IOError"),
             Self::Nominal(id) => id.fmt(f),
             Self::RandomKey => f.write_str("RandomKey"),
-            Self::SeedResult => f.write_str("Result RandomKey RandomSeedError"),
+            Self::RandomSeedError => f.write_str("RandomSeedError"),
             Self::Secret(inner) => write!(f, "Secret {}", inner.type_argument()),
             Self::Duration => f.write_str("Duration"),
             Self::Instant => f.write_str("Instant"),
@@ -205,11 +214,12 @@ pub(crate) enum Scalar {
         shape: Arc<[usize]>,
         cells: Arc<[Scalar]>,
     },
-    Utf8Result(Result<Arc<str>, usize>),
-    IoTextResult(Result<Arc<str>, IoError>),
-    IoUnitResult(Result<(), IoError>),
+    Option(Option<Arc<Scalar>>),
+    Result(Result<Arc<Scalar>, Arc<Scalar>>),
+    Utf8Error(usize),
+    IoError(IoError),
     RandomKey(KeyValue),
-    SeedResult(Result<KeyValue, RandomError>),
+    RandomSeedError(RandomError),
     Duration(Duration),
     Instant(Instant),
     Timestamp(Timestamp),
@@ -219,6 +229,10 @@ pub(crate) enum Scalar {
 }
 
 impl Scalar {
+    pub(super) fn ok(value: Self) -> Self {
+        Self::Result(Ok(value.into()))
+    }
+
     pub(super) fn order(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Self::Int(x), Self::Int(y)) => x.cmp(y),
@@ -286,16 +300,14 @@ impl fmt::Display for Scalar {
                 write_list(f, items.iter(), |f, (key, ())| Self::from(key).fmt(f))
             }
             Self::Dense { shape, cells } => write_dense(f, shape, &mut cells.iter()),
-            Self::Utf8Result(Ok(x)) => write!(f, "Ok({x:?})"),
-            Self::Utf8Result(Err(offset)) => write!(f, "Err(Utf8Error(byteOffset: {offset}))"),
-            Self::IoTextResult(Ok(text)) => write!(f, "Ok({text:?})"),
-            Self::IoUnitResult(Ok(())) => f.write_str("Ok(())"),
-            Self::IoTextResult(Err(error)) | Self::IoUnitResult(Err(error)) => {
-                write!(f, "Err({error})")
-            }
+            Self::Option(None) => f.write_str("None"),
+            Self::Option(Some(value)) => write!(f, "Some({value})"),
+            Self::Result(Ok(value)) => write!(f, "Ok({value})"),
+            Self::Result(Err(error)) => write!(f, "Err({error})"),
+            Self::Utf8Error(offset) => write!(f, "Utf8Error(byteOffset: {offset})"),
+            Self::IoError(error) => error.fmt(f),
             Self::RandomKey(key) => key.fmt(f),
-            Self::SeedResult(Ok(key)) => write!(f, "Ok({key})"),
-            Self::SeedResult(Err(error)) => write!(f, "Err({error:?})"),
+            Self::RandomSeedError(error) => write!(f, "{error:?}"),
             Self::Duration(duration) => write!(f, "Duration({}ns)", duration.as_nanos()),
             Self::Instant(_) => f.write_str("Instant"),
             Self::Timestamp(timestamp) => write!(f, "Timestamp({}ns)", timestamp.unix_nanos()),

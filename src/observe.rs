@@ -3,6 +3,7 @@
 pub mod arrays;
 pub mod collection;
 pub mod coverage;
+pub mod effects;
 pub mod events;
 pub mod export;
 pub mod output;

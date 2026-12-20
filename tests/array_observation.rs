@@ -1,7 +1,7 @@
 use std::{fs, process::Command};
 use tessera::{
     FailureClass,
-    composite::{NativePlan, Program},
+    composite::{ArrayRecord, InputGroup, NativePlan, Program, TensorLeaf},
     observe::{
         CapturePolicy, Classification, Grant, Mode,
         arrays::{
@@ -111,12 +111,26 @@ fn records_actual_product_fallback_and_empty_work() {
 #[test]
 fn records_first_failed_guard_including_terminal_boundary() {
     let plan = Program::parse(GUARD).unwrap();
+    let grouped = plan
+        .group_inputs(&InputGroup::Record(vec![(
+            "weight".into(),
+            InputGroup::Input("x".into()),
+        )]))
+        .unwrap();
     let mut recorder = recorder(8);
     for input in [&[1., 2.][..], &[1., 2., 3., 4., 5., 6.]] {
         let expected = plan.run_f32_with_failure(input, "", false);
         let result =
             plan.run_array_observed(ArrayInput::F32(input), "", Mode::Optimized, &mut recorder);
         assert_eq!(result, expected);
+        let value = ArrayRecord::Record(vec![(
+            "weight".into(),
+            ArrayRecord::Tensor(TensorLeaf {
+                shape: vec![input.len() / 2, 2],
+                values: input.to_vec(),
+            }),
+        )]);
+        assert_eq!(grouped.run_f32(&value), expected);
         let guard = recorder.records().last().unwrap();
         assert!(matches!(guard.site, ArraySite::Guard(_, _)));
         assert_eq!(guard.succeeded, result.is_ok());
@@ -373,4 +387,87 @@ fn observes_reuse_without_recounting_the_selected_work() {
             ),
         );
     }
+}
+
+#[test]
+fn observed_slice_and_compact_use_logical_elements_in_both_runtimes() {
+    let plan = Program::parse(
+        "f : Matrix Int m 3 → ⟨rows: Vec Int 3 ∥ columns: Vec Int 2 ∥ empty: Int⟩
+f(x) ←
+  rows ← x → sliceAxis 0 1 3
+  totals ← rows → sumAxis 0
+  columns ← rows → sliceAxis 1 1 3 → compact → sumAxis 0
+  empty ← rows → sliceAxis 0 2 2 → sum
+  ⟨rows: totals ∥ columns: columns ∥ empty: empty⟩",
+    )
+    .unwrap();
+    let mut recorder = recorder(16);
+    let input = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    let paths = [
+        ArrayPath::Direct,
+        ArrayPath::Direct,
+        ArrayPath::View,
+        ArrayPath::DenseReduction,
+        ArrayPath::View,
+        ArrayPath::Materialized,
+        ArrayPath::DenseReduction,
+        ArrayPath::View,
+        ArrayPath::Empty,
+    ];
+    let expected = "⟨rows: [11, 13, 15], columns: [13, 15], empty: 0⟩";
+    assert_eq!(
+        plan.run_array_observed(ArrayInput::Int(&input), "", Mode::Optimized, &mut recorder)
+            .as_deref(),
+        Ok(expected)
+    );
+    assert_eq!(
+        recorder
+            .records()
+            .iter()
+            .map(|r| r.path)
+            .collect::<Vec<_>>(),
+        paths
+    );
+    let failure = plan
+        .run_array_observed(
+            ArrayInput::Int(&input[..6]),
+            "",
+            Mode::Optimized,
+            &mut recorder,
+        )
+        .unwrap_err();
+    assert_eq!(failure.class, FailureClass::Bounds);
+    assert_eq!(failure.operation.as_deref(), Some("sliceAxis"));
+    assert_eq!(recorder.records().len(), 3);
+    assert_eq!(
+        recorder.records()[2].path,
+        ArrayPath::GuardRejected(ArrayGuard::ValidSliceRange)
+    );
+    assert_eq!(
+        recorder.records()[2].failure_class,
+        Some(FailureClass::Bounds)
+    );
+
+    compile_generated(
+        &plan.rust_array_observed(NativePlan::Auto).unwrap(),
+        &format!(
+            r#"
+            let input = {input:?};
+            let mut recorder = ArrayRecorder::for_public_metadata(16).unwrap();
+            let observed = kernel_dims_observed(&input, "", &mut recorder).unwrap();
+            assert_eq!(observed, {expected:?});
+            assert_eq!(observed, kernel_dims_checked(&input, "").unwrap());
+            let paths = recorder.records().iter().map(|r| r.path).collect::<Vec<_>>();
+            assert_eq!(paths, [{expected_paths}]);
+            let failure = kernel_dims_observed(&input[..6], "", &mut recorder).unwrap_err();
+            assert_eq!(failure.json(), kernel_dims_checked(&input[..6], "").unwrap_err().json());
+            assert!(failure.json().contains("\"operation\":\"sliceAxis\""));
+            assert_eq!(recorder.records().len(), 3);
+            let last = &recorder.records()[2];
+            assert_eq!(last.path, ArrayPath::GuardRejected(ArrayGuard::ValidSliceRange));
+            assert_eq!(last.failure_class, Some(FailureClass::Bounds));
+            "#,
+            expected_paths = paths.map(|path| format!("ArrayPath::{path:?}")).join(",")
+        ),
+    );
 }

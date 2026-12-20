@@ -1,0 +1,286 @@
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+use tessera::{FailureClass, composite::Program};
+
+#[test]
+fn options_and_results_are_first_class() {
+    let plan = Program::parse(
+        "f : Option Int × Result Int String → ⟨present: Option Int ∥ value: Int ∥ passed: Result Int String⟩\n\
+         f(opt, result) ← ⟨present: if isOk(result) then Some(3) else None ∥ value: getOr(opt, 9) ∥ passed: result⟩",
+    ).unwrap();
+    for (raw, expected) in [
+        (
+            r#"[{"some":5},{"ok":7}]"#,
+            "⟨present: Some(3), value: 5, passed: Ok(7)⟩",
+        ),
+        (
+            r#"[null,{"err":"missing"}]"#,
+            "⟨present: None, value: 9, passed: Err(\"missing\")⟩",
+        ),
+    ] {
+        assert_eq!(plan.run_scalars(raw, false).unwrap().0, expected);
+    }
+    let plan = Program::parse("f : Int → Int\nf(i) ← Some(i) → getOr(quotient(1, i))").unwrap();
+    assert_eq!(
+        plan.run_scalars("0", false).unwrap_err().class,
+        FailureClass::Arithmetic
+    );
+}
+
+#[test]
+fn propagation_is_scoped_and_keeps_checked_failure_separate() {
+    let plan = Program::parse(
+        "f : Result Int String → Result Bool String\n\
+         work(r) ←\n  x ← r?\n  Ok(quotient(10, x))\n\
+         f(r) ← Ok(isOk(work(r)))",
+    )
+    .unwrap();
+    assert_eq!(
+        plan.run_scalars(r#"[{"err":"stop"}]"#, false).unwrap().0,
+        "⟨result: Ok(false)⟩"
+    );
+    assert_eq!(
+        plan.run_scalars(r#"[{"ok":0}]"#, false).unwrap_err().class,
+        FailureClass::Arithmetic
+    );
+
+    let lazy = Program::parse(
+        "f : Result Int String → Result Int String\nf(r) ← if false then Ok(r?) else Ok(1)",
+    )
+    .unwrap();
+    assert_eq!(
+        lazy.run_scalars(r#"[{"err":"skip"}]"#, true)
+            .unwrap()
+            .0
+            .lines()
+            .last()
+            .unwrap(),
+        "⟨result: Ok(1)⟩"
+    );
+    for (source, diagnostic) in [
+        (
+            "f : Option Int → Result Int String\nf(opt) ← Ok(opt?)",
+            "handle Option explicitly",
+        ),
+        (
+            "f : Result Int String → Result Int Bool\nf(r) ← Ok(r?)",
+            "convert it with mapErr",
+        ),
+        (
+            "f : Result Int String → Int\nf(r) ← r?",
+            "needs an enclosing Result return",
+        ),
+        (
+            "f : Result Int String → Result Int String\nhelper(r) ← r?\nf(r) ← Ok(helper(r))",
+            "needs an enclosing Result return",
+        ),
+    ] {
+        let error = Program::parse(source).err().expect("expected diagnostic");
+        assert!(error.contains(diagnostic), "{error}");
+    }
+}
+
+#[test]
+fn map_err_runs_only_on_error_and_lambdas_own_their_returns() {
+    let plan = Program::parse(
+        "f : Result Int Int × Result Int String → Result Int (Result Int String)\n\
+         f(value, captured) ← value → mapErr(e ↦ Ok(quotient(10, e) + captured?))",
+    )
+    .unwrap();
+    for (raw, expected) in [
+        (r#"[{"ok":4},{"err":"unused"}]"#, "⟨result: Ok(4)⟩"),
+        (
+            r#"[{"err":2},{"err":"stop"}]"#,
+            "⟨result: Err(Err(\"stop\"))⟩",
+        ),
+        (r#"[{"err":2},{"ok":3}]"#, "⟨result: Err(Ok(8))⟩"),
+    ] {
+        assert_eq!(plan.run_scalars(raw, false).unwrap().0, expected);
+    }
+    assert_eq!(
+        plan.run_scalars(r#"[{"err":0},{"ok":3}]"#, false)
+            .unwrap_err()
+            .class,
+        FailureClass::Arithmetic
+    );
+}
+
+#[test]
+fn result_callbacks_accept_partial_applications_and_keep_caller_propagation() {
+    let plan = Program::parse(
+        "f : Result Int Int × Result Int Int → Result Int Int\n\
+         convert(base, error) ← base - error\n\
+         f(value, captured) ←\n  \
+           mapper ← convert(captured?)\n  \
+           value → mapErr(mapper)",
+    )
+    .unwrap();
+    for (raw, expected) in [
+        (r#"[{"err":2},{"ok":10}]"#, "⟨result: Err(8)⟩"),
+        (r#"[{"ok":4},{"err":11}]"#, "⟨result: Err(11)⟩"),
+    ] {
+        assert_eq!(plan.run_scalars(raw, false).unwrap().0, expected);
+    }
+    let plan = Program::parse(
+        "f : Int → Result Int Int\n\
+         apply(g, x) ← x → g\n\
+         f(x) ← apply(Ok, x)",
+    )
+    .unwrap();
+    assert_eq!(plan.run_scalars("4", false).unwrap().0, "⟨result: Ok(4)⟩");
+}
+
+#[test]
+fn try_fold_keeps_order_and_stops_on_its_first_error() {
+    let plan = Program::parse(
+        "f : Seq Int → ⟨success: Bool ∥ folded: Result Int String⟩\n\
+         validate(x) ← if x = 0 then Err(\"zero\") else Ok(x)\n\
+         f(xs) ←\n  folded ← xs → tryFold((s,x) ↦ Ok(quotient(s, validate(x)?)), 100)\n  ⟨success: isOk(folded) ∥ folded: folded⟩",
+    ).unwrap();
+    for (raw, expected) in [
+        ("[[2,5]]", "⟨success: true, folded: Ok(10)⟩"),
+        ("[[]]", "⟨success: true, folded: Ok(100)⟩"),
+        ("[[2,0,1]]", "⟨success: false, folded: Err(\"zero\")⟩"),
+    ] {
+        assert_eq!(plan.run_scalars(raw, false).unwrap().0, expected);
+    }
+    let named = Program::parse(
+        "f : Seq Int → Result Int String\n\
+         step(s,x) ← if x < 0 then Err(\"negative\") else Ok(s + quotient(10, x))\n\
+         f(xs) ← tryFold(step, 0, xs)",
+    )
+    .unwrap();
+    assert_eq!(
+        named.run_scalars("[[-1,0]]", false).unwrap().0,
+        "⟨result: Err(\"negative\")⟩"
+    );
+    assert_eq!(
+        named.run_scalars("[[0,-1]]", false).unwrap_err().class,
+        FailureClass::Arithmetic
+    );
+    assert!(
+        Program::parse(
+            "f : Seq Int → Result Int String\nf(xs) ← xs → tryFold((s,x) ↦ Ok(\"invalid\"), 0)"
+        )
+        .err()
+        .unwrap()
+        .contains("preserve state type")
+    );
+    let dense = Program::parse(
+        "f : Vec Int _ → Result Int Int\n\
+         f(xs) ← xs → tryFold((s,x) ↦ if x < 0 then Err(x) else Ok(s + x), 0)",
+    )
+    .unwrap();
+    assert_eq!(
+        dense.run_scalars("[[3,4]]", false).unwrap().0,
+        "⟨result: Ok(7)⟩"
+    );
+}
+
+#[test]
+fn dropping_a_result_warns_and_explicit_discard_is_typed() {
+    let plan = Program::parse(
+        "f : Int → Int\n\
+         f(x) ←\n  unused ← Ok(x)\n  _ ← Err(x)\n  _ ← discard(Err(x))\n  x",
+    )
+    .unwrap();
+    let (_, warnings) = plan.run_scalars("3", false).unwrap();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings[0].contains("unused Result in 'unused'"),
+        "{warnings:?}"
+    );
+    assert!(warnings[1].contains("unused Result in '_'"), "{warnings:?}");
+    assert!(
+        Program::parse("f : Int → Unit\nf(x) ← discard(x)")
+            .err()
+            .unwrap()
+            .contains("discard does not accept Int")
+    );
+}
+
+#[test]
+fn cli_reports_returned_err_and_keeps_holes_distinct() {
+    let run = |command, input: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args([
+                command,
+                "tests/fixtures/result-boundaries.tes",
+                "-",
+                "--json",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let good = run("run", "[[206,187]]");
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    assert!(String::from_utf8_lossy(&good.stdout).contains("Ok(1)"));
+    let bad = run("run", "[[255]]");
+    assert!(!bad.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&bad.stderr).unwrap();
+    assert_eq!(error["class"], "returned_error", "{error}");
+    assert_eq!(
+        error["message"],
+        "entry returned Err(Decode(Utf8Error(byteOffset: 0)))"
+    );
+    assert!(run("inspect", "[[255]]").status.success());
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hole.tes");
+    std::fs::write(&path, "main(x) : Int → Result Int String ← ?\n").unwrap();
+    let hole = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("run")
+        .arg(path)
+        .arg("--json")
+        .output()
+        .unwrap();
+    let error: serde_json::Value = serde_json::from_slice(&hole.stderr).unwrap();
+    assert_eq!(error["class"], "missing_implementation", "{error}");
+}
+
+#[test]
+fn ordered_provider_path_preserves_effects_before_propagation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("effects.tes");
+    std::fs::write(
+        &path,
+        "use std.io (print)\n\
+         main(bytes) : Bytes → Result String Utf8Error ←\n  \
+           _ ← print(\"before\")\n  \
+           text ← bytes → decodeUtf8?\n  \
+           _ ← print(\"after\")\n  \
+           Ok(text)\n",
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("run")
+        .arg(path)
+        .args(["-", "--stdout", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"[[255]]").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "before\n");
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["class"], "returned_error", "{error}");
+}

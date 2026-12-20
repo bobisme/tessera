@@ -1,0 +1,3 @@
+use std.fs (tryReadText)
+
+main(path) : String → Result String IOError ← tryReadText(path)

@@ -13,6 +13,7 @@ use crate::{
         Capability, EffectBindings, EffectGrants, EffectProvider, IoError, Linked, OrderedPlan,
         ProviderError, VirtualProvider,
     },
+    observe::effects::{Attempts, Clock, EffectTrace, Kind},
     random::{Distribution, Key, RandomError, SimulationStreams},
 };
 
@@ -191,7 +192,7 @@ pub struct World {
     environment: BTreeMap<String, String>,
     tick: u64,
     wall_at_zero: i128,
-    timers: BTreeSet<Timer>,
+    timers: BTreeMap<Timer, Option<u64>>,
     timer_ordinals: BTreeMap<u64, u64>,
     streams: SimulationStreams,
     budgets: Budgets,
@@ -202,10 +203,36 @@ pub struct World {
     transitions: Vec<Transition>,
     invariants: Vec<Invariant>,
     violation: Option<Violation>,
+    trace: Option<EffectTrace>,
 }
 
 impl World {
     pub fn new(config: Config) -> Self {
+        Self::build(config, None)
+    }
+
+    /// Attach an independently authorized recorder for this world's lifetime.
+    pub fn new_observed(config: Config, trace: EffectTrace) -> Self {
+        Self::build(config, Some(trace))
+    }
+
+    pub fn effect_trace(&self) -> Option<&EffectTrace> {
+        self.trace.as_ref()
+    }
+
+    pub fn acknowledge_effect_trace(&mut self, count: usize) {
+        if let Some(trace) = &mut self.trace {
+            trace.acknowledge(count);
+        }
+    }
+
+    pub fn effect_trace_sink_failed(&mut self) {
+        if let Some(trace) = &mut self.trace {
+            trace.sink_failed();
+        }
+    }
+
+    fn build(config: Config, trace: Option<EffectTrace>) -> Self {
         let streams = SimulationStreams::new(&Key::new(config.seed));
         let mut virtual_provider = config
             .files
@@ -223,7 +250,7 @@ impl World {
             environment: config.environment,
             tick: 0,
             wall_at_zero: i128::from(config.epoch),
-            timers: BTreeSet::new(),
+            timers: BTreeMap::new(),
             timer_ordinals: BTreeMap::new(),
             streams,
             budgets: config.budgets,
@@ -234,6 +261,7 @@ impl World {
             transitions: Vec::new(),
             invariants: Vec::new(),
             violation: None,
+            trace,
         }
     }
 
@@ -296,9 +324,15 @@ impl World {
         delegated: &EffectGrants,
     ) -> Outcome<(String, Vec<String>)> {
         self.check_running()?;
+        let mut trace = self.trace.take();
+        let tick = self.tick;
         let mut provider = WorldProvider(self, TaskId::ROOT);
         let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated);
+        if let Some(trace) = &mut trace {
+            bindings = bindings.with_trace(trace).at_virtual_tick(tick);
+        }
         let result = plan.run_entry(raw, inspect, &mut bindings);
+        self.trace = trace;
         // The typed limit came from this world, not from an application's
         // independent ResourceLimit failure or its returned I/O error.
         self.check_running()?;
@@ -314,8 +348,15 @@ impl World {
         delegated: &EffectGrants,
     ) -> Outcome<Result<Key, RandomError>> {
         self.check_running()?;
+        let mut trace = self.trace.take();
+        let tick = self.tick;
         let mut provider = WorldProvider(self, TaskId::ROOT);
-        let result = EffectBindings::new(&mut provider, operator, package, delegated).system_seed();
+        let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated);
+        if let Some(trace) = &mut trace {
+            bindings = bindings.with_trace(trace).at_virtual_tick(tick);
+        }
+        let result = bindings.system_seed();
+        self.trace = trace;
         self.check_running()?;
         result.map_err(Stop::Failed)
     }
@@ -379,7 +420,10 @@ impl World {
             ordinal,
         };
         self.timer_ordinals.insert(source, next);
-        self.timers.insert(timer);
+        let enqueue = self.trace.as_mut().and_then(|trace| {
+            trace.record(Clock::VirtualNanoseconds(self.tick), Kind::TimerEnqueued)
+        });
+        self.timers.insert(timer, enqueue);
         Ok(timer)
     }
 
@@ -387,7 +431,7 @@ impl World {
     /// its entire timer batch in stable order. Budget rejection is atomic.
     pub fn advance_to_next_timer(&mut self) -> Outcome<Vec<Timer>> {
         self.check_running()?;
-        let Some(first) = self.timers.first() else {
+        let Some((first, _)) = self.timers.first_key_value() else {
             return Ok(Vec::new());
         };
         let tick = first.tick;
@@ -399,14 +443,21 @@ impl World {
         }
         let batch: Vec<_> = self
             .timers
-            .iter()
+            .keys()
             .copied()
             .take_while(|t| t.tick == tick)
             .collect();
         self.charge_events(batch.len())?;
         self.tick = tick;
         for timer in &batch {
-            self.timers.remove(timer);
+            if let Some(Some(enqueue)) = self.timers.remove(timer)
+                && let Some(trace) = &mut self.trace
+            {
+                trace.record(
+                    Clock::VirtualNanoseconds(tick),
+                    Kind::TimerDelivered { enqueue },
+                );
+            }
         }
         Ok(batch)
     }
@@ -520,6 +571,7 @@ impl WorldProvider<'_> {
     fn dispatch_io<T>(
         &mut self,
         operation: Operation,
+        attempts: Option<&mut Attempts<'_>>,
         apply: impl FnOnce(&mut VirtualProvider) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
         let Self(world, task) = self;
@@ -533,9 +585,13 @@ impl WorldProvider<'_> {
                 .remove(&occurrence)
                 .map(|error| (occurrence, error))
         });
-        let result = match fault {
+        let attempt = || match fault {
             Some((_, error)) => Err(error.into()),
             None => apply(&mut world.virtual_provider),
+        };
+        let result = match attempts {
+            Some(attempts) => attempts.io(attempt, !matches!(key.1, Operation::ReadText(_))),
+            None => attempt(),
         };
         let outcome = match &result {
             Ok(_) => OperationOutcome::Ok,
@@ -584,9 +640,17 @@ impl EffectProvider for WorldProvider<'_> {
         true
     }
 
-    fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
+    // All calls into this private provider go through EffectBindings.
+    // Keep the model attempt inside the budget and before invariant checks.
+    fn system_seed_with_attempts(
+        &mut self,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<Result<u64, RandomError>, ExecutionFailure> {
         self.0.charge_events(1).map_err(interpreter_stop)?;
-        let result = self.0.virtual_provider.system_seed();
+        let result = match attempts {
+            Some(attempts) => attempts.seed(|| self.0.virtual_provider.system_seed()),
+            None => self.0.virtual_provider.system_seed(),
+        };
         let outcome = match &result {
             Ok(Ok(_)) => OperationOutcome::Ok,
             Ok(Err(error)) => OperationOutcome::RandomError(*error),
@@ -597,28 +661,47 @@ impl EffectProvider for WorldProvider<'_> {
         result
     }
 
-    fn read_text(&mut self, path: &str) -> Result<String, ProviderError> {
-        self.dispatch_io(Operation::ReadText(path.into()), |provider| {
+    fn read_text_with_attempts(
+        &mut self,
+        path: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<String, ProviderError> {
+        self.dispatch_io(Operation::ReadText(path.into()), attempts, |provider| {
             provider.read_text(path)
         })
     }
 
-    fn write_text(&mut self, path: &str, text: &str) -> Result<(), ProviderError> {
-        self.dispatch_io(Operation::WriteText(path.into()), |provider| {
+    fn write_text_with_attempts(
+        &mut self,
+        path: &str,
+        text: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        self.dispatch_io(Operation::WriteText(path.into()), attempts, |provider| {
             provider.write_text(path, text)
         })
     }
 
-    fn print(&mut self, text: &str) -> Result<(), ProviderError> {
-        self.dispatch_io(Operation::Stdout, |provider| provider.print(text))
+    fn print_with_attempts(
+        &mut self,
+        text: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        self.dispatch_io(Operation::Stdout, attempts, |provider| provider.print(text))
     }
 
-    fn rename(&mut self, source: &str, destination: &str) -> Result<(), ProviderError> {
+    fn rename_with_attempts(
+        &mut self,
+        source: &str,
+        destination: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
         self.dispatch_io(
             Operation::Rename {
                 source: source.into(),
                 destination: destination.into(),
             },
+            attempts,
             |provider| provider.rename(source, destination),
         )
     }

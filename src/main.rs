@@ -47,6 +47,20 @@ fn check_sources(
         let text = tessera::modules::production_source(&text);
         if !tessera::modules::has_interface(&text) && !has_main(&text) {
             standalone_warnings(file, &text);
+            if tessera::composite::Program::uses_typed_scalars(&text) {
+                if require_entry {
+                    return Err(format!(
+                        "{path}: sample or comparison checking is unsupported for composite graphs"
+                    ));
+                }
+                let program = tessera::composite::Program::parse(&text)
+                    .map_err(|e| format!("{path}: {e}"))?;
+                for lint in program.scalar_lints() {
+                    eprintln!("{path}: {}", lint.replacen(":", ": warning:", 1));
+                }
+                println!("{path}: type checked; no proof for composite graph");
+                return Ok(());
+            }
             let graph = tessera::parse(&text).map_err(|e| format!("{path}: {e}"))?;
             warn_confusables(file, &tessera::names::confusables(&text));
             let edition = tessera::modules::supported_edition(
@@ -144,7 +158,10 @@ fn check_project(
                 continue;
             }
             let linked = project.link_definition(source, def)?;
-            if linked.ordered_plan()?.is_some() {
+            if let Some(plan) = linked.ordered_plan()? {
+                for lint in plan.lints() {
+                    eprintln!("{}", linked.diagnostic(lint.replacen(":", ": warning:", 1)));
+                }
                 if selected && require_entry {
                     return Err(format!(
                         "{label}: sample or comparison checking requires an explicit host provider"
@@ -159,9 +176,12 @@ fn check_project(
                 || !tessera::report_header(&linked.source)
                     && tessera::composite::Program::uses_extensions(&linked.source)
             {
-                linked
+                let program = linked
                     .composite_program_with_failure()
                     .map_err(|e| format!("{label}: {}", linked.execution_failure(e)))?;
+                for lint in program.scalar_lints() {
+                    eprintln!("{}", linked.diagnostic(lint.replacen(":", ": warning:", 1)));
+                }
                 if selected && require_entry {
                     return Err(format!(
                         "{label}: sample or comparison checking is unsupported for composite graphs"
@@ -1112,6 +1132,8 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
     }
 }
 
+const CODEC_USAGE: &str = "usage: tessera codec (encode|decode) PATH TYPE [INPUT|-]";
+
 fn execute(
     mut args: Vec<String>,
     json_failure: bool,
@@ -1157,6 +1179,38 @@ fn execute(
             consumer.as_ref(),
         )?;
         return Ok(serde_json::to_string_pretty(&review).map_err(|e| e.to_string())?);
+    }
+    if args.first().is_some_and(|s| s == "codec") {
+        use std::io::Read;
+        use tessera::modules::codec::MAX_INPUT_BYTES;
+        let [_, verb, path, name, tail @ ..] = args.as_slice() else {
+            return Err(CODEC_USAGE.into());
+        };
+        let input = match tail {
+            [] => "-",
+            [file] => file,
+            _ => return Err(CODEC_USAGE.into()),
+        };
+        if !matches!(verb.as_str(), "encode" | "decode") {
+            return Err(CODEC_USAGE.into());
+        }
+        let project = tessera::modules::Project::interface(path)?;
+        let item = project.interface_item(&project.workspace.entry, name, false, false)?;
+        let schema = item.codec.ok_or("no public codec for this declaration")?;
+        let mut raw = String::new();
+        let limit = MAX_INPUT_BYTES as u64 + 1;
+        if input == "-" {
+            io::stdin().lock().take(limit).read_to_string(&mut raw)
+        } else {
+            fs::File::open(input).and_then(|file| file.take(limit).read_to_string(&mut raw))
+        }
+        .map_err(|_| "cannot read codec input as UTF-8")?;
+        let value = if verb == "encode" {
+            schema.encode_json(&raw)?
+        } else {
+            schema.decode_json(&raw)?
+        };
+        return Ok(value.to_string());
     }
     if args.first().is_some_and(|s| s == "case") {
         return Ok(case_cli::run(&args[1..])?);
@@ -1357,7 +1411,7 @@ fn execute(
         "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n         --dictionary-source includes fingerprints; use only with public sources\n       tessera events check FILE"
     );
     let help = format!(
-        "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       {}",
+        "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       {CODEC_USAGE}\n       {}",
         migration_cli::USAGE
     );
     let help = format!(
@@ -1643,9 +1697,12 @@ fn execute_source(
                     fs::read_to_string(file)
                 }
                 .map_err(|e| format!("input {file}: {e}"))?;
-                let (output, warnings) = mixed
-                    .run_scalars(&raw, cmd == "inspect")
-                    .map_err(|e| linked.execution_failure(e))?;
+                let run = if cmd == "run" && linked.is_main() {
+                    mixed.run_scalar_entry(&raw)
+                } else {
+                    mixed.run_scalars(&raw, cmd == "inspect")
+                };
+                let (output, warnings) = run.map_err(|e| linked.execution_failure(e))?;
                 for warning in warnings {
                     eprintln!(
                         "{}",

@@ -302,15 +302,18 @@ fn sorted_json(value: &Scalar) -> Value {
             "shape": shape.as_ref(),
             "cells": cells.iter().map(sorted_json).collect::<Vec<_>>(),
         }),
-        Utf8Result(Ok(s)) => json!({"ok": s.as_ref()}),
-        Utf8Result(Err(offset)) => json!({"byteOffset": offset}),
-        IoTextResult(Ok(s)) => json!({"ok": s.as_ref()}),
-        IoUnitResult(Ok(())) => json!({"ok": null}),
-        IoTextResult(Err(e)) | IoUnitResult(Err(e)) => json!({"err": e.code()}),
+        Option(None) => Value::Null,
+        Option(Some(value)) => json!({"some": sorted_json(value)}),
+        Result(Ok(value)) => json!({"ok": sorted_json(value)}),
+        Result(Err(error)) => match error.as_ref() {
+            Utf8Error(offset) => json!({"byteOffset": offset}),
+            _ => json!({"err": sorted_json(error)}),
+        },
+        Utf8Error(offset) => json!({"byteOffset": offset}),
+        IoError(error) => json!(error.code()),
         Variant(..) => unreachable!("nominal values have no sorted JSON representation"),
         RandomKey(key) => json!(key.0.as_ref()),
-        SeedResult(Ok(key)) => json!({"ok": key.0.as_ref()}),
-        SeedResult(Err(error)) => json!({"err": error}),
+        RandomSeedError(error) => json!(error),
         Duration(value) => json!(value.as_nanos()),
         Timestamp(value) => json!(value.unix_nanos()),
         Instant(_) => unreachable!("instants do not have a JSON representation"),
@@ -336,8 +339,12 @@ fn sorted_json(value: &Scalar) -> Value {
 fn json_compatible(kind: &Kind) -> bool {
     match kind {
         Kind::Instant | Kind::Nominal(_) => false,
-        Kind::Map(key, value) => json_compatible(key) && json_compatible(value),
-        Kind::Seq(item) | Kind::Set(item) | Kind::Dense(item, _) => json_compatible(item),
+        Kind::Map(key, value) | Kind::Result(key, value) => {
+            json_compatible(key) && json_compatible(value)
+        }
+        Kind::Seq(item) | Kind::Set(item) | Kind::Dense(item, _) | Kind::Option(item) => {
+            json_compatible(item)
+        }
         Kind::Tuple(items) => items.iter().all(json_compatible),
         Kind::Record(fields) => fields.iter().all(|(_, kind)| json_compatible(kind)),
         _ => true,

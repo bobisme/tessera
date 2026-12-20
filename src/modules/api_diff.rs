@@ -97,6 +97,13 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
             let name = format!("{prefix}{local}");
             let item = project.interface_item(root, &name, false, true)?;
             let mut facts = Facts::new();
+            if let Some(codec) = item.codec {
+                // Compare the wire layout without declaration locations or
+                // alias spellings, which are documentation provenance.
+                facts.insert("codec_format", vec![codec.format().into()]);
+                facts.insert("codec_version", vec![codec.version().to_string()]);
+                facts.insert("codec_layout", vec![codec.layout()]);
+            }
             let mut case_names = BTreeSet::new();
             let kind = match item.declaration {
                 Declaration::Namespace => {
@@ -369,6 +376,7 @@ pub fn compare(old: &Project, new: &Project, consumer: Option<&Project>) -> Resu
                         "ensures" if x.iter().all(|v| y.contains(v)) => EvidenceRequired,
                         "effects" | "failures" if y.iter().all(|v| x.contains(v)) => Risk::Review,
                         "implementation" if y == ["present"] => EvidenceRequired,
+                        "codec_format" | "codec_version" | "codec_layout" if x.is_empty() => Added,
                         _ => PotentiallyBreaking,
                     };
                     deltas.push((aspect, risk, x, y));
@@ -434,7 +442,7 @@ pub fn compare(old: &Project, new: &Project, consumer: Option<&Project>) -> Resu
         limitations: vec![
             "Structural review only; no implication, behavior or compatibility proof.",
             "The match review rechecks added and removed case names in type-checked consumer scalar definitions. It skips unavailable bodies and does not recompile the consumer against the new library.",
-            "Serialized schemas are not checked.",
+            "Wire review covers declared public codec schemas; it cannot infer formats implemented by library code.",
             "Consumer references are candidates by resolved target; aliases may share a target.",
         ],
     })

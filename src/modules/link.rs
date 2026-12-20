@@ -112,6 +112,10 @@ impl OrderedPlan<'_> {
         self.scalar.first_intrinsic()
     }
 
+    pub fn lints(&self) -> &[String] {
+        self.scalar.lints()
+    }
+
     /// Check all possible operations before reading launcher input or dispatching.
     pub fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         self.scalar
@@ -129,7 +133,7 @@ impl OrderedPlan<'_> {
         self.execute(raw, inspect, bindings, false, false)
     }
 
-    /// Execute as a launcher entry: a returned top-level host `Err` is an
+    /// Execute as a launcher entry: a returned top-level `Err` is an
     /// unsuccessful exit. Earlier host actions remain committed.
     pub fn run_entry(
         &self,
@@ -253,6 +257,10 @@ impl Linked {
 
     pub fn requires_linked_scalars(&self) -> bool {
         self.linked_types.is_some()
+    }
+
+    pub fn is_main(&self) -> bool {
+        self.entry_name.as_deref() == Some("main")
     }
 
     pub(super) fn has_host_calls(&self) -> bool {
@@ -853,6 +861,7 @@ impl Project {
                 && def.vector_signature()?.is_none()
                 && ((target != &start
                     && !array_helper(def)
+                    && !scalar_signature
                     && !product_input
                     && def.integer_vector()?.is_none())
                     || def.spec.is_some())
@@ -873,6 +882,7 @@ impl Project {
             }
             if def.parameters.as_ref().is_some_and(|p| p.len() > 1)
                 && !(array_signature && target == &start)
+                && !scalar_signature
                 && !(target != &start && def.signature.is_empty())
                 && !array_helper(def)
             {
@@ -907,7 +917,7 @@ impl Project {
             .enumerate()
             .map(|(i, t)| (t, format!("{prefix}{i}")))
             .collect();
-        let linked_types = if linked_scalar {
+        let linked_types = if scalar_signature {
             let mut types = LinkedTypes {
                 names: if nominal {
                     self.classified_nominals(&names)?
@@ -1106,7 +1116,7 @@ impl Project {
                 }
             }
         }
-        if completions || linked_scalar {
+        if completions || scalar_signature {
             return Ok(out);
         }
         let typed_helpers: Vec<_> = order

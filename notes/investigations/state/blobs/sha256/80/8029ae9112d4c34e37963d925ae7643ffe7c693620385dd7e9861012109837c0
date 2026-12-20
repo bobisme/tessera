@@ -1,0 +1,7 @@
+workload	mode	pairs	off_ns/call	on_ns/call	ratio	lo95	hi95	off_p99_ns	on_p99_ns	on_setup_ns	drain_ns	retained/batch	unsampled/batch	capacity_drops/batch	rate_drops/batch
+warm-4k	sampled	30	2918.4	2920.0	1.0008	0.9938	1.0057	4057	3455	80	30	16	396	0	0
+warm-4k	detail	30	2880.8	2978.0	1.0346	1.0242	1.0397	4416	4367	85	541	1600	0	0	0
+warm-4k	stalled	30	2936.2	3014.4	1.0333	1.0212	1.0378	4376	4357	90	20	32	0	1568	0
+missing	sampled	30	635.2	638.7	1.0045	1.0027	1.0164	932	951	70	30	12	396	0	0
+missing	detail	30	634.7	717.9	1.1277	1.1246	1.1404	791	1072	70	450	1200	0	0	0
+missing	stalled	30	634.5	710.0	1.1186	1.1170	1.1275	671	952	70	20	32	0	1168	0

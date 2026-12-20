@@ -47,6 +47,8 @@ pub struct Resolved {
     pub bindings: BTreeMap<String, Binding>,
     pub references: BTreeMap<String, Vec<Reference>>,
     pub effects: BTreeMap<String, super::EffectSummary>,
+    #[serde(skip)]
+    pub(super) codecs: BTreeMap<String, super::codec::Schema>,
     pub warnings: Vec<Warning>,
 }
 
@@ -747,6 +749,7 @@ impl Project {
             bindings: BTreeMap::new(),
             references: BTreeMap::new(),
             effects: BTreeMap::new(),
+            codecs: BTreeMap::new(),
             warnings: vec![],
         };
         for index in 0..consumer.module.imports.len() {
@@ -813,6 +816,7 @@ impl Project {
             bindings: BTreeMap::new(),
             references: BTreeMap::new(),
             effects: BTreeMap::new(),
+            codecs: BTreeMap::new(),
             warnings: prelude_warnings(&production),
         };
         for index in 0..resolved.module.definitions.len() {
@@ -867,7 +871,9 @@ impl Project {
             for alias in def.type_parts() {
                 for path in super::aliases::type_paths(alias) {
                     if resolved.bindings.contains_key(&path[0].text)
-                        && let Some(reference) = self.resolve_reference(&resolved, &path)?
+                        && let Some(reference) = self
+                            .resolve_reference(&resolved, &path)
+                            .map_err(|error| super::codec::with_request(error.into(), file, def))?
                     {
                         let target = &reference.target;
                         let declaration = if target.module == resolved.module.file {
@@ -880,10 +886,14 @@ impl Project {
                             self.definition(target)
                         };
                         if declaration.is_none_or(|d| d.type_alias.is_none()) {
-                            return Err(format!(
-                                "{}: '{}' is not a type alias",
-                                location(file, &reference.site),
-                                reference.site.text
+                            return Err(super::codec::with_request(
+                                format!(
+                                    "{}: '{}' is not a type alias",
+                                    location(file, &reference.site),
+                                    reference.site.text
+                                ),
+                                file,
+                                def,
                             ));
                         }
                         if def.variant.is_none() && declaration.unwrap().variant.is_none() {
@@ -927,6 +937,8 @@ impl Project {
             sources.insert(file.to_owned(), text);
         }
         self.files.insert(file.to_owned(), resolved);
+        let codecs = self.derive_codecs(file)?;
+        self.files.get_mut(file).unwrap().codecs = codecs;
         self.validate_public_types(file)?;
         self.validate_variant_cycles(file)?;
         self.validate_variant_payloads(file)?;

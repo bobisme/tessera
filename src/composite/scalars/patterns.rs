@@ -15,12 +15,67 @@ pub(crate) enum Pattern {
     Tuple(Vec<Self>),
     Record(Vec<(String, Self)>),
     Case(Constructor, Vec<Self>),
+    Sum(SumCase, Vec<Self>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SumCase {
+    None,
+    Some,
+    Ok,
+    Err,
+}
+
+impl SumCase {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "None" => Self::None,
+            "Some" => Self::Some,
+            "Ok" => Self::Ok,
+            "Err" => Self::Err,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Some => "Some",
+            Self::Ok => "Ok",
+            Self::Err => "Err",
+        }
+    }
+
+    pub(crate) fn arity(self) -> usize {
+        usize::from(self != Self::None)
+    }
+
+    fn payload(self, ty: &Kind) -> Option<Option<&Kind>> {
+        Some(match (self, ty) {
+            (Self::None, Kind::Option(_)) => None,
+            (Self::Some, Kind::Option(kind))
+            | (Self::Ok, Kind::Result(kind, _))
+            | (Self::Err, Kind::Result(_, kind)) => Some(kind),
+            _ => return None,
+        })
+    }
+
+    fn value(self, scalar: &Scalar) -> Option<Option<&Scalar>> {
+        Some(match (self, scalar) {
+            (Self::None, Scalar::Option(None)) => None,
+            (Self::Some, Scalar::Option(Some(value)))
+            | (Self::Ok, Scalar::Result(Ok(value)))
+            | (Self::Err, Scalar::Result(Err(value))) => Some(value),
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) enum Projection {
     Field(String),
     Payload(Constructor, usize),
+    SumPayload(SumCase),
 }
 
 impl Projection {
@@ -40,6 +95,11 @@ impl Projection {
                 }
                 Ok(Kind::parse_at(&ctor.payload[*index], 0, names).unwrap())
             }
+            Self::SumPayload(case) => case
+                .payload(subject)
+                .flatten()
+                .cloned()
+                .ok_or_else(|| format!("pattern {} cannot match {subject}", case.name())),
         }
     }
 
@@ -48,6 +108,10 @@ impl Projection {
             (Self::Field(key), Scalar::Tuple(items)) => &items[ty.field(key).unwrap().0],
             (Self::Field(key), Scalar::Record(items)) => &items[ty.field(key).unwrap().0].1,
             (Self::Payload(_, i), Scalar::Variant(_, _, items)) => &items[*i],
+            (Self::SumPayload(case), subject) => case
+                .value(subject)
+                .flatten()
+                .expect("sum payload is projected only after its pattern matches"),
             _ => unreachable!("projection runs only after its pattern matches"),
         }
     }
@@ -61,6 +125,7 @@ impl Pattern {
                     || items.iter().any(|p| p.uses_removed_case(delta))
             }
             Self::Tuple(items) => items.iter().any(|p| p.uses_removed_case(delta)),
+            Self::Sum(_, items) => items.iter().any(|p| p.uses_removed_case(delta)),
             Self::Record(fields) => fields.iter().any(|(_, p)| p.uses_removed_case(delta)),
             _ => false,
         }
@@ -89,6 +154,12 @@ impl Pattern {
             (Self::Case(ctor, items), Kind::Nominal(id)) if &ctor.nominal == id => {
                 (items.iter().collect(), payload(ctor, &types.names))
             }
+            (Self::Sum(case, items), ty) => {
+                let kind = case
+                    .payload(ty)
+                    .ok_or_else(|| format!("pattern {} cannot match {ty}", case.name()))?;
+                (items.iter().collect(), kind.into_iter().cloned().collect())
+            }
             _ => return Err(format!("pattern does not match subject type {ty}")),
         };
         if patterns.len() != kinds.len() {
@@ -113,6 +184,12 @@ impl Pattern {
                     && ctor.case.as_str() == case.as_ref()
                     && all(patterns.iter(), items)
             }
+            (Self::Sum(case, patterns), value) => case.value(value).is_some_and(|payload| {
+                patterns
+                    .iter()
+                    .zip(payload)
+                    .all(|(pattern, value)| pattern.matches(value))
+            }),
             (Self::Tuple(patterns), Scalar::Tuple(items)) => all(patterns.iter(), items),
             (Self::Record(patterns), Scalar::Record(items)) => patterns
                 .iter()
@@ -176,6 +253,7 @@ enum Head {
     Tuple,
     Record(Vec<String>),
     Case(String),
+    Sum(SumCase),
 }
 
 impl Head {
@@ -190,6 +268,7 @@ impl Head {
             (Self::Case(name), Pattern::Case(ctor, items)) if name == &ctor.case => {
                 items.iter().collect()
             }
+            (Self::Sum(a), Pattern::Sum(b, items)) if a == b => items.iter().collect(),
             _ => return None,
         })
     }
@@ -211,6 +290,8 @@ impl Head {
             ),
             Self::Case(name) if fields.is_empty() => name.clone(),
             Self::Case(name) => format!("{name}({})", fields.join(", ")),
+            Self::Sum(case) if fields.is_empty() => case.name().into(),
+            Self::Sum(case) => format!("{}({})", case.name(), fields.join(", ")),
         }
     }
 }
@@ -235,6 +316,15 @@ impl Space<'_> {
         patterns: impl Iterator<Item = &'a Pattern>,
     ) -> Vec<(Head, Vec<Kind>)> {
         match ty {
+            Kind::Bottom => vec![],
+            Kind::Option(el) => vec![
+                (Head::Sum(SumCase::None), vec![]),
+                (Head::Sum(SumCase::Some), vec![el.as_ref().clone()]),
+            ],
+            Kind::Result(ok, err) => vec![
+                (Head::Sum(SumCase::Ok), vec![ok.as_ref().clone()]),
+                (Head::Sum(SumCase::Err), vec![err.as_ref().clone()]),
+            ],
             Kind::Bool => vec![(Head::Bool(false), vec![]), (Head::Bool(true), vec![])],
             Kind::Int(range) => {
                 let (min, max) = range.unwrap_or((i64::MIN, i64::MAX));

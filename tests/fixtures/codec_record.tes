@@ -1,0 +1,7 @@
+pub type Details ← ⟨active: Bool ∥ note: String⟩
+
+## A public record with a versioned wire layout.
+pub type Entry ← ⟨last: Int ∥ first: Details ∥ point: (Real, Unit)⟩
+  codec 3
+
+pub repeat(codec) : Entry → Entry ← codec

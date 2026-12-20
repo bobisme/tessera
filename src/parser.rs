@@ -1,4 +1,4 @@
-use super::composite::scalars::{Block, Interpolation, ScalarOp, TextOp, Unary};
+use super::composite::scalars::{Block, Interpolation, ScalarOp, Sum, TextOp, Unary};
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 use crate::modules::HostOp;
@@ -90,6 +90,9 @@ struct Parser<'a> {
     array_failure: Option<crate::ExecutionFailure>,
     scalars: Option<usize>,
     scalar_ops: Vec<ScalarOp>,
+    scalar_propagates: bool,
+    scalar_scoped: bool,
+    scalar_bindings: Vec<ScalarBinding>,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
     linked_types: Option<&'a LinkedTypes>,
     test: Option<testing::Lowering<'a>>,
@@ -110,6 +113,18 @@ pub(crate) struct ModuleCall {
     pub input: Layout<usize>,
     pub output: Layout<usize>,
     pub line: usize,
+}
+
+pub(crate) struct ScalarBinding {
+    pub slot: usize,
+    pub line: usize,
+    pub name: String,
+}
+
+pub(crate) struct ScalarLowering {
+    pub graph: Graph,
+    pub ops: Vec<ScalarOp>,
+    pub bindings: Vec<ScalarBinding>,
 }
 
 pub(crate) enum ArrayCallEvent<'a> {
@@ -173,7 +188,7 @@ pub(crate) fn lower_scalars(
     hosts: Option<&BTreeMap<String, HostOp>>,
     linked: &LinkedTypes,
     integration: bool,
-) -> Result<(Graph, Vec<ScalarOp>), String> {
+) -> Result<ScalarLowering, String> {
     let (mut parser, header) = tokens(source, true, None, Some(arity))?;
     if !header.is_empty() {
         return Err("contracts are not supported for scalar programs".into());
@@ -184,8 +199,13 @@ pub(crate) fn lower_scalars(
         parser.check_test_token_budget()?;
         parser.integration_calls_left = Some(crate::testing::MAX_NODES);
     }
+    parser.scalar_scoped = parser.tokens.iter().any(|(word, _)| *word == "?");
     parser.program()?;
-    Ok((parser.graph, parser.scalar_ops))
+    Ok(ScalarLowering {
+        graph: parser.graph,
+        ops: parser.scalar_ops,
+        bindings: parser.scalar_bindings,
+    })
 }
 
 fn lower_with_calls<'a>(
@@ -308,6 +328,9 @@ fn tokens(
         array_failure: None,
         scalars,
         scalar_ops: vec![],
+        scalar_propagates: false,
+        scalar_scoped: false,
+        scalar_bindings: vec![],
         hosts: None,
         linked_types: None,
         test: None,
@@ -342,7 +365,7 @@ impl<'a> Parser<'a> {
             if let Some(op) = TextOp::named(name) {
                 return Some(op.arity());
             }
-            if Unary::named(name).is_some() {
+            if Unary::named(name).is_some() || Sum::unary(name).is_some() {
                 return Some(1);
             }
         }
@@ -620,6 +643,225 @@ impl<'a> Parser<'a> {
             .is_some_and(|linked| linked.constructors.contains_key(name))
     }
 
+    fn is_special_sum_call(&self, name: &str) -> bool {
+        self.scalars.is_some()
+            && !self.defs.contains_key(name)
+            && matches!(name, "None" | "none" | "getOr" | "mapErr" | "tryFold")
+    }
+
+    fn sum_call(
+        &mut self,
+        name: &'a str,
+        flowing: Option<Operand>,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
+        if matches!(name, "None" | "none") {
+            if flowing.is_some() {
+                return Err(format!("line {}: None takes no argument", span.line));
+            }
+            if self.eat("(") {
+                self.expect(")")?;
+            }
+            return self.scalar(Operand::Slot(0), ScalarOp::Sum(Sum::None), span);
+        }
+        if matches!(name, "mapErr" | "tryFold") {
+            return self.sum_callback_call(name, flowing, span);
+        }
+        self.expect("(")?;
+        let value = match flowing {
+            Some(input) => input,
+            None => {
+                let input = self.pipeline()?;
+                self.expect(",")?;
+                input
+            }
+        };
+        let value = self.scalar_value(value, &span)?;
+        let fallback = self.pipeline()?;
+        self.expect(")")?;
+        let fallback = self.scalar_value(fallback, &span)?.slot(span.line)?;
+        self.scalar(value, ScalarOp::Sum(Sum::GetOr(fallback)), span)
+    }
+
+    fn sum_callback_call(
+        &mut self,
+        name: &str,
+        flowing: Option<Operand>,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
+        self.expect("(")?;
+        let callback_start = self.pos;
+        // The first argument is a named callable or a lambda. Locate its end
+        // before lowering the remaining arguments in the enclosing scope.
+        let mut depth = 0;
+        let end = self
+            .tokens
+            .iter()
+            .enumerate()
+            .skip(callback_start)
+            .find_map(|(i, (word, _))| {
+                match *word {
+                    "," | ")" if depth == 0 => return Some(i),
+                    "(" | "[" | "⟨" => depth += 1,
+                    ")" | "]" | "⟩" => depth -= 1,
+                    "" => return Some(i),
+                    _ => {}
+                }
+                None
+            })
+            .ok_or_else(|| format!("line {}: expected callback", span.line))?;
+        self.pos = end;
+        let seed = if name == "tryFold" {
+            self.expect(",")?;
+            let seed = self.pipeline()?;
+            Some(self.scalar_value(seed, &span)?)
+        } else {
+            None
+        };
+        let input = if let Some(input) = flowing {
+            input
+        } else {
+            self.expect(",")?;
+            self.pipeline()?
+        };
+        self.expect(")")?;
+        let input = self.scalar_value(input, &span)?;
+        let resume = self.pos;
+        self.pos = callback_start;
+        let mut arguments = vec![];
+        let body = self.lazy_block(|p| {
+            if let Some(seed) = seed {
+                arguments.push(p.scalar(seed, ScalarOp::FoldState, span.clone())?);
+                arguments.push(p.scalar(input, ScalarOp::FoldItem, span.clone())?);
+            } else {
+                arguments.push(p.scalar(input, ScalarOp::MapErrInput, span.clone())?);
+            }
+            p.invoke_sum_callback(&arguments, &span)
+        })?;
+        if self.pos != end {
+            return Err(format!(
+                "line {}: expected the end of the {name} callback",
+                span.line
+            ));
+        }
+        self.pos = resume;
+        let op = if let Some(seed) = seed {
+            ScalarOp::TryFold {
+                seed: seed.slot(span.line)?,
+                arguments: [arguments[0].slot(span.line)?, arguments[1].slot(span.line)?],
+                body,
+            }
+        } else {
+            ScalarOp::MapErr {
+                input: arguments[0].slot(span.line)?,
+                mapper: body,
+            }
+        };
+        self.scalar(input, op, span)
+    }
+
+    fn invoke_sum_callback(
+        &mut self,
+        args: &[Operand],
+        span: &SourceSpan,
+    ) -> Result<Operand, String> {
+        let mut params = vec![];
+        if self.eat("(") {
+            params.push(self.name()?);
+            while self.eat(",") {
+                params.push(self.name()?);
+            }
+            self.expect(")")?;
+            self.expect("↦")?;
+        } else {
+            let start = self.pos;
+            let name = self.name()?;
+            if self.eat("↦") {
+                params.push(name);
+            } else {
+                let site = self.token_span(start);
+                if let [arg] = args
+                    && !self.names.contains_key(name)
+                    && self.is_constructor(name)
+                {
+                    return self.constructor_call(name, Some(*arg), site);
+                }
+                let (name, mut actuals) = match self.names.get(name) {
+                    Some(&Operand::Function(index)) => {
+                        let function = self.functions[index].clone();
+                        (function.name, function.actuals)
+                    }
+                    Some(_) => return Err(format!("line {}: {name} is not a function", site.line)),
+                    None => (name, vec![]),
+                };
+                if self.arity(name) != Some(actuals.len() + args.len()) {
+                    return Err(format!(
+                        "line {}: expected a callback accepting {} arguments, got {name}",
+                        site.line,
+                        args.len()
+                    ));
+                }
+                actuals.extend(args.iter().map(|&arg| (arg, site.clone())));
+                let result = self.invoke(name, actuals, site.clone(), start)?;
+                return self.scalar_value(result, &site);
+            }
+        }
+        if params.len() != args.len() {
+            return Err(format!(
+                "line {}: callback expects {} parameters",
+                span.line,
+                args.len()
+            ));
+        }
+        let saved = (self.names.clone(), self.implicit.take());
+        for (i, (&name, &arg)) in params.iter().zip(args).enumerate() {
+            if params[..i].contains(&name) {
+                return Err(format!(
+                    "line {}: duplicate lambda parameter {name}",
+                    span.line
+                ));
+            }
+            self.names.insert(name, arg);
+        }
+        let outer = std::mem::take(&mut self.scalar_propagates);
+        let start = self.graph.nodes.len();
+        let result = self.pipeline()?;
+        let result = self.finish_scalar_boundary(start, result, span, outer)?;
+        (self.names, self.implicit) = saved;
+        self.scalar_value(result, span)
+    }
+
+    fn finish_scalar_boundary(
+        &mut self,
+        start: usize,
+        result: Operand,
+        span: &SourceSpan,
+        outer: bool,
+    ) -> Result<Operand, String> {
+        let propagates = std::mem::replace(&mut self.scalar_propagates, outer);
+        if !propagates {
+            return Ok(result);
+        }
+        let result = self.scalar_value(result, span)?.slot(span.line)?;
+        self.scalar(
+            Operand::Slot(result),
+            ScalarOp::Boundary(Block {
+                steps: start..self.graph.nodes.len(),
+                result,
+            }),
+            span.clone(),
+        )
+    }
+
+    fn propagate(&mut self, value: Operand, postfix: usize) -> Result<Operand, String> {
+        self.scalar_propagates = true;
+        self.scalar(
+            value,
+            ScalarOp::Sum(Sum::Propagate),
+            self.token_span(postfix),
+        )
+    }
+
     fn lazy_block(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<Operand, String>,
@@ -651,9 +893,12 @@ impl<'a> Parser<'a> {
     }
 
     fn axis(&mut self) -> Result<usize, String> {
+        self.array_natural("zero-based axis")
+    }
+
+    fn array_natural(&mut self, kind: &str) -> Result<usize, String> {
         let (n, line) = self.current();
-        let axis =
-            source::natural(n).map_err(|_| format!("line {line}: expected zero-based axis"))?;
+        let axis = source::natural(n).map_err(|_| format!("line {line}: expected {kind}"))?;
         self.pos += 1;
         Ok(axis)
     }
@@ -1161,6 +1406,8 @@ impl<'a> Parser<'a> {
                 self.test_atom_call(name, self.token_span(start))?
             } else if self.is_constructor(name) {
                 self.constructor_call(name, None, self.token_span(start))?
+            } else if self.is_special_sum_call(name) {
+                self.sum_call(name, None, self.token_span(start))?
             } else if self.arity(name).is_some() {
                 self.application(name, vec![], None, start)?
             } else {
@@ -1175,6 +1422,10 @@ impl<'a> Parser<'a> {
             {
                 let function = self.functions[index].clone();
                 id = self.application(function.name, function.actuals, None, start)?;
+                continue;
+            }
+            if self.scalars.is_some() && self.eat("?") {
+                id = self.propagate(id, postfix)?;
                 continue;
             }
             if self.scalars.is_some() && self.eat("[") {
@@ -1309,7 +1560,15 @@ impl<'a> Parser<'a> {
         } else {
             self.arithmetic(1)?
         };
-        while self.eat("→") {
+        loop {
+            let postfix = self.pos;
+            if self.scalars.is_some() && self.eat("?") {
+                id = self.propagate(id, postfix)?;
+                continue;
+            }
+            if !self.eat("→") {
+                break;
+            }
             let start = self.pos;
             let line = self.current().1;
             let op = match self.name()? {
@@ -1319,6 +1578,10 @@ impl<'a> Parser<'a> {
                 }
                 name if self.is_constructor(name) => {
                     id = self.constructor_call(name, Some(id), self.token_span(start))?;
+                    continue;
+                }
+                name if self.is_special_sum_call(name) => {
+                    id = self.sum_call(name, Some(id), self.token_span(start))?;
                     continue;
                 }
                 "toInt" if self.scalars.is_some() && self.eat("[") => {
@@ -1336,12 +1599,19 @@ impl<'a> Parser<'a> {
                     id = self.array(id, op, line)?;
                     continue;
                 }
-                name @ ("transpose" | "swapAxes" | "sumAxis" | "reshape" | "flatten")
+                name @ ("transpose" | "swapAxes" | "sliceAxis" | "compact" | "sumAxis"
+                | "reshape" | "flatten")
                     if self.arrays.is_some() =>
                 {
                     let op = match name {
                         "transpose" => ArrayOp::Transpose,
                         "swapAxes" => ArrayOp::Swap(self.axis()?, self.axis()?),
+                        "sliceAxis" => ArrayOp::Slice(
+                            self.axis()?,
+                            self.array_natural("slice start")?,
+                            self.array_natural("slice end")?,
+                        ),
+                        "compact" => ArrayOp::Compact,
                         "sumAxis" => ArrayOp::Reduce(self.axis()?),
                         "flatten" => ArrayOp::Flatten,
                         _ => {
@@ -1566,6 +1836,10 @@ impl<'a> Parser<'a> {
             return self.scalar(first, ScalarOp::Host(op, extra), site);
         }
         if self.scalars.is_some() {
+            if let Some(op) = Sum::unary(name) {
+                let value = self.scalar_value(args[0].0, &site)?;
+                return self.scalar(value, ScalarOp::Sum(op), site);
+            }
             if let Some(op) = TextOp::named(name) {
                 let mut operands = args
                     .into_iter()
@@ -1640,7 +1914,10 @@ impl<'a> Parser<'a> {
         // Preserve each expansion, including checked work before the effect.
         // Typed calls retain each boundary, in evaluation order, even when
         // operands repeat. Generic helpers in such graphs may contain one.
-        let cache = values.len() == 1 && self.hosts.is_none() && self.array_signatures.len() <= 1;
+        let cache = values.len() == 1
+            && self.hosts.is_none()
+            && !self.scalar_scoped
+            && self.array_signatures.len() <= 1;
         if cache {
             let mut scope = self.scope;
             loop {
@@ -1676,6 +1953,8 @@ impl<'a> Parser<'a> {
         );
         let options = std::mem::take(&mut self.options);
         let argument_depth = std::mem::take(&mut self.argument_depth);
+        let outer_propagation = std::mem::take(&mut self.scalar_propagates);
+        let body_start = self.graph.nodes.len();
         self.pos = start;
         self.limit = usize::MAX;
         self.active.push(name);
@@ -1708,6 +1987,7 @@ impl<'a> Parser<'a> {
         if let Some((_, ty)) = &typed {
             result = self.ascribe(result, ty, &site)?;
         }
+        result = self.finish_scalar_boundary(body_start, result, &site, outer_propagation)?;
         if let (Some(origins), Some(expansion)) = (&mut self.graph.observation_origins, expansion) {
             origins.parent = origins.calls[expansion].parent;
         }
@@ -1932,12 +2212,16 @@ impl<'a> Parser<'a> {
         line: usize,
     ) -> Result<(), String> {
         match pattern {
-            Pattern::Bind("_") => Ok(()),
+            Pattern::Bind("_") => {
+                self.record_scalar_binding("_", value, line);
+                Ok(())
+            }
             Pattern::Bind(name) => {
                 if self.names.contains_key(name) || self.options.contains_key(name) {
                     return Err(format!("line {line}: duplicate binding {name}"));
                 }
                 self.names.insert(name, value);
+                self.record_scalar_binding(name, value, line);
                 if let Operand::Slot(slot) = value {
                     self.graph.names.push((name.into(), line, slot));
                 }
@@ -1992,6 +2276,18 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn record_scalar_binding(&mut self, name: &str, value: Operand, line: usize) {
+        if self.scalars.is_some()
+            && let Operand::Slot(slot) = value
+        {
+            self.scalar_bindings.push(ScalarBinding {
+                slot,
+                line,
+                name: name.into(),
+            });
+        }
+    }
+
     fn bind(&mut self, param: Option<&'a str>, arg: Operand) -> Result<(), String> {
         self.implicit = if let Some(p) = param {
             self.names.insert(p, arg);
@@ -2014,6 +2310,7 @@ impl<'a> Parser<'a> {
         let ctor = self.current().0;
         if let Pattern::Bind(name) = pattern
             && self.composite
+            && self.scalars.is_none()
             && matches!(ctor, "some" | "none")
             && !self.defs.contains_key(ctor)
             && self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "(")

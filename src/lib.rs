@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 pub mod abi;
+pub mod array_view;
 pub mod authoring;
 pub mod bounds;
 pub mod cases;

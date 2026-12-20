@@ -7,6 +7,12 @@ impl TensorFailure {
             Self::Bounds(_) => FailureClass::Bounds,
             Self::Precondition(_) | Self::InputCount { .. } => FailureClass::Precondition,
             Self::UnsupportedDerivative => FailureClass::Diagnostic,
+            Self::View(error) => match error {
+                ViewError::Overflow => FailureClass::Arithmetic,
+                ViewError::ElementLimit(_) => FailureClass::ResourceLimit,
+                ViewError::Allocation => FailureClass::HostAbort,
+                _ => FailureClass::Bounds,
+            },
             Self::Backward { failure, .. } => failure.class(),
         }
     }

@@ -33,6 +33,8 @@ pub struct InterfaceItem<'a> {
     #[serde(skip)]
     pub(super) doc_module: &'a Path,
     pub source: Option<InterfaceSource<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codec: Option<&'a super::codec::Schema>,
     #[serde(skip)]
     public: bool,
     #[serde(flatten)]
@@ -184,6 +186,9 @@ impl Project {
             docs: &[],
             doc_module: &origin.module,
             source: None,
+            codec: resolved
+                .codecs
+                .get(origin.definition.as_deref().unwrap_or("")),
             public: binding.public,
             declaration: Declaration::Namespace,
         };
@@ -424,6 +429,16 @@ impl InterfaceItem<'_> {
                     expanded.as_deref().unwrap_or(&body.text)
                 )
                 .unwrap();
+                if let Some(codec) = self.codec {
+                    writeln!(
+                        out,
+                        "  codec {} ({}) {}",
+                        codec.version(),
+                        codec.format(),
+                        codec.layout()
+                    )
+                    .unwrap();
+                }
             }
             Declaration::Variant { opaque, cases, .. } => {
                 let modifier = if *opaque { "opaque " } else { "" };

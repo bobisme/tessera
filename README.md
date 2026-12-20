@@ -69,7 +69,7 @@ These features run in the current toolchain. Support varies by program kind: int
 - Local records and field access such as `stats.rows`.
 - Pairs with `pair(a, b)`, `.first` and `.second`.
 - [Scalar control flow](TYPES.md#scalar-control-flow): lazy `if`, short-circuit Boolean operators and comparison chains, and strict `where`.
-- Static optional values with `some`, `none` and `getOr`. The fallback is evaluated even when a value is present.
+- [Typed options and results](TYPES.md#option-and-result), with scoped `?`, explicit error conversion and ordered `tryFold` in scalar programs.
 - Line comments with `#` and documentation comments with `##`, visible on editor hover.
 
 ### Numbers, types and shapes

@@ -14,6 +14,8 @@ const DOT: &str = "f : Matrix Int m n → Matrix Int m m\nf(x) ← x @ (x → tr
 const SUM: &str = "f : Matrix Int m n → Vec Int m\nf(x) ← x → sumAxis 1";
 const ZERO: &str = "f : Matrix Int 3 0 → Vec Int 3\nf(x) ← x → sumAxis 1";
 const FLAT: &str = "f : Matrix Int m 3 → Vec Int _\nf(x) ← x → transpose → flatten";
+const WINDOW: &str =
+    "f : Matrix Int 3 4 → Matrix Int 2 3\nf(x) ← x → sliceAxis 1 1 3 → transpose → compact";
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
@@ -54,6 +56,34 @@ fn views_and_axes() {
         "[[1, 4, 7, 10], [2, 5, 8, 11], [3, 6, 9, 12]]",
     );
     check(FLAT, &data[..6], "", "[1, 4, 2, 5, 3, 6]");
+    check(WINDOW, &data, "", "[[2, 6, 10], [3, 7, 11]]");
+    for (output, body, value) in [
+        ("Vec Int 2", "w → sumAxis 0", "[18, 21]"),
+        ("Vec Int 2", "einsum[ij→j](w)", "[18, 21]"),
+        (
+            "Matrix Int 3 2",
+            "w + (x → sliceAxis 0 1 2 → sliceAxis 1 1 3)",
+            "[[8, 10], [12, 14], [16, 18]]",
+        ),
+        (
+            "Matrix Int 3 3",
+            "w @ (w → transpose)",
+            "[[13, 33, 53], [33, 85, 137], [53, 137, 221]]",
+        ),
+        ("Matrix Int 3 0", "w → sliceAxis 1 2 2", "[]"),
+        (
+            "Vec Int 4",
+            "w → sliceAxis 0 1 3 → flatten",
+            "[6, 7, 10, 11]",
+        ),
+    ] {
+        check(
+            &format!("f : Matrix Int 3 4 → {output}\nf(x) ←\n  w ← x → sliceAxis 1 1 3\n  {body}"),
+            &data,
+            "",
+            value,
+        );
+    }
     check(
         BIAS,
         &[1, 2, 3, 4, 5, 6, 10, 20, 30],
@@ -102,6 +132,32 @@ fn views_and_axes() {
             .unwrap()
             .contains("Matrix Int features features")
     );
+}
+
+#[test]
+fn output_views_keep_backing_after_program_and_input_drop() {
+    let outputs = {
+        let program = Program::parse(
+            "f : Vec Int n → ⟨slice: Vec Int 2 ∥ copy: Vec Int 2 ∥ other: Vec Int 2⟩
+pack : Vec Int 2 → Vec Int 2
+pack(x) ← x → compact
+f(x) ←
+  window ← x → sliceAxis 0 2 4
+  ⟨slice: window ∥ copy: pack(window) ∥ other: pack(window)⟩",
+        )
+        .unwrap();
+        program.int_output_views(&[1, 2, 3, 4, 5, 6], "").unwrap()
+    };
+    let [slice, copy, other] = outputs.as_slice() else {
+        panic!("expected three output fields");
+    };
+    assert_eq!((&*slice.name, &*copy.name), ("slice", "copy"));
+    assert_eq!(slice.view.base_offset(), 2);
+    assert_eq!(slice.view.backing().len(), 6);
+    assert_eq!(slice.view.as_slice(), Some([3, 4].as_slice()));
+    assert!(!copy.view.shares_storage(&slice.view));
+    assert!(!copy.view.shares_storage(&other.view));
+    assert_eq!(copy.view.backing(), [3, 4]);
 }
 
 #[test]
@@ -242,6 +298,7 @@ fn standalone() {
         (SUM, "m=1", 3),
         (ZERO, "", 0),
         (FLAT, "", 6),
+        (WINDOW, "", 12),
     ]
     .iter()
     .enumerate()

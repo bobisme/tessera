@@ -2,9 +2,14 @@
 use super::*;
 use std::fmt::Write;
 pub(crate) mod arrays;
-pub use arrays::RealOutput;
+pub use arrays::{ArrayOutput, RealOutput};
 mod circuit;
 pub use circuit::CircuitLibrary;
+
+pub use arrays::{
+    ArrayRecord, GradientSlot, GroupGradient, GroupedGradient, GroupedProgram, InputGroup,
+    TensorLeaf,
+};
 #[cfg(test)]
 #[path = "../../performance/discovery/trial.rs"]
 mod discovery;
@@ -126,6 +131,10 @@ impl Program {
                 let word = &tail[..crate::source::name_len(tail)];
                 stages::Stage::parse(word, 1).is_some() || matches!(word, "abs" | "sign")
             })
+    }
+
+    pub fn uses_typed_scalars(source: &str) -> bool {
+        scalars::recognized(source)
     }
     pub fn parse(source: &str) -> Result<Self, String> {
         Self::parse_with_failure(source).map_err(|e| e.to_string())
@@ -249,6 +258,10 @@ impl Program {
         self.scalars.is_some()
     }
 
+    pub fn scalar_lints(&self) -> &[String] {
+        self.scalars.as_ref().map_or(&[], scalars::Plan::lints)
+    }
+
     pub(crate) fn scalar_plan(&self) -> Option<&scalars::Plan> {
         self.scalars.as_ref()
     }
@@ -273,6 +286,14 @@ impl Program {
             .as_ref()
             .ok_or("expected scalar signature")?
             .run(raw, inspect)
+    }
+
+    /// Run a scalar launcher entry, reporting a returned Err as an unsuccessful exit.
+    pub fn run_scalar_entry(&self, raw: &str) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.scalars
+            .as_ref()
+            .ok_or("expected scalar signature")?
+            .run_ordered(raw, false, None, false, true)
     }
 
     pub fn run_with_failure(

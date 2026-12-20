@@ -31,13 +31,13 @@ impl Invocation {
         let call = &mut invocations[current];
         call.result = Some((steps.len(), result));
         // Arguments have already been evaluated and checked in source order.
-        // Reuse only a completed body with no runtime guards or reverse calls.
+        // Reuse only a completed body with no guards, reverse calls or explicit copies.
         // Keep distinct graph slots/rules for the reverse pass: coalescing
         // adjoints could change floating point rounding or the first failure.
         if guard_count != call.guard_count
             || steps[call.start..]
                 .iter()
-                .any(|step| matches!(step.op, Grad(_)))
+                .any(|step| matches!(step.op, Grad(_) | Compact))
         {
             return;
         }

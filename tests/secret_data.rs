@@ -110,6 +110,70 @@ fn a_json_argument_cannot_supply_a_secret_even_when_ignored() {
 }
 
 #[test]
+fn classified_sum_payloads_cannot_be_inspected_or_supplied_as_input() {
+    for ty in [
+        "Option (Secret String)",
+        "Result (Secret String) Int",
+        "Result Int (Option (Secret String))",
+    ] {
+        let program = Program::parse(&format!("f : {ty} → Int\nf(x) ← 1")).unwrap();
+        for (inspect, operation) in [(true, "inspect"), (false, "input")] {
+            let failure = program.run_scalars(SENTINEL, inspect).unwrap_err();
+            assert_eq!(failure.operation.as_deref(), Some(operation), "{failure}");
+            assert!(!failure.to_string().contains(SENTINEL));
+        }
+    }
+}
+
+#[test]
+fn classified_sums_cannot_drive_match_propagation_or_callback_control() {
+    for (source, expected) in [
+        (
+            "f : Option (Secret Int) → Int\nf(x) ← match x\n  None → 0\n  Some(_) → 1",
+            "match cannot disclose Secret",
+        ),
+        (
+            "f : Result Int (Secret Int) → Int\nf(x) ← match x\n  Ok(_) → 0\n  Err(_) → 1",
+            "match cannot disclose Secret",
+        ),
+        (
+            "f : Result Int (Secret Int) → Result Int (Secret Int)\nf(x) ← Ok(x?)",
+            "? cannot disclose Secret",
+        ),
+        (
+            "f : Result (Option (Secret Int)) Int → Result Int Int\nf(x) ←\n  _ ← x?\n  Ok(1)",
+            "? cannot disclose Secret",
+        ),
+        (
+            "f : Result Int (Secret Int) → Result Int Int\nf(x) ← x → mapErr(e ↦ 1)",
+            "mapErr cannot disclose Secret",
+        ),
+        (
+            "f : Option (Secret Int) → Secret Int\nf(x) ← getOr(x, 0)",
+            "getOr cannot disclose Secret",
+        ),
+    ] {
+        let error = Program::parse(source).err().expect(source);
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn nested_classified_sums_cannot_escape_through_declared_results() {
+    let source = "f : () → Result (Option (Secret Int)) (Secret Int)\nf() ← Ok(None)";
+    let program = Program::parse(source).unwrap();
+    let failure = program.run_scalar_entry("").unwrap_err();
+    assert_eq!(failure.operation.as_deref(), Some("result"));
+    assert!(failure.message.contains("cannot disclose Secret"));
+    let failure = program.run_scalars("", true).unwrap_err();
+    assert_eq!(failure.operation.as_deref(), Some("inspect"));
+
+    let source = "f : Seq (Secret String) → Result (Option Int) Int\nf(x) ← Ok(Some(length(x)))";
+    let error = Program::parse(source).err().unwrap();
+    assert!(error.contains("result cannot disclose Secret"), "{error}");
+}
+
+#[test]
 fn interpolation_formats_public_fields_and_escaped_braces() {
     let source = "f : ⟨n: Int ∥ label: String⟩ → String\nf(x) ← f\"{{{x.n}}}: {x.label}\"";
     let program = Program::parse(source).unwrap();
@@ -236,6 +300,39 @@ main() : () → ⟨result: Seq (Secret String)⟩ ←
     assert_eq!(error.class, FailureClass::Diagnostic);
     assert_eq!(error.operation.as_deref(), Some("result"));
     assert!(!error.to_string().contains(SENTINEL));
+    assert!(provider.stdout().is_empty());
+}
+
+#[test]
+fn classified_result_in_an_error_arm_is_rejected_before_effects_or_error_formatting() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.tes");
+    fs::write(
+        dir.path().join("library.tes"),
+        include_str!("fixtures/secret-data/library.tes"),
+    )
+    .unwrap();
+    fs::write(
+        &entry,
+        "use library (empty, count)\n\
+         use std.io (tryPrint)\n\
+         main() : () → Result Unit (Option (Secret Int)) ←\n  \
+           _ ← discard(tryPrint(\"must not dispatch\"))\n  \
+           Err(Some(count(empty())))\n",
+    )
+    .unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().stdout();
+    let mut provider = VirtualProvider::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    let error = plan.run_entry("", false, &mut bindings).unwrap_err();
+    assert_eq!(error.class, FailureClass::Diagnostic);
+    assert_eq!(error.operation.as_deref(), Some("result"));
+    assert_eq!(
+        error.message,
+        "result formatting cannot disclose Secret data"
+    );
     assert!(provider.stdout().is_empty());
 }
 

@@ -1,6 +1,7 @@
 //! Rank-aware elaboration of the pipeline graph. A symbol names one extent
 //! everywhere in a signature, including separate operands and helper calls.
 use super::*;
+use crate::array_view::{self, LIMIT};
 use crate::observe::arrays::{
     ArrayFallback, ArrayGuard, ArrayInput, ArrayPath, ArrayPrecision, ArrayRecorder, ArraySite,
     RecordArray, SelectPath,
@@ -28,6 +29,11 @@ include!("arrays/reverse.rs");
 mod budget;
 mod calls;
 mod gpu;
+mod groups;
+pub use groups::{
+    ArrayRecord, GradientSlot, GroupGradient, GroupedGradient, GroupedProgram, InputGroup,
+    TensorLeaf,
+};
 type Shape = Vec<String>;
 
 #[derive(Clone, Debug)]
@@ -42,6 +48,8 @@ pub(crate) enum ArrayOp {
     Attention(usize, usize),
     Transpose,
     Swap(usize, usize),
+    Slice(usize, usize, usize),
+    Compact,
     Reduce(usize),
     Flatten,
     Reshape(Shape),
@@ -56,9 +64,8 @@ use ArrayOp::*;
 impl ArrayOp {
     fn initial_path(&self) -> ArrayPath {
         match self {
-            Swap(..) | Reduce(_) | Matmul(_) | Contract(..) | Attention(..) | Normalize(..) => {
-                ArrayPath::NotEntered
-            }
+            Swap(..) | Slice(..) | Compact | Reduce(_) | Matmul(_) | Contract(..)
+            | Attention(..) | Normalize(..) => ArrayPath::NotEntered,
             _ => ArrayPath::Direct,
         }
     }
@@ -146,6 +153,8 @@ impl Step {
             Attention(..) => "attention",
             Transpose => "transpose",
             Swap(..) => "swapAxes",
+            Slice(..) => "sliceAxis",
+            Compact => "compact",
             Reduce(_) => "sumAxis",
             Flatten => "flatten",
             Reshape(_) => "reshape",
@@ -175,7 +184,8 @@ impl Step {
             Reduce(i) => Rule::Reduce(*i),
             Normalize(i, l) => Rule::Normalize(*i, *l),
             Swap(i, j) => Rule::Swap(*i, *j),
-            Reshape(_) | Flatten => Rule::Reshape,
+            Slice(axis, start, _) => Rule::Slice(*axis, *start),
+            Reshape(_) | Flatten | Compact => Rule::Reshape,
             Matmul(b) => Rule::Product(*b),
             Contract(names, out, b) => {
                 Rule::Contract(&names[0], b.map(|id| (id, names[1].as_str())), out)
@@ -189,6 +199,7 @@ impl Step {
 }
 pub(super) struct Plan {
     inputs: Vec<Input>,
+    input_names: Vec<String>,
     steps: Vec<Step>,
     slots: Vec<Shape>,
     outputs: Vec<(String, usize)>,
@@ -223,7 +234,13 @@ pub(crate) fn recognized(source: &str) -> bool {
                 let s = s.trim_start();
                 matches!(
                     &s[..crate::source::name_len(s)],
-                    "reshape" | "sumAxis" | "swapAxes" | "transpose" | "flatten"
+                    "reshape"
+                        | "sumAxis"
+                        | "swapAxes"
+                        | "transpose"
+                        | "flatten"
+                        | "sliceAxis"
+                        | "compact"
                 )
             })
     })
@@ -457,6 +474,16 @@ fn infer(
             }
             d.swap(*i, *j)
         }
+        Slice(axis, start, end) => {
+            let extent = a
+                .get(*axis)
+                .ok_or_else(|| format!("axis {axis} outside rank {rank}"))?;
+            if start > end || extent.parse::<usize>().is_ok_and(|n| *end > n) {
+                return Err("slice range outside axis extent".into());
+            }
+            d[*axis] = (*end - *start).to_string();
+        }
+        Compact => (),
         Reduce(i) => {
             if *i >= rank {
                 return Err(format!("axis {i} outside rank {rank}"));
@@ -769,9 +796,7 @@ impl Plan {
         let outputs = graph.outputs.clone();
         for s in &steps {
             if let Grad(loss) = s.op
-                && steps[..loss]
-                    .iter()
-                    .any(|node| matches!(node.op,Embedding(i)|CrossEntropy(i) if i==s.src))
+                && uses_as_id(&steps[..loss], s.src)
             {
                 return Err("token IDs are discrete and cannot be differentiated".into());
             }
@@ -804,10 +829,12 @@ impl Plan {
             .into());
         }
         guards.retain(|_, checks| !checks.is_empty());
+        let input_names = parameters[name].iter().map(ToString::to_string).collect();
         Ok((
             graph,
             Self {
                 inputs: signatures.remove(name).unwrap().inputs,
+                input_names,
                 steps,
                 slots,
                 outputs,
@@ -890,7 +917,8 @@ impl Plan {
         );
         for (i, s) in self.steps.iter().enumerate() {
             let note = match s.op {
-                Swap(..) if plan => " (stride view)",
+                Swap(..) | Slice(..) if plan => " (stride view)",
+                Compact if plan => " (copy logical elements)",
                 Matmul(_) if plan && self.inputs[0].single => " (ordered f32 dot products)",
                 Matmul(_) if plan && real => " (ordered f64 row updates or dot products)",
                 Contract(..) if plan => " (ordered strided contraction)",
@@ -940,6 +968,7 @@ impl Plan {
                     b.map_or(String::new(), |i| format!(", %{i}"))
                 ),
                 Matmul(b) => format!("%{} @ %{b}", s.src),
+                Slice(axis, start, end) => format!("%{} → sliceAxis {axis} {start} {end}", s.src),
                 Binary(op, b) => format!("%{} {op} %{b}", s.src),
                 other => format!("{other:?} %{}", s.src),
             };
@@ -1110,20 +1139,10 @@ impl Plan {
         trace: bool,
         recorder: &mut impl RecordArray,
     ) -> Result<(Vec<Tensor<T>>, String), ExecutionFailure> {
-        fn refs(s: &Shape) -> Vec<&str> {
-            s.iter().map(String::as_str).collect()
-        }
         let precision = self.precision();
         let (axes, env) =
             recorder.measure(ArraySite::Bind, precision, ArrayPath::Direct, |_| {
-                if self.inputs[0].real != (T::NAME != "Int")
-                    || self.inputs[0].single != (T::NAME == "F32")
-                {
-                    return Err(self.input_failure(
-                        "input",
-                        TensorFailure::precondition("array input element type mismatch"),
-                    ));
-                }
+                self.check_input_element::<T>()?;
                 let axes = self
                     .inputs
                     .iter()
@@ -1135,13 +1154,35 @@ impl Plan {
                     dims,
                 )
                 .map_err(|error| self.input_failure("input_shape", error))?;
-                Ok((axes, env))
+                Ok::<_, ExecutionFailure>((axes, env))
             })?;
         let mut pos = 0;
-        let mut input = |i: usize| {
+        self.execute_bound(&env, fast, trace, recorder, |i| {
             Tensor::input(xs, &mut pos, &axes[i], &env, self.inputs[i].range)
-                .map_err(|error| self.input_failure("input", error))
-        };
+        })
+    }
+
+    fn check_input_element<T: Element>(&self) -> Result<(), ExecutionFailure> {
+        if self.inputs[0].real != (T::NAME != "Int") || self.inputs[0].single != (T::NAME == "F32")
+        {
+            return Err(self.input_failure(
+                "input",
+                TensorFailure::precondition("array input element type mismatch"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn execute_bound<T: Element>(
+        &self,
+        env: &Bindings,
+        fast: bool,
+        trace: bool,
+        recorder: &mut impl RecordArray,
+        mut load_input: impl FnMut(usize) -> TensorResult<Tensor<T>>,
+    ) -> Result<(Vec<Tensor<T>>, String), ExecutionFailure> {
+        let precision = self.precision();
+        let mut input = |i| load_input(i).map_err(|error| self.input_failure("input", error));
         let mut slots =
             vec![
                 recorder.measure(ArraySite::Input(0), precision, ArrayPath::Direct, |_| {
@@ -1176,21 +1217,16 @@ impl Plan {
                 let result = match &step.op {
                     Grad(loss) => {
                         let adj = match gradients.entry(*loss) {
-                            std::collections::btree_map::Entry::Vacant(e) => e.insert(
-                                reverse(
-                                    &slots.iter().collect::<Vec<_>>(),
+                            std::collections::btree_map::Entry::Vacant(e) => {
+                                e.insert(self.reverse_at(
+                                    &slots,
+                                    *loss,
                                     &self.targets(*loss),
-                                    &self.rules(*loss),
                                     fast,
                                     trace.then_some(&mut out),
-                                )
-                                .map_err(|error| {
-                                    let origin = error
-                                        .backward_slot()
-                                        .map_or(step, |slot| &self.steps[slot - 1]);
-                                    origin.failure(error)
-                                })?,
-                            ),
+                                    Some(step),
+                                )?)
+                            }
                             std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                         };
                         adj.get(step.src, x)
@@ -1206,15 +1242,17 @@ impl Plan {
                         x.contract_path(b.map(|i| &slots[i]), &refs(labels), out, fast, path)
                     }
                     Swap(a, b) => x.swap_path(*a, *b, fast, path),
+                    Slice(axis, start, end) => x.slice_path(*axis, *start, *end, path),
+                    Compact => x.compact_path(path),
                     Reduce(k) => x.reduce_path(*k, fast, path),
                     Matmul(b) => x.matmul_path(&slots[*b], fast, path),
                     Binary(op, b) => x.binary_checked(&slots[*b], op),
                     Unary(op) => x.unary_checked(op),
                     Sum => x.sum_checked_path(path),
                     Length => x.length(),
-                    Flatten => x.reshape(vec![x.data.len()]),
+                    Flatten => x.reshape(vec![x.len()]),
                     Reshape(d) => step
-                        .reshape_shape(x, d, &env, &extent)
+                        .reshape_shape(x, d, env, &extent)
                         .and_then(|shape| x.reshape(shape)),
                     Transpose => unreachable!(),
                 };
@@ -1226,6 +1264,34 @@ impl Plan {
             slots.push(v);
         }
         Ok((slots, out))
+    }
+
+    fn reverse_at<T: Element>(
+        &self,
+        slots: &[Tensor<T>],
+        loss: usize,
+        targets: &[usize],
+        fast: bool,
+        trace: Option<&mut String>,
+        site: Option<&Step>,
+    ) -> Result<Adjoints, ExecutionFailure> {
+        reverse(
+            &slots.iter().collect::<Vec<_>>(),
+            targets,
+            &self.rules(loss),
+            fast,
+            trace,
+        )
+        .map_err(|error| {
+            let origin = error
+                .backward_slot()
+                .map(|slot| &self.steps[slot - 1])
+                .or(site);
+            match origin {
+                Some(origin) => origin.failure(error),
+                None => self.input_failure("grad", error),
+            }
+        })
     }
 
     // A helper can return directly from a bound slot. The last boundary
@@ -1281,9 +1347,12 @@ impl Plan {
     ) -> String {
         let mut code = String::from("#![allow(dead_code,unused_variables)]\n");
         super::native::runtime(&mut code);
+        code.push_str("\nmod array_view {\n");
+        code.push_str(include_str!("../array_view.rs"));
+        code.push_str("\n}\n");
         let input_site = sites.site("input", self.signature.clone(), None);
         let shape_site = sites.site("input_shape", self.signature.clone(), None);
-        writeln!(code, "const INPUT_SITE: Site = {input_site};\nmod array_runtime {{\nuse super::{{FailureClass, INPUT_SITE, NativeFailure, Site}};\nconst SHAPE_SITE: Site = {shape_site};").unwrap();
+        writeln!(code, "const INPUT_SITE: Site = {input_site};\nmod array_runtime {{\nuse super::{{FailureClass, INPUT_SITE, NativeFailure, Site, array_view}};\nuse array_view::LIMIT;\nconst SHAPE_SITE: Site = {shape_site};").unwrap();
         code.push_str(PATH_RUNTIME);
         if observed {
             code.push_str(include_str!("../observe/array_recording.rs"));
@@ -1453,13 +1522,15 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                     b.map_or("None".into(), |i| format!("Some(&v{i})"))
                 ),
                 Swap(a, b) => format!("swap_path({a},{b},{fast},{path})"),
+                Slice(axis, start, end) => format!("slice_path({axis},{start},{end},{path})"),
+                Compact => format!("compact_path({path})"),
                 Reduce(k) => format!("reduce_path({k},{fast},{path})"),
                 Matmul(b) => format!("matmul_path(&v{b},{fast},{path})"),
                 Binary(op, b) => format!("binary_checked(&v{b},{op:?})"),
                 Unary(op) => format!("unary_checked({op:?})"),
                 Sum => format!("sum_checked_path({path})"),
                 Length => "length()".into(),
-                Flatten => format!("reshape(vec![{x}.data.len()])"),
+                Flatten => format!("reshape(vec![{x}.len()])"),
                 Reshape(d) if !s.reshape_axes.is_empty() => {
                     calls::rust_bindings(&s.reshape_axes, &mut code);
                     format!("reshape_named(&{d:?},&local)")
@@ -1506,12 +1577,53 @@ fn main()->std::process::ExitCode{
     }
 }
 
+fn refs(shape: &Shape) -> Vec<&str> {
+    shape.iter().map(String::as_str).collect()
+}
+
+fn uses_as_id(steps: &[Step], target: usize) -> bool {
+    steps
+        .iter()
+        .any(|node| matches!(node.op, Embedding(i) | CrossEntropy(i) if i == target))
+}
+
 /// One named result in logical row-major order. Scalars have an empty shape.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RealOutput {
     pub name: String,
     pub shape: Vec<usize>,
     pub values: Vec<f64>,
+}
+
+/// A named array result that keeps its validated layout and backing storage.
+#[derive(Clone, Debug)]
+pub struct ArrayOutput<T> {
+    pub name: String,
+    pub view: array_view::ArrayView<T>,
+}
+
+impl Plan {
+    fn output_views<T: Element>(
+        &self,
+        xs: &[T],
+        dims: &str,
+    ) -> Result<Vec<ArrayOutput<T>>, ExecutionFailure> {
+        if self.structured {
+            return Err(
+                "numeric field adapter requires flat outputs; use run for structured results"
+                    .into(),
+            );
+        }
+        let (slots, _) = self.execute_slots(xs, dims, true, false, &mut ())?;
+        Ok(self
+            .outputs
+            .iter()
+            .map(|(name, id)| ArrayOutput {
+                name: name.clone(),
+                view: slots[*id].0.clone(),
+            })
+            .collect())
+    }
 }
 impl Program {
     pub(crate) fn array_call_bindings(&self) -> Vec<String> {
@@ -1582,27 +1694,46 @@ impl Program {
     pub fn inspect_f32(&self, xs: &[f32], dims: &str) -> Result<String, String> {
         self.real_plan()?.evaluate(xs, dims, false, true)
     }
+    /// Return owned F32 output views in declaration order for a flat result.
+    pub fn f32_output_views(
+        &self,
+        xs: &[f32],
+        dims: &str,
+    ) -> Result<Vec<ArrayOutput<f32>>, ExecutionFailure> {
+        self.real_plan()?.output_views(xs, dims)
+    }
+
+    /// Return owned Real output views in declaration order for a flat result.
+    pub fn real_output_views(
+        &self,
+        xs: &[f64],
+        dims: &str,
+    ) -> Result<Vec<ArrayOutput<f64>>, ExecutionFailure> {
+        self.real_plan()?.output_views(xs, dims)
+    }
+
+    /// Return owned Int output views in declaration order for a flat result.
+    pub fn int_output_views(
+        &self,
+        xs: &[i64],
+        dims: &str,
+    ) -> Result<Vec<ArrayOutput<i64>>, ExecutionFailure> {
+        self.arrays
+            .as_ref()
+            .ok_or("expected an array signature")?
+            .output_views(xs, dims)
+    }
+
     /// Return numeric fields in declaration order, without text formatting.
     pub fn real_outputs(&self, xs: &[f64], dims: &str) -> Result<Vec<RealOutput>, String> {
-        let p = self.real_plan()?;
-        if p.structured {
-            return Err(
-                "numeric field adapter requires flat outputs; use run for structured results"
-                    .into(),
-            );
-        }
-        let (slots, _) = p
-            .execute_slots(xs, dims, true, false, &mut ())
-            .map_err(|e| e.to_string())?;
-        Ok(p.outputs
-            .iter()
-            .map(|(name, id)| {
-                let v = &slots[*id];
-                RealOutput {
-                    name: name.clone(),
-                    shape: v.shape.clone(),
-                    values: v.values().collect(),
-                }
+        Ok(self
+            .real_output_views(xs, dims)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|output| RealOutput {
+                name: output.name,
+                shape: output.view.shape().to_vec(),
+                values: output.view.iter().copied().collect(),
             })
             .collect())
     }

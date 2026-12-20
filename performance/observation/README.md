@@ -163,3 +163,42 @@ fresh processes, not measured recorder heap reservations.
   ring-eviction or arbitrary stalled-filesystem behavior. CLI publication
   calls `sync_all`; its wall cost cannot stand in for an asynchronous drain.
   Replay, device instrumentation and parallel throughput were not measured.
+
+## Paired ordered-provider I/O
+
+[`effect-observation`](effects.rs) executes the same lowered scalar
+`tryReadText` plan against a real Linux `DirectoryProvider`. It compares
+capture off, every 100th call, every call, and every call with a stalled
+consumer. The inputs are an existing 4 KiB file (warm page cache) and a
+missing file (warm directory lookup). `NotFound` is a modeled result.
+The harness checks both results and their attempt evidence before timing.
+The [retry regression](../../tests/observed_effects.rs) separately checks
+that attempted reads and the committed write occur in the same order with
+capture off, enabled, stalled, and failed.
+
+On a Linux host with regular-only `openat2` support, from the repository root:
+
+```sh
+mkdir -p target/tmp/effect-fixture
+export TMPDIR="$PWD/target/tmp"
+cargo build --offline --release --example effect-observation
+taskset -c 18 target/release/examples/effect-observation \
+  "$TMPDIR/effect-fixture" > "$TMPDIR/effects-pairs.tsv"
+python3 performance/observation/effects_stats.py "$TMPDIR/effects-pairs.tsv"
+```
+
+Use an available CPU and a fixture directory containing no `missing` file.
+The [raw pairs and summary](results/effects/) use five warmup pairs and
+30 randomized-order pairs of 400 calls per workload and mode. Each p99
+uses 12,000 individual calls per arm. The 95% intervals resample paired
+batch ratios. Setup and in-memory drain are measured separately. The
+stalled case never drains its 32-record queue; it models absent consumer
+progress, without invoking a filesystem exporter. This comparison uses
+the same binary for the disabled and enabled arms. It does not measure
+cold storage, pre-instrumentation disabled cost, or external delivery.
+The timings apply to the build in [host.txt](results/effects/host.txt);
+the later integration with simulation faults and invariants was
+revalidated for behavior, without replacing these timings.
+
+See the [checked investigation report](../../notes/investigations/bn-2zgj.md)
+for the measured results and limitations.

@@ -79,6 +79,12 @@ busy union 20, overlap 7. No host-to-device subtraction is justified.
 Report inclusive span duration; subtract the union of known synchronous
 children for self time only with complete comparable intervals.
 
+The [ordered-provider recorder](collection.md#ordered-effects-and-simulation)
+uses an in-memory typed view with call, attempt, result allocation, reported
+commit and return records. Simulated timer handoffs are also linked. Its
+sequence numbers and clock domains are local to that collector; these
+records are not accepted as event wire frames.
+
 ## Plan versus execution
 
 ### Checking a local JSON trace

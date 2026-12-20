@@ -96,6 +96,8 @@ Use `_` for any extent in an output annotation. All axes are zero-based.
 | --- | --- |
 | `x → transpose` | Swap the final two axes. Leading batch axes stay in place. |
 | `x → swapAxes 0 2` | Exchange two axes. |
+| `x → sliceAxis 1 2 5` | Share the input storage, keeping columns 2 through 4 on axis 1. |
+| `x → compact` | Copy just the visible elements into independent row-major storage. |
 | `x → sumAxis 1` | Sum in increasing index order, removing axis 1. |
 | `sum x` | Sum all elements in logical row-major order. |
 | `x → flatten` | Produce a vector in logical row-major order. |
@@ -112,6 +114,12 @@ because their values might coincide at runtime. Reshape preserves element
 count and can infer a single `_` by exact division. Empty axes are legal:
 their sums are zero, and empty arrays print as `[]`. `inspect` preserves
 the dimensions when the printed values alone are ambiguous.
+
+`sliceAxis` takes a zero-based axis and a half-open range of literal
+indices. The start may equal the end, and both must be within the extent
+or at its endpoint. An empty slice keeps its rank. Both `sliceAxis` and
+`compact` support CPU execution, inspection, standalone Rust builds and
+reverse differentiation of floating-point arrays.
 
 ## Real arrays and contractions
 
@@ -373,10 +381,13 @@ For a checked forward array graph, pass a `tessera::memory::Budget` to
 copies and retained scalar or array results count. Borrowed caller slices,
 metadata, text formatting and allocator overhead are outside this payload
 limit. The interpreter retains slots until the call returns. A transpose
-shares its owner; flattening a noncontiguous transpose requires a copy.
+or slice shares its owner; flattening a noncontiguous transpose requires
+a copy. `compact` copies even a contiguous slice, and charges only its
+logical payload. It does not release the original while another slot
+retains it.
 
 The budgeted entry points support input, literal, elementwise, reshape,
-transpose, flatten, length and sum operations. They reject other kernels
+transpose, slice, compact, flatten, length and sum operations. They reject other kernels
 before execution. Typed helpers using these operations retain their shape
 checks, including checks at return, and resolve call-local reshape axes
 from the actual argument shapes. Ordinary calls and generated code have no
@@ -388,3 +399,24 @@ payloads with `Budget::acquire`. Clone a lease for a view or pending use,
 and release it on completion. Commit an existing reservation to its final
 domain without double counting. Device accounting requires provider
 participation. No device library is needed for the CPU checks.
+
+## Owning CPU views from Rust
+
+`tessera::array_view::ArrayView<T>` owns a share of immutable host storage.
+`from_vec` accepts dense data; `from_owner` validates extents, nonnegative
+element strides and an element offset against an owned `Arc<Vec<T>>`.
+Overlapping and zero strides are valid for reads. An empty view
+dereferences nothing and can start at the end of the allocation.
+Use `get` or `iter` in logical row-major order, or `as_slice` for a
+contiguous view. `backing` exposes the complete initialized payload for
+adapters that need to pass layout metadata; the borrow remains valid
+only while its owner is retained. `validate_layout` checks element
+bounds against a supplied backing length without reading any memory.
+
+`Program::{int,f32,real}_output_views` returns named, owning views for
+flat results in declaration order. They can outlive the input or program.
+Clone a view into an escaping capture, inspection snapshot or pending
+host read to retain its owner until that use finishes. Use `compact`
+to retain only a small slice's data, then drop the remaining views into
+the original allocation. This API does not import raw foreign pointers
+or provide a device buffer or C handle.

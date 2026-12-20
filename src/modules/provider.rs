@@ -1,11 +1,13 @@
 //! Explicit host dispatch for the ordered scalar interpreter.
 use super::{Duration, Instant, Timestamp, VirtualClock, time::SystemClock};
+use crate::observe::effects::{Attempts, EffectTrace, Outcome};
 use crate::random::{Key, RandomError, VirtualSeedProvider};
 use crate::{ExecutionFailure, FailureClass};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
+    sync::Arc,
 };
 
 pub use crate::composite::scalars::IoError;
@@ -72,16 +74,56 @@ pub trait EffectProvider {
         Err(missing(Capability::ReadText).into())
     }
 
+    /// Ordered dispatch calls this in both observed and ordinary execution.
+    /// Override when the provider has its own retry policy, using
+    /// [`Attempts::read`] for each actual attempt when present.
+    fn read_text_with_attempts(
+        &mut self,
+        path: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<String, ProviderError> {
+        match attempts {
+            Some(attempts) => attempts.read(|| self.read_text(path)),
+            None => self.read_text(path),
+        }
+    }
+
     fn write_text(&mut self, _path: &str, _text: &str) -> Result<(), ProviderError> {
         Err(missing(Capability::WriteText).into())
+    }
+
+    fn write_text_with_attempts(
+        &mut self,
+        path: &str,
+        text: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        observe_mutation(attempts, || self.write_text(path, text))
     }
 
     fn rename(&mut self, _source: &str, _destination: &str) -> Result<(), ProviderError> {
         Err(missing(Capability::Rename).into())
     }
 
+    fn rename_with_attempts(
+        &mut self,
+        source: &str,
+        destination: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        observe_mutation(attempts, || self.rename(source, destination))
+    }
+
     fn print(&mut self, _text: &str) -> Result<(), ProviderError> {
         Err(missing(Capability::Stdout).into())
+    }
+
+    fn print_with_attempts(
+        &mut self,
+        text: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        observe_mutation(attempts, || self.print(text))
     }
 
     /// Return an ordinary numerical seed. The outer error stops execution;
@@ -90,6 +132,15 @@ pub trait EffectProvider {
         Err(missing(Capability::RandomSystem))
     }
 
+    fn system_seed_with_attempts(
+        &mut self,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<Result<u64, RandomError>, ExecutionFailure> {
+        match attempts {
+            Some(attempts) => attempts.seed(|| self.system_seed()),
+            None => self.system_seed(),
+        }
+    }
     fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
         Err(missing(Capability::MonotonicClock).into())
     }
@@ -105,6 +156,16 @@ pub trait EffectProvider {
     /// Wait in the instant's monotonic domain, failing for foreign instants.
     fn sleep_until(&mut self, _deadline: &Instant) -> Result<(), ProviderError> {
         Err(missing(Capability::Timer).into())
+    }
+}
+
+fn observe_mutation(
+    attempts: Option<&mut Attempts<'_>>,
+    mutate: impl FnOnce() -> Result<(), ProviderError>,
+) -> Result<(), ProviderError> {
+    match attempts {
+        Some(attempts) => attempts.mutation(mutate),
+        None => mutate(),
     }
 }
 
@@ -170,6 +231,8 @@ pub struct EffectBindings<'a> {
     provider: &'a mut dyn EffectProvider,
     grants: [&'a EffectGrants; 3],
     restrictions: &'a [EffectGrants],
+    trace: Option<&'a mut EffectTrace>,
+    virtual_tick: Option<u64>,
 }
 
 impl<'a> EffectBindings<'a> {
@@ -183,7 +246,20 @@ impl<'a> EffectBindings<'a> {
             provider,
             grants: [operator, package, delegated],
             restrictions: &[],
+            trace: None,
+            virtual_tick: None,
         }
+    }
+
+    /// Attach a separately authorized recorder. This grants no effects.
+    pub fn with_trace(mut self, trace: &'a mut EffectTrace) -> Self {
+        self.trace = Some(trace);
+        self
+    }
+
+    pub(crate) fn at_virtual_tick(mut self, tick: u64) -> Self {
+        self.virtual_tick = Some(tick);
+        self
     }
 
     pub(crate) fn restrict<'run>(
@@ -194,6 +270,8 @@ impl<'a> EffectBindings<'a> {
             provider: self.provider,
             grants: self.grants,
             restrictions,
+            trace: self.trace.as_deref_mut(),
+            virtual_tick: self.virtual_tick,
         }
     }
 
@@ -220,64 +298,142 @@ impl<'a> EffectBindings<'a> {
         self.provider.requires_source_steps()
     }
 
-    fn authorize(&self, allows: impl Fn(&EffectGrants) -> bool) -> Result<(), ProviderError> {
-        if self.allows(allows) {
-            Ok(())
+    pub(crate) fn read_text(&mut self, path: &str) -> Result<Arc<str>, ProviderError> {
+        let allowed = self.allows(|grants| grants.reads.contains(path));
+        let mut attempts = self
+            .trace
+            .as_deref_mut()
+            .and_then(|trace| trace.call(Capability::ReadText, self.virtual_tick));
+        let result = if allowed {
+            self.provider
+                .read_text_with_attempts(path, attempts.as_mut())
         } else {
             Err(IoError::Denied.into())
         }
-    }
-
-    pub(crate) fn read_text(&mut self, path: &str) -> Result<String, ProviderError> {
-        self.authorize(|grants| grants.reads.contains(path))?;
-        self.provider.read_text(path)
+        .map(Arc::<str>::from);
+        if let Some(mut attempts) = attempts {
+            if result.is_ok() {
+                attempts.allocated_read_result();
+            }
+            attempts.finish(Outcome::provider(&result));
+        }
+        result
     }
 
     pub(crate) fn write_text(&mut self, path: &str, text: &str) -> Result<(), ProviderError> {
-        self.authorize(|grants| grants.writes.contains(path))?;
-        self.provider.write_text(path, text)
+        self.dispatch(
+            Capability::WriteText,
+            |grants| grants.writes.contains(path),
+            |provider, attempts| provider.write_text_with_attempts(path, text, attempts),
+        )
     }
 
     pub(crate) fn rename(&mut self, source: &str, destination: &str) -> Result<(), ProviderError> {
-        self.authorize(|grants| {
-            grants.writes.contains(source) && grants.writes.contains(destination)
-        })?;
-        self.provider.rename(source, destination)
+        self.dispatch(
+            Capability::Rename,
+            |grants| grants.writes.contains(source) && grants.writes.contains(destination),
+            |provider, attempts| provider.rename_with_attempts(source, destination, attempts),
+        )
     }
 
     pub(crate) fn print(&mut self, text: &str) -> Result<(), ProviderError> {
-        self.authorize(|grants| grants.stdout)?;
-        self.provider.print(text)
+        self.dispatch(
+            Capability::Stdout,
+            |grants| grants.stdout,
+            |provider, attempts| provider.print_with_attempts(text, attempts),
+        )
+    }
+
+    fn dispatch<T>(
+        &mut self,
+        capability: Capability,
+        allows: impl Fn(&EffectGrants) -> bool,
+        invoke: impl FnOnce(
+            &mut dyn EffectProvider,
+            Option<&mut Attempts<'_>>,
+        ) -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError> {
+        let allowed = self.allows(allows);
+        let mut attempts = self
+            .trace
+            .as_deref_mut()
+            .and_then(|trace| trace.call(capability, self.virtual_tick));
+        let result = if allowed {
+            invoke(self.provider, attempts.as_mut())
+        } else {
+            Err(IoError::Denied.into())
+        };
+        if let Some(attempts) = attempts {
+            attempts.finish(Outcome::provider(&result));
+        }
+        result
     }
 
     /// Check support and authority before requesting a reusable numerical key.
     pub fn system_seed(&mut self) -> Result<Result<Key, RandomError>, ExecutionFailure> {
-        self.preflight(Capability::RandomSystem)?;
-        if !self.allows(|grants| grants.random_system) {
-            return Ok(Err(RandomError::Denied));
+        let supported = self.preflight(Capability::RandomSystem);
+        let allowed = self.allows(|grants| grants.random_system);
+        let mut attempts = self
+            .trace
+            .as_deref_mut()
+            .and_then(|trace| trace.call(Capability::RandomSystem, self.virtual_tick));
+        let available = supported.is_ok();
+        let result = match (supported, allowed) {
+            (Err(failure), _) => Err(failure),
+            (Ok(()), false) => Ok(Err(RandomError::Denied)),
+            (Ok(()), true) => self.provider.system_seed_with_attempts(attempts.as_mut()),
+        };
+        if let Some(attempts) = attempts {
+            let outcome = if available {
+                Outcome::seed(&result)
+            } else {
+                Outcome::MissingProvider
+            };
+            attempts.finish(outcome);
         }
-        self.provider.system_seed().map(|seed| seed.map(Key::new))
+        result.map(|seed| seed.map(Key::new))
+    }
+
+    fn clock_call<T>(
+        &mut self,
+        capability: Capability,
+        allows: impl Fn(&EffectGrants) -> bool,
+        invoke: impl FnOnce(&mut dyn EffectProvider) -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError> {
+        self.dispatch(capability, allows, |provider, attempts| match attempts {
+            Some(attempts) => attempts.io(|| invoke(provider), capability == Capability::Timer),
+            None => invoke(provider),
+        })
     }
 
     pub(crate) fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
-        self.authorize(|grants| grants.monotonic_clock)?;
-        self.provider.monotonic_now()
+        self.clock_call(
+            Capability::MonotonicClock,
+            |g| g.monotonic_clock,
+            |p| p.monotonic_now(),
+        )
     }
 
     pub(crate) fn wall_now(&mut self) -> Result<Timestamp, ProviderError> {
-        self.authorize(|grants| grants.wall_clock)?;
-        self.provider.wall_now()
+        self.clock_call(Capability::WallClock, |g| g.wall_clock, |p| p.wall_now())
     }
 
     pub(crate) fn sleep(&mut self, duration: Duration) -> Result<(), ProviderError> {
-        self.authorize(|grants| grants.timer)?;
-        duration.for_sleep()?;
-        self.provider.sleep(duration)
+        self.dispatch(
+            Capability::Timer,
+            |g| g.timer,
+            |provider, attempts| {
+                duration.for_sleep()?;
+                match attempts {
+                    Some(attempts) => attempts.mutation(|| provider.sleep(duration)),
+                    None => provider.sleep(duration),
+                }
+            },
+        )
     }
 
     pub(crate) fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
-        self.authorize(|grants| grants.timer)?;
-        self.provider.sleep_until(deadline)
+        self.clock_call(Capability::Timer, |g| g.timer, |p| p.sleep_until(deadline))
     }
 }
 

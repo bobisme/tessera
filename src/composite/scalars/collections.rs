@@ -20,13 +20,17 @@ impl Kind {
         match head {
             "Seq" => return Some(Self::seq(Self::parse_at(tail, depth + 1, names)?)),
             "Set" => return Some(Self::Set(Self::parse_at(tail, depth + 1, names)?.into())),
-            "Map" => {
+            "Option" => return Some(Self::Option(Self::parse_at(tail, depth + 1, names)?.into())),
+            "Map" | "Result" => {
                 let key = crate::products::split_where(tail, char::is_whitespace).next()?;
                 let value = &tail[key.len()..];
-                return Some(Self::Map(
-                    Self::parse_at(key, depth + 1, names)?.into(),
-                    Self::parse_at(value, depth + 1, names)?.into(),
-                ));
+                let key = Self::parse_at(key, depth + 1, names)?.into();
+                let value = Self::parse_at(value, depth + 1, names)?.into();
+                return Some(if head == "Map" {
+                    Self::Map(key, value)
+                } else {
+                    Self::Result(key, value)
+                });
             }
             _ => {}
         }
@@ -222,6 +226,9 @@ fn check_shape(actual: &[usize], expected: &[Option<usize>]) -> Result<(), Strin
 
 pub(super) fn check_value(value: &Scalar, expected: &Kind) -> Result<(), String> {
     match (value, expected) {
+        (Scalar::Option(Some(value)), Kind::Option(kind))
+        | (Scalar::Result(Ok(value)), Kind::Result(kind, _))
+        | (Scalar::Result(Err(value)), Kind::Result(_, kind)) => check_value(value, kind),
         (Scalar::Dense { shape, .. }, Kind::Dense(_, expected)) => check_shape(shape, expected),
         (Scalar::Seq(items), Kind::Seq(el)) if el.needs_interpreter() => {
             items.iter().try_for_each(|item| check_value(item, el))

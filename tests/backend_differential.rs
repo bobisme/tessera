@@ -356,6 +356,76 @@ fn cpu_agrees_with_interpreter() {
     }
 }
 
+#[test]
+fn native_views_preserve_sharing_and_typed_bounds_at_execution_boundaries() {
+    let source = "f : Vec Int n × Vec Int m → ⟨a: Vec Int 2 ∥ b: Vec Int 2 ∥ checked: Vec Int 2⟩
+window : Vec Int k → Vec Int 2
+pin : Vec Int 2 → Vec Int 2
+window(x) ← x → sliceAxis 0 1 3
+pin(y) ← y
+f(x,y) ←
+  a ← window(x)
+  b ← window(x) → compact
+  checked ← pin(y)
+  ⟨a: a ∥ b: b ∥ checked: checked⟩
+";
+    let program = tessera::composite::Program::parse(source).unwrap();
+    assert!(program.explain().contains("CPU forward shares call"));
+    let generated = program.rust().unwrap();
+    assert_eq!(generated.matches(".slice_path(0,1,3,").count(), 1);
+    let outputs = program
+        .int_output_views(&[1, 2, 3, 4, 5], "n=3,m=2")
+        .unwrap();
+    assert_eq!(outputs[0].view.backing(), [1, 2, 3]);
+    assert_eq!(outputs[1].view.backing(), [2, 3]);
+    assert!(!outputs[0].view.shares_storage(&outputs[1].view));
+
+    let work = tempfile::tempdir().unwrap();
+    let entry = work.path().join("views.tes");
+    std::fs::write(&entry, source).unwrap();
+    let entry = entry.to_str().unwrap();
+    let cpu = build(entry, "cpu", work.path()).unwrap();
+    for (dims, input, expected_error) in [
+        ("n=3,m=2", "1 2 3 4 5", None),
+        ("n=2,m=1", "1 2 3", Some("sliceAxis")),
+        ("n=3,m=1", "1 2 3 4", Some("array_call_shape")),
+    ] {
+        let case = case(0, "strided result", dims, input);
+        let reference = run(Path::new(CLI), &["run", entry, "-", "--json"], &case);
+        let native = run(&cpu, &["--json"], &case);
+        if let Some(operation) = expected_error {
+            let expected = Failure {
+                class: FailureClass::Bounds,
+                operation,
+            };
+            assert!(result(&reference, Some(expected), dims, true).is_none());
+            assert!(result(&native, Some(expected), dims, true).is_none());
+            let mut native = failure_document(&native);
+            let mut reference = failure_document(&reference);
+            let native_message = native.as_object_mut().unwrap().remove("message").unwrap();
+            let cli_message = reference
+                .as_object_mut()
+                .unwrap()
+                .remove("message")
+                .unwrap();
+            // Linked CLI diagnostics add human-readable paths and notes.
+            assert!(
+                cli_message
+                    .as_str()
+                    .unwrap()
+                    .contains(native_message.as_str().unwrap()),
+                "{dims}: {cli_message} vs {native_message}"
+            );
+            assert_eq!(native, reference, "{dims}");
+        } else {
+            assert_eq!(
+                result(&native, None, dims, true),
+                result(&reference, None, dims, true)
+            );
+        }
+    }
+}
+
 fn tokens(text: &str) -> Vec<String> {
     let mut separated = String::new();
     for ch in text.chars() {

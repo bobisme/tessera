@@ -26,7 +26,11 @@ impl Kind {
                 value.check_table_keys()
             }
             Self::Set(key) => key.require_hashable(),
-            Self::Seq(el) | Self::Secret(el) => el.check_table_keys(),
+            Self::Seq(el) | Self::Secret(el) | Self::Option(el) => el.check_table_keys(),
+            Self::Result(ok, err) => {
+                ok.check_table_keys()?;
+                err.check_table_keys()
+            }
             Self::Tuple(items) => items.iter().try_for_each(Self::check_table_keys),
             Self::Record(fields) => fields
                 .iter()

@@ -253,8 +253,11 @@ native kernels and nominal variant comparisons are outside these operations.
 
 `Secret T` classifies a value. Programs cannot construct it from `T`, unwrap
 it, or use ordinary comparison, hashing, formatting, or provider I/O on it.
-The restriction applies to collections, tuples, records and nominal variants
-that contain a Secret type, including through aliases and opaque payloads.
+The restriction applies to collections, tuples, records, options, results
+and nominal variants that contain a Secret type, including through aliases
+and opaque payloads. Checking the variant of a classified option or result
+can disclose information. `match`, postfix `?`, `getOr`, and `mapErr`
+therefore require public operands.
 A projection keeps the selected field's type: a separate public field
 remains public. A derived value can also be classified: taking the `length`
 of `Seq (Secret String)` produces `Secret Int`.
@@ -437,10 +440,53 @@ checked at a call within an integer-vector entry. `run`, `inspect` and CPU
 Rust export handle nested results; the GPU and numeric field adapters
 require flat results.
 
-`some(value)` and `none()` remain a small static option type. `getOr(o,
-fallback)` checks the base type of a present payload against the fallback
-and evaluates the fallback strictly. See [nominal variants](#nominal-variants)
-for runtime construction and pattern matching.
+### Option and Result
+
+In typed scalar programs, `Option T` has the values `Some(value)` and
+`None`. `Result T E` has the values `Ok(value)` and `Err(error)`. These
+values can be returned, passed to helpers, and stored in collections and
+products. Write parentheses around compound type arguments when needed,
+as in `Result (Option Int) LoadError`.
+
+`match` checks that every possible case is handled, including nested
+payload patterns. Results from UTF-8 decoding, fallible I/O and
+`std.random.systemSeed` use the same `Ok` and `Err` cases.
+
+```tessera
+decode(bytes) : Bytes → Result Int Utf8Error ←
+  text ← decodeUtf8(bytes)?
+  Ok(length(text))
+```
+
+Postfix `?` extracts the `Ok` payload. On `Err`, it immediately returns
+that error from the enclosing function or callback. The boundary must
+return `Result` with the same error type. Use `value → mapErr(convert)`
+to change the error type; `convert` is called only on `Err`. A constructor,
+a unary helper, or an inline lambda such as `e ↦ Decode(e)` can serve as
+the converter. `?` neither unwraps `Option` nor catches checked failures
+such as arithmetic overflow. A whole body of `← ?` still denotes a hole.
+
+`getOr(option, fallback)` returns the optional payload or the fallback.
+Both arguments are evaluated. `isOk(result)` tests the variant. If a local
+result goes unused, including in `_ ← result`, Tessera warns. Use
+`discard(result)` to explicitly consume a `Result` and return `Unit`.
+
+`items → tryFold(step, seed)` calls a named step or a lambda
+`(state, item) ↦ …` over a sequence or supported dense vector in logical
+order. The step must return `Result` with the seed's state type as its
+success type. An empty input yields `Ok(seed)`. Each `Ok` supplies the
+next state; the first `Err` or checked failure skips the remaining items.
+
+When passed as CLI arguments, these types use the JSON argument-array
+convention: `null` or `{"some": value}` for options, and `{"ok": value}`
+or `{"err": error}` for results. Errors such as `Utf8Error` and `IOError`
+are constructed inside Tessera. `tessera run` exits unsuccessfully if
+`main` returns `Err`; `--json` gives the structured diagnostic. User
+functions selected as non-`main` entries can return `Err` as data.
+This feature runs in the scalar CPU interpreter.
+
+Integer-vector programs also retain their static `some(value)` and `none()`
+bindings, with the same strict fallback convention.
 
 ## Optimization and evidence
 

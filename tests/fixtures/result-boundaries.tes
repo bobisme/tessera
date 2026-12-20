@@ -1,0 +1,10 @@
+type LoadError ← Decode(Utf8Error)
+
+readBytes(bytes) : Bytes → Result String LoadError ←
+  decoded ← bytes → decodeUtf8 → mapErr(Decode)
+  text ← decoded?
+  Ok(text)
+
+main(bytes) : Bytes → Result Int LoadError ←
+  text ← readBytes(bytes)?
+  Ok(length(text))

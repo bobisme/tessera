@@ -395,6 +395,10 @@ impl Program {
         Ok(format!(
             r#"#![allow(dead_code,non_snake_case)]
 {PATH_RUNTIME}
+mod array_view {{
+{}
+}}
+use array_view::strides;
 {}
 type Scalar={};
 const INPUTS:&[&[&str]]=&[{inputs}];
@@ -424,6 +428,7 @@ const BLAS:bool={blas};
 {}
 {}
 "#,
+            include_str!("../../array_view.rs"),
             include_str!("runtime.rs"),
             if p.inputs[0].single { "f32" } else { "f64" },
             k.shape,

@@ -293,7 +293,13 @@ fn ordered_time_keeps_nominal_types_and_rejects_opaque_values_in_sorted_json() {
     assert!(
         successful(cli(&entry, "run", &["--clock-wall"])).starts_with("⟨result: Stamp(Timestamp(")
     );
-    for value in ["Stamp(clock.wallNow())", "clock.monotonicNow()"] {
+    for value in [
+        "Stamp(clock.wallNow())",
+        "clock.monotonicNow()",
+        "Some(clock.monotonicNow())",
+        "Ok(Some(Stamp(clock.wallNow())))",
+        "Err(Some(clock.monotonicNow()))",
+    ] {
         fs::write(
             &entry,
             format!(

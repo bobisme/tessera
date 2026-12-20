@@ -206,6 +206,52 @@ fn system_seed_errors_are_values_and_cli_requires_explicit_binding() {
 }
 
 #[test]
+fn exhaustive_matches_bind_payloads_from_seed_and_fallible_file_providers() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _) = write_input(
+        dir.path(),
+        "\
+use std.random (systemSeed, uniformIntAt)
+use std.fs (tryReadText, tryWriteText)
+main(path) : String → Int ←
+  match systemSeed()
+    Ok(key) →
+      match tryReadText(path)
+        Ok(text) →
+          match tryWriteText(\"output\", text)
+            Ok(()) → uniformIntAt(key, 8, 9, 0) + length(text)
+            Err(_) → -3
+        Err(_) → -2
+    Err(_) → -1
+",
+        "",
+    );
+    let linked = Project::load(&source).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let streams = SimulationStreams::new(&Key::new(17));
+    let run = |grants: &EffectGrants| {
+        let mut world = VirtualProvider::default()
+            .with_file("present", "λ")
+            .with_seed_provider(streams.seed_provider());
+        let mut bindings = EffectBindings::new(&mut world, grants, grants, grants);
+        let output = plan.run(r#"["present"]"#, false, &mut bindings).unwrap().0;
+        (output, world.file("output").map(str::to_owned))
+    };
+    let grants = EffectGrants::default().read("present");
+    assert_eq!(run(&grants), ("⟨result: -1⟩".into(), None));
+    let grants = grants.random_system();
+    assert_eq!(run(&grants), ("⟨result: -3⟩".into(), None));
+    assert_eq!(
+        run(&grants.clone().write("output")),
+        ("⟨result: 9⟩".into(), Some("λ".into()))
+    );
+    assert_eq!(
+        run(&EffectGrants::default().random_system()),
+        ("⟨result: -2⟩".into(), None)
+    );
+}
+
+#[test]
 fn effect_bound_and_non_numerical_arguments_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let (source, input) = write_input(dir.path(), &SEED.replace("\n    random.system", ""), "true");

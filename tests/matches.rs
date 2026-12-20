@@ -56,6 +56,40 @@ main(x) : Int → (Int, Bool) ← pick(if x = 0 then Right(true) else Left(x))
 }
 
 #[test]
+fn nested_option_and_result_patterns_check_and_execute() {
+    let source = "\
+main(value) : Result (Option Bool) Int → Int ← match value
+  Ok(Some(true)) → 1
+  Ok(Some(false)) → 2
+  Ok(None) → 3
+  Err(code) → code
+";
+    for (input, expected) in [
+        (r#"[{"ok":{"some":true}}]"#, 1),
+        (r#"[{"ok":{"some":false}}]"#, 2),
+        (r#"[{"ok":null}]"#, 3),
+        (r#"[{"err":42}]"#, 42),
+    ] {
+        assert_eq!(
+            cli(source, input, "run").unwrap().trim(),
+            format!("⟨result: {expected}⟩")
+        );
+    }
+    let missing = source.replace("  Ok(Some(false)) → 2\n", "");
+    let error = cli(&missing, "", "type").unwrap_err();
+    assert!(error.contains("missing Ok(Some(false))"), "{error}");
+    let duplicate = format!("{source}  Err(_) → 4\n");
+    let error = cli(&duplicate, "", "type").unwrap_err();
+    assert!(error.contains("unreachable match arm"), "{error}");
+    let wrong_sum = source.replace("Ok(None)", "None");
+    let error = cli(&wrong_sum, "", "type").unwrap_err();
+    assert!(
+        error.contains("pattern None cannot match Result"),
+        "{error}"
+    );
+}
+
+#[test]
 fn pattern_matrix_finds_nested_witnesses_and_combined_subsumption() {
     let prefix = "\
 type Choice ← Left(⟨flag: Bool ∥ code: Int[0..3]⟩) | Right

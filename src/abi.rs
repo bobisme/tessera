@@ -324,7 +324,9 @@ impl Status {
             FailureClass::HostAbort => FAILURE_HOST_ABORT,
             FailureClass::MissingImplementation => FAILURE_MISSING_IMPLEMENTATION,
             // ABI v1 has no provider dispatch or dedicated host-operation code.
-            FailureClass::Diagnostic | FailureClass::HostOperation => FAILURE_DIAGNOSTIC,
+            FailureClass::Diagnostic
+            | FailureClass::HostOperation
+            | FailureClass::ReturnedError => FAILURE_DIAGNOSTIC,
         };
         Self {
             tag: STATUS_CHECKED_FAILURE,

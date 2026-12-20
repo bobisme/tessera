@@ -15,6 +15,7 @@ macro_rules! define_failure_class {
             MissingProvider => "missing_provider",
             HostOperation => "host_operation",
             Diagnostic => "diagnostic",
+            ReturnedError => "returned_error",
         }
     };
 }

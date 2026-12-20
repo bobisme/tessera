@@ -145,6 +145,9 @@ nonempty zeros. `GuardRejected` identifies a kernel precondition that failed;
 shape guard has its own record and no record for its unentered body. `Direct`
 sites have no further path detail. `Reused { from }` records the lookup of an
 existing forward slot, so its duration does not count the producer's work again.
+`sliceAxis` selects `View` for valid ranges and reports a bounds failure as
+`GuardRejected(ValidSliceRange)`. `compact` selects `Materialized`, including
+when its input is already contiguous.
 Forward attention emits
 one record for the fused or separate schedule, including its internal work;
 there are no component durations to count again.
@@ -241,6 +244,66 @@ ordered effects, general array or device execution, or a diagnostic
 materialization mode. It does not modify `--trace-out` or its metadata-only
 artifact format. A caller must separately authorize any subsequent
 disclosure of a report.
+
+## Ordered effects and simulation
+
+An embedder can pass `observe::effects::EffectTrace` to
+`EffectBindings::with_trace` before running an `OrderedPlan`, or give it to
+`simulation::World::new_observed`. The recorder requires independent
+application, host, requester and sink metadata grants and a public
+classification. This classification includes when work happens, which
+outcomes occur, timing, and losses. Binding the recorder grants no
+application capabilities.
+
+The recorder starts at call one and selects every Nth effect call (`N = 1`
+for all calls). A selected call's attempt records link to its call and,
+for retries, the preceding attempt. The final `Returned` is the operation
+result, not the top-level application result. A denied call has no
+provider attempt. A plan rejected during preflight does not dispatch any
+calls. The standalone numerical seed binding can also report missing
+provider support without an attempt.
+
+`Committed` is recorded for successful write, rename and output calls.
+It records provider-reported success, with no durability guarantee;
+a failed write or output may have partially changed external state.
+`AllocatedReadResult` marks the interpreter's allocation of the shared
+text result after a successful read. It does not count allocator calls
+inside the provider or measure bytes. The physical attempt boundary is one
+provider dispatch by default; nested syscalls and internal library
+retries are not inferred. A read provider with its own retry loop can
+override `read_text_with_attempts` and use `Attempts::read` around each
+attempt. Observation does not change the retry policy.
+
+In a simulated world, the attempt records the injected fault or model
+outcome before the invariant checks. An invariant can abort the logical
+call after a successful committed mutation. The trace still records that
+commit and returns `Aborted`. Neither fault rules nor invariant names or
+diagnostics are captured.
+
+Simulated timer enqueue and delivery records link independently of effect
+sampling. Delivery means admission to the harness's runnable batch,
+not execution of a task. Their clock and the clock of simulated provider
+calls are virtual nanoseconds; provider calls are currently synchronous
+at one virtual tick. Host attempts instead use host monotonic
+nanoseconds relative to collector creation. Compare ticks only within
+the same collector and clock domain. No timer source identifier, path,
+contents, entropy value, or rendered diagnostic is included.
+
+Use `pending()` and `acknowledge(count)` after delivery. The queue holds
+at most 10,000 fixed-size records within 1 MiB. Each clock domain has
+its own fixed one-second rate windows, capped at 10,000 retained records
+and 1 MiB per window. Full and failed sinks never block dispatch; the
+recorder has no sink I/O or delivery callback. `health()` distinguishes
+unsampled calls, capacity and rate drops, dropped records after
+`sink_failed()`, and exhausted IDs. It also reports the first and last
+rate-loss windows by clock domain. Sequence numbers are assigned before
+capacity or rate loss; a surviving record can refer to a missing event.
+Timer delivery and attempt chains are exact only where the relevant
+records survived. These in-memory views have no seal or file format.
+
+This API does not extend `tessera run --trace-out`, `trace query`, or
+`std.observe.Snapshot` to ordered effects. It does not capture native
+tasks, allocator internals, persistence, or replay.
 
 ## Measurement plan
 

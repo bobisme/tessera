@@ -1,0 +1,11 @@
+Base revision: 5e558a8, with ordered effect observation and benchmark changes.
+CPU: AMD Ryzen Threadripper 9970X 32-Cores, process pinned to CPU 18.
+Frequency governor: powersave. Shared host; CPU 18 was not isolated.
+Kernel: Linux 7.3.8-arch1-1. Fixture filesystem: ext4 on /home.
+Rust: rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0c 2026-11-05).
+Build: cargo build --offline --release --example effect-observation, incremental off, jobs 2.
+Benchmark executable SHA-256: d2c689c5f763e0f2cbe8abef820a0e61491903b5f7f9e6d257e7f9833ecc4b02 (5,016,976 bytes).
+Release Tessera library SHA-256: 006b6e5c1469cbd3d5802af86953898fb5dbaf61715a1b826d8afe86c9129ffb.
+Run: taskset -c 18 target/effect-bench/release/examples/effect-observation target/tmp/effect-fixture
+Whole benchmark: 0.31 seconds wall time, 5,392 KiB peak RSS (/usr/bin/time -v).
+The whole-process time includes setup, warmups, all timed arms and output of the raw data.

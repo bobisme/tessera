@@ -29,6 +29,7 @@ pub enum ArrayGuard {
     NonemptyAttentionDepthAndKeys,
     NonemptyNormalizationAxis,
     CompatibleProductDimensions,
+    ValidSliceRange,
 }
 
 /// Why the optimized path was not taken.

@@ -79,6 +79,61 @@ fn views_share_storage_and_noncontiguous_flatten_charges_a_copy() {
 }
 
 #[test]
+fn slice_lease_charges_one_owner_and_compact_charges_only_the_slice() {
+    let source = "f : Vec F32 n → Vec F32 2\nf(x) ← x → sliceAxis 0 7 9";
+    let data = [1.; 1024];
+    let budget = Budget::new(4096);
+    let view = Program::parse(source).unwrap();
+    assert_eq!(
+        view.run_f32_budgeted(&data, "", &budget).as_deref(),
+        Ok("⟨result: [1, 1]⟩")
+    );
+    assert_eq!(budget.report().total.peak, 4096);
+    let error = view.run_f32_budgeted(&data[..8], "", &budget).unwrap_err();
+    assert_eq!(error.class, FailureClass::Bounds);
+    assert_eq!(
+        error,
+        view.run_f32_with_failure(&data[..8], "", false)
+            .unwrap_err()
+    );
+    assert_eq!(budget.report().total.live, 0);
+
+    let compact = Program::parse(&format!("{source} → compact")).unwrap();
+    let error = compact.run_f32_budgeted(&data, "", &budget).unwrap_err();
+    assert_eq!(error.class, FailureClass::ResourceLimit);
+    assert_eq!(error.counts.unwrap().observed, 4104);
+    assert_eq!(budget.report().total.peak, 4096);
+    assert_eq!(budget.report().total.live, 0);
+
+    let budget = Budget::new(4104);
+    assert_eq!(
+        compact.run_f32_budgeted(&data, "", &budget),
+        view.run_f32_budgeted(&data, "", &budget)
+    );
+    assert_eq!(budget.report().total.peak, 4104);
+    assert_eq!(budget.report().total.live, 0);
+}
+
+#[test]
+fn budgeted_views_keep_second_argument_failure_at_input_admission() {
+    let program = Program::parse(
+        "f : Vec F32 2 × Vec F32 2 → Vec F32 1
+f(x,y) ← (x + y) → sliceAxis 0 0 1",
+    )
+    .unwrap();
+    let data = [1., 2., f32::NAN, 4.];
+    let budget = Budget::new(32);
+    let failure = program.run_f32_budgeted(&data, "", &budget).unwrap_err();
+    assert_eq!(
+        failure,
+        program.run_f32_with_failure(&data, "", false).unwrap_err()
+    );
+    assert_eq!(failure.class, FailureClass::Precondition);
+    assert_eq!(failure.operation.as_deref(), Some("input"));
+    assert_eq!(budget.report().total.live, 0);
+}
+
+#[test]
 fn typed_call_guards_run_before_body_allocations_and_at_the_final_boundary() {
     let input_guard = "f : Vec F32 n → Vec F32 3
 pin : Vec F32 3 → Vec F32 3

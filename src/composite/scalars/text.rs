@@ -163,7 +163,7 @@ impl TextOp {
         }
         Ok(match (self, value) {
             (Self::Encode, String) => Bytes,
-            (Self::Decode, Bytes) => Utf8Result,
+            (Self::Decode, Bytes) => Kind::result(String, Utf8Error),
             (Self::DecodeLossy, Bytes) => String,
             (Self::ToRunes, String) => Kind::seq(Rune),
             (Self::FromRunes, Seq(el)) if **el == Rune => String,
@@ -179,10 +179,12 @@ impl TextOp {
             (Self::Filter, Dense(el, shape)) if shape.len() == 1 => {
                 Dense(el.clone(), [None].into())
             }
-            (Self::IsOk, Utf8Result | IoTextResult | IoUnitResult | SeedResult) => Bool,
-            (Self::IoTextOk, String) => IoTextResult,
-            (Self::GetOr, Utf8Result) => String,
-            (Self::ErrorOffset, Utf8Result) => Kind::INT,
+            (Self::IsOk, Result(..)) => Bool,
+            (Self::IoTextOk, String) => Kind::result(String, IoError),
+            (Self::GetOr, Result(ok, err)) if **ok == String && **err == Utf8Error => String,
+            (Self::ErrorOffset, Result(ok, err)) if **ok == String && **err == Utf8Error => {
+                Kind::INT
+            }
             _ => return Err(format!("{} does not accept {value}", self.name())),
         })
     }
@@ -203,10 +205,10 @@ impl TextOp {
         Ok(match (self, value) {
             (Self::Random(op), value) => return op.apply(value, extra),
             (Self::Encode, String(s)) => Bytes(s.as_bytes().into()),
-            (Self::Decode, Bytes(b)) => Utf8Result(
+            (Self::Decode, Bytes(b)) => Result(
                 std::str::from_utf8(b)
-                    .map(Arc::from)
-                    .map_err(|error| error.valid_up_to()),
+                    .map(|text| String(text.into()).into())
+                    .map_err(|error| Utf8Error(error.valid_up_to()).into()),
             ),
             (Self::DecodeLossy, Bytes(b)) => {
                 String(std::string::String::from_utf8_lossy(b).as_ref().into())
@@ -291,19 +293,19 @@ impl TextOp {
                 }
                 .ok_or_else(|| format!("slice {start}..{end} is out of bounds"))?
             }
-            (Self::IsOk, Utf8Result(result)) => Bool(result.is_ok()),
-            (Self::IsOk, IoTextResult(result)) => Bool(result.is_ok()),
-            (Self::IsOk, IoUnitResult(result)) => Bool(result.is_ok()),
-            (Self::IsOk, SeedResult(result)) => Bool(result.is_ok()),
-            (Self::IoTextOk, String(text)) => IoTextResult(Ok(text.clone())),
-            (Self::GetOr, Utf8Result(result)) => {
+            (Self::IsOk, Result(result)) => Bool(result.is_ok()),
+            (Self::IoTextOk, String(text)) => Scalar::ok(String(text.clone())),
+            (Self::GetOr, Result(result)) => {
                 let Some(String(fallback)) = extra.next() else {
                     unreachable!("checked String fallback");
                 };
-                String(result.clone().unwrap_or(fallback))
+                result.as_deref().cloned().unwrap_or(String(fallback))
             }
-            (Self::ErrorOffset, Utf8Result(Err(offset))) => Int(*offset as i64),
-            (Self::ErrorOffset, Utf8Result(Ok(_))) => {
+            (Self::ErrorOffset, Result(Err(error))) => match error.as_ref() {
+                Utf8Error(offset) => Int(*offset as i64),
+                _ => unreachable!("checked Utf8Error"),
+            },
+            (Self::ErrorOffset, Result(Ok(_))) => {
                 return Err("successful UTF-8 decode has no error offset".into());
             }
             _ => unreachable!("checked text operation"),
@@ -389,19 +391,32 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
                 .collect::<Result<_, _>>()
                 .map(Scalar::Record);
         }
-        Kind::Utf8Result => {
-            return Err("UTF-8 decode results must be constructed by decodeUtf8".into());
+        Kind::Option(el) => {
+            if value.is_null() {
+                return Ok(Scalar::Option(None));
+            }
+            let (_, payload) = tagged(value)
+                .filter(|(tag, _)| *tag == "some")
+                .ok_or_else(expected)?;
+            return input(el, payload).map(|value| Scalar::Option(Some(value.into())));
         }
-        Kind::IoTextResult | Kind::IoUnitResult => {
-            return Err("I/O results cannot be supplied as external arguments".into());
+        Kind::Result(ok, err) => {
+            let (tag, payload) = tagged(value).ok_or_else(expected)?;
+            return match tag {
+                "ok" => input(ok, payload).map(Scalar::ok),
+                "err" => input(err, payload).map(|value| Scalar::Result(Err(value.into()))),
+                _ => Err(expected()),
+            };
+        }
+        Kind::Utf8Error | Kind::IoError | Kind::RandomSeedError => {
+            return Err(format!(
+                "{kind} must be constructed inside a Tessera program"
+            ));
         }
         Kind::RandomKey => serde_json::from_value::<crate::random::Key>(value.clone())
             .ok()
             .map(Into::into)
             .map(Scalar::RandomKey),
-        Kind::SeedResult => {
-            return Err("system seed results cannot be supplied as external arguments".into());
-        }
         Kind::Nominal(_) => {
             return Err(format!(
                 "{kind} must be constructed inside a Tessera program"
@@ -422,4 +437,12 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
         _ => None,
     };
     scalar.ok_or_else(expected)
+}
+
+fn tagged(value: &serde_json::Value) -> Option<(&str, &serde_json::Value)> {
+    let fields = value.as_object().filter(|fields| fields.len() == 1)?;
+    fields
+        .iter()
+        .next()
+        .map(|(tag, value)| (tag.as_str(), value))
 }

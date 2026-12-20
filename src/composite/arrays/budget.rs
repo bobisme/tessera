@@ -90,7 +90,10 @@ impl Plan {
     ) -> Result<String, ExecutionFailure> {
         if self.inputs[0].single != (T::NAME == "F32") || self.inputs[0].real != (T::NAME != "Int")
         {
-            return Err("array input element type mismatch".into());
+            return Err(self.input_failure(
+                "input",
+                TensorFailure::precondition("array input element type mismatch"),
+            ));
         }
         for step in &self.steps {
             if !matches!(
@@ -100,6 +103,8 @@ impl Plan {
                     | Unary(_)
                     | Binary(..)
                     | Swap(..)
+                    | Slice(..)
+                    | Compact
                     | Flatten
                     | Reshape(_)
                     | Length
@@ -150,12 +155,15 @@ impl Plan {
                 slots.push(slots[slot].clone());
                 continue;
             }
+            if let Argument(i) = step.op {
+                slots.push(input(i)?);
+                continue;
+            }
             let src = &slots[step.src];
             let x = &src.tensor;
             let failure = |error: TensorFailure| error.execution(step.operation());
             let next = (|| -> Result<Slot<T>, ExecutionFailure> {
                 let (tensor, lease) = match &step.op {
-                    Argument(i) => return input(*i),
                     Unary(op) => {
                         let (data, lease) = budget.buffer(&x.shape)?;
                         (x.unary_into(op, data).map_err(|e| e.execution(op))?, lease)
@@ -179,19 +187,26 @@ impl Plan {
                         )
                     }
                     Swap(a, b) => (x.swap(*a, *b, true).map_err(failure)?, src.lease.clone()),
+                    Slice(axis, start, end) => (
+                        x.slice(*axis, *start, *end).map_err(failure)?,
+                        src.lease.clone(),
+                    ),
+                    Compact => {
+                        let (mut data, lease) = budget.buffer(&x.shape)?;
+                        data.extend(x.values());
+                        (Tensor::new(x.shape.clone(), data).map_err(failure)?, lease)
+                    }
                     Flatten | Reshape(_) => {
                         let shape = if let Reshape(d) = &step.op {
                             step.reshape_shape(x, d, &env, &extent).map_err(failure)?
                         } else {
-                            vec![x.data.len()]
+                            vec![x.len()]
                         };
-                        if volume_checked(&shape).map_err(failure)? != x.data.len() {
-                            return Err(failure(TensorFailure::bounds(
-                                "reshape changes element count",
-                            )));
-                        }
-                        if x.strides == strides(&x.shape) {
-                            (x.reshape(shape).map_err(failure)?, src.lease.clone())
+                        if let Some(view) = x
+                            .reshape_view(shape.clone())
+                            .map_err(|e| failure(e.into()))?
+                        {
+                            (Tensor(view), src.lease.clone())
                         } else {
                             let (mut data, lease) = budget.buffer(&shape)?;
                             data.extend(x.values());

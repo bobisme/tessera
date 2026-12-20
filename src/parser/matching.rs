@@ -1,7 +1,7 @@
 use super::{Operand, Parser};
 use crate::composite::scalars::{
     ScalarOp,
-    patterns::{Arm, Match, Pattern, Projection},
+    patterns::{Arm, Match, Pattern, Projection, SumCase},
 };
 use std::collections::HashSet;
 
@@ -216,36 +216,45 @@ impl<'a> Parser<'a> {
             }
             return Ok(Pattern::Tuple(items));
         }
-        if self.is_constructor(name) {
-            let ctor = self.linked_types.unwrap().constructors[name].clone();
+        let constructor = self
+            .linked_types
+            .and_then(|linked| linked.constructors.get(name))
+            .cloned();
+        let sum = SumCase::named(name);
+        if let Some((case, arity)) = constructor
+            .as_ref()
+            .map(|ctor| (ctor.case.as_str(), ctor.payload.len()))
+            .or_else(|| sum.map(|case| (case.name(), case.arity())))
+        {
             self.pos += 1;
             let mut items = Vec::new();
             if self.eat("(") {
                 while !self.eat(")") {
-                    if items.len() == ctor.payload.len() {
+                    if items.len() == arity {
                         return Err(format!(
-                            "line {line}: {} pattern has too many arguments",
-                            ctor.case
+                            "line {line}: {case} pattern has too many arguments"
                         ));
                     }
-                    items.push(project(
-                        self,
-                        Projection::Payload(ctor.clone(), items.len()),
-                    )?);
+                    let field = match &constructor {
+                        Some(ctor) => Projection::Payload(ctor.clone(), items.len()),
+                        None => Projection::SumPayload(sum.expect("known sum constructor")),
+                    };
+                    items.push(project(self, field)?);
                     if !self.eat(",") {
                         self.expect(")")?;
                         break;
                     }
                 }
             }
-            if items.len() != ctor.payload.len() {
+            if items.len() != arity {
                 return Err(format!(
-                    "line {line}: {} pattern expects {} arguments",
-                    ctor.case,
-                    ctor.payload.len()
+                    "line {line}: {case} pattern expects {arity} arguments",
                 ));
             }
-            return Ok(Pattern::Case(ctor, items));
+            return Ok(match constructor {
+                Some(ctor) => Pattern::Case(ctor, items),
+                None => Pattern::Sum(sum.expect("known sum constructor"), items),
+            });
         }
         if matches!(name, "-" | "−") || name.starts_with(|c: char| c.is_ascii_digit()) {
             let lo = self.int_bound()?;

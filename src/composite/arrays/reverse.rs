@@ -1,5 +1,7 @@
 // First-order reverse program shared by interpreted and standalone kernels.
 // Adjoints always use logical row-major offsets, even for strided primals.
+use array_view::strides;
+
 #[derive(Debug, Clone, Copy)]
 enum Rule<'a> {
     Input,
@@ -14,6 +16,7 @@ enum Rule<'a> {
     Reduce(usize),
     Reshape,
     Swap(usize, usize),
+    Slice(usize, usize),
     Normalize(usize, bool),
     Product(usize),
     Attention(usize, usize),
@@ -53,7 +56,7 @@ impl Adjoints {
     fn get<T: Element>(&self, id: usize, x: &Tensor<T>) -> TensorResult<Tensor<T>> {
         let data = match &self.data[id] {
             Some(v) => v.iter().copied().map(T::from_real).collect(),
-            None => vec![T::default(); x.data.len()],
+            None => vec![T::default(); x.len()],
         };
         Tensor::new(x.shape.clone(), data)
     }
@@ -96,7 +99,7 @@ fn reverse<T: Element>(
         }
         for j in op.sources(src).into_iter().flatten() {
             if adj.active[j] {
-                adj.data[j].get_or_insert_with(|| vec![0.; slots[j].data.len()]);
+                adj.data[j].get_or_insert_with(|| vec![0.; slots[j].len()]);
             }
         }
         adj.pull(slots, src, dst, op, &g)
@@ -113,14 +116,7 @@ impl<T: Element> Tensor<T> {
         self.data[self.offset(i)].real()
     }
     fn reader(&self) -> impl Fn(usize) -> f64 + '_ {
-        let dense = self.strides == strides(&self.shape);
-        move |i| {
-            if dense {
-                self.data[i].real()
-            } else {
-                self.primal(i)
-            }
-        }
+        move |i| self.primal(i)
     }
 }
 
@@ -213,7 +209,7 @@ impl Adjoints {
             }
             Causal => unreachable!(),
             Sum => {
-                for i in 0..x.data.len() {
+                for i in 0..x.len() {
                     self.add(a, i, g[0])?
                 }
             }
@@ -235,9 +231,18 @@ impl Adjoints {
                     self.add(a, pos, v)?;
                 }
             }
+            Slice(axis, start) => {
+                if !g.is_empty() {
+                    let inner = volume_checked(&x.shape[axis + 1..])?;
+                    let block = y.shape[axis] * inner;
+                    for (i, &v) in g.iter().enumerate() {
+                        self.add(a, (i / block * x.shape[axis] + start) * inner + i % block, v)?;
+                    }
+                }
+            }
             Reduce(i) => {
                 let inner = volume_checked(&x.shape[i + 1..])?;
-                for j in 0..x.data.len() {
+                for j in 0..x.len() {
                     self.add(a, j, g[j / (inner * x.shape[i]) * inner + j % inner])?
                 }
             }

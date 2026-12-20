@@ -7,6 +7,10 @@ publish = false
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[[example]]
+name = "effect-observation"
+path = "performance/observation/effects.rs"
+
 [dependencies]
 blake3 = "1.8.9"
 getrandom = "0.4"

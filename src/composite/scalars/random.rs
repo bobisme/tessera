@@ -78,8 +78,12 @@ impl RandomOp {
         let expected = match (self, key, first, second) {
             (Self::Key, Int(_), None, None)
             | (Self::Derive, RandomKey, Some(Int(_) | String), None)
-            | (Self::RestoreKey, String, None, None)
-            | (Self::SeedKey, SeedResult, None, None) => return Ok(RandomKey),
+            | (Self::RestoreKey, String, None, None) => return Ok(RandomKey),
+            (Self::SeedKey, Result(ok, err), None, None)
+                if **ok == RandomKey && **err == RandomSeedError =>
+            {
+                return Ok(RandomKey);
+            }
             (Self::Split, RandomKey, Some(Int(_)), None) => return Ok(Kind::seq(RandomKey)),
             (Self::Int, RandomKey, Some(Int(_)), Some(Tuple(bounds)))
                 if matches!(bounds.as_ref(), [Int(_), Int(_)]) =>
@@ -156,8 +160,14 @@ impl RandomOp {
                     .map_err(|_| "invalid or unsupported versioned random key JSON")?
                     .into(),
             ),
-            (Self::SeedKey, SeedResult(result), None, None) => {
-                RandomKey(result.clone().map_err(|error| error.to_string())?)
+            (Self::SeedKey, Result(result), None, None) => {
+                result
+                    .as_deref()
+                    .cloned()
+                    .map_err(|error| match error.as_ref() {
+                        RandomSeedError(error) => error.to_string(),
+                        _ => unreachable!("checked random seed error"),
+                    })?
             }
             _ => unreachable!("checked random operation"),
         })

@@ -120,6 +120,22 @@ fn finite_differences() {
         });
     }
 }
+
+#[test]
+fn sliced_and_compacted_primals_scatter_gradients_in_logical_order() {
+    let train = Program::parse(
+        "f : Matrix Real 2 3 → Matrix Real 2 3
+f(x) ←
+  window ← x → transpose → sliceAxis 0 1 3 → compact
+  loss ← sum (window²)
+  grad(loss, x)",
+    )
+    .unwrap();
+    let x = [1., 2., 3., 4., 5., 6.];
+    assert_eq!(run(&train, &x, ""), [0., 4., 6., 0., 10., 12.]);
+    let trace = train.inspect_real(&x, "").unwrap();
+    assert!(trace.contains("Slice(0, 1)"), "{trace}");
+}
 #[test]
 fn fanout_and_failures() {
     let p = Program::parse(FIT).unwrap();

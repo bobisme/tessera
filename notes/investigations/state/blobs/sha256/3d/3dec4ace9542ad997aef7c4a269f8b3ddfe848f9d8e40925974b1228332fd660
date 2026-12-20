@@ -1,0 +1,12 @@
+{
+  "actor": "agent:tessera-i5b-sub-nhw",
+  "case_id": "case-3c1",
+  "command_id": "bn-2zgj-paired-io-summary",
+  "content": {"kind": "stdin", "name": "intervals.tsv"},
+  "extract_text": true,
+  "schema_version": "inv.ingest.v1",
+  "source": {
+    "title": "Paired Linux directory provider results",
+    "context": "Single pinned CPU, same release binary and warm ext4 fixture; 30 randomized-order pairs of 400 calls per workload and mode."
+  }
+}

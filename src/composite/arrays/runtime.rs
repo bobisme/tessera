@@ -1,10 +1,10 @@
 // Shared with standalone builds. Offsets and allocation sizes are derived
 // from checked extents, including the extent of a reduction on an empty axis.
-use std::{collections::BTreeMap, fmt, rc::Rc};
+use array_view::{ArrayView, ViewError, element_count};
+use std::{collections::BTreeMap, fmt};
 type Bindings = BTreeMap<String, usize>;
 type ResultOf<T> = Result<T, String>;
 type TensorResult<T> = Result<T, TensorFailure>;
-const LIMIT: usize = 16_777_216;
 
 fn guard_extents(left: usize, right: usize, detail: &str) -> TensorResult<()> {
     if left != right {
@@ -32,6 +32,7 @@ enum TensorFailure {
         line: usize,
         failure: Box<Self>,
     },
+    View(ViewError),
 }
 
 impl fmt::Display for TensorFailure {
@@ -55,6 +56,7 @@ impl fmt::Display for TensorFailure {
             } => {
                 write!(f, "backward line {line} (%{slot}): {failure}")
             }
+            Self::View(error) => error.fmt(f),
         }
     }
 }
@@ -62,6 +64,15 @@ impl fmt::Display for TensorFailure {
 impl From<TensorFailure> for String {
     fn from(failure: TensorFailure) -> Self {
         failure.to_string()
+    }
+}
+
+impl From<ViewError> for TensorFailure {
+    fn from(error: ViewError) -> Self {
+        match error {
+            ViewError::ElementLimit(n) => Self::Limit(n),
+            _ => Self::View(error),
+        }
     }
 }
 
@@ -80,14 +91,11 @@ impl TensorFailure {
 }
 
 fn volume_checked(d: &[usize]) -> Result<usize, TensorFailure> {
-    let mut n = 1usize;
-    for &k in d {
-        n = n.checked_mul(k.max(1)).ok_or(TensorFailure::Overflow)?;
-        if n > LIMIT {
-            return Err(TensorFailure::Limit(n));
-        }
-    }
-    Ok(if d.contains(&0) { 0 } else { n })
+    element_count(d).map_err(|error| match error {
+        ViewError::Overflow => TensorFailure::Overflow,
+        ViewError::ElementLimit(n) => TensorFailure::Limit(n),
+        _ => unreachable!("element count only checks overflow and limits"),
+    })
 }
 
 fn volume(d: &[usize]) -> ResultOf<usize> {
@@ -185,10 +193,14 @@ fn bind_checked(
 }
 
 #[derive(Clone)]
-struct Tensor<T> {
-    shape: Vec<usize>,
-    strides: Vec<usize>,
-    data: Rc<Vec<T>>,
+struct Tensor<T>(ArrayView<T>);
+
+impl<T> std::ops::Deref for Tensor<T> {
+    type Target = ArrayView<T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 trait Element: Copy + Default + fmt::Display {
@@ -274,7 +286,7 @@ fn token(x: f64, limit: usize) -> TensorResult<usize> {
 impl<T: Element> Tensor<T> {
     fn embedding(&self, ids: &Self) -> TensorResult<Self> {
         let width = self.shape[1];
-        let shape = vec![ids.data.len(), width];
+        let shape = vec![ids.len(), width];
         let mut data = Vec::with_capacity(volume_checked(&shape)?);
         for id in ids.values() {
             let row = token(id.real(), self.shape[0])?;
@@ -518,14 +530,6 @@ impl Element for f64 {
     }
 }
 
-fn strides(d: &[usize]) -> Vec<usize> {
-    let mut v = vec![1; d.len()];
-    for i in (1..d.len()).rev() {
-        v[i - 1] = v[i] * d[i];
-    }
-    v
-}
-
 // Signed 32-bit operands in the low halves of 64-bit lanes produce
 // full-width products. Keep a 4 by 16 tile in registers for the entire dot.
 #[cfg(target_arch = "x86_64")]
@@ -594,11 +598,9 @@ impl<T: Element> Tensor<T> {
                 data.len()
             )));
         }
-        Ok(Self {
-            strides: strides(&shape),
-            shape,
-            data: Rc::new(data),
-        })
+        ArrayView::from_vec(shape, data)
+            .map(Self)
+            .map_err(Into::into)
     }
     fn input(
         xs: &[T],
@@ -616,31 +618,39 @@ impl<T: Element> Tensor<T> {
         *start = end;
         Self::new(shape, slice.to_vec())
     }
-    fn offset(&self, mut i: usize) -> usize {
-        let mut off = 0;
-        for (&k, &step) in self.shape.iter().zip(&self.strides).rev() {
-            off += i % k * step;
-            i /= k;
-        }
-        off
-    }
     fn values(&self) -> impl Iterator<Item = T> + '_ {
-        let dense = self.strides == strides(&self.shape);
-        (0..self.data.len()).map(move |i| self.data[if dense { i } else { self.offset(i) }])
+        self.iter().copied()
     }
-    fn reshape(&self, d: Vec<usize>) -> TensorResult<Self> {
-        if volume_checked(&d)? != self.data.len() {
-            return Err(TensorFailure::bounds("reshape changes element count"));
-        }
-        if self.strides == strides(&self.shape) {
-            Ok(Self {
-                strides: strides(&d),
-                shape: d,
-                data: self.data.clone(),
-            })
-        } else {
-            Self::new(d, self.values().collect())
-        }
+    fn reshape(&self, shape: Vec<usize>) -> TensorResult<Self> {
+        Ok(Self(self.0.reshape(shape)?))
+    }
+    fn slice(&self, axis: usize, start: usize, end: usize) -> TensorResult<Self> {
+        Ok(Self(self.0.slice(axis, start..end)?))
+    }
+    fn slice_path(
+        &self,
+        axis: usize,
+        start: usize,
+        end: usize,
+        path: &mut impl SelectPath,
+    ) -> TensorResult<Self> {
+        let result = self.slice(axis, start, end);
+        path.select(
+            if result.is_ok() {
+                ArrayPath::View
+            } else {
+                ArrayPath::GuardRejected(ArrayGuard::ValidSliceRange)
+            },
+            None,
+        );
+        result
+    }
+    fn compact(&self) -> TensorResult<Self> {
+        Ok(Self(self.0.compact()?))
+    }
+    fn compact_path(&self, path: &mut impl SelectPath) -> TensorResult<Self> {
+        path.select(ArrayPath::Materialized, None);
+        self.compact()
     }
     #[allow(dead_code)] // Called by generated code.
     fn reshape_named(&self, axes: &[&str], env: &Bindings) -> TensorResult<Self> {
@@ -656,10 +666,10 @@ impl<T: Element> Tensor<T> {
         )?;
         if let Some(i) = axes.iter().position(|&s| s == "_") {
             let divisor = volume_checked(&d)?;
-            if divisor == 0 || !self.data.len().is_multiple_of(divisor) {
+            if divisor == 0 || !self.len().is_multiple_of(divisor) {
                 return Err(TensorFailure::bounds("cannot infer reshape dimension"));
             }
-            d[i] = self.data.len() / divisor;
+            d[i] = self.len() / divisor;
         }
         Ok(d)
     }
@@ -673,15 +683,13 @@ impl<T: Element> Tensor<T> {
         fast: bool,
         path: &mut impl SelectPath,
     ) -> TensorResult<Self> {
-        let mut out = self.clone();
-        out.shape.swap(a, b);
-        out.strides.swap(a, b);
+        let out = self.swap_axes(a, b)?;
         if fast {
             path.select(ArrayPath::View, None);
-            Ok(out)
+            Ok(Self(out))
         } else {
             path.select(ArrayPath::Materialized, Some(ArrayFallback::Reference));
-            Self::new(out.shape.clone(), out.values().collect())
+            Ok(Self(out.compact()?))
         }
     }
     fn length(&self) -> TensorResult<Self> {
@@ -690,7 +698,7 @@ impl<T: Element> Tensor<T> {
     }
 
     fn unary_checked(&self, op: &str) -> Result<Self, TensorFailure> {
-        self.unary_into(op, Vec::with_capacity(self.data.len()))
+        self.unary_into(op, Vec::with_capacity(self.len()))
     }
     fn unary_into(&self, op: &str, mut data: Vec<T>) -> Result<Self, TensorFailure> {
         let vals = self.values().map(|v| match op {
@@ -710,16 +718,15 @@ impl<T: Element> Tensor<T> {
 
     fn binary_checked(&self, r: &Self, op: &str) -> Result<Self, TensorFailure> {
         let (d, views) = self.broadcast_views(r)?;
-        let n = volume_checked(&d)?;
+        let n = views[0].len();
         Self::binary_into(d, views, op, Vec::with_capacity(n))
     }
     fn broadcast_views(&self, r: &Self) -> Result<(Vec<usize>, [Self; 2]), TensorFailure> {
         let rank = self.shape.len().max(r.shape.len());
         let mut d = vec![1; rank];
-        let mut views = [self.clone(), r.clone()];
-        for v in &mut views {
+        let mut strides = [vec![0; rank], vec![0; rank]];
+        for (v, steps) in [self, r].into_iter().zip(&mut strides) {
             let pad = rank - v.shape.len();
-            let mut steps = vec![0; rank];
             for (j, &k) in v.shape.iter().enumerate() {
                 if k == 1 {
                     continue;
@@ -731,33 +738,29 @@ impl<T: Element> Tensor<T> {
                 d[i] = k;
                 steps[i] = v.strides[j];
             }
-            v.strides = steps;
         }
+        volume_checked(&d)?;
+        let [left, right] = strides;
+        let make = |v: &Self, steps| {
+            ArrayView::from_owner(v.data.clone(), v.base_offset(), steps, d.clone())
+                .map(Self)
+                .map_err(TensorFailure::from)
+        };
+        let views = [make(self, left)?, make(r, right)?];
         Ok((d, views))
     }
     fn binary_into(
         d: Vec<usize>,
-        mut views: [Self; 2],
+        views: [Self; 2],
         op: &str,
         mut data: Vec<T>,
     ) -> Result<Self, TensorFailure> {
-        let n = volume_checked(&d)?;
-        let dense = views
-            .each_ref()
-            .map(|v| v.shape == d && v.strides == strides(&d));
-        for v in &mut views {
-            v.shape = d.clone()
-        }
-        let get = |j: usize, i| views[j].data[if dense[j] { i } else { views[j].offset(i) }];
-        let vals = (0..n).map(|i| {
-            let (a, b) = (get(0, i), get(1, i));
-            match op {
-                "+" => a.checked_add(b),
-                "-" => a.checked_sub(b),
-                "*" => a.checked_mul(b),
-                "/" => a.divide(b),
-                _ => unreachable!(),
-            }
+        let vals = views[0].values().zip(views[1].values()).map(|(a, b)| match op {
+            "+" => a.checked_add(b),
+            "-" => a.checked_sub(b),
+            "*" => a.checked_mul(b),
+            "/" => a.divide(b),
+            _ => unreachable!(),
         });
         for v in vals {
             data.push(v.ok_or_else(|| {
@@ -776,7 +779,7 @@ impl<T: Element> Tensor<T> {
     }
     fn sum_checked_path(&self, path: &mut impl SelectPath) -> Result<Self, TensorFailure> {
         path.select(
-            if self.data.is_empty() {
+            if self.is_empty() {
                 ArrayPath::Empty
             } else {
                 ArrayPath::Direct
@@ -797,14 +800,10 @@ impl<T: Element> Tensor<T> {
         let stride = steps.remove(axis);
         let n = volume_checked(&d)?;
         let mut out = vec![T::default(); n];
-        if fast && self.strides == strides(&self.shape) && k > 0 && n > 0 {
+        if fast && k > 0 && n > 0 && let Some(data) = self.as_slice() {
             let inner = volume_checked(&self.shape[axis + 1..])?;
             path.select(ArrayPath::DenseReduction, None);
-            for (block, acc) in self
-                .data
-                .chunks_exact(k * inner)
-                .zip(out.chunks_exact_mut(inner))
-            {
+            for (block, acc) in data.chunks_exact(k * inner).zip(out.chunks_exact_mut(inner)) {
                 for row in block.chunks_exact(inner) {
                     for (v, &x) in acc.iter_mut().zip(row) {
                         *v = v
@@ -813,24 +812,16 @@ impl<T: Element> Tensor<T> {
                     }
                 }
             }
-        } else if k > 0 {
-            if n == 0 {
-                path.select(ArrayPath::Empty, None);
-            } else {
-                path.select(
-                    ArrayPath::StridedReduction,
-                    Some(if fast {
-                        ArrayFallback::Layout
-                    } else {
-                        ArrayFallback::Reference
-                    }),
-                );
-            }
-            let view = Self {
-                shape: d.clone(),
-                strides: steps,
-                data: self.data.clone(),
-            };
+        } else if k > 0 && n > 0 {
+            path.select(
+                ArrayPath::StridedReduction,
+                Some(if fast {
+                    ArrayFallback::Layout
+                } else {
+                    ArrayFallback::Reference
+                }),
+            );
+            let view = ArrayView::from_owner(self.data.clone(), self.base_offset(), steps, d.clone())?;
             for (i, v) in out.iter_mut().enumerate() {
                 let base = view.offset(i);
                 for j in 0..k {
@@ -885,7 +876,7 @@ impl<T: Element> Tensor<T> {
             return Err(TensorFailure::bounds("normalization needs a nonempty axis"));
         }
         path.select(
-            if self.data.is_empty() {
+            if self.is_empty() {
                 ArrayPath::Empty
             } else {
                 ArrayPath::Direct
@@ -893,7 +884,7 @@ impl<T: Element> Tensor<T> {
             None,
         );
         if T::NAME == "F32" {
-            let mut data = Vec::with_capacity(self.data.len());
+            let mut data = Vec::with_capacity(self.len());
             for r in 0..self.shape[0] {
                 let p = if layer {
                     self.layer32(r)?.0
@@ -1164,7 +1155,7 @@ impl<T: Element> Tensor<T> {
         }
         let terms = volume_checked(red)?;
         let mut coord = vec![0; keys.len()];
-        let mut pos = [0usize, 0];
+        let mut pos = [self.base_offset(), r.map_or(0, |v| v.base_offset())];
         let dot = r.filter(|_| fast && red.len() == 1 && steps[out.len()] == [1, 1]);
         if dot.is_some() {
             path.select(ArrayPath::ContiguousDot, None);
@@ -1256,7 +1247,7 @@ impl Tensor<i64> {
             path.select(ArrayPath::Empty, None);
             return Self::new(d, out);
         }
-        let bound = |v: &Self| v.data.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0) as u128;
+        let bound = |v: &Self| v.values().map(|x| x.unsigned_abs()).max().unwrap_or(0) as u128;
         let (lmax, rmax) = if fast {
             (bound(self), bound(r))
         } else {
@@ -1340,9 +1331,9 @@ impl<T: Element> fmt::Display for Tensor<T> {
             }
             f.write_str("]")
         }
-        if self.data.is_empty() {
+        if self.is_empty() {
             return f.write_str("[]");
         }
-        show(self, f, 0, 0)
+        show(self, f, 0, self.base_offset())
     }
 }
