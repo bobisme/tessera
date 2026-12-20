@@ -48,6 +48,8 @@ fn cli_distinguishes_whole_equality_from_masks() {
     assert_eq!(cli("run", fixture, input).trim(), expected);
     assert!(cli("inspect", fixture, input).trim().ends_with(expected));
     let text = cli("type", fixture, "");
+    let page = cli("reference", fixture, "");
+    assert!(page.contains("## `compare`") && page.contains("equal: Matrix Bool 2 2"));
     for label in [
         "same: Bool",
         "equal: Matrix Bool 2 2",

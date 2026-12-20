@@ -114,18 +114,7 @@ impl Resolution {
         if let Some((base, id, _)) = self.checkouts.get(path) {
             return format!("{id}/{}", path.strip_prefix(base).unwrap().display());
         }
-        let shared = self
-            .root
-            .components()
-            .zip(path.components())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let mut relative = PathBuf::from(".");
-        for _ in self.root.components().skip(shared) {
-            relative.push("..");
-        }
-        relative.extend(path.components().skip(shared));
-        relative.display().to_string()
+        relative_path(&self.root, path).display().to_string()
     }
 
     pub fn local(&mut self, parent: &Path, path: &Path) -> Result<PathBuf, String> {
@@ -349,6 +338,20 @@ impl Resolution {
             .map_err(|e| e.to_string())?;
         Ok(changes)
     }
+}
+
+pub(super) fn relative_path(root: &Path, path: &Path) -> PathBuf {
+    let shared = root
+        .components()
+        .zip(path.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut relative = PathBuf::from(".");
+    for _ in root.components().skip(shared) {
+        relative.push("..");
+    }
+    relative.extend(path.components().skip(shared));
+    relative
 }
 
 fn valid_commit(s: &str) -> bool {

@@ -850,8 +850,52 @@ Definitions that depend on missing bodies have conditional evidence; public
 views show visible dependency names and count inaccessible dependencies.
 Source locators carry a snapshot digest. Editor navigation checks the exact
 source bytes before using the recorded range. Markdown pages use package-relative
-locations and are limited to 8 MiB. For text values, CPU code generation is
+locations and are limited to 8 MiB. `--grant-source-links` adds links to
+public declaration locators within the page, pinned to their source snapshot.
+For text values, CPU code generation is
 unavailable even though the interpreter can run the program.
+
+### Check and publish reference examples
+
+```sh
+tessera test --doc PATH --json > evidence.json
+tessera reference PATH --evidence evidence.json
+tessera test --doc PATH --publish reference.md --grant-destination reference.md
+```
+
+A reference preview prints Markdown to stdout. It never runs examples.
+Prose from public documentation is rendered as plain text; aliases are
+searchable by their qualified public names. An optional local evidence
+report displays the results of a prior run. Changes to the selected
+source, resolved dependencies, execution model or toolchain make those
+results stale. Preview only reports from a trusted source: the renderer checks
+the snapshot, fence outcomes and totals but cannot authenticate the report.
+Example checks are illustrative evidence and do not change
+the proof status of the declaration.
+
+Under `##` documentation comments, a `tes` fence can contain one
+assertion-based native test. A `tes usage` fence instead contains a table
+targeting a public callable, imported through `package`. For example:
+
+````text
+## ```tes usage
+## use package (total)
+## test total
+##   [2, 3] ⇒ 5
+## ```
+````
+
+The reference labels these as expected rows. Native tables outside public
+documentation stay private. Doc tests use an isolated consumer with no
+host grants. Use `tes compile-fail CLASS` for a required diagnostic, or
+`tes illustration` for unchecked snippets. Failed examples report a
+diagnostic class or a fixed failure category without runtime values.
+
+Local publication is part of the explicit `test --doc` command. It
+requires the same exact local path in `--publish` and `--grant-destination`,
+and writes a new file only after all mandatory checks pass against the
+current snapshot. It does not overwrite an existing file. The preview
+report is for display; publication obtains its own check results.
 
 ### Review API changes
 

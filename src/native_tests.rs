@@ -1,16 +1,24 @@
-use std::process::ExitCode;
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 use tessera::{
     modules::{Project, TestCaseId, TestDeclarationId, TestRowId, doc_tests::ResultKind},
     testing::Status,
 };
 
-pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --doc [PATH] [--json]";
+pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]";
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let (mut list, mut json, mut path, mut seed) = (false, false, None, None);
     let mut spec = false;
     let mut doc = false;
     let mut only = None;
+    let mut publish = None;
+    let mut grant = None;
+    let mut source_links = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -18,6 +26,9 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             "--json" if !json => json = true,
             "--spec" if !spec => spec = true,
             "--doc" if !doc => doc = true,
+            "--grant-source-links" if !source_links => source_links = true,
+            "--publish" if publish.is_none() => publish = Some(destination_arg(args.next())?),
+            "--grant-destination" if grant.is_none() => grant = Some(destination_arg(args.next())?),
             "--only" if only.is_none() => {
                 only = Some(
                     args.next()
@@ -45,7 +56,20 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         if spec || list || seed.is_some() || only.is_some() {
             return Err(format!("usage: {USAGE}"));
         }
-        return run_docs(path, json);
+        let destination = match (publish, grant) {
+            (None, None) if !source_links => None,
+            (Some(destination), Some(grant)) if destination == grant => {
+                Some(local_destination(destination)?)
+            }
+            _ => return Err(
+                "local publication requires --publish FILE and a matching --grant-destination FILE"
+                    .into(),
+            ),
+        };
+        return run_docs(path, json, destination.as_deref(), source_links);
+    }
+    if publish.is_some() || grant.is_some() || source_links {
+        return Err(format!("usage: {USAGE}"));
     }
     if spec {
         if list || seed.is_some() {
@@ -106,7 +130,35 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     })
 }
 
-fn run_docs(path: &str, json: bool) -> Result<ExitCode, String> {
+fn destination_arg(arg: Option<&String>) -> Result<&str, String> {
+    arg.filter(|value| !value.is_empty() && !value.starts_with('-'))
+        .map(String::as_str)
+        .ok_or_else(|| "expected a local file destination".into())
+}
+
+fn local_destination(destination: &str) -> Result<PathBuf, String> {
+    if destination.starts_with("//") || destination.contains([':', '\\']) {
+        return Err("reference publication supports only local file paths".into());
+    }
+    let path = Path::new(destination);
+    let name = path
+        .file_name()
+        .ok_or("expected a local file destination")?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = fs::canonicalize(parent)
+        .map_err(|e| format!("cannot resolve destination directory: {e}"))?;
+    Ok(parent.join(name))
+}
+
+fn run_docs(
+    path: &str,
+    json: bool,
+    destination: Option<&Path>,
+    source_links: bool,
+) -> Result<ExitCode, String> {
     let report = Project::interface(path)
         .map_err(|_| "cannot resolve the interface for documentation tests; run tessera modules PATH for details")?
         .test_docs();
@@ -118,7 +170,7 @@ fn run_docs(path: &str, json: bool) -> Result<ExitCode, String> {
     } else {
         for case in &report.cases {
             let location = format!("{:?}:{}", case.fence.module, case.line);
-            match case.result {
+            match &case.result {
                 ResultKind::Illustration => println!("SKIP {location} (illustration)"),
                 ResultKind::Passed => println!("PASS {location}"),
                 ResultKind::ExpectedDiagnostic { diagnostic } => {
@@ -146,6 +198,19 @@ fn run_docs(path: &str, json: bool) -> Result<ExitCode, String> {
             "docs: {} passed; {} failed; {} illustrations",
             report.passed, report.failed, report.illustrations
         );
+    }
+    if let Some(destination) = destination
+        && report.failed == 0
+    {
+        // Reload the interface so an edit during the checks cannot publish the
+        // old snapshot as if it described the current project.
+        let page = Project::interface(path)?.checked_reference(&report, source_links)?;
+        let mut file = tempfile::NamedTempFile::new_in(destination.parent().unwrap())
+            .map_err(|e| format!("cannot stage local reference: {e}"))?;
+        file.write_all(page.as_bytes())
+            .map_err(|e| format!("cannot write local reference: {e}"))?;
+        file.persist_noclobber(destination)
+            .map_err(|e| format!("cannot publish local reference: {}", e.error))?;
     }
     Ok(if report.failed == 0 {
         ExitCode::SUCCESS

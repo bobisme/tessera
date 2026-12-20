@@ -187,3 +187,190 @@ pub answer ← 42
             .success()
     );
 }
+
+fn preview(root: &Path, flags: &[&str]) -> String {
+    let output = cli(root, &[&["reference", "app"][..], flags].concat());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn reference_displays_public_usage_and_invalidates_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "app/tessera.toml",
+        "[package]\nname = 'app'\nversion = '1.0.0'\n[dependencies]\nops = { path = '../ops' }\n",
+    );
+    put(
+        root,
+        "ops/tessera.toml",
+        "[package]\nname = 'ops'\nversion = '1.0.0'\n",
+    );
+    let api = "pub use ops (total as renamed)\npub use ops as math\n";
+    put(root, "app/src/lib.tes", api);
+    let ops = r#"## Sums inputs. <script>alert(1)</script> [open](https://example.com)
+## 1. This text must not start a Markdown list.
+## ```tes usage
+## use package (renamed)
+## use std.math (square)
+## test renamed
+##   "usage": [2, 3] ⇒ 5
+##   [7] ⇒ 7
+## ```
+## ```tes compile-fail private
+## use package.math as ops
+## test "private test label"
+##   assert ops.hidden([2]) = 2
+## ```
+## ```tes compile-fail capability
+## use package.math as ops
+## test "host read"
+##   assert ops.read("private.txt") = ""
+## ```
+pub total(xs) ← hidden xs
+hidden(xs) ← sum xs
+use std.fs (readText)
+pub read(path) ← readText(path)
+
+## Never invent a result.
+pub missing(x) ← ?
+
+test hidden
+  [999] ⇒ 999
+"#;
+    put(root, "ops/src/lib.tes", ops);
+    put(root, "private.txt", "secret host file contents");
+    let plain = preview(root, &[]);
+    for text in [
+        "## `renamed`",
+        "## `math.total`",
+        "Alias chain:",
+        "Sums inputs.",
+        "&#60;script&#62;",
+        "1&#46; This text",
+        "Usage (expected rows): renamed",
+        "[2, 3] ⇒ 5",
+        "implementation missing",
+        "unchecked",
+    ] {
+        assert!(plain.contains(text), "{text}\n{plain}");
+    }
+    for text in [
+        "[Source snapshot]",
+        "https://",
+        "<script>",
+        "private test label",
+        "ops.hidden",
+        "private.txt",
+        "[999]",
+    ] {
+        assert!(!plain.contains(text), "{text}\n{plain}");
+    }
+    let args = ["test", "--doc", "app", "--json"];
+    let checked = report(&cli(root, &args), true);
+    assert_eq!(checked["passed"], 3);
+    let save = |value: &Value| put(root, "evidence.json", &value.to_string());
+    save(&checked);
+    let with_evidence = ["--evidence", "evidence.json"];
+    let page = preview(
+        root,
+        &["--evidence", "evidence.json", "--grant-source-links"],
+    );
+    assert_eq!(page.matches("passed (reference CPU)").count(), 2, "{page}");
+    assert_eq!(page.matches("rejected as expected").count(), 4, "{page}");
+    assert!(page.contains("[Source snapshot](#source-"), "{page}");
+    assert_eq!(page.matches("<a id=").count(), 3, "{page}");
+    assert!(!page.contains("secret host file contents"), "{page}");
+    assert!(!page.contains(root.to_str().unwrap()), "{page}");
+
+    for key in ["environment", "toolchain"] {
+        let mut outdated = checked.clone();
+        outdated[key] = Value::String("different model".into());
+        save(&outdated);
+        let page = preview(root, &with_evidence);
+        assert!(page.contains("evidence: stale") && !page.contains("passed (reference CPU)"));
+    }
+    let mut incomplete = checked.clone();
+    incomplete["passed"] = 0.into();
+    save(&incomplete);
+    assert!(preview(root, &with_evidence).contains("evidence: stale"));
+    let mut inconsistent = checked.clone();
+    let case = inconsistent["cases"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|case| case["status"] == "expected_diagnostic")
+        .unwrap();
+    case["status"] = "passed".into();
+    save(&inconsistent);
+    assert!(preview(root, &with_evidence).contains("evidence: stale"));
+    let mut incomplete = checked.clone();
+    incomplete["cases"].as_array_mut().unwrap().pop();
+    save(&incomplete);
+    assert!(preview(root, &with_evidence).contains("evidence: stale"));
+    save(&checked);
+    put(root, "app/src/lib.tes", &api.replace("renamed", "newAlias"));
+    let renamed = preview(root, &with_evidence);
+    assert!(renamed.contains("## `newAlias`") && !renamed.contains("## `renamed`"));
+    assert!(renamed.contains("evidence: stale") && !renamed.contains("passed (reference CPU)"));
+    put(root, "app/src/lib.tes", api);
+    put(
+        root,
+        "ops/src/lib.tes",
+        &ops.replace("sum xs", "sum xs + 1"),
+    );
+    let page = preview(root, &with_evidence);
+    assert!(page.contains("evidence: stale") && !page.contains("passed (reference CPU)"));
+    let failed = report(&cli(root, &args), false);
+    save(&failed);
+    let page = preview(root, &with_evidence);
+    assert!(page.contains("evidence: current") && page.contains(": failed"));
+    assert!(!page.contains("assertion"), "{page}");
+}
+
+#[test]
+fn local_publication_requires_a_destination_grant_and_successful_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "## ```tes\n## test \"example\"\n##   assert true\n## ```\npub value ← 1\n";
+    put(root, "api.tes", source);
+    for flags in [
+        vec!["--publish", "page.md"],
+        vec!["--publish", "page.md", "--grant-destination", "other.md"],
+        vec![
+            "--publish",
+            "https://example.com/page.md",
+            "--grant-destination",
+            "https://example.com/page.md",
+        ],
+    ] {
+        let output = cli(root, &[&["test", "--doc", "api.tes"][..], &flags].concat());
+        assert!(!output.status.success());
+        assert!(!root.join("page.md").exists());
+    }
+    let publish = [
+        "test",
+        "--doc",
+        "api.tes",
+        "--publish",
+        "page.md",
+        "--grant-destination",
+        "page.md",
+    ];
+    put(root, "api.tes", &source.replace("true", "false"));
+    assert!(cli(root, &["reference", "api.tes"]).status.success());
+    assert!(!cli(root, &publish).status.success());
+    assert!(!root.join("page.md").exists());
+    put(root, "api.tes", source);
+    assert!(cli(root, &publish).status.success());
+    let page = fs::read_to_string(root.join("page.md")).unwrap();
+    assert!(page.contains("passed (reference CPU)"));
+    assert!(!cli(root, &publish).status.success());
+    assert_eq!(fs::read_to_string(root.join("page.md")).unwrap(), page);
+}

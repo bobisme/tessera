@@ -30,6 +30,8 @@ pub struct InterfaceItem<'a> {
     pub edition: &'static str,
     pub alias_chain: Vec<AliasHop>,
     pub docs: &'a [Fragment],
+    #[serde(skip)]
+    pub(super) doc_module: &'a Path,
     pub source: Option<InterfaceSource<'a>>,
     #[serde(skip)]
     public: bool,
@@ -168,6 +170,7 @@ impl Project {
             edition: resolved.module.edition,
             alias_chain: chain,
             docs: &[],
+            doc_module: &origin.module,
             source: None,
             public: binding.public,
             declaration: Declaration::Namespace,
@@ -183,6 +186,7 @@ impl Project {
                     .find(|import| import.path[0].line == site.line && !import.docs.is_empty())
                 {
                     item.docs = &import.docs;
+                    item.doc_module = &owner.module.file;
                     break;
                 }
             }
@@ -331,81 +335,20 @@ impl Project {
             hidden_dependencies,
         })
     }
+}
 
-    /// Render a Markdown reference with qualified headings for public namespace members.
-    pub fn reference_page(&self, module: &Path, expanded: bool) -> Result<String, String> {
-        let mut out = String::from("# Public reference\n");
-        self.write_reference(module, module, "", expanded, &mut out)?;
-        Ok(out)
-    }
-
-    fn write_reference(
-        &self,
-        root: &Path,
-        module: &Path,
-        prefix: &str,
-        expanded: bool,
-        out: &mut String,
-    ) -> Result<(), String> {
-        let resolved = self.files.get(module).ok_or("unknown interface module")?;
-        for (name, _) in resolved
-            .bindings
-            .iter()
-            .filter(|(_, binding)| binding.public)
-        {
-            let name = format!("{prefix}{name}");
-            let item = self.interface_item(root, &name, false, expanded)?;
-            writeln!(out, "\n## `{name}`\n").unwrap();
-            let prose = item.prose();
-            if !prose.is_empty() {
-                writeln!(out, "{prose}\n").unwrap();
-            }
-            // Indent rendered metadata: source text cannot close a Markdown fence.
-            let portable = |path: &Path| {
-                let package_root = &self.files[path].package_root;
-                let relative = path.strip_prefix(package_root).unwrap_or(path);
-                if package_root == &self.workspace.root {
-                    relative.display().to_string()
-                } else {
-                    let package = &self.workspace.packages[package_root];
-                    format!(
-                        "{}@{}/{}",
-                        package.name,
-                        package.version.as_deref().unwrap_or("local"),
-                        relative.display()
-                    )
-                }
-            };
-            for line in item.details(&name, portable).lines() {
-                writeln!(out, "    {line}").unwrap();
-            }
-            if out.len() > 8 * 1024 * 1024 {
-                return Err("public reference exceeds 8 MiB; select a smaller module".into());
-            }
-            if item.origin.definition.is_none() {
-                self.write_reference(
-                    root,
-                    &item.origin.module,
-                    &format!("{name}."),
-                    expanded,
-                    out,
-                )?;
-            }
-        }
-        Ok(())
-    }
+pub(super) fn prose_line(doc: &Fragment) -> &str {
+    doc.text
+        .strip_prefix("## ")
+        .or_else(|| doc.text.strip_prefix("##"))
+        .unwrap_or(&doc.text)
 }
 
 impl InterfaceItem<'_> {
     fn prose(&self) -> String {
         self.docs
             .iter()
-            .map(|doc| {
-                doc.text
-                    .strip_prefix("## ")
-                    .or_else(|| doc.text.strip_prefix("##"))
-                    .unwrap_or(&doc.text)
-            })
+            .map(prose_line)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -420,7 +363,7 @@ impl InterfaceItem<'_> {
         }
     }
 
-    fn details(&self, name: &str, display: impl Fn(&Path) -> String) -> String {
+    pub(super) fn details(&self, name: &str, display: impl Fn(&Path) -> String) -> String {
         let mut out = String::new();
         let visibility = if self.public { "pub " } else { "" };
         match &self.declaration {

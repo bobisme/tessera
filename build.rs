@@ -1,0 +1,43 @@
+use std::{env, fs, path::Path, process::Command};
+
+fn include(hash: &mut blake3::Hasher, path: &Path) {
+    let name = path.as_os_str().as_encoded_bytes();
+    hash.update(&(name.len() as u64).to_le_bytes());
+    hash.update(name);
+    if path.is_dir() {
+        let mut children: Vec<_> = fs::read_dir(path)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        children.sort();
+        for child in children {
+            include(hash, &child);
+        }
+    } else {
+        let bytes = fs::read(path).unwrap();
+        hash.update(&(bytes.len() as u64).to_le_bytes());
+        hash.update(&bytes);
+    }
+}
+
+fn main() {
+    let mut hash = blake3::Hasher::new();
+    for path in ["build.rs", "Cargo.toml", "Cargo.lock", "src", "stdlib"] {
+        println!("cargo:rerun-if-changed={path}");
+        include(&mut hash, Path::new(path));
+    }
+    let rustc = Command::new(env::var_os("RUSTC").unwrap())
+        .arg("-vV")
+        .output()
+        .unwrap();
+    assert!(rustc.status.success(), "could not identify rustc");
+    hash.update(&rustc.stdout);
+    for key in ["TARGET", "PROFILE", "CARGO_ENCODED_RUSTFLAGS"] {
+        hash.update(key.as_bytes());
+        hash.update(env::var(key).unwrap_or_default().as_bytes());
+    }
+    println!(
+        "cargo:rustc-env=TESSERA_DOC_TOOLCHAIN={}",
+        hash.finalize().to_hex()
+    );
+}

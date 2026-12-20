@@ -322,7 +322,7 @@ impl Project {
     /// For a package path, prefer the library even when an executable exists.
     pub fn interface(path: impl AsRef<Path>) -> Result<Self, String> {
         let path = path.as_ref();
-        let mut workspace = Workspace::discover(path)?;
+        let mut workspace = Workspace::discover_observed(path)?;
         if (path.is_dir() || path.ends_with("tessera.toml"))
             && let Some(lib) = &workspace.packages[&workspace.root].library
         {
@@ -520,19 +520,12 @@ impl Project {
     pub(crate) fn native_source_snapshot(&self) -> blake3::Hash {
         // Assign portable package IDs by following sorted aliases from the root.
         // A file inventory alone cannot distinguish swapped import targets.
-        let mut roots = vec![&self.workspace.root];
-        let mut ids = BTreeMap::from([(&self.workspace.root, 0usize)]);
+        let (roots, ids) = self.package_order();
         let mut links = Vec::new();
-        let mut index = 0;
-        while index < roots.len() {
-            for (alias, child) in &self.workspace.packages[roots[index]].dependencies {
-                let id = ids.entry(child).or_insert_with(|| {
-                    roots.push(child);
-                    roots.len() - 1
-                });
-                links.push((index, alias, *id));
+        for (index, root) in roots.iter().enumerate() {
+            for (alias, child) in &self.workspace.packages[*root].dependencies {
+                links.push((index, alias, ids[child]));
             }
-            index += 1;
         }
         let mut sources = self
             .files
@@ -583,6 +576,22 @@ impl Project {
             }
         }
         hash.finalize()
+    }
+
+    pub(super) fn package_order(&self) -> (Vec<&PathBuf>, BTreeMap<&PathBuf, usize>) {
+        let mut roots = vec![&self.workspace.root];
+        let mut ids = BTreeMap::from([(&self.workspace.root, 0)]);
+        let mut index = 0;
+        while index < roots.len() {
+            for child in self.workspace.packages[roots[index]].dependencies.values() {
+                ids.entry(child).or_insert_with(|| {
+                    roots.push(child);
+                    roots.len() - 1
+                });
+            }
+            index += 1;
+        }
+        (roots, ids)
     }
 
     fn test_references(&self, file: &Path, body: &[Fragment]) -> Result<Vec<Reference>, String> {

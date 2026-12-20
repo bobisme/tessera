@@ -1,6 +1,6 @@
 //! Fenced documentation examples are opt-in and have no output channel.
 use super::{Fragment, Project, Target, TestCase, TestCaseId, TestDeclarationId, native, syntax};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -8,8 +8,9 @@ use std::{
 
 const CONSUMER: &str = "<doc-example>";
 const ENVIRONMENT: &str = "native-pure/no-host/v1";
+const TOOLCHAIN: &str = env!("TESSERA_DOC_TOOLCHAIN");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Diagnostic {
     Fence,
@@ -37,13 +38,16 @@ impl Diagnostic {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub struct Site {
+    /// Portable package instance, including distinct same-name dependencies.
+    #[serde(default)]
+    pub package: usize,
     pub module: PathBuf,
     pub line: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ResultKind {
     Illustration,
@@ -59,11 +63,11 @@ pub enum ResultKind {
         expected: Diagnostic,
     },
     ExecutionFailed {
-        reason: &'static str,
+        reason: String,
     },
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct ExampleResult {
     pub fence: Site,
     /// Lines point to the original documentation, never the virtual consumer.
@@ -72,10 +76,10 @@ pub struct ExampleResult {
     pub result: ResultKind,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Report {
-    pub environment: &'static str,
-    pub toolchain: &'static str,
+    pub environment: String,
+    pub toolchain: String,
     pub snapshot: String,
     pub passed: usize,
     pub failed: usize,
@@ -83,20 +87,22 @@ pub struct Report {
     pub cases: Vec<ExampleResult>,
 }
 
-#[derive(Clone, Copy)]
-enum Mode {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
     Run,
+    Usage,
     Illustration,
     Reject(Diagnostic),
     Invalid,
 }
 
-struct Example {
-    file: PathBuf,
-    line: usize,
+pub(super) struct Example {
+    pub file: PathBuf,
+    pub line: usize,
+    pub end_line: usize,
     edition: &'static str,
-    mode: Mode,
-    source: String,
+    pub mode: Mode,
+    pub source: String,
     lines: Vec<usize>,
 }
 
@@ -107,6 +113,7 @@ fn mode(info: &str) -> Option<Mode> {
     }
     Some(match (words.next(), words.next(), words.next()) {
         (None, None, None) => Mode::Run,
+        (Some("usage"), None, None) => Mode::Usage,
         (Some("illustration"), None, None) => Mode::Illustration,
         (Some("compile-fail"), Some(class), None) => {
             Diagnostic::expected(class).map_or(Mode::Invalid, Mode::Reject)
@@ -128,19 +135,21 @@ fn marker(text: &str) -> Option<(usize, u8, usize, &str)> {
     (width >= 3).then(|| (indent, symbol, width, trimmed[width..].trim()))
 }
 
-fn extract(file: &Path, edition: &'static str, docs: &[Fragment], examples: &mut Vec<Example>) {
+pub(super) fn extract(
+    file: &Path,
+    edition: &'static str,
+    docs: &[Fragment],
+    examples: &mut Vec<Example>,
+) {
     let mut open: Option<(usize, u8, usize, Option<Example>)> = None;
     for doc in docs {
-        let text = doc
-            .text
-            .strip_prefix("## ")
-            .or_else(|| doc.text.strip_prefix("##"))
-            .unwrap_or(&doc.text);
+        let text = super::interface::prose_line(doc);
         if let Some((indent, symbol, width, example)) = &mut open {
             if marker(text)
                 .is_some_and(|(_, ch, n, tail)| ch == *symbol && n >= *width && tail.is_empty())
             {
-                if let Some((_, _, _, Some(example))) = open.take() {
+                if let Some((_, _, _, Some(mut example))) = open.take() {
+                    example.end_line = doc.line + 1;
                     examples.push(example);
                 }
             } else if let Some(example) = example {
@@ -160,6 +169,7 @@ fn extract(file: &Path, edition: &'static str, docs: &[Fragment], examples: &mut
                 mode(info).map(|mode| Example {
                     file: file.to_owned(),
                     line: doc.line + 1,
+                    end_line: doc.line + 1,
                     edition,
                     mode,
                     source: String::new(),
@@ -170,7 +180,22 @@ fn extract(file: &Path, edition: &'static str, docs: &[Fragment], examples: &mut
     }
     if let Some((_, _, _, Some(mut example))) = open {
         example.mode = Mode::Invalid;
+        example.end_line = docs.last().unwrap().line + 1;
         examples.push(example);
+    }
+}
+
+impl Example {
+    pub(super) fn usage(&self) -> Option<super::TestDeclaration> {
+        if self.mode != Mode::Usage {
+            return None;
+        }
+        let (_, mut declarations) = native::declarations(Path::new(CONSUMER), &self.source).ok()?;
+        if declarations.len() == 1 && matches!(declarations[0].id, TestDeclarationId::Table(_)) {
+            declarations.pop()
+        } else {
+            None
+        }
     }
 }
 
@@ -178,27 +203,21 @@ impl Project {
     /// Execute documentation on the selected interface, once per defining
     /// source location, including public namespace members and re-exports.
     pub fn test_docs(mut self) -> Report {
+        // Doc consumers can resolve additional embedded modules. Their bytes
+        // are already in the toolchain identity; the preview sees only the
+        // interface's source closure.
+        let snapshot = self.doc_snapshot(&self.workspace.entry);
+        let sites = self.doc_sites();
         let cases: Vec<_> = self
             .doc_examples()
             .into_iter()
             .map(|example| {
                 let (line, result) = self.run_doc_example(&example);
-                let root = &self.files[&example.file].package_root;
-                let path = example.file.strip_prefix(root).unwrap_or(&example.file);
-                let module = if root == &self.workspace.root {
-                    path.to_owned()
-                } else {
-                    let package = &self.workspace.packages[root];
-                    PathBuf::from(format!(
-                        "{}@{}",
-                        package.name,
-                        package.version.as_deref().unwrap_or("local")
-                    ))
-                    .join(path)
-                };
+                let (package, module) = &sites[&example.file];
                 ExampleResult {
                     fence: Site {
-                        module,
+                        package: *package,
+                        module: module.clone(),
                         line: example.line,
                     },
                     line: line
@@ -209,23 +228,6 @@ impl Project {
                 }
             })
             .collect();
-        let mut snapshot = blake3::Hasher::new();
-        snapshot.update(b"tessera.doc-tests/1\0");
-        snapshot.update(self.native_source_snapshot().as_bytes());
-        let toolchain = env!("CARGO_PKG_VERSION");
-        for part in [
-            self.workspace
-                .entry
-                .strip_prefix(&self.workspace.root)
-                .unwrap_or(&self.workspace.entry)
-                .as_os_str()
-                .as_encoded_bytes(),
-            ENVIRONMENT.as_bytes(),
-            toolchain.as_bytes(),
-        ] {
-            snapshot.update(&(part.len() as u64).to_le_bytes());
-            snapshot.update(part);
-        }
         let illustrations = cases
             .iter()
             .filter(|case| matches!(case.result, ResultKind::Illustration))
@@ -240,9 +242,9 @@ impl Project {
             })
             .count();
         Report {
-            environment: ENVIRONMENT,
-            toolchain,
-            snapshot: snapshot.finalize().to_hex().to_string(),
+            environment: ENVIRONMENT.into(),
+            toolchain: TOOLCHAIN.into(),
+            snapshot,
             passed,
             failed: cases.len() - illustrations - passed,
             illustrations,
@@ -250,7 +252,73 @@ impl Project {
         }
     }
 
-    fn doc_examples(&self) -> Vec<Example> {
+    pub(super) fn doc_sites(&self) -> BTreeMap<PathBuf, (usize, PathBuf)> {
+        let (_, ids) = self.package_order();
+        self.files
+            .iter()
+            .map(|(file, resolved)| {
+                let root = &resolved.package_root;
+                let package = ids.get(root).copied().unwrap_or(ids.len());
+                let relative = file.strip_prefix(root).unwrap_or(file);
+                let module = if root == &self.workspace.root {
+                    relative.to_owned()
+                } else {
+                    let meta = &self.workspace.packages[root];
+                    PathBuf::from(format!(
+                        "{}@{}",
+                        meta.name,
+                        meta.version.as_deref().unwrap_or("local")
+                    ))
+                    .join(relative)
+                };
+                (file.clone(), (package, module))
+            })
+            .collect()
+    }
+
+    pub(super) fn doc_snapshot(&self, module: &Path) -> String {
+        let mut snapshot = blake3::Hasher::new();
+        snapshot.update(b"tessera.doc-tests/2\0");
+        snapshot.update(self.native_source_snapshot().as_bytes());
+        let mut part = |bytes: &[u8]| {
+            snapshot.update(&(bytes.len() as u64).to_le_bytes());
+            snapshot.update(bytes);
+        };
+        part(
+            module
+                .strip_prefix(&self.workspace.root)
+                .unwrap_or(module)
+                .as_os_str()
+                .as_encoded_bytes(),
+        );
+        part(ENVIRONMENT.as_bytes());
+        part(TOOLCHAIN.as_bytes());
+        let (roots, _) = self.package_order();
+        for root in roots {
+            if let Some(git) = self.workspace.observation_git.get(root) {
+                part(b"git");
+                part(git.origin.as_deref().unwrap_or("").as_bytes());
+                part(git.commit.as_bytes());
+                part(git.subtree.as_os_str().as_encoded_bytes());
+            } else {
+                part(b"local");
+                part(
+                    super::git::relative_path(&self.workspace.root, root)
+                        .as_os_str()
+                        .as_encoded_bytes(),
+                );
+            }
+        }
+        snapshot.finalize().to_hex().to_string()
+    }
+
+    pub(super) fn current_doc_report(&self, module: &Path, report: &Report) -> bool {
+        report.environment == ENVIRONMENT
+            && report.toolchain == TOOLCHAIN
+            && report.snapshot == self.doc_snapshot(module)
+    }
+
+    pub(super) fn doc_examples(&self) -> Vec<Example> {
         let mut examples = Vec::new();
         let mut seen = BTreeSet::new();
         let mut docs = BTreeMap::new();
@@ -303,9 +371,9 @@ impl Project {
                 );
             }
             Mode::Reject(class) => Some(class),
-            Mode::Run => None,
+            Mode::Run | Mode::Usage => None,
         };
-        let (linked, program) = match self.compile_doc(example) {
+        let programs = match self.compile_doc(example) {
             Ok(compiled) => compiled,
             Err((line, diagnostic)) => {
                 return (
@@ -324,22 +392,27 @@ impl Project {
         if let Some(expected) = expected {
             return (0, ResultKind::UnexpectedPass { expected });
         }
-        match program.run_doc() {
-            Ok(()) => (0, ResultKind::Passed),
-            Err((line, reason)) => {
+        for (linked, program) in programs {
+            if let Err((line, reason)) = program.run_doc() {
                 let line = linked
                     .origin(line)
                     .filter(|(file, _)| *file == Path::new(CONSUMER))
                     .map_or(0, |(_, line)| line);
-                (line, ResultKind::ExecutionFailed { reason })
+                return (
+                    line,
+                    ResultKind::ExecutionFailed {
+                        reason: reason.into(),
+                    },
+                );
             }
         }
+        (0, ResultKind::Passed)
     }
 
     fn compile_doc(
         &mut self,
         example: &Example,
-    ) -> Result<(super::Linked, crate::testing::Program), (usize, Diagnostic)> {
+    ) -> Result<Vec<(super::Linked, crate::testing::Program)>, (usize, Diagnostic)> {
         let file = Path::new(CONSUMER);
         let syntax_error = |error: String| (consumer_line(&error).unwrap_or(0), Diagnostic::Syntax);
         let (production, tests) =
@@ -349,15 +422,71 @@ impl Project {
         let [test] = tests.as_slice() else {
             return Err((0, Diagnostic::Structure));
         };
-        if !matches!(test.id, TestDeclarationId::Test(_)) || !module.definitions.is_empty() {
+        let valid = match example.mode {
+            Mode::Usage => matches!(test.id, TestDeclarationId::Table(_)),
+            _ => matches!(test.id, TestDeclarationId::Test(_)),
+        };
+        if !valid || !module.definitions.is_empty() {
             return Err((test.header.line + 1, Diagnostic::Structure));
         }
-        let mut references = Vec::new();
-        let consumer = self
+        let mut consumer = self
             .doc_consumer(module)
             .map_err(|line| (line, Diagnostic::Import))?;
-        for path in crate::names::test_references(&test.body) {
-            let reference = self.resolve_reference(&consumer, &path).map_err(|error| {
+        let mut cases = Vec::new();
+        let case_id = |row| TestCaseId {
+            module: CONSUMER.into(),
+            declaration: test.id.clone(),
+            row,
+        };
+        if matches!(test.id, TestDeclarationId::Table(_)) {
+            let mut target = self.doc_references(&consumer, std::slice::from_ref(&test.header))?;
+            // Usage rows describe a public member of this consumer interface.
+            let Some(reference) = target.pop().filter(|r| r.site.end == test.header.end) else {
+                return Err((test.header.line + 1, Diagnostic::Structure));
+            };
+            for row in &test.rows {
+                let mut references =
+                    self.doc_references(&consumer, std::slice::from_ref(&row.arguments))?;
+                references
+                    .extend(self.doc_references(&consumer, std::slice::from_ref(&row.expected))?);
+                cases.push(TestCase {
+                    id: case_id(Some(row.id.clone())),
+                    file: file.to_owned(),
+                    site: row.arguments.clone(),
+                    target: Some(reference.target.clone()),
+                    references,
+                });
+            }
+        } else {
+            cases.push(TestCase {
+                id: case_id(None),
+                file: file.to_owned(),
+                site: test.header.clone(),
+                target: None,
+                references: self.doc_references(&consumer, &test.body)?,
+            });
+        }
+        consumer.module.tests = tests;
+        self.files.insert(file.to_owned(), consumer);
+        let compiled = cases
+            .iter()
+            .map(|case| self.compile_native(case, None))
+            .collect::<Result<_, _>>();
+        self.files.remove(file);
+        compiled.map_err(|error| {
+            consumer_line(&error)
+                .map_or((0, Diagnostic::Backend), |line| (line, Diagnostic::Compile))
+        })
+    }
+
+    fn doc_references(
+        &self,
+        consumer: &super::resolve::Resolved,
+        fragments: &[Fragment],
+    ) -> Result<Vec<super::Reference>, (usize, Diagnostic)> {
+        let mut references = Vec::new();
+        for path in crate::names::test_references(fragments) {
+            let reference = self.resolve_reference(consumer, &path).map_err(|error| {
                 (
                     error.line,
                     if error.private {
@@ -376,26 +505,7 @@ impl Project {
                 references.push(reference);
             }
         }
-        let case = TestCase {
-            id: TestCaseId {
-                module: CONSUMER.into(),
-                declaration: test.id.clone(),
-                row: None,
-            },
-            file: file.to_owned(),
-            site: test.header.clone(),
-            target: None,
-            references,
-        };
-        let mut consumer = consumer;
-        consumer.module.tests = tests;
-        self.files.insert(file.to_owned(), consumer);
-        let compiled = self.compile_native(&case, None);
-        self.files.remove(file);
-        compiled.map_err(|error| {
-            consumer_line(&error)
-                .map_or((0, Diagnostic::Backend), |line| (line, Diagnostic::Compile))
-        })
+        Ok(references)
     }
 }
 

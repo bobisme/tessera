@@ -10,6 +10,7 @@ mod git;
 pub mod interface;
 mod link;
 mod native;
+pub mod reference;
 mod test_link;
 pub use edit::{fill_candidate, write_candidate};
 pub use effects::EffectSummary;

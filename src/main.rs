@@ -920,18 +920,34 @@ fn build_native(
     Ok(format!("Built {}", dest.display()))
 }
 
-const MODULE_REPORT_USAGE: &str = "usage: tessera (modules|effects) PATH [--json] | tessera exports PATH [--json] [--expanded] | tessera reference PATH [--expanded]";
+const REFERENCE_USAGE: &str =
+    "tessera reference PATH [--expanded] [--evidence REPORT.json] [--grant-source-links]";
+const MODULE_REPORT_USAGE: &str =
+    "usage: tessera (modules|effects) PATH [--json] | tessera exports PATH [--json] [--expanded]";
 
 fn module_report(args: &[String], requested: Option<&str>) -> Result<String, String> {
     use tessera::modules::Project;
     let interface = matches!(args[0].as_str(), "exports" | "reference");
+    let reference = args[0] == "reference";
     let mut json = false;
     let mut expanded = false;
-    for flag in &args[2..] {
+    let mut evidence = None;
+    let mut source_links = false;
+    let mut flags = args[2..].iter();
+    while let Some(flag) = flags.next() {
         match flag.as_str() {
-            "--json" if !json && args[0] != "reference" => json = true,
+            "--json" if !json && !reference => json = true,
             "--expanded" if !expanded && interface => expanded = true,
-            _ => return Err(MODULE_REPORT_USAGE.into()),
+            "--grant-source-links" if reference && !source_links => source_links = true,
+            "--evidence" if reference && evidence.is_none() => {
+                evidence = Some(
+                    flags
+                        .next()
+                        .filter(|arg| !arg.starts_with('-') && !arg.is_empty())
+                        .ok_or("expected a local doc report after --evidence")?,
+                );
+            }
+            _ => return Err(format!("{MODULE_REPORT_USAGE} | {REFERENCE_USAGE}")),
         }
     }
     let project = if interface && requested.is_none() {
@@ -941,8 +957,32 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
     };
     report_warnings(&project);
     let entry = &project.workspace.entry;
-    if args[0] == "reference" {
-        return project.reference_page(entry, expanded);
+    if reference {
+        use std::{io::Read, path::Path};
+        use tessera::modules::reference::{MAX_PAGE_BYTES, Options};
+        let report = evidence
+            .map(|path| {
+                if !Path::new(path).is_file() {
+                    return Err("expected a local regular file for doc evidence".to_owned());
+                }
+                let mut bytes = Vec::new();
+                fs::File::open(path)
+                    .and_then(|file| file.take(MAX_PAGE_BYTES as u64 + 1).read_to_end(&mut bytes))
+                    .map_err(|e| format!("cannot read doc evidence: {e}"))?;
+                if bytes.len() > MAX_PAGE_BYTES {
+                    return Err("doc evidence exceeds 8 MiB".into());
+                }
+                serde_json::from_slice(&bytes).map_err(|_| "invalid doc evidence report".into())
+            })
+            .transpose()?;
+        return project.render_reference(
+            entry,
+            Options {
+                expanded,
+                evidence: report.as_ref(),
+                source_links,
+            },
+        );
     }
     if args[0] == "exports" {
         let items = project.public_interface(entry, expanded)?;
@@ -1113,7 +1153,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         .is_some_and(|s| matches!(s.as_str(), "exports" | "reference" | "modules" | "effects"))
     {
         if args.len() < 2 {
-            return Err(MODULE_REPORT_USAGE.into());
+            return Err(format!("{MODULE_REPORT_USAGE} | {REFERENCE_USAGE}").into());
         }
         return Ok(module_report(&args, requested)?);
     }
@@ -1197,7 +1237,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );
     let help = format!(
-        "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       tessera reference PATH [--expanded]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
+        "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
     let help = format!(
         "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       tessera random --help",
