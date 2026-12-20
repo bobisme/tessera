@@ -9,6 +9,8 @@ Three binary readings can switch from zero to one only once. The possibilities a
 
 Two questions are sufficient and necessary in the worst case. A fixed list needs all three because each reading has a pair of alternatives differing only there.
 
+The [question book](question-book.md) transfers this split to longer sequences and checks it before use.
+
 ```sh
 set -o pipefail
 cargo run -q --example interview | mise x lean@4.36.0 -- lean -DwarningAsError=true --stdin

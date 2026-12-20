@@ -1,6 +1,8 @@
 //! Remove forced offsets, then separate independent sets of choices.
 use super::{Choice, Optima};
 use std::collections::{BTreeMap, BTreeSet};
+mod book;
+pub use book::{QuestionBook, Replay};
 
 #[derive(Debug, Clone)]
 pub struct DecisionBlock {

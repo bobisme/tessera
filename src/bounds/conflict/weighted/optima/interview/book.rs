@@ -1,0 +1,185 @@
+//! Transfer an observed split by rank. Neither the training graph nor its
+//! question count is evidence about the target.
+use super::{Choice, DecisionBlock, Interview, Optima, components};
+use std::collections::BTreeSet;
+
+/// Fractions of possible cut positions sent to the first child.
+#[derive(Default, Debug, Clone)]
+pub struct QuestionBook {
+    splits: Vec<(usize, usize)>,
+}
+
+#[derive(Debug)]
+pub struct Replay {
+    pub interview: Interview,
+    /// Accepted split per block, or None for ordinary planning.
+    pub applied: Vec<Option<(usize, usize)>>,
+    pub rejected: usize,
+}
+
+struct Orders {
+    component: Vec<usize>,
+    binary: Vec<bool>,
+    successors: Vec<Vec<usize>>,
+    incoming: Vec<usize>,
+}
+
+impl Orders {
+    fn new(set: &Optima<'_>) -> Self {
+        let component = components(set);
+        let y = set.values();
+        let up = set.distances(&y, 0, false);
+        let down = set.distances(&y, 0, true);
+        let binary = up
+            .iter()
+            .zip(&down)
+            .map(|(a, b)| a + b == 1)
+            .collect::<Vec<_>>();
+        let mut successors = vec![vec![]; y.len()];
+        let mut incoming = vec![0; y.len()];
+        // At the simultaneous lower endpoints each free value is lo + bit.
+        // A tight edge i -> j imposes bit[j] <= bit[i]. Positive slack
+        // imposes nothing between binary endpoints.
+        for e in &set.edges {
+            let (i, j) = (e.from, e.to);
+            let (a, b) = (component[i], component[j]);
+            if a != b && binary[i] && binary[j] && y[j] - down[j] - (y[i] - down[i]) == e.weight {
+                successors[b].push(a);
+                incoming[a] += 1;
+            }
+        }
+        Self {
+            component,
+            binary,
+            successors,
+            incoming,
+        }
+    }
+
+    // A unique topological order makes the normalized values one chain.
+    // Blocks are disjoint; each is visited only once per analysis.
+    fn chain(&mut self, b: &DecisionBlock) -> Option<Vec<usize>> {
+        let mut vertices = BTreeSet::new();
+        for &c in &b.choices {
+            if let Choice::Output(i) = c {
+                if !self.binary[i + 1] {
+                    return None;
+                }
+                vertices.insert(self.component[i + 1]);
+            }
+        }
+        let mut ready = vertices
+            .iter()
+            .copied()
+            .filter(|&v| self.incoming[v] == 0)
+            .collect::<Vec<_>>();
+        let mut order = vec![];
+        while ready.len() == 1 {
+            let v = ready.pop().unwrap();
+            order.push(v);
+            for &j in &self.successors[v] {
+                self.incoming[j] -= 1;
+                if self.incoming[j] == 0 {
+                    ready.push(j);
+                }
+            }
+        }
+        (order.len() == vertices.len() && order.len() == b.spanning.len()).then_some(order)
+    }
+}
+
+fn split((p, q): (usize, usize), cuts: usize) -> usize {
+    // Round half up, keeping both children nonempty.
+    (((p as u128 * cuts as u128 + q as u128 / 2) / q as u128) as usize).clamp(1, cuts - 1)
+}
+
+// A certificate for every subchain length, including those reached after
+// a different earlier answer. Each child fits in one fewer binary question.
+fn checked(rule: (usize, usize), n: usize) -> bool {
+    (2..=n + 1).all(|m| {
+        let k = split(rule, m);
+        let capacity = 1usize << (m - 1).ilog2();
+        k.max(m - k) <= capacity
+    })
+}
+
+impl QuestionBook {
+    /// A hand-written control for separating recognition from learning.
+    pub fn bisection() -> Self {
+        Self {
+            splits: vec![(1, 2)],
+        }
+    }
+    pub fn splits(&self) -> &[(usize, usize)] {
+        &self.splits
+    }
+
+    /// Learn only from exact ordinary search results. Do not import
+    /// witnesses, rule indices, or costs from the training instance.
+    pub fn learn(&mut self, set: &Optima<'_>, budget: usize) -> Result<Interview, String> {
+        let plan = set.interview(budget)?;
+        let mut orders = Orders::new(set);
+        for b in &plan.blocks {
+            if b.lower != b.upper || b.spanning.len() < 3 {
+                continue;
+            }
+            let Choice::Output(i) = b.first else {
+                continue;
+            };
+            let Some(chain) = orders.chain(b) else {
+                continue;
+            };
+            let Some(rank) = chain.iter().position(|&v| v == orders.component[i + 1]) else {
+                continue;
+            };
+            let (p, q) = (rank + 1, chain.len() + 1);
+            let (mut a, mut d) = (p, q);
+            while d != 0 {
+                (a, d) = (d, a % d);
+            }
+            let rule = (p / a, q / a);
+            if !self.splits.contains(&rule) {
+                self.splits.push(rule);
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Each accepted rule closes the gap to the target's structural
+    /// lower bound. Unrecognized or rejected blocks retain minimax search.
+    pub fn plan(&self, set: &Optima<'_>, budget: usize) -> Result<Replay, String> {
+        let mut orders = (!self.splits.is_empty()).then(|| Orders::new(set));
+        let mut left = budget;
+        let mut blocks = vec![];
+        let mut applied = vec![];
+        let mut rejected = 0;
+        for mut b in set.blocks() {
+            let mut used = None;
+            if b.info.lower < b.info.upper
+                && let Some(chain) = orders.as_mut().and_then(|o| o.chain(&b.info))
+            {
+                for &rule in &self.splits {
+                    if !checked(rule, chain.len()) {
+                        rejected += 1;
+                        continue;
+                    }
+                    let pivot = split(rule, chain.len() + 1) - 1;
+                    b.info.first = Choice::Output(chain[pivot] - 1);
+                    b.info.upper = b.info.lower;
+                    used = Some(rule);
+                    break;
+                }
+            }
+            applied.push(used);
+            blocks.push(set.optimize_block(b, &mut left, 0)?);
+        }
+        Ok(Replay {
+            interview: Interview {
+                blocks,
+                branches_examined: budget - left,
+            },
+            applied,
+            rejected,
+        })
+    }
+}

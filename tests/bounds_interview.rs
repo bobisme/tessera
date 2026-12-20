@@ -1,5 +1,16 @@
 use std::collections::BTreeMap;
-use tessera::bounds::{BoundsPlan, Choice, Difference, Slot::*};
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn lean_checks_cut_search_and_capacity() {
+    let result = std::process::Command::new("lean")
+        .args(["-DwarningAsError=true", "verification/QuestionBook.lean"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success() && !log.contains("sorryAx"), "{log}");
+}
+use tessera::bounds::{BoundsPlan, Choice, Difference, QuestionBook, Slot::*};
 
 fn binary(n: usize, edges: &[(usize, usize)]) -> BoundsPlan {
     let mut rules: Vec<_> = (0..n)
@@ -103,6 +114,7 @@ fn depth(rows: &[usize], n: usize, cache: &mut BTreeMap<Vec<usize>, usize>) -> u
 
 #[test]
 fn all_forward_relations_on_four_bits() {
+    let book = trained(3);
     let pairs = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
     for mask in 0..64 {
         let edges: Vec<_> = pairs
@@ -122,6 +134,15 @@ fn all_forward_relations_on_four_bits() {
             .optima(&p, &[0], &[])
             .unwrap()
             .unwrap();
+        let learned = book.plan(&set, 0).unwrap();
+        let (lo, hi) = learned.interview.bounds();
+        assert!(lo <= exact && exact <= hi);
+        if let Some(Choice::Output(i)) = learned.interview.next_question() {
+            for bit in 0..=1 {
+                let branch: Vec<_> = rows.iter().copied().filter(|r| r >> i & 1 == bit).collect();
+                assert!(depth(&branch, 4, &mut BTreeMap::new()) < hi);
+            }
+        }
         for budget in [0, 1, 2, 3, 5, 8, 1000] {
             let plan = set.interview(budget).unwrap();
             let (lo, hi) = plan.bounds();
@@ -139,6 +160,144 @@ fn all_forward_relations_on_four_bits() {
             }
         }
     }
+}
+
+fn trained(n: usize) -> QuestionBook {
+    let p = binary(n, &(1..n).map(|i| (i - 1, i)).collect::<Vec<_>>());
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let mut book = QuestionBook::default();
+    book.learn(&set, 0).unwrap();
+    assert!(book.splits().is_empty());
+    let search = book.learn(&set, 128).unwrap();
+    assert!(search.branches_examined > 0);
+    assert_eq!(search.bounds().0, search.bounds().1);
+    book.learn(&set, 128).unwrap();
+    assert_eq!(book.splits().len(), 1);
+    book
+}
+
+#[test]
+fn replay_every_cut_in_shifted_reversed_chains() {
+    let book = trained(3);
+    assert_eq!(book.splits(), [(1, 2)]);
+    for n in [5usize, 7, 14, 31, 64] {
+        let p = binary(n, &(1..n).map(|i| (i, i - 1)).collect::<Vec<_>>());
+        let set = p
+            .weighted_repair(&[-7], &[])
+            .unwrap()
+            .optima(&p, &[-7], &[])
+            .unwrap()
+            .unwrap();
+        let empty = QuestionBook::default().plan(&set, 0).unwrap();
+        assert_eq!(empty.interview.bounds().1, n);
+        let mut worst = 0;
+        for cut in 0..=n {
+            let mut branch = set.clone();
+            let mut count = 0;
+            loop {
+                let replay = book.plan(&branch, 0).unwrap();
+                let control = QuestionBook::bisection().plan(&branch, 0).unwrap();
+                assert_eq!(
+                    replay.interview.next_question(),
+                    control.interview.next_question()
+                );
+                assert_eq!(replay.interview.branches_examined, 0);
+                if count == 0 {
+                    assert_eq!(replay.applied, [Some((1, 2))]);
+                }
+                let Some(Choice::Output(i)) = replay.interview.next_question() else {
+                    break;
+                };
+                branch = branch
+                    .select(Choice::Output(i), -7 + i128::from(i < cut))
+                    .unwrap();
+                count += 1;
+                assert!(count <= n);
+            }
+            assert!(branch.question().is_none());
+            worst = worst.max(count);
+        }
+        assert_eq!(worst, n.ilog2() as usize + 1);
+    }
+}
+
+#[test]
+fn reject_unbalanced_split_and_fork() {
+    // One cut versus four is optimal on five positions, but fails on eight.
+    let bad = trained(4);
+    assert_eq!(bad.splits(), [(1, 5)]);
+    let chain = binary(7, &(1..7).map(|i| (i - 1, i)).collect::<Vec<_>>());
+    let set = chain
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&chain, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let miss = bad.plan(&set, 0).unwrap();
+    assert_eq!(miss.rejected, 1);
+    assert_eq!(miss.applied, [None]);
+    assert_eq!(miss.interview.bounds(), (3, 7));
+    let fork = binary(4, &[(0, 1), (0, 2), (0, 3)]);
+    let set = fork
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&fork, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let fallback = trained(3).plan(&set, 64).unwrap();
+    assert_eq!(fallback.applied, [None]);
+    assert_eq!(
+        fallback.interview.bounds(),
+        set.interview(64).unwrap().bounds()
+    );
+    assert!(fallback.interview.branches_examined > 0);
+}
+
+#[test]
+fn separate_orders_with_offsets_and_duplicate_links() {
+    let mut rules = vec![];
+    for base in [0, 6] {
+        for i in 0..5 {
+            rules.push(Difference {
+                from: Input(0),
+                to: Output(base + i),
+                min: i as i64,
+                max: i as i64 + 1,
+            });
+            if i > 0 {
+                rules.extend(
+                    [Difference {
+                        from: Output(base + i - 1),
+                        to: Output(base + i),
+                        min: 1,
+                        max: 2,
+                    }; 2],
+                );
+            }
+        }
+        rules.push(Difference {
+            from: Output(base + 2),
+            to: Output(base + 5),
+            min: 10,
+            max: 10,
+        });
+    }
+    let p = BoundsPlan::compile(1, 12, &rules).unwrap();
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let r = trained(3).plan(&set, 0).unwrap();
+    assert_eq!(r.applied, [Some((1, 2)); 2]);
+    assert_eq!(r.interview.bounds(), (6, 6));
+    assert_eq!(r.interview.branches_examined, 0);
 }
 
 #[test]

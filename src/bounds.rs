@@ -3,7 +3,8 @@
 use std::fmt::Write;
 mod conflict;
 pub use conflict::{
-    Allowance, Choice, Conflict, DecisionBlock, Interview, Limit, Optima, Repair, WeightedRepair,
+    Allowance, Choice, Conflict, DecisionBlock, Interview, Limit, Optima, QuestionBook, Repair,
+    Replay, WeightedRepair,
 };
 mod scan;
 pub use scan::{BoundsPlan, Strategy, scan};
