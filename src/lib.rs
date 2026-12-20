@@ -362,6 +362,23 @@ pub struct Graph {
     observation_origins: Option<observe::Origins>,
 }
 
+#[derive(Clone, Copy)]
+enum GraphPlan {
+    Reference,
+    Selected,
+    Only(usize),
+}
+
+impl From<bool> for GraphPlan {
+    fn from(optimize: bool) -> Self {
+        if optimize {
+            Self::Selected
+        } else {
+            Self::Reference
+        }
+    }
+}
+
 pub struct TraceRow {
     pub expression: String,
     pub pipeline: String,
@@ -604,7 +621,8 @@ impl Graph {
         if OBSERVE {
             record(0, BodyEnter);
         }
-        let body = self.body_recording::<OBSERVE, VALUES>(input, optimize, &mut record, visit);
+        let body =
+            self.body_recording::<OBSERVE, VALUES>(input, optimize.into(), &mut record, visit);
         if OBSERVE {
             record(
                 0,
@@ -640,28 +658,37 @@ impl Graph {
         input: Vec<i64>,
         optimize: bool,
     ) -> Result<Vec<Value>, ExecutionFailure> {
-        self.body_recording::<false, false>(input, optimize, |_, _| {}, |_, _| {})
+        self.body_recording::<false, false>(input, optimize.into(), |_, _| {}, |_, _| {})
     }
 
     fn body_recording<const OBSERVE: bool, const VALUES: bool>(
         &self,
         input: Vec<i64>,
-        optimize: bool,
+        plan: GraphPlan,
         mut record: impl FnMut(usize, observe::Progress),
         mut visit: impl FnMut(usize, Option<&Value>),
     ) -> Result<Vec<Value>, ExecutionFailure> {
-        let choices = optimize.then(|| self.prefix_choices());
+        let choices = match plan {
+            GraphPlan::Reference => None,
+            GraphPlan::Selected => Some(self.prefix_choices()),
+            GraphPlan::Only(slot) => Some(self.prefix_choices_for(Some(slot))),
+        };
         let mut values = vec![Value::Vector(input)];
         if VALUES {
             visit(0, Some(&values[0]));
         }
         for (i, node) in self.nodes.iter().enumerate() {
             let choice = choices.as_ref().and_then(|all| all[i]);
-            let optimized = choice.is_some() || (optimize && node.optimized_work().is_some());
+            let direct = match plan {
+                GraphPlan::Reference => false,
+                GraphPlan::Selected => true,
+                GraphPlan::Only(slot) => slot == i + 1,
+            };
+            let optimized = choice.is_some() || (direct && node.optimized_work().is_some());
             if OBSERVE {
                 // Optimized producers may have truncated the actual input already.
-                let boundary = match (&node.op, optimize) {
-                    (Op::Take(k), false) => match &values[node.source] {
+                let boundary = match (&node.op, plan) {
+                    (Op::Take(k), GraphPlan::Reference) => match &values[node.source] {
                         Value::Vector(xs) => Some(xs.len().cmp(k)),
                         _ => None,
                     },
@@ -691,9 +718,15 @@ impl Graph {
     }
 
     fn prefix_choices(&self) -> Vec<Option<verification::Claim>> {
+        self.prefix_choices_for(None)
+    }
+
+    fn prefix_choices_for(&self, only: Option<usize>) -> Vec<Option<verification::Claim>> {
         let mut slots = vec![None; self.nodes.len()];
         for site in self.obligations() {
-            slots[site.producer - 1] = Some(site.claim);
+            if only.is_none_or(|slot| slot == site.producer) {
+                slots[site.producer - 1] = Some(site.claim);
+            }
         }
         slots
     }

@@ -20,6 +20,8 @@ pub const USAGE: &str = concat!(
     "\n       tessera test --spec [PATH] [--only NAME] [--json]",
     "\n       tessera test --mutate [PATH] [--json]",
     "\n       tessera test --roundtrip [--seed N] [--draws N] [--save-private FILE]",
+    "\n       tessera test --plans [--seed N] [--draws N] [--save FILE]",
+    "\n       tessera test --plan-symmetry",
     "\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]"
 );
 
@@ -32,6 +34,12 @@ struct IntegrationConfiguration {
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
+    if args.first().is_some_and(|arg| arg == "--plan-symmetry") {
+        return crate::plan_test_cli::symmetry(&args[1..]);
+    }
+    if args.first().is_some_and(|arg| arg == "--plans") {
+        return crate::plan_test_cli::run(&args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == "--roundtrip") {
         return crate::roundtrip_cli::run(&args[1..]);
     }

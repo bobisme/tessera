@@ -1,0 +1,85 @@
+{
+  "schema_version": "inv.export-manifest.v1",
+  "export_id": "exp_faa816c38b66420da6cabfb6aa3fb609fa199ef1571131a8be15efe4e7874c95",
+  "kind": "web",
+  "product": "review",
+  "resumable": false,
+  "generator": "investigation",
+  "versions": {
+    "framework": "inv.export.v3",
+    "renderer": "inv.export.web.v2",
+    "manifest_schema": "inv.export-manifest.v1",
+    "freshness_rules": 14
+  },
+  "snapshot": {
+    "case_id": "case-26l",
+    "sequence": 14,
+    "head_hash": "sha256:139a21ea477f58d3317dcdd11820d986fc5956d5e17e4aaa9ea4c7bcfb49f148"
+  },
+  "identifiers": "canonical",
+  "policy": {
+    "version": "inv.export-policy.v3",
+    "audience": "internal",
+    "placeholders": false
+  },
+  "completeness": "complete",
+  "sources": [
+    {
+      "artifact": {
+        "id": "art-219",
+        "revision": 1
+      },
+      "sha256": "sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c"
+    },
+    {
+      "artifact": {
+        "id": "art-1mz",
+        "revision": 1
+      },
+      "sha256": "sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c"
+    },
+    {
+      "artifact": {
+        "id": "art-xvx",
+        "revision": 1
+      },
+      "sha256": "sha256:f11da445acd9b2ddfd6343a6387e479e4f225aa174a0c7eb7a85d0631f098306"
+    }
+  ],
+  "supersession": [],
+  "files": [
+    {
+      "path": "sources/art-1mz.html",
+      "sha256": "sha256:d7297b441a7488848466775d9077baca9004df6ad0957a5b82f1a41d5269c0e8",
+      "bytes": 16322
+    },
+    {
+      "path": "sources/art-219.html",
+      "sha256": "sha256:e98bc053f1314a47455d78df1d97f8f32f18b70ef81bc623072a5fac4b9daaaf",
+      "bytes": 16318
+    },
+    {
+      "path": "case-report.md",
+      "sha256": "sha256:94f2ba2f73213c37d2db161cc620911e4769db20ef774b9403b33b0ada61ffa1",
+      "bytes": 11537
+    },
+    {
+      "path": "case/index.html",
+      "sha256": "sha256:2bca37349fee362d62279820db733780b660c1233bc7ab48a2a7619cc201e049",
+      "bytes": 149750
+    },
+    {
+      "path": "index.html",
+      "sha256": "sha256:f94fb6b38dc96f47db041c137855324ec4bf907eea4037fa507017246c1432ba",
+      "bytes": 8141
+    }
+  ],
+  "statements": {
+    "rendering": "Rendered deterministically from the exact verified snapshot named here, with no model call. The same snapshot, kind, renderer and policy give the same bytes.",
+    "evidence": "This export is a view of the case record. It does not replace the primary evidence it cites; negative and inconclusive results are kept, and superseded records are marked, not rewritten.",
+    "completeness": "Nothing in the case was withheld from this audience.",
+    "disclosure": "Disclosure follows the audience policy and classifications in force when the export was made, also for an earlier snapshot. A record that rests on, or is challenged by, material withheld from this audience carries a fixed caveat saying so; the material is not named, counted or described.",
+    "identifiers": "Record IDs are as recorded: short hashes that carry no creation time (ADR 0026).",
+    "distribution": "Written to a local directory only. Publishing, sending or uploading it is a separate action."
+  }
+}

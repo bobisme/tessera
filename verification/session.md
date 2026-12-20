@@ -219,6 +219,10 @@ in both requests instead of `revision`. If that buffer version is still
 current, apply returns a versioned `edit` for the client to apply. A stale
 buffer version returns `-32801`. Neither request writes files.
 
+The [matched authoring harness](../performance/authoring/README.md#matched-source-and-view-tasks)
+replays both edits through source, pipeline, glyph and graph. It records
+the requests, replies and context costs for each path.
+
 ### Selected determination
 
 `tessera/determine` accepts a field such as `"result.rare"` or a checked

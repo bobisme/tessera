@@ -938,6 +938,62 @@ file and confirm that its original or reduced input is safe to publish.
 input and schema information to a new file. After fixing a mismatch, run `check`
 on the promoted fixture to verify that it passes its oracle.
 
+### Generated interpreter plan tests
+
+```sh
+tessera test --plans --seed 71 --draws 256 --save disagreement.json
+tessera case plans replay disagreement.json
+```
+
+The campaign generates small, typed, pure integer graphs with ordered results
+and inputs that include empty vectors, ties, short prefixes and `Int` limits.
+It runs the reference interpreter and forces each eligible prefix, rank or
+distance rewrite separately. A plan blocked by an earlier checked error is
+counted separately from an executed plan. The comparison checks result types,
+extents and order, or the first error's node, class, operation and available
+bound details. Contract-bearing graphs, other numeric policies, generated
+backends and interactions between rewrites are outside the forced-plan campaign.
+
+The separate `ordered_provider` report compares the ordered source evaluator
+and lowered scalar interpreter on up to 32 draws. Each execution starts with
+its own virtual filesystem and stdout. The comparison includes the ordered
+read, write and print requests and their actual results, along with committed
+file and stdout contents. Checked failures retain all preceding provider
+calls; the report includes an arithmetic-failure witness when one is reached.
+This path reports `no_eligible_optimization`: these are interpreter comparisons,
+and they are excluded from the forced-rewrite totals.
+
+On the first disagreement, the command exits unsuccessfully and prints the
+case to stderr, or saves it to a new file with `--save`. The case records the
+seed, draw, numeric policy, plan and outcomes. Reduction can remove graph
+nodes and simplify input together; it keeps the same actually executed plan
+and disagreement identity. Replay checks both the original and the reduced
+case against their recorded outcomes. Ordered-provider cases also retain and
+recheck both actual transcripts and committed state through reduction and
+replay. A passing campaign is bounded evidence.
+
+### Validate equality-pattern coverage
+
+```sh
+tessera test --plan-symmetry
+```
+
+For `frequencies → keysByCount(direction) → take quota`, the command compares
+reference and forced-plan results on first-occurrence representatives. It also
+executes both implementations on every input of lengths 0–5 over
+`[Int.min, -1, 0, Int.max]`, for both directions and quotas 0–3, and checks
+each implementation's outcome against its own relabelled representative.
+Returned keys must transport in order; first checked errors and reported bounds
+must stay the same under the mapping.
+
+The JSON report lists individual discrepancy witnesses, tested property
+counts and established coverage separately. Coverage is reported only when
+both transport checks and all representative comparisons pass, and is limited
+to the enumerated domain. An independent negative control breaks frequency
+ties by key value: it passes every representative comparison but fails
+injective relabeling. Other graphs and policies—including downstream checked
+arithmetic on keys—cannot inherit the coverage.
+
 ### Check whether tests catch a mutation
 
 ```sh

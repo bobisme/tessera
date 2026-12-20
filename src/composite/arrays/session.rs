@@ -23,8 +23,12 @@ fn format_result(
     }
     Ok(format!("⟨{}⟩", fields.join(", ")))
 }
-struct Session<'a> {
-    driver: &'a Driver,
+struct Session<'a, const OBSERVE: bool> {
+    driver: &'a Driver<OBSERVE>,
+    timer: Option<BatchTimer<'a, OBSERVE>>,
+    policy: Observe,
+    batch_us: Option<f32>,
+    summary: Summary,
     module: Handle,
     input: u64,
     inputs: Vec<(usize, Vec<usize>)>,
@@ -38,7 +42,7 @@ struct Session<'a> {
     cached: Option<u64>,
     result_shape: Vec<usize>,
 }
-impl Session<'_> {
+impl<const OBSERVE: bool> Session<'_, OBSERVE> {
     fn slice(&self, index: usize) -> ResultOf<(u64, usize)> {
         let (offset, shape) = self.inputs.get(index).ok_or("input index out of range")?;
         Ok((
@@ -227,6 +231,7 @@ impl Session<'_> {
                 pair
             }
         };
+        let timer = self.timer.as_ref().filter(|timer| timer.mark(true));
         // Save the parameter once per command. A sticky error flag covers
         // every loss, gradient and update; only four bytes return to the host.
         for &(ptr, n, offset) in &params {
@@ -238,7 +243,8 @@ impl Session<'_> {
             call!(driver.cuMemcpyDtoD_v2(saved, m, 2 * bytes));
         }
         let cached = self.cached.take();
-        let batch = || -> ResultOf<u64> {
+        let mut batch_us = None;
+        let mut batch = || -> ResultOf<u64> {
             let mut loss = match cached {
                 Some(ptr) => ptr,
                 None => launch(true)?,
@@ -278,7 +284,11 @@ impl Session<'_> {
                 loss = launch(false)?;
             }
             let mut bad = 0u32;
+            let stopped = timer.filter(|timer| timer.mark(false));
             call!(driver.cuMemcpyDtoH_v2((&raw mut bad).cast(), self.flag, 4));
+            // This existing status read is the only wait. An unavailable
+            // interval remains unknown rather than triggering another wait.
+            batch_us = stopped.and_then(BatchTimer::elapsed_us);
             if bad & 2 != 0 {
                 return Err("derivative undefined at zero".into());
             }
@@ -287,13 +297,18 @@ impl Session<'_> {
             }
             Ok(loss)
         };
-        match batch() {
+        let result = batch();
+        self.batch_us = batch_us;
+        match result {
             Ok(ptr) => {
                 self.cached = Some(ptr);
                 if adam {
                     self.iteration += count as u32
                 } else if self.adam.is_some() {
                     self.reset_optimizer()?
+                }
+                if OBSERVE {
+                    self.summary = self.summarize(ptr);
                 }
             }
             Err(error) => {
@@ -310,6 +325,57 @@ impl Session<'_> {
         }
         Ok(format!("ok {count}"))
     }
+
+    fn summarize(&self, loss: u64) -> Summary {
+        // Separate, explicitly requested transfers after a successful step.
+        // They do not belong to the application traffic or timed batch.
+        let driver = self.driver;
+        match self.policy {
+            Observe::Metadata => Summary::NotRequested,
+            Observe::Scalar => {
+                let mut value = Scalar::default();
+                let bytes = size_of::<Scalar>();
+                let status = unsafe { (driver.cuMemcpyDtoH_v2)((&raw mut value).cast(), loss, bytes) };
+                if status != 0 {
+                    return Summary::ReadFailed(bytes);
+                }
+                let value = value.real();
+                if !value.is_finite() {
+                    return Summary::NonFinite(bytes);
+                }
+                Summary::Scalar { bytes, value }
+            }
+            Observe::Tensor => {
+                let input = TARGETS[0].1;
+                let Ok((ptr, len)) = self.slice(input) else {
+                    return Summary::Unavailable;
+                };
+                if len == 0 {
+                    return Summary::Unavailable;
+                }
+                if len > 65_536 / size_of::<Scalar>() {
+                    return Summary::BudgetExceeded;
+                }
+                let mut values = vec![Scalar::default(); len];
+                let bytes = size_of_val(values.as_slice());
+                let status = unsafe { (driver.cuMemcpyDtoH_v2)(values.as_mut_ptr().cast(), ptr, bytes) };
+                if status != 0 {
+                    return Summary::ReadFailed(bytes);
+                }
+                let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
+                for value in values {
+                    let value = value.real();
+                    if !value.is_finite() {
+                        return Summary::NonFinite(bytes);
+                    }
+                    min = min.min(value);
+                    max = max.max(value);
+                }
+                Summary::Tensor { bytes, input, min, max }
+            }
+        }
+    }
+
     fn serve(
         &mut self,
         launch: impl Fn(bool) -> ResultOf<u64>,
@@ -340,6 +406,14 @@ impl Session<'_> {
             }
             if matches!(cmd, "restore" | "set" | "step" | "adamw") {
                 next_row = 0;
+            }
+            if OBSERVE {
+                self.batch_us = None;
+                self.summary = if self.policy != Observe::Metadata && matches!(cmd, "step" | "adamw") {
+                    Summary::Unavailable
+                } else {
+                    Summary::NotRequested
+                };
             }
             let result = (|| -> ResultOf<String> {
                 match (cmd,arg){
@@ -400,6 +474,22 @@ impl Session<'_> {
                     _=>Err("expected run, loss, logits, get INDEX, set INDEX VALUES..., step/adamw COUNT RATE, snapshot, restore STATE, or quit".into())
                 }
             })();
+            if OBSERVE {
+                let command = match cmd {
+                    "snapshot" => "snapshot",
+                    "restore" => "restore",
+                    "run" => "run",
+                    "loss" => "loss",
+                    "get" => "get",
+                    "set" => "set",
+                    "logits" => "logits",
+                    "append" => "append",
+                    "step" => "step",
+                    "adamw" => "adamw",
+                    _ => "invalid",
+                };
+                self.driver.ledger.borrow().report(command, result.is_ok(), self.batch_us, self.summary);
+            }
             match result {
                 Ok(s) => reply(&s)?,
                 Err(e) => {

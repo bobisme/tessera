@@ -3,11 +3,12 @@ use tessera::cases::{
     Case, MAX_CASE_BYTES, PropertyCase, PublicPropertySource, PublicSource, is_property_case,
 };
 
-const USAGE: &str = "usage: tessera case generate PROGRAM.tes --public [--draw N]\n       tessera case property PATH --public [--seed N]\n       tessera case (replay|shrink) PATH CASE.json --public\n       tessera case roundtrip (replay|promote|check) --help";
+const USAGE: &str = "usage: tessera case generate PROGRAM.tes --public [--draw N]\n       tessera case property PATH --public [--seed N]\n       tessera case (replay|shrink) PATH CASE.json --public\n       tessera case roundtrip (replay|promote|check) --help\n       tessera case plans replay CASE.json";
 
 pub fn run(args: &[String]) -> Result<String, String> {
     match args {
         [cmd, rest @ ..] if cmd == "roundtrip" => crate::roundtrip_cli::case(rest),
+        [cmd, rest @ ..] if cmd == "plans" => crate::plan_test_cli::case(rest),
         [cmd, program, grant] if cmd == "generate" && grant == "--public" => {
             Case::generate(&PublicSource::load(program)?, None)?.to_json()
         }

@@ -425,6 +425,8 @@ const NONEMPTY_ROWS:&[usize]=&{:?};
 const MATRIX:bool={};
 const TRANSPOSE:bool={transpose};
 const BLAS:bool={blas};
+const GPU_TARGET:&str={target:?};
+{}
 {}
 {}
 "#,
@@ -450,6 +452,7 @@ const BLAS:bool={blas};
             schedule.nonempty,
             k.matrix,
             include_str!("driver.rs"),
+            include_str!("device_observation.rs"),
             include_str!("session.rs")
         ))
     }

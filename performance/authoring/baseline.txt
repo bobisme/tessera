@@ -1,0 +1,49 @@
+  write statistics.tes
+  run statistics.tes → exit 0
+  inspect statistics.tes → exit 0
+  write statistics.tes
+  run statistics.tes → exit 1
+    statistics.tes: line 12: unknown binding variances
+  write statistics.tes
+  run statistics.tes → exit 0
+  run statistics.tes → exit 1
+    statistics.tes: line 2: Div %3 %4: division by zero at index 0 (from %3)
+statistics: cli_calls=5 replies=5 file_writes=3
+  exports stats → exit 0
+  write analysis/src/selection.tes
+  write analysis/src/main.tes
+  check analysis --no-lean → exit 1
+    <scratch>/analysis/src/selection.tes:4: smallest: helper contracts: cannot establish line 1: requires input length ≥ 4 for %0
+    1 program(s) failed checking
+  write analysis/src/main.tes
+  check analysis --no-lean → exit 0
+  run analysis → exit 0
+  inspect analysis → exit 0
+  write analysis/src/selection.tes
+  check analysis --no-lean → exit 1
+    <scratch>/analysis/src/main.tes:1:5: <scratch>/analysis/src/selection.tes:1:5: no export 'center' in <scratch>/stats/src/lib.tes
+    1 program(s) failed checking
+  write analysis/src/selection.tes
+  run analysis → exit 0
+  run analysis → exit 1
+    <scratch>/analysis/src/main.tes:line 5: requires input length ≥ 4 failed
+checked_helper: cli_calls=8 replies=8 file_writes=5
+  write decoder.tes
+  run decoder.tes --dims t=4,v=3,d=4,f=7 → exit 0
+  inspect decoder.tes --dims t=4,v=3,d=4,f=7 → exit 0
+  write literal.tes
+  write decoder.tes
+  run decoder.tes --dims t=4,v=3,d=4,f=7 → exit 1
+    decoder.tes: line 6: unknown binding headScal
+  write decoder.tes
+  run decoder.tes --dims t=4,v=3,d=4,f=7 → exit 0
+  run literal.tes --dims t=4,v=3,d=4,f=7 → exit 0
+  gradient output 0: 95cab7bd204b5711427080a98292f03e0e27ee0c259adefb4b08e79bb9b6d5aa
+  run decoder.tes --dims t=4,v=3,d=4,f=7 → exit 0
+  run literal.tes --dims t=4,v=3,d=4,f=7 → exit 0
+  gradient output 1: 2323682d1c112c3fb3baffdecae85bc09c350516196a9643b01e9b4d79042e75
+  write decoder.tes
+  run decoder.tes --dims t=4,v=3,d=4,f=7 → exit 0
+  one-head edit differs from the two-head reference
+  write decoder.tes
+decoder: cli_calls=8 replies=8 file_writes=6

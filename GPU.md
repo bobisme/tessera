@@ -356,6 +356,52 @@ The [measurements](performance/gpu/README.md#decoder-optimizations-spikes-106109
 check equivalence on two models. These checks do not prove PTX correctness,
 stream ordering or the compiler's prefix analysis.
 
+### Observe a resident session
+
+Pass `--session --observe metadata` to a generated `cuda` or `cuda-tree`
+executable. The ordinary replies stay on stdout. Stderr adds lines prefixed
+with `device-observation ` followed by version 1 JSON. Use this option only
+when the session's paths, outcomes, timings and traffic can be disclosed
+to the stderr destination. The default is off.
+
+- The opening row reports target, element precision, selected pass variants
+  and the forward, training and append graph paths. `template_launches`
+  counts kernel submissions captured in a template. It does not count
+  executions. `capture_failed` and `api_unavailable` report fallback;
+  `disabled` reports an explicit `TESSERA_GPU_GRAPH=0`.
+- The `load` and subsequent command rows report cumulative `accepted` and
+  `completed` launch and copy counts and transfer bytes, with upload (H2D),
+  device copy (D2D) and download (D2H) kept separate. A successful blocking
+  device-to-host application read witnesses completion of the accepted
+  default-stream prefix. A later row can therefore confirm work from an
+  earlier command. Other pending work is not counted as completed. A
+  replay counts as one submission and is separate from direct launches.
+  `failed_calls` counts rejected tracked CUDA calls; `ok` is the application
+  command outcome. Memsets are outside the launch and copy counts.
+- `host_enqueue_ns` is cumulative host time in physical launch and replay
+  APIs. `host_copy_ns` is cumulative host time in the copy APIs and can
+  include waits. `device_batch_us` is an elapsed CUDA-event measurement for
+  `step` or `adamw`, from immediately before backup through the last queued
+  evaluation, excluding the final status transfer and diagnostic summary.
+  It can include gaps waiting for the host to submit work. The application
+  status read is already blocking; the observer adds no synchronization to
+  obtain the event result. An unavailable reading is `null`. It is a
+  batch duration, with no absolute device clock or per-kernel timing.
+
+For a successful `step` or `adamw`, `--observe scalar` also copies the
+resident final loss. `--observe tensor` copies the first trainable input
+in gradient result order and reports its finite minimum and maximum
+(never the raw tensor). Tensor capture is limited to 64 KiB of copied and
+scanned elements per command; larger tensors report `budget_exceeded`
+without a copy. Each requested summary that reads data uses a separate
+blocking read. Its cost and any capture failure are reported in `summary`,
+outside the application traffic. These modes explicitly disclose values.
+
+The stderr stream is local diagnostics and can block on its destination.
+It is neither a sealed trace nor a replay file. See the
+[bounded XOR measurement](notes/investigations/device-observation/report.md)
+for the observed costs on one desktop GPU.
+
 ## Batched training on Tiny Shakespeare
 
 [The program](examples/batched.tes) shares two blocks of weights across

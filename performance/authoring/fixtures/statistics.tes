@@ -1,0 +1,12 @@
+## Report basic statistics together so the mean can be shared.
+mean(xs) ← sum xs ÷ length xs
+
+variance(xs) ←
+  center ← mean xs
+  mean ((xs - center)²)
+
+stats(xs) ←
+  ⟨ count: length xs
+    total: sum xs
+    mean: mean xs
+    variance: variance xs ⟩

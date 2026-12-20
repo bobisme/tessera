@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}nav.top{font-size:.9rem;border-bottom:1px solid #ccc;padding-bottom:.5rem}section{border-top:1px solid #ddd;margin-top:2rem}.banner{background:#f4f1e8;border:1px solid #d8cfb0;padding:.5rem 1rem}.caveat{font-weight:bold}pre{overflow-x:auto;background:#f6f6f6;padding:.5rem}pre.source span:target{background:#fff3b0}pre.source a{color:#777;text-decoration:none}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2rem .4rem;vertical-align:top}blockquote{border-left:4px solid #ccc;margin-left:0;padding-left:1rem}@media (prefers-color-scheme:dark){body{color:#e6e6e6;background:#161616}.banner{background:#2a271d;border-color:#5a5136}pre{background:#222}pre.source span:target{background:#4a4320}}</style>
+</head>
+<body>
+<nav class="top"><a href="index.html">Report</a> · <a href="case/index.html">Records</a> · <a href="case-report.md">Generated report</a> · <a href="export-manifest.json">Manifest</a></nav>
+<h1>What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</h1>
+<p class="basis">Case <a href="case/index.html#case-26l"><code>case-26l</code></a> at snapshot 14, for the <code>internal</code> audience; the export is complete (export-manifest.json lists every file with its digest). Records: <a href="case/index.html">case/index.html</a>. The generated report: <a href="case-report.md">case-report.md</a>.</p>
+<p class="copy">A read-only copy of one case at one verified snapshot, for one audience. It shows only what that audience may see, cannot resume the investigation, and nothing edited here is recorded.</p>
+<section id="report-banner" class="banner">
+<p>Report checked at snapshot 13 (pass). Not reviewed.</p>
+<p>Final report for internal, check passed. Record <a href="case/index.html#rpt-gwb"><code>rpt-gwb</code></a> revision 4, digest <code>sha256:235240d57fca55118644dd1ea71880898923a6613d4a757ca0ef3451c1904a08</code>.</p>
+</section>
+<article id="report">
+<h1>What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</h1>
+<p><strong>Final.</strong> Case <a href="case/index.html#case-26l"><code>case-26l</code></a>, closed 2026-12-20. Answer <a href="case/index.html#concl-3ss"><code>concl-3ss</code></a>, validated by a review in a separate session (<a href="case/index.html#rev-1p7"><code>rev-1p7</code></a>). Full case: <code>exports/final/index.html</code>.</p>
+<h2>Summary</h2>
+<p>In one bounded resident XOR training run, median paired throughput was
+11.0% lower with metadata observation, 14.3% lower with scalar readback,
+and 17.3% lower with tensor summary than with observation off (<a href="case/index.html#obs-35r"><code>obs-35r</code></a>).
+The RTX 3090 also drove the desktop; this run does not isolate observation
+cost from concurrent load.</p>
+<table>
+<thead><tr><th>Policy</th><th>Median wall µs per four steps</th><th>Paired throughput relative to off (median; range)</th><th>Median device batch µs</th></tr></thead>
+<tbody>
+<tr><td>Off</td><td>126.365</td><td>1.000</td><td>Unavailable</td></tr>
+<tr><td>Metadata</td><td>140.842</td><td>0.890; 0.851–0.959</td><td>114.416</td></tr>
+<tr><td>Scalar</td><td>145.133</td><td>0.857; 0.831–0.947</td><td>114.080</td></tr>
+<tr><td>Tensor</td><td>148.713</td><td>0.827; 0.623–0.928</td><td>115.632</td></tr>
+</tbody>
+</table>
+<p><strong>What to do:</strong> Keep observation opt-in. Use metadata when only execution
+paths and traffic matter. If these overheads inform a default or a budget,
+first repeat under controlled background load.</p>
+<h2>Findings</h2>
+<h3>1. Wall throughput was lower in every measured block with observation enabled</h3>
+<p>Each block started four processes from the same example, with modes in
+rotated order. Each process warmed up for five batches and measured
+eight more. Each batch contained four steps. The benchmark used the
+generated <code>cuda-tree</code> executable with graph replay required. It measured
+wall time from sending each step command through reading its reply,
+including the local command and diagnostics path. It obtained all 40
+device batch durations per enabled mode. Off had no device timer.</p>
+<p><code>notes/investigations/device-observation/resident-xor.txt</code> line 2 (<a href="case/index.html#obs-2nq"><code>obs-2nq</code></a>):</p>
+<pre><code>NVIDIA GeForce RTX 3090, 620.85.02, 3466 MiB, 0 %, Enabled
+</code></pre>
+<p><code>notes/investigations/device-observation/resident-xor.txt</code> lines 27–30 (<a href="case/index.html#obs-35r"><code>obs-35r</code></a>):</p>
+<pre><code>off: median_batch_us=126.365 median_paired_throughput_ratio=1.000 ratio_range=1.000..1.000 median_device_us=unavailable device_intervals=0/40
+metadata: median_batch_us=140.842 median_paired_throughput_ratio=0.890 ratio_range=0.851..0.959 median_device_us=114.416 device_intervals=40/40
+scalar: median_batch_us=145.133 median_paired_throughput_ratio=0.857 ratio_range=0.831..0.947 median_device_us=114.08 device_intervals=40/40
+tensor: median_batch_us=148.713 median_paired_throughput_ratio=0.827 ratio_range=0.623..0.928 median_device_us=115.632 device_intervals=40/40
+</code></pre>
+<h3>2. Requested summaries copied extra bytes outside application traffic</h3>
+<p>Every process ended at the same loss. Over the 32 measured steps of
+each observed process, the 10-launch training template was replayed 32
+times, with 96 additional direct launches. The application copied 768
+bytes within the device and 32 status bytes from device to host.
+Metadata did no summary reads. Scalar copied 8 bytes per batch and
+tensor copied and scanned 72 bytes per batch. Each added one blocking
+read per batch. See <a href="case/index.html#obs-2lk"><code>obs-2lk</code></a> and the raw rows.</p>
+<h2>What else we considered</h2>
+<ul>
+<li><strong>Open:</strong> Desktop or host scheduling could contribute to the differences
+(<a href="case/index.html#hyp-uax"><code>hyp-uax</code></a>). The desktop stayed active and the run logged utilization
+only before and after it.</li>
+<li><strong>Open for the off comparison:</strong> The application might submit different work
+under observation (<a href="case/index.html#hyp-2pa"><code>hyp-2pa</code></a>). The three observed modes agree on
+application traffic (<a href="case/index.html#obs-2lk"><code>obs-2lk</code></a>). Off records no traffic; matching loss
+alone cannot establish an independently counted baseline.</li>
+</ul>
+<h2>Limits</h2>
+<p>As <a href="case/index.html#rev-1p7"><code>rev-1p7</code></a> notes: “One small resident XOR graph, shared desktop GPU and
+five rotated blocks; metadata throughput loss is material on this workload.”
+The five blocks give a descriptive range. They do not establish general overhead,
+confidence bounds, or a stable ranking between summary modes. The run
+does not separate event recording, host accounting, stderr output and
+desktop interference. The batch durations have no shared absolute epoch,
+so they do not measure overlap.</p>
+<h2>What would change this</h2>
+<p>Repeat the same resident checkpoint and batch configuration under
+independently measured load, separating host accounting, event recording
+and diagnostics. The benchmark harness
+takes a generated <code>cuda-tree</code> build of <code>examples/gpu-mlp.tes</code> and uses
+the checked-in XOR input.</p>
+<hr>
+<p>Terms: A <strong>resident</strong> session keeps arrays on the GPU between commands.
+A <strong>template</strong> is the captured sequence of kernels. A <strong>replay</strong> submits
+that sequence once. A <strong>blocking read</strong> waits for the requested copy to finish.</p>
+</article>
+</body>
+</html>

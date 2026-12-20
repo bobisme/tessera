@@ -307,6 +307,15 @@ tasks, allocator internals, persistence, or replay.
 
 ## Measurement plan
 
+Generated CUDA sessions have a separate opt-in
+[`--observe` interface](../../GPU.md#observe-a-resident-session).
+Its host call time, accepted and witnessed-completed work, device batch
+duration, and requested summary costs are separate. Its elapsed CUDA event
+durations are insufficient to infer overlap. For timestamps already
+measured against a common device epoch, `observe::device::activity`
+computes the busy union and the time covered by at least two intervals.
+Mixed or unknown clocks are rejected rather than joined.
+
 Compare an unchanged baseline, compiled-out build, enabled counters,
 sampled spans and detailed capture. Test replay separately once modeled
 effects exist. Match compiler flags, target, inputs, power policy and

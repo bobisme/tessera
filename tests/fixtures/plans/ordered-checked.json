@@ -1,0 +1,12 @@
+{
+  "program": {
+    "nodes": [
+      {"id": 1, "source": 0, "operation": "reverse"},
+      {"id": 2, "source": 1, "operation": {"take": 2}},
+      {"id": 3, "source": 2, "operation": "sum"},
+      {"id": 4, "source": 0, "operation": "distance"}
+    ],
+    "outputs": [2, 3, 4]
+  },
+  "input": [99, 1, 9223372036854775807]
+}

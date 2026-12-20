@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b.sub-ldr","case_id":"case-s1s","command_id":"batch-8e609d68565b7c964e98aaded1dfa010.source-7","extract_text":true,"paths":["performance/authoring/agent-trials/trial-5.jsonl"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"trial-5.jsonl","verification_limits":[]}}

@@ -1742,11 +1742,9 @@ impl Plan {
                                 Scalar::Result(Err(Scalar::RandomSeedError(error).into()))
                             }
                         }),
-                        HostOp::ReadText | HostOp::TryReadText => host_value(
-                            *op,
-                            provider.read_text(text(step.src)),
-                            Scalar::String,
-                        ),
+                        HostOp::ReadText | HostOp::TryReadText => {
+                            host_value(*op, provider.read_text(text(step.src)), Scalar::String)
+                        }
                         HostOp::Print | HostOp::TryPrint => {
                             host_value(*op, provider.print(text(step.src)), |()| Scalar::Unit)
                         }

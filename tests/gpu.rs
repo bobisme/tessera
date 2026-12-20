@@ -147,6 +147,101 @@ fn execute_command(command: &mut Command, dims: &str, xs: &str) -> Result<String
     Ok(String::from_utf8(result.stdout).unwrap().trim().to_owned())
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn observed_session_driver_fixture() {
+    use serde_json::Value;
+
+    let dir = tempfile::tempdir().unwrap();
+    let exe = compile(dir.path(), MLP, "cuda-tree");
+    assert!(
+        Command::new("cc")
+            .args(["-shared", "-fPIC", "-std=c11"])
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "tests/fixtures/device-observation/driver.c",
+            ))
+            .arg("-o")
+            .arg(dir.path().join("libcuda.so.1"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let run = |policy: Option<&str>, fail: bool| {
+        let mut command = Command::new(&exe);
+        command
+            .args(["--session", "--dims", XOR_DIMS])
+            .env("LD_LIBRARY_PATH", dir.path())
+            .env_remove("TESSERA_GPU_GRAPH")
+            .env_remove("TESSERA_GPU_TF32")
+            .env_remove("FIXTURE_CAPTURE_FAIL")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(policy) = policy {
+            command.args(["--observe", policy]);
+        }
+        if fail {
+            command.env("FIXTURE_CAPTURE_FAIL", "1");
+        }
+        let mut child = command.spawn().unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "load {}\nstep 0 0.05\nstep 1 0.05\nstep 1 0.05\nloss\nquit",
+            XOR.trim()
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        let rows: Vec<Value> = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("device-observation "))
+            .map(|json| serde_json::from_str(json).unwrap())
+            .collect();
+        (output.stdout, rows)
+    };
+
+    let (baseline, off) = run(None, false);
+    assert!(off.is_empty());
+    let (application, rows) = run(Some("metadata"), false);
+    assert_eq!(application, baseline);
+    let nodes = rows[0]["training"]["template_launches"].as_u64().unwrap();
+    assert!(nodes > 1);
+    assert_eq!(rows[0]["training"]["path"], "captured");
+    assert_eq!(rows[1]["accepted"]["graph_replays"], 0);
+    assert_eq!(rows[1]["accepted"]["direct_launches"], 0);
+    assert_eq!(rows[1]["completed"]["h2d_bytes"], 0);
+    assert_eq!(rows[2]["ok"], false);
+    assert!(rows[2]["device_batch_us"].is_null());
+    assert_eq!(rows[3]["accepted"]["graph_replays"], 2);
+    // Two optimizer launches and a final reduction for each evaluation.
+    assert_eq!(rows[3]["accepted"]["direct_launches"], 4);
+    assert_eq!(rows[3]["completed"], rows[3]["accepted"]);
+    assert_eq!(rows[3]["accepted"]["d2h_bytes"], 4);
+    assert_eq!(rows[3]["summary"]["kind"], "not_requested");
+    assert!((rows[3]["device_batch_us"].as_f64().unwrap() - 20.).abs() < 0.001);
+    assert_eq!(rows[4]["accepted"]["graph_replays"], 3);
+    assert_eq!(rows[4]["accepted"]["d2h_bytes"], 8);
+
+    let (application, rows) = run(Some("scalar"), true);
+    assert_eq!(application, baseline);
+    assert_eq!(rows[0]["training"]["path"], "capture_failed");
+    assert_eq!(rows[0]["training"]["template_launches"], 0);
+    assert_eq!(rows[3]["accepted"]["graph_replays"], 0);
+    assert_eq!(rows[3]["accepted"]["direct_launches"], 2 * nodes + 4);
+    assert_eq!(rows[3]["summary"]["copied_bytes"], 8);
+    assert_eq!(rows[3]["accepted"]["d2h_bytes"], 4);
+    assert_eq!(rows[2]["summary"]["kind"], "unavailable");
+
+    let (application, rows) = run(Some("tensor"), false);
+    assert_eq!(application, baseline);
+    assert_eq!(rows[3]["summary"]["kind"], "tensor");
+    assert_eq!(rows[3]["summary"]["scanned_bytes"], 72);
+    assert_eq!(rows[3]["summary"]["copied_bytes"], 72);
+    assert_eq!(rows[3]["summary"]["input"], 1);
+    assert_eq!(rows[3]["accepted"]["d2h_bytes"], 4);
+}
+
 #[test]
 #[ignore = "requires NVIDIA sm_80 or later"]
 fn tf32_products() {

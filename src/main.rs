@@ -4,6 +4,7 @@ mod ci_evidence;
 mod coverage_cli;
 mod migration_cli;
 mod native_tests;
+mod plan_test_cli;
 mod random_cli;
 mod restricted;
 mod roundtrip_cli;

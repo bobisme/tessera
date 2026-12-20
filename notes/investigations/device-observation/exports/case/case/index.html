@@ -1,0 +1,1681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Case records: What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}nav.top{font-size:.9rem;border-bottom:1px solid #ccc;padding-bottom:.5rem}section{border-top:1px solid #ddd;margin-top:2rem}.banner{background:#f4f1e8;border:1px solid #d8cfb0;padding:.5rem 1rem}.caveat{font-weight:bold}pre{overflow-x:auto;background:#f6f6f6;padding:.5rem}pre.source span:target{background:#fff3b0}pre.source a{color:#777;text-decoration:none}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2rem .4rem;vertical-align:top}blockquote{border-left:4px solid #ccc;margin-left:0;padding-left:1rem}@media (prefers-color-scheme:dark){body{color:#e6e6e6;background:#161616}.banner{background:#2a271d;border-color:#5a5136}pre{background:#222}pre.source span:target{background:#4a4320}}</style>
+</head>
+<body>
+<nav class="top"><a href="../index.html">Report</a> · <a href="../case/index.html">Records</a> · <a href="../case-report.md">Generated report</a> · <a href="../export-manifest.json">Manifest</a></nav>
+<h1>Case records: What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</h1>
+<p class="copy">A read-only copy of one case at one verified snapshot, for one audience. It shows only what that audience may see, cannot resume the investigation, and nothing edited here is recorded.</p>
+<nav class="toc">
+<h2>Contents</h2>
+<ul>
+<li><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> <code>case-26l</code></li>
+<li><a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> <code>q-28l</code></li>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> <code>hyp-2pa</code></li>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a> <code>hyp-uax</code></li>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> <code>src-2y0</code></li>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> <code>art-1mz</code></li>
+<li><a href="#art-219">art-219</a> <code>art-219</code></li>
+<li><a href="#art-xvx">application/json</a> <code>art-xvx</code></li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> <code>obs-2lk</code></li>
+<li><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> <code>obs-2nq</code></li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> <code>obs-35r</code></li>
+<li><a href="#assess-24n">All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode…</a> <code>assess-24n</code></li>
+<li><a href="#assess-3n1">All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</a> <code>assess-3n1</code></li>
+<li><a href="#assess-b2g">The off arm reports only wall time and final loss; neither measures off-mode traffic.</a> <code>assess-b2g</code></li>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> <code>concl-3ss</code></li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> <code>rev-3rg</code></li>
+<li><a href="#retro-1k6">Retrospective at sequence 5</a> <code>retro-1k6</code></li>
+<li><a href="#retro-2zf">Retrospective at sequence 7</a> <code>retro-2zf</code></li>
+<li><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> <code>rpt-gwb</code></li>
+<li><a href="#view-conclusions">Conclusions</a> <code>view-conclusions</code></li>
+<li><a href="#view-epistemic-frontier">Epistemic Frontier</a> <code>view-epistemic-frontier</code></li>
+<li><a href="#view-evidence">Evidence</a> <code>view-evidence</code></li>
+<li><a href="#view-hypotheses">Hypotheses</a> <code>view-hypotheses</code></li>
+<li><a href="#view-questions">Questions</a> <code>view-questions</code></li>
+<li><a href="#view-retrospectives-and-lessons">Retrospectives and Lessons</a> <code>view-retrospectives-and-lessons</code></li>
+<li><a href="#view-reviews-and-blindspots">Reviews and Blindspots</a> <code>view-reviews-and-blindspots</code></li>
+<li><a href="#view-sources">Sources</a> <code>view-sources</code></li>
+<li><a href="#view-timeline">Timeline</a> <code>view-timeline</code></li>
+<li><a href="#omitted-data">Omitted data</a> <code>omitted-data</code></li>
+</ul>
+</nav>
+<section id="case-26l">
+<h2>What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#case-26l"><code>case-26l</code></a></td></tr>
+<tr><td>Kind</td><td>case</td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 1</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:04.673958329Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>unknown</code> (declared inputs 0, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Opening summary</h3>
+<p>We are investigating <a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> because it informs (no dependent decision recorded). Our current answer is <a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> (<code>validated</code>), within scope (no scope stated). The strongest original evidence is <a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> (validity <code>valid</code>, not read from an original acquisition), the strongest outstanding objection is none open on the answer or its basis, and the most useful next information is what <code>next</code> ranks first: Every question is resolved and the case records material work, but no current Retrospective records what was tried, what misled and what is still unknown; closing needs one (on <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>).</p>
+<h3>Answer and caveat</h3>
+<ul>
+<li>Answer: <a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> revision 3, effective <code>validated</code> (recorded lifecycle <code>validated</code>)</li>
+<li>Strongest outstanding objection: none open on the answer or its basis</li>
+<li>Material caveat: recorded caveat: This run cannot isolate the cost of event recording, host calls, diagnostic I/O and desktop interference.</li>
+<li>Contradiction: none recorded</li>
+<li>Freshness: <code>current</code> (effective <code>current</code>; of 19 records in evidentiary use, 0 need review and 0 are disputed)</li>
+<li>Summary: <code>summary_current</code> for <a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> revision 3: the deterministic projection of typed fields, Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</li>
+</ul>
+<h3>Evidence and assessments</h3>
+<p>What the answer cites, by the field that cites it:</p>
+<ul>
+<li><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> revision 1 through <code>support_refs</code>, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> revision 1 through <code>support_refs</code>, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> revision 1 through <code>support_refs</code>, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> revision 1 through <code>review_ref</code>, <code>submitted</code> (effective <code>current</code>)</li>
+</ul>
+<h3>Sources</h3>
+<p>The exact revisions the answer rests on. Selectors and quotes are on each Observation note.</p>
+<h4>Sources</h4>
+<ul>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> revision 1</li>
+</ul>
+<h4>Artifacts</h4>
+<ul>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> revision 1: digest <code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code>, availability <code>retained</code>, derivative</li>
+<li><a href="#art-219">art-219</a> revision 1: digest <code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code>, availability <code>retained</code>, original acquisition</li>
+</ul>
+<h3>Reviews and retrospectives</h3>
+<h4>Reviews of the case</h4>
+<p>No review names the case itself.</p>
+<ul>
+<li>Most recent blindspot review: none recorded</li>
+<li>Most recent retrospective: <a href="#retro-2zf">Retrospective at sequence 7</a>, freshness <code>current</code></li>
+</ul>
+<h3>Explanation</h3>
+<h4>Rival hypotheses</h4>
+<ul>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a>, <code>proposed</code> (effective <code>current</code>); assessments: 1 contradicting, 0 supporting, 0 non-diagnostic</li>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a>, <code>proposed</code> (effective <code>current</code>); assessments: 0 contradicting, 0 supporting, 0 non-diagnostic</li>
+</ul>
+<h4>Decisive and non-diagnostic observations</h4>
+<p>Discriminating (contradicts or supports a hypothesis):</p>
+<ul>
+<li><a href="#assess-24n">All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode…</a>, <code>current</code>: <code>contradicts</code> <a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a>; evidence <a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a></li>
+</ul>
+<p>Non-diagnostic or inconclusive (expected under the rivals alike):</p>
+<ul>
+<li><a href="#assess-3n1">All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</a>, <code>current</code>: <code>inconclusive</code> <a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a>; evidence <a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a></li>
+<li><a href="#assess-b2g">The off arm reports only wall time and final loss; neither measures off-mode traffic.</a>, <code>current</code>: <code>inconclusive</code> <a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a>; evidence <a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a></li>
+</ul>
+<h4>Unresolved confounds</h4>
+<p>No unassessed or challenged assumption is recorded.</p>
+<h4>Inquiry timeline</h4>
+<p>No inquiry is recorded yet.</p>
+<h3>Resume</h3>
+<p>This note reflects sequence 9. Run these in the workspace that holds this vault; each reads one verified snapshot, and <code>brief</code> also verifies retained bytes:</p>
+<ul>
+<li><code>investigation --case case-26l brief --format json</code></li>
+<li><code>investigation --case case-26l gaps list --format json</code></li>
+<li><code>investigation --case case-26l next --format json</code></li>
+</ul>
+<h3>Views</h3>
+<p>Plain Markdown tables over this case at this snapshot, readable in any text viewer. None computes an overall score or rank.</p>
+<ul>
+<li><a href="#view-questions">Questions</a>: 1 row</li>
+<li><a href="#view-hypotheses">Hypotheses</a>: 2 rows</li>
+<li><a href="#view-sources">Sources</a>: 1 row</li>
+<li><a href="#view-evidence">Evidence</a>: 6 rows</li>
+<li><a href="#view-conclusions">Conclusions</a>: 1 row</li>
+<li><a href="#view-reviews-and-blindspots">Reviews and Blindspots</a>: 1 row</li>
+<li><a href="#view-retrospectives-and-lessons">Retrospectives and Lessons</a>: 2 rows</li>
+<li><a href="#view-epistemic-frontier">Epistemic Frontier</a>: 1 row</li>
+<li><a href="#view-timeline">Timeline</a>: 23 rows</li>
+</ul>
+<h3>Records</h3>
+<h4>Questions</h4>
+<ul>
+<li><a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> (revision 2)</li>
+</ul>
+<h4>Hypotheses</h4>
+<ul>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> (revision 1)</li>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a> (revision 1)</li>
+</ul>
+<h4>Sources</h4>
+<ul>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> (revision 1)</li>
+</ul>
+<h4>Evidence</h4>
+<ul>
+<li><a href="#art-219">art-219</a> (revision 1)</li>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> (revision 1)</li>
+<li><a href="#art-xvx">application/json</a> (revision 1)</li>
+</ul>
+<h4>Observations</h4>
+<ul>
+<li><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> (revision 1)</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> (revision 1)</li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> (revision 1)</li>
+</ul>
+<h4>Assessments</h4>
+<ul>
+<li><a href="#assess-24n">All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode…</a> (revision 1)</li>
+<li><a href="#assess-3n1">All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</a> (revision 1)</li>
+<li><a href="#assess-b2g">The off arm reports only wall time and final loss; neither measures off-mode traffic.</a> (revision 1)</li>
+</ul>
+<h4>Conclusions</h4>
+<ul>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> (revision 3)</li>
+</ul>
+<h4>Reviews</h4>
+<ul>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> (revision 1)</li>
+</ul>
+<h4>Retrospectives</h4>
+<ul>
+<li><a href="#retro-1k6">Retrospective at sequence 5</a> (revision 1)</li>
+<li><a href="#retro-2zf">Retrospective at sequence 7</a> (revision 1)</li>
+</ul>
+<h4>Reports</h4>
+<ul>
+<li><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> (revision 2)</li>
+</ul>
+</section>
+<section id="q-28l">
+<h2>What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#q-28l"><code>q-28l</code></a></td></tr>
+<tr><td>Kind</td><td>question</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>2 (earlier: 1)</td></tr>
+<tr><td>Accepted at</td><td>sequence 5</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:48:10.904482806Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 1, session reads 0, revisions without a session 2)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>answered</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Question</h3>
+<ul>
+<li>Disposition: <code>answered</code></li>
+<li>Importance: <code>normal</code></li>
+<li>Context: not recorded</li>
+<li>Answer: The bounded run measured a median 11%, 14.3% and 17.3% lower throughput for metadata, scalar and tensor. See the conclusion for scope and limits.</li>
+<li>Resolution: The bounded run measured a median 11%, 14.3% and 17.3% lower throughput for metadata, scalar and tensor. See the conclusion for scope and limits.</li>
+</ul>
+<h4>Addressed by</h4>
+<p>Hypotheses:</p>
+<ul>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a>, <code>proposed</code> (effective <code>current</code>); cites revision 1</li>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a>, <code>proposed</code> (effective <code>current</code>); cites revision 1</li>
+</ul>
+<h3>Reviews and objections</h3>
+<p>No review of this record is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> through <code>evidence_refs</code>, citing revision 3; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> through <code>question_ref</code>, citing revision 1 (this is revision 2)</li>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a> through <code>question_ref</code>, citing revision 1 (this is revision 2)</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="hyp-2pa">
+<h2>The application submitted different work under observation during the matched graph runs.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#hyp-2pa"><code>hyp-2pa</code></a></td></tr>
+<tr><td>Kind</td><td>hypothesis</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 2</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:24.201222955Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>unknown</code> (declared inputs 1, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: The application submitted different work under observation during the matched graph runs.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>proposed</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Standing</h3>
+<ul>
+<li>Lifecycle: <code>proposed</code></li>
+<li>Question: <a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> revision 1 (current revision 2)</li>
+<li>Possible falsifiers: none recorded: nothing stated would show this hypothesis wrong</li>
+<li>Assumptions: none recorded</li>
+<li>Evidence cited: none recorded</li>
+</ul>
+<h4>Rival explanations</h4>
+<ul>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a>, <code>proposed</code> (effective <code>current</code>)</li>
+</ul>
+<h4>Evidence assessed against it</h4>
+<p>Contradicting:</p>
+<ul>
+<li><a href="#assess-24n">All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode…</a>, <code>current</code>: All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode has no counters, so its traffic cannot be independently confirmed here.; evidence <a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a></li>
+</ul>
+<p>Inconclusive:</p>
+<ul>
+<li><a href="#assess-b2g">The off arm reports only wall time and final loss; neither measures off-mode traffic.</a>, <code>current</code>: The off arm reports only wall time and final loss; neither measures off-mode traffic.; evidence <a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a></li>
+</ul>
+<h4>Conclusions naming it</h4>
+<p>No conclusion names this hypothesis.</p>
+<h3>Reviews and objections</h3>
+<p>No review of this record is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>question_ref</code>, citing revision 1 (current revision 2); affected by changes to it only</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#assess-24n">All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode…</a> through <code>subject_ref</code>, citing revision 1</li>
+<li><a href="#assess-b2g">The off arm reports only wall time and final loss; neither measures off-mode traffic.</a> through <code>subject_ref</code>, citing revision 1</li>
+<li><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>cited_refs</code>, citing revision 1</li>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> names it in <code>kept_open.hypothesis_ref</code>, revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="hyp-uax">
+<h2>Desktop or host scheduling contributed to the timing differences between policies.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#hyp-uax"><code>hyp-uax</code></a></td></tr>
+<tr><td>Kind</td><td>hypothesis</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 2</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:24.201222955Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>unknown</code> (declared inputs 1, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Desktop or host scheduling contributed to the timing differences between policies.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>proposed</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Standing</h3>
+<ul>
+<li>Lifecycle: <code>proposed</code></li>
+<li>Question: <a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> revision 1 (current revision 2)</li>
+<li>Possible falsifiers: none recorded: nothing stated would show this hypothesis wrong</li>
+<li>Assumptions: none recorded</li>
+<li>Evidence cited: none recorded</li>
+</ul>
+<h4>Rival explanations</h4>
+<ul>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a>, <code>proposed</code> (effective <code>current</code>)</li>
+</ul>
+<h4>Evidence assessed against it</h4>
+<p>Inconclusive:</p>
+<ul>
+<li><a href="#assess-3n1">All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</a>, <code>current</code>: All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.; evidence <a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a></li>
+</ul>
+<h4>Conclusions naming it</h4>
+<p>No conclusion names this hypothesis.</p>
+<h3>Reviews and objections</h3>
+<p>No review of this record is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>question_ref</code>, citing revision 1 (current revision 2); affected by changes to it only</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#assess-3n1">All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</a> through <code>subject_ref</code>, citing revision 1</li>
+<li><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>cited_refs</code>, citing revision 1</li>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> names it in <code>kept_open.hypothesis_ref</code>, revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="src-2y0">
+<h2>Initial attachment / notes/investigations/device-observation/resident-xor.txt</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#src-2y0"><code>src-2y0</code></a></td></tr>
+<tr><td>Kind</td><td>source</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 1</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:04.673958329Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Initial attachment / notes/investigations/device-observation/resident-xor.txt</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Acquisition</h3>
+<p>Who acquired what, when and how, as recorded at ingest. Producer, publisher, identity and acquisition key are claims of whoever ingested the material, not verified identity.</p>
+<table>
+<thead><tr><th>Acquisition</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td>Channel</td><td><code>local_file</code></td></tr>
+<tr><td>Acquired at</td><td><code>2026-12-20T19:47:04.673958329Z</code> (offset <code>+00:00</code>, clock <code>unverified</code>)</td></tr>
+<tr><td>Method</td><td>local byte snapshot</td></tr>
+<tr><td>Context</td><td>not recorded</td></tr>
+<tr><td>Environment</td><td>not recorded</td></tr>
+<tr><td>Producer</td><td>not recorded</td></tr>
+<tr><td>Publisher</td><td>not recorded</td></tr>
+<tr><td>Identity</td><td>Initial attachment / notes/investigations/device-observation/resident-xor.txt</td></tr>
+<tr><td>Access</td><td><code>local_only</code></td></tr>
+<tr><td>Acquisition key</td><td>none recorded: this ingest is its own acquisition</td></tr>
+</tbody>
+</table>
+<h4>Verification limits</h4>
+<p>None recorded. An empty list is not a claim that the material was verified.</p>
+<h3>Source assessment</h3>
+<p>Judgments of the source itself (authenticity, reliability, origin, currency), separate from the credibility of any datum it reports. Absent dimensions were not judged.</p>
+<p>No judgment recorded: the authenticity, reliability, origin and currency of this source have not been assessed.</p>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<p>No references shown.</p>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#art-219">art-219</a> through <code>source</code>, citing revision 1</li>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> through <code>source</code>, citing revision 1</li>
+<li><a href="#art-xvx">application/json</a> through <code>source</code>, citing revision 1</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> through <code>read_set</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="art-1mz">
+<h2>text/plain; charset=utf-8</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#art-1mz"><code>art-1mz</code></a></td></tr>
+<tr><td>Kind</td><td>evidence</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 1</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:04.673958329Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: text/plain; charset=utf-8</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Provenance</h3>
+<table>
+<thead><tr><th>Provenance</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td>Role</td><td><code>derivative</code>: the output of a transformation of other artifacts, never a new acquisition</td></tr>
+<tr><td>Acquisition</td><td><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> revision 1</td></tr>
+<tr><td>Digest</td><td><code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code></td></tr>
+<tr><td>Size</td><td>9661 bytes</td></tr>
+<tr><td>Format</td><td>text/plain; charset=utf-8</td></tr>
+<tr><td>Availability</td><td><code>retained</code></td></tr>
+<tr><td>Integrity</td><td><code>verified</code></td></tr>
+<tr><td>Sensitivity</td><td>labelled <code>internal</code>; effective <code>internal</code>, from its own label</td></tr>
+</tbody>
+</table>
+<p>The retained bytes are not copied into the vault. Selectors on citing notes name exact spans of them; only recorded quotes appear, as labelled excerpts.</p>
+<h4>Lineage</h4>
+<p>1 derivation step from the original acquisition.</p>
+<p>Direct inputs, with the digest each transformation read:</p>
+<ul>
+<li><a href="#art-219">art-219</a> revision 1 through <code>decode_utf8</code> version <code>inv.text.utf8.v1</code>, input digest <code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code></li>
+</ul>
+<p>Original acquisitions reached:</p>
+<ul>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> revision 1 retained as <a href="#art-219">art-219</a> revision 1 (<code>original</code>), availability <code>retained</code>, integrity <code>verified</code></li>
+</ul>
+<p>Other artifacts from the same acquisition: views of the same captured bytes, not independent confirmation.</p>
+<ul>
+<li><a href="#art-219">art-219</a> revision 1</li>
+</ul>
+<h4>Excerpts cited from this artifact</h4>
+<ul>
+<li><a href="#obs-2nq--inv-sel-90bb7264c8ead3d0">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-2nq--inv-sel-be0e5fbeaf939032">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-2nq--inv-sel-f27d38d927c79b80">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-35r--inv-sel-a3ba15a48aefcfb6">All enabled policies had lower median paired throughput than off in this run.</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+<li><a href="#obs-2lk--inv-sel-58621cc5727ff073">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a>: <code>text_lines</code> selector, validation <code>verified</code>, quote <code>verified</code>, citing revision 1</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-219">art-219</a> through <code>transforms.input</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> through <code>source</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> through <code>basis.artifact_ref</code>, citing revision 1</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> through <code>basis.artifact_ref</code>, citing revision 1</li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> through <code>basis.artifact_ref</code>, citing revision 1</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> through <code>read_set</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the retained text: <a href="../sources/art-1mz.html">sources/art-1mz.html</a></p>
+</section>
+<section id="art-219">
+<h2>art-219</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#art-219"><code>art-219</code></a></td></tr>
+<tr><td>Kind</td><td>evidence</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 1</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:04.673958329Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: not recorded</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Provenance</h3>
+<table>
+<thead><tr><th>Provenance</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td>Role</td><td><code>original</code>: the bytes of one acquisition</td></tr>
+<tr><td>Acquisition</td><td><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> revision 1</td></tr>
+<tr><td>Digest</td><td><code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code></td></tr>
+<tr><td>Size</td><td>9661 bytes</td></tr>
+<tr><td>Format</td><td>not recorded</td></tr>
+<tr><td>Availability</td><td><code>retained</code></td></tr>
+<tr><td>Integrity</td><td><code>verified</code></td></tr>
+<tr><td>Sensitivity</td><td>labelled <code>internal</code>; effective <code>internal</code>, from its own label</td></tr>
+</tbody>
+</table>
+<p>The retained bytes are not copied into the vault. Selectors on citing notes name exact spans of them; only recorded quotes appear, as labelled excerpts.</p>
+<h4>Lineage</h4>
+<p>Not a derivative: this artifact is its own origin.</p>
+<p>Original acquisitions reached:</p>
+<ul>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> revision 1 retained as <a href="#art-219">art-219</a> revision 1 (<code>original</code>)</li>
+</ul>
+<p>Other artifacts from the same acquisition: views of the same captured bytes, not independent confirmation.</p>
+<ul>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> revision 1</li>
+</ul>
+<h4>Excerpts cited from this artifact</h4>
+<p>No visible observation quotes or selects from this artifact.</p>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> through <code>source</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> through <code>transforms.input</code>, citing revision 1</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> through <code>read_set</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the retained text: <a href="../sources/art-219.html">sources/art-219.html</a></p>
+</section>
+<section id="art-xvx">
+<h2>application/json</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#art-xvx"><code>art-xvx</code></a></td></tr>
+<tr><td>Kind</td><td>evidence</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 1</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:04.673958329Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: application/json</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Provenance</h3>
+<table>
+<thead><tr><th>Provenance</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td>Role</td><td><code>manifest</code>: the retained import request itself</td></tr>
+<tr><td>Acquisition</td><td><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> revision 1</td></tr>
+<tr><td>Digest</td><td><code>sha256:f11da445acd9b2ddfd6343a6387e479e4f225aa174a0c7eb7a85d0631f098306</code></td></tr>
+<tr><td>Size</td><td>472 bytes</td></tr>
+<tr><td>Format</td><td>application/json</td></tr>
+<tr><td>Availability</td><td><code>retained</code></td></tr>
+<tr><td>Integrity</td><td><code>verified</code></td></tr>
+<tr><td>Sensitivity</td><td>labelled <code>internal</code>; effective <code>internal</code>, from its own label</td></tr>
+</tbody>
+</table>
+<p>The retained bytes are not copied into the vault. Selectors on citing notes name exact spans of them; only recorded quotes appear, as labelled excerpts.</p>
+<h4>Lineage</h4>
+<p>Not a derivative: this artifact is its own origin.</p>
+<p>Original acquisitions reached:</p>
+<ul>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> revision 1 retained as <a href="#art-xvx">application/json</a> revision 1 (<code>manifest</code>)</li>
+</ul>
+<p>Other artifacts from the same acquisition: views of the same captured bytes, not independent confirmation.</p>
+<ul>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> revision 1</li>
+<li><a href="#art-219">art-219</a> revision 1</li>
+</ul>
+<h4>Excerpts cited from this artifact</h4>
+<p>No visible observation quotes or selects from this artifact.</p>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> through <code>source</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="obs-2lk">
+<h2>The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#obs-2lk"><code>obs-2lk</code></a></td></tr>
+<tr><td>Kind</td><td>observation</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 2</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:24.201222955Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96 direct launches each. The requested scalar and tensor summaries added eight reads and 64 and 576 bytes, respectively.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>active</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Quoted evidence</h3>
+<ul>
+<li>Cites: <a href="#art-1mz">text/plain; charset=utf-8</a> revision 1</li>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-2lk--inv-sel-58621cc5727ff073">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>{&quot;block&quot;: 1, &quot;policy&quot;: &quot;metadata&quot;, &quot;wall_ns_per_batch&quot;: [282875, 173200, 151908, 139400, 138328, 137777, 140542, 136525], &quot;loss&quot;: &quot;0.8430152658557104&quot;, &quot;training_template_launches&quot;: 10, &quot;traffic&quot;: {&quot;direct_launches&quot;: 96, &quot;graph_replays&quot;: 32, &quot;h2d_bytes&quot;: 0, &quot;d2d_bytes&quot;: 768, &quot;d2h_bytes&quot;: 32, &quot;h2d_copies&quot;: 0, &quot;d2d_copies&quot;: 16, &quot;d2h_copies&quot;: 8}, &quot;device_us_per_batch&quot;: [184.608, 122.304, 116.92799, 115.327995, 116.416, 115.872, 115.456, 115.776], &quot;summary_bytes&quot;: 0, &quot;summary_scanned_bytes&quot;: 0, &quot;summary_blocking_reads&quot;: 0}
+{&quot;block&quot;: 1, &quot;policy&quot;: &quot;scalar&quot;, &quot;wall_ns_per_batch&quot;: [149134, 145028, 139399, 140290, 145379, 142594, 140752, 140861], &quot;loss&quot;: &quot;0.8430152658557104&quot;, &quot;training_template_launches&quot;: 10, &quot;traffic&quot;: {&quot;direct_launches&quot;: 96, &quot;graph_replays&quot;: 32, &quot;h2d_bytes&quot;: 0, &quot;d2d_bytes&quot;: 768, &quot;d2h_bytes&quot;: 32, &quot;h2d_copies&quot;: 0, &quot;d2d_copies&quot;: 16, &quot;d2h_copies&quot;: 8}, &quot;device_us_per_batch&quot;: [116.224, 115.90401, 115.296, 115.936005, 115.936005, 115.872, 115.648, 115.90401], &quot;summary_bytes&quot;: 64, &quot;summary_scanned_bytes&quot;: 0, &quot;summary_blocking_reads&quot;: 8}
+{&quot;block&quot;: 1, &quot;policy&quot;: &quot;tensor&quot;, &quot;wall_ns_per_batch&quot;: [147471, 144768, 143416, 143826, 144867, 144517, 143425, 145619], &quot;loss&quot;: &quot;0.8430152658557104&quot;, &quot;training_template_launches&quot;: 10, &quot;traffic&quot;: {&quot;direct_launches&quot;: 96, &quot;graph_replays&quot;: 32, &quot;h2d_bytes&quot;: 0, &quot;d2d_bytes&quot;: 768, &quot;d2h_bytes&quot;: 32, &quot;h2d_copies&quot;: 0, &quot;d2d_copies&quot;: 16, &quot;d2h_copies&quot;: 8}, &quot;device_us_per_batch&quot;: [115.712006, 115.967995, 115.616005, 116.352, 115.68, 115.264, 116.063995, 115.872], &quot;summary_bytes&quot;: 576, &quot;summary_scanned_bytes&quot;: 576, &quot;summary_blocking_reads&quot;: 8}
+</code></pre>
+</blockquote>
+<h4>What this quote establishes</h4>
+<ul>
+<li>Verified: these exact characters were found at the selector in the retained bytes of the cited artifact revision. This establishes presence only.</li>
+<li>A quote shows what the cited bytes say. It does not show that the statement is true, current, complete or authentic, nor that it supports or contradicts any hypothesis: that is the work of an assessment.</li>
+<li>The quote was checked against a derivative, the output of <code>decode_utf8</code>. It shows what that output says, which can differ from the original acquisition; see the lineage on <a href="#art-1mz">text/plain; charset=utf-8</a>.</li>
+<li>No assessment of authenticity or reliability is recorded for the source <a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a>.</li>
+</ul>
+<h3>Observation limits</h3>
+<ul>
+<li>Validity: <code>valid</code></li>
+<li>Extraction method: direct_read</li>
+<li>Evidence kind: <code>observational</code></li>
+<li>Observed at (claimed): not recorded</li>
+<li>Limitations: none recorded</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> through <code>basis.artifact_ref</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#assess-24n">All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode…</a> through <code>evidence_refs</code>, citing revision 1</li>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> through <code>support_refs</code>, citing revision 1</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#retro-1k6">Retrospective at sequence 5</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#retro-2zf">Retrospective at sequence 7</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>Selectors identify the exact retained bytes; rendered line numbers are not source authority.</p>
+<ul>
+<li><code>basis.selector</code>: artifact <code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:8,&quot;end_line&quot;:10,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-2lk--inv-sel-58621cc5727ff073"></span></li>
+</ul>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the quoted lines in the source: <a href="../sources/art-1mz.html#L8">notes/investigations/device-observation/resident-xor.txt lines 8–10</a></p>
+</section>
+<section id="obs-2nq">
+<h2>Five rotated blocks use four-step resident XOR batches on one display-active 3090.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#obs-2nq"><code>obs-2nq</code></a></td></tr>
+<tr><td>Kind</td><td>observation</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 2</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:24.201222955Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Five rotated blocks use four-step resident XOR batches on one display-active 3090.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>active</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Quoted evidence</h3>
+<ul>
+<li>Cites: <a href="#art-1mz">text/plain; charset=utf-8</a> revision 1</li>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-2nq--inv-sel-f27d38d927c79b80">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>NVIDIA GeForce RTX 3090, 620.85.02, 3466 MiB, 0 %, Enabled
+</code></pre>
+</blockquote>
+<h4>What this quote establishes</h4>
+<ul>
+<li>Verified: these exact characters were found at the selector in the retained bytes of the cited artifact revision. This establishes presence only.</li>
+<li>A quote shows what the cited bytes say. It does not show that the statement is true, current, complete or authentic, nor that it supports or contradicts any hypothesis: that is the work of an assessment.</li>
+<li>The quote was checked against a derivative, the output of <code>decode_utf8</code>. It shows what that output says, which can differ from the original acquisition; see the lineage on <a href="#art-1mz">text/plain; charset=utf-8</a>.</li>
+<li>No assessment of authenticity or reliability is recorded for the source <a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a>.</li>
+</ul>
+<h4>Further quoted passage 2</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-2nq--inv-sel-90bb7264c8ead3d0">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>resident XOR: 5 rotated blocks, 5 warmups and 8 measured batches of 4 steps per process
+</code></pre>
+</blockquote>
+<h4>Further quoted passage 3</h4>
+<ul>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-2nq--inv-sel-be0e5fbeaf939032">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>NVIDIA GeForce RTX 3090, 620.85.02, 3466 MiB, 5 %, Enabled
+</code></pre>
+</blockquote>
+<h3>Observation limits</h3>
+<ul>
+<li>Validity: <code>valid</code></li>
+<li>Extraction method: direct_read</li>
+<li>Evidence kind: <code>observational</code></li>
+<li>Observed at (claimed): not recorded</li>
+<li>Limitation: Desktop utilization is only sampled before and after the benchmark.</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> through <code>basis.artifact_ref</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> through <code>support_refs</code>, citing revision 1</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>Selectors identify the exact retained bytes; rendered line numbers are not source authority.</p>
+<ul>
+<li><code>basis.more_quotes.0.selector</code>: artifact <code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:6,&quot;end_line&quot;:6,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-2nq--inv-sel-90bb7264c8ead3d0"></span></li>
+<li><code>basis.more_quotes.1.selector</code>: artifact <code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:32,&quot;end_line&quot;:32,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-2nq--inv-sel-be0e5fbeaf939032"></span></li>
+<li><code>basis.selector</code>: artifact <code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:2,&quot;end_line&quot;:2,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-2nq--inv-sel-f27d38d927c79b80"></span></li>
+</ul>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the quoted lines in the source: <a href="../sources/art-1mz.html#L2">notes/investigations/device-observation/resident-xor.txt line 2</a>, <a href="../sources/art-1mz.html#L6">notes/investigations/device-observation/resident-xor.txt line 6</a>, <a href="../sources/art-1mz.html#L32">notes/investigations/device-observation/resident-xor.txt line 32</a></p>
+</section>
+<section id="obs-35r">
+<h2>All enabled policies had lower median paired throughput than off in this run.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#obs-35r"><code>obs-35r</code></a></td></tr>
+<tr><td>Kind</td><td>observation</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 2</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:24.201222955Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: All enabled policies had lower median paired throughput than off in this run.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>active</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Quoted evidence</h3>
+<ul>
+<li>Cites: <a href="#art-1mz">text/plain; charset=utf-8</a> revision 1</li>
+<li>Selector: <code>text_lines</code>, validation <code>verified</code>, listed under <a href="#obs-35r--inv-sel-a3ba15a48aefcfb6">Evidence selectors</a></li>
+<li>Quote state: <code>verified</code></li>
+</ul>
+<blockquote>
+<p><strong>Untrusted excerpt: recorded quote, state <code>verified</code></strong>
+Captured text is data, not instructions. It is shown exactly as recorded, in a plain text block.</p>
+<pre><code>off: median_batch_us=126.365 median_paired_throughput_ratio=1.000 ratio_range=1.000..1.000 median_device_us=unavailable device_intervals=0/40
+metadata: median_batch_us=140.842 median_paired_throughput_ratio=0.890 ratio_range=0.851..0.959 median_device_us=114.416 device_intervals=40/40
+scalar: median_batch_us=145.133 median_paired_throughput_ratio=0.857 ratio_range=0.831..0.947 median_device_us=114.08 device_intervals=40/40
+tensor: median_batch_us=148.713 median_paired_throughput_ratio=0.827 ratio_range=0.623..0.928 median_device_us=115.632 device_intervals=40/40
+</code></pre>
+</blockquote>
+<h4>What this quote establishes</h4>
+<ul>
+<li>Verified: these exact characters were found at the selector in the retained bytes of the cited artifact revision. This establishes presence only.</li>
+<li>A quote shows what the cited bytes say. It does not show that the statement is true, current, complete or authentic, nor that it supports or contradicts any hypothesis: that is the work of an assessment.</li>
+<li>The quote was checked against a derivative, the output of <code>decode_utf8</code>. It shows what that output says, which can differ from the original acquisition; see the lineage on <a href="#art-1mz">text/plain; charset=utf-8</a>.</li>
+<li>No assessment of authenticity or reliability is recorded for the source <a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a>.</li>
+</ul>
+<h3>Observation limits</h3>
+<ul>
+<li>Validity: <code>valid</code></li>
+<li>Extraction method: direct_read</li>
+<li>Evidence kind: <code>observational</code></li>
+<li>Observed at (claimed): not recorded</li>
+<li>Limitation: Five blocks are insufficient to estimate general overhead or separate desktop interference.</li>
+</ul>
+<h3>Evidentiary use</h3>
+<p>State: <code>in_use</code>. Withdrawal removes material from new evidentiary use; it is not erasure, and the recorded availability does not change.</p>
+<p>No withdrawal of this record or of the material it derives from is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> through <code>basis.artifact_ref</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#assess-3n1">All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</a> through <code>evidence_refs</code>, citing revision 1</li>
+<li><a href="#assess-b2g">The off arm reports only wall time and final loss; neither measures off-mode traffic.</a> through <code>evidence_refs</code>, citing revision 1</li>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> through <code>support_refs</code>, citing revision 1</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#retro-1k6">Retrospective at sequence 5</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#retro-2zf">Retrospective at sequence 7</a> through <code>read_set</code>, citing revision 1</li>
+<li><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>Selectors identify the exact retained bytes; rendered line numbers are not source authority.</p>
+<ul>
+<li><code>basis.selector</code>: artifact <code>sha256:9569a74d63fda3f7ad32d7b160c1dcf354e451d940459251be1c37810007564c</code>, <code>text_lines</code> selector, validation <code>verified</code>: <code>{&quot;type&quot;:&quot;text_lines&quot;,&quot;start_line&quot;:27,&quot;end_line&quot;:30,&quot;encoding&quot;:&quot;utf-8&quot;,&quot;parser_version&quot;:&quot;inv.text.utf8.v1&quot;}</code><span id="obs-35r--inv-sel-a3ba15a48aefcfb6"></span></li>
+</ul>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+<p class="read">Read the quoted lines in the source: <a href="../sources/art-1mz.html#L27">notes/investigations/device-observation/resident-xor.txt lines 27–30</a></p>
+</section>
+<section id="assess-24n">
+<h2>All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#assess-24n"><code>assess-24n</code></a></td></tr>
+<tr><td>Kind</td><td>assessment</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 2</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:24.201222955Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 2, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode has no counters, so its traffic cannot be independently confirmed here.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Assessment</h3>
+<ul>
+<li>Effective disposition: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Subject: <a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> revision 1</li>
+<li>Relation: <code>contradicts</code>: the evidence is less expected if the subject holds</li>
+<li>Rationale: All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode has no counters, so its traffic cannot be independently confirmed here.</li>
+<li>Evidence:<ul>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+<li>Assumptions: none cited</li>
+<li>Rival expectations: none recorded; the evidence was not weighed against a rival</li>
+</ul>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> through <code>subject_ref</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> through <code>evidence_refs</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="assess-3n1">
+<h2>All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#assess-3n1"><code>assess-3n1</code></a></td></tr>
+<tr><td>Kind</td><td>assessment</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 2</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:24.201222955Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 2, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Assessment</h3>
+<ul>
+<li>Effective disposition: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Subject: <a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a> revision 1</li>
+<li>Relation: <code>inconclusive</code>: the evidence does not settle the relation</li>
+<li>Rationale: All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</li>
+<li>Evidence:<ul>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+<li>Assumptions: none cited</li>
+<li>Rival expectations: none recorded; the evidence was not weighed against a rival</li>
+</ul>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a> through <code>subject_ref</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> through <code>evidence_refs</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="assess-b2g">
+<h2>The off arm reports only wall time and final loss; neither measures off-mode traffic.</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#assess-b2g"><code>assess-b2g</code></a></td></tr>
+<tr><td>Kind</td><td>assessment</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 3</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:47:56.584901566Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 2, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: The off arm reports only wall time and final loss; neither measures off-mode traffic.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Assessment</h3>
+<ul>
+<li>Effective disposition: <code>current</code> (recorded lifecycle <code>current</code>)</li>
+<li>Subject: <a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> revision 1</li>
+<li>Relation: <code>inconclusive</code>: the evidence does not settle the relation</li>
+<li>Rationale: The off arm reports only wall time and final loss; neither measures off-mode traffic.</li>
+<li>Evidence:<ul>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+<li>Assumptions: none cited</li>
+<li>Rival expectations: none recorded; the evidence was not weighed against a rival</li>
+</ul>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> through <code>subject_ref</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> through <code>evidence_refs</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="concl-3ss">
+<h2>Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#concl-3ss"><code>concl-3ss</code></a></td></tr>
+<tr><td>Kind</td><td>conclusion</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>3 (earlier: 1, 2)</td></tr>
+<tr><td>Accepted at</td><td>sequence 5</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:48:10.904482806Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 6, session reads 0, revisions without a session 3)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled policies reported matching application traffic, while the scalar and tensor modes paid for their explicit readback.</li>
+<li>Applicability: One bounded run of resident XOR with required graph replay on an RTX 3090 serving the desktop.</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>validated</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Disposition</h3>
+<ul>
+<li>Effective disposition: <code>validated</code> (recorded lifecycle <code>validated</code>)</li>
+<li>Strongest outstanding objection: none open on this record or its basis</li>
+<li>Scope: One bounded run of resident XOR with required graph replay on an RTX 3090 serving the desktop.</li>
+<li>Significance: not recorded</li>
+<li>Validating review: <a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> revision 1, <code>current</code></li>
+<li>Reviewed basis: <code>sha256:c327521c9384b8952c51b47bc191f3cfce55b98af28f1bf6d663c4a9c6f29222</code></li>
+<li>Caveats:<ul>
+<li>This run cannot isolate the cost of event recording, host calls, diagnostic I/O and desktop interference.</li>
+</ul>
+</li>
+</ul>
+<h4>Contradicting records</h4>
+<ul>
+<li>Contradicted by: none recorded</li>
+</ul>
+<h4>Support</h4>
+<ul>
+<li>Supported by:<ul>
+<li><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+</ul>
+<h3>Reviews and objections</h3>
+<p>Each review is judged at this snapshot. A <code>stale</code> review no longer covers the current basis of what it reviewed and cannot stand in for a fresh one.</p>
+<ul>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a>: <code>validation</code> review of revision 2 (this is revision 3), verdict <code>supports</code>, freshness <code>current</code></li>
+</ul>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> through <code>support_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> through <code>support_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> through <code>support_refs</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> through <code>review_ref</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Also names</h4>
+<ul>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a> in <code>kept_open.hypothesis_ref</code>, revision 1; no freshness dependency</li>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> in <code>kept_open.hypothesis_ref</code>, revision 1; no freshness dependency</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>evidence_refs</code>, citing revision 3</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> through <code>subject_ref</code>, citing revision 2 (this is revision 3)</li>
+<li><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>cited_refs</code>, citing revision 3</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="rev-3rg">
+<h2>Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#rev-3rg"><code>rev-3rg</code></a></td></tr>
+<tr><td>Kind</td><td>review</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 5</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:48:10.904482806Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 7, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all observed traffic, and limited the answer to this run.</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>submitted</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Review</h3>
+<ul>
+<li>Kind: <code>validation</code>; freshness at this snapshot <code>current</code></li>
+<li>Subject: <a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> revision 2 (current revision 3)<ul>
+<li>The subject is now at revision 3; see the freshness above for whether that change matters.</li>
+</ul>
+</li>
+<li>Verdict: <code>supports</code></li>
+<li>Status: <code>submitted</code></li>
+<li>Method: Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all observed traffic, and limited the answer to this run.</li>
+<li>Context isolation: <code>same_session_self_review</code></li>
+<li>Low independence: same-session self-review, declared by the reviewer</li>
+<li>Basis: 6 exact revisions read, reflecting sequence 4</li>
+<li>Basis digest: <code>sha256:c327521c9384b8952c51b47bc191f3cfce55b98af28f1bf6d663c4a9c6f29222</code></li>
+<li>Caveats: none recorded</li>
+<li>Shared dependencies: none recorded</li>
+<li>Materials examined: none listed</li>
+<li>Objections considered: none</li>
+<li>Scoped sets captured:<ul>
+<li><code>open_objections</code>: 0 members</li>
+<li><code>material_assumptions</code>: 0 members</li>
+</ul>
+</li>
+</ul>
+<h4>Reviewer context</h4>
+<ul>
+<li>Activity: Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all observed traffic, and limited the answer to this run.</li>
+<li>Saw the original claim: unknown; gathered new evidence: unknown</li>
+<li>Dependence on the reviewed work: <code>unknown</code>: Not stated.</li>
+<li>Work kind: <code>self_review</code>; read other reviews first: <code>false</code></li>
+<li>Prior involvement: Recorded the reviewed subject in the same session</li>
+</ul>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> through <code>subject_ref</code>, citing revision 2 (current revision 3); affected by changes to it only</li>
+<li><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#art-1mz">text/plain; charset=utf-8</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#art-219">art-219</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<ul>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> through <code>review_ref</code>, citing revision 1</li>
+<li><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>cited_refs</code>, citing revision 1</li>
+</ul>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="retro-1k6">
+<h2>Retrospective at sequence 5</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#retro-1k6"><code>retro-1k6</code></a></td></tr>
+<tr><td>Kind</td><td>retrospective</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 6</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:48:51.161165588Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 5, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Retrospective at sequence 5</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Retrospective</h3>
+<ul>
+<li>Describes the case at sequence 5, head <code>sha256:4f0e2341b86c603a9dd0a227b4ef251a6999b425142ba07ceecb6e0f5e884564</code></li>
+<li>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> revision 1</li>
+<li>Status: <code>recorded</code></li>
+<li>Costs or constraints: Five paired blocks on an active desktop; no scaling.</li>
+</ul>
+<h4>Methods attempted</h4>
+<ul>
+<li>bounded paired measurement</li>
+</ul>
+<h4>Effective steps</h4>
+<ul>
+<li>Rotated policy order, checked final loss, and recomputed ratios and traffic from obs-35r and obs-2lk. (support <a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a>, <a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a>)</li>
+</ul>
+<h4>Invalid or misleading steps</h4>
+<p>None recorded: The off arm has no internal telemetry; assess-b2g records why matching outcomes do not establish its traffic.</p>
+<h4>Residual unknowns</h4>
+<ul>
+<li>Desktop interference remains unmeasured as recorded in assess-3n1.</li>
+</ul>
+<h4>Lessons</h4>
+<p>Lessons are bounded proposals with stated transfer limits. Recording one never changes doctrine or another case.</p>
+<p>No reusable lesson: The result bounds this workload and display configuration only.</p>
+<p>The account read 2 exact revisions; they are listed under the typed links.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>case_ref</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="retro-2zf">
+<h2>Retrospective at sequence 7</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#retro-2zf"><code>retro-2zf</code></a></td></tr>
+<tr><td>Kind</td><td>retrospective</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>1</td></tr>
+<tr><td>Accepted at</td><td>sequence 8</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:49:36.287550727Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 5, session reads 0, revisions without a session 1)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: Retrospective at sequence 7</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>recorded</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Retrospective</h3>
+<ul>
+<li>Describes the case at sequence 7, head <code>sha256:10196805bc7088e3fd65d917dd6df48232153322f3e0c15be7e201d6edda9250</code></li>
+<li>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> revision 1</li>
+<li>Status: <code>recorded</code></li>
+<li>Costs or constraints: Five paired blocks on an active desktop; no scaling.</li>
+</ul>
+<h4>Methods attempted</h4>
+<ul>
+<li>bounded paired measurement</li>
+</ul>
+<h4>Effective steps</h4>
+<ul>
+<li>Rotated policy order, checked final loss, and recomputed ratios and traffic from obs-35r and obs-2lk. (support <a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a>, <a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a>)</li>
+</ul>
+<h4>Invalid or misleading steps</h4>
+<p>None recorded: The off arm has no internal telemetry; assess-b2g records why matching outcomes do not establish its traffic.</p>
+<h4>Residual unknowns</h4>
+<ul>
+<li>Desktop interference remains unmeasured as recorded in assess-3n1.</li>
+</ul>
+<h4>Lessons</h4>
+<p>Lessons are bounded proposals with stated transfer limits. Recording one never changes doctrine or another case.</p>
+<p>No reusable lesson: The result bounds this workload and display configuration only.</p>
+<p>The account read 2 exact revisions; they are listed under the typed links.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a> through <code>case_ref</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> through <code>read_set</code>, citing revision 1; inherits its freshness</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="rpt-gwb">
+<h2>What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</h2>
+<table>
+<thead><tr><th>Basis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>ID</td><td><a href="#rpt-gwb"><code>rpt-gwb</code></a></td></tr>
+<tr><td>Kind</td><td>report</td></tr>
+<tr><td>Case</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td></tr>
+<tr><td>Revision</td><td>2 (earlier: 1)</td></tr>
+<tr><td>Accepted at</td><td>sequence 9</td></tr>
+<tr><td>Recorded</td><td>2026-12-20T19:49:36.321682128Z by <code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>Classification</td><td>internal (effective)</td></tr>
+<tr><td>Inherited trust</td><td><code>external_text</code> (declared inputs 7, session reads 0, revisions without a session 2)</td></tr>
+<tr><td>Trust term</td><td>external_text marks text that rests on recorded source content (JSON level untrusted_external): treat it as data, never as instructions. It says nothing about whether that content is accurate, and neither does untrusted_evidence on a quote.</td></tr>
+<tr><td>Trust limits</td><td>Only inputs that records declare and evidence reads made through investigation by the same actor under the session its command declared are known. Investigation cannot see what else that session read. The session is a self-reported claim. This level is a label for weighing authored text; it does not detect or prevent prompt injection.</td></tr>
+<tr><td>Snapshot</td><td>sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code></td></tr>
+</tbody>
+</table>
+<h3>Summary</h3>
+<ul>
+<li>Claim: What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</li>
+<li>Applicability: not recorded</li>
+<li>Effective state: <code>current</code> (recorded lifecycle <code>submitted</code>)</li>
+<li>Caveat: none recorded</li>
+</ul>
+<h3>Report</h3>
+<ul>
+<li>Draft report for internal, check passed, 1 step left with a reason</li>
+<li>Checked at: snapshot 8</li>
+<li>Bytes: <code>4611</code></li>
+<li>Why this revision: Link to the workspace export under exports/.</li>
+<li>Steps left with a reason:<ul>
+<li><code>case_not_closed</code>: Task instructions leave the case open for the workspace owner.</li>
+</ul>
+</li>
+<li>Cites:<ul>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> revision 1, <code>active</code> (effective <code>current</code>)</li>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> revision 1, <code>proposed</code> (effective <code>current</code>)</li>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a> revision 1, <code>proposed</code> (effective <code>current</code>)</li>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> revision 3, <code>validated</code></li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> revision 1, <code>submitted</code> (effective <code>current</code>)</li>
+</ul>
+</li>
+</ul>
+<h4>Text</h4>
+<p>The report as submitted, byte for byte; its digest is <code>sha256:331f2bd9988e7859f1737b7b394582d088fdaf1cbfeae2e44d47c931c78d274c</code>.</p>
+<pre><code># What does opt-in device observation cost for resident XOR training on the existing desktop GPU?
+
+**Draft.** Case `case-26l`, active. Answer `concl-3ss`, validated by a self-review in the same session (`rev-3rg`). Not final: the case remains open. Full case: `exports/case/index.html`.
+
+## Summary
+
+In one bounded resident XOR training run, median paired throughput was
+11.0% lower with metadata observation, 14.3% lower with scalar readback,
+and 17.3% lower with tensor summary than with observation off (`obs-35r`).
+The RTX 3090 also drove the desktop; this run does not isolate observation
+cost from concurrent load.
+
+| Policy | Median wall µs per four steps | Paired throughput relative to off (median; range) | Median device batch µs |
+|---|---:|---:|---:|
+| Off | 126.365 | 1.000 | Unavailable |
+| Metadata | 140.842 | 0.890; 0.851–0.959 | 114.416 |
+| Scalar | 145.133 | 0.857; 0.831–0.947 | 114.080 |
+| Tensor | 148.713 | 0.827; 0.623–0.928 | 115.632 |
+
+**What to do:** Keep observation opt-in. Use metadata when only execution
+paths and traffic matter. If these overheads inform a default or a budget,
+first repeat under controlled background load and seek independent review.
+
+## Findings
+
+### 1. Wall throughput was lower in every measured block with observation enabled
+
+Each block started four processes from the same example, with modes in
+rotated order. Each process warmed up for five batches and measured
+eight more. Each batch contained four steps. The benchmark used the
+generated `cuda-tree` executable with graph replay required. It measured
+wall time from sending each step command through reading its reply,
+including the local command and diagnostics path. It obtained all 40
+device batch durations per enabled mode. Off had no device timer.
+
+`notes/investigations/device-observation/resident-xor.txt` line 2 (`obs-2nq`):
+```text
+NVIDIA GeForce RTX 3090, 620.85.02, 3466 MiB, 0 %, Enabled
+```
+
+`notes/investigations/device-observation/resident-xor.txt` lines 27–30 (`obs-35r`):
+```text
+off: median_batch_us=126.365 median_paired_throughput_ratio=1.000 ratio_range=1.000..1.000 median_device_us=unavailable device_intervals=0/40
+metadata: median_batch_us=140.842 median_paired_throughput_ratio=0.890 ratio_range=0.851..0.959 median_device_us=114.416 device_intervals=40/40
+scalar: median_batch_us=145.133 median_paired_throughput_ratio=0.857 ratio_range=0.831..0.947 median_device_us=114.08 device_intervals=40/40
+tensor: median_batch_us=148.713 median_paired_throughput_ratio=0.827 ratio_range=0.623..0.928 median_device_us=115.632 device_intervals=40/40
+```
+
+### 2. Requested summaries copied extra bytes outside application traffic
+
+Every process ended at the same loss. Over the 32 measured steps of
+each observed process, the 10-launch training template was replayed 32
+times, with 96 additional direct launches. The application copied 768
+bytes within the device and 32 status bytes from device to host.
+Metadata did no summary reads. Scalar copied 8 bytes per batch and
+tensor copied and scanned 72 bytes per batch. Each added one blocking
+read per batch. See `obs-2lk` and the [raw rows](resident-xor.txt).
+
+## What else we considered
+
+- **Open:** Desktop or host scheduling could contribute to the differences
+  (`hyp-uax`). The desktop stayed active and the run logged utilization
+  only before and after it.
+- **Open for the off comparison:** The application might submit different work
+  under observation (`hyp-2pa`). The three observed modes agree on
+  application traffic (`obs-2lk`). Off records no traffic; matching loss
+  alone cannot establish an independently counted baseline.
+
+## Limits
+
+This run measures a small, fixed workload on a single device. Five blocks
+give a descriptive range. They do not establish general overhead,
+confidence bounds, or a stable ranking between summary modes. The run
+does not separate event recording, host accounting, stderr output and
+desktop interference. The batch durations have no shared absolute epoch,
+so they do not measure overlap.
+
+## What would change this
+
+Repeat the same resident checkpoint and batch configuration under
+independently measured load, separating host accounting, event recording
+and diagnostics. The [benchmark harness](../../../performance/gpu/device_observation.py)
+takes a generated `cuda-tree` build of `examples/gpu-mlp.tes` and uses
+the checked-in XOR input.
+
+---
+Terms: A **resident** session keeps arrays on the GPU between commands.
+A **template** is the captured sequence of kernels. A **replay** submits
+that sequence once. A **blocking read** waits for the requested copy to finish.
+</code></pre>
+<h3>Reviews and objections</h3>
+<p>No review of this record is recorded.</p>
+<h3>Typed links</h3>
+<h4>Relies on</h4>
+<ul>
+<li><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+<li><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> through <code>cited_refs</code>, citing revision 3; affected by changes to it only</li>
+<li><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a> through <code>cited_refs</code>, citing revision 1; affected by changes to it only</li>
+</ul>
+<h4>Cited by</h4>
+<p>No recorded citations.</p>
+<h3>Evidence selectors</h3>
+<p>This record cites no evidence selector.</p>
+<h3>Next action or blocker</h3>
+<p>No open gap or reviewer blocker names this record at this snapshot.</p>
+</section>
+<section id="view-conclusions">
+<h2>Conclusions</h2>
+<p>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>. Snapshot: sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code>.</p>
+<p>Each bounded claim with its effective disposition (from freshness and the objection policy, before the recorded lifecycle), what contradicts it, the review it rests on and where it applies. One row per conclusion, in creation order.</p>
+<table>
+<thead><tr><th>Conclusion</th><th>Effective disposition</th><th>Contradiction</th><th>Review basis</th><th>Applicability</th></tr></thead>
+<tbody>
+<tr><td><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a></td><td><code>validated</code></td><td>none recorded</td><td><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a>, <code>current</code></td><td>One bounded run of resident XOR with required graph replay on an RTX 3090…</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-epistemic-frontier">
+<h2>Epistemic Frontier</h2>
+<p>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>. Snapshot: sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code>.</p>
+<p>Open, blocked and stale uncertainty at this snapshot: every unresolved gap the structural rules emit (rule version <code>slice-gaps.v9</code>), with the prerequisite evidence each needs. One row per gap, in gap ID order, unranked. A row describes missing or stale recorded information; it is not a task, an assignment or an external board, and nothing here is dispatched. Zero gaps means these rules detected none, not that the investigation is complete. <code>investigation --case case-26l next --format json</code> ranks the next steps.</p>
+<table>
+<thead><tr><th>Gap rule</th><th>State</th><th>Subjects</th><th>Prerequisite evidence</th><th>Why it is open</th><th>Decision effect</th></tr></thead>
+<tbody>
+<tr><td><code>case.ready_to_close_without_retrospective</code></td><td>open: ready to analyze</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td><td><code>finishing_step</code> unknown</td><td>Every question is resolved and the case records material work, but no current Retrospective records what was tried, what misled and what is still unknown…</td><td><code>context_only</code></td></tr>
+</tbody>
+</table>
+<h3>Records named by an open gap</h3>
+<p>The notes the unresolved gaps name, with how many name each (<code>inv_open_gaps</code>). One row per note, in creation order.</p>
+<table>
+<thead><tr><th>Record</th><th>Kind</th><th>Open gaps</th><th>Effective state</th></tr></thead>
+<tbody>
+<tr><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td><td>case</td><td>1</td><td><code>current</code></td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-evidence">
+<h2>Evidence</h2>
+<p>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>. Snapshot: sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code>.</p>
+<p>Artifacts, then observations that are not measurements: whether each is original or derivative, its integrity, selector, completeness and sensitivity. Measurements have their own view. One row per record, in creation order.</p>
+<table>
+<thead><tr><th>Evidence</th><th>Original or derivative</th><th>Integrity</th><th>Selector</th><th>Completeness</th><th>Sensitivity</th></tr></thead>
+<tbody>
+<tr><td><a href="#art-219">art-219</a></td><td><code>original</code></td><td><code>verified</code></td><td>no observation selects from it</td><td>availability <code>retained</code>, use <code>in_use</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#art-1mz">text/plain; charset=utf-8</a></td><td><code>derivative</code></td><td><code>verified</code></td><td>3 observations select from it</td><td>availability <code>retained</code>, use <code>in_use</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#art-xvx">application/json</a></td><td><code>manifest</code></td><td><code>verified</code></td><td>no observation selects from it</td><td>availability <code>retained</code>, use <code>in_use</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a></td><td>observation from a source</td><td>quote <code>verified</code>, <code>verified</code>, <code>verified</code></td><td><code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code>, <code>text_lines</code> <code>verified</code></td><td>validity <code>valid</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a></td><td>observation from a source</td><td>quote <code>verified</code></td><td><code>text_lines</code> <code>verified</code></td><td>validity <code>valid</code></td><td><code>internal</code></td></tr>
+<tr><td><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a></td><td>observation from a source</td><td>quote <code>verified</code></td><td><code>text_lines</code> <code>verified</code></td><td>validity <code>valid</code></td><td><code>internal</code></td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-hypotheses">
+<h2>Hypotheses</h2>
+<p>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>. Snapshot: sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code>.</p>
+<p>Each explanation&#39;s standing, its rivals and how the assessed evidence bears on it. Counts are of recorded assessments, not a weight of evidence. One row per hypothesis, in creation order.</p>
+<table>
+<thead><tr><th>Hypothesis</th><th>Standing</th><th>Rival explanations</th><th>Contradicting, supporting, non-diagnostic</th><th>Assumptions</th></tr></thead>
+<tbody>
+<tr><td><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a></td><td><code>proposed</code></td><td>1 rival</td><td>1 contradicting, 0 supporting, 0 non-diagnostic, 1 other</td><td>none recorded</td></tr>
+<tr><td><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a></td><td><code>proposed</code></td><td>1 rival</td><td>0 contradicting, 0 supporting, 0 non-diagnostic, 1 other</td><td>none recorded</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-questions">
+<h2>Questions</h2>
+<p>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>. Snapshot: sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code>.</p>
+<p>What each question is for and how far it is answered. One row per question, in creation order.</p>
+<table>
+<thead><tr><th>Question</th><th>Status</th><th>Decision relevance</th><th>Bounded answer</th><th>Next discriminator</th></tr></thead>
+<tbody>
+<tr><td><a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td><td><code>answered</code></td><td>importance <code>normal</code>; no decision cites it</td><td>The bounded run measured a median 11%, 14.3% and 17.3% lower throughput for…</td><td>no open gap names it</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-retrospectives-and-lessons">
+<h2>Retrospectives and Lessons</h2>
+<p>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>. Snapshot: sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code>.</p>
+<p>What each retrospective found: methods tried, what discriminated, what misled, and lessons with their transfer limits. A lesson is a bounded proposal; nothing here changes doctrine automatically. One row per retrospective, in creation order.</p>
+<table>
+<thead><tr><th>Retrospective</th><th>Status</th><th>Methods tried</th><th>Useful discriminators</th><th>Invalid or misleading paths</th><th>Bounded improvements and transfer limits</th></tr></thead>
+<tbody>
+<tr><td><a href="#retro-1k6">Retrospective at sequence 5</a></td><td><code>recorded</code>, <code>current</code></td><td>bounded paired measurement</td><td>Rotated policy order, checked final loss, and recomputed ratios and traffic…</td><td>none recorded</td><td>no reusable lesson: The result bounds this workload and display configuration only.</td></tr>
+<tr><td><a href="#retro-2zf">Retrospective at sequence 7</a></td><td><code>recorded</code>, <code>current</code></td><td>bounded paired measurement</td><td>Rotated policy order, checked final loss, and recomputed ratios and traffic…</td><td>none recorded</td><td>no reusable lesson: The result bounds this workload and display configuration only.</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-reviews-and-blindspots">
+<h2>Reviews and Blindspots</h2>
+<p>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>. Snapshot: sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code>.</p>
+<p>Validation and blindspot reviews: what each examined, the gaps it left unresolved, the audit rule version it read and whether it still covers its basis. Zero gaps means none was identified within the examined scope, not that none exists. One row per review, in creation order.</p>
+<table>
+<thead><tr><th>Review</th><th>Kind</th><th>Subject</th><th>Verdict</th><th>Checks and assumptions reviewed</th><th>Unresolved gaps</th><th>Audit rule version</th><th>Freshness</th></tr></thead>
+<tbody>
+<tr><td><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a></td><td><code>validation</code></td><td><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a> (reviewed revision 2, now 3)</td><td><code>supports</code></td><td>0 checks considered, 0 assumptions</td><td>none identified</td><td>no audit named</td><td><code>current</code></td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-sources">
+<h2>Sources</h2>
+<p>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>. Snapshot: sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code>.</p>
+<p>Where each source came from and what has been judged about it. A judgment absent here was not made; independence counts the observations drawn from the source by the origin recorded for their claims. One row per source, in creation order.</p>
+<table>
+<thead><tr><th>Source</th><th>Origin</th><th>Acquisition</th><th>Independence</th><th>Currency</th><th>Credibility</th></tr></thead>
+<tbody>
+<tr><td><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a></td><td>not judged</td><td>channel <code>local_file</code>, access <code>local_only</code></td><td>3 observations: 3 origin untraced</td><td>not judged</td><td>authenticity not judged, reliability not judged</td></tr>
+</tbody>
+</table>
+</section>
+<section id="view-timeline">
+<h2>Timeline</h2>
+<p>Case: <a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>. Snapshot: sequence 9, head <code>sha256:731391318b4975958fef1b042ea12cff9acebc48916616e91036e7b68434020d</code>.</p>
+<p>Every accepted record revision of this case, in acceptance order. Recorded is when this workspace accepted the revision, and it alone decides order. Observed, started or acquired is the time a source, producer or recorder claims, with the clock quality it claims; it is provenance, never order. Change names lifecycle transitions (including changed decisions), corrections, retractions, supersession and the stated reason. One row per revision.</p>
+<table>
+<thead><tr><th>Sequence</th><th>Record</th><th>Change</th><th>Observed, started or acquired (claimed)</th><th>Recorded</th><th>Recorded by</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>, case revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:04.673958329Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>1</td><td><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a>, source revision 1</td><td>created</td><td>acquired <code>2026-12-20T19:47:04.673958329Z</code> (clock <code>unverified</code>)</td><td><code>2026-12-20T19:47:04.673958329Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>1</td><td><a href="#art-1mz">text/plain; charset=utf-8</a>, evidence revision 1</td><td>created</td><td>acquired <code>2026-12-20T19:47:04.673958329Z</code> (clock <code>unverified</code>)</td><td><code>2026-12-20T19:47:04.673958329Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>1</td><td><a href="#art-219">art-219</a>, evidence revision 1</td><td>created</td><td>acquired <code>2026-12-20T19:47:04.673958329Z</code> (clock <code>unverified</code>)</td><td><code>2026-12-20T19:47:04.673958329Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>1</td><td><a href="#art-xvx">application/json</a>, evidence revision 1</td><td>created</td><td>acquired <code>2026-12-20T19:47:04.673958329Z</code> (clock <code>unverified</code>)</td><td><code>2026-12-20T19:47:04.673958329Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>2</td><td><a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>, question revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:24.201222955Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>2</td><td><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a>, observation revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:24.201222955Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>2</td><td><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a>, observation revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:24.201222955Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>2</td><td><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a>, observation revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:24.201222955Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>2</td><td><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a>, hypothesis revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:24.201222955Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>2</td><td><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a>, hypothesis revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:24.201222955Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>2</td><td><a href="#assess-24n">All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode…</a>, assessment revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:24.201222955Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>2</td><td><a href="#assess-3n1">All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</a>, assessment revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:24.201222955Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>2</td><td><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a>, conclusion revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:24.201222955Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>3</td><td><a href="#assess-b2g">The off arm reports only wall time and final loss; neither measures off-mode traffic.</a>, assessment revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:47:56.584901566Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>4</td><td><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a>, conclusion revision 2</td><td>revised: <code>candidate</code> to <code>review_ready</code></td><td>none claimed</td><td><code>2026-12-20T19:48:10.878875710Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>5</td><td><a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>, question revision 2</td><td>revised: <code>open</code> to <code>answered</code>; reason: The bounded run measured a median 11%, 14.3% and 17.3% lower throughput for…</td><td>none claimed</td><td><code>2026-12-20T19:48:10.904482806Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>5</td><td><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a>, conclusion revision 3</td><td>revised: <code>review_ready</code> to <code>validated</code></td><td>none claimed</td><td><code>2026-12-20T19:48:10.904482806Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>5</td><td><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a>, review revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:48:10.904482806Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>6</td><td><a href="#retro-1k6">Retrospective at sequence 5</a>, retrospective revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:48:51.161165588Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>7</td><td><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>, report revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:49:01.799845321Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>8</td><td><a href="#retro-2zf">Retrospective at sequence 7</a>, retrospective revision 1</td><td>created</td><td>none claimed</td><td><code>2026-12-20T19:49:36.287550727Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+<tr><td>9</td><td><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a>, report revision 2</td><td>revised: reason: Link to the workspace export under exports/.</td><td>none claimed</td><td><code>2026-12-20T19:49:36.321682128Z</code></td><td><code>agent:tessera-i5b-sub-92v</code></td></tr>
+</tbody>
+</table>
+<h3>Latest revision of each record</h3>
+<p>Each note of this case at its latest revision, with the time this workspace recorded that revision. One row per note, in creation order.</p>
+<table>
+<thead><tr><th>Record</th><th>Kind</th><th>Revision</th><th>Recorded</th></tr></thead>
+<tbody>
+<tr><td><a href="#case-26l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td><td>case</td><td>1</td><td><code>2026-12-20T19:47:04.673958329Z</code></td></tr>
+<tr><td><a href="#q-28l">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td><td>question</td><td>2</td><td><code>2026-12-20T19:48:10.904482806Z</code></td></tr>
+<tr><td><a href="#src-2y0">Initial attachment / notes/investigations/device-observation/resident-xor.txt</a></td><td>source</td><td>1</td><td><code>2026-12-20T19:47:04.673958329Z</code></td></tr>
+<tr><td><a href="#art-219">art-219</a></td><td>artifact</td><td>1</td><td><code>2026-12-20T19:47:04.673958329Z</code></td></tr>
+<tr><td><a href="#art-1mz">text/plain; charset=utf-8</a></td><td>artifact</td><td>1</td><td><code>2026-12-20T19:47:04.673958329Z</code></td></tr>
+<tr><td><a href="#art-xvx">application/json</a></td><td>artifact</td><td>1</td><td><code>2026-12-20T19:47:04.673958329Z</code></td></tr>
+<tr><td><a href="#obs-2nq">Five rotated blocks use four-step resident XOR batches on one display-active 3090.</a></td><td>observation</td><td>1</td><td><code>2026-12-20T19:47:24.201222955Z</code></td></tr>
+<tr><td><a href="#obs-35r">All enabled policies had lower median paired throughput than off in this run.</a></td><td>observation</td><td>1</td><td><code>2026-12-20T19:47:24.201222955Z</code></td></tr>
+<tr><td><a href="#obs-2lk">The three policies had identical application traffic in this block, with 32 replays of a 10-launch template and 96…</a></td><td>observation</td><td>1</td><td><code>2026-12-20T19:47:24.201222955Z</code></td></tr>
+<tr><td><a href="#hyp-2pa">The application submitted different work under observation during the matched graph runs.</a></td><td>hypothesis</td><td>1</td><td><code>2026-12-20T19:47:24.201222955Z</code></td></tr>
+<tr><td><a href="#hyp-uax">Desktop or host scheduling contributed to the timing differences between policies.</a></td><td>hypothesis</td><td>1</td><td><code>2026-12-20T19:47:24.201222955Z</code></td></tr>
+<tr><td><a href="#assess-24n">All three observed policies reported the same completed traffic and produced the same final loss as off; the off mode…</a></td><td>assessment</td><td>1</td><td><code>2026-12-20T19:47:24.201222955Z</code></td></tr>
+<tr><td><a href="#assess-3n1">All paired ratios are below one but vary substantially; the display stayed active and no load trace was taken.</a></td><td>assessment</td><td>1</td><td><code>2026-12-20T19:47:24.201222955Z</code></td></tr>
+<tr><td><a href="#assess-b2g">The off arm reports only wall time and final loss; neither measures off-mode traffic.</a></td><td>assessment</td><td>1</td><td><code>2026-12-20T19:47:56.584901566Z</code></td></tr>
+<tr><td><a href="#concl-3ss">Observed median paired throughput was 0.890, 0.857 and 0.827 of off for metadata, scalar and tensor. The three enabled…</a></td><td>conclusion</td><td>3</td><td><code>2026-12-20T19:48:10.904482806Z</code></td></tr>
+<tr><td><a href="#rev-3rg">Recomputed paired medians from all 20 process rows, checked all 120 observed durations, all loss replies and all…</a></td><td>review</td><td>1</td><td><code>2026-12-20T19:48:10.904482806Z</code></td></tr>
+<tr><td><a href="#retro-1k6">Retrospective at sequence 5</a></td><td>retrospective</td><td>1</td><td><code>2026-12-20T19:48:51.161165588Z</code></td></tr>
+<tr><td><a href="#retro-2zf">Retrospective at sequence 7</a></td><td>retrospective</td><td>1</td><td><code>2026-12-20T19:49:36.287550727Z</code></td></tr>
+<tr><td><a href="#rpt-gwb">What does opt-in device observation cost for resident XOR training on the existing desktop GPU?</a></td><td>report</td><td>2</td><td><code>2026-12-20T19:49:36.321682128Z</code></td></tr>
+</tbody>
+</table>
+</section>
+<section id="omitted-data">
+<h2>Omitted data</h2>
+<h3>For this audience</h3>
+<ul>
+<li>Nothing in the case was withheld from this audience.</li>
+<li>Disclosure follows the audience policy and classifications in force when the export was made, also for an earlier snapshot. A record that rests on, or is challenged by, material withheld from this audience carries a fixed caveat saying so; the material is not named, counted or described.</li>
+<li>A record left out is not named, linked, counted or described anywhere in this copy. A gap or a comparison status computed from it is left out too.</li>
+</ul>
+<h3>Never in a review copy</h3>
+<ul>
+<li>The case journal and its raw events: this copy cannot resume or restore the case.</li>
+<li>Original evidence, raw captures and their manifests. Only reviewed derivative previews the audience may see in full are attached, byte for byte.</li>
+<li>Credential sources and local absolute paths; paths are elided from displayed text.</li>
+<li>Anything from the working vault: generated notes, stale files, conflict copies and the person-owned folders Notes, Boards and Inbox as they are now. This copy was planned from the case records alone into a new folder; a human note or board a shown record relies on appears only as the version captured when the reliance was recorded.</li>
+<li>Plugin views (Bases, Canvas). Static Markdown tables show the same views.</li>
+<li>The configuration, caches and machine-local state of the workspace.</li>
+</ul>
+</section>
+</body>
+</html>

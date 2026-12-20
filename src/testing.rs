@@ -18,6 +18,7 @@ use std::{
 mod mutation;
 pub use mutation::{MutationCounts, MutationReport, MutationResult, MutationSite, MutationStatus};
 pub mod coverage;
+pub mod plans;
 pub(crate) mod property;
 pub mod roundtrip;
 mod spec;

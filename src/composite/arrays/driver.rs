@@ -39,7 +39,7 @@ macro_rules! api{
         }
     }
 }
-api!(Driver{
+api!(DriverApi{
     cuInit(u32),cuDeviceGet(*mut i32,i32),cuDeviceGetName(*mut i8,i32,i32),
     cuCtxCreate_v2(*mut Handle,u32,i32),cuCtxDestroy_v2(Handle),
     cuModuleLoadData(*mut Handle,*const c_void),cuModuleGetFunction(*mut Handle,Handle,*const i8),
@@ -62,12 +62,40 @@ api!(Graphs{
     cuGraphLaunch(Handle,Handle),cuGraphDestroy(Handle),cuGraphExecDestroy(Handle)
 });
 macro_rules! call{
+    ($driver:ident.cuMemcpyHtoD_v2($dst:expr,$src:expr,$bytes:expr))=>{
+        $driver.copy(Work::Upload, $bytes, "cuMemcpyHtoD_v2", |bytes| unsafe {
+            ($driver.cuMemcpyHtoD_v2)($dst, $src, bytes)
+        })?
+    };
+    ($driver:ident.cuMemcpyDtoD_v2($dst:expr,$src:expr,$bytes:expr))=>{
+        $driver.copy(Work::Backup, $bytes, "cuMemcpyDtoD_v2", |bytes| unsafe {
+            ($driver.cuMemcpyDtoD_v2)($dst, $src, bytes)
+        })?
+    };
+    ($driver:ident.cuMemcpyDtoH_v2($dst:expr,$src:expr,$bytes:expr))=>{
+        $driver.copy(Work::Download, $bytes, "cuMemcpyDtoH_v2", |bytes| unsafe {
+            ($driver.cuMemcpyDtoH_v2)($dst, $src, bytes)
+        })?
+    };
     ($lib:ident.$name:ident($($arg:expr),*))=>{{
         let status=unsafe{($lib.$name)($($arg),*)};
         if status!=0{return Err(format!("{} failed (status {status})",stringify!($name)))}
     }}
 }
-struct Context<'a>(&'a Driver, Handle);
+struct Driver<const OBSERVE: bool> {
+    api: DriverApi,
+    ledger: std::cell::RefCell<Ledger>,
+}
+
+impl<const OBSERVE: bool> std::ops::Deref for Driver<OBSERVE> {
+    type Target = DriverApi;
+
+    fn deref(&self) -> &DriverApi {
+        &self.api
+    }
+}
+
+struct Context<'a>(&'a DriverApi, Handle);
 struct Replay<'a>(&'a Graphs, Handle);
 impl Drop for Replay<'_> {
     fn drop(&mut self) {
@@ -114,7 +142,29 @@ impl Drop for Gemm {
         }
     }
 }
-impl Driver {
+impl<const OBSERVE: bool> Driver<OBSERVE> {
+    fn invoke(&self, work: Work, name: &str, call: impl FnOnce() -> i32) -> ResultOf<()> {
+        let started = OBSERVE.then(Instant::now);
+        let status = call();
+        if let Some(started) = started {
+            self.ledger.borrow_mut().record(work, status, started.elapsed().as_nanos());
+        }
+        if status != 0 {
+            return Err(format!("{name} failed (status {status})"));
+        }
+        Ok(())
+    }
+
+    fn copy(
+        &self,
+        work: fn(usize) -> Work,
+        bytes: usize,
+        name: &str,
+        call: impl FnOnce(usize) -> i32,
+    ) -> ResultOf<()> {
+        self.invoke(work(bytes), name, || call(bytes))
+    }
+
     fn alloc(&self, bytes: usize) -> ResultOf<u64> {
         let mut ptr = 0;
         call!(self.cuMemAlloc_v2(&mut ptr, bytes.max(8)));
@@ -159,23 +209,30 @@ impl Driver {
             (&raw mut grad).cast(),
             (&raw mut correction).cast(),
         ];
-        call!(self.cuLaunchKernel(
-            kernel,
-            blocks,
-            1,
-            1,
-            threads,
-            1,
-            1,
-            0,
-            stream,
-            params.as_mut_ptr(),
-            null_mut()
-        ));
-        Ok(())
+        let params = params.as_mut_ptr();
+        let launch = || unsafe {
+            (self.cuLaunchKernel)(
+                kernel, blocks, 1, 1, threads, 1, 1, 0, stream, params, null_mut(),
+            )
+        };
+        if OBSERVE && !stream.is_null() {
+            // A launch call during private-stream capture only creates a node.
+            let status = launch();
+            if status != 0 {
+                return Err(format!("cuLaunchKernel failed (status {status})"));
+            }
+            return Ok(());
+        }
+        self.invoke(Work::Kernel, "cuLaunchKernel", launch)
     }
 }
-fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<()> {
+fn execute<const OBSERVE: bool>(
+    xs: Vec<Scalar>,
+    dims: &str,
+    bench: bool,
+    session: bool,
+    policy: Observe,
+) -> ResultOf<()> {
     let env = bind(INPUTS, xs.len(), dims)?;
     let shape = resolve(SHAPE, &env)?;
     let n = volume(&shape)?;
@@ -225,7 +282,10 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
         limits[id].push(limit);
     }
     let libcuda = library(&["libcuda.so.1"])?;
-    let driver = Driver::load(libcuda)?;
+    let driver = Driver::<OBSERVE> {
+        api: DriverApi::load(libcuda)?,
+        ledger: Default::default(),
+    };
     call!(driver.cuInit(0));
     let mut device = 0;
     call!(driver.cuDeviceGet(&mut device, 0));
@@ -294,6 +354,7 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
     let mut total = 0;
     let mut table = Vec::<[u64; 4]>::new();
     let mut passes = Vec::new();
+    let (mut tiled, mut fused, mut mixed) = (0, 0, 0);
     if NETWORK {
         for (id, axes) in SLOTS.iter().enumerate() {
             let d = resolve(axes, &env)?;
@@ -325,7 +386,6 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
         let tiles = std::env::var("TESSERA_GPU_TILES").unwrap_or_default();
         let fuse = std::env::var("TESSERA_GPU_FUSE").as_deref() != Ok("0");
         let mut skip = false;
-        let mut mixed = 0;
         for (index, &(name, id)) in PASSES.iter().enumerate() {
             if skip {
                 passes.push((null_mut(), 0, 0));
@@ -344,6 +404,9 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
                 blocks = len / table[id][3] as usize;
                 symbol = format!("attention_{dst}");
                 skip = true;
+                if OBSERVE {
+                    fused += 1;
+                }
             } else if let Some(&(_, src, axis)) = TILES.iter().find(|t| t.0 == index)
                 && tensor
                 && shape[0].is_multiple_of(16)
@@ -362,6 +425,9 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
             {
                 blocks = shape[0].div_ceil(16) * shape[1].div_ceil(16);
                 symbol = format!("tile_{name}");
+                if OBSERVE {
+                    tiled += 1;
+                }
             }
             let kernel = driver.function(module, &CString::new(symbol).unwrap())?;
             passes.push((kernel, len, blocks as u32));
@@ -456,25 +522,37 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
     } else {
         None
     };
-    let capture = |count: usize, append: bool| -> ResultOf<Option<Replay<'_>>> {
+    let capture = |count: usize, append: bool| -> ResultOf<(Option<Replay<'_>>, GraphPath)> {
+        if count == 0 {
+            return Ok((None, GraphPath::NotApplicable));
+        }
         if let Some(api) = &graphs
-            && count > 0
         {
             match api.capture(|stream| dispatch(count, &[], stream, append)) {
-                Ok(exec) => return Ok(Some(exec)),
+                Ok(exec) => {
+                    let nodes = if OBSERVE {
+                        let kernels = if append { &incremental } else { &passes };
+                        kernels[..count].iter().filter(|(_, len, _)| *len > 0).count()
+                    } else {
+                        0
+                    };
+                    return Ok((Some(exec), GraphPath::Captured(nodes)));
+                }
                 Err(e) if mode == "1" => return Err(e),
                 Err(e) => eprintln!("GPU graph unavailable: {e}; using direct launches"),
             }
+            return Ok((None, GraphPath::CaptureFailed));
         }
-        Ok(None)
+        Ok((None, if mode == "0" { GraphPath::Disabled } else { GraphPath::ApiUnavailable }))
     };
-    let forward = capture(PREDICTION_PASSES, false)?;
-    let training = capture(passes.len(), false)?;
-    let next = capture(incremental.len(), true)?;
+    let (forward, forward_path) = capture(PREDICTION_PASSES, false)?;
+    let (training, training_path) = capture(passes.len(), false)?;
+    let (next, append_path) = capture(incremental.len(), true)?;
     let run = |count, exec: &Option<Replay<'_>>, append: bool| -> ResultOf<()> {
         if let Some(Replay(api, handle)) = exec {
-            call!(api.cuGraphLaunch(*handle, null_mut()));
-            Ok(())
+            driver.invoke(Work::Replay, "cuGraphLaunch", || unsafe {
+                (api.cuGraphLaunch)(*handle, null_mut())
+            })
         } else {
             dispatch(count, &[], null_mut(), append)
         }
@@ -582,8 +660,24 @@ fn execute(xs: Vec<Scalar>, dims: &str, bench: bool, session: bool) -> ResultOf<
     upload(&xs)?;
     if session {
         drop(xs);
+        let timer = OBSERVE.then(|| BatchTimer::new(&driver, libcuda)).flatten();
+        if OBSERVE {
+            observation_line(format_args!(
+                concat!(
+                    r#"{{"version":1,"target":"{}","precision":"{}","tiled_passes":{},"fused_passes":{},"#,
+                    r#""tf32_passes":{},"forward":{},"training":{},"append":{}}}"#
+                ),
+                GPU_TARGET, if size == 4 { "f32" } else { "f64" },
+                tiled, fused, mixed, forward_path, training_path, append_path
+            ));
+            driver.ledger.borrow().report("load", true, None, Summary::NotRequested);
+        }
         let mut state = Session {
             driver: &driver,
+            timer,
+            policy,
+            batch_us: None,
+            summary: Summary::NotRequested,
             module,
             input,
             inputs,
@@ -658,16 +752,21 @@ fn main() -> ResultOf<()> {
     let mut dims = String::new();
     let mut bench = false;
     let mut session = false;
+    let mut observe = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dims" => dims = args.next().ok_or("missing dimensions")?,
             "--bench" => bench = true,
             "--session" => session = true,
-            _ => return Err("expected [--dims m=2,n=3] [--bench|--session]".into()),
+            "--observe" => observe = Some(Observe::parse(args.next())?),
+            _ => return Err("expected [--dims m=2,n=3] [--bench|--session [--observe metadata|scalar|tensor]]".into()),
         }
     }
     if session && bench {
         return Err("choose --session or --bench".into());
+    }
+    if observe.is_some() && (!session || BLAS) {
+        return Err("--observe requires a cuda or cuda-tree session".into());
     }
     let text = if session {
         let mut line = String::new();
@@ -684,5 +783,8 @@ fn main() -> ResultOf<()> {
     }
     let xs = parse_values(words)?;
     drop(text);
-    execute(xs, &dims, bench, session)
+    match observe {
+        Some(policy) => execute::<true>(xs, &dims, bench, session, policy),
+        None => execute::<false>(xs, &dims, bench, session, Observe::Metadata),
+    }
 }
