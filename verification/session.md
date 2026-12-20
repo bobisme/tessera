@@ -36,6 +36,7 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `open` | `text` | Parse a root revision and set its initial head. |
 | `edit` | `revision`, either `text` or `changes` | Create a child; `changes` uses LSP content changes in order. |
 | `spec` | `spec` (contract text) | Completeness verdict, with witnesses when available. |
+| `determine` | `spec` (standalone `.tes` source), `selection`, optional `only`, optional `input` | Structured domain, existence, selected determination and implementation claims. |
 | `refine` | `spec`, optional `examples` | Read-only comparison of executable promise additions. See [the example loop](#spike-32-refine-a-specification-by-example). |
 | `program` | `spec` to start; `job`, `turn` and `action` to resume | [Resolve intent, certify and optimize](#spike-33-resumable-programming) in a new revision family. |
 | `synthesize` | `spec`, optional `revision`, `strategy` | Return a new root or child with generated `text` and candidate count. Strategies: `joint` (default), `local`, `enumerate`. |
@@ -52,6 +53,22 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `promote` | `revision`, `expectedHead`, optional `preserve:"equivalent"` | Move this family's head if the old head still matches and the checks below pass. |
 | `release` | `revision` | Drop a non-head snapshot. Children remain usable; parent IDs can refer to released snapshots. |
 | `close` | `revision` | Drop the entire revision family. Editor families use `didClose`. |
+
+### Selected determination
+
+`tessera/determine` accepts a field such as `"result.rare"` or a checked
+vector reduction such as `"product result.rare"`. Supply `input` as an
+integer array to ask about a single admitted input. The result uses the
+same schema as [`spec --json --select`](../GUIDE.md#does-a-contract-determine-the-answer),
+including complete paired results for a refutation and the scope of the
+evidence. The query does not create, certify or promote a revision.
+
+An LSP client can instead supply `textDocument: {"uri": ..., "version": ...}`
+and a UTF-16 `range` in one open definition's source. The version is optional.
+The server uses the selected source text as the expression, or the explicit
+`selection` parameter if supplied. It uses the current buffer, including
+unsaved edits and holes. The `input` option has the same meaning as in a
+standalone request.
 
 ### Evidence and promotion
 

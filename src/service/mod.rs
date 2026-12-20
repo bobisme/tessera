@@ -41,6 +41,24 @@ fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
         .ok_or_else(|| Error::params(&format!("expected string {key}")))
 }
 
+fn determination(
+    def: &tessera::modules::Definition,
+    selection: &str,
+    params: &Value,
+    project: impl FnOnce() -> std::result::Result<tessera::modules::Project, String>,
+) -> Result<Value> {
+    let input = params
+        .get("input")
+        .map(|value| {
+            serde_json::from_value::<Vec<i64>>(value.clone())
+                .map_err(|_| Error::params("expected i64 input array"))
+        })
+        .transpose()?;
+    let mut claims = def.determination_claims(selection, input.as_deref())?;
+    def.check_specification_implementation(&mut claims, project);
+    serde_json::to_value(claims).map_err(|err| Error(-32603, err.to_string()))
+}
+
 fn read_frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid JSON-RPC framing");
     let mut length = None;

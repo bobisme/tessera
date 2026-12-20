@@ -249,6 +249,19 @@ impl Engine {
                     text(p, "spec")?,
                 )?)?));
             }
+            "tessera/determine" => {
+                if p.get("revision").is_some() {
+                    return Err(Error::params("provide standalone .tes source as spec"));
+                }
+                let source = text(p, "spec")?;
+                let selection = text(p, "selection")?;
+                let only = p.get("only").map(|_| text(p, "only")).transpose()?;
+                let module = tessera::modules::parse("request.tes", source)?;
+                let def = module.select_spec(only, false)?;
+                return super::determination(def, selection, p, || {
+                    tessera::modules::Project::from_stdin(source.into())
+                });
+            }
             "tessera/refine" => return refine::request(p),
             "tessera/open" => {
                 let id = self.parse(None, text(p, "text")?.into(), scope)?;

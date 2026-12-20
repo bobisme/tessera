@@ -209,6 +209,115 @@ fn json_selected_field_still_requires_complete_legal_records() {
 }
 
 #[test]
+fn selected_frequency_products_have_concrete_scope_and_full_witnesses() {
+    use serde_json::json;
+    let source = include_str!("../examples/specs/frequency-ties.tes");
+    let input = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/specs/frequency-ties.txt"
+    );
+    let (ok, popular) = json_spec(
+        source,
+        &["--select", "product result.popular", "--input", input],
+    );
+    assert!(ok);
+    let claim = &popular["determination"];
+    assert_eq!(claim["status"], "proved");
+    assert_eq!(claim["scope"], "concrete_input");
+    assert_eq!(claim["witness"]["value"], 30);
+    assert_eq!(
+        popular["selection_search"]["all_legal_results_covered"],
+        true
+    );
+
+    let (ok, rare) = json_spec(
+        source,
+        &["--select", "product(result.rare)", "--input", input],
+    );
+    assert!(!ok);
+    let claim = &rare["determination"];
+    assert_eq!(claim["status"], "refuted");
+    assert_eq!(claim["scope"], "concrete_input");
+    let witness = &claim["witness"];
+    assert_eq!(witness["input"], json!([5, 5, 2, 2, 3, 3, 1, 7]));
+    for (side, last, value) in [("first", 5, 35), ("second", 2, 14)] {
+        assert_eq!(witness[side]["rare"], json!([1, 7, last]));
+        let mut keys: Vec<i64> = serde_json::from_value(witness[side]["popular"].clone()).unwrap();
+        keys.sort_unstable();
+        assert_eq!(keys, [2, 3, 5]);
+        assert_eq!(witness[format!("{side}_value")], value);
+    }
+    let (_, unselected) = json_spec(source, &[]);
+    for key in ["domain", "existence", "implementation", "search"] {
+        assert_eq!(popular[key], unselected[key], "{key}");
+        assert_eq!(rare[key], unselected[key], "{key}");
+    }
+    let (_, global) = json_spec(source, &["--select", "result.popular → product"]);
+    assert_eq!(global["determination"]["status"], "refuted");
+}
+
+#[test]
+fn selected_products_handle_missing_results_limits_and_overflow() {
+    use std::io::Write;
+    let mut input = tempfile::NamedTempFile::new().unwrap();
+    writeln!(input, "{} 2 0", i64::MAX).unwrap();
+    let args = &[
+        "--select",
+        "product result",
+        "--input",
+        input.path().to_str().unwrap(),
+    ];
+    let source = "f(xs)\n  spec\n    ensures permutationOf(result, xs)\n  ← ?";
+    let (ok, report) = json_spec(source, args);
+    assert!(!ok);
+    assert_eq!(report["determination"]["status"], "inconclusive");
+    assert!(
+        report["determination"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("overflows")
+    );
+
+    let source = "f(xs)\n  spec\n    ensures length result = 1\n  ← ?";
+    let (ok, report) = json_spec(source, args);
+    assert!(!ok);
+    assert_eq!(report["determination"]["status"], "refuted");
+    assert_eq!(
+        report["selection_search"]["all_legal_results_covered"],
+        false
+    );
+
+    let (ok, report) = json_spec(source, &["--select", "length result", "--input", args[3]]);
+    assert!(!ok);
+    assert_eq!(report["determination"]["status"], "inconclusive");
+    assert_eq!(report["determination"]["scope"], "bounded_search");
+
+    let source = "f(xs)\n  spec\n    ensures length result.fixed = 0\n    ensures length result.other = 4\n    ensures submultisetOf(result.other, xs)\n  ← ?";
+    let (_, report) = json_spec(source, &["--field", "fixed", "--input", args[3]]);
+    assert_eq!(report["determination"]["status"], "blocked");
+    assert_eq!(report["determination"]["witness"]["field"], "other");
+
+    let mut larger_input = tempfile::NamedTempFile::new().unwrap();
+    writeln!(larger_input, "1 2 3 4 5 6 7 8 9").unwrap();
+    let source = "f(xs)\n  spec\n    ensures permutationOf(result, xs)\n  ← ?";
+    let (ok, report) = json_spec(
+        source,
+        &[
+            "--select",
+            "product result",
+            "--input",
+            larger_input.path().to_str().unwrap(),
+        ],
+    );
+    assert!(!ok);
+    assert_eq!(report["determination"]["status"], "inconclusive");
+    assert_eq!(
+        report["selection_search"]["all_legal_results_covered"],
+        false
+    );
+}
+
+#[test]
 fn json_checks_returns_failures_and_termination_independently() {
     let source = "f(xs)\n  spec\n    ensures nondecreasing result\n  ← xs → sort → take 1";
     let (_, report) = json_spec(source, &[]);

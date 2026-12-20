@@ -4,6 +4,10 @@ use crate::{check, contract::Metric, modules::Target};
 use serde::Serialize;
 use serde_json::json;
 
+mod selection;
+pub use selection::SelectionSearch;
+pub(crate) use selection::determination_claims;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClaimStatus {
@@ -132,6 +136,10 @@ impl ImplementationClaims {
 pub struct SpecificationClaims {
     pub fields: Vec<String>,
     pub selected_field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_expression: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_search: Option<SelectionSearch>,
     pub domain: Claim,
     pub existence: Claim,
     pub determination: Claim,
@@ -145,6 +153,7 @@ impl SpecificationClaims {
         self.domain.status == Witnessed
             && self.existence.status == Proved
             && self.determination.status == Proved
+            && matches!(self.determination.scope, AdmittedDomain)
     }
 
     pub(crate) fn unsupported(field: Option<&str>, reason: String) -> Self {
@@ -152,6 +161,8 @@ impl SpecificationClaims {
         Self {
             fields: vec![],
             selected_field: field.map(str::to_owned),
+            selected_expression: Option::None,
+            selection_search: Option::None,
             domain: unknown(),
             existence: unknown(),
             determination: unknown(),

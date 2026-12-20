@@ -8,8 +8,9 @@ pub mod indexed;
 mod inference;
 pub use inference::spec::{
     Claim, ClaimStatus, Discovery, EvidenceScope, ImplementationClaims, Kept, Learned, Library,
-    RankCost, Repair, SearchBounds, SearchStats, Specification, SpecificationClaims, Synthesis,
-    learn, refinement, repair, report_header, specification, synthesize,
+    RankCost, Repair, SearchBounds, SearchStats, SelectionSearch, Specification,
+    SpecificationClaims, Synthesis, learn, refinement, repair, report_header, specification,
+    synthesize,
 };
 pub use inference::{Analysis, Safety, Suggestions};
 pub mod format;

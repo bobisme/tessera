@@ -381,7 +381,7 @@ impl Server {
                 "positionEncoding":"utf-16","hoverProvider":true,"documentFormattingProvider":true,
                 "definitionProvider":true,"inlayHintProvider":true,"referencesProvider":true,"documentHighlightProvider":true,
                  "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["quickfix","refactor.rewrite"]},
-                 "experimental":{"tesseraStdSource":true}},
+                  "experimental":{"tesseraStdSource":true,"tesseraDetermine":true}},
                  "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
         }
@@ -396,6 +396,51 @@ impl Server {
                 let source = tessera::modules::std_source(std::path::Path::new(uri))
                     .ok_or_else(|| Error::params("unknown toolchain source URI"))?;
                 Ok(json!(source))
+            }
+            "tessera/determine" if !notification && !item.is_null() => {
+                let uri = text(item, "uri")?;
+                let doc = self.document(uri)?;
+                if !doc.synced || item.get("version").is_some_and(|v| *v != doc.version) {
+                    return Err(Error(-32801, "document changed or is out of sync".into()));
+                }
+                let start = edits::offset(&doc.source, &p["range"]["start"])?;
+                let end = edits::offset(&doc.source, &p["range"]["end"])?;
+                let selected = doc
+                    .source
+                    .get(start..end)
+                    .ok_or_else(|| Error::params("reversed range"))?
+                    .trim();
+                let expression = p
+                    .get("selection")
+                    .map(|_| text(&p, "selection"))
+                    .transpose()?
+                    .unwrap_or(selected);
+                let first_line = doc.source[..start].matches('\n').count();
+                let last_line =
+                    first_line + doc.source[start..end].trim_end().matches('\n').count();
+                let edition = modules::path(uri)
+                    .map(|path| tessera::modules::source_edition(&path, None))
+                    .transpose()?
+                    .unwrap_or(tessera::modules::EDITION);
+                let module = tessera::modules::parse_edition(uri, &doc.source, edition)?;
+                let def = module
+                    .definitions
+                    .iter()
+                    .find(|def| {
+                        def.spec.is_some()
+                            && def.name.line <= first_line
+                            && def.body.last().map_or(def.arrow.line, |line| line.line) >= last_line
+                    })
+                    .ok_or_else(|| {
+                        Error::params("select within one definition with a specification")
+                    })?;
+                super::determination(def, expression, &p, || {
+                    if let Some(path) = modules::path(uri) {
+                        self.project(&path)
+                    } else {
+                        tessera::modules::Project::from_stdin(doc.source.clone())
+                    }
+                })
             }
             "shutdown" if !notification => {
                 self.shutdown = true;

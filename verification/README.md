@@ -200,7 +200,11 @@ and `implementation` claims. An admitted input with no legal result
 refutes existence. Two full legal results on another input can separately
 refute determination. An empty input domain blocks both claims; failing
 to find an admitted input leaves the domain inconclusive. `--field`
-narrows determination while still requiring full legal results.
+narrows determination while still requiring full legal results. `--select`
+also accepts `length`, `sum` and `product` of an integer vector result
+field. Every returned witness is checked against all clauses for its
+fields. Supported field clauses constrain independent fields; one legal
+choice for each unselected field extends each alternative to a full record.
 
 Each claim includes its status, evidence scope and reason; refutations
 include concrete inputs. `search` reports the input alphabet, exhaustive
@@ -209,7 +213,15 @@ candidate method, admitted input count and whether search exhausted its
 bank. Candidates are selected vectors, not an exhaustive enumeration of
 legal outputs. Recognized vector and rank rules can establish claims
 over the admitted domain; checked scalar formulas can lack a value
-on overflow. These are Rust rules and reference evaluations, without Lean.
+on overflow. Selected searches report their own `selection_search` bounds.
+For one supplied input, complete finite enumeration can establish agreement
+(`scope: "concrete_input"`) or establish that the input has no legal
+result, so agreement is blocked. Vector enumeration uses at most 4,096
+prefix visits per field and length 64; when output membership is unknown,
+the query can still find a witness using bounded candidates. Agreement in a
+non-exhaustive pool is inconclusive, as is a selected reduction that
+overflows on a legal result unless two defined values already disagree.
+These are Rust rules and reference evaluations, without Lean.
 For an untyped declaration, the analyzed interface is inferred from the
 declared predicates. Extra body outputs are outside that interface and
 prevent proving the implementation's return claims.

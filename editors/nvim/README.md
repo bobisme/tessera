@@ -11,6 +11,17 @@ existing files. For `use std.array (sum as total)`, jump from `total` to open
 the bundled Tessera implementation in a read-only buffer. The plugin asks
 the running server for the `tessera-std:` source. No checkout is required.
 
+Select `result.field` in a contract and run `:'<,'>TesseraDetermine` to
+check whether legal results agree on that field. To try a specific input
+and expression, place your cursor in the definition and run, for example:
+
+```vim
+:TesseraDetermine {"selection":"product result.rare","input":[5,5,2,2,3,3,1,7]}
+```
+
+The command shows the verdict, evidence scope and any witnesses from the
+current buffer.
+
 ## Install
 
 lazy.nvim:

@@ -82,6 +82,71 @@ impl Drop for Client {
 }
 
 #[test]
+fn determination_works_in_session_and_on_current_editor_selection() {
+    let source = include_str!("../examples/specs/frequency-ties.tes");
+    let input = json!([5, 5, 2, 2, 3, 3, 1, 7]);
+    let mut session = Client::start("serve", false);
+    let report = session.call(
+        "tessera/determine",
+        json!({"spec":source,"selection":"product result.popular","input":input}),
+    );
+    assert_eq!(report["determination"]["scope"], "concrete_input");
+    assert_eq!(report["determination"]["witness"]["value"], 30);
+    session.finish();
+
+    let mut editor = Client::start("lsp", false);
+    let capabilities = editor.call("initialize", json!({}));
+    assert_eq!(
+        capabilities["capabilities"]["experimental"]["tesseraDetermine"],
+        true
+    );
+    let uri = "untitled:frequencies";
+    editor.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    assert_eq!(editor.read()["method"], "textDocument/publishDiagnostics");
+    let params = json!({
+        "textDocument":{"uri":uri,"version":1},
+        "input":input,
+        "range":{"start":{"line":7,"character":12},"end":{"line":7,"character":23}}
+    });
+    let report = editor.call("tessera/determine", params.clone());
+    assert_eq!(report["selected_expression"], "result.rare");
+    assert_eq!(
+        report["determination"]["witness"]["first_value"],
+        json!([1, 7, 5])
+    );
+    assert_eq!(
+        report["determination"]["witness"]["second_value"],
+        json!([1, 7, 2])
+    );
+
+    let updated = source.replace(
+        "  ← ?",
+        "    ensures result.rare ties-by-first-occurrence\n  ← ?",
+    );
+    editor.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":updated}]
+        }),
+    );
+    assert_eq!(editor.read()["method"], "textDocument/publishDiagnostics");
+    assert_eq!(
+        editor.rpc("tessera/determine", params.clone())["error"]["code"],
+        -32801
+    );
+    let mut current = params;
+    current["textDocument"]["version"] = json!(2);
+    current["selection"] = json!("product result.rare");
+    let report = editor.call("tessera/determine", current);
+    assert_eq!(report["determination"]["status"], "proved");
+    assert_eq!(report["determination"]["witness"]["value"], 35);
+    editor.finish();
+}
+
+#[test]
 fn rpc_recovery_and_forks() {
     let mut c = Client::start("serve", false);
     c.write("{");

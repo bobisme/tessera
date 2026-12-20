@@ -75,11 +75,32 @@ cargo run -q -- spec examples/specs/shortlist.tes --json --field extended
 
 `spec FILE.tes|- --json` reports the input domain, existence of a legal
 result, determination, and implementation obligations. Use `--only NAME`
-to select a definition and `--field NAME` to ask about agreement on one
-record field. Existence still covers the full record. A JSON report exits
-with status 0 when it exhibits an admitted input and establishes both
-existence and determination; read `implementation` separately. The text
-command and `--repair` retain their original behavior.
+to select a definition, `--field NAME` to ask about one field, or
+`--select EXPR` to ask about a field or a checked reduction of a vector
+field (`length`, `sum`, or `product`). Existence still covers the full
+result. A JSON report exits with status 0 when it exhibits an admitted
+input and establishes both existence and determination across the domain;
+read `implementation` separately. The text command and `--repair` retain
+their original behavior.
+
+With `--input FILE` (or `--input -` for stdin), the determination question
+applies to one admitted input. The input is a whitespace-separated integer
+vector. A concrete query exits with status 0 if it proves agreement on
+that input. The other obligations still describe the original contract and
+body.
+
+```sh
+cargo run -q -- spec examples/specs/frequency-ties.tes --json \
+  --select 'product result.popular' --input examples/specs/frequency-ties.txt
+cargo run -q -- spec examples/specs/frequency-ties.tes --json \
+  --select 'product result.rare' --input examples/specs/frequency-ties.txt
+```
+
+On `[5,5,2,2,3,3,1,7]`, every legal popular ranking has product `30`.
+The rare rankings `[1,7,2]` and `[1,7,5]` give `14` and `35`. The
+refutation shows both full legal records and their selected values.
+Without `--input`, a bounded search can find a disagreement but agreement
+on sampled inputs cannot prove a domain-wide conclusion.
 
 For [supported selection contracts](verification/README.md#spike-17-backward-search), `synth` works backward from the requested order and membership to rule out impossible paths. It then checks the remaining candidates forward. Compare the two searches on the same specification:
 

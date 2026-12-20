@@ -336,6 +336,43 @@ impl Definition {
         }
     }
 
+    pub fn determination_claims(
+        &self,
+        selection: &str,
+        input: Option<&[i64]>,
+    ) -> Result<crate::SpecificationClaims, String> {
+        use crate::inference::spec::{SpecificationClaims, determination_claims};
+        match self.claims_header() {
+            Ok(header) => determination_claims(&header, selection, input),
+            Err(reason) => {
+                let mut claims = SpecificationClaims::unsupported(None, reason);
+                claims.selected_expression = Some(selection.into());
+                Ok(claims)
+            }
+        }
+    }
+
+    pub fn check_specification_implementation(
+        &self,
+        claims: &mut crate::SpecificationClaims,
+        project: impl FnOnce() -> Result<super::Project, String>,
+    ) {
+        use crate::{ClaimStatus, ImplementationClaims};
+        claims.implementation = if self.is_hole() {
+            ImplementationClaims::unavailable(
+                ClaimStatus::Missing,
+                "The selected definition has no body.",
+            )
+        } else {
+            match project() {
+                Ok(project) => {
+                    project.specification_implementation(&self.name.text, &claims.domain)
+                }
+                Err(reason) => ImplementationClaims::unavailable(ClaimStatus::Inconclusive, reason),
+            }
+        };
+    }
+
     pub(super) fn claims_header(&self) -> Result<String, String> {
         use crate::{Ty, inference::spec::declared};
         let mut header = self.header()?;

@@ -58,7 +58,7 @@ fn file_uri(path: &Path) -> String {
 }
 
 impl Server {
-    fn project(&self, entry: &Path) -> Result<Project, String> {
+    pub(super) fn project(&self, entry: &Path) -> Result<Project, String> {
         let workspace = Workspace::discover(entry)?;
         let mut overlays = std::collections::BTreeMap::new();
         let mut unsynced = BTreeSet::new();

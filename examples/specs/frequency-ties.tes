@@ -1,0 +1,10 @@
+pub frequencyTies(xs)
+  spec
+    requires xs distinct-count ≥ 3
+    ensures length result.popular = 3
+    ensures result.popular most-frequent-of xs
+    ensures result.popular frequency-nonincreasing
+    ensures length result.rare = 3
+    ensures result.rare least-frequent-of xs
+    ensures result.rare frequency-nondecreasing
+  ← ?
