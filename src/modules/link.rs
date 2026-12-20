@@ -65,6 +65,23 @@ pub struct OrderedPlan<'a> {
 }
 
 impl OrderedPlan<'_> {
+    pub(crate) fn scalar_plan(&self) -> &scalars::Plan {
+        &self.scalar
+    }
+
+    pub(crate) fn run_recording(
+        &self,
+        raw: &str,
+        inspect: bool,
+        provider: &mut dyn EffectProvider,
+        reference: bool,
+        record: impl FnMut(crate::observe::coverage::ScalarEvent),
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.scalar
+            .run_recording(raw, inspect, Some(provider), reference, record)
+            .map_err(|failure| self.linked.execution_failure(failure))
+    }
+
     pub fn explain(&self) -> String {
         self.scalar.describe()
     }

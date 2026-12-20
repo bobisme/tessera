@@ -2,6 +2,9 @@ use std::{fs, process::Command};
 use tessera::{
     ExecutionFailure, FailureClass,
     modules::{EffectProvider, Project},
+    observe::{
+        CapturePolicy, Classification, Grant::Metadata, Mode, coverage::OrderedScalarCoverage,
+    },
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -105,6 +108,55 @@ fn plan_and_reference_preserve_committed_effects_and_first_failure() {
         assert_eq!(actual, plan.reference(input, false, &mut reference));
         assert_eq!(planned.events, reference.events);
         assert_eq!(planned.events, expected);
+        let grants = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+        assert!(
+            OrderedScalarCoverage::new(&plan, Mode::Optimized, grants, Classification::Sensitive)
+                .is_err()
+        );
+        for mode in [Mode::Optimized, Mode::Reference] {
+            let mut covered = World::default();
+            let mut coverage =
+                OrderedScalarCoverage::new(&plan, mode, grants, Classification::Public).unwrap();
+            assert_eq!(coverage.run(input, false, &mut covered), actual);
+            assert_eq!(covered.events, expected);
+            let report = coverage.report();
+            assert_eq!(report.branch_arms.raw, 4);
+            for (operation, observed) in [
+                (
+                    "readText",
+                    expected
+                        .iter()
+                        .filter(|event| matches!(event, Read(_)))
+                        .count(),
+                ),
+                (
+                    "print",
+                    expected
+                        .iter()
+                        .filter(|event| matches!(event, Print(_)))
+                        .count(),
+                ),
+                (
+                    "writeText",
+                    expected
+                        .iter()
+                        .filter(|event| matches!(event, Write(..)))
+                        .count(),
+                ),
+            ] {
+                let attempts: u64 = report
+                    .expression_sites
+                    .iter()
+                    .filter(|site| site.operation == operation)
+                    .map(|site| site.counts.attempts.value)
+                    .sum();
+                assert_eq!(attempts, observed as u64, "{operation} in {mode:?}");
+            }
+            if let Err(failure) = &actual {
+                assert_eq!(report.entry_body.failure_classes[&failure.class].value, 1);
+                assert_eq!(report.result_validation.attempts.value, 0);
+            }
+        }
         match input {
             r#"[true, 0, "path"]"# => {
                 let failure = actual.unwrap_err();

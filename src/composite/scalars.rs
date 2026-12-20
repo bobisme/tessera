@@ -1,6 +1,10 @@
 //! Type-check scalar slots lowered by the pipeline parser.
 use super::{Graph, Op, parser, stages::Stage, types};
 use crate::modules::{EffectProvider, HostOp};
+use crate::observe::{
+    Progress,
+    coverage::{BranchKind, ScalarEvent, StepShape},
+};
 use crate::products::{self, Layout};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
 use std::collections::BTreeMap;
@@ -995,10 +999,32 @@ impl Plan {
         statements.into_iter().rev()
     }
 
-    fn evaluate_steps(
+    pub(crate) fn coverage_steps(&self) -> impl Iterator<Item = StepShape> + '_ {
+        self.steps.iter().enumerate().map(|(i, step)| {
+            let expression = (!matches!(step.op, ScalarOp::Argument(_)))
+                .then(|| (step.op.name(), self.slots[i + 1] == Kind::Bool));
+            let branch = match &step.op {
+                ScalarOp::Select { lazy: true, .. } => Some((BranchKind::If, 1)),
+                ScalarOp::Logical { and, .. } => Some((
+                    if *and {
+                        BranchKind::And
+                    } else {
+                        BranchKind::Or
+                    },
+                    1,
+                )),
+                ScalarOp::Chain(links) => Some((BranchKind::ComparisonLink, links.len())),
+                _ => None,
+            };
+            StepShape { expression, branch }
+        })
+    }
+
+    fn evaluate_steps<const RECORD: bool>(
         &self,
         range: Range<usize>,
         run: &mut Evaluation<'_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
     ) -> Result<(), ExecutionFailure> {
         let order = self.ordering.as_ref().filter(|_| !run.reference);
         let reference = order.is_none().then(|| self.block_steps(range.clone()));
@@ -1006,127 +1032,172 @@ impl Plan {
             .into_iter()
             .flat_map(|order| order.steps(range.clone()));
         for i in planned.chain(reference.into_iter().flatten()) {
-            let step = &self.steps[i];
-            let values = &run.values;
-            let scalar = match &step.op {
-                ScalarOp::Argument(index) => Ok(run.inputs[*index].clone()),
-                ScalarOp::Constant(x, _) => Ok(x.clone()),
-                ScalarOp::Collection(elements) => collections::literal(
-                    elements.iter().map(|&id| values[id].clone()).collect(),
-                    &self.slots[i + 1],
-                ),
-                ScalarOp::Product(layout, _) => Ok(product_value(
-                    layout,
-                    &|&id| Some(values[id].clone()),
-                    |items| Scalar::Tuple(items.into()),
-                    |fields| Scalar::Record(fields.into()),
-                )
-                .unwrap()),
-                ScalarOp::Field(key) => {
-                    let (index, _) = self.slots[step.src]
-                        .field(key)
-                        .expect("checked product field");
-                    Ok(match &values[step.src] {
-                        Scalar::Tuple(items) => items[index].clone(),
-                        Scalar::Record(fields) => fields[index].1.clone(),
-                        _ => unreachable!("checked product"),
-                    })
-                }
-                ScalarOp::Unary(op) => op.apply(values[step.src].clone()),
-                ScalarOp::Binary(op, rhs)
-                    if op.is_order() && matches!(self.slots[i + 1], Kind::Dense(..)) =>
-                {
-                    collections::mask(&values[step.src], &values[*rhs], |a, b| {
-                        op.test_order(a.order(b))
-                    })
-                }
-                ScalarOp::Binary(op, rhs) => op.apply(
-                    values[step.src].clone(),
-                    values[*rhs].clone(),
-                    self.slots[i + 1].clone(),
-                    |x| run.warnings.push(runtime::warn(step.line, x)),
-                ),
-                ScalarOp::Text(op, args) => op.apply(
-                    &values[step.src],
-                    args.iter().flatten().map(|&i| values[i].clone()),
-                    &self.slots[i + 1],
-                ),
-                ScalarOp::Host(op, rhs) => {
-                    let text = |id: usize| match &values[id] {
-                        Scalar::String(text) => text.as_ref(),
-                        _ => unreachable!("checked provider argument"),
-                    };
-                    let provider = run.provider.as_deref_mut().expect("explicit provider");
-                    let value = match op {
-                        HostOp::ReadText => provider
-                            .read_text(text(step.src))
-                            .map(|text| Scalar::String(text.into())),
-                        HostOp::WriteText => provider
-                            .write_text(text(step.src), text(rhs.unwrap()))
-                            .map(|()| Scalar::Unit),
-                        HostOp::Print => provider.print(text(step.src)).map(|()| Scalar::Unit),
-                    };
-                    Ok(value.map_err(|mut failure| {
-                        failure.operation.get_or_insert_with(|| op.name().into());
-                        failure.declaration = step.origin.clone().map(Box::new);
-                        failure.call = step.call.clone().map(Box::new);
-                        failure
-                    })?)
-                }
-                ScalarOp::Select { arms, lazy } => {
-                    let arm = &arms[usize::from(!values[step.src].boolean())];
-                    if *lazy {
-                        self.evaluate_steps(arm.steps.clone(), run)?;
-                    }
-                    Ok(run.values[arm.result].clone())
-                }
-                ScalarOp::Logical { rhs, and } => {
-                    if values[step.src].boolean() == *and {
-                        self.evaluate_steps(rhs.steps.clone(), run)?;
-                        Ok(run.values[rhs.result].clone())
-                    } else {
-                        Ok(values[step.src].clone())
-                    }
-                }
-                ScalarOp::Chain(links) => {
-                    let mut result = values[step.src].boolean();
-                    for link in links {
-                        if !result {
-                            break;
-                        }
-                        self.evaluate_steps(link.steps.clone(), run)?;
-                        result = run.values[link.result].boolean();
-                    }
-                    Ok(Scalar::Bool(result))
-                }
+            if RECORD {
+                record(ScalarEvent::Expression(i, Progress::Enter(None)));
             }
-            .map_err(|e| {
-                let class = match step.op {
-                    ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
-                    ScalarOp::Text(TextOp::ErrorOffset, _) => FailureClass::Precondition,
-                    ScalarOp::Collection(_)
-                    | ScalarOp::Text(
-                        TextOp::Stack
-                        | TextOp::Filter
-                        | TextOp::EqualEach
-                        | TextOp::SortBy
-                        | TextOp::Table(tables::TableOp::MapGet | tables::TableOp::MapInsert),
-                        _,
-                    ) => FailureClass::Precondition,
-                    ScalarOp::Binary(op, _) if op.is_order() => FailureClass::Precondition,
-                    _ => FailureClass::Arithmetic,
-                };
-                let mut failure = ExecutionFailure::new(class, step.op.name(), e);
-                failure.declaration = step.origin.clone().map(Box::new);
-                failure.call = step.call.clone().map(Box::new);
-                failure
-            })?;
+            let result = self.evaluate_step::<RECORD>(i, run, record);
+            if RECORD {
+                record(ScalarEvent::Expression(
+                    i,
+                    Progress::Finished(result.as_ref().err().map(|error| error.class)),
+                ));
+            }
+            let scalar = result?;
+            if RECORD && let Scalar::Bool(value) = scalar {
+                record(ScalarEvent::Boolean(i, value));
+            }
             if let Some(output) = &mut run.output {
                 writeln!(output, "%{} : {} = {scalar}", i + 1, self.slots[i + 1]).unwrap();
             }
             run.values[i + 1] = scalar;
         }
         Ok(())
+    }
+
+    fn evaluate_step<const RECORD: bool>(
+        &self,
+        i: usize,
+        run: &mut Evaluation<'_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, ExecutionFailure> {
+        let step = &self.steps[i];
+        let values = &run.values;
+        match &step.op {
+            ScalarOp::Argument(index) => Ok(run.inputs[*index].clone()),
+            ScalarOp::Constant(x, _) => Ok(x.clone()),
+            ScalarOp::Collection(elements) => collections::literal(
+                elements.iter().map(|&id| values[id].clone()).collect(),
+                &self.slots[i + 1],
+            ),
+            ScalarOp::Product(layout, _) => Ok(product_value(
+                layout,
+                &|&id| Some(values[id].clone()),
+                |items| Scalar::Tuple(items.into()),
+                |fields| Scalar::Record(fields.into()),
+            )
+            .unwrap()),
+            ScalarOp::Field(key) => {
+                let (index, _) = self.slots[step.src]
+                    .field(key)
+                    .expect("checked product field");
+                Ok(match &values[step.src] {
+                    Scalar::Tuple(items) => items[index].clone(),
+                    Scalar::Record(fields) => fields[index].1.clone(),
+                    _ => unreachable!("checked product"),
+                })
+            }
+            ScalarOp::Unary(op) => op.apply(values[step.src].clone()),
+            ScalarOp::Binary(op, rhs)
+                if op.is_order() && matches!(self.slots[i + 1], Kind::Dense(..)) =>
+            {
+                collections::mask(&values[step.src], &values[*rhs], |a, b| {
+                    op.test_order(a.order(b))
+                })
+            }
+            ScalarOp::Binary(op, rhs) => op.apply(
+                values[step.src].clone(),
+                values[*rhs].clone(),
+                self.slots[i + 1].clone(),
+                |x| run.warnings.push(runtime::warn(step.line, x)),
+            ),
+            ScalarOp::Text(op, args) => op.apply(
+                &values[step.src],
+                args.iter().flatten().map(|&i| values[i].clone()),
+                &self.slots[i + 1],
+            ),
+            ScalarOp::Host(op, rhs) => {
+                let text = |id: usize| match &values[id] {
+                    Scalar::String(text) => text.as_ref(),
+                    _ => unreachable!("checked provider argument"),
+                };
+                let provider = run.provider.as_deref_mut().expect("explicit provider");
+                let value = match op {
+                    HostOp::ReadText => provider
+                        .read_text(text(step.src))
+                        .map(|text| Scalar::String(text.into())),
+                    HostOp::WriteText => provider
+                        .write_text(text(step.src), text(rhs.unwrap()))
+                        .map(|()| Scalar::Unit),
+                    HostOp::Print => provider.print(text(step.src)).map(|()| Scalar::Unit),
+                };
+                Ok(value.map_err(|mut failure| {
+                    failure.operation.get_or_insert_with(|| op.name().into());
+                    failure.declaration = step.origin.clone().map(Box::new);
+                    failure.call = step.call.clone().map(Box::new);
+                    failure
+                })?)
+            }
+            ScalarOp::Select { arms, lazy } => {
+                let selected = usize::from(!values[step.src].boolean());
+                let arm = &arms[selected];
+                if *lazy {
+                    if RECORD {
+                        record(ScalarEvent::Arm {
+                            step: i,
+                            decision: 0,
+                            selected,
+                        });
+                    }
+                    self.evaluate_steps::<RECORD>(arm.steps.clone(), run, record)?;
+                }
+                Ok(run.values[arm.result].clone())
+            }
+            ScalarOp::Logical { rhs, and } => {
+                let evaluate = values[step.src].boolean() == *and;
+                if RECORD {
+                    record(ScalarEvent::Arm {
+                        step: i,
+                        decision: 0,
+                        selected: usize::from(!evaluate),
+                    });
+                }
+                if evaluate {
+                    self.evaluate_steps::<RECORD>(rhs.steps.clone(), run, record)?;
+                    Ok(run.values[rhs.result].clone())
+                } else {
+                    Ok(values[step.src].clone())
+                }
+            }
+            ScalarOp::Chain(links) => {
+                let mut result = values[step.src].boolean();
+                for (decision, link) in links.iter().enumerate() {
+                    if RECORD {
+                        record(ScalarEvent::Arm {
+                            step: i,
+                            decision,
+                            selected: usize::from(!result),
+                        });
+                    }
+                    if !result {
+                        break;
+                    }
+                    self.evaluate_steps::<RECORD>(link.steps.clone(), run, record)?;
+                    result = run.values[link.result].boolean();
+                }
+                Ok(Scalar::Bool(result))
+            }
+        }
+        .map_err(|e| {
+            let class = match step.op {
+                ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
+                ScalarOp::Text(TextOp::ErrorOffset, _) => FailureClass::Precondition,
+                ScalarOp::Collection(_)
+                | ScalarOp::Text(
+                    TextOp::Stack
+                    | TextOp::Filter
+                    | TextOp::EqualEach
+                    | TextOp::SortBy
+                    | TextOp::Table(tables::TableOp::MapGet | tables::TableOp::MapInsert),
+                    _,
+                ) => FailureClass::Precondition,
+                ScalarOp::Binary(op, _) if op.is_order() => FailureClass::Precondition,
+                _ => FailureClass::Arithmetic,
+            };
+            let mut failure = ExecutionFailure::new(class, step.op.name(), e);
+            failure.declaration = step.origin.clone().map(Box::new);
+            failure.call = step.call.clone().map(Box::new);
+            failure
+        })
     }
 
     pub(super) fn run(
@@ -1144,21 +1215,39 @@ impl Plan {
         provider: Option<&mut dyn EffectProvider>,
         reference: bool,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        let precondition = |message: String| {
-            let mut failure = ExecutionFailure::new(FailureClass::Precondition, "input", message);
-            failure.declaration = self.signature.clone().map(Box::new);
-            failure
-        };
-        let inputs = if self.inputs.iter().any(Kind::needs_interpreter) {
-            let json = serde_json::from_str::<Vec<serde_json::Value>>(raw).map_err(|error| {
-                precondition(format!("expected a JSON argument array: {error}"))
-            })?;
-            self.parse_inputs(&json, text::input)
-        } else {
-            let words = raw.split_whitespace().collect::<Vec<_>>();
-            self.parse_inputs(&words, |kind, word| runtime::input(kind.clone(), word))
+        self.run_evaluation::<false>(raw, inspect, provider, reference, |_| {})
+    }
+
+    pub(crate) fn run_recording(
+        &self,
+        raw: &str,
+        inspect: bool,
+        provider: Option<&mut dyn EffectProvider>,
+        reference: bool,
+        record: impl FnMut(ScalarEvent),
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.run_evaluation::<true>(raw, inspect, provider, reference, record)
+    }
+
+    // The unobserved specialization does not construct events or call a sink.
+    fn run_evaluation<const RECORD: bool>(
+        &self,
+        raw: &str,
+        inspect: bool,
+        provider: Option<&mut dyn EffectProvider>,
+        reference: bool,
+        mut record: impl FnMut(ScalarEvent),
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        if RECORD {
+            record(ScalarEvent::Admission(Progress::Enter(None)));
         }
-        .map_err(precondition)?;
+        let inputs = self.read_inputs(raw);
+        if RECORD {
+            record(ScalarEvent::Admission(Progress::Finished(
+                inputs.as_ref().err().map(|error| error.class),
+            )));
+        }
+        let inputs = inputs?;
         let mut values = vec![Scalar::Unit; self.slots.len()];
         values[0] = inputs.first().cloned().unwrap_or(Scalar::Unit);
         let mut run = Evaluation {
@@ -1169,9 +1258,56 @@ impl Plan {
             provider,
             reference,
         };
-        self.evaluate_steps(0..self.steps.len(), &mut run)?;
+        if RECORD {
+            record(ScalarEvent::Entry(Progress::Enter(None)));
+        }
+        let body = self.evaluate_steps::<RECORD>(0..self.steps.len(), &mut run, &mut record);
+        if RECORD {
+            record(ScalarEvent::Entry(Progress::Finished(
+                body.as_ref().err().map(|error| error.class),
+            )));
+        }
+        body?;
+        if RECORD {
+            record(ScalarEvent::ResultValidation(Progress::Enter(None)));
+        }
+        let checked = self.check_outputs(&run.values);
+        if RECORD {
+            record(ScalarEvent::ResultValidation(Progress::Finished(
+                checked.as_ref().err().map(|error| error.class),
+            )));
+        }
+        checked?;
+        let mut output = run.output.unwrap_or_default();
+        output.push_str(&crate::products::render_outputs(
+            &self.outputs,
+            self.structured.then_some(&self.result_layout),
+            |id| run.values[*id].to_string(),
+        ));
+        Ok((output, run.warnings))
+    }
+
+    fn read_inputs(&self, raw: &str) -> Result<Vec<Scalar>, ExecutionFailure> {
+        let precondition = |message: String| {
+            let mut failure = ExecutionFailure::new(FailureClass::Precondition, "input", message);
+            failure.declaration = self.signature.clone().map(Box::new);
+            failure
+        };
+        if self.inputs.iter().any(Kind::needs_interpreter) {
+            let json = serde_json::from_str::<Vec<serde_json::Value>>(raw).map_err(|error| {
+                precondition(format!("expected a JSON argument array: {error}"))
+            })?;
+            self.parse_inputs(&json, text::input)
+        } else {
+            let words = raw.split_whitespace().collect::<Vec<_>>();
+            self.parse_inputs(&words, |kind, word| runtime::input(kind.clone(), word))
+        }
+        .map_err(precondition)
+    }
+
+    fn check_outputs(&self, values: &[Scalar]) -> Result<(), ExecutionFailure> {
         for ((name, id), kind) in self.outputs.iter().zip(&self.output_kinds) {
-            collections::check_value(&run.values[*id], kind).map_err(|error| {
+            collections::check_value(&values[*id], kind).map_err(|error| {
                 let mut failure = ExecutionFailure::new(
                     FailureClass::Postcondition,
                     "result",
@@ -1181,13 +1317,7 @@ impl Plan {
                 failure
             })?;
         }
-        let mut output = run.output.unwrap_or_default();
-        output.push_str(&crate::products::render_outputs(
-            &self.outputs,
-            self.structured.then_some(&self.result_layout),
-            |id| run.values[*id].to_string(),
-        ));
-        Ok((output, run.warnings))
+        Ok(())
     }
 
     fn parse_inputs<T>(

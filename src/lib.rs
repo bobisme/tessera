@@ -570,7 +570,13 @@ impl Graph {
             Finished(admission.as_ref().err().map(|failure| failure.class)),
         );
         admission?;
-        let values = self.body_recording(input, optimize, &mut record)?;
+        record(0, BodyEnter);
+        let body = self.body_recording(input, optimize, &mut record);
+        record(
+            0,
+            BodyFinished(body.as_ref().err().map(|failure| failure.class)),
+        );
+        let values = body?;
         for (id, c) in self.contracts.iter().enumerate() {
             if c.output.is_some() {
                 let work = observe::clause_work_id(self.nodes.len(), id);

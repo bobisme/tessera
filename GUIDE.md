@@ -1202,6 +1202,11 @@ public sources. Add `--reconstruct` only to request a separate reference
 execution and metadata view. The observed run's success or failure sets
 the exit status.
 
+Run `cargo run --offline --example coverage` to see cumulative counts for
+integer graph operations and scalar branches. The Rust coverage API reports
+raw and eligible inventories, checked errors, and why declared contracts
+didn't run. See [Counting coverage](notes/observability/events.md#counting-coverage).
+
 ## Inspect an optimization
 
 ```sh

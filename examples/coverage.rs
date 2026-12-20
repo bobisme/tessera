@@ -1,5 +1,12 @@
 //! The example and its coverage metadata are public fixtures.
-use tessera::observe::{CapturePolicy, Classification, Grant::Metadata, coverage::Coverage};
+use tessera::{
+    composite::Program,
+    observe::{
+        CapturePolicy, Classification,
+        Grant::Metadata,
+        coverage::{Coverage, ScalarCoverage},
+    },
+};
 
 fn main() -> Result<(), String> {
     let graph = tessera::parse(include_str!("day1.tes"))?;
@@ -15,6 +22,18 @@ fn main() -> Result<(), String> {
             report.eligible,
             report.succeeded,
             report.eligible,
+        );
+    }
+    let scalar = Program::parse(
+        "reciprocalOrZero : Real → Real\nreciprocalOrZero(x) ← if x = 0 then 0.0 else 1.0 ÷ x",
+    )?;
+    let mut coverage = ScalarCoverage::new(&scalar, grants, Classification::Public)?;
+    for input in ["0", "2"] {
+        let (output, _) = coverage.run(input).map_err(|error| error.to_string())?;
+        let arms = coverage.report().branch_arms;
+        println!(
+            "{output}; arms taken {}/{} ({} declared)",
+            arms.reached, arms.eligible, arms.raw
         );
     }
     Ok(())

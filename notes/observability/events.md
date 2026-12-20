@@ -231,21 +231,63 @@ status reads. Do not insert synchronization just to fill a report.
 
 ## Counting coverage
 
-Run `cargo run --offline --example coverage` for a cumulative report over
-three public inputs. `tessera::observe::coverage::Coverage::new` freezes the
+Run `cargo run --offline --example coverage` for cumulative integer and
+scalar coverage on public inputs. `tessera::observe::coverage::Coverage::new` freezes the
 reference CPU integer graph and its metadata dictionary. The caller must
 authorize the outcomes, counts and relative `take` lengths for every input.
 `run_with` returns the ordinary application fields or checked failure.
 Serialize `report()` with serde for per-operation counters and separate
-admission and contract inventories. Helper clauses without runtime checks
-have `null` counters. A different graph requires a new inventory.
+admission, entry body and contract inventories. `functions` measures the
+entry body, which starts only after admission and can succeed even if a
+postcondition later fails. `expressions` measures lowered operations in
+this graph. A different graph requires a new inventory.
+
+`contract_inventory.raw` includes all declared clauses in the dictionary.
+`contract_inventory.eligible` includes clauses with an emitted runtime
+check. `contract_cases` explains exclusions and counts skips caused by a
+rejected admission, a failing body or an earlier failed check. Statically
+validated helper clauses remain in the raw inventory with `null` runtime
+counters. An entry with `requires` reports the conjunction as
+`implication_antecedent`: it is reached at admission, true when admitted
+and false when rejected. Individual requirement counters tell which
+clauses ran. The language has no independent conditional contract syntax.
+`postcondition_evidence` distinguishes no runs, no admitted inputs, no
+body returns, and returns without a verdict. A predicate evaluation error
+counts as a checked error but does not pass or refute the predicate. Use
+the per-clause counters to distinguish a check with a verdict from a later
+check that was skipped. If evidence was lost, absence of a verdict is
+reported as `unknown` rather than vacuity.
+
+`ScalarCoverage::new` freezes the typed scalar interpreter inventory for a
+`composite::Program`. `run` accepts the same raw arguments as `run_scalars`
+and returns the same output, warnings and checked errors. Its grant must
+also authorize observed Boolean results. Each lazy `if` contributes two
+arms. Each `and`/`or` or continuation of a comparison chain contributes an
+evaluate-right and a short-circuit arm. The interpreter counts a decision
+only when its condition produced a value, and counts the selected arm even
+if evaluating it then fails. A failed condition reaches neither arm.
+`where` evaluates both operands eagerly and contributes no lazy arms.
+Boolean expression sites expose true/false counts separately from branch
+arms. Literal and lowered operator expressions are distinct interpreter
+slots; synthetic argument loads are omitted. Scalar input and return type
+validation are counted separately from execution of the body.
+
+For an explicitly provider-backed `modules::OrderedPlan`, use
+`OrderedScalarCoverage::new` with either ordered dispatch (`Mode::Optimized`)
+or typed-block dispatch (`Mode::Reference`). Each collector is bound to
+one mode. The provider runs once; the collector counts attempted host
+expressions and their checked outcomes without storing arguments, effect
+payloads, or diagnostics. The metadata grant must cover outcomes derived
+from the provider and is separate from permission to perform effects.
 
 `with_trace` adds a separately authorized bounded recorder to the same
-execution. Dropped trace events leave the direct counters intact. Call
+integer execution. Dropped trace events leave the direct counters intact. Call
 `mark_loss` for missing counter intervals; that report and subsequent ones
 carry `lower_bound: true`. Saturating counters also set `overflow`. Coverage
-currently counts reference graph operations, excluding source branches,
-loop iterations and optimized variants.
+currently does not report independent helper invocations: inlining and
+shared slots lack runtime call boundaries. Array and generated/native
+paths and loop iterations have no coverage here. No branch arms are
+removed based on guessed reachability, including literal guards.
 
 Freeze an inventory from the selected entry, source revision and target
 before running. Report eligible counts, exclusions with reasons and unknowns.

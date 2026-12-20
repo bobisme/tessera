@@ -214,6 +214,10 @@ impl Program {
         self.scalars.is_some()
     }
 
+    pub(crate) fn scalar_plan(&self) -> Option<&scalars::Plan> {
+        self.scalars.as_ref()
+    }
+
     /// Run a scalar entry and return its output and numeric precision warnings.
     /// Entries with text inputs take a JSON argument array; other entries use
     /// whitespace-delimited arguments.

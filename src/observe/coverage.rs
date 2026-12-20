@@ -1,11 +1,18 @@
-//! Exact counters for one immutable reference graph across multiple inputs.
+//! Cumulative counters bound to one immutable reference program.
 use super::{
     CapturePolicy, Classification, Dictionary, Mode, Progress,
     events::{Count, MetadataRecorder, Recording},
 };
-use crate::{ExecutionFailure, Graph, Op, RunOutput, Value};
+use crate::{ExecutionFailure, FailureClass, Graph, Op, RunOutput, Value};
 use serde::Serialize;
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeMap};
+
+mod scalar;
+pub use scalar::{
+    Arm, Branch, BranchKind, Condition, Expression, OrderedScalarCoverage, ScalarCoverage,
+    ScalarReport,
+};
+pub(crate) use scalar::{ScalarEvent, StepShape};
 
 #[derive(Default, Debug, Serialize)]
 pub struct Counts {
@@ -13,6 +20,7 @@ pub struct Counts {
     pub successes: Count,
     pub failures: Count,
     pub unfinished: Count,
+    pub failure_classes: BTreeMap<FailureClass, Count>,
 }
 
 impl Counts {
@@ -26,12 +34,14 @@ impl Counts {
                 if !self.unfinished.overflow {
                     self.unfinished.value -= 1;
                 }
-                if failure.is_some() {
-                    self.failures.add(1)
+                if let Some(class) = failure {
+                    self.failures.add(1);
+                    self.failure_classes.entry(class).or_default().add(1);
                 } else {
                     self.successes.add(1)
                 }
             }
+            Progress::BodyEnter | Progress::BodyFinished(_) => unreachable!("count a single site"),
         }
     }
     fn saturated(&self) -> bool {
@@ -40,6 +50,69 @@ impl Counts {
             || self.failures.overflow
             || self.unfinished.overflow
     }
+}
+
+/// Static denominator and the number of its distinct targets reached.
+#[derive(Debug, Serialize)]
+pub struct Inventory {
+    pub raw: usize,
+    pub eligible: usize,
+    pub reached: usize,
+}
+
+impl Inventory {
+    fn new(raw: usize, counts: impl IntoIterator<Item = bool>) -> Self {
+        let mut eligible = 0;
+        let mut reached = 0;
+        for hit in counts {
+            eligible += 1;
+            reached += usize::from(hit);
+        }
+        Self {
+            raw,
+            eligible,
+            reached,
+        }
+    }
+}
+
+#[derive(Default, Debug, Serialize)]
+pub struct Skips {
+    pub admission_rejected: Count,
+    pub body_failed: Count,
+    pub earlier_clause_failed: Count,
+}
+
+impl Skips {
+    fn saturated(&self) -> bool {
+        self.admission_rejected.overflow
+            || self.body_failed.overflow
+            || self.earlier_clause_failed.overflow
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ContractCase {
+    Runtime {
+        skipped: Skips,
+    },
+    ProofBacked {
+        reason: &'static str,
+        assumptions: &'static str,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PostconditionEvidence {
+    NotApplicable,
+    NoRuns,
+    NoAdmittedInputs,
+    NoBodyReturns,
+    NoVerdict,
+    Unknown,
+    Evaluated,
 }
 
 #[derive(Default, Debug, Serialize)]
@@ -59,6 +132,10 @@ pub struct Operation {
 #[derive(Debug, Serialize)]
 pub struct Report<'a> {
     pub dictionary: &'a Dictionary,
+    pub functions: Inventory,
+    pub entry_body: &'a Counts,
+    pub expressions: Inventory,
+    pub branch_arms: Inventory,
     pub eligible: usize,
     pub reached: usize,
     pub succeeded: usize,
@@ -67,6 +144,14 @@ pub struct Report<'a> {
     pub operations: &'a [Operation],
     /// Indexed by dictionary contract ID. Helper clauses have no runtime check.
     pub contracts: &'a [Option<Counts>],
+    pub contract_inventory: Inventory,
+    /// Same IDs as `contracts`. Proof-backed clauses have no runtime counters.
+    pub contract_cases: &'a [ContractCase],
+    /// When the entry declares `requires`, admission is their conjunction:
+    /// attempts reached the antecedent, successes made it true, failures false.
+    pub implication_antecedent: Option<&'a Counts>,
+    pub postcondition_evidence: PostconditionEvidence,
+    pub unavailable: &'static [&'static str],
     pub exclusions: &'static [&'static str],
 }
 
@@ -74,8 +159,13 @@ pub struct Coverage<'g> {
     graph: &'g Graph,
     dictionary: Dictionary,
     admission: Counts,
+    entry_body: Counts,
     operations: Vec<Operation>,
     contracts: Vec<Option<Counts>>,
+    contract_cases: Vec<ContractCase>,
+    last_requires: Option<usize>,
+    last_ensures: Option<usize>,
+    body_entered: bool,
     lost: bool,
 }
 
@@ -104,19 +194,53 @@ impl<'g> Coverage<'g> {
             .iter()
             .map(|c| c.slot.map(|_| Counts::default()))
             .collect();
+        let contract_cases = dictionary
+            .contracts
+            .iter()
+            .map(|c| {
+                if c.slot.is_some() {
+                    ContractCase::Runtime { skipped: Skips::default() }
+                } else {
+                    ContractCase::ProofBacked {
+                        reason: "Static helper contract validation; no runtime check emitted.",
+                        assumptions: "Declared helper requirements and facts established at each call site.",
+                    }
+                }
+            })
+            .collect();
         Ok(Self {
             graph,
             dictionary,
             operations,
             contracts,
+            contract_cases,
             admission: Counts::default(),
+            entry_body: Counts::default(),
+            last_requires: None,
+            last_ensures: None,
+            body_entered: false,
             lost: false,
         })
     }
 
     fn count(&mut self, work: usize, progress: Progress) {
         if work == 0 {
-            self.admission.update(progress);
+            match progress {
+                Progress::Enter(_) => {
+                    self.last_requires = None;
+                    self.last_ensures = None;
+                    self.body_entered = false;
+                    self.admission.update(progress);
+                }
+                Progress::BodyEnter => {
+                    self.body_entered = true;
+                    self.entry_body.update(Progress::Enter(None));
+                }
+                Progress::BodyFinished(failure) => {
+                    self.entry_body.update(Progress::Finished(failure))
+                }
+                Progress::Finished(_) => self.admission.update(progress),
+            }
         } else if work <= self.operations.len() * 2 {
             debug_assert!(work % 2 == 1, "reference work only");
             let row = &mut self.operations[work / 2];
@@ -134,6 +258,34 @@ impl<'g> Coverage<'g> {
                 .as_mut()
                 .expect("runtime clause")
                 .update(progress);
+            match self.dictionary.contracts[id].kind {
+                super::ContractKind::Requires => self.last_requires = Some(id),
+                super::ContractKind::Ensures => self.last_ensures = Some(id),
+                _ => unreachable!("helper clause has no runtime check"),
+            }
+        }
+    }
+
+    fn finish_run(&mut self, failed: bool) {
+        if failed {
+            for (id, case) in self.contract_cases.iter_mut().enumerate() {
+                let ContractCase::Runtime { skipped } = case else {
+                    continue;
+                };
+                if self.graph.contracts[id].output.is_none() {
+                    if self.last_requires.is_none_or(|last| id > last) {
+                        skipped.earlier_clause_failed.add(1);
+                    }
+                } else if self.last_ensures.is_none_or(|last| id > last) {
+                    if self.last_ensures.is_some() {
+                        skipped.earlier_clause_failed.add(1);
+                    } else if !self.body_entered {
+                        skipped.admission_rejected.add(1);
+                    } else {
+                        skipped.body_failed.add(1);
+                    }
+                }
+            }
         }
     }
 
@@ -143,10 +295,11 @@ impl<'g> Coverage<'g> {
         encode: impl Fn(&Value) -> T,
     ) -> Result<RunOutput<T>, ExecutionFailure> {
         let graph = self.graph;
-        let values = graph.execute_recording(input, false, |id, p| self.count(id, p))?;
+        let values = graph.execute_recording(input, false, |id, p| self.count(id, p));
+        self.finish_run(values.is_err());
         Ok(RunOutput {
             trace: vec![],
-            fields: graph.encode_fields(&values, encode),
+            fields: graph.encode_fields(&values?, encode),
         })
     }
 
@@ -170,8 +323,52 @@ impl<'g> Coverage<'g> {
     }
 
     pub fn report(&self) -> Report<'_> {
+        let lower_bound = self.lost
+            || self.admission.saturated()
+            || self.entry_body.saturated()
+            || self.operations.iter().any(|op| op.counts.saturated())
+            || self.contracts.iter().flatten().any(Counts::saturated)
+            || self.contract_cases.iter().any(
+                |case| matches!(case, ContractCase::Runtime { skipped } if skipped.saturated()),
+            );
+        let mut postconditions = self
+            .graph
+            .contracts
+            .iter()
+            .zip(&self.contracts)
+            .filter_map(|(clause, counts)| clause.output.as_ref().and(counts.as_ref()))
+            .peekable();
+        let postcondition_evidence = if postconditions.peek().is_none() {
+            PostconditionEvidence::NotApplicable
+        } else if postconditions.any(|counts| {
+            counts.successes.value != 0
+                || counts
+                    .failure_classes
+                    .contains_key(&FailureClass::Postcondition)
+        }) {
+            PostconditionEvidence::Evaluated
+        } else if lower_bound {
+            PostconditionEvidence::Unknown
+        } else if self.admission.attempts.value == 0 {
+            PostconditionEvidence::NoRuns
+        } else if self.admission.successes.value == 0 {
+            PostconditionEvidence::NoAdmittedInputs
+        } else if self.entry_body.successes.value == 0 {
+            PostconditionEvidence::NoBodyReturns
+        } else {
+            PostconditionEvidence::NoVerdict
+        };
         Report {
             dictionary: &self.dictionary,
+            functions: Inventory::new(1, [self.entry_body.attempts.value != 0]),
+            entry_body: &self.entry_body,
+            expressions: Inventory::new(
+                self.operations.len(),
+                self.operations
+                    .iter()
+                    .map(|op| op.counts.attempts.value != 0),
+            ),
+            branch_arms: Inventory::new(0, []),
             eligible: self.operations.len(),
             reached: self
                 .operations
@@ -183,18 +380,34 @@ impl<'g> Coverage<'g> {
                 .iter()
                 .filter(|op| op.counts.successes.value != 0)
                 .count(),
-            lower_bound: self.lost
-                || self.admission.saturated()
-                || self.operations.iter().any(|op| op.counts.saturated())
-                || self.contracts.iter().flatten().any(Counts::saturated),
+            lower_bound,
             admission: &self.admission,
             operations: &self.operations,
             contracts: &self.contracts,
+            contract_inventory: Inventory::new(
+                self.contracts.len(),
+                self.contracts
+                    .iter()
+                    .flatten()
+                    .map(|counts| counts.attempts.value != 0),
+            ),
+            contract_cases: &self.contract_cases,
+            implication_antecedent: self
+                .graph
+                .contracts
+                .iter()
+                .any(|clause| clause.output.is_none())
+                .then_some(&self.admission),
+            postcondition_evidence,
+            unavailable: &[
+                "Independent invocation counts for inlined helpers.",
+                "Optimized and native targets.",
+                "Loop iterations.",
+            ],
             exclusions: &[
                 "Input is not an operation.",
                 "Unselected optimized alternatives are outside reference coverage.",
-                "Helper promises have no runtime check.",
-                "Source branches and loop iterations are not measured.",
+                "Static helper contracts are excluded from runtime checks.",
             ],
         }
     }
@@ -211,8 +424,11 @@ impl Traced<'_, '_> {
         input: Vec<i64>,
         encode: impl Fn(&Value) -> T,
     ) -> (Result<RunOutput<T>, ExecutionFailure>, Recording) {
-        self.recorder
-            .run_counting(input, encode, |id, p| self.coverage.count(id, p))
+        let (output, recording) = self
+            .recorder
+            .run_counting(input, encode, |id, p| self.coverage.count(id, p));
+        self.coverage.finish_run(output.is_err());
+        (output, recording)
     }
 }
 

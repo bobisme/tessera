@@ -8,6 +8,8 @@ pub mod query;
 pub(crate) enum Progress {
     Enter(Option<std::cmp::Ordering>),
     Finished(Option<crate::FailureClass>),
+    BodyEnter,
+    BodyFinished(Option<crate::FailureClass>),
 }
 mod policy;
 mod source;
