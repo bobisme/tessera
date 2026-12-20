@@ -1,5 +1,7 @@
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op};
+#[cfg(test)]
+use crate::parse;
 use std::collections::HashMap;
 
 struct Parser<'a> {
@@ -23,24 +25,40 @@ struct Parser<'a> {
 
 pub(crate) struct Call<'a> {
     pub name: &'a str,
+    pub line: usize,
     pub input: usize,
     pub output: usize,
     pub start: usize,
     pub end: usize,
 }
 
-pub fn parse(source: &str) -> Result<Graph, String> {
-    lower(source, false)
+pub(crate) struct ModuleCall {
+    pub name: String,
+    pub input: usize,
+    pub line: usize,
 }
 
-pub(crate) fn lower(source: &str, composite: bool) -> Result<Graph, String> {
-    Ok(lower_graph(source, composite, None)?.0)
+pub(crate) fn lower(
+    source: &str,
+    composite: bool,
+    calls: Option<&mut Vec<ModuleCall>>,
+) -> Result<Graph, String> {
+    Ok(lower_with_calls(source, composite, None, calls)?.0)
 }
 
 pub(crate) fn lower_graph(
     source: &str,
     composite: bool,
     arrays: Option<usize>,
+) -> Result<(Graph, Vec<ArrayOp>), String> {
+    lower_with_calls(source, composite, arrays, None)
+}
+
+fn lower_with_calls(
+    source: &str,
+    composite: bool,
+    arrays: Option<usize>,
+    calls: Option<&mut Vec<ModuleCall>>,
 ) -> Result<(Graph, Vec<ArrayOp>), String> {
     let mut tokens = Vec::new();
     let mut header = Vec::new();
@@ -89,11 +107,13 @@ pub(crate) fn lower_graph(
     }
     .program()?;
     let mut graph = parser.graph;
-    graph.module_calls = parser
-        .sites
-        .iter()
-        .map(|site| (site.name.to_string(), site.input))
-        .collect();
+    if let Some(calls) = calls {
+        calls.extend(parser.sites.iter().map(|site| ModuleCall {
+            name: site.name.to_string(),
+            input: site.input,
+            line: site.line,
+        }));
+    }
     let mut scoped = std::collections::BTreeMap::new();
     for (line, text) in header {
         let mut fields = text.split_whitespace();
@@ -623,6 +643,7 @@ impl<'a> Parser<'a> {
         }
         self.sites.push(Call {
             name,
+            line,
             input: arg,
             output: result,
             start: before,

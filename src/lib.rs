@@ -23,13 +23,17 @@ pub mod types;
 pub mod verification;
 use numeric::Binary;
 pub fn parse(source: &str) -> Result<Graph, String> {
+    parse_calls(source, None)
+}
+
+fn parse_calls(source: &str, calls: Option<&mut Vec<parser::ModuleCall>>) -> Result<Graph, String> {
     let source = &source::strip(source)?;
     // General indexed programs still belong to the composite frontend.
     if source.contains('∑') && !report_header(source) {
         return Err("indexed operations require a composite plan or scalar report".into());
     }
     if let Some(normalized) = inference::spec::equations(source)? {
-        let mut graph = parser::parse(&normalized)?;
+        let mut graph = parser::lower(&normalized, false, calls)?;
         graph.report_goals()?;
         // Keep diagnostics and re-emitted candidates in the author's notation.
         for (clause, (i, line)) in graph.contracts.iter_mut().zip(
@@ -42,7 +46,7 @@ pub fn parse(source: &str) -> Result<Graph, String> {
         }
         Ok(graph)
     } else {
-        parser::parse(source)
+        parser::lower(source, false, calls)
     }
 }
 
@@ -206,7 +210,6 @@ struct Node {
 
 #[derive(Default)]
 pub struct Graph {
-    module_calls: Vec<(String, usize)>,
     contracts: Vec<contract::Clause>,
     helper_contracts: Vec<(String, contract::Clause)>,
     helper_selections: Vec<verification::ContractSite>,

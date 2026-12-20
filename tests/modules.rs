@@ -476,6 +476,122 @@ fn check_package_includes_unimported_modules_and_excludes_nested_packages() {
 }
 
 #[test]
+fn typed_imports_share_by_origin_and_validate_each_argument() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("ops.tes"),"pub rev(x) : Vec Int width → Vec Int width ← x → reverse\npub pair(x) : Vec Int 2 → Int ← sum x\npub byteSum(x) : Vec UInt8 width → Int ← sum x\npub keep(x) : Vec Int n → Vec Int n ← x").unwrap();
+    fs::write(root.join("api.tes"), "pub use ops (rev as flip)").unwrap();
+    fs::write(root.join("input"), "4 9 1 5").unwrap();
+    let main = root.join("main.tes");
+    fs::write(&main,"use ops (rev, pair)\nuse api (flip)\nmain(xs) : Vec Int width → ⟨a: Vec Int width ∥ b: Vec Int width ∥ c: Int⟩ ← ⟨a: rev xs ∥ b: flip xs ∥ c: xs → take 2 → rev → pair⟩").unwrap();
+    fs::write(root.join("inline.tes"),"rev(x) ← x → reverse\npair(x) ← sum x\nreport(xs) ← ⟨a: rev xs ∥ b: rev xs ∥ c: xs → take 2 → rev → pair⟩").unwrap();
+    for cmd in ["run", "plan", "inspect"] {
+        let call = |path| {
+            if cmd == "plan" {
+                cli(root, &[cmd, path])
+            } else {
+                cli(root, &[cmd, path, "input"])
+            }
+        };
+        assert_eq!(call("main.tes").unwrap(), call("inline.tes").unwrap());
+    }
+    for (helper, input, expected) in [
+        ("pair", "xs", "Vec Int 2"),
+        ("byteSum", "xs", "Vec UInt8"),
+        ("keep", "sum xs", "Vec Int"),
+    ] {
+        fs::write(
+            &main,
+            format!("use ops ({helper})\nmain(xs) ← {input} → {helper}"),
+        )
+        .unwrap();
+        let err = cli(root, &["plan", "main.tes"]).unwrap_err();
+        assert!(
+            err.contains(expected) && err.contains("ops.tes") && err.contains("main.tes:line 2"),
+            "{err}"
+        );
+    }
+    fs::write(
+        &main,
+        "use ops (byteSum)\nmain(xs) : Vec UInt8 count → Int ← byteSum xs",
+    )
+    .unwrap();
+    assert!(
+        cli(root, &["run", "main.tes", "input"])
+            .unwrap()
+            .contains("19")
+    );
+    fs::write(root.join("input"), "300").unwrap();
+    assert!(
+        cli(root, &["run", "main.tes", "input"])
+            .unwrap_err()
+            .contains("UInt8")
+    );
+}
+
+#[test]
+fn native_import_keeps_checked_failure_and_sharing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("ops.tes"),
+        "pub total(x) : Vec Int width → Int ← sum x",
+    )
+    .unwrap();
+    fs::write(
+        root.join("split.tes"),
+        "use ops (total)\nmain(xs) ← ⟨a: total xs ∥ b: total xs⟩",
+    )
+    .unwrap();
+    fs::write(
+        root.join("inline.tes"),
+        "report(xs) ←\n  t ← sum xs\n  ⟨a: t ∥ b: t⟩",
+    )
+    .unwrap();
+    assert_eq!(
+        cli(root, &["plan", "inline.tes"]).unwrap(),
+        cli(root, &["plan", "split.tes"]).unwrap()
+    );
+    let graph = |file: &str| {
+        let linked = Project::load(root.join(file)).unwrap().link().unwrap();
+        tessera::parse(&linked.source).unwrap()
+    };
+    let split = graph("split.tes");
+    let inline = graph("inline.tes");
+    split.compare(&inline, Some(&[i64::MAX, 1])).unwrap();
+    let witness = |g: &tessera::Graph| {
+        g.find_failure()
+            .unwrap_err()
+            .lines()
+            .find(|l| l.contains('['))
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(witness(&split), witness(&inline));
+    cli(
+        root,
+        &["build", "split.tes", "--target", "cpu", "-o", "report"],
+    )
+    .unwrap();
+    for (values, ok) in [("4 2", true), ("9223372036854775807 1", false)] {
+        let path = root.join("input");
+        fs::write(&path, values).unwrap();
+        let output = std::process::Command::new(root.join("report"))
+            .stdin(fs::File::open(&path).unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), ok);
+        for file in ["split.tes", "inline.tes"] {
+            let run = cli(root, &["run", file, "input"]);
+            assert_eq!(run.is_ok(), ok);
+            if ok {
+                assert_eq!(run.unwrap().as_bytes(), output.stdout);
+            }
+        }
+    }
+}
+
+#[test]
 fn vector_signatures_bind_local_dimensions_and_check_results() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

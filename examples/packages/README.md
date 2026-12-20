@@ -60,10 +60,23 @@ echo '4 2 7 1' | tessera run selection.tes -
 
 The result is `[1, 2, 4]`. The write command replaces only `?` after
 checking that the edited definition resolves to the synthesized graph.
-It currently accepts self-contained single-expression candidates.
+It accepts self-contained expressions and multiline bodies, including
+the [frequency summary](../specs/frequency-summary.tes). A search helper
+that needs an import requires a separate review.
 `--no-lean` skips proof checking. Imported contracts currently require
 linear vector helpers supported by the existing checker. General typed
 array contracts and nullary execution remain unsupported.
+
+## Typed helpers
+
+An imported `rev(xs) : Vec Int width → Vec Int width` can be called on
+different lengths in the same expression. Each call binds `width` to its
+own argument. A helper declared `Vec Int 2 → Int` needs a known length of
+two at the call site. `Vec UInt8 n → Int` similarly requires a proven
+element range. The checker rejects an unknown bound before execution.
+Use `tessera plan` to compare the shared operations with an inline program.
+Higher-rank helpers and contracts on restricted input types still require
+additional compiler support.
 
 ## Git dependencies
 

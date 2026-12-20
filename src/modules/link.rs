@@ -182,7 +182,7 @@ impl Project {
             };
             if !def.signature.is_empty()
                 && def.vector_signature()?.is_none()
-                && (target != &start || def.spec.is_some())
+                && ((target != &start && def.integer_vector()?.is_none()) || def.spec.is_some())
             {
                 return Err(format!(
                     "{}: execution of module signatures and contracts is not supported yet",
@@ -249,12 +249,16 @@ impl Project {
             origins: vec![],
         };
         if array_signature {
-            let signature = main
-                .signature
-                .iter()
-                .map(|p| p.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let signature = if let Some(sig) = main.integer_vector()? {
+                let input = sig.input.replace(" _", " n");
+                format!(": {input} → {}", sig.result)
+            } else {
+                main.signature
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
             out.push(
                 &entry,
                 main.signature[0].line,
@@ -309,12 +313,28 @@ impl Project {
             .filter(|t| !self.definition(t).unwrap().signature.is_empty())
             .collect();
         if vector || !typed_helpers.is_empty() {
-            if array_signature || crate::composite::Program::uses_extensions(&out.source) {
-                return Err("vector signature cannot cross into an array-only operation".into());
+            if crate::composite::arrays::recognized(&out.source) {
+                return Err(format!(
+                    "{}:{}: vector signature cannot cross into an array-only operation",
+                    entry.display(),
+                    main.name.line + 1
+                ));
             }
-            let graph = crate::parse(&out.source).map_err(|e| out.diagnostic(e))?;
+            let mut calls = vec![];
+            let capture = (!typed_helpers.is_empty()).then_some(&mut calls);
+            let (graph, input) = if !crate::report_header(&out.source)
+                && crate::composite::Program::uses_extensions(&out.source)
+            {
+                crate::types::parse_calls(&out.source, capture).map_err(|e| out.diagnostic(e))?
+            } else {
+                (
+                    crate::parse_calls(&out.source, capture).map_err(|e| out.diagnostic(e))?,
+                    crate::types::Input::default(),
+                )
+            };
             main.validate_candidate(&graph)
                 .map_err(|e| format!("{}:{}: {e}", entry.display(), main.name.line + 1))?;
+            let mut inputs = BTreeMap::new();
             for t in typed_helpers {
                 let def = self.definition(t).unwrap();
                 // Check each declaration on an arbitrary vector, not just its
@@ -322,15 +342,23 @@ impl Project {
                 if check_helpers {
                     self.lower(t.clone(), def, self.reachable(t), false)?;
                 }
-                for (name, input) in &graph.module_calls {
-                    if name == &ids[t] && graph.ty(*input) != crate::Ty::Vector {
-                        return Err(format!(
-                            "{}: {} expects Vec Int",
+                let sig = def.integer_vector()?.ok_or("missing vector signature")?;
+                inputs.insert(
+                    ids[t].as_str(),
+                    (
+                        format!(
+                            "{}:{}: {}",
                             t.module.display(),
+                            def.name.line + 1,
                             def.name.text
-                        ));
-                    }
-                }
+                        ),
+                        sig.input,
+                    ),
+                );
+            }
+            if !inputs.is_empty() {
+                crate::types::check_module_inputs(&graph, input, &calls, &inputs)
+                    .map_err(|e| out.diagnostic(e))?;
             }
         }
         Ok(out)

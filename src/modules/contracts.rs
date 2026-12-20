@@ -19,7 +19,58 @@ pub enum ContractBinding {
     Index,
 }
 
+pub(super) struct VectorSignature {
+    pub input: String,
+    pub dimension: Option<String>,
+    pub result: String,
+}
+
 impl Definition {
+    /// Normalize only integer vectors accepted by the scalar shape checker.
+    /// Keep the declaration's symbolic length local to the declaration.
+    pub(super) fn integer_vector(&self) -> Result<Option<VectorSignature>, String> {
+        let ty = self
+            .signature
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let Some((arg, result)) = ty.trim_start_matches(':').split_once('→') else {
+            return Ok(None);
+        };
+        let parts = arg.split_whitespace().collect::<Vec<_>>();
+        let ["Vec", element, dim] = parts.as_slice() else {
+            return Ok(None);
+        };
+        if *element != "Int" && crate::types::interval(element).is_none() {
+            return Ok(None);
+        }
+        let symbolic = super::identifier(dim) && *dim != "_";
+        if !symbolic && dim.parse::<usize>().is_err() {
+            return Ok(None);
+        }
+        let mut output = result.trim().to_owned();
+        if symbolic {
+            let tokens = crate::source::scan(&output).tokens;
+            for window in tokens.windows(3).rev() {
+                let t = &window[2];
+                if &output[window[0].span.clone()] != "Vec" {
+                    continue;
+                }
+                if &output[t.span.clone()] == *dim {
+                    output.replace_range(t.span.clone(), "n");
+                } else if &output[t.span.clone()] == "n" {
+                    return Err(format!("{}: unbound output dimension 'n'", self.name.text));
+                }
+            }
+        }
+        Ok(Some(VectorSignature {
+            input: format!("Vec {element} {}", if symbolic { "_" } else { dim }),
+            dimension: symbolic.then(|| dim.to_string()),
+            result: output,
+        }))
+    }
+
     /// Resolve declaration-local operands before asking a particular backend
     /// to interpret the predicate. Predicate operators have no value binding.
     pub fn contract_references(&self) -> Result<Vec<ContractReference>, String> {
@@ -240,43 +291,27 @@ impl Definition {
     /// A symbolic Vec Int input matches the reference graph's entire input
     /// domain. Narrower or higher-rank signatures need the array checker.
     pub(super) fn vector_signature(&self) -> Result<Option<(String, String)>, String> {
-        let ty = self
-            .signature
-            .iter()
-            .map(|s| s.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        let Some((input, output)) = ty.trim_start_matches(':').split_once('→') else {
+        let Some(VectorSignature {
+            input,
+            dimension: Some(dimension),
+            result,
+        }) = self.integer_vector()?
+        else {
             return Ok(None);
         };
-        let tokens = input.split_whitespace().collect::<Vec<_>>();
-        let ["Vec", "Int", dimension] = tokens.as_slice() else {
-            return Ok(None);
-        };
-        if !super::identifier(dimension) {
-            return Ok(None);
-        }
         if self
             .parameters
             .iter()
             .flatten()
-            .any(|p| p.text == *dimension)
-            || *dimension == "result"
+            .any(|p| p.text == dimension)
+            || dimension == "result"
         {
             return Err(format!(
                 "{}: dimension '{dimension}' collides with a parameter or result",
                 self.name.text
             ));
         }
-        let result = match output.split_whitespace().collect::<Vec<_>>().as_slice() {
-            ["Vec", el @ ("Int" | "Real"), d] if d == dimension => format!("Vec {el} n"),
-            ["Vec", "Int" | "Real", d] if *d == "_" || d.parse::<usize>().is_ok() => {
-                output.trim().into()
-            }
-            ["Int" | "Real"] => output.trim().into(),
-            _ => return Ok(None),
-        };
-        Ok(Some((dimension.to_string(), result)))
+        Ok((input == "Vec Int _").then_some((dimension, result)))
     }
 
     pub fn validate_candidate(&self, graph: &crate::Graph) -> Result<(), String> {

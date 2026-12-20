@@ -73,8 +73,14 @@ pub(crate) fn signature(source: &str) -> Option<(usize, &str, &str)> {
 }
 
 pub(crate) fn parse(source: &str) -> Result<(Graph, Input), String> {
+    parse_calls(source, None)
+}
+pub(crate) fn parse_calls(
+    source: &str,
+    calls: Option<&mut Vec<parser::ModuleCall>>,
+) -> Result<(Graph, Input), String> {
     let Some((line, name, ty)) = signature(source) else {
-        return Ok((parser::lower(source, true)?, Input::default()));
+        return Ok((parser::lower(source, true, calls)?, Input::default()));
     };
     let body = source.lines().skip(line).collect::<Vec<_>>().join("\n");
     let entry = body
@@ -106,7 +112,7 @@ pub(crate) fn parse(source: &str) -> Result<(Graph, Input), String> {
             n => Some(n.parse().map_err(|_| "expected n or a fixed length")?),
         },
     };
-    let graph = parser::lower(&format!("{}{body}", "\n".repeat(line)), true)?;
+    let graph = parser::lower(&format!("{}{body}", "\n".repeat(line)), true, calls)?;
     let report = infer(&graph, input)?;
     report
         .check(&graph, result.trim())
@@ -228,6 +234,33 @@ impl Report {
 
 pub(crate) fn check_vector_result(g: &Graph, expected: &str) -> Result<(), String> {
     infer(g, Input::default())?.check(g, expected)
+}
+
+/// Each wildcard here denotes a fresh length for this particular call.
+pub(crate) fn check_module_inputs(
+    g: &Graph,
+    input: Input,
+    calls: &[parser::ModuleCall],
+    expected: &std::collections::BTreeMap<&str, (String, String)>,
+) -> Result<(), String> {
+    let report = infer(g, input)?;
+    for parser::ModuleCall {
+        name,
+        input: slot,
+        line,
+    } in calls
+    {
+        if let Some((origin, ty)) = expected.get(name.as_str()) {
+            let actual = &report.slots[*slot];
+            if !actual.accepts(ty) {
+                return Err(format!(
+                    "line {line}: {origin} expects {ty}, inferred {}",
+                    actual.label()
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn infer(g: &Graph, input: Input) -> Result<Report, String> {
