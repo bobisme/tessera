@@ -4,7 +4,12 @@ This plugin adds three things:
 
 - Syntax highlighting for `.tes` programs and contracts. It covers the package syntax from `notes/language` too: `pub`, `use … as`, hanging signatures, `spec` blocks, `type`, `if`/`match`, tests, strings with escapes and `f"{…}"` interpolation, `"""` blocks, runes, hex and underscored numbers, `↦`, `⇒`, `?` and holes (`← ?`).
 - Two-space indentation for Tessera buffers.
-- The `tessera lsp` server for diagnostics, hover, code actions and formatting (`tessera fmt`). It reads plain, composite and typed array programs. Files in the package syntax get lexical and documentation diagnostics only, until the module frontend lands. Hover shows the program's inferred signature, or a specification's verdict, plus the inferred type and documentation of the name under the cursor. Inlay hints show the inferred type of every parameter, local binding and helper, for example `μ: Real ←` or `ys: Vec Int[1..] positive(xs) ←`. Go to definition, references, highlighting and rename (`tessera rename`) work on definitions, parameters, local bindings and index variables. LazyVim formats on save through it. It starts only when a `tessera` executable is on `PATH`.
+- The `tessera lsp` server for diagnostics, hover, code actions and formatting (`tessera fmt`). It starts when `tessera` is on `PATH`. Hover shows signatures, documentation and specification verdicts. Inlay hints show inferred types. References, highlighting and rename work on local names.
+
+Go to definition follows imports and re-exports, including unsaved edits to
+existing files. For `use std.array (sum as total)`, jump from `total` to open
+the bundled Tessera implementation in a read-only buffer. The plugin asks
+the running server for the `tessera-std:` source. No checkout is required.
 
 ## Install
 

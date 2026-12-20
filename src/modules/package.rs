@@ -100,7 +100,10 @@ pub(super) fn source_file(root: &Path, src: &Path, path: &Path) -> Result<Option
         if let Ok(relative) = candidate.strip_prefix(src)
             && (relative.starts_with("std") || relative == Path::new("std.tes"))
         {
-            return Err(format!("{}: reserved root module 'std'", candidate.display()));
+            return Err(format!(
+                "{}: reserved root module 'std'",
+                candidate.display()
+            ));
         }
     }
     Ok(Some(real))

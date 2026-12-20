@@ -262,7 +262,9 @@ fn edition_prelude_and_embedded_std_resolve_offline() {
     let prelude: serde_json::Value =
         serde_json::from_str(&cli(root, &["prelude", "--json"]).unwrap()).unwrap();
     assert_eq!(prelude["edition"], "1");
-    for name in ["Some", "None", "Ok", "Err", "sum", "length", "sort", "take", "map"] {
+    for name in [
+        "Some", "None", "Ok", "Err", "sum", "length", "sort", "take", "map",
+    ] {
         assert!(
             prelude["names"]
                 .as_array()

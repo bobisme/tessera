@@ -754,8 +754,7 @@ fn editor_reports_prelude_shadow_and_serves_std_source() {
     assert_eq!(warning["severity"], 2);
     assert_eq!(warning["range"]["start"], json!({"line":1,"character":0}));
     assert_eq!(warning["range"]["end"], json!({"line":1,"character":6}));
-    let position =
-        json!({"textDocument":{"uri":uri},"position":{"line":1,"character":15}});
+    let position = json!({"textDocument":{"uri":uri},"position":{"line":1,"character":15}});
     let dest = c.call("textDocument/definition", position.clone());
     let std_uri = dest["uri"].as_str().unwrap();
     assert!(std_uri.starts_with("tessera-std:/"));
@@ -773,7 +772,10 @@ fn editor_reports_prelude_shadow_and_serves_std_source() {
         "textDocument/didChange",
         json!({"textDocument":{"uri":std_uri,"version":2},"contentChanges":[{"text":"edited content"}]}),
     );
-    assert_eq!(c.call("tessera/stdSource", json!({"uri":std_uri})), embedded);
+    assert_eq!(
+        c.call("tessera/stdSource", json!({"uri":std_uri})),
+        embedded
+    );
     c.finish();
 }
 

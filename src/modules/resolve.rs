@@ -183,9 +183,9 @@ impl Resolved {
 
 impl Project {
     pub fn warnings(&self) -> impl Iterator<Item = (&Path, &Warning)> {
-        self.files.iter().flat_map(|(file, resolved)| {
-            resolved.warnings.iter().map(move |w| (file.as_path(), w))
-        })
+        self.files
+            .iter()
+            .flat_map(|(file, resolved)| resolved.warnings.iter().map(move |w| (file.as_path(), w)))
     }
 
     pub fn from_stdin(source: String) -> Result<Self, String> {
@@ -324,7 +324,10 @@ impl Project {
                 if root != stdlib::root() && PRELUDE.contains(&site.text.as_str()) {
                     return Err(format!(
                         "{}: import '{}' from {} conflicts with an edition {} prelude name; use 'as' to rename",
-                        location(file, &site), site.text, target.module.display(), super::EDITION,
+                        location(file, &site),
+                        site.text,
+                        target.module.display(),
+                        super::EDITION,
                     ));
                 }
                 resolved.bind(&site, public, target)?;

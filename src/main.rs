@@ -960,10 +960,10 @@ fn execute() -> Result<String, String> {
         use tessera::modules::{EDITION, PRELUDE};
         return match &args[1..] {
             [] => Ok(format!("Edition {EDITION} prelude\n{}", PRELUDE.join("\n"))),
-            [flag] if flag == "--json" => {
-                serde_json::to_string_pretty(&serde_json::json!({"edition":EDITION,"names":PRELUDE}))
-                    .map_err(|e| e.to_string())
-            }
+            [flag] if flag == "--json" => serde_json::to_string_pretty(
+                &serde_json::json!({"edition":EDITION,"names":PRELUDE}),
+            )
+            .map_err(|e| e.to_string()),
             _ => Err("usage: tessera prelude [--json]".into()),
         };
     }
