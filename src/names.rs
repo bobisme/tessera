@@ -1,21 +1,33 @@
 //! Resolve names to their declarations, for go to definition, references,
 //! highlighting and rename.
 //!
-//! Resolution works on tokens and mirrors the parser's scoping. Top-level
-//! definitions are global. Parameters and local bindings belong to one
-//! definition, and a local shadows a global of the same name from its
-//! binding onward. `∑i,j` index variables live until the end of their line or
-//! the field or bracket that contains them.
+//! Resolution works on the shared scanner's tokens ([`crate::source::scan`]),
+//! so names inside strings, runes and comments are never touched, while names
+//! inside `f"{…}"` interpolations are ordinary uses. It mirrors the scoping in
+//! notes/language:
+//!
+//! - Top-level definitions, `type` names and their constructors, and names
+//!   bound by `use` are global, whether or not they are `pub`.
+//! - A definition's parameters, the shape variables its signature introduces
+//!   (`: Vec Real n`) and its local bindings belong to it. Its `spec` clauses
+//!   see the parameters and shape variables. A local shadows a global from the
+//!   line after its binding onward.
+//! - `∑i,j` index variables and `x ↦ …` lambda parameters live until the end
+//!   of their line or the bracket or field that contains them.
+//! - A `match` arm's pattern bindings live in that arm only.
+//! - `property` blocks declare their `for xs : T, …` generators.
 //!
 //! Record field keys (`name:`), field access (`x.name`), `einsum` and
 //! `reshape` brackets and keyword arguments such as `keysByCount(desc)` are
 //! not references. Renaming fields would change a program's output, so it is
-//! not offered.
+//! not offered. Neither is renaming a `pub` name, which other modules may
+//! import.
 
-use std::collections::HashMap;
+use crate::source::{self, Kind as Lex};
+use std::collections::{HashMap, HashSet};
 
 /// A token's place in the source: zero-based line and byte columns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Span {
     pub line: usize,
     pub start: usize,
@@ -34,6 +46,14 @@ pub enum Kind {
     Parameter,
     Binding,
     Index,
+    /// A name bound by `use`: an imported name, its alias or a module.
+    Import,
+    /// A `type` declaration.
+    Type,
+    /// A variant constructor declared by a `type`.
+    Constructor,
+    /// A shape variable from a signature or a type parameter.
+    Shape,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +63,8 @@ pub struct Symbol {
     pub declaration: Span,
     /// Uses, not including the declaration.
     pub references: Vec<Span>,
+    /// Declared with `pub`, so other modules may depend on the name.
+    pub public: bool,
 }
 
 impl Symbol {
@@ -55,7 +77,8 @@ impl Symbol {
     }
 }
 
-/// Names a rename may not introduce: builtins, keywords and type names.
+/// Names a rename may not introduce: builtins, keywords, constructors and
+/// type names.
 const RESERVED: &[&str] = &[
     "frequencies",
     "product",
@@ -109,172 +132,577 @@ const RESERVED: &[&str] = &[
     "F64",
     "UInt8",
     "Option",
+    // Keywords from notes/language.
+    "pub",
+    "use",
+    "as",
+    "self",
+    "super",
+    "package",
+    "type",
+    "spec",
+    "effects",
+    "test",
+    "property",
+    "if",
+    "then",
+    "else",
+    "match",
+    "and",
+    "or",
+    "not",
+    "for",
+    "in",
+    "assert",
+    "expectFailure",
+    "true",
+    "false",
+    // Prelude constructors and types.
+    "Some",
+    "None",
+    "Ok",
+    "Err",
+    "Result",
+    "Bool",
+    "Unit",
+    "Byte",
+    "Rune",
+    "String",
+    "Bytes",
+    "Seq",
+    "Map",
+    "Set",
 ];
 
 pub(crate) fn builtin(name: &str) -> bool {
     RESERVED.contains(&name)
 }
 
+#[derive(Clone, Copy)]
 struct Token<'a> {
     text: &'a str,
+    kind: Lex,
     span: Span,
 }
 
-fn tokens(line: usize, code: &str) -> Vec<Token<'_>> {
-    let mut out = vec![];
-    let mut at = 0;
-    while at < code.len() {
-        let rest = &code[at..];
-        let Some(c) = rest.chars().next() else { break };
-        if c.is_whitespace() {
-            at += c.len_utf8();
+/// Tokens of `text` grouped by line, without comments. `line` and `column`
+/// place the text in its file. `f"…"` interpolations follow their string as
+/// a bracketed group, so the names inside resolve like any other use.
+fn lex(text: &str, line: usize, column: usize) -> Vec<Vec<Token<'_>>> {
+    let mut out: Vec<Vec<Token>> = vec![vec![]; text.split('\n').count()];
+    for t in source::scan(text).tokens {
+        if matches!(t.kind, Lex::Comment | Lex::Doc) {
             continue;
         }
-        let n = rest
-            .find(|ch: char| ch == '²' || !(ch.is_alphanumeric() || ch == '_'))
-            .unwrap_or(rest.len());
-        let len = if n == 0 { c.len_utf8() } else { n };
-        out.push(Token {
-            text: &rest[..len],
+        let s = &text[t.span.clone()];
+        let first = s.split('\n').next().unwrap_or("");
+        let start = t.column + if t.line == 0 { column } else { 0 };
+        let row = &mut out[t.line];
+        row.push(Token {
+            text: s,
+            kind: t.kind,
             span: Span {
-                line,
-                start: at,
-                end: at + len,
+                line: line + t.line,
+                start,
+                end: start + first.len(),
             },
         });
-        at += len;
+        if t.kind == Lex::Text && s.starts_with("f\"") {
+            interpolations(s, line + t.line, start, row);
+        }
     }
     out
 }
 
-fn name(t: &str) -> bool {
-    t.starts_with(|c: char| c.is_alphabetic())
+fn interpolations<'a>(s: &'a str, line: usize, at: usize, row: &mut Vec<Token<'a>>) {
+    let bytes = s.as_bytes();
+    let mut i = 2;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'{' | b'}' if bytes.get(i + 1) == Some(&bytes[i]) => i += 2,
+            b'{' => {
+                let Some(close) = s[i..].find('}') else {
+                    return;
+                };
+                let group = |text, col| Token {
+                    text,
+                    kind: Lex::Symbol,
+                    span: Span {
+                        line,
+                        start: col,
+                        end: col,
+                    },
+                };
+                row.push(group("(", at + i));
+                let inner = &s[i + 1..i + close];
+                row.extend(lex(inner, line, at + i + 1).into_iter().flatten());
+                row.push(group(")", at + i + close));
+                i += close + 1;
+            }
+            _ => i += 1,
+        }
+    }
 }
 
-fn code(line: &str) -> &str {
-    line.find('#').map_or(line, |at| &line[..at])
+fn name(t: &Token) -> bool {
+    t.kind == Lex::Name
 }
 
-fn contract(code: &str) -> bool {
-    matches!(code.split_whitespace().next(), Some("requires" | "ensures")) && !code.contains('←')
+fn lower(t: &Token) -> bool {
+    name(t) && !t.text.starts_with(char::is_uppercase) && t.text != "_"
+}
+
+/// How a top-level line starts a block.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Block {
+    Definition,
+    Type,
+    Import,
+    /// A file-level `requires` or `ensures` clause.
+    Header,
+    /// A one-line `name : T` above its definition.
+    Signature,
+    /// A `test` or `property`.
+    Test,
+    Other,
+}
+
+/// Index of the first token after an optional `pub`.
+fn after_pub(line: &[Token]) -> usize {
+    usize::from(line.first().is_some_and(|t| t.text == "pub"))
+}
+
+fn blocks(toks: &[Vec<Token>]) -> Vec<(Block, usize, usize)> {
+    let top = |l: &Vec<Token>| l.first().is_some_and(|t| t.span.start == 0);
+    let starts: Vec<usize> = (0..toks.len()).filter(|&i| top(&toks[i])).collect();
+    let mut out = vec![];
+    for (n, &i) in starts.iter().enumerate() {
+        let end = starts.get(n + 1).copied().unwrap_or(toks.len());
+        let line = &toks[i];
+        let h = after_pub(line);
+        let arrow = line.iter().any(|t| t.text == "←");
+        let indented = toks[i + 1..]
+            .iter()
+            .find(|l| !l.is_empty())
+            .is_some_and(|l| !top(l));
+        let kind = match line.get(h) {
+            Some(t) if t.text == "use" => Block::Import,
+            Some(t) if t.text == "type" => Block::Type,
+            Some(t) if matches!(t.text, "test" | "property") => Block::Test,
+            Some(t) if h == 0 && matches!(t.text, "requires" | "ensures") && !arrow => {
+                Block::Header
+            }
+            Some(t) if name(t) && (arrow || indented) => Block::Definition,
+            Some(t) if name(t) && line.get(h + 1).is_some_and(|c| c.text == ":") => {
+                Block::Signature
+            }
+            _ => Block::Other,
+        };
+        out.push((kind, i, end));
+    }
+    out
+}
+
+fn declare(symbols: &mut Vec<Symbol>, t: &Token, kind: Kind, public: bool) -> usize {
+    symbols.push(Symbol {
+        name: t.text.into(),
+        kind,
+        declaration: t.span,
+        references: vec![],
+        public,
+    });
+    symbols.len() - 1
+}
+
+/// Names bound by one `use` line: `use m`, `use m as s`, `use m (f, g as h)`.
+fn imports<'a>(line: &[Token<'a>]) -> Vec<Token<'a>> {
+    let mut k = after_pub(line) + 1;
+    let mut last = None;
+    while let Some(t) = line.get(k).filter(|t| name(t)) {
+        last = Some(*t);
+        k += 1;
+        if line.get(k).is_none_or(|t| t.text != ".") {
+            break;
+        }
+        k += 1;
+    }
+    match line.get(k).map(|t| t.text) {
+        Some("as") => line
+            .get(k + 1)
+            .filter(|t| name(t))
+            .into_iter()
+            .copied()
+            .collect(),
+        Some("(") => {
+            let mut out = vec![];
+            let mut entry: Option<Token> = None;
+            for t in &line[k + 1..] {
+                match t.text {
+                    "," | ")" => out.extend(entry.take()),
+                    _ if name(t) && t.text != "as" => entry = Some(*t),
+                    _ => {}
+                }
+                if t.text == ")" {
+                    break;
+                }
+            }
+            out
+        }
+        _ => last.into_iter().collect(),
+    }
+}
+
+/// Constructors of a `type` block: names first after its `←` or after a `|`,
+/// outside brackets.
+fn constructors<'a>(lines: &[Vec<Token<'a>>]) -> Vec<Token<'a>> {
+    let mut out = vec![];
+    let mut seen_arrow = false;
+    let mut depth = 0usize;
+    let mut prev = "";
+    for t in lines.iter().flatten() {
+        match t.text {
+            "(" | "[" | "⟨" => depth += 1,
+            ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if seen_arrow && depth == 0 && name(t) && matches!(prev, "←" | "|") {
+            out.push(*t);
+        }
+        if t.text == "←" && depth == 0 {
+            seen_arrow = true;
+        }
+        prev = t.text;
+    }
+    out
 }
 
 /// Every declared name in the file with its uses.
 pub fn symbols(source: &str) -> Vec<Symbol> {
-    let lines: Vec<(usize, &str)> = source.lines().map(code).enumerate().collect();
-    let toks: Vec<Vec<Token>> = lines.iter().map(|&(i, c)| tokens(i, c)).collect();
-    // A definition starts on a line beginning with a letter that contains `←`.
-    let starts: Vec<usize> = lines
-        .iter()
-        .filter(|(_, c)| c.starts_with(char::is_alphabetic) && c.contains('←'))
-        .map(|&(i, _)| i)
-        .collect();
-
-    let mut symbols: Vec<Symbol> = vec![];
-    let mut globals: HashMap<&str, usize> = HashMap::new();
-    for &i in &starts {
-        let t = &toks[i][0];
-        if !globals.contains_key(t.text) {
-            globals.insert(t.text, symbols.len());
-            symbols.push(Symbol {
-                name: t.text.into(),
-                kind: Kind::Definition,
-                declaration: t.span,
-                references: vec![],
-            });
-        }
-    }
-
-    // Header lines: a signature names its definition; scoped contract
-    // clauses (`ensures helper.result …`) name a helper.
-    let first = starts.first().copied().unwrap_or(lines.len());
-    for (i, &(_, c)) in lines[..first].iter().enumerate() {
-        if toks[i].is_empty() {
-            continue;
-        }
-        let t = &toks[i];
-        if contract(c) {
-            if let Some(subject) = t.get(1)
-                && t.get(2).is_some_and(|d| d.text == ".")
-                && let Some(&s) = globals.get(subject.text)
-            {
-                symbols[s].references.push(subject.span);
-            }
-        } else if c.starts_with(char::is_alphabetic)
-            && t.get(1).is_some_and(|c| c.text == ":")
-            && let Some(&s) = globals.get(t[0].text)
-        {
-            symbols[s].references.push(t[0].span);
-        }
-    }
-
-    for (n, &start) in starts.iter().enumerate() {
-        let end = starts.get(n + 1).copied().unwrap_or(lines.len());
-        resolve(&toks[start..end], &globals, &mut symbols, |_, _| {});
-    }
-    symbols
+    analyze(source).0
 }
 
-/// Resolve one definition: its parameters, bindings, index variables and uses.
+/// Symbols, and the names the file uses without declaring them.
+fn analyze(source: &str) -> (Vec<Symbol>, HashSet<String>) {
+    let toks = lex(source, 0, 0);
+    let blocks = blocks(&toks);
+    let mut symbols: Vec<Symbol> = vec![];
+    let mut globals: HashMap<&str, usize> = HashMap::new();
+    fn global<'a>(
+        (symbols, globals): (&mut Vec<Symbol>, &mut HashMap<&'a str, usize>),
+        t: &Token<'a>,
+        kind: Kind,
+        public: bool,
+    ) {
+        if !globals.contains_key(t.text) {
+            let s = declare(symbols, t, kind, public);
+            globals.insert(t.text, s);
+        }
+    }
+    for &(block, start, end) in &blocks {
+        let line = &toks[start];
+        let h = after_pub(line);
+        let public = h == 1;
+        match block {
+            Block::Definition => global(
+                (&mut symbols, &mut globals),
+                &line[h],
+                Kind::Definition,
+                public,
+            ),
+            Block::Import => {
+                for t in imports(line) {
+                    global((&mut symbols, &mut globals), &t, Kind::Import, public);
+                }
+            }
+            Block::Type => {
+                if let Some(t) = line.get(h + 1).filter(|t| name(t)) {
+                    global((&mut symbols, &mut globals), t, Kind::Type, public);
+                }
+                for t in constructors(&toks[start..end]) {
+                    global((&mut symbols, &mut globals), &t, Kind::Constructor, public);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut free = HashSet::new();
+    for &(block, start, end) in &blocks {
+        let line = &toks[start];
+        let lines = &toks[start..end];
+        match block {
+            // Scoped contract clauses (`ensures helper.result …`) name a helper.
+            Block::Header => {
+                if let Some(subject) = line.get(1)
+                    && line.get(2).is_some_and(|d| d.text == ".")
+                    && let Some(&s) = globals.get(subject.text)
+                {
+                    symbols[s].references.push(subject.span);
+                }
+            }
+            // A signature names its definition and the types it uses.
+            Block::Signature => {
+                for (k, t) in line.iter().enumerate() {
+                    if name(t)
+                        && (k == 0 || t.text.starts_with(char::is_uppercase))
+                        && let Some(&s) = globals.get(t.text)
+                    {
+                        symbols[s].references.push(t.span);
+                    }
+                }
+            }
+            Block::Type => {
+                let declared: HashSet<Span> = constructors(lines).iter().map(|t| t.span).collect();
+                let h = after_pub(line) + 1;
+                let mut params: HashMap<&str, usize> = HashMap::new();
+                for t in line.iter().skip(h + 1).take_while(|t| t.text != "←") {
+                    if lower(t) {
+                        let s = declare(&mut symbols, t, Kind::Shape, false);
+                        params.insert(t.text, s);
+                    }
+                }
+                let mut past = false;
+                for l in lines {
+                    for (k, t) in l.iter().enumerate() {
+                        past |= t.text == "←";
+                        let field = l.get(k + 1).is_some_and(|n| n.text == ":")
+                            || k.checked_sub(1).is_some_and(|p| l[p].text == ".");
+                        if !past || !name(t) || field || declared.contains(&t.span) {
+                            continue;
+                        }
+                        if let Some(&s) = params.get(t.text).or_else(|| globals.get(t.text)) {
+                            symbols[s].references.push(t.span);
+                        }
+                    }
+                }
+            }
+            Block::Definition | Block::Test => {
+                let mode = if block == Block::Test {
+                    Mode::Block
+                } else {
+                    Mode::Definition
+                };
+                resolve_in(lines, mode, &globals, &mut symbols, |l, k| {
+                    free.insert(lines[l][k].text.to_owned());
+                });
+            }
+            Block::Import | Block::Other => {}
+        }
+    }
+    (symbols, free)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Line zero declares the definition; a hanging header may follow.
+    Definition,
+    /// Line zero is a `test` or `property` title; the rest is its body.
+    Block,
+    /// Line zero is empty; every later line is body.
+    Body,
+}
+
+/// Resolve the body of a module definition, whose line zero is empty.
 fn resolve<'a>(
     lines: &[Vec<Token<'a>>],
+    globals: &HashMap<&'a str, usize>,
+    symbols: &mut Vec<Symbol>,
+    free: impl FnMut(usize, usize),
+) {
+    resolve_in(lines, Mode::Body, globals, symbols, free);
+}
+
+/// Look up a header name, or declare it as a shape variable when `shapes`.
+fn header_name<'a>(
+    t: &Token<'a>,
+    shapes: bool,
+    locals: &mut HashMap<&'a str, usize>,
+    globals: &HashMap<&'a str, usize>,
+    symbols: &mut Vec<Symbol>,
+) {
+    if let Some(&s) = locals.get(t.text).or_else(|| globals.get(t.text)) {
+        symbols[s].references.push(t.span);
+    } else if shapes && lower(t) && !builtin(t.text) {
+        let s = declare(symbols, t, Kind::Shape, false);
+        locals.insert(t.text, s);
+    }
+}
+
+/// Resolve one block: its parameters, signature, `spec` clauses, bindings,
+/// index variables, lambdas, match arms and uses. Names nothing in scope
+/// declares go to `free` as (line, token).
+fn resolve_in<'a>(
+    lines: &[Vec<Token<'a>>],
+    mode: Mode,
     globals: &HashMap<&'a str, usize>,
     symbols: &mut Vec<Symbol>,
     mut free: impl FnMut(usize, usize),
 ) {
     let mut locals: HashMap<&str, usize> = HashMap::new();
-    let declare = |symbols: &mut Vec<Symbol>, t: &Token, kind| {
-        symbols.push(Symbol {
-            name: t.text.into(),
-            kind,
-            declaration: t.span,
-            references: vec![],
-        });
-        symbols.len() - 1
-    };
-
-    // Header: `name(p, q) ←`.
-    let head = &lines[0];
-    let arrow = head
-        .iter()
-        .position(|t| t.text == "←")
-        .unwrap_or(head.len());
-    let mut body_from = arrow + 1;
-    if head.get(1).is_some_and(|t| t.text == "(") {
-        for t in &head[2..arrow] {
-            if name(t.text) {
-                let s = declare(symbols, t, Kind::Parameter);
-                locals.insert(t.text, s);
+    let head: &[Token] = lines.first().map_or(&[], Vec::as_slice);
+    // Where the body starts: (line, token).
+    let mut body = (1, 0);
+    match mode {
+        Mode::Body => {}
+        Mode::Block => {
+            // `test mean` names the definition it tests.
+            for t in head.iter().skip(1).filter(|t| name(t)) {
+                if let Some(&s) = globals.get(t.text) {
+                    symbols[s].references.push(t.span);
+                }
+            }
+        }
+        Mode::Definition => {
+            let mut k = after_pub(head) + 1;
+            // Parameters: names first in each `,`-separated slot of `(…)`;
+            // the rest of a slot is its type annotation.
+            if head.get(k).is_some_and(|t| t.text == "(") {
+                let mut depth = 0;
+                let mut annotations = vec![];
+                while let Some(t) = head.get(k) {
+                    k += 1;
+                    match t.text {
+                        "(" | "[" | "⟨" => depth += 1,
+                        ")" | "]" | "⟩" => depth -= 1,
+                        _ if depth == 1
+                            && name(t)
+                            && k.checked_sub(2)
+                                .is_some_and(|p| matches!(head[p].text, "(" | ",")) =>
+                        {
+                            let s = declare(symbols, t, Kind::Parameter, false);
+                            locals.insert(t.text, s);
+                        }
+                        _ if name(t) => annotations.push(*t),
+                        _ => {}
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                for t in &annotations {
+                    header_name(t, true, &mut locals, globals, symbols);
+                }
+            }
+            // Inline signature `f(xs) : T ← …`, then a hanging header.
+            let mut header = |line: &[Token<'a>], from: usize, shapes: bool| {
+                for (j, t) in line.iter().enumerate().skip(from) {
+                    if t.text == "←" {
+                        return Some(j + 1);
+                    }
+                    let prev = j.checked_sub(1).map(|p| line[p].text);
+                    let field = line.get(j + 1).is_some_and(|n| n.text == ":") || prev == Some(".");
+                    if name(t) && !field {
+                        header_name(t, shapes, &mut locals, globals, symbols);
+                    }
+                }
+                None
+            };
+            if let Some(from) = header(head, k, true) {
+                body = (0, from);
+            } else {
+                body = (lines.len(), 0);
+                for (l, line) in lines.iter().enumerate().skip(1) {
+                    let shapes = line.first().is_some_and(|t| matches!(t.text, ":" | "→"));
+                    if let Some(from) = header(line, 0, shapes) {
+                        body = (l, from);
+                        break;
+                    }
+                }
             }
         }
     }
-    if arrow == head.len() {
-        body_from = head.len();
-    }
 
-    for (l, line) in lines.iter().enumerate() {
-        let from = if l == 0 { body_from } else { 0 };
-        // Index variables: (symbol, bracket depth at `∑`).
+    // `match` subjects in scope: (indentation, indentation of its arms).
+    let mut matches: Vec<(usize, Option<usize>)> = vec![];
+    // Arms in scope: (indentation, pattern bindings).
+    let mut arms: Vec<(usize, HashMap<&str, usize>)> = vec![];
+    for (l, line) in lines.iter().enumerate().skip(body.0) {
+        let from = if l == body.0 { body.1 } else { 0 };
+        let Some(first) = line.get(from) else {
+            continue;
+        };
+        let indent = first.span.start;
+        let whole = from == 0;
+        if whole {
+            while matches.last().is_some_and(|&(m, _)| indent <= m) {
+                matches.pop();
+            }
+            while arms.last().is_some_and(|(a, _)| indent <= *a) {
+                arms.pop();
+            }
+        }
+        // An arm's pattern runs to its first `→` or guard outside brackets.
+        let mut pattern = 0;
+        if whole
+            && let Some((_, arm)) = matches.last_mut()
+            && *arm.get_or_insert(indent) == indent
+        {
+            let mut depth = 0usize;
+            for (k, t) in line.iter().enumerate() {
+                match t.text {
+                    "(" | "[" | "⟨" => depth += 1,
+                    ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
+                    "→" | "if" if depth == 0 => {
+                        pattern = k;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            if pattern > 0 {
+                arms.push((indent, HashMap::new()));
+            }
+        }
+        // A property's generators: `for xs : Vec Int n, k : Int`.
+        if mode == Mode::Block && first.text == "for" {
+            for (k, t) in line.iter().enumerate().skip(from + 1) {
+                if !name(t) {
+                    continue;
+                }
+                let prev = line[k - 1].text;
+                if matches!(prev, "for" | ",") && line.get(k + 1).is_some_and(|n| n.text == ":") {
+                    let s = declare(symbols, t, Kind::Parameter, false);
+                    locals.insert(t.text, s);
+                } else {
+                    header_name(t, true, &mut locals, globals, symbols);
+                }
+            }
+            continue;
+        }
+
+        // Index variables and lambda parameters: (symbol, bracket depth).
         let mut index: Vec<(usize, usize)> = vec![];
         let mut listing = false;
         let mut pending = None;
-        // Open brackets: (token, whether names inside are references).
-        let mut brackets: Vec<(&str, bool)> = vec![];
+        // Open brackets: (token, whether names inside are references,
+        // whether it indexes the value before it).
+        let mut brackets: Vec<(&str, bool, bool)> = vec![];
+        // Depth outside a `(a, b) ↦` parameter list being read.
+        let mut lambda: Option<usize> = None;
         for k in from..line.len() {
             let t = &line[k];
-            let prev = k.checked_sub(1).map(|p| line[p].text);
+            let prev = k.checked_sub(1).map(|p| &line[p]);
             let next = line.get(k + 1).map(|n| n.text);
             match t.text {
-                "(" | "[" | "⟨" => {
+                "(" | "[" | "⟨" if t.kind == Lex::Symbol => {
                     let opaque = matches!(
-                        prev,
+                        prev.map(|p| p.text),
                         Some("einsum" | "reshape" | "keysByCount" | "selectRank")
                     );
-                    brackets.push((t.text, !opaque));
+                    let indexes = t.text == "["
+                        && prev.is_some_and(|p| name(p) || matches!(p.text, ")" | "]"));
+                    if t.text == "(" && lambda.is_none() && closes_before_lambda(line, k) {
+                        lambda = Some(brackets.len());
+                    }
+                    brackets.push((t.text, !opaque, indexes));
                     continue;
                 }
-                ")" | "]" | "⟩" => {
+                ")" | "]" | "⟩" if t.kind == Lex::Symbol => {
                     brackets.pop();
+                    if lambda == Some(brackets.len()) {
+                        lambda = None;
+                    }
                     index.retain(|&(_, depth)| depth <= brackets.len());
                     continue;
                 }
@@ -289,29 +717,50 @@ fn resolve<'a>(
                 "," if listing => continue,
                 _ => {}
             }
-            if !name(t.text) {
+            if !name(t) {
                 listing = false;
                 continue;
             }
+            let prev = prev.map(|p| p.text);
             if listing && matches!(prev, Some("∑" | ",")) {
-                let s = declare(symbols, t, Kind::Index);
+                let s = declare(symbols, t, Kind::Index, false);
                 index.push((s, brackets.len()));
                 continue;
             }
             listing = false;
-            if brackets.last().is_some_and(|&(_, names)| !names) {
+            if let Some(depth) = lambda
+                && brackets.len() == depth + 1
+                && matches!(prev, Some("(" | ","))
+            {
+                let s = declare(symbols, t, Kind::Parameter, false);
+                index.push((s, depth));
+                continue;
+            }
+            if next == Some("↦") {
+                let s = declare(symbols, t, Kind::Parameter, false);
+                index.push((s, brackets.len()));
+                continue;
+            }
+            if brackets.last().is_some_and(|&(_, names, _)| !names) {
                 continue;
             }
             if prev == Some(".") || next == Some(":") {
                 continue;
             }
+            if k < pattern && lower(t) && !builtin(t.text) {
+                let s = declare(symbols, t, Kind::Binding, false);
+                if let Some((_, scope)) = arms.last_mut() {
+                    scope.insert(t.text, s);
+                }
+                continue;
+            }
             // `x ← …` at the start of a body line declares a binding.
             if k == from && l > 0 && next == Some("←") {
-                let s = declare(symbols, t, Kind::Binding);
+                let s = declare(symbols, t, Kind::Binding, false);
                 pending = Some((t.text, s));
                 continue;
             }
-            let inside_index = brackets.last().is_some_and(|&(b, _)| b == "[");
+            let inside_index = brackets.last().is_some_and(|&(_, _, i)| i);
             let found = index
                 .iter()
                 .rev()
@@ -319,7 +768,14 @@ fn resolve<'a>(
                 .map(|&(s, _)| s)
                 .or_else(|| {
                     (!inside_index)
-                        .then(|| locals.get(t.text).or_else(|| globals.get(t.text)).copied())
+                        .then(|| {
+                            arms.iter()
+                                .rev()
+                                .find_map(|(_, scope)| scope.get(t.text))
+                                .or_else(|| locals.get(t.text))
+                                .or_else(|| globals.get(t.text))
+                                .copied()
+                        })
                         .flatten()
                 });
             if let Some(s) = found {
@@ -331,7 +787,28 @@ fn resolve<'a>(
         if let Some((name, symbol)) = pending {
             locals.insert(name, symbol);
         }
+        if line.iter().skip(from).any(|t| t.text == "match") {
+            matches.push((indent, None));
+        }
     }
+}
+
+/// Whether the `(` at `open` closes just before a `↦`.
+fn closes_before_lambda(line: &[Token], open: usize) -> bool {
+    let mut depth = 0;
+    for (k, t) in line.iter().enumerate().skip(open) {
+        match t.text {
+            "(" | "[" | "⟨" => depth += 1,
+            ")" | "]" | "⟩" => {
+                depth -= 1;
+                if depth == 0 {
+                    return line.get(k + 1).is_some_and(|n| n.text == "↦");
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Use the editor's scope rules on a module body. Tokens retain their original
@@ -342,28 +819,43 @@ pub(crate) fn body_references(
     use crate::modules::Fragment;
     let mut locals = vec![];
     let mut params = HashMap::new();
+    let span = |p: &Fragment| Span {
+        line: p.line,
+        start: p.start,
+        end: p.end,
+    };
     for p in def.parameters.iter().flatten() {
         params.insert(p.text.as_str(), locals.len());
         locals.push(Symbol {
             name: p.text.clone(),
             kind: Kind::Parameter,
-            declaration: Span {
-                line: p.line,
-                start: p.start,
-                end: p.end,
-            },
+            declaration: span(p),
             references: vec![],
+            public: false,
         });
+    }
+    // Shape variables the signature introduces are in scope in the body.
+    let signature: Vec<Vec<Token>> = def
+        .signature
+        .iter()
+        .flat_map(|part| lex(&part.text, part.line, part.start))
+        .collect();
+    for t in signature.iter().flatten() {
+        if lower(t) && !builtin(t.text) && !params.contains_key(t.text) {
+            params.insert(t.text, locals.len());
+            locals.push(Symbol {
+                name: t.text.into(),
+                kind: Kind::Shape,
+                declaration: t.span,
+                references: vec![],
+                public: false,
+            });
+        }
     }
     // `resolve` treats line zero as the declaration and the rest as bindings.
     let mut lines = vec![vec![]];
     for part in &def.body {
-        let mut line = tokens(part.line, &part.text);
-        for token in &mut line {
-            token.span.start += part.start;
-            token.span.end += part.start;
-        }
-        lines.push(line);
+        lines.extend(lex(&part.text, part.line, part.start));
     }
     let mut refs = vec![];
     resolve(&lines, &params, &mut locals, |l, mut k| {
@@ -378,7 +870,7 @@ pub(crate) fn body_references(
                 end: t.span.end,
             });
             if line.get(k + 1).is_none_or(|t| t.text != ".")
-                || line.get(k + 2).is_none_or(|t| !name(t.text))
+                || line.get(k + 2).is_none_or(|t| !name(t))
             {
                 break;
             }
@@ -412,16 +904,57 @@ fn meaning(source: &str) -> Option<String> {
     Some(m)
 }
 
-/// Rename the symbol at a position. Returns the spans to replace and the
-/// new source. Refuses names that are reserved, already declared in the
-/// file, or that change the program's inferred types or plan.
+/// Which declaration each occurrence belongs to, by line, ignoring names.
+fn structure(symbols: &[Symbol]) -> Vec<(Kind, usize, Vec<usize>)> {
+    symbols
+        .iter()
+        .map(|s| {
+            let lines = s.references.iter().map(|r| r.line).collect();
+            (s.kind, s.declaration.line, lines)
+        })
+        .collect()
+}
+
+/// The text edits that rename `symbol` to `new`. Renaming a name imported
+/// without an alias adds one (`use m (mean as average)`), so the module it
+/// comes from is unchanged.
+pub fn edits(source: &str, symbol: &Symbol, new: &str) -> Vec<(Span, String)> {
+    let d = symbol.declaration;
+    let before = source.lines().nth(d.line).map_or("", |l| &l[..d.start]);
+    let aliased = before
+        .trim_end()
+        .strip_suffix("as")
+        .is_some_and(|b| b.ends_with(char::is_whitespace));
+    symbol
+        .occurrences()
+        .into_iter()
+        .map(|sp| {
+            let text = if sp == d && symbol.kind == Kind::Import && !aliased {
+                format!("{} as {new}", symbol.name)
+            } else {
+                new.to_owned()
+            };
+            (sp, text)
+        })
+        .collect()
+}
+
+/// Rename the symbol at a position. Returns the symbol and the new source.
+/// Refuses names that are reserved, already declared in the file or used in
+/// it from elsewhere, public names, and renames that change which
+/// declaration any name refers to or the program's inferred types or plan.
 pub fn rename(
     source: &str,
     line: usize,
     col: usize,
     new: &str,
 ) -> Result<(Symbol, String), String> {
-    let symbol = at(source, line, col).ok_or("no renameable name here")?;
+    let (all, free) = analyze(source);
+    let symbol = all
+        .iter()
+        .find(|s| s.occurrences().iter().any(|sp| sp.contains(line, col)))
+        .cloned()
+        .ok_or("no renameable name here")?;
     if !identifier(new) {
         return Err(format!("'{new}' is not a name"));
     }
@@ -431,34 +964,48 @@ pub fn rename(
     if new == symbol.name {
         return Ok((symbol, source.to_owned()));
     }
-    if symbols(source).iter().any(|s| s.name == new) {
+    if symbol.public {
+        return Err(format!(
+            "'{}' is public and other modules may import it; nothing renamed",
+            symbol.name
+        ));
+    }
+    if all.iter().any(|s| s.name == new) {
         return Err(format!("'{new}' is already declared in this file"));
     }
-    let mut lines: Vec<String> = source.lines().map(str::to_owned).collect();
-    let mut spans = symbol.occurrences();
-    spans.sort_by(|a, b| b.cmp(a));
-    for sp in &spans {
-        lines[sp.line].replace_range(sp.start..sp.end, new);
+    if free.contains(new) {
+        return Err(format!(
+            "'{new}' already refers to a name from outside this file"
+        ));
     }
-    let mut out = lines.join(if source.contains("\r\n") {
+    let mut lines: Vec<String> = source.lines().map(str::to_owned).collect();
+    let mut changes = edits(source, &symbol, new);
+    changes.sort_by_key(|c| std::cmp::Reverse(c.0));
+    for (sp, text) in &changes {
+        lines[sp.line].replace_range(sp.start..sp.end, text);
+    }
+    let newline = if source.contains("\r\n") {
         "\r\n"
     } else {
         "\n"
-    });
+    };
+    let mut out = lines.join(newline);
     if source.ends_with('\n') {
-        out.push_str(if source.contains("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        });
+        out.push_str(newline);
+    }
+    let changed = || {
+        format!(
+            "renaming {} to {new} would change the program; nothing renamed",
+            symbol.name
+        )
+    };
+    if structure(&all) != structure(&symbols(&out)) {
+        return Err(changed());
     }
     if let Some(before) = meaning(source)
         && meaning(&out).as_ref() != Some(&before)
     {
-        return Err(format!(
-            "renaming {} to {new} would change the program; nothing renamed",
-            symbol.name
-        ));
+        return Err(changed());
     }
     Ok((symbol, out))
 }
@@ -635,5 +1182,110 @@ mod tests {
             assert!(rename(STATS, l, c, bad).is_err(), "{bad}");
         }
         assert!(rename(STATS, 2, 0, "x").is_err());
+    }
+
+    fn symbol(src: &str, needle: &str, nth: usize) -> Symbol {
+        let (l, c) = find(src, needle, nth);
+        at(src, l, c).unwrap_or_else(|| panic!("no symbol at {needle} #{nth}"))
+    }
+
+    const SPREAD: &str = "use stats (mean as μ)\nuse stats as s\nuse super.basic (median)\n\n## Spread.\npub variance(xs)\n  : Vec Real n\n  → Real\n  spec\n    requires n > 0\n  ←\n    m ← μ xs  # μ \"here\"\n    note ← f\"{m} of {n} #\" + \"m n\"\n    s.total ((xs - m)²) ÷ median xs + helper xs\n";
+
+    #[test]
+    fn module_definitions_and_imports() {
+        let alias = symbol(SPREAD, "μ", 0);
+        assert_eq!((alias.kind, alias.references.len()), (Kind::Import, 1));
+        let xs = symbol(SPREAD, "xs", 0);
+        assert_eq!((xs.kind, xs.references.len()), (Kind::Parameter, 4));
+        // The shape variable from the signature, in `spec` and interpolated.
+        let n = at(SPREAD, 6, "  : Vec Real ".len()).unwrap();
+        assert_eq!(n.kind, Kind::Shape);
+        assert_eq!(
+            n.references.iter().map(|r| r.line).collect::<Vec<_>>(),
+            vec![9, 12]
+        );
+        let m = symbol(SPREAD, "m ←", 0);
+        assert_eq!(m.references.len(), 2);
+        assert_eq!(symbol(SPREAD, "s.total", 0).kind, Kind::Import);
+        let variance = symbol(SPREAD, "variance", 0);
+        assert!(variance.public);
+        assert!(
+            rename(SPREAD, 5, 4, "spread")
+                .unwrap_err()
+                .contains("public")
+        );
+    }
+
+    #[test]
+    fn renaming_imports_adds_aliases() {
+        let (l, c) = find(SPREAD, "μ", 0);
+        let (_, out) = rename(SPREAD, l, c, "avg").unwrap();
+        assert!(out.starts_with("use stats (mean as avg)\n"), "{out}");
+        assert!(out.contains("m ← avg xs  # μ \"here\""), "{out}");
+        let (l, c) = find(SPREAD, "median", 0);
+        let (sym, out) = rename(SPREAD, l, c, "mid").unwrap();
+        assert!(out.contains("use super.basic (median as mid)\n"), "{out}");
+        assert!(out.contains("÷ mid xs"), "{out}");
+        // The LSP applies the same edits.
+        let e = edits(SPREAD, &sym, "mid");
+        assert_eq!(e[0].1, "median as mid");
+        assert_eq!(e[1].1, "mid");
+        let (l, c) = find(SPREAD, "s.total", 0);
+        let (_, out) = rename(SPREAD, l, c, "st").unwrap();
+        assert!(
+            out.contains("use stats as st\n") && out.contains("st.total"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn renames_keep_names_from_elsewhere() {
+        let (l, c) = find(SPREAD, "m ←", 0);
+        let err = rename(SPREAD, l, c, "helper").unwrap_err();
+        assert!(err.contains("outside this file"), "{err}");
+        let (_, out) = rename(SPREAD, l, c, "center").unwrap();
+        assert!(out.contains("f\"{center} of {n} #\" + \"m n\""), "{out}");
+        assert!(out.contains("((xs - center)²)"), "{out}");
+    }
+
+    const SHAPES: &str = "type Lookup a ← Missing | Found(a)\n\nscaleBy(k) ← x ↦ x × k\n\npick(fallback, xs) ←\n  match find(xs)\n    Found(x) → x\n    Missing → fallback\n\ntest pick\n  (0, [1]) ⇒ 1\n\nproperty \"scaling keeps length\"\n  for xs : Vec Int n, k : Int\n    assert length (map(xs, (v) ↦ v × k)) = n\n";
+
+    #[test]
+    fn types_lambdas_arms_and_tests() {
+        let kinds = |needle, nth| {
+            let s = symbol(SHAPES, needle, nth);
+            (s.kind, s.references.len())
+        };
+        assert_eq!(kinds("Lookup", 0), (Kind::Type, 0));
+        assert_eq!(kinds("a ←", 0), (Kind::Shape, 1));
+        assert_eq!(kinds("Found", 0), (Kind::Constructor, 1));
+        assert_eq!(kinds("Missing", 0), (Kind::Constructor, 1));
+        // `x ↦ x × k`: a lambda parameter and the definition's parameter.
+        assert_eq!(kinds("x ↦", 0), (Kind::Parameter, 1));
+        assert_eq!(kinds("k)", 0), (Kind::Parameter, 1));
+        // The arm's binding is separate from the lambda's `x`.
+        let arm = symbol(SHAPES, "x)", 0);
+        assert_eq!(
+            (arm.kind, arm.declaration.line, arm.references.len()),
+            (Kind::Binding, 6, 1)
+        );
+        assert_eq!(arm.references[0].line, 6);
+        assert_eq!(kinds("pick", 0), (Kind::Definition, 1));
+        assert_eq!(kinds("fallback", 0), (Kind::Parameter, 1));
+        // A property's generators and a parenthesized lambda.
+        assert_eq!(kinds("xs :", 0), (Kind::Parameter, 1));
+        assert_eq!(kinds("n,", 0), (Kind::Shape, 1));
+        assert_eq!(kinds("k :", 0), (Kind::Parameter, 1));
+        assert_eq!(kinds("v)", 0).0, Kind::Parameter);
+        let v = symbol(SHAPES, "v ×", 0);
+        assert_eq!(v.references.len(), 1);
+    }
+
+    #[test]
+    fn literals_are_not_names() {
+        let src = "g(xs) ← \"xs#\" + 'x' + xs # xs\n";
+        assert_eq!(symbol(src, "xs", 0).references.len(), 1);
+        let (_, out) = rename(src, 0, 2, "ys").unwrap();
+        assert_eq!(out, "g(ys) ← \"xs#\" + 'x' + ys # xs\n");
     }
 }

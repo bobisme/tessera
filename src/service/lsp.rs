@@ -515,10 +515,9 @@ impl Server {
                 let new = text(&p, "newName")?;
                 let (symbol, _) = tessera::names::rename(&doc.source, line, col, new)
                     .map_err(|e| Error(-32803, e))?;
-                let edits: Vec<Value> = symbol
-                    .occurrences()
+                let edits: Vec<Value> = tessera::names::edits(&doc.source, &symbol, new)
                     .into_iter()
-                    .map(|sp| json!({"range":range(&doc.source, sp),"newText":new}))
+                    .map(|(sp, text)| json!({"range":range(&doc.source, sp),"newText":text}))
                     .collect();
                 Ok(
                     json!({"documentChanges":[{"textDocument":{"uri":uri,"version":doc.version},
