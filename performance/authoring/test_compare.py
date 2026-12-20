@@ -17,13 +17,13 @@ LOGS = sorted(Path(__file__).with_name("agent-trials").glob("trial-*.jsonl"))
 
 
 class ComparisonTests(unittest.TestCase):
-    def test_retained_agent_matrix_reports_missing_human_inputs(self):
+    def test_retained_agent_matrix_is_complete(self):
         report = compare(BINARY, [], list(reversed(LOGS)), 2903)
-        self.assertEqual(report["missingInputs"], ["human"])
+        self.assertEqual(report["missingInputs"], [])
         cells = report["cells"]
         self.assertEqual(len(cells), 8)
-        self.assertTrue(all(cell["missingInputs"] == ["human"] for cell in cells))
-        self.assertTrue(all(cell["human"]["starts"] == 0 for cell in cells))
+        self.assertTrue(all(cell["missingInputs"] == [] for cell in cells))
+        self.assertTrue(all("human" not in cell for cell in cells))
         self.assertTrue(all(cell["agent"]["firstSubmissionPasses"] == 1 for cell in cells))
         trials = [cell["agent"]["trials"][0] for cell in cells]
         self.assertEqual([trial["totalVisibleTokens"] for trial in trials],
@@ -35,7 +35,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_unrepresented_cells_and_wrong_cohort(self):
         report = compare(BINARY, [], [LOGS[0]], 2903)
-        self.assertEqual(report["cells"][1]["missingInputs"], ["human", "agent"])
+        self.assertEqual(report["cells"][1]["missingInputs"], ["agent"])
         with self.assertRaisesRegex(ValueError, "expected human trial, got 'agent'"):
             compare(BINARY, [LOGS[0]], [], 2903)
         with self.assertRaisesRegex(ValueError, "duplicate input log"):

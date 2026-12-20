@@ -1,4 +1,4 @@
-"""Replay and compare matched human and agent authoring logs as JSON."""
+"""Replay agent authoring logs and compare views by task as JSON."""
 
 import argparse
 import hashlib
@@ -67,9 +67,12 @@ def describe_trial(path, summary):
 
 
 def compare(binary, human_logs, agent_logs, seed):
-    cohorts = {(task, arm): {"human": [], "agent": []} for task in TASKS for arm in ARMS}
+    inputs = {"agent": agent_logs}
+    if human_logs:
+        inputs["human"] = human_logs
+    cohorts = {(task, arm): {kind: [] for kind in inputs} for task in TASKS for arm in ARMS}
     seen = set()
-    for kind, paths in (("human", human_logs), ("agent", agent_logs)):
+    for kind, paths in inputs.items():
         for path in sorted(paths):
             try:
                 resolved = path.resolve()
@@ -104,8 +107,7 @@ def compare(binary, human_logs, agent_logs, seed):
         "snapshot": SNAPSHOT,
         "judgeSeed": seed,
         "tokenizer": TOKENIZER,
-        "missingInputs": [kind for kind, paths in (("human", human_logs), ("agent", agent_logs))
-                          if not paths],
+        "missingInputs": [kind for kind, paths in inputs.items() if not paths],
         "cells": cells,
     }
 

@@ -1,6 +1,6 @@
 # Tessera
 
-Tessera is an experimental **array programming language for humans and AI agents**. Write a calculation as a pipeline, inspect the typed graph behind it, or describe the result you want and ask Tessera to find a program that produces it.
+Tessera is an experimental **array programming language for AI agents**. Write a calculation as a pipeline, inspect the typed graph behind it, or describe the result you want and ask Tessera to find a program that produces it.
 
 **How fast can the clearest version run?** A program that sorts an entire array and takes three elements can keep just three candidates. Tessera can show you why that works, which assumptions it needs and, for supported programs, a machine-checked proof.
 

@@ -1,6 +1,6 @@
 # Tessera language design
 
-Tessera is an array language for humans and AI agents. The goal is to write
+Tessera is an array language for AI agents. The goal is to write
 an entire application in the language that expresses its mathematics. A
 reader should be able to follow a value from its source, through a typed
 calculation, to an observable result, and ask what evidence supports each
