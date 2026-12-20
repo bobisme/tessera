@@ -2166,3 +2166,7 @@
 1797729642603909	tessera-i5b/sub-rvh	itc:AQ		item.move	bn-2319	{"state":"doing"}	blake3:c6T8JXfSzvHOyPLZhnwzrptmlzR2FLwNMYgL-il-naQ
 1797729642609086	tessera-i5b/sub-rvh	itc:AQ		item.assign	bn-2319	{"action":"assign","agent":"tessera-i5b/sub-rvh"}	blake3:VTrq7_eudsFTPqj7pGcH1jCGtlttIUErHmYIR6V-pa8
 1797729922326623	tessera-i5b	itc:AQ		item.move	bn-2319	{"reason":"Validated case-1z3 and reran six certificate tests with long TMPDIR. Linux procfs alias keeps the Unix socket in the private cache directory.","state":"done"}	blake3:xt0ZJeSTGbZwMdIIuPxrSUCLadshDUwdotnBioqiPf8
+1797730010172397	tessera-dni	itc:AQ		item.create	bn-3vp	{"kind":"task","title":"Synthesize gap laws from monotonicity, step bounds, cap and anchors with ambiguity witnesses and Lean uniqueness"}	blake3:U_PROCKMmRQtol-Y46Dx3RDrSNVPa6yUroj3kv-ZjUM
+1797730024628139	tessera-dni	itc:AQ		item.move	bn-3vp	{"state":"doing"}	blake3:BglzBsnRrKWmytumtU0jcumY2ap98W_bbHsaQ8nZXLg
+1797730024642791	tessera-dni	itc:AQ		item.assign	bn-3vp	{"action":"assign","agent":"tessera-dni"}	blake3:WL9zv0fSZUrMeW_iT1Xt20eUdgmLm_SY7oYSN88btHY
+1797730230626132	tessera-dni	itc:AQ		item.move	bn-3vp	{"reason":"Direct property synthesis, widest disagreement, concrete violations and Lean existence/uniqueness checked against bounded walks and four Lean instances.","state":"done"}	blake3:aLVaxTE94ttZlwayEKN1LGGHoJuBT6LluOS1ksauGS0

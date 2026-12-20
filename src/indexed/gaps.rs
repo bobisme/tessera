@@ -1,7 +1,9 @@
 //! Discovery of costs on unordered integer gaps.
 //! Independent of the indexed polynomial parser and its checked execution.
 use std::collections::BTreeMap;
+mod properties;
 mod refine;
+pub use properties::{GapProperties, GapSolutions, GapViolation};
 pub use refine::{GapRefinement, GapShape};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +167,22 @@ impl GapLaw {
                 format!("({rate}) * max ({end} - {t}) 0")
             })
             .collect());
+        let parameter = if bands.is_empty() { "_" } else { "d" };
+        let (target, result, arguments, proof) = self.lean_sweep();
+        Ok(format!(
+            "{}\nnamespace Gaps\nset_option maxHeartbeats 4000000\ndef tariff ({parameter} : Int) : Int := {source}\ntheorem discovered {arguments} :\n    score xs tariff = {result} := by\n  have h : tariff = fun d => {target} := by\n    funext d\n    unfold tariff\n    omega\n  rw [h]\n  {proof}\n#print axioms discovered\nend Gaps\n",
+            include_str!("../../verification/Gaps.lean")
+        ))
+    }
+
+    fn lean_sweep(&self) -> (String, String, &'static str, &'static str) {
+        let sum = |parts: Vec<String>| {
+            if parts.is_empty() {
+                "0".into()
+            } else {
+                parts.join(" + ")
+            }
+        };
         let target = sum(self
             .hinges
             .iter()
@@ -175,7 +193,6 @@ impl GapLaw {
             .iter()
             .map(|(t, w)| format!("({w}) * sweep ys {t} (cuts.left {t})"))
             .collect());
-        let parameter = if bands.is_empty() { "_" } else { "d" };
         let (arguments, proof) = if self.hinges.is_empty() {
             ("(xs : List Int)", "exact zeroScore xs")
         } else if self.hinges.len() == 1 {
@@ -189,10 +206,7 @@ impl GapLaw {
                 "simp only [scorePlus, scoreTimes, useCut p cuts]",
             )
         };
-        Ok(format!(
-            "{}\nnamespace Gaps\nset_option maxHeartbeats 4000000\ndef tariff ({parameter} : Int) : Int := {source}\ntheorem discovered {arguments} :\n    score xs tariff = {result} := by\n  have h : tariff = fun d => {target} := by\n    funext d\n    unfold tariff\n    omega\n  rw [h]\n  {proof}\n#print axioms discovered\nend Gaps\n",
-            include_str!("../../verification/Gaps.lean")
-        ))
+        (target, result, arguments, proof)
     }
 
     /// Mathematical prediction only. Sort once; for each hinge maintain
