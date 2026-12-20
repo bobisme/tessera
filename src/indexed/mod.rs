@@ -5,7 +5,7 @@ mod incremental;
 mod laws;
 pub use laws::{
     Conjecture, Experiment, ExperimentResult, Factor, FactorFamily, FactorFit, FactorIndex,
-    FactorSearch, LawBook, LawPairs, LawSearch, Probe,
+    FactorRouter, FactorSearch, LawBook, LawPairs, LawSearch, Probe,
 };
 pub(crate) mod parser;
 pub(crate) mod plan;

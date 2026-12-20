@@ -1,6 +1,50 @@
 use tessera::indexed::{Factor, FactorIndex, LawBook, Program};
 
 #[test]
+fn learned_order_is_advisory_and_opening_is_charged_once() {
+    let load = |s| LawBook::load(s).unwrap().common_factor().unwrap();
+    let a = load(include_str!("../performance/factors/a.json"));
+    let b = load(include_str!("../performance/factors/b.json"));
+    let unit = Factor::unit();
+    let index = FactorIndex::new(&[&a, &b, &unit], 6).unwrap();
+    let mut router = index.router();
+    let p = Program::parse(
+        include_str!("../performance/factors/b.txt")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(router.learn(&p).unwrap());
+    assert!(!router.learn(&p).unwrap());
+    assert_eq!(router.ranking().next(), Some((&b, 1)));
+    assert_eq!(
+        router.discover(24, |_| Err("oracle".into())).unwrap_err(),
+        "oracle"
+    );
+    for line in include_str!("../performance/groups/first.txt").lines() {
+        let p = Program::parse(line).unwrap();
+        for budget in [0, 10, 11, 12, 16, 24] {
+            let mut seen = std::collections::HashSet::new();
+            let result = router
+                .discover(budget, |xs| {
+                    assert!(seen.insert(xs.to_owned()));
+                    p.reference(xs).map(|v| v[0])
+                })
+                .unwrap();
+            assert_eq!(result.observations, seen.len());
+            assert!(result.observations <= budget);
+            if budget == 24 {
+                assert!(result.fit.is_some());
+            }
+            if let Some(fit) = result.fit {
+                assert!(fit.law.matches(&p));
+            }
+        }
+    }
+}
+
+#[test]
 fn reused_systems_preserve_budget_errors_and_query_order() {
     let a = LawBook::load(include_str!("../performance/factors/a.json"))
         .unwrap()

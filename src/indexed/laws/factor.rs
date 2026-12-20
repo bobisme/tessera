@@ -1,7 +1,9 @@
 //! Learn a homogeneous divisor of symmetric pair interactions.
 use super::*;
 mod families;
+mod router;
 pub use families::FactorFamily;
+pub use router::FactorRouter;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Factor(Vec<i64>);
