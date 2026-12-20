@@ -10,6 +10,8 @@ In the [two-appointment example](weighted.md), set the price of extending the fi
 
 The second earliest time moves by the same amount as the first. One answer determines all four edits and both times.
 
+For independent groups and adaptive question counts, see [how many questions are needed?](interview.md).
+
 ```sh
 set -o pipefail
 cargo run -q --example weighted_repair -- --ties | mise x lean@4.36.0 -- lean -DwarningAsError=true --stdin

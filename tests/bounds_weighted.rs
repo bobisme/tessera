@@ -93,6 +93,10 @@ fn equal_prices_allow_several_optimal_schedules() {
     let result = p.weighted_repair(&[0], &policy).unwrap();
     let set = result.optima(&p, &[0], &policy).unwrap().unwrap();
     assert_eq!(set.question(), Some(Change(0)));
+    let interview = set.interview(0).unwrap();
+    assert_eq!(interview.bounds(), (1, 1));
+    assert_eq!(interview.blocks[0].choices.len(), 6);
+    assert_eq!(interview.blocks[0].spanning, [Change(0)]);
     assert_eq!(set.range(Change(0)).unwrap(), 1..=3);
     assert_eq!(set.range(Change(1)).unwrap(), 0..=2);
     assert_eq!(set.range(Output(1)).unwrap(), 6..=8);
@@ -194,6 +198,35 @@ fn compare_with_exhaustive_assignments_on_bounded_triangles() {
                     }
                 }
                 assert_eq!(set.question().is_none(), winners.len() == 1);
+                let interview = set.interview(1000).unwrap();
+                let fixed: Vec<_> = interview.blocks.iter().flat_map(|b| &b.spanning).collect();
+                let distinct: std::collections::BTreeSet<Vec<_>> = winners
+                    .iter()
+                    .map(|(y, e)| {
+                        fixed
+                            .iter()
+                            .map(|&&c| match c {
+                                Output(i) => i128::from(y[i]),
+                                Change(j) => i128::from(e[j]),
+                            })
+                            .collect()
+                    })
+                    .collect();
+                assert_eq!(distinct.len(), winners.len());
+                for block in &interview.blocks {
+                    for (left, _) in &winners {
+                        for (right, _) in &winners {
+                            let mixed = std::array::from_fn::<_, 3, _>(|i| {
+                                if block.choices.contains(&Output(i)) {
+                                    left[i]
+                                } else {
+                                    right[i]
+                                }
+                            });
+                            assert!(set.changes_for(&mixed).is_some());
+                        }
+                    }
+                }
                 for choice in (0..3).map(Output).chain((0..policy.len()).map(Change)) {
                     let values: std::collections::BTreeSet<_> = winners
                         .iter()
@@ -254,6 +287,11 @@ fn independent_ties_stay_compact() {
         .unwrap()
         .unwrap();
     assert_eq!(set.question(), Some(Choice::Change(0)));
+    let interview = set.interview(0).unwrap();
+    assert_eq!(interview.blocks.len(), 128);
+    assert_eq!(interview.bounds(), (128, 128));
+    assert_eq!(interview.branches_examined, 0);
+    assert!(interview.blocks.iter().all(|b| b.choices.len() == 3));
     let branch = set.select(Choice::Change(0), 1).unwrap();
     assert_eq!(branch.range(Choice::Change(1)).unwrap(), 0..=0);
     assert_eq!(branch.question(), Some(Choice::Change(2)));
@@ -383,6 +421,9 @@ fn lean_checks_joint_optimum_and_blocked_policy() {
         .unwrap()
         .unwrap();
     check(tied.lean().unwrap(), true);
+    let fixed = tied.interview(0).unwrap().blocks.remove(0).spanning;
+    check(tied.lean_questions(&fixed).unwrap(), true);
+    check(tied.lean_questions(&[]).unwrap(), false);
     let restricted = tied
         .select(tessera::bounds::Choice::Change(0), 2)
         .unwrap()

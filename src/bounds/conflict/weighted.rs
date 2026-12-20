@@ -6,7 +6,7 @@ use super::{
 use crate::bounds::BoundsProgram;
 use std::fmt::Write;
 mod optima;
-pub use optima::{Choice, Optima};
+pub use optima::{Choice, DecisionBlock, Interview, Optima};
 
 /// Only explicitly listed sides may change. Prices are positive and
 /// linear in the number of integer units relaxed.
