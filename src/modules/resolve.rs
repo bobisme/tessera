@@ -22,6 +22,8 @@ pub struct Binding {
 
 #[derive(Debug, Serialize)]
 pub struct Resolved {
+    #[serde(skip)]
+    pub(super) package_root: PathBuf,
     pub contracts: BTreeMap<String, Vec<super::ContractReference>>,
     pub module: Module,
     pub bindings: BTreeMap<String, Binding>,
@@ -231,6 +233,7 @@ impl Project {
         };
         let module = parse(file, &text)?;
         let mut resolved = Resolved {
+            package_root: root.to_owned(),
             contracts: BTreeMap::new(),
             module,
             bindings: BTreeMap::new(),

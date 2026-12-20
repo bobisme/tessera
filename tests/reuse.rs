@@ -38,6 +38,47 @@ impl Backend for &Recorder {
 const DAY: &str = include_str!("../examples/day1.tes");
 
 #[test]
+fn transitive_contract_edits_rebind_evidence_to_current_source() {
+    use std::fs;
+    use tessera::modules::{Project, Target};
+    let tmp = tempfile::tempdir().unwrap();
+    let file = |s: &str| tmp.path().join(s);
+    fs::write(file("api.tes"), "pub use leaf (prefix)").unwrap();
+    fs::write(
+        file("app.tes"),
+        "use api (prefix)\nmain(x)\n  spec\n    requires length x ≥ 5\n  ← prefix x",
+    )
+    .unwrap();
+    let recorder = Recorder::default();
+    let mut session = Session::new(&recorder);
+    let mut run = |min, k| {
+        fs::write(file("leaf.tes"),format!("pub prefix(xs)\n  spec\n    requires length xs ≥ {min}\n    ensures length result = {k}\n  ← xs → sort → take {k}")).unwrap();
+        let p = Project::load(file("app.tes")).unwrap();
+        let id = p
+            .verification_id(&Target {
+                module: p.workspace.entry.clone(),
+                definition: Some("main".into()),
+            })
+            .unwrap();
+        let graph = parse(&p.link().unwrap().source)?;
+        session.check_source(&graph, id)
+    };
+    let a = run(3, 3).unwrap();
+    assert!(a.checked > 0);
+    let b = run(4, 3).unwrap();
+    assert_ne!(a.source_id, b.source_id);
+    assert_eq!(b.checked, 0);
+    assert_eq!(a.checked, b.retained);
+    assert!(run(6, 3).unwrap_err().contains("cannot establish"));
+    let c = run(4, 4).unwrap();
+    assert_ne!(b.source_id, c.source_id);
+    assert!(!c.inactive.is_empty() && c.checked > 0);
+    let d = run(3, 3).unwrap();
+    assert_eq!(a.source_id, d.source_id);
+    assert!(d.restored > 0);
+}
+
+#[test]
 fn projections_recheck_bounds_and_reuse_universal_laws() {
     let recorder = Recorder::default();
     let mut session = Session::new(&recorder);

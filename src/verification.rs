@@ -324,6 +324,8 @@ pub struct Receipt {
 
 #[derive(Debug)]
 pub struct Report {
+    /// Source snapshot at which these theorem receipts were applied.
+    pub source_id: Option<blake3::Hash>,
     pub cached: usize,
     pub revision: usize,
     pub sites: Vec<Site>,
@@ -361,6 +363,12 @@ impl<B: Backend> Session<B> {
 
     pub fn check(&mut self, graph: &Graph) -> Result<Report, String> {
         self.verify(graph, graph.contract_sites())
+    }
+
+    pub fn check_source(&mut self, graph: &Graph, id: blake3::Hash) -> Result<Report, String> {
+        let mut report = self.check(graph)?;
+        report.source_id = Some(id);
+        Ok(report)
     }
 
     /// Certify supported templates before any caller or quota is known.
@@ -427,6 +435,7 @@ impl<B: Backend> Session<B> {
             .map(|n| (n.source, n.op.clone()))
             .collect();
         Ok(Report {
+            source_id: None,
             revision,
             sites,
             contracts,
@@ -524,6 +533,9 @@ impl fmt::Display for Claim {
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(id) = self.source_id {
+            writeln!(f, "Resolved source: {id}")?;
+        }
         writeln!(
             f,
             "Revision {}: {} operations, {} new or affected; {} prefix sites",

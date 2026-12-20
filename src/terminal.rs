@@ -490,6 +490,9 @@ impl Terminal {
             print!("{r}");
             return;
         }
+        if let Some(id) = r.source_id {
+            self.note(&format!("Resolved source: {id}"));
+        }
         println!(
             "{}  {}",
             self.heading(&format!("Revision {}", r.revision)),

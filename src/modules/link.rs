@@ -52,6 +52,39 @@ impl Linked {
 }
 
 impl Project {
+    /// Identify the resolved declarations used by a check. The statement
+    /// proved by Lean has its own key, independent of source locations.
+    pub fn verification_id(&self, start: &Target) -> Result<blake3::Hash, String> {
+        let mut hash = blake3::Hasher::new_derive_key("tessera resolved check v1");
+        let mut add = |bytes: &[u8]| {
+            hash.update(&(bytes.len() as u64).to_le_bytes());
+            hash.update(bytes);
+        };
+        add(start.module.as_os_str().as_encoded_bytes());
+        add(start.definition.as_deref().unwrap_or_default().as_bytes());
+        for target in self.reachable(start) {
+            let def = self
+                .definition(&target)
+                .ok_or("missing resolved definition")?;
+            let file = &self.files[&target.module];
+            add(target.module.as_os_str().as_encoded_bytes());
+            let package = &self.workspace.packages[&file.package_root];
+            add(package.edition.as_bytes());
+            add(package.name.as_bytes());
+            add(package.version.as_deref().unwrap_or_default().as_bytes());
+            add(&serde_json::to_vec(def).map_err(|e| e.to_string())?);
+            for r in &file.references[&def.name.text] {
+                add(r.target.module.as_os_str().as_encoded_bytes());
+                add(r
+                    .target
+                    .definition
+                    .as_deref()
+                    .unwrap_or_default()
+                    .as_bytes());
+            }
+        }
+        Ok(hash.finalize())
+    }
     /// Re-exports keep their defining module and declaration identity.
     pub fn public_definitions(&self) -> BTreeSet<Target> {
         self.files[&self.workspace.entry]

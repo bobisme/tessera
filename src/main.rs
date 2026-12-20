@@ -22,7 +22,7 @@ fn load(path: &str) -> Result<tessera::Graph, String> {
 fn check_sources(
     path: &str,
     require_entry: bool,
-    mut check: impl FnMut(&str, tessera::Graph, bool),
+    mut check: impl FnMut(&str, tessera::Graph, bool, blake3::Hash),
 ) -> Result<(), String> {
     use tessera::modules::{Project, Workspace};
     let file = std::path::Path::new(path);
@@ -30,7 +30,8 @@ fn check_sources(
     if !package && !Workspace::owns_file(file)? {
         let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
         if !tessera::modules::has_interface(&text) && !has_main(&text) {
-            check(path, load(path)?, true);
+            let graph = tessera::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+            check(path, graph, true, blake3::hash(text.as_bytes()));
             return Ok(());
         }
     }
@@ -109,7 +110,7 @@ fn check_sources(
             let graph = tessera::parse(&linked.source)
                 .map_err(|e| format!("{label}: {}", linked.diagnostic(e)))?;
             checked_entry |= selected;
-            check(&label, graph, selected);
+            check(&label, graph, selected, project.verification_id(&target)?);
         }
     }
     if !incomplete.is_empty() {
@@ -143,7 +144,7 @@ fn check(args: &[String]) -> Result<(), String> {
             "--find-failure" => find_failure = true,
             "--input" if input.is_none() => input = Some(args.next().ok_or(CHECK_USAGE)?),
             "--against" if reference.is_none() => {
-                reference = Some(load(args.next().ok_or(CHECK_USAGE)?)?)
+                reference = Some(args.next().ok_or(CHECK_USAGE)?.as_str())
             }
             path if !path.starts_with('-') => files.push(path.to_owned()),
             _ => return Err(CHECK_USAGE.into()),
@@ -155,15 +156,39 @@ fn check(args: &[String]) -> Result<(), String> {
     {
         return Err(CHECK_USAGE.into());
     }
-    let input = input.map(|s| read_input(s)).transpose()?;
+    let fixed_input = if !batch {
+        input.map(|s| read_input(s)).transpose()?
+    } else {
+        None
+    };
     let mut session = Session::new(worker::LeanBackend::persistent(fresh));
     let mut failures = 0;
     let ui = Terminal::stdout();
     let mut one = |path: &str| {
+        // A batch is a sequence of independent snapshots. Reload the
+        // comparison program and sample as well as the selected source.
+        let auxiliary = || -> Result<_, String> {
+            let sample = if batch {
+                input.map(|s| read_input(s)).transpose()?
+            } else {
+                None
+            };
+            Ok((reference.map(load).transpose()?, sample))
+        };
+        let (reference, sample) = match auxiliary() {
+            Ok(pair) => pair,
+            Err(e) => {
+                terminal::error(&e);
+                ui.status(true);
+                failures += 1;
+                return;
+            }
+        };
+        let input = sample.as_ref().or(fixed_input.as_ref());
         let result = check_sources(
             path,
             input.is_some() || reference.is_some() || find_failure,
-            |path, graph, selected| {
+            |path, graph, selected, source_id| {
                 ui.file(path);
                 let analysis = graph.analyze();
                 ui.analysis(&graph, &analysis);
@@ -178,7 +203,7 @@ fn check(args: &[String]) -> Result<(), String> {
                         }
                     }
                 }
-                if selected && let Some(xs) = &input {
+                if selected && let Some(xs) = input {
                     match graph.run_output(xs.clone(), false) {
                         Ok(value) => ui.sample(&value),
                         Err(e) => {
@@ -188,7 +213,7 @@ fn check(args: &[String]) -> Result<(), String> {
                     }
                 }
                 if selected && let Some(other) = &reference {
-                    match graph.compare(other, input.as_deref()) {
+                    match graph.compare(other, input.map(Vec::as_slice)) {
                         Ok(message) => ui.success(&message),
                         Err(e) => {
                             ui.failure(&e);
@@ -203,7 +228,7 @@ fn check(args: &[String]) -> Result<(), String> {
                     println!("{}", ui.plan(&graph));
                 }
                 if proof {
-                    match session.check(&graph) {
+                    match session.check_source(&graph, source_id) {
                         Ok(report) => {
                             ui.contract_proofs(&report);
                             if eligible {

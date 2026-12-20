@@ -78,6 +78,16 @@ Use `tessera plan` to compare the shared operations with an inline program.
 Higher-rank helpers and contracts on restricted input types still require
 additional compiler support.
 
+## Recheck after edits
+
+`tessera check --batch --explain-reuse` reads one path per line. Each
+request reloads its imports, sample file and `--against` program. The
+`Resolved source` digest identifies the selected definition and its
+reachable declarations, including signatures, contracts, package metadata
+and canonical origins. It stays stable across changes of working directory.
+A changed contract triggers fresh call checks. Lean can reuse a receipt
+when the newly derived theorem and checker environment still match.
+
 ## Git dependencies
 
 For a library published at the repository root, the dependency entry can

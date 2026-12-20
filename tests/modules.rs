@@ -476,6 +476,103 @@ fn check_package_includes_unimported_modules_and_excludes_nested_packages() {
 }
 
 #[test]
+fn batch_reloads_transitive_sources_samples_and_comparisons() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let leaf = root.join("leaf.tes");
+    let sample = root.join("sample");
+    let reference = root.join("reference.tes");
+    fs::write(&leaf, "pub apply(x) ← x → reverse").unwrap();
+    fs::write(&reference, "f(x) ← x → reverse").unwrap();
+    fs::write(&sample, "2 1").unwrap();
+    fs::write(root.join("api.tes"), "pub use leaf (apply)").unwrap();
+    fs::write(root.join("app.tes"), "use api (apply)\nmain(x) ← apply x").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(root)
+        .args([
+            "check",
+            "--batch",
+            "--input",
+            "sample",
+            "--against",
+            "reference.tes",
+            "--explain-reuse",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut request = || {
+        writeln!(child.stdin.as_mut().unwrap(), "app.tes\nreference.tes").unwrap();
+        let mut capture = String::new();
+        let mut at_marker = false;
+        loop {
+            let mut line = String::new();
+            assert_ne!(stdout.read_line(&mut line).unwrap(), 0, "{capture}");
+            if line.trim() == "reference.tes" {
+                at_marker = true;
+            }
+            if !at_marker {
+                capture.push_str(&line);
+            }
+            if at_marker && line.starts_with("Status:") {
+                break;
+            }
+        }
+        capture
+    };
+    let id = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("Resolved source:"))
+            .unwrap()
+            .to_owned()
+    };
+    let first = request();
+    assert!(
+        first.contains("[1, 2]") && first.contains("no difference"),
+        "{first}"
+    );
+    assert_eq!(id(&first), id(&request()));
+    fs::write(&leaf, "pub apply(x) ← x").unwrap();
+    let changed = request();
+    assert!(
+        changed.contains("Status: failed") && changed.contains("[2, 1]"),
+        "{changed}"
+    );
+    assert_ne!(id(&first), id(&changed));
+    fs::write(&sample, "3 4").unwrap();
+    fs::write(&reference, "f(x) ← x").unwrap();
+    let refreshed = request();
+    assert!(
+        refreshed.contains("no difference") && refreshed.contains("[3, 4]"),
+        "{refreshed}"
+    );
+    assert_eq!(id(&changed), id(&refreshed));
+    fs::write(
+        &leaf,
+        "pub apply(x)\n  spec\n    requires nonempty x\n  ← x",
+    )
+    .unwrap();
+    assert!(request().contains("Status: failed"));
+    fs::remove_file(&leaf).unwrap();
+    let missing = request();
+    assert!(
+        missing.contains("Status: failed") && !missing.contains("Resolved source:"),
+        "{missing}"
+    );
+    let output = child.wait_with_output().unwrap();
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        !output.status.success() && errors.contains("leaf"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn typed_imports_share_by_origin_and_validate_each_argument() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
