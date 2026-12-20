@@ -1262,7 +1262,7 @@ fn execute(
         "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n         --dictionary-source includes fingerprints; use only with public sources\n       tessera events check FILE"
     );
     let help = format!("{help}\n       tessera api-diff OLD NEW [--consumer PATH]");
-    let help = format!("{help}\n       tessera plan INTEGER.tes [--explain | --json]");
+    let help = format!("{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]");
     let help = format!(
         "{help}\n       tessera run INTEGER.tes [INPUT|-] --trace-out PATH\n       tessera trace check FILE [--salvage]"
     );
@@ -1414,7 +1414,15 @@ fn execute_source(
             _ => Err("unsupported command for composite graph".into()),
         };
     }
+    let timing = (args[0] == "plan" && args.get(2).is_some_and(|flag| flag == "--costs"))
+        .then(std::time::Instant::now);
     let graph = tessera::parse(source).map_err(&diagnostic)?;
+    if let Some(start) = timing {
+        return Ok(
+            serde_json::to_string_pretty(&graph.explain_costs(start.elapsed()))
+                .map_err(|e| e.to_string())?,
+        );
+    }
     let ui = Terminal::stdout();
     if args[0] == "certify" {
         let fresh = match args.get(2).map(String::as_str) {

@@ -2377,3 +2377,6 @@
 1797791343048273	tessera-dni	itc:AQ		item.move	bn-2nv	{"state":"doing"}	blake3:rBLtku3oYB1Qk6TUroJkwuk5ybSKiKVEXEAjGVpyPWk
 1797791343052662	tessera-dni	itc:AQ		item.assign	bn-2nv	{"action":"assign","agent":"tessera-dni"}	blake3:4jVEuwcQwBUk_Wg0GJ8xqoyuhEL4Mt5_uSk1q-OZRf0
 1797791609656799	tessera-dni	itc:AQ		item.move	bn-2nv	{"reason":"Verified the strict binary schedule shortcut on sparse orders up to 10000 readings, complete 64-component orders, Lean all-needed proof and malformed certificate rejection. 62 targeted release tests plus a mutation unit test passed.","state":"done"}	blake3:I4nD5ShwDUFf3rA075g9IfHxDiNTrbB3thYAJPg8urM
+1797791536752282	tessera-i5b	itc:AQ		item.move	bn-3jgj	{"state":"doing"}	blake3:GuH-UZR3sf5FNCyoYFFwZM7ttyw6X3mR_iTDLppO36Y
+1797791536756580	tessera-i5b	itc:AQ		item.assign	bn-3jgj	{"action":"assign","agent":"tessera-i5b"}	blake3:x2p3wSDVHkNAd1RHcmiaQYJNEcg4VKiUJFBuvZ4sHpA
+1797791745068012	tessera-i5b	itc:AQ		item.move	bn-3jgj	{"reason":"Bounded deterministic prefix search to 256 strict take sites including rejection; verified fallback and first failure across generated graphs. --costs separates optional parse/planning timings, unmeasured phases, modeled checks/reuse/indexes and proof obligations. Full offline tests, Clippy and fmt pass.","state":"done"}	blake3:71x8xpT6PspOI_R_Oz-v6fnncKmvCdbLfjzswJ6WwsY

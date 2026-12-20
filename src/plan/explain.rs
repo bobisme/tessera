@@ -1,15 +1,44 @@
 //! Static decisions for the optimized integer interpreter. No input is run.
-use super::{Graph, MAX_PREFIX, Op, lean};
+use super::{Graph, MAX_PREFIX, Op, PREFIX_BUDGET, lean};
 use serde::Serialize;
 use std::fmt;
 
 #[derive(Serialize)]
 pub struct Explanation {
     scope: &'static str,
+    planning: Planning,
     promises: Vec<String>,
     additional_assumptions: Vec<String>,
     steps: Vec<Step>,
     outputs: Vec<(String, usize)>,
+}
+
+#[derive(Serialize)]
+struct Planning {
+    prefix_budget: usize,
+    examined: usize,
+    first_skipped: Option<usize>,
+    selected_prefixes: usize,
+    modeled: Model,
+    measured: Option<Timings>,
+}
+
+#[derive(Default, Serialize)]
+struct Model {
+    count_index_builds: usize,
+    count_table_reuses: usize,
+    strict_take_checks: usize,
+    entry_contract_checks: usize,
+    prefix_proof_obligations: usize,
+}
+
+#[derive(Serialize)]
+struct Timings {
+    parse_and_lower_ns: u128,
+    use_counts_and_prefix_search_ns: u128,
+    native_compile_ns: Option<u128>,
+    proof_check_ns: Option<u128>,
+    execution_ns: Option<u128>,
 }
 
 #[derive(Serialize)]
@@ -50,9 +79,40 @@ impl Step {
 
 impl Graph {
     pub fn explain_plan(&self) -> Explanation {
+        self.explain_with_timing(None)
+    }
+
+    /// Caller measured parsing and lowering of this graph. Time only the
+    /// planner pass here, excluding construction and rendering of the report.
+    pub fn explain_costs(&self, parse_and_lower: std::time::Duration) -> Explanation {
+        self.explain_with_timing(Some(parse_and_lower))
+    }
+
+    fn explain_with_timing(&self, elapsed: Option<std::time::Duration>) -> Explanation {
+        let start = elapsed.map(|_| std::time::Instant::now());
         let uses = self.use_counts();
+        let search = self.prefix_search(&uses);
+        let measured = start.zip(elapsed).map(|(start, elapsed)| Timings {
+            parse_and_lower_ns: elapsed.as_nanos(),
+            use_counts_and_prefix_search_ns: start.elapsed().as_nanos(),
+            native_compile_ns: None,
+            proof_check_ns: None,
+            execution_ns: None,
+        });
+        let mut planning = Planning {
+            prefix_budget: PREFIX_BUDGET,
+            examined: search.examined,
+            first_skipped: search.first_skipped,
+            selected_prefixes: search.sites.len(),
+            modeled: Model {
+                entry_contract_checks: self.contracts.len(),
+                prefix_proof_obligations: search.sites.len(),
+                ..Model::default()
+            },
+            measured,
+        };
         let mut choices = vec![None; self.nodes.len() + 1];
-        for site in self.obligations() {
+        for site in search.sites {
             choices[site.producer] = Some((site.take, site.claim));
         }
         let mut steps = Vec::with_capacity(self.nodes.len());
@@ -73,6 +133,8 @@ impl Graph {
             match &node.op {
                 Op::Binary(_, rhs) => step.inputs.push(*rhs),
                 Op::Frequencies => {
+                    planning.modeled.count_index_builds += 1;
+                    planning.modeled.count_table_reuses += uses[slot].saturating_sub(1);
                     step.modeled_work =
                         "one input scan; build one first-seen count table for all uses"
                 }
@@ -86,10 +148,17 @@ impl Graph {
                     step.modeled_work = "one full scan; materialize the result"
                 }
                 Op::Take(k) => {
+                    planning.modeled.strict_take_checks += 1;
                     step.modeled_work = "check length and copy k elements on success";
                     step.guards
                         .push(format!("strict take: fail if fewer than {k} elements"));
-                    if node.source != 0 && choices[node.source].is_none() {
+                    if search.first_skipped.is_some_and(|first| slot >= first) {
+                        step.reject(
+                            "prefix search",
+                            "planning budget exhausted; retain reference producer",
+                            None,
+                        );
+                    } else if node.source != 0 && choices[node.source].is_none() {
                         let producer = &self.nodes[node.source - 1].op;
                         let ranked = matches!(producer, Op::KeysByCount { .. } | Op::Sort);
                         if ranked || matches!(producer, Op::Positive | Op::Reverse) {
@@ -151,6 +220,7 @@ impl Graph {
             steps.push(step);
         }
         Explanation {
+            planning,
             scope: "Optimized integer plan. Work is modeled; law names refer to models. No execution or proof check performed.",
             promises: self
                 .contracts
@@ -172,6 +242,29 @@ impl Graph {
 impl fmt::Display for Explanation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{}", self.scope)?;
+        let p = &self.planning;
+        writeln!(
+            f,
+            "Prefix search: {}/{} candidates examined, {} selected",
+            p.examined, p.prefix_budget, p.selected_prefixes
+        )?;
+        let m = &p.modeled;
+        writeln!(
+            f,
+            "Modeled successful path: {} count indexes, {} reuses, {} strict take checks, {} contract checks; {} prefix proof obligations",
+            m.count_index_builds,
+            m.count_table_reuses,
+            m.strict_take_checks,
+            m.entry_contract_checks,
+            m.prefix_proof_obligations
+        )?;
+        if let Some(t) = &p.measured {
+            writeln!(
+                f,
+                "Measured: parse and lower {} ns; use counts and prefix search {} ns",
+                t.parse_and_lower_ns, t.use_counts_and_prefix_search_ns
+            )?;
+        }
         for promise in &self.promises {
             writeln!(f, "Promise: {promise}")?;
         }

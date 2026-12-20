@@ -452,7 +452,14 @@ impl Terminal {
             return g.plan(false);
         }
         let mut out = self.heading("Execution plan");
-        let sites = g.obligations();
+        let (sites, skipped) = g.prefix_decisions();
+        if let Some(slot) = skipped {
+            write!(
+                out,
+                "\n     Prefix search budget exhausted; reference prefixes from %{slot}."
+            )
+            .unwrap();
+        }
         if sites.is_empty() {
             out.push_str("\n     Reference plan · no eligible prefix rewrite.");
         } else {

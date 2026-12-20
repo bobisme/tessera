@@ -17,6 +17,20 @@ fn cli_reports_the_same_choices_and_tie_witness() {
     };
     let text = run("--explain");
     let json: serde_json::Value = serde_json::from_str(&run("--json")).unwrap();
+    let timed: serde_json::Value = serde_json::from_str(&run("--costs")).unwrap();
+    let model = &timed["planning"]["modeled"];
+    assert_eq!(model["count_index_builds"], 1);
+    assert_eq!(model["count_table_reuses"], 1);
+    assert_eq!(model["strict_take_checks"], 2);
+    assert_eq!(model["prefix_proof_obligations"], 2);
+    assert_eq!(timed["steps"], json["steps"]);
+    assert!(json["planning"]["measured"].is_null());
+    let times = &timed["planning"]["measured"];
+    assert!(times["parse_and_lower_ns"].is_number());
+    assert!(times["use_counts_and_prefix_search_ns"].is_number());
+    for field in ["execution_ns", "native_compile_ns", "proof_check_ns"] {
+        assert_eq!(times.get(field), Some(&serde_json::Value::Null));
+    }
     let steps = json["steps"].as_array().unwrap();
     assert_eq!(steps[0]["uses"], 2);
     for i in [1, 4] {

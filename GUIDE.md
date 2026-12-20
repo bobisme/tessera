@@ -1081,6 +1081,7 @@ how much evidence was lost. See the [trace format and limits](notes/observabilit
 cargo run -- plan examples/day1.tes
 cargo run -- plan examples/day1.tes --explain
 cargo run -- plan examples/day1.tes --json
+cargo run -- plan examples/day1.tes --costs
 cargo run -- plan examples/day1.tes --lean
 cargo run -- check examples/prefixes.tes --input examples/prefixes.txt --explain-reuse
 ```
@@ -1092,6 +1093,17 @@ ranking would change the product of the first three keys on `[2,3,5,7]`
 from 30 to 105. Counterexamples illustrate rules independently of the
 program's declared domain. Planner cutoffs never change that domain.
 Work estimates describe traversals and buffers. Use `check` for proof evidence.
+
+Ordinary integer planning examines at most 256 strict `take` sites in graph
+order, charging rejected candidates too. Remaining sites keep their reference
+producers. This bound covers prefix search; counting uses and direct rank
+and distance dispatch still traverse the graph. No tuning runs automatically.
+`planning.modeled` counts work on a successful path, including construction
+and reuse of count tables and checks. Proof obligations count selected sites,
+even when a theorem can be reused. `--costs` additionally times parsing and
+lowering of the linked source, then use counting and prefix selection. These
+single measurements exclude linking and report formatting. Native compilation,
+proof checking and execution do not run here; their timings stay `null`.
 
 The [prefix example](examples/prefixes.tes) exercises four rules in one graph. When the only use of an intermediate vector is `take k`, `run` can avoid building the rest:
 
