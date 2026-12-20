@@ -75,6 +75,99 @@ fn grants() -> EffectGrants {
 }
 
 #[test]
+fn opaque_aliases_preserve_provider_order_and_scalar_coverage() {
+    let (dir, entry) = fixture(
+        r#"use bridge (Ticket, issue)
+use worker (fetch)
+main(enabled, path) : Bool × String → Ticket ←
+  if enabled then issue(fetch(path), fetch(path)) else issue("skip", "skip")"#,
+    );
+    fs::write(
+        dir.path().join("issuer.tes"),
+        "pub opaque type Receipt ← Receipt(String, String)\n\
+         pub make(a, b) : String × String → Receipt ← Receipt(a, b)",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("bridge.tes"),
+        "pub use issuer (Receipt as Ticket, make as issue)",
+    )
+    .unwrap();
+    let project = Project::load(&entry).unwrap();
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let policy = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+    let grants = grants();
+    for mode in [Mode::Optimized, Mode::Reference] {
+        let mut world = World::default();
+        let mut coverage =
+            OrderedScalarCoverage::new(&plan, mode, policy, Classification::Public).unwrap();
+        assert!(
+            coverage
+                .run(
+                    r#"[true, "path"]"#,
+                    true,
+                    &mut EffectBindings::new(&mut world, &grants, &grants, &grants)
+                )
+                .unwrap_err()
+                .to_string()
+                .contains("opaque")
+        );
+        assert!(world.events.is_empty());
+        for input in [r#"[false, "denied"]"#, r#"[true, "path"]"#] {
+            assert_eq!(
+                coverage
+                    .run(
+                        input,
+                        false,
+                        &mut EffectBindings::new(&mut world, &grants, &grants, &grants)
+                    )
+                    .unwrap()
+                    .0,
+                "⟨result: <opaque Receipt>⟩"
+            );
+        }
+        assert_eq!(
+            world.events,
+            vec![Event::Read("path".into()), Event::Read("path".into())]
+        );
+        let report = coverage.report();
+        assert_eq!(report.branch_arms.reached, 2);
+        assert_eq!(
+            report
+                .expression_sites
+                .iter()
+                .filter(|site| site.operation == "constructor")
+                .map(|site| site.counts.attempts.value)
+                .sum::<u64>(),
+            2
+        );
+        assert_eq!(
+            coverage
+                .run(
+                    r#"[true, "denied"]"#,
+                    false,
+                    &mut EffectBindings::new(&mut world, &grants, &grants, &grants)
+                )
+                .unwrap_err()
+                .class,
+            FailureClass::HostAbort
+        );
+        assert_eq!(world.events.last(), Some(&Event::Read("denied".into())));
+    }
+    fs::write(
+        &entry,
+        "use bridge (Ticket as Renamed)\nmain(path) : String → Renamed ← Renamed(path, path)",
+    )
+    .unwrap();
+    assert!(
+        Project::load(&entry)
+            .unwrap_err()
+            .contains("opaque type 'Receipt' is private")
+    );
+}
+
+#[test]
 fn plan_and_reference_preserve_committed_effects_and_first_failure() {
     use Event::*;
     let (_dir, entry) = fixture(APP);

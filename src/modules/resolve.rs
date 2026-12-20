@@ -91,7 +91,7 @@ pub struct Reference {
 pub(super) struct ReferenceError {
     pub line: usize,
     pub private: bool,
-    message: String,
+    pub(super) message: String,
 }
 
 impl From<ReferenceError> for String {
@@ -158,7 +158,17 @@ impl Resolved {
                         })
                         .collect::<Vec<_>>();
                     cycle.push(callee.to_owned());
-                    return Err(format!("recursive call cycle: {}", cycle.join(" → ")));
+                    let kind = if self
+                        .module
+                        .definitions
+                        .iter()
+                        .any(|d| d.name.text == callee && d.type_alias.is_some())
+                    {
+                        "unguarded type alias cycle"
+                    } else {
+                        "recursive call cycle"
+                    };
+                    return Err(format!("{kind}: {}", cycle.join(" → ")));
                 }
                 active.insert(callee, stack.len());
                 stack.push((callee, 0));
@@ -604,7 +614,7 @@ impl Project {
     fn test_references(&self, file: &Path, body: &[Fragment]) -> Result<Vec<Reference>, String> {
         crate::names::test_references(body)
             .iter()
-            .filter_map(|path| self.resolve_reference(&self.files[file], path).transpose())
+            .filter_map(|path| self.value_reference(&self.files[file], path).transpose())
             .collect::<Result<_, _>>()
             .map_err(Into::into)
     }
@@ -783,7 +793,7 @@ impl Project {
                 resolved.contracts.insert(def.name.text.clone(), refs);
             }
             let mut refs = vec![];
-            if let Some(alias) = &def.type_alias {
+            for alias in def.type_parts() {
                 for path in super::aliases::type_paths(alias) {
                     if resolved.bindings.contains_key(&path[0].text)
                         && let Some(reference) = self.resolve_reference(&resolved, &path)?
@@ -805,12 +815,14 @@ impl Project {
                                 reference.site.text
                             ));
                         }
-                        refs.push(reference);
+                        if def.variant.is_none() && declaration.unwrap().variant.is_none() {
+                            refs.push(reference);
+                        }
                     }
                 }
             }
             for path in crate::names::body_references(def) {
-                if let Some(mut reference) = self.resolve_reference(&resolved, &path)? {
+                if let Some(mut reference) = self.value_reference(&resolved, &path)? {
                     let target = &reference.target;
                     if (if target.module == resolved.module.file {
                         resolved
@@ -822,6 +834,7 @@ impl Project {
                         self.definition(target)
                     })
                     .is_some_and(|d| d.type_alias.is_some())
+                        && self.constructor(&resolved, target).is_none()
                     {
                         return Err(format!(
                             "{}: '{}' is a type alias, not a value",
@@ -844,6 +857,9 @@ impl Project {
         }
         self.files.insert(file.to_owned(), resolved);
         self.validate_public_types(file)?;
+        self.validate_variant_cycles(file)?;
+        self.validate_variant_payloads(file)?;
+        self.validate_public_variant_boundaries(file)?;
         stack.pop();
         Ok(())
     }

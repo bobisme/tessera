@@ -586,13 +586,23 @@ impl Project {
                         .collect(),
                     unresolved_callback: behavior.unknown.is_some(),
                     behavior,
-                    arity: definition.parameters.as_ref().map(Vec::len).or_else(|| {
-                        definition
-                            .signature
-                            .iter()
-                            .any(|part| part.text.contains('→'))
-                            .then_some(1)
-                    }),
+                    arity: self
+                        .constructor(
+                            file,
+                            &Target {
+                                module: file.module.file.clone(),
+                                definition: Some(name.into()),
+                            },
+                        )
+                        .map(|(_, case)| case.payload.len())
+                        .or_else(|| definition.parameters.as_ref().map(Vec::len))
+                        .or_else(|| {
+                            definition
+                                .signature
+                                .iter()
+                                .any(|part| part.text.contains('→'))
+                                .then_some(1)
+                        }),
                 },
             );
         }
@@ -688,7 +698,7 @@ impl Project {
                         end: clause.start + tokens[j].span.end,
                     })
                     .collect::<Vec<_>>();
-                if let Some(reference) = self.resolve_reference(file, &path)? {
+                if let Some(reference) = self.value_reference(file, &path)? {
                     calls.push(reference);
                 }
             }

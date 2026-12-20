@@ -163,17 +163,7 @@ impl Program {
     ) -> Result<Self, crate::ExecutionFailure> {
         let source = &crate::source::strip(&crate::modules::production_source(source))?;
         if scalars::recognized(source) {
-            let (graph, scalars) = scalars::Plan::parse_with_hosts(source, None, budget)?;
-            return Ok(Self {
-                circuit: None,
-                regions: None,
-                recurrences: None,
-                schedule: Schedule::new(&graph),
-                graph,
-                input: types::Input::default(),
-                arrays: None,
-                scalars: Some(scalars),
-            });
+            return Self::parse_linked_scalars(source, &Default::default(), budget);
         }
         if arrays::recognized(source) {
             let (graph, arrays) = arrays::Plan::parse(source)?;
@@ -200,6 +190,23 @@ impl Program {
             input,
             arrays: None,
             scalars: None,
+        })
+    }
+    pub(crate) fn parse_linked_scalars(
+        source: &str,
+        linked: &crate::modules::variants::LinkedTypes,
+        budget: FoldBudget,
+    ) -> Result<Self, crate::ExecutionFailure> {
+        let (graph, scalars) = scalars::Plan::parse_with_hosts(source, None, budget, linked)?;
+        Ok(Self {
+            circuit: None,
+            regions: None,
+            recurrences: None,
+            schedule: Schedule::new(&graph),
+            graph,
+            input: types::Input::default(),
+            arrays: None,
+            scalars: Some(scalars),
         })
     }
     pub fn reference(&self, xs: &[i64]) -> Result<String, String> {

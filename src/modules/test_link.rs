@@ -63,6 +63,9 @@ impl Project {
         let mut metadata = BTreeMap::new();
         for (target, id) in &ids {
             let def = self.definition(target).unwrap();
+            if def.is_type_declaration() {
+                return Err("nominal constructors are unsupported by the native test graph".into());
+            }
             let file = &target.module;
             let declaration = format!(
                 "{}:line {}: {}",

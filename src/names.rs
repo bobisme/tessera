@@ -215,6 +215,11 @@ fn after_pub(line: &[Token]) -> usize {
     usize::from(line.first().is_some_and(|t| t.text == "pub"))
 }
 
+fn opaque_type(line: &[Token]) -> bool {
+    matches!(&line[after_pub(line)..], [modifier, keyword, ..]
+        if modifier.text == "opaque" && keyword.text == "type")
+}
+
 fn blocks(toks: &[Vec<Token>], tree: &Tree<'_>) -> Vec<(Block, usize, usize)> {
     let top = |l: &Vec<Token>| l.first().is_some_and(|t| t.span.start == 0);
     // A flush line inside a parsed definition belongs to that scope. The
@@ -249,7 +254,7 @@ fn blocks(toks: &[Vec<Token>], tree: &Tree<'_>) -> Vec<(Block, usize, usize)> {
             .is_some_and(|l| !top(l));
         let kind = match line.get(h) {
             Some(t) if t.text == "use" => Block::Import,
-            Some(t) if t.text == "type" => Block::Type,
+            Some(t) if t.text == "type" || opaque_type(line) => Block::Type,
             Some(t) if matches!(t.text, "test" | "property") => Block::Test,
             Some(t) if h == 0 && matches!(t.text, "requires" | "ensures") && !arrow => {
                 Block::Header
@@ -334,6 +339,15 @@ fn constructors<'a>(lines: &[Vec<Token<'a>>]) -> Vec<Token<'a>> {
             seen_arrow = true;
         }
         prev = t.text;
+    }
+    if let [only] = out.as_slice()
+        && !opaque_type(&lines[0])
+        && !lines.iter().any(|line| {
+            line.windows(2)
+                .any(|pair| pair[0].span == only.span && pair[1].text == "(")
+        })
+    {
+        out.clear();
     }
     out
 }
@@ -465,11 +479,22 @@ fn analyze(
                 }
             }
             Block::Type => {
-                if let Some(t) = line.get(h + 1).filter(|t| name(t)) {
+                let opaque = opaque_type(line);
+                let type_name = line.get(h + 1 + usize::from(opaque)).filter(|t| name(t));
+                if let Some(t) = type_name {
                     global((&mut symbols, &mut globals), t, Kind::Type, public);
                 }
                 for t in constructors(&toks[start..end]) {
-                    global((&mut symbols, &mut globals), &t, Kind::Constructor, public);
+                    if type_name.is_some_and(|name| name.text == t.text) {
+                        symbols[globals[t.text]].references.push(t.span);
+                    } else {
+                        global(
+                            (&mut symbols, &mut globals),
+                            &t,
+                            Kind::Constructor,
+                            public && !opaque,
+                        );
+                    }
                 }
             }
             _ => {}
@@ -507,7 +532,7 @@ fn analyze(
             Block::Type => {
                 let first_param = symbols.len();
                 let declared: HashSet<Span> = constructors(lines).iter().map(|t| t.span).collect();
-                let h = after_pub(line) + 1;
+                let h = after_pub(line) + 1 + usize::from(opaque_type(line));
                 let mut params: HashMap<&str, usize> = HashMap::new();
                 for t in line.iter().skip(h + 1).take_while(|t| t.text != "←") {
                     if lower(t) {

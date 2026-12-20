@@ -107,6 +107,26 @@ unexported(xs) ← xs
 }
 
 #[test]
+fn opaque_constructor_renames_remain_private_in_doc_consumers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "api.tes",
+        r#"## ```tes compile-fail private
+## use package (UserId as Alias)
+## test "cannot construct an opaque type through an alias"
+##   assert Alias(1) = Alias(1)
+## ```
+pub opaque type UserId ← UserId(Int)
+"#,
+    );
+    let output = report(&cli(root, &["test", "--doc", "api.tes", "--json"]), true);
+    assert_eq!(output["passed"], 1);
+    assert_eq!(output["cases"][0]["diagnostic"], "private");
+}
+
+#[test]
 fn diagnostics_are_phase_specific_and_withhold_values_and_source() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

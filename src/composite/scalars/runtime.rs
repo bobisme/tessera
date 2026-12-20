@@ -26,6 +26,22 @@ impl fmt::Display for IoError {
     }
 }
 
+/// The module path identifies the resolved package instance, including the
+/// locked checkout for Git packages; the snapshot distinguishes overlays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Nominal {
+    pub module: std::path::PathBuf,
+    pub name: String,
+    pub snapshot: [u8; 32],
+    pub opaque: bool,
+}
+
+impl fmt::Display for Nominal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}@{}", self.name, self.module.display())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Int(Option<(i64, i64)>),
@@ -45,6 +61,7 @@ pub(super) enum Kind {
     Utf8Result,
     IoTextResult,
     IoUnitResult,
+    Nominal(Nominal),
 }
 
 impl Kind {
@@ -74,7 +91,19 @@ impl Kind {
                 | Self::Utf8Result
                 | Self::IoTextResult
                 | Self::IoUnitResult
+                | Self::Nominal(_)
         )
+    }
+
+    pub(super) fn contains_nominal(&self) -> bool {
+        match self {
+            Self::Nominal(_) => true,
+            Self::Seq(element) | Self::Set(element) => element.contains_nominal(),
+            Self::Map(key, value) => key.contains_nominal() || value.contains_nominal(),
+            Self::Tuple(items) => items.iter().any(Self::contains_nominal),
+            Self::Record(fields) => fields.iter().any(|(_, ty)| ty.contains_nominal()),
+            _ => false,
+        }
     }
 
     fn type_argument(&self) -> String {
@@ -126,6 +155,7 @@ impl fmt::Display for Kind {
             Self::Utf8Result => f.write_str("Result String Utf8Error"),
             Self::IoTextResult => f.write_str("Result String IOError"),
             Self::IoUnitResult => f.write_str("Result Unit IOError"),
+            Self::Nominal(id) => id.fmt(f),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
@@ -154,6 +184,7 @@ pub(crate) enum Scalar {
     IoUnitResult(Result<(), IoError>),
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
+    Variant(Nominal, Arc<str>, Arc<[Scalar]>),
 }
 
 impl Scalar {
@@ -233,6 +264,20 @@ impl fmt::Display for Scalar {
             }
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
+            Self::Variant(id, _, _) if id.opaque => {
+                write!(f, "<opaque {}>", id.name)
+            }
+            Self::Variant(_, case, items) => {
+                f.write_str(case)?;
+                f.write_str("(")?;
+                for (i, item) in items.iter().enumerate() {
+                    if i != 0 {
+                        f.write_str(", ")?;
+                    }
+                    item.fmt(f)?;
+                }
+                f.write_str(")")
+            }
         }
     }
 }

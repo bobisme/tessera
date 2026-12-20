@@ -234,7 +234,7 @@ fn check_entry(
         .iter()
         .filter_map(|target| {
             let def = project.definition(target)?;
-            def.is_hole().then(|| {
+            (def.is_hole() && !project.has_host_provider(target)).then(|| {
                 format!(
                     "{}::{}",
                     relative_module(project, &target.module).display(),
@@ -347,8 +347,10 @@ fn entry_graph(
     definition: &tessera::modules::Definition,
 ) -> Result<Graph, String> {
     let linked = project.link_definition(file, definition)?;
-    if !tessera::report_header(&linked.source)
-        && tessera::composite::Program::uses_extensions(&linked.source)
+    if linked.has_nominal_types()
+        || linked.ordered_plan()?.is_some()
+        || !tessera::report_header(&linked.source)
+            && tessera::composite::Program::uses_extensions(&linked.source)
     {
         return Err("the composite frontend has no CI Lean proof support".into());
     }

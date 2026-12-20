@@ -2,6 +2,7 @@ use super::composite::scalars::{Block, ScalarOp, TextOp, Unary};
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 use crate::modules::HostOp;
+use crate::modules::variants::LinkedTypes;
 #[cfg(test)]
 use crate::parse;
 use crate::products::Layout;
@@ -68,6 +69,7 @@ struct Parser<'a> {
     scalars: Option<usize>,
     scalar_ops: Vec<ScalarOp>,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
+    linked_types: Option<&'a LinkedTypes>,
     test: Option<testing::Lowering<'a>>,
 }
 
@@ -146,8 +148,15 @@ pub(crate) fn lower_scalars(
     source: &str,
     arity: usize,
     hosts: Option<&BTreeMap<String, HostOp>>,
+    linked: &LinkedTypes,
 ) -> Result<(Graph, Vec<ScalarOp>), String> {
-    let parser = lower_with_calls(source, true, None, Some(arity), None, false, hosts)?;
+    let (mut parser, header) = tokens(source, true, None, Some(arity))?;
+    if !header.is_empty() {
+        return Err("contracts are not supported for scalar programs".into());
+    }
+    parser.hosts = hosts;
+    parser.linked_types = Some(linked);
+    parser.program()?;
     Ok((parser.graph, parser.scalar_ops))
 }
 
@@ -271,6 +280,7 @@ fn tokens(
         scalars,
         scalar_ops: vec![],
         hosts: None,
+        linked_types: None,
         test: None,
     };
     Ok((parser, header))
@@ -381,7 +391,9 @@ impl<'a> Parser<'a> {
                 return self.call(name, input, span);
             }
         }
-        let explicit = arity - usize::from(flowing.is_some());
+        let explicit = arity
+            .checked_sub(usize::from(flowing.is_some()))
+            .ok_or_else(|| format!("line {}: {name} takes no arguments", span.line))?;
         if !self.eat("(") {
             return Err(format!(
                 "line {}: expected {explicit} arguments in parentheses",
@@ -513,6 +525,72 @@ impl<'a> Parser<'a> {
             .collect();
         self.array_failure = Some(failure);
         Err(message)
+    }
+
+    fn constructor_call(
+        &mut self,
+        name: &str,
+        flowing: Option<Operand>,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
+        let ctor = self.linked_types.unwrap().constructors[name].clone();
+        let arity = ctor.payload.len();
+        let explicit = arity
+            .checked_sub(usize::from(flowing.is_some()))
+            .ok_or_else(|| format!("line {}: {} takes no arguments", span.line, ctor.case))?;
+        let mut args = Vec::with_capacity(arity);
+        if self.eat("(") {
+            for i in 0..explicit {
+                if i != 0 {
+                    self.expect(",")?;
+                }
+                args.push(self.pipeline()?);
+            }
+            self.expect(")")?;
+        } else if explicit == 1 {
+            args.push(self.atom()?);
+        } else if explicit != 0 {
+            return Err(format!(
+                "line {}: {} expects {arity} arguments",
+                span.line, ctor.case
+            ));
+        }
+        args.extend(flowing);
+        let args = self.ascribe_arguments(args, &ctor.payload, &span)?;
+        let slots = args
+            .into_iter()
+            .map(|arg| arg.slot(span.line))
+            .collect::<Result<_, _>>()?;
+        self.scalar(Operand::Slot(0), ScalarOp::Construct(ctor, slots), span)
+    }
+
+    fn ascribe_arguments(
+        &mut self,
+        args: Vec<Operand>,
+        types: &[String],
+        span: &SourceSpan,
+    ) -> Result<Vec<Operand>, String> {
+        if args.len() != types.len() {
+            return Err(format!(
+                "line {}: expected {} arguments",
+                span.line,
+                types.len()
+            ));
+        }
+        args.into_iter()
+            .zip(types)
+            .map(|(arg, ty)| self.ascribe(arg, ty, span))
+            .collect()
+    }
+
+    fn ascribe(&mut self, value: Operand, ty: &str, span: &SourceSpan) -> Result<Operand, String> {
+        let value = self.scalar_value(value, span)?;
+        self.scalar(value, ScalarOp::Ascribe(ty.into()), span.clone())
+    }
+
+    fn is_constructor(&self, name: &str) -> bool {
+        self.linked_types
+            .is_some_and(|linked| linked.constructors.contains_key(name))
     }
 
     fn lazy_block(
@@ -988,6 +1066,8 @@ impl<'a> Parser<'a> {
                 self.test_atom_call(name, self.token_span(start))?
             } else if self.array_parameters.contains_key(name) {
                 self.array_helper_call(name, None, start)?
+            } else if self.is_constructor(name) {
+                self.constructor_call(name, None, self.token_span(start))?
             } else if self.scalar_parameters.contains_key(name) {
                 self.scalar_helper_call(name, None, self.token_span(start))?
             } else if self.scalars.is_some()
@@ -1183,6 +1263,10 @@ impl<'a> Parser<'a> {
                         }
                     }
                     id = self.array_helper_call(name, Some((id, input)), start)?;
+                    continue;
+                }
+                name if self.is_constructor(name) => {
+                    id = self.constructor_call(name, Some(id), self.token_span(start))?;
                     continue;
                 }
                 name if self.scalar_parameters.contains_key(name) => {
@@ -1491,6 +1575,26 @@ impl<'a> Parser<'a> {
             .get(name)
             .ok_or_else(|| format!("line {line}: unknown stage {name}"))?;
         let before = self.graph.nodes.len();
+        let typed = self
+            .linked_types
+            .and_then(|linked| linked.helpers.get(name))
+            .cloned();
+        let bound = if let Some((types, _)) = &typed {
+            let args = if multiple {
+                let Operand::Product(id) = arg else {
+                    unreachable!()
+                };
+                let Product::Tuple(args) = &self.products[id] else {
+                    unreachable!()
+                };
+                args.clone()
+            } else {
+                vec![arg]
+            };
+            Some(self.ascribe_arguments(args, types, &site)?)
+        } else {
+            None
+        };
         let saved = (self.pos, std::mem::take(&mut self.names), self.implicit);
         let scope = (std::mem::take(&mut self.options), self.function);
         self.function = function;
@@ -1501,7 +1605,7 @@ impl<'a> Parser<'a> {
             expansion = Some(origins.call(site.clone(), None));
             origins.parent = expansion;
         }
-        let previous_call = self.graph.call_span.replace(site);
+        let previous_call = self.graph.call_span.replace(site.clone());
         let header = self.tokens[start - 1].1;
         if let (Some(p), Operand::Slot(arg)) = (param, arg) {
             self.graph.names.push((p.into(), header, arg));
@@ -1517,16 +1621,23 @@ impl<'a> Parser<'a> {
                 .array_parameters
                 .get(name)
                 .unwrap_or_else(|| &self.scalar_parameters[name]);
-            self.names
-                .extend(params.iter().copied().zip(args.iter().copied()));
+            self.names.extend(
+                params
+                    .iter()
+                    .copied()
+                    .zip(bound.as_deref().unwrap_or(args).iter().copied()),
+            );
             self.implicit = None;
             while self.binding_head() {
                 self.binding()?;
             }
         } else {
-            self.bind(param, arg)?;
+            self.bind(param, bound.as_ref().map_or(arg, |args| args[0]))?;
         }
-        let result = self.pipeline()?;
+        let mut result = self.pipeline()?;
+        if let Some((_, ty)) = &typed {
+            result = self.ascribe(result, ty, &site)?;
+        }
         if let Some(origins) = &mut self.graph.observation_origins {
             origins.parent = origins.calls[expansion.unwrap()].parent;
         }
@@ -1621,7 +1732,13 @@ impl<'a> Parser<'a> {
                 break (name, param, params, line);
             }
             if nullary {
-                return Err(format!("line {line}: nullary helpers are unsupported"));
+                if !self
+                    .linked_types
+                    .is_some_and(|linked| linked.helpers.contains_key(name))
+                {
+                    return Err(format!("line {line}: nullary helpers are unsupported"));
+                }
+                self.scalar_parameters.insert(name, vec![]);
             }
             if self.array_parameters.contains_key(name) {
                 // Indexed above, separately from untyped higher-order helpers.

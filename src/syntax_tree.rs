@@ -483,7 +483,9 @@ impl Parser<'_> {
         if self.peek() == "pub" {
             children.push(self.leaf());
         }
-        if matches!(self.peek(), "use" | "type" | "test" | "property") {
+        if matches!(self.peek(), "use" | "type" | "test" | "property")
+            || self.peek() == "opaque" && self.peek_at(1) == "type"
+        {
             self.end = lines.last().unwrap().end;
             children.extend(self.rest());
             return Ok(self.branch(NodeKind::Declaration, children));

@@ -88,6 +88,10 @@ pub struct Definition {
     pub body: Vec<Fragment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub type_alias: Option<Fragment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<super::variants::Variant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) constructor_of: Option<String>,
 }
 
 impl Definition {
@@ -387,6 +391,8 @@ fn definition(
         arrow,
         body,
         type_alias: None,
+        variant: None,
+        constructor_of: None,
     })
 }
 
@@ -521,7 +527,16 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
         while i < lines.len() && lines[i].column > 0 {
             i += 1;
         }
-        if head.keyword("type") {
+        let original_head = head;
+        let opaque = head.keyword("opaque") && head.rest.split_whitespace().next() == Some("type");
+        if !opaque {
+            head = original_head;
+        }
+        let type_declaration = head.keyword("type");
+        if opaque && !public {
+            return Err(head.error("expected 'pub opaque type'"));
+        }
+        if type_declaration {
             let name = head.name()?;
             let arrow = head
                 .token("←")
@@ -530,7 +545,30 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
             if alias.text.is_empty() || i > start {
                 return Err(head.error("expected a single-line structural alias body"));
             }
-            crate::products::parse_type(&alias.text).map_err(|e| head.error(&e))?;
+            let variant = super::variants::parse(&alias, opaque).map_err(|e| head.error(&e))?;
+            if variant.is_none() {
+                crate::products::parse_type(&alias.text).map_err(|e| head.error(&e))?;
+            }
+            let constructors = variant
+                .iter()
+                .flat_map(|v| &v.cases)
+                .filter(|case| case.name.text != name.text)
+                .map(|case| Definition {
+                    public: public && !opaque,
+                    name: case.name.clone(),
+                    parameters: None,
+                    docs: vec![],
+                    signature: vec![],
+                    effects: None,
+                    spec: None,
+                    clauses: vec![],
+                    arrow: arrow.clone(),
+                    body: vec![],
+                    type_alias: None,
+                    variant: None,
+                    constructor_of: Some(name.text.clone()),
+                })
+                .collect::<Vec<_>>();
             module.definitions.push(Definition {
                 public,
                 name,
@@ -543,7 +581,10 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 arrow,
                 body: vec![],
                 type_alias: Some(alias),
+                variant,
+                constructor_of: None,
             });
+            module.definitions.extend(constructors);
             continue;
         }
         module.definitions.push(definition(

@@ -1,5 +1,6 @@
 //! Type-check scalar slots lowered by the pipeline parser.
 use super::{Graph, Op, parser, stages::Stage, types};
+use crate::modules::variants::{Constructor, LinkedTypes};
 use crate::modules::{Capability, EffectBindings, HostOp, ProviderError};
 use crate::observe::{
     Progress,
@@ -7,6 +8,7 @@ use crate::observe::{
 };
 use crate::products::{self, Layout};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
+pub(crate) use runtime::Nominal;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
@@ -27,17 +29,17 @@ pub(crate) use text::TextOp;
 
 impl Kind {
     fn parse(text: &str) -> Option<Self> {
-        Self::parse_at(text, 0)
+        Self::parse_at(text, 0, &BTreeMap::new())
     }
 
-    fn parse_at(text: &str, depth: usize) -> Option<Self> {
+    fn parse_at(text: &str, depth: usize, names: &BTreeMap<String, Nominal>) -> Option<Self> {
         if depth >= 96 {
             return None;
         }
         let text = text.trim();
         if text.starts_with(['(', '⟨']) {
             return Self::from_layout(&products::parse_type_with_unit(text, true).ok()?, |ty| {
-                Self::parse_at(ty, depth + 1)
+                Self::parse_at(ty, depth + 1, names)
             });
         }
         Some(match text {
@@ -53,9 +55,11 @@ impl Kind {
             ty if ty.split_whitespace().eq(["Result", "String", "IOError"]) => Self::IoTextResult,
             ty if ty.split_whitespace().eq(["Result", "Unit", "IOError"]) => Self::IoUnitResult,
             ty => {
-                return types::interval(ty)
-                    .map(|range| Self::Int(Some(range)))
-                    .or_else(|| Self::parse_collection(ty, depth));
+                return names.get(ty).cloned().map(Self::Nominal).or_else(|| {
+                    types::interval(ty)
+                        .map(|range| Self::Int(Some(range)))
+                        .or_else(|| Self::parse_collection(ty, depth, names))
+                });
             }
         })
     }
@@ -166,6 +170,12 @@ impl Kind {
             Err(format!("{operation} needs scalar Bool, got {self}"))
         }
     }
+}
+
+pub(crate) fn validate_type(text: &str, names: &BTreeMap<String, Nominal>) -> Result<(), String> {
+    Kind::parse_at(text, 0, names)
+        .ok_or_else(|| format!("unsupported or unknown scalar type '{text}'"))?
+        .check_table_keys()
 }
 
 fn product_value<T, V>(
@@ -339,6 +349,8 @@ pub(crate) enum ScalarOp {
     Constant(Scalar, Option<f32>),
     Collection(Vec<usize>),
     Product(Layout<usize>, Vec<usize>),
+    Construct(Constructor, Vec<usize>),
+    Ascribe(String),
     Field(String),
     Unary(Unary),
     Binary(Binary, usize),
@@ -442,9 +454,9 @@ impl ScalarOp {
             _ => {}
         }
         let (elements, links) = match self {
-            Self::Collection(elements) | Self::Product(_, elements) => {
-                (elements.as_slice(), &[][..])
-            }
+            Self::Collection(elements)
+            | Self::Product(_, elements)
+            | Self::Construct(_, elements) => (elements.as_slice(), &[][..]),
             Self::Chain(links) => (&[][..], links.as_slice()),
             _ => (&[][..], &[][..]),
         };
@@ -461,6 +473,7 @@ impl ScalarOp {
         slots: &[Kind],
         inputs: &[Kind],
         hint: Option<&Kind>,
+        names: &BTreeMap<String, Nominal>,
     ) -> Result<Kind, String> {
         Ok(match *self {
             Self::Argument(i) => inputs[i].clone(),
@@ -478,7 +491,8 @@ impl ScalarOp {
                 | Scalar::Set(_)
                 | Scalar::Dense { .. }
                 | Scalar::Record(_)
-                | Scalar::Tuple(_),
+                | Scalar::Tuple(_)
+                | Scalar::Variant(..),
                 _,
             ) => {
                 unreachable!("collection literal has its own operation")
@@ -489,6 +503,16 @@ impl ScalarOp {
             Self::Collection(ref elements) => collections::literal_kind(elements, slots, hint)?,
             Self::Product(ref layout, _) => {
                 Kind::from_layout(layout, |&id| Some(slots[id].clone())).unwrap()
+            }
+            Self::Construct(ref ctor, _) => Kind::Nominal(ctor.nominal.clone()),
+            Self::Ascribe(ref ty) => {
+                let expected = Kind::parse_at(ty, 0, names)
+                    .ok_or_else(|| format!("unsupported scalar type '{ty}'"))?;
+                expected.check_table_keys()?;
+                if !expected.accepts(&slots[src]) {
+                    return Err(format!("expected {expected}, got {}", slots[src]));
+                }
+                expected
             }
             Self::Field(ref key) => slots[src]
                 .field(key)
@@ -541,6 +565,8 @@ impl ScalarOp {
         match self {
             Self::Argument(_) => "input",
             Self::Constant(..) | Self::Collection(_) | Self::Product(..) => "literal",
+            Self::Construct(..) => "constructor",
+            Self::Ascribe(_) => "type ascription",
             Self::Field(_) => "projection",
             Self::Unary(op) => op.name(),
             Self::Binary(op, _) => op.name(),
@@ -676,7 +702,11 @@ fn specialize_real_literal(id: usize, uses: &[usize], steps: &mut [Step], slots:
     }
 }
 
-fn collection_contexts(steps: &[Step], hints: &mut [Option<Kind>]) {
+fn collection_contexts(
+    steps: &[Step],
+    hints: &mut [Option<Kind>],
+    names: &BTreeMap<String, Nominal>,
+) {
     for (i, step) in steps.iter().enumerate().rev() {
         let hint = hints[i + 1].clone();
         let mut set = |id: usize, hint: Option<Kind>| {
@@ -685,6 +715,34 @@ fn collection_contexts(steps: &[Step], hints: &mut [Option<Kind>]) {
             }
         };
         match &step.op {
+            ScalarOp::Ascribe(ty) => set(step.src, Kind::parse_at(ty, 0, names)),
+            ScalarOp::Product(layout, _) => {
+                fn propagate(
+                    layout: &Layout<usize>,
+                    kind: &Kind,
+                    set: &mut impl FnMut(usize, Option<Kind>),
+                ) {
+                    match (layout, kind) {
+                        (Layout::Leaf(id), kind) => set(*id, Some(kind.clone())),
+                        (Layout::Tuple(items), Kind::Tuple(kinds)) => {
+                            for (item, kind) in items.iter().zip(kinds.iter()) {
+                                propagate(item, kind, set);
+                            }
+                        }
+                        (Layout::Record(fields), Kind::Record(kinds)) => {
+                            for ((label, item), (key, kind)) in fields.iter().zip(kinds.iter()) {
+                                if label == key {
+                                    propagate(item, kind, set);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(hint) = hint {
+                    propagate(layout, &hint, &mut set);
+                }
+            }
             ScalarOp::Collection(elements) => {
                 if let Some(el) = hint.as_ref().and_then(Kind::element) {
                     for &id in elements {
@@ -742,7 +800,9 @@ impl Plan {
         source: &str,
         hosts: Option<&BTreeMap<String, HostOp>>,
         budget: FoldBudget,
+        linked: &LinkedTypes,
     ) -> Result<(Graph, Self), String> {
+        let parse = |ty: &str| Kind::parse_at(ty, 0, &linked.names);
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
         let (args, ret) = sig
             .split_once('→')
@@ -752,7 +812,7 @@ impl Plan {
         } else {
             products::split(args, '×')
                 .map(|arg| {
-                    let kind = Kind::parse(arg)
+                    let kind = parse(arg)
                         .ok_or_else(|| format!("expected scalar input type, got {arg}"))?;
                     kind.check_table_keys()?;
                     Ok(kind)
@@ -775,8 +835,12 @@ impl Plan {
                 "line {line}: signature must name the entry function"
             ));
         }
-        let (mut graph, ops) =
-            parser::lower_scalars(&format!("{}{body}", "\n".repeat(line)), inputs.len(), hosts)?;
+        let (mut graph, ops) = parser::lower_scalars(
+            &format!("{}{body}", "\n".repeat(line)),
+            inputs.len(),
+            hosts,
+            linked,
+        )?;
         graph.set_source_spans(source);
         let mut uses = vec![0; graph.nodes.len() + 1];
         for id in graph
@@ -830,16 +894,23 @@ impl Plan {
         let expected = crate::products::parse_type_with_unit(ret, true)?;
         let mut hints = vec![None; steps.len() + 1];
         layout.matches_subtrees(&expected, &mut |id, ty| {
-            hints[*id] = Kind::from_layout(ty, |ty| Kind::parse(ty));
+            hints[*id] = Kind::from_layout(ty, |ty| parse(ty));
             true
         });
-        collection_contexts(&steps, &mut hints);
+        collection_contexts(&steps, &mut hints, &linked.names);
         let mut slots = vec![inputs.first().cloned().unwrap_or(Kind::Unit)];
         for i in 0..steps.len() {
             let (previous, current) = steps.split_at_mut(i);
             let Step {
                 src, ref op, line, ..
             } = current[0];
+            if let ScalarOp::Ascribe(ty) = op {
+                match parse(ty) {
+                    Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
+                    Some(Kind::Real) => specialize_real_literal(src, &uses, previous, &mut slots),
+                    _ => {}
+                }
+            }
             let pair = match op {
                 ScalarOp::Binary(op, rhs) if !matches!(op, Binary::Quotient) => Some((src, *rhs)),
                 ScalarOp::Select { arms, .. } => Some((arms[0].result, arms[1].result)),
@@ -869,7 +940,7 @@ impl Plan {
                 }
             }
             slots.push(
-                op.kind(src, &slots, &inputs, hints[i + 1].as_ref())
+                op.kind(src, &slots, &inputs, hints[i + 1].as_ref(), &linked.names)
                     .map_err(|e| format!("line {line}: {e}"))?,
             );
         }
@@ -878,7 +949,7 @@ impl Plan {
         let mut output_kinds = Vec::new();
         if !layout.matches_subtrees(&expected, &mut |id, ty| {
             let field = leaves.next();
-            let Some(expected) = Kind::from_layout(ty, |ty| Kind::parse(ty)) else {
+            let Some(expected) = Kind::from_layout(ty, |ty| parse(ty)) else {
                 let ty = ty.label(&|ty| ty.to_string());
                 error = Some(format!(
                     "line {line}: expected scalar output type, got {ty}"
@@ -1106,6 +1177,13 @@ impl Plan {
         match &step.op {
             ScalarOp::Argument(index) => Ok(run.inputs[*index].clone()),
             ScalarOp::Constant(x, _) => Ok(x.clone()),
+            ScalarOp::Ascribe(_) => collections::check_value(&values[step.src], &self.slots[i + 1])
+                .map(|()| values[step.src].clone()),
+            ScalarOp::Construct(ctor, args) => Ok(Scalar::Variant(
+                ctor.nominal.clone(),
+                ctor.case.as_str().into(),
+                args.iter().map(|&id| values[id].clone()).collect(),
+            )),
             ScalarOp::Collection(elements) => collections::literal(
                 elements.iter().map(|&id| values[id].clone()).collect(),
                 &self.slots[i + 1],
@@ -1235,6 +1313,7 @@ impl Plan {
                 ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
                 ScalarOp::Text(TextOp::ErrorOffset, _) => FailureClass::Precondition,
                 ScalarOp::Collection(_)
+                | ScalarOp::Ascribe(_)
                 | ScalarOp::Text(
                     TextOp::Stack
                     | TextOp::Filter
@@ -1306,6 +1385,16 @@ impl Plan {
         entry: bool,
         mut record: impl FnMut(ScalarEvent),
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        if inspect
+            && self
+                .steps
+                .iter()
+                .any(|step| matches!(&step.op, ScalarOp::Construct(ctor, _) if ctor.nominal.opaque))
+        {
+            return Err(
+                "inspection is unavailable when execution can construct opaque values".into(),
+            );
+        }
         if RECORD {
             record(ScalarEvent::Admission(Progress::Enter(None)));
         }
@@ -1444,7 +1533,8 @@ impl Plan {
                 ScalarOp::Binary(op, rhs) => write!(
                     code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), Kind::{kind:?}, |x| warnings.push(warn({line}, x))).map_err(|e| format!(\"line {line}: {{e}}\"))?"
                 ).unwrap(),
-                ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_) => unreachable!("interpreter operations have no native kernel"),
+                ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_)
+                | ScalarOp::Construct(..) | ScalarOp::Ascribe(_) => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], .. } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
                     self.rust_steps(yes.steps.clone(), code);
@@ -1474,13 +1564,17 @@ impl Plan {
 
     pub(super) fn rust(&self) -> Result<String, String> {
         if self
-            .slots
+            .steps
             .iter()
-            .chain(&self.inputs)
-            .any(Kind::needs_interpreter)
+            .any(|step| matches!(step.op, ScalarOp::Ascribe(_)))
+            || self
+                .slots
+                .iter()
+                .chain(&self.inputs)
+                .any(Kind::needs_interpreter)
         {
             return Err(
-                "text and collection values require the CPU interpreter; native kernels are unavailable".into(),
+                "text, collection and nominal values require the CPU interpreter; native kernels are unavailable".into(),
             );
         }
         let mut code = String::from(

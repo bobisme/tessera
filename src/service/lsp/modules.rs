@@ -164,14 +164,19 @@ impl Server {
             let result = self.project(&entry).and_then(|project| {
                 deps = Some(project.files.keys().cloned().collect());
                 for def in &project.files[&entry].module.definitions {
-                    if def.is_hole() {
+                    if def.is_hole() || def.is_type_declaration() {
                         continue;
                     }
                     let linked = project.link_definition(&entry, def)?;
-                    if !tessera::report_header(&linked.source)
-                        && tessera::composite::Program::uses_extensions(&linked.source)
+                    if linked.ordered_plan()?.is_some() {
+                        continue;
+                    }
+                    if linked.has_nominal_types()
+                        || !tessera::report_header(&linked.source)
+                            && tessera::composite::Program::uses_extensions(&linked.source)
                     {
-                        tessera::composite::Program::parse(&linked.source)
+                        linked
+                            .composite_program()
                             .map_err(|e| linked.diagnostic(e))?;
                     } else {
                         tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;

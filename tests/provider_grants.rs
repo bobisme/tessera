@@ -21,6 +21,67 @@ fn write_package(root: &Path, manifest: &str, entry: &str, body: &str) {
 }
 
 #[test]
+fn opaque_factories_keep_declared_effects_and_package_restrictions_through_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let issuer = dir.path().join("issuer");
+    write_package(
+        &app,
+        "[package]\nname='app'\nversion='1.0.0'\n[dependencies]\nissuer={path='../issuer'}",
+        "main.tes",
+        "use issuer (Ticket as Alias, issue as open)\n\
+         main(path) : String → ⟨ticket: Alias ∥ admitted: Bool⟩ ← open(path)",
+    );
+    let manifest = "[package]\nname='issuer'\nversion='1.0.0'\n[grants]\nreads=['allowed']";
+    let source = r#"use std.fs (tryReadText)
+pub opaque type Receipt ← Receipt(Result String IOError)
+pub issue(path) : String → ⟨ticket: Receipt ∥ admitted: Bool⟩
+  effects
+    fs.read
+  ←
+    outcome ← tryReadText(path)
+    ⟨ticket: Receipt(outcome) ∥ admitted: isOk(outcome)⟩
+pub type Ticket ← Receipt
+"#;
+    write_package(&issuer, manifest, "lib.tes", source);
+    let project = Project::load(&app).unwrap();
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().read("allowed").read("denied");
+    let mut world = VirtualProvider::default()
+        .with_file("allowed", "visible only inside the provider")
+        .with_file("denied", "must not be admitted");
+    let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+    for (raw, expected) in [
+        (
+            r#"["allowed"]"#,
+            "⟨result: ⟨ticket: <opaque Receipt> ∥ admitted: true⟩⟩",
+        ),
+        (
+            r#"["denied"]"#,
+            "⟨result: ⟨ticket: <opaque Receipt> ∥ admitted: false⟩⟩",
+        ),
+    ] {
+        assert_eq!(plan.run(raw, false, &mut bindings).unwrap().0, expected);
+        assert_eq!(
+            plan.reference(raw, false, &mut bindings).unwrap().0,
+            expected
+        );
+    }
+    write_package(
+        &issuer,
+        manifest,
+        "lib.tes",
+        &source.replace("    fs.read\n", ""),
+    );
+    let error = Project::load(&app).unwrap_err();
+    assert!(
+        error.contains("effects bound") && error.contains("fs.read"),
+        "{error}"
+    );
+}
+
+#[test]
 fn conditional_reads_distinguish_missing_support_denial_and_virtual_contents() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.tes");

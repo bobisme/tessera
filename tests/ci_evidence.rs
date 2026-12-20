@@ -137,6 +137,23 @@ test "independent"
 }
 
 #[test]
+fn nominal_provider_entries_report_unsupported_proofs_without_claiming_missing_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "main.tes",
+        "use std.fs (readText)\ntype Text ← Text(String)\n\
+         main(path) : String → Text ← Text(readText(path))\n\
+         test \"independent\"\n  assert 1 = 1\n",
+    );
+    let report = ci(root, &["main.tes", "--prove"], 1);
+    assert_eq!(report["tests"]["passed"], 1);
+    assert_eq!(report["proof"]["status"], "unsupported", "{report}");
+    assert!(report["entry_analysis"].is_null(), "{report}");
+}
+
+#[test]
 #[ignore = "requires Lean 4.36.0"]
 fn a_transitive_edit_invalidates_a_confirmed_proof_even_when_claims_stay_the_same() {
     let dir = tempfile::tempdir().unwrap();

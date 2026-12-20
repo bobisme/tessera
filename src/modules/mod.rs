@@ -40,3 +40,4 @@ pub use resolve::*;
 pub use stdlib::{EDITION, PRELUDE, source as std_source};
 pub use syntax::*;
 mod aliases;
+pub(crate) mod variants;

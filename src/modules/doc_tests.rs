@@ -490,7 +490,7 @@ impl Project {
     ) -> Result<Vec<super::Reference>, (usize, Diagnostic)> {
         let mut references = Vec::new();
         for path in crate::names::test_references(fragments) {
-            let reference = self.resolve_reference(consumer, &path).map_err(|error| {
+            let reference = self.value_reference(consumer, &path).map_err(|error| {
                 (
                     error.line,
                     if error.private {

@@ -1,0 +1,386 @@
+use super::resolve::ReferenceError;
+use super::{Definition, Fragment, Project, Reference, Resolved, Target, resolve::location};
+use crate::composite::scalars::{self, Nominal};
+use crate::{products, source};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Variant {
+    pub opaque: bool,
+    pub cases: Vec<Case>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Case {
+    pub name: Fragment,
+    pub payload: Vec<Fragment>,
+}
+
+fn fragment(owner: &Fragment, text: &str) -> Fragment {
+    let start = owner.start + (text.as_ptr() as usize - owner.text.as_ptr() as usize);
+    Fragment {
+        text: text.into(),
+        line: owner.line,
+        start,
+        end: start + text.len(),
+    }
+}
+
+pub(super) fn parse(body: &Fragment, opaque: bool) -> Result<Option<Variant>, String> {
+    let parts = products::split(&body.text, '|').collect::<Vec<_>>();
+    // A bare name remains a transparent alias. Write Case() for a
+    // single nullary constructor.
+    if parts.len() == 1 && !opaque {
+        let name = &parts[0][..source::name_len(parts[0])];
+        if !name.starts_with(char::is_uppercase)
+            || !parts[0][name.len()..].trim_start().starts_with('(')
+        {
+            return Ok(None);
+        }
+    }
+    let mut cases = Vec::<Case>::new();
+    for part in parts {
+        let name = &part[..source::name_len(part)];
+        if !source::identifier(name) || !name.starts_with(char::is_uppercase) {
+            return Err(format!("expected a constructor name, got '{part}'"));
+        }
+        if cases.iter().any(|case| case.name.text == name) {
+            return Err(format!("duplicate constructor '{name}'"));
+        }
+        let rest = part[name.len()..].trim();
+        let payload = if rest.is_empty() {
+            vec![]
+        } else {
+            let args = rest
+                .strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .ok_or("expected constructor payload types in parentheses")?;
+            if args.trim().is_empty() {
+                vec![]
+            } else {
+                products::split(args, ',')
+                    .map(|arg| {
+                        products::parse_type_with_unit(arg, true)?;
+                        Ok(fragment(body, arg))
+                    })
+                    .collect::<Result<_, String>>()?
+            }
+        };
+        cases.push(Case {
+            name: fragment(body, name),
+            payload,
+        });
+    }
+    Ok(Some(Variant { opaque, cases }))
+}
+
+impl Definition {
+    pub fn is_type_declaration(&self) -> bool {
+        self.type_alias.is_some() || self.constructor_of.is_some()
+    }
+
+    pub(super) fn type_parts(&self) -> impl Iterator<Item = &Fragment> {
+        self.type_alias
+            .iter()
+            .filter(|_| self.variant.is_none())
+            .chain(
+                self.variant
+                    .iter()
+                    .flat_map(|v| &v.cases)
+                    .flat_map(|c| &c.payload),
+            )
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct LinkedTypes {
+    pub names: BTreeMap<String, Nominal>,
+    pub constructors: BTreeMap<String, Constructor>,
+    pub helpers: BTreeMap<String, (Vec<String>, String)>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Constructor {
+    pub nominal: Nominal,
+    pub case: String,
+    pub payload: Vec<String>,
+}
+
+impl Project {
+    pub(super) fn uses_nominal_types(
+        &self,
+        reachable: &BTreeSet<Target>,
+        names: &BTreeMap<Target, String>,
+    ) -> Result<bool, String> {
+        if names.is_empty() {
+            return Ok(false);
+        }
+        for target in reachable {
+            let def = self
+                .definition(target)
+                .ok_or("missing resolved definition")?;
+            if def.is_type_declaration() {
+                return Ok(true);
+            }
+            let expanded = self.with_linked_signature(&target.module, def, names)?;
+            if expanded.signature != self.with_expanded_signature(&target.module, def)?.signature {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(super) fn validate_public_variant_boundaries(&self, file: &Path) -> Result<(), String> {
+        let names = self.nominal_names();
+        if names.is_empty() {
+            return Ok(());
+        }
+        for def in &self.files[file].module.definitions {
+            if def.public && !def.is_type_declaration() && def.signature.is_empty() {
+                let target = Target {
+                    module: file.to_owned(),
+                    definition: Some(def.name.text.clone()),
+                };
+                if self.uses_nominal_types(&self.reachable(&target), &names)? {
+                    return Err(format!(
+                        "{}: public declaration '{}' using nominal variants requires an explicit signature",
+                        location(file, &def.name),
+                        def.name.text
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn constructor<'a>(
+        &'a self,
+        resolved: &'a Resolved,
+        target: &Target,
+    ) -> Option<(&'a Definition, &'a Case)> {
+        let file = if target.module == resolved.module.file {
+            resolved
+        } else {
+            self.files.get(&target.module)?
+        };
+        let lookup = |name: &str| file.module.definitions.iter().find(|d| d.name.text == name);
+        let name = target.definition.as_deref()?;
+        let def = lookup(name)?;
+        let owner = match &def.constructor_of {
+            Some(owner) => lookup(owner)?,
+            None => def,
+        };
+        Some((
+            owner,
+            owner
+                .variant
+                .as_ref()?
+                .cases
+                .iter()
+                .find(|c| c.name.text == name)?,
+        ))
+    }
+
+    pub(super) fn value_reference(
+        &self,
+        resolved: &Resolved,
+        path: &[Fragment],
+    ) -> Result<Option<Reference>, ReferenceError> {
+        let reference = self.resolve_reference(resolved, path)?;
+        if let Some(r) = &reference
+            && let Some((owner, _)) = self.constructor(resolved, &r.target)
+            && owner.variant.as_ref().unwrap().opaque
+            && r.target.module != resolved.module.file
+        {
+            return Err(ReferenceError {
+                line: r.site.line + 1,
+                private: true,
+                message: format!(
+                    "{}: constructor '{}' of opaque type '{}' is private",
+                    location(&resolved.module.file, &r.site),
+                    r.site.text,
+                    owner.name.text
+                ),
+            });
+        }
+        Ok(reference)
+    }
+
+    pub(super) fn nominal_names(&self) -> BTreeMap<Target, String> {
+        let mut prefix = String::from("tesNominal");
+        while self
+            .files
+            .values()
+            .flat_map(|m| &m.module.definitions)
+            .any(|d| {
+                d.signature
+                    .iter()
+                    .chain(d.type_parts())
+                    .any(|p| p.text.contains(&prefix))
+            })
+        {
+            prefix.push('_');
+        }
+        self.files
+            .iter()
+            .flat_map(|(file, resolved)| {
+                resolved.module.definitions.iter().filter_map(|def| {
+                    def.variant.as_ref()?;
+                    Some(Target {
+                        module: file.clone(),
+                        definition: Some(def.name.text.clone()),
+                    })
+                })
+            })
+            .enumerate()
+            .map(|(i, target)| (target, format!("{prefix}{i}")))
+            .collect()
+    }
+
+    pub(super) fn nominal(&self, target: &Target) -> Nominal {
+        Nominal {
+            module: target.module.clone(),
+            name: target.definition.clone().unwrap(),
+            snapshot: *self.files[&target.module].snapshot.as_bytes(),
+            opaque: self
+                .definition(target)
+                .unwrap()
+                .variant
+                .as_ref()
+                .unwrap()
+                .opaque,
+        }
+    }
+
+    pub(super) fn validate_variant_payloads(&self, file: &Path) -> Result<(), String> {
+        let defs = &self.files[file].module.definitions;
+        if !defs.iter().any(|d| d.variant.is_some()) {
+            return Ok(());
+        }
+        let bindings = self.nominal_names();
+        let names = bindings
+            .iter()
+            .map(|(target, name)| (name.clone(), self.nominal(target)))
+            .collect();
+        for def in defs.iter().filter(|d| d.variant.is_some()) {
+            for part in def.type_parts() {
+                let ty = self.expand_part(file, part, 0, &bindings)?;
+                scalars::validate_type(&ty, &names).map_err(|_| {
+                    format!(
+                        "{}: invalid constructor payload type '{}'",
+                        location(file, part),
+                        part.text
+                    )
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_variant_cycles(&self, file: &Path) -> Result<(), String> {
+        let resolved = &self.files[file];
+        if !resolved
+            .module
+            .definitions
+            .iter()
+            .any(|d| d.variant.is_some())
+        {
+            return Ok(());
+        }
+        let mut edges = BTreeMap::new();
+        for def in &resolved.module.definitions {
+            let mut dependencies = Vec::new();
+            for part in def.type_parts() {
+                // Dropping indirect edges is valid only for cycles containing
+                // a variant. Alias-only cycles are checked by the resolver.
+                for path in unguarded_paths(part)? {
+                    if resolved.bindings.contains_key(&path[0].text)
+                        && let Some(r) = self.resolve_reference(resolved, &path)?
+                        && r.target.module == file
+                    {
+                        dependencies.push(r.target.definition.unwrap());
+                    }
+                }
+            }
+            edges.insert(def.name.text.clone(), dependencies);
+        }
+        let mut done = BTreeSet::new();
+        for name in edges.keys() {
+            let mut active = BTreeSet::new();
+            let mut work = vec![(name, false)];
+            while let Some((name, leaving)) = work.pop() {
+                if leaving {
+                    active.remove(name);
+                    done.insert(name);
+                } else if !done.contains(name) {
+                    if !active.insert(name) {
+                        return Err(format!(
+                            "{}: unguarded recursive type '{name}'; put a recursive payload behind Seq",
+                            file.display()
+                        ));
+                    }
+                    work.push((name, true));
+                    work.extend(edges[name].iter().map(|next| (next, false)));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn unguarded_paths(part: &Fragment) -> Result<Vec<Vec<Fragment>>, String> {
+    fn visit(layout: products::Layout<&str>, owner: &Fragment, out: &mut Vec<Vec<Fragment>>) {
+        match layout {
+            products::Layout::Leaf(text) => {
+                // Parsing `()` produces a synthetic `Unit` leaf rather than
+                // a slice of the source type.
+                if !owner
+                    .text
+                    .as_bytes()
+                    .as_ptr_range()
+                    .contains(&text.as_ptr())
+                {
+                    return;
+                }
+                if let Some((head, tail)) = text.split_once(char::is_whitespace) {
+                    match head {
+                        "Seq" => return,
+                        "Map" | "Set" => {
+                            for arg in products::split_where(tail.trim(), char::is_whitespace)
+                                .filter(|s| !s.is_empty())
+                            {
+                                if let Ok(arg) = products::parse_type_with_unit(arg, true) {
+                                    visit(arg, owner, out);
+                                }
+                            }
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                out.extend(super::aliases::type_paths(&fragment(owner, text)));
+            }
+            products::Layout::Tuple(items) => {
+                for item in items {
+                    visit(item, owner, out);
+                }
+            }
+            products::Layout::Record(fields) => {
+                for (_, item) in fields {
+                    visit(item, owner, out);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visit(
+        products::parse_type_with_unit(&part.text, true)?,
+        part,
+        &mut out,
+    );
+    Ok(out)
+}

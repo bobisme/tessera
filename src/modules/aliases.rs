@@ -1,6 +1,6 @@
-use super::{Definition, Fragment, Project};
+use super::{Definition, Fragment, Project, Target};
 use crate::source::{self, Kind};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 /// A label in a record is not a reference; a dotted path may cross namespaces.
 pub(super) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
@@ -9,6 +9,21 @@ pub(super) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
     let mut paths = vec![];
     let mut i = 0;
     while i < tokens.len() {
+        // An extent has its own expression resolver. Its helper names are
+        // values even when the extent appears in a constructor payload.
+        if word(i) == "extent" && i + 1 < tokens.len() && word(i + 1) == "(" {
+            let mut depth = 1;
+            i += 2;
+            while i < tokens.len() && depth > 0 {
+                match word(i) {
+                    "(" => depth += 1,
+                    ")" => depth -= 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            continue;
+        }
         if tokens[i].kind != Kind::Name || (i + 1 < tokens.len() && word(i + 1) == ":") {
             i += 1;
             continue;
@@ -37,7 +52,10 @@ impl Project {
     pub(super) fn validate_public_types(&self, file: &Path) -> Result<(), String> {
         let resolved = &self.files[file];
         for def in resolved.module.definitions.iter().filter(|def| def.public) {
-            for part in def.signature.iter().chain(def.type_alias.iter()) {
+            for part in def.signature.iter().chain(
+                def.type_parts()
+                    .filter(|_| !def.variant.as_ref().is_some_and(|v| v.opaque)),
+            ) {
                 for path in type_paths(part) {
                     let Some(binding) = resolved.bindings.get(&path[0].text) else {
                         continue;
@@ -61,7 +79,13 @@ impl Project {
         Ok(())
     }
 
-    fn expand_part(&self, file: &Path, part: &Fragment, depth: usize) -> Result<String, String> {
+    pub(super) fn expand_part(
+        &self,
+        file: &Path,
+        part: &Fragment,
+        depth: usize,
+        nominals: &BTreeMap<Target, String>,
+    ) -> Result<String, String> {
         if depth >= 96 {
             return Err("structural type alias nesting is too deep".into());
         }
@@ -77,9 +101,9 @@ impl Project {
             let Some(reference) = self.resolve_reference(resolved, &path)? else {
                 continue;
             };
-            let Some(alias) = self
+            let Some(def) = self
                 .definition(&reference.target)
-                .and_then(|d| d.type_alias.as_ref())
+                .filter(|d| d.type_alias.is_some())
             else {
                 continue;
             };
@@ -92,7 +116,20 @@ impl Project {
             let start = reference.site.start - part.start;
             let end = reference.site.end - part.start;
             expanded.push_str(&part.text[cursor..start]);
-            expanded.push_str(&self.expand_part(&reference.target.module, alias, depth + 1)?);
+            if def.variant.is_some() {
+                expanded.push_str(
+                    nominals
+                        .get(&reference.target)
+                        .unwrap_or(&reference.site.text),
+                );
+            } else {
+                expanded.push_str(&self.expand_part(
+                    &reference.target.module,
+                    def.type_alias.as_ref().unwrap(),
+                    depth + 1,
+                    nominals,
+                )?);
+            }
             cursor = end;
             if expanded.len() > 65536 {
                 return Err("expanded structural type exceeds 65536 bytes".into());
@@ -103,10 +140,11 @@ impl Project {
     }
 
     pub fn expanded_alias(&self, file: &Path, def: &Definition) -> Result<Option<String>, String> {
-        def.type_alias
-            .as_ref()
-            .map(|part| self.expand_part(file, part, 0))
-            .transpose()
+        match (&def.type_alias, &def.variant) {
+            (Some(_), Some(_)) => Ok(Some(def.name.text.clone())),
+            (Some(part), None) => self.expand_part(file, part, 0, &BTreeMap::new()).map(Some),
+            _ => Ok(None),
+        }
     }
 
     pub fn with_expanded_signature(
@@ -114,9 +152,18 @@ impl Project {
         file: &Path,
         def: &Definition,
     ) -> Result<Definition, String> {
+        self.with_linked_signature(file, def, &BTreeMap::new())
+    }
+
+    pub(super) fn with_linked_signature(
+        &self,
+        file: &Path,
+        def: &Definition,
+        nominals: &BTreeMap<Target, String>,
+    ) -> Result<Definition, String> {
         let mut def = def.clone();
         for part in &mut def.signature {
-            part.text = self.expand_part(file, part, 0)?;
+            part.text = self.expand_part(file, part, 0, nominals)?;
         }
         Ok(def)
     }

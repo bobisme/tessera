@@ -371,6 +371,44 @@ fn locked_fetch_update_and_cache_miss() {
 }
 
 #[test]
+fn nominal_types_stay_distinct_across_locked_revisions_of_one_repository() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let repo = temp.path().join("identifiers");
+    package(
+        &repo,
+        "identifiers",
+        "",
+        "pub type UserId ← UserId(Int)\npub keep(x) : UserId → UserId ← x",
+    );
+    git(&repo, &["init", "-b", "main"]);
+    let old = commit(&repo);
+    fs::write(
+        repo.join("README"),
+        "A revision with identical Tessera source",
+    )
+    .unwrap();
+    let new = commit(&repo);
+    package(
+        &app,
+        "app",
+        &format!(
+            "old={{git='file://{}',rev='{old}'}}\nnew={{git='file://{}',rev='{new}'}}",
+            repo.display(),
+            repo.display(),
+        ),
+        "use old as a\nuse new as b\nmain(x) : Int → a.UserId ← a.keep(b.UserId(x))",
+    );
+    cli(&app, &["fetch"]).unwrap();
+    cli(&app, &["fetch", "--locked", "--offline"]).unwrap();
+    let error = cli(&app, &["type", "."]).unwrap_err();
+    assert!(
+        error.contains("expected UserId@") && error.contains(&old) && error.contains(&new),
+        "{error}"
+    );
+}
+
+#[test]
 fn update_reports_added_and_removed_edges_without_advancing_a_shared_leaf() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");

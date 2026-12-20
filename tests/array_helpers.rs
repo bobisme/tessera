@@ -186,6 +186,45 @@ fn cli(root: &Path, args: &[&str], input: &str) -> std::process::Output {
 }
 
 #[test]
+fn imported_array_helpers_and_folded_nominal_entries_share_a_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("projection.tes"),
+        format!(
+            "{IMPORT}\npub opaque type Receipt ← Receipt(Int)\n\
+             pub issue(n) : Int → Receipt ← Receipt(n)"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.tes"),
+        "use projection as p\n\
+         main(w,x) : Matrix F32 2 2 × Matrix F32 2 2 → Matrix F32 2 2 ← x → p.project(w)\n\
+         receipt() : () → p.Receipt ← p.issue(if true then 6 × 7 else quotient(1, 0))",
+    )
+    .unwrap();
+    let command = |args: &[&str], input| {
+        let output = cli(root, args, input);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(
+        command(&["run", "app.tes"], "1 0 0 1 2 3 4 5").trim(),
+        "⟨result: [[2, 3], [4, 5]]⟩"
+    );
+    assert!(command(&["plan", "app.tes", "--only", "receipt"], "").contains("folded if to 42"));
+    assert_eq!(
+        command(&["run", "app.tes", "--only", "receipt"], "").trim(),
+        "⟨result: <opaque Receipt>⟩"
+    );
+}
+
+#[test]
 fn imported_calls_report_original_argument_declaration_and_parent_ranges() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

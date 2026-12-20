@@ -102,6 +102,32 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
                     shape(&mut facts, expanded.as_deref().unwrap_or(&body.text));
                     "type"
                 }
+                Declaration::Variant { opaque, cases, .. } => {
+                    facts.insert("opaque", vec![opaque.to_string()]);
+                    if let Some(cases) = cases {
+                        facts.insert(
+                            "cases",
+                            cases
+                                .iter()
+                                .map(|case| {
+                                    let payload = case
+                                        .payload
+                                        .iter()
+                                        .map(|p| p.text.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ");
+                                    format!("{}({payload})", case.name.text)
+                                })
+                                .collect(),
+                        );
+                    }
+                    "variant"
+                }
+                Declaration::Constructor { variant, payload } => {
+                    facts.insert("variant", vec![variant.into()]);
+                    facts.insert("payload", payload.iter().map(|p| p.text.clone()).collect());
+                    "constructor"
+                }
                 Declaration::Definition {
                     parameters,
                     expanded,
@@ -385,7 +411,7 @@ pub fn compare(old: &Project, new: &Project, consumer: Option<&Project>) -> Resu
         changes,
         limitations: vec![
             "Structural review only; no implication, behavior or compatibility proof.",
-            "Nominal variants, exhaustive matches and serialized schemas are not resolved in edition 1.",
+            "Variant declarations are compared structurally. Consumer match exhaustiveness and serialized schemas are not checked.",
             "Consumer references are candidates by resolved target; aliases may share a target.",
         ],
     })

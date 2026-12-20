@@ -10,24 +10,28 @@ impl Kind {
         self.numeric() || matches!(self, Self::Bool | Self::Rune)
     }
 
-    pub(super) fn parse_collection(text: &str, depth: usize) -> Option<Self> {
+    pub(super) fn parse_collection(
+        text: &str,
+        depth: usize,
+        names: &super::BTreeMap<String, super::Nominal>,
+    ) -> Option<Self> {
         let (head, tail) = text.split_once(char::is_whitespace)?;
         let tail = tail.trim();
         match head {
-            "Seq" => return Some(Self::seq(Self::parse_at(tail, depth + 1)?)),
-            "Set" => return Some(Self::Set(Self::parse_at(tail, depth + 1)?.into())),
+            "Seq" => return Some(Self::seq(Self::parse_at(tail, depth + 1, names)?)),
+            "Set" => return Some(Self::Set(Self::parse_at(tail, depth + 1, names)?.into())),
             "Map" => {
                 let key = crate::products::split_where(tail, char::is_whitespace).next()?;
                 let value = &tail[key.len()..];
                 return Some(Self::Map(
-                    Self::parse_at(key, depth + 1)?.into(),
-                    Self::parse_at(value, depth + 1)?.into(),
+                    Self::parse_at(key, depth + 1, names)?.into(),
+                    Self::parse_at(value, depth + 1, names)?.into(),
                 ));
             }
             _ => {}
         }
         let (el, dims) = tail.split_once(char::is_whitespace)?;
-        let el = Self::parse_at(el, depth + 1)?;
+        let el = Self::parse_at(el, depth + 1, names)?;
         if !el.dense_element() {
             return None;
         }

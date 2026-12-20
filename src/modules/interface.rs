@@ -1,7 +1,7 @@
 //! User-facing declarations, projected from the resolver without publishing
 //! implementation bodies or treating an unchecked contract as evidence.
 use super::{AliasHop, EffectSummary, Fragment, Project, Target, stdlib};
-use crate::{composite::Program, types};
+use crate::types;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -43,6 +43,16 @@ pub struct InterfaceItem<'a> {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Declaration<'a> {
     Namespace,
+    Variant {
+        declaration: &'a Fragment,
+        opaque: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cases: Option<&'a [super::variants::Case]>,
+    },
+    Constructor {
+        variant: &'a str,
+        payload: &'a [Fragment],
+    },
     TypeAlias {
         declaration: &'a Fragment,
         body: &'a Fragment,
@@ -196,6 +206,21 @@ impl Project {
         };
         item.docs = &def.docs;
         item.source = self.interface_source(origin);
+        if let Some(variant) = &def.variant {
+            item.declaration = Declaration::Variant {
+                declaration: &def.name,
+                opaque: variant.opaque,
+                cases: (!variant.opaque).then_some(&variant.cases),
+            };
+            return Ok(item);
+        }
+        if let Some((owner, case)) = self.constructor(resolved, origin) {
+            item.declaration = Declaration::Constructor {
+                variant: &owner.name.text,
+                payload: &case.payload,
+            };
+            return Ok(item);
+        }
         if let Some(body) = &def.type_alias {
             item.declaration = Declaration::TypeAlias {
                 declaration: &def.name,
@@ -220,7 +245,8 @@ impl Project {
             .flatten();
         let program = linked
             .as_ref()
-            .and_then(|link| Program::parse(&link.source).ok());
+            .and_then(|link| link.composite_program().ok());
+        let ordered = linked.as_ref().is_some_and(|link| link.has_host_calls());
         let arrays = expanded
             .then(|| program.as_ref()?.array_interface())
             .flatten();
@@ -240,6 +266,8 @@ impl Project {
             .map(|target| {
                 let support = if blocked {
                     TargetSupport::Blocked
+                } else if ordered {
+                    TargetSupport::Unsupported
                 } else if let Some(program) = &program {
                     let eligible = if target == "cpu" {
                         program.rust().is_ok()
@@ -276,7 +304,7 @@ impl Project {
             inferred_shape_bindings: if expanded {
                 program
                     .as_ref()
-                    .map_or_else(Vec::new, Program::array_call_bindings)
+                    .map_or_else(Vec::new, |program| program.array_call_bindings())
             } else {
                 vec![]
             },
@@ -307,7 +335,7 @@ impl Project {
             let Some(def) = self.definition(&target) else {
                 continue;
             };
-            if def.is_hole() {
+            if def.is_hole() && !self.has_host_provider(&target) {
                 missing.insert(target);
                 continue;
             }
@@ -394,6 +422,29 @@ impl InterfaceItem<'_> {
                     out,
                     "{visibility}type {name} ← {}",
                     expanded.as_deref().unwrap_or(&body.text)
+                )
+                .unwrap();
+            }
+            Declaration::Variant { opaque, cases, .. } => {
+                let modifier = if *opaque { "opaque " } else { "" };
+                write!(out, "{visibility}{modifier}type {name}").unwrap();
+                if let Some(cases) = cases {
+                    let cases = cases
+                        .iter()
+                        .map(|case| {
+                            format!("{}({})", case.name.text, fragments(&case.payload, ", "))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" | ");
+                    write!(out, " ← {cases}").unwrap();
+                }
+                out.push('\n');
+            }
+            Declaration::Constructor { variant, payload } => {
+                writeln!(
+                    out,
+                    "{visibility}{name}({}) : {variant}",
+                    fragments(payload, ", ")
                 )
                 .unwrap();
             }

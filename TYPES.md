@@ -450,3 +450,52 @@ used the unchanged [frozen protocol](performance/frozen/PROTOCOL.md):
 50/50 within 2×, 32 faster than the handwritten Rust comparison, median
 ratio 0.9065. This single run checks for regressions on unannotated
 programs. It does not measure the overhead of annotations.
+
+## Nominal variants
+
+Use `type` with named cases to define a distinct type. Constructors accept their
+payloads in order; a case with no payload can also be called with `()`.
+
+```tessera
+type UserId ← UserId(Int)
+type Json ← Null | Number(Int) | ArrayNode(Seq Json)
+
+main() : () → ⟨id: UserId ∥ tree: Json⟩ ←
+  ⟨id: UserId(42) ∥ tree: ArrayNode([Null(), Number(7), ArrayNode([])])⟩
+```
+
+Run a nullary example with `tessera run example.tes </dev/null`. `type`,
+`check --no-lean`, and `run` check constructor payloads and annotated
+function boundaries. A `UserId` is distinct from `Int`, from other declared
+types, and from the `UserId` in a different package revision. Import
+renaming and re-exporting preserve its identity. Recursion may pass through
+a variant case with a `Seq` payload (including through an alias); direct
+recursive payloads and cycles made only of aliases are rejected.
+
+A public variant exports its cases. A public opaque variant exports its type
+and keeps all its constructors private:
+
+```tessera
+pub opaque type UserId ← UserId(Int)
+pub makeId(n) : Int → UserId ← UserId(n)
+```
+
+Consumers call `makeId` and can use `UserId` in signatures when the type is
+publicly reachable. `exports --expanded` leaves opaque representations hidden.
+Public signatures and transparent type definitions cannot expose private type
+paths. A public function that uses variants needs an explicit signature.
+Opaque values print as `<opaque UserId>`, and `inspect` is unavailable for
+entries that can construct an opaque value.
+
+Variants can be used with ordered host actions when an explicit provider is
+supplied. The provider-backed interpreter preserves left-to-right actions,
+checked failures, and lazy branches; scalar coverage records those same
+branches. An opaque return value does not change a function's declared effects
+or the [provider grants](GUIDE.md#inspect-possible-effects) required to run it.
+Constructor payload extents can use `extent(...)`, resolved in the module that
+declares the variant.
+
+This subset runs on the scalar CPU interpreter. Variant declarations are
+monomorphic. Pattern matching, nominal command-line inputs, serialization of
+variant values, native code generation, native `.tes` tests, and proofs for
+variant programs are not supported yet.

@@ -385,6 +385,11 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
         Kind::IoTextResult | Kind::IoUnitResult => {
             return Err("I/O results cannot be supplied as external arguments".into());
         }
+        Kind::Nominal(_) => {
+            return Err(format!(
+                "{kind} must be constructed inside a Tessera program"
+            ));
+        }
         Kind::Unit if value.is_null() => Some(Scalar::Unit),
         Kind::Unit => None,
         kind if value.is_number() || value.is_boolean() => {

@@ -193,7 +193,7 @@ impl Evaluator<'_> {
         }
         let params = def.parameters.as_deref().unwrap_or_default();
         if params.len() != args.len()
-            || def.type_alias.is_some()
+            || def.is_type_declaration()
             || def.is_hole()
             || !def.clauses.is_empty()
         {
@@ -298,7 +298,7 @@ impl<'a> Parser<'a> {
         }
         let reference = eval
             .project
-            .resolve_reference(&eval.project.files[self.file], &path)?
+            .value_reference(&eval.project.files[self.file], &path)?
             .ok_or("unsupported primitive in constant")?;
         if reference.site.end != path.last().unwrap().end {
             return Err("constant projections unsupported".into());

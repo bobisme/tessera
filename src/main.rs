@@ -80,7 +80,7 @@ fn check_project(
                 .version
                 .is_none()
             {
-                defs.iter().rfind(|d| d.type_alias.is_none())
+                defs.iter().rfind(|d| !d.is_type_declaration())
             } else {
                 None
             }
@@ -89,7 +89,8 @@ fn check_project(
             let label = format!("{}:{}", source.display(), def.name.text);
             let selected =
                 source == &project.workspace.entry && entry.is_some_and(|d| d.name == def.name);
-            if project.expanded_alias(source, def)?.is_some() {
+            if def.is_type_declaration() {
+                project.expanded_alias(source, def)?;
                 continue;
             }
             if !selected
@@ -129,7 +130,7 @@ fn check_project(
                 .iter()
                 .filter_map(|t| {
                     let d = project.definition(t)?;
-                    d.is_hole()
+                    (d.is_hole() && !project.has_host_provider(t))
                         .then(|| format!("{}:{}", t.module.display(), d.name.text))
                 })
                 .collect();
@@ -141,10 +142,23 @@ fn check_project(
                 continue;
             }
             let linked = project.link_definition(source, def)?;
-            if !tessera::report_header(&linked.source)
-                && tessera::composite::Program::uses_extensions(&linked.source)
+            if linked.ordered_plan()?.is_some() {
+                if selected && require_entry {
+                    return Err(format!(
+                        "{label}: sample or comparison checking requires an explicit host provider"
+                    ));
+                }
+                note(&format!(
+                    "{label}: type checked; no proof for provider-backed graph"
+                ));
+                continue;
+            }
+            if linked.has_nominal_types()
+                || !tessera::report_header(&linked.source)
+                    && tessera::composite::Program::uses_extensions(&linked.source)
             {
-                tessera::composite::Program::parse_with_failure(&linked.source)
+                linked
+                    .composite_program_with_failure()
                     .map_err(|e| format!("{label}: {}", linked.execution_failure(e)))?;
                 if selected && require_entry {
                     return Err(format!(
@@ -919,7 +933,8 @@ fn build_native(
             "ordered host effects are supported only in the provider-backed interpreter".into(),
         ));
     }
-    let graph = tessera::composite::Program::parse_with_failure(&linked.source)
+    let graph = linked
+        .composite_program_with_failure()
         .map_err(|e| linked.execution_failure(e))?;
     let code = if target != "cpu" {
         if profile.is_some() {
@@ -1070,7 +1085,7 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
         let Some(def) = project.definition(target) else {
             continue;
         };
-        if def.type_alias.is_some() {
+        if def.is_type_declaration() {
             continue;
         }
         let effects = project
@@ -1279,7 +1294,8 @@ fn execute(
         if linked.ordered_plan()?.is_some() {
             return Err("--dims requires an array signature".into());
         }
-        let program = tessera::composite::Program::parse_with_failure(&linked.source)
+        let program = linked
+            .composite_program_with_failure()
             .map_err(|e| linked.execution_failure(e))?;
         if program.scalar_inputs() {
             return Err("--dims requires an array signature".into());
@@ -1304,6 +1320,12 @@ fn execute(
         let linked = program_source(path, only.as_deref(), requested, json_failure)?;
         if let Some(plan) = linked.ordered_plan()? {
             return Ok(plan.explain());
+        }
+        if linked.has_nominal_types() {
+            return linked
+                .composite_program_with_failure()
+                .map(|p| p.explain())
+                .map_err(|e| linked.execution_failure(e));
         }
         return tessera::types::describe_with_failure(&linked.source)
             .map_err(|e| linked.execution_failure(e));
@@ -1495,7 +1517,9 @@ fn execute_source(
     if stdout {
         return Err("--stdout requires an ordered host-effect entry".into());
     }
-    if !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source) {
+    if linked.has_nominal_types()
+        || !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source)
+    {
         if trace_out.is_some() {
             return Err(trace_cli::UNSUPPORTED.into());
         }
@@ -1513,7 +1537,8 @@ fn execute_source(
                 _ => Err("no such indexed export for this program".into()),
             };
         }
-        let mixed = tessera::composite::Program::parse_with_failure(source)
+        let mixed = linked
+            .composite_program_with_failure()
             .map_err(|e| linked.execution_failure(e))?;
         return match (args[0].as_str(), arg) {
             ("plan", None) => Ok(mixed.explain()),

@@ -104,3 +104,33 @@ fn extent_errors_include_callers_and_forbid_effects() {
     let project = Project::interface(&path).unwrap();
     assert!(project.link().unwrap().source.contains("Vec Int 9"));
 }
+
+#[test]
+fn nominal_payload_extents_use_the_defining_modules_constants() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    fs::write(
+        dir.path().join("shapes.tes"),
+        "width(n) ← n + 1\npub type Row ← Row(Vec Int extent(width(2)))",
+    )
+    .unwrap();
+    let construct = |body| {
+        fs::write(
+            &path,
+            format!("use shapes (Row as Record)\nwidth(n) ← n + 90\nmain() : () → Record ← {body}"),
+        )
+        .unwrap();
+        Project::load(&path).unwrap().link().unwrap()
+    };
+    let result = construct("Record([1, 2, 3])")
+        .composite_program()
+        .unwrap()
+        .run_scalars("", false)
+        .unwrap();
+    assert_eq!(result.0, "⟨result: Row([1, 2, 3])⟩");
+    let error = construct("Record([1, 2])")
+        .composite_program()
+        .err()
+        .unwrap();
+    assert!(error.contains("expected 3"), "{error}");
+}

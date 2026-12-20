@@ -136,7 +136,7 @@ impl TableOp {
             }
             (Self::MapEntries, Map(key, value)) => entries_kind(key, value),
             (Self::SetItems, Set(key)) => Seq(key.clone()),
-            (Self::SerializeSorted, Map(..) | Set(_)) => String,
+            (Self::SerializeSorted, Map(..) | Set(_)) if !value.contains_nominal() => String,
             (Self::ContainsKey, Map(key, _) | Set(key)) => {
                 check("key", key, extra.next().expect("checked arity"))?;
                 Bool
@@ -307,6 +307,7 @@ fn sorted_json(value: &Scalar) -> Value {
         IoTextResult(Ok(s)) => json!({"ok": s.as_ref()}),
         IoUnitResult(Ok(())) => json!({"ok": null}),
         IoTextResult(Err(e)) | IoUnitResult(Err(e)) => json!({"err": e.code()}),
+        Variant(..) => unreachable!("nominal values have no sorted JSON representation"),
         Map(entries) => Value::Array(
             entries
                 .sorted()

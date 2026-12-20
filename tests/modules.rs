@@ -1667,6 +1667,193 @@ fn package(root: &Path, name: &str, deps: &str) -> PathBuf {
 }
 
 #[test]
+fn nominal_variants_check_constructor_arguments_and_helper_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("input"), "42").unwrap();
+    let write = |result, body| {
+        fs::write(
+            root.join("main.tes"),
+            format!("type UserId ← UserId(Int)\nkeep(x) : UserId → UserId ← x\nmain(x) : Int → {result} ← {body}\n"),
+        ).unwrap();
+    };
+    write("UserId", "x → UserId → keep");
+    assert_eq!(
+        cli(root, &["run", "main.tes", "input"]).unwrap().trim(),
+        "⟨result: UserId(42)⟩"
+    );
+    assert!(
+        cli(root, &["type", "main.tes"])
+            .unwrap()
+            .contains("UserId@")
+    );
+    assert!(cli(root, &["check", "main.tes", "--no-lean"]).is_ok());
+    for (result, body, message) in [
+        ("UserId", "keep(x)", "got Int"),
+        ("UserId", "UserId(\"42\")", "expected Int, got String"),
+        ("Int", "UserId(x)", "expected result: Int"),
+        ("Bool", "UserId(x) = x", "same kind"),
+        ("Int", "UserId(x).0", "no product field"),
+    ] {
+        write(result, body);
+        let error = cli(root, &["type", "main.tes"]).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+    write("Bool", "UserId(x) = UserId(42)");
+    assert_eq!(
+        cli(root, &["run", "main.tes", "input"]).unwrap().trim(),
+        "⟨result: true⟩"
+    );
+}
+
+#[test]
+fn guarded_json_variants_execute_and_unguarded_cycles_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("empty"), "").unwrap();
+    let write = |source| fs::write(root.join("tree.tes"), source).unwrap();
+    write(
+        "type Children ← Seq Json\n\
+           type Json ← Null | Number(Int) | ArrayNode(Children)\n\
+           main() : () → Json ← ArrayNode([Null(), Number(7), ArrayNode([])])",
+    );
+    assert_eq!(
+        cli(root, &["run", "tree.tes", "empty"]).unwrap().trim(),
+        "⟨result: ArrayNode([Null(), Number(7), ArrayNode([])])⟩"
+    );
+    for (source, message) in [
+        ("type A ← B\ntype B ← A", "unguarded type alias cycle"),
+        ("type A ← Seq A", "unguarded type alias cycle"),
+        ("type Loop ← End | Again(Loop)", "unguarded recursive type"),
+        (
+            "type A ← B\ntype B ← Back(⟨child: A⟩)",
+            "unguarded recursive type",
+        ),
+        ("type A ← A(Missing)", "invalid constructor payload type"),
+    ] {
+        write(source);
+        let error = cli(root, &["type", "tree.tes"]).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn opaque_exports_hide_constructors_and_reject_private_type_leaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write_api = |source: &str| fs::write(root.join("ids.tes"), source).unwrap();
+    let api = "type PrivateInt ← Int\n\
+               pub opaque type UserId ← UserId(PrivateInt) | Reserved(PrivateInt)\n\
+               pub make(x) : Int → UserId ← UserId(x)\n\
+               pub same(x, y) : UserId × UserId → Bool ← x = y";
+    let formatted = tessera::format::format(api).unwrap();
+    assert_eq!(tessera::format::format(&formatted).unwrap(), formatted);
+    write_api(api);
+    fs::write(root.join("input"), "42").unwrap();
+    let exports = cli(root, &["exports", "ids.tes", "--expanded", "--json"]).unwrap();
+    let items: serde_json::Value = serde_json::from_str(&exports).unwrap();
+    assert!(items.as_array().unwrap().iter().any(|item| {
+        item["name"] == "UserId"
+            && item["kind"] == "variant"
+            && item["opaque"] == true
+            && item.get("cases").is_none()
+    }));
+    assert!(
+        !exports.contains("PrivateInt") && !exports.contains("Reserved"),
+        "{exports}"
+    );
+    let main = |result: &str, body: &str| {
+        fs::write(
+            root.join("main.tes"),
+            format!("use ids as api\nmain(x) : Int → {result} ← {body}"),
+        )
+        .unwrap();
+    };
+    main("api.UserId", "api.make(x)");
+    assert_eq!(
+        cli(root, &["run", "main.tes", "input"]).unwrap().trim(),
+        "⟨result: <opaque UserId>⟩"
+    );
+    assert!(
+        cli(root, &["inspect", "main.tes", "input"])
+            .unwrap_err()
+            .contains("opaque")
+    );
+    main("Bool", "api.same(api.make(x), api.make(x))");
+    assert_eq!(
+        cli(root, &["run", "main.tes", "input"]).unwrap().trim(),
+        "⟨result: true⟩"
+    );
+    for constructor in ["api.UserId", "api.Reserved"] {
+        main("api.UserId", format!("{constructor}(x)").as_str());
+        let err = cli(root, &["type", "main.tes"]).unwrap_err();
+        assert!(err.contains("private"), "{err}");
+    }
+    for (declaration, message) in [
+        (
+            "pub leak(x) : Int → ⟨id: PrivateInt⟩ ← ⟨id: x⟩",
+            "exposes private type",
+        ),
+        (
+            "pub type Leak ← Export(Seq PrivateInt)",
+            "exposes private type",
+        ),
+        (
+            "type Hidden ← Hidden(Int)\npub leak(x) ← ⟨id: Hidden(x)⟩",
+            "requires an explicit signature",
+        ),
+    ] {
+        write_api(format!("{api}\n{declaration}").as_str());
+        let err = cli(root, &["exports", "ids.tes"]).unwrap_err();
+        assert!(err.contains(message), "{err}");
+    }
+}
+
+#[test]
+fn variant_identity_is_package_instance_and_definition_not_import_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (checkout, version) in [("old", "1.0.0"), ("new", "2.0.0")] {
+        let path = package(root, checkout, "");
+        fs::write(
+            path.join("tessera.toml"),
+            format!("[package]\nname='identifiers'\nversion='{version}'\n"),
+        )
+        .unwrap();
+        fs::write(
+            path.join("src/lib.tes"),
+            "pub type UserId ← UserId(Int)\npub type Other ← Other(Int)\npub keep(x) : UserId → UserId ← x",
+        ).unwrap();
+    }
+    let app = package(
+        root,
+        "app",
+        "old = { path='../old' }\nnew = { path='../new' }",
+    );
+    fs::write(app.join("src/bridge.tes"), "pub use old (UserId as Alias)").unwrap();
+    fs::write(app.join("input"), "42").unwrap();
+    let main = |body| {
+        fs::write(
+            app.join("src/main.tes"),
+            format!(
+                "use old as a\nuse new as b\nuse bridge (Alias)\nmain(x) : Int → a.UserId ← {body}"
+            ),
+        )
+        .unwrap();
+    };
+    main("a.keep(Alias(x))");
+    assert_eq!(
+        cli(&app, &["run", ".", "input"]).unwrap().trim(),
+        "⟨result: UserId(42)⟩"
+    );
+    for (body, other) in [("b.UserId(x)", "new"), ("a.Other(x)", "Other")] {
+        main(body);
+        let err = cli(&app, &["type", "."]).unwrap_err();
+        assert!(err.contains("UserId@") && err.contains(other), "{err}");
+    }
+}
+
+#[test]
 fn relative_diamond_survives_relocation() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("first");

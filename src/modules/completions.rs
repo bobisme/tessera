@@ -66,7 +66,7 @@ impl Project {
         let main = self
             .definition(&start)
             .ok_or_else(|| format!("no local definition '{definition}'"))?;
-        if main.is_hole() || main.type_alias.is_some() {
+        if main.is_hole() || main.is_type_declaration() {
             return Err("completion analysis requires an implemented caller".into());
         }
         let reachable = self.reachable(&start);

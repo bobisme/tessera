@@ -1,5 +1,6 @@
 //! Bridge resolved helpers and scoped vector contracts to the graph frontend.
 //! Replace only resolved references, never parameters, fields or comments.
+use super::variants::{Constructor, LinkedTypes};
 use super::{
     Definition, EffectBindings, EffectGrants, Fragment, HostOp, Project, Reference, Target, stdlib,
 };
@@ -59,6 +60,7 @@ pub struct Linked {
     pub(crate) completion_sites: BTreeMap<usize, Target>,
     hosts: BTreeMap<String, HostOp>,
     package_grants: Vec<EffectGrants>,
+    pub(crate) linked_types: Option<LinkedTypes>,
 }
 
 /// A resolved, type-checked scalar plan with explicit host dispatch.
@@ -164,6 +166,7 @@ impl Linked {
             completion_sites: BTreeMap::new(),
             hosts: BTreeMap::new(),
             package_grants: vec![],
+            linked_types: None,
         }
     }
 
@@ -174,14 +177,48 @@ impl Linked {
             return Ok(None);
         }
         let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
-        scalars::Plan::parse_with_hosts(&source, Some(&self.hosts), scalars::FoldBudget::default())
-            .map(|(_, scalar)| {
-                Some(OrderedPlan {
-                    linked: self,
-                    scalar,
-                })
+        let empty = LinkedTypes::default();
+        scalars::Plan::parse_with_hosts(
+            &source,
+            Some(&self.hosts),
+            scalars::FoldBudget::default(),
+            self.linked_types.as_ref().unwrap_or(&empty),
+        )
+        .map(|(_, scalar)| {
+            Some(OrderedPlan {
+                linked: self,
+                scalar,
             })
-            .map_err(|e| self.diagnostic(e))
+        })
+        .map_err(|e| self.diagnostic(e))
+    }
+    pub fn has_nominal_types(&self) -> bool {
+        self.linked_types.is_some()
+    }
+
+    pub(super) fn has_host_calls(&self) -> bool {
+        !self.hosts.is_empty()
+    }
+
+    pub fn composite_program(&self) -> Result<crate::composite::Program, String> {
+        self.composite_program_with_failure()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn composite_program_with_failure(
+        &self,
+    ) -> Result<crate::composite::Program, ExecutionFailure> {
+        if self.has_host_calls() {
+            return Err("ordered host effects require an explicit provider".into());
+        }
+        match &self.linked_types {
+            Some(types) => crate::composite::Program::parse_linked_scalars(
+                &self.source,
+                types,
+                scalars::FoldBudget::default(),
+            ),
+            None => crate::composite::Program::parse_with_failure(&self.source),
+        }
     }
 
     pub(super) fn push(&mut self, file: &std::path::Path, fragment: &Fragment, text: &str) {
@@ -454,7 +491,7 @@ impl Project {
                 b.public
                     && self
                         .definition(&b.target)
-                        .is_some_and(|d| d.type_alias.is_none())
+                        .is_some_and(|d| !d.is_type_declaration())
             })
             .map(|b| b.target.clone())
             .collect()
@@ -525,7 +562,7 @@ impl Project {
                     && self.workspace.packages[&self.workspace.root]
                         .version
                         .is_none())
-                .then(|| defs.iter().rfind(|d| d.type_alias.is_none()))
+                .then(|| defs.iter().rfind(|d| !d.is_type_declaration()))
                 .flatten()
             })
     }
@@ -544,7 +581,7 @@ impl Project {
         entry: &std::path::Path,
         main: &Definition,
     ) -> Result<Linked, ExecutionFailure> {
-        if main.type_alias.is_some() {
+        if main.is_type_declaration() {
             return Err(format!(
                 "{}: {} is a type alias, not an executable definition",
                 entry.display(),
@@ -558,12 +595,13 @@ impl Project {
         };
         let reachable = self.reachable(&start);
         let provider_entry = reachable.iter().any(|target| host_op(target).is_some())
-            && has_scalar_signature(&self.with_expanded_signature(entry, main)?);
+            && (has_scalar_signature(&self.with_expanded_signature(entry, main)?)
+                || self.uses_nominal_types(&reachable, &self.nominal_names())?);
         for target in &reachable {
             let def = self
                 .definition(target)
                 .ok_or("missing resolved definition")?;
-            if def.is_hole() && !(provider_entry && host_op(target).is_some()) {
+            if def.is_hole() && !(provider_entry && self.has_host_provider(target)) {
                 let mut failure = ExecutionFailure::new(
                     FailureClass::MissingImplementation,
                     "link",
@@ -579,6 +617,11 @@ impl Project {
             }
         }
         Ok(self.lower(start, reachable, true, false)?)
+    }
+
+    /// Embedded host declarations are implemented by an explicit provider.
+    pub fn has_host_provider(&self, target: &Target) -> bool {
+        host_op(target).is_some()
     }
 
     pub fn reachable(&self, start: &Target) -> BTreeSet<Target> {
@@ -607,6 +650,8 @@ impl Project {
         completions: bool,
     ) -> Result<Linked, String> {
         let entry = start.module.clone();
+        let names = self.nominal_names();
+        let nominal = self.uses_nominal_types(&reachable, &names)?;
         let signatures = reachable
             .iter()
             .map(|target| {
@@ -615,12 +660,12 @@ impl Project {
                     .ok_or("missing resolved definition")?;
                 Ok((
                     target.clone(),
-                    self.with_expanded_signature(&target.module, def)?,
+                    self.with_linked_signature(&target.module, def, &names)?,
                 ))
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
         let main = &signatures[&start];
-        let scalar_signature = has_scalar_signature(main);
+        let scalar_signature = nominal || has_scalar_signature(main);
         let array_inputs = crate::composite::arrays::array_inputs;
         let array_entry = !scalar_signature
             && main.signature_parts().is_some_and(|(input, result)| {
@@ -647,7 +692,7 @@ impl Project {
                 }
                 crate::composite::arrays::recognized(&source)
             });
-        let vector = main.vector_signature()?.is_some() && !array_entry;
+        let vector = !nominal && !array_entry && main.vector_signature()?.is_some();
         let array_signature = !main.signature.is_empty() && !vector;
         let array_helper = |def: &Definition| {
             array_entry
@@ -669,6 +714,23 @@ impl Project {
                 )
             };
             let product_input = def.product_input()?;
+            if nominal {
+                if completions || def.spec.is_some() {
+                    return Err(format!(
+                        "{}: nominal variants do not support contracts or completion analysis",
+                        loc()
+                    ));
+                }
+                if (target == &start || def.parameters.as_ref().is_some_and(Vec::is_empty))
+                    && def.signature_parts().is_none()
+                {
+                    return Err(format!(
+                        "{}: nominal scalar execution requires an explicit signature",
+                        loc()
+                    ));
+                }
+                continue;
+            }
             if completions
                 && (!def.is_hole() && !def.signature.is_empty()
                     || target != &start && !def.is_hole() && def.spec.is_some()
@@ -748,6 +810,63 @@ impl Project {
             .enumerate()
             .map(|(i, t)| (t, format!("{prefix}{i}")))
             .collect();
+        let linked_types = if nominal {
+            let mut types = LinkedTypes {
+                names: names
+                    .iter()
+                    .map(|(target, name)| (name.clone(), self.nominal(target)))
+                    .collect(),
+                ..Default::default()
+            };
+            for target in order.iter().filter(|target| Some(*target) != order.last()) {
+                if host_op(target).is_some() {
+                    continue;
+                }
+                if let Some((owner, case)) = self.constructor(&self.files[&target.module], target) {
+                    let ty = Target {
+                        module: target.module.clone(),
+                        definition: Some(owner.name.text.clone()),
+                    };
+                    let payload = case
+                        .payload
+                        .iter()
+                        .map(|part| self.expand_part(&target.module, part, 0, &names))
+                        .collect::<Result<_, _>>()?;
+                    types.constructors.insert(
+                        ids[target].clone(),
+                        Constructor {
+                            nominal: self.nominal(&ty),
+                            case: case.name.text.clone(),
+                            payload,
+                        },
+                    );
+                } else if let Some((input, result)) = signatures[target].signature_parts() {
+                    let args = if input == "()" {
+                        vec![]
+                    } else {
+                        crate::products::split(&input, '×')
+                            .map(str::to_owned)
+                            .collect()
+                    };
+                    let arity = signatures[target].parameters.as_ref().map_or(1, Vec::len);
+                    if args.len() != arity {
+                        return Err(format!(
+                            "{}: '{}' signature requires {} arguments, declaration has {arity}",
+                            target.module.display(),
+                            signatures[target].name.text,
+                            args.len()
+                        ));
+                    }
+                    for ty in args.iter().chain([&result]) {
+                        scalars::validate_type(ty, &types.names)?;
+                    }
+                    types.helpers.insert(ids[target].clone(), (args, result));
+                }
+            }
+            Some(types)
+        } else {
+            None
+        };
         let mut out = Linked {
             helpers: ids
                 .iter()
@@ -781,9 +900,13 @@ impl Project {
                 .into_iter()
                 .filter_map(|root| self.workspace.packages[root].grants.clone())
                 .collect(),
+            linked_types,
         };
         if array_signature {
-            let signature = if !array_entry && let Some(sig) = main.integer_vector()? {
+            let signature = if !nominal
+                && !array_entry
+                && let Some(sig) = main.integer_vector()?
+            {
                 let input = sig.input.replace(" _", " n");
                 format!(": {input} → {}", sig.result)
             } else {
@@ -839,6 +962,9 @@ impl Project {
             }
             let file = &target.module;
             let def = &signatures[target];
+            if def.is_type_declaration() {
+                continue;
+            }
             if completions && def.is_hole() {
                 // This generated reverse node supplies the vector type only.
                 // The completion evaluator intercepts it by its unique line.
@@ -867,7 +993,7 @@ impl Project {
                 out.push_body(file, part, refs, |target| ids[target].as_str());
             }
         }
-        if completions {
+        if completions || nominal {
             return Ok(out);
         }
         let typed_helpers: Vec<_> = order
