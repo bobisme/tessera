@@ -219,14 +219,26 @@ impl<'g> MetadataRecorder<'g> {
     /// and checked failure. Application fields and diagnostics are separate
     /// from the recording. Reference mode does not collect display values.
     pub fn run_with<T>(
-        mut self,
+        self,
         input: Vec<i64>,
         encode: impl Fn(&Value) -> T,
     ) -> (Result<RunOutput<T>, ExecutionFailure>, Recording) {
+        self.run_counting(input, encode, |_, _| {})
+    }
+
+    pub(crate) fn run_counting<T>(
+        mut self,
+        input: Vec<i64>,
+        encode: impl Fn(&Value) -> T,
+        mut count: impl FnMut(usize, crate::observe::Progress),
+    ) -> (Result<RunOutput<T>, ExecutionFailure>, Recording) {
         let graph = self.graph;
         let optimize = self.capture.dictionary.specialization.mode == Mode::Optimized;
-        let values = graph.execute_recording(input, optimize, |work, failure| {
-            self.record(work, failure);
+        let values = graph.execute_recording(input, optimize, |work, progress| {
+            count(work, progress);
+            if let crate::observe::Progress::Finished(failure) = progress {
+                self.record(work, failure);
+            }
         });
         let application = if values.is_ok() {
             Application::Ok

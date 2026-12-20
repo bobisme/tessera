@@ -136,6 +136,22 @@ status reads. Do not insert synchronization just to fill a report.
 
 ## Counting coverage
 
+Run `cargo run --offline --example coverage` for a cumulative report over
+three public inputs. `tessera::observe::coverage::Coverage::new` freezes the
+reference CPU integer graph and its metadata dictionary. The caller must
+authorize the outcomes, counts and relative `take` lengths for every input.
+`run_with` returns the ordinary application fields or checked failure.
+Serialize `report()` with serde for per-operation counters and separate
+admission and contract inventories. Helper clauses without runtime checks
+have `null` counters. A different graph requires a new inventory.
+
+`with_trace` adds a separately authorized bounded recorder to the same
+execution. Dropped trace events leave the direct counters intact. Call
+`mark_loss` for missing counter intervals; that report and subsequent ones
+carry `lower_bound: true`. Saturating counters also set `overflow`. Coverage
+currently counts reference graph operations, excluding source branches,
+loop iterations and optimized variants.
+
 Freeze an inventory from the selected entry, source revision and target
 before running. Report eligible counts, exclusions with reasons and unknowns.
 Use separate inventories for source sites, physical alternatives, contract

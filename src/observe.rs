@@ -1,6 +1,13 @@
 //! Static descriptions of the checked integer interpreter. Selected work is
 //! a dispatch decision, not evidence that the work was attempted.
+pub mod coverage;
 pub mod events;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Progress {
+    Enter(Option<std::cmp::Ordering>),
+    Finished(Option<crate::FailureClass>),
+}
 mod policy;
 mod source;
 

@@ -558,18 +558,25 @@ impl Graph {
         &self,
         input: Vec<i64>,
         optimize: bool,
-        mut record: impl FnMut(usize, Option<FailureClass>),
+        mut record: impl FnMut(usize, observe::Progress),
     ) -> Result<Vec<Value>, ExecutionFailure> {
+        use observe::Progress::*;
+        record(0, Enter(None));
         let admission = self.admit_recording(&input, &mut record);
-        record(0, admission.as_ref().err().map(|failure| failure.class));
+        record(
+            0,
+            Finished(admission.as_ref().err().map(|failure| failure.class)),
+        );
         admission?;
         let values = self.body_recording(input, optimize, &mut record)?;
         for (id, c) in self.contracts.iter().enumerate() {
             if c.output.is_some() {
+                let work = observe::clause_work_id(self.nodes.len(), id);
+                record(work, Enter(None));
                 let result = self.check_postcondition(c, &values);
                 record(
-                    observe::clause_work_id(self.nodes.len(), id),
-                    result.as_ref().err().map(|failure| failure.class),
+                    work,
+                    Finished(result.as_ref().err().map(|failure| failure.class)),
                 );
                 result?;
             }
@@ -594,21 +601,31 @@ impl Graph {
         &self,
         input: Vec<i64>,
         optimize: bool,
-        mut record: impl FnMut(usize, Option<FailureClass>),
+        mut record: impl FnMut(usize, observe::Progress),
     ) -> Result<Vec<Value>, ExecutionFailure> {
         let choices = optimize.then(|| self.prefix_choices());
         let mut values = vec![Value::Vector(input)];
         for (i, node) in self.nodes.iter().enumerate() {
-            let (optimized, result) = if let Some(choice) = choices.as_ref().and_then(|all| all[i])
-            {
-                (true, Ok(choice.apply(&values[node.source])))
+            let choice = choices.as_ref().and_then(|all| all[i]);
+            let optimized = choice.is_some() || (optimize && node.optimized_work().is_some());
+            let work = observe::node_work_id(i + 1, optimized);
+            // Optimized producers may have truncated the actual input already.
+            let boundary = match (&node.op, optimize) {
+                (Op::Take(k), false) => match &values[node.source] {
+                    Value::Vector(xs) => Some(xs.len().cmp(k)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            record(work, observe::Progress::Enter(boundary));
+            let result = if let Some(choice) = choice {
+                Ok(choice.apply(&values[node.source]))
             } else {
-                let optimized = optimize && node.optimized_work().is_some();
-                (optimized, self.execute_node(node, &values, optimized))
+                self.execute_node(node, &values, optimized)
             };
             record(
-                observe::node_work_id(i + 1, optimized),
-                result.as_ref().err().map(|failure| failure.class),
+                work,
+                observe::Progress::Finished(result.as_ref().err().map(|failure| failure.class)),
             );
             values.push(result?);
         }
