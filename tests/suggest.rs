@@ -53,6 +53,16 @@ fn header_is_additive_and_read_only() {
         assert!(out.status.success());
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+        let linked;
+        let source = if tessera::modules::has_interface(source) {
+            linked = tessera::modules::Project::load(&file)
+                .unwrap()
+                .link()
+                .unwrap();
+            linked.source.as_str()
+        } else {
+            source
+        };
         assert_eq!(
             parse(&format!("{expected}{source}"))
                 .unwrap()

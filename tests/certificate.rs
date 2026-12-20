@@ -1,4 +1,6 @@
 use std::process::Command;
+include!("support/contract.rs");
+
 use tessera::parse;
 
 #[test]
@@ -11,7 +13,7 @@ fn synthesis_export_and_atomic_failure() {
             .output()
             .unwrap()
     };
-    let joint = "examples/top-three-seven.spec";
+    let joint = "examples/specs/top-three-seven.tes";
     let export = run(&[joint, "--certificate"]);
     assert!(export.status.success());
     let text = String::from_utf8(export.stdout).unwrap();
@@ -32,8 +34,8 @@ fn synthesis_export_and_atomic_failure() {
         &[joint, "--certify", "--no-lean"],
         &[joint, "--certificate", "--source"],
         &[joint, "--branch-proofs"],
-        &["examples/first-three.spec", "--certificate"],
-        &["examples/first-three.spec", "--certify", "--source"],
+        &["examples/specs/first-three.tes", "--certificate"],
+        &["examples/specs/first-three.tes", "--certify", "--source"],
     ] {
         let out = run(args);
         assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
@@ -46,10 +48,10 @@ fn synthesis_export_and_atomic_failure() {
 fn synthesis_reuses_terms_across_clients_only_in_shared_worker() {
     let dir = tempfile::tempdir().unwrap();
     for (file, fresh, expected) in [
-        ("examples/frequency-summary.spec", false, "0/2"),
-        ("examples/top-three-seven.spec", false, "1/1"),
-        ("examples/top-three-seven.spec", true, "0/1"),
-        ("examples/frequency-summary.spec", false, "2/2"),
+        ("examples/specs/frequency-summary.tes", false, "0/2"),
+        ("examples/specs/top-three-seven.tes", false, "1/1"),
+        ("examples/specs/top-three-seven.tes", true, "0/1"),
+        ("examples/specs/frequency-summary.tes", false, "2/2"),
     ] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_tessera"));
         cmd.args(["synth", file, "--certify", "--branch-proofs"])
@@ -74,7 +76,7 @@ fn synthesis_reuses_terms_across_clients_only_in_shared_worker() {
 
 #[test]
 fn extra_output_clause_blocks_whole_certificate() {
-    let s = tessera::synthesize(include_str!("../examples/top-three-seven.spec")).unwrap();
+    let s = tessera::synthesize(contract!("../examples/specs/top-three-seven.tes")).unwrap();
     let source = format!("ensures extended distinct\n{}", s.source);
     let graph = parse(&source).unwrap();
     assert!(
@@ -97,7 +99,7 @@ fn certified_source_reparses() {
     let out = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .args([
             "synth",
-            "examples/positive-three.spec",
+            "examples/specs/positive-three.tes",
             "--certify",
             "--fresh",
             "--source",
@@ -110,7 +112,7 @@ fn certified_source_reparses() {
         String::from_utf8_lossy(&out.stderr)
     );
     let emitted = parse(&String::from_utf8(out.stdout).unwrap()).unwrap();
-    let expected = tessera::synthesize(include_str!("../examples/positive-three.spec")).unwrap();
+    let expected = tessera::synthesize(contract!("../examples/specs/positive-three.tes")).unwrap();
     assert_eq!(
         emitted.selection_certificate().unwrap(),
         expected.graph.selection_certificate().unwrap()

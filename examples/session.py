@@ -20,7 +20,7 @@ def request(server, method, **params):
 
 
 def main():
-    spec = Path("examples/top-three-seven.spec").read_text()
+    spec = Path("examples/specs/top-three-seven.tes").read_text()
     with subprocess.Popen(
         ["target/release/tessera", "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as server:

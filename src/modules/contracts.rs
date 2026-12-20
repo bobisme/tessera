@@ -16,6 +16,7 @@ pub enum ContractBinding {
     Dimension,
     Result,
     Field,
+    Index,
 }
 
 impl Definition {
@@ -84,6 +85,24 @@ impl Definition {
             let tokens = crate::source::scan(&clause.text).tokens;
             let word = |i: usize| tokens.get(i).map(|t| &clause.text[t.span.clone()]);
             let post = word(0) == Some("ensures");
+            let mut indices = std::collections::BTreeSet::new();
+            if post
+                && let Some(sum) = tokens
+                    .iter()
+                    .position(|t| &clause.text[t.span.clone()] == "∑")
+            {
+                let mut j = sum + 1;
+                while tokens
+                    .get(j)
+                    .is_some_and(|t| t.kind == crate::source::Kind::Name)
+                {
+                    indices.insert(word(j).unwrap());
+                    if word(j + 1) != Some(",") {
+                        break;
+                    }
+                    j += 2;
+                }
+            }
             // A hyphenated predicate is one operator between operands.
             // Do not swallow names next to subtraction (e.g. `n - typo`).
             let op = clause.text.split_whitespace().nth(2).filter(|s| {
@@ -132,6 +151,8 @@ impl Definition {
                         ));
                     }
                     ContractBinding::Field
+                } else if indices.contains(text) {
+                    ContractBinding::Index
                 } else if post && text == "result" {
                     ContractBinding::Result
                 } else if let Some(binding) = names.get(text) {
@@ -139,6 +160,9 @@ impl Definition {
                 } else if matches!(
                     text,
                     "length"
+                        | "sum"
+                        | "mean"
+                        | "count"
                         | "positive"
                         | "nonnegative"
                         | "nonempty"
@@ -311,6 +335,31 @@ impl Definition {
                     }
                 };
                 let words = expr.split_whitespace().collect::<Vec<_>>();
+                // Relational report and rank expressions use the checker's
+                // canonical input and field names. Rewrite operands by token.
+                if post && (matches!(words.get(1), Some(&("=" | "∈"))) || expr.contains("count("))
+                {
+                    if helper.is_some() {
+                        return Err(error());
+                    }
+                    let mut translated = expr.to_owned();
+                    let tokens = crate::source::scan(expr).tokens;
+                    for (i, t) in tokens.iter().enumerate().rev() {
+                        let name = &expr[t.span.clone()];
+                        if name == "result"
+                            && tokens
+                                .get(i + 1)
+                                .is_some_and(|n| &expr[n.span.clone()] == ".")
+                        {
+                            translated.replace_range(t.span.start..tokens[i + 1].span.end, "");
+                        } else if name == param
+                            && (i == 0 || &expr[tokens[i - 1].span.clone()] != ".")
+                        {
+                            translated.replace_range(t.span.clone(), "input");
+                        }
+                    }
+                    return Ok(format!("{kind} {translated}"));
+                }
                 let (subject, predicate) = match words.as_slice() {
                     [dim, op, k]
                         if !post
@@ -356,6 +405,9 @@ impl Definition {
                     [x, "≥" | ">=", "0"] => (target(x)?, "nonnegative".into()),
                     [x, p, arg] if *arg == param && p.ends_with("-of") => {
                         (target(x)?, format!("{p} input"))
+                    }
+                    [x, "smallest-of", arg] if arg.strip_prefix("positive-") == Some(param) => {
+                        (target(x)?, "smallest-of positive-input".into())
                     }
                     [x, p]
                         if matches!(

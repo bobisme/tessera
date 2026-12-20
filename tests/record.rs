@@ -1,13 +1,13 @@
 use tessera::{Library, Specification, parse, specification, synthesize};
-
-const SUMMARY: &str = include_str!("../examples/frequency-summary.spec");
+include!("support/contract.rs");
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
 fn check_shared_proofs() {
+    let fixture_summary = contract!("../examples/specs/frequency-summary.tes");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("summary.tes");
-    let s = synthesize(SUMMARY).unwrap();
+    let s = synthesize(fixture_summary).unwrap();
     std::fs::write(&path, s.source).unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
         .args(["check", "--fresh", "--explain-reuse"])
@@ -28,15 +28,19 @@ fn check_shared_proofs() {
 
 #[test]
 fn share_the_count_table() {
-    let s = synthesize(SUMMARY).unwrap();
+    let fixture_summary = contract!("../examples/specs/frequency-summary.tes");
+    let s = synthesize(fixture_summary).unwrap();
     assert_eq!(
         s.source,
-        Library::default().enumerate(SUMMARY).unwrap().source
+        Library::default()
+            .enumerate(fixture_summary)
+            .unwrap()
+            .source
     );
     assert_eq!(s.source.matches("→ frequencies").count(), 1);
     assert_eq!((s.search.stages, s.search.shared), (5, 1));
     assert_eq!(s.graph.obligations().len(), 2);
-    for src in [SUMMARY, &s.source] {
+    for src in [fixture_summary, &s.source] {
         assert!(matches!(
             specification(src).unwrap(),
             Specification::Complete(_)
@@ -60,7 +64,8 @@ fn share_the_count_table() {
 
 #[test]
 fn identical_and_diverging_paths() {
-    let same = SUMMARY
+    let fixture_summary = contract!("../examples/specs/frequency-summary.tes");
+    let same = fixture_summary
         .replace("least-", "most-")
         .replace("nondecreasing", "nonincreasing");
     let alias = synthesize(&same).unwrap();
@@ -74,8 +79,9 @@ fn identical_and_diverging_paths() {
         split.graph.run(vec![9, 3, 1, 9, 5], false).unwrap(),
         "⟨popular: [9, 3, 1], rare: [9, 3]⟩"
     );
-    let mixed =
-        format!("{SUMMARY}ensures sorted permutation-of input\nensures sorted nondecreasing");
+    let mixed = format!(
+        "{fixture_summary}ensures sorted permutation-of input\nensures sorted nondecreasing"
+    );
     let s = synthesize(&mixed).unwrap();
     assert_eq!(s.search.stages, 6);
     assert_eq!(
@@ -86,15 +92,16 @@ fn identical_and_diverging_paths() {
 
 #[test]
 fn every_field_must_be_complete() {
+    let fixture_summary = contract!("../examples/specs/frequency-summary.tes");
     for bad in [
-        SUMMARY.replace("ensures rare ties-by-first-occurrence", ""),
-        SUMMARY.replace("rare length = 3", "rare length = 4"),
-        SUMMARY.replace("rare ", "rare.bad "),
+        fixture_summary.replace("ensures rare ties-by-first-occurrence", ""),
+        fixture_summary.replace("rare length = 3", "rare length = 4"),
+        fixture_summary.replace("rare ", "rare.bad "),
     ] {
         assert!(specification(&bad).is_err());
         assert!(synthesize(&bad).is_err());
     }
-    let s = synthesize(SUMMARY).unwrap();
+    let s = synthesize(fixture_summary).unwrap();
     let weak = parse(
         &s.source
             .replace("ensures rare ties-by-first-occurrence", ""),
@@ -106,9 +113,10 @@ fn every_field_must_be_complete() {
 
 #[test]
 fn cli_source_is_atomic_and_portable() {
+    let fixture_summary = contract!("../examples/specs/frequency-summary.tes");
     let run = |args: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
-            .args(["synth", "examples/frequency-summary.spec", "--source"])
+            .args(["synth", "examples/specs/frequency-summary.tes", "--source"])
             .args(args)
             .env("TESSERA_LEAN", "/missing/lean")
             .output()
@@ -120,6 +128,6 @@ fn cli_source_is_atomic_and_portable() {
     assert!(plain.status.success());
     assert_eq!(
         String::from_utf8(plain.stdout).unwrap().trim_end(),
-        synthesize(SUMMARY).unwrap().source
+        synthesize(fixture_summary).unwrap().source
     );
 }

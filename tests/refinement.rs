@@ -1,10 +1,10 @@
 use tessera::{Specification, parse, refinement::refine, specification};
-
-const PAIR: &str = include_str!("../examples/smallest-pair.spec");
+include!("support/contract.rs");
 
 #[test]
 fn one_example_separates_four_implementations() {
-    let header = PAIR.replace("ensures result nondecreasing", "");
+    let fixture_pair = contract!("../examples/specs/smallest-pair.tes");
+    let header = fixture_pair.replace("ensures result nondecreasing", "");
     let r = refine(&header, &[]).unwrap();
     assert_eq!(r.generated, 4);
     let q = r.question.unwrap();
@@ -38,7 +38,8 @@ fn one_example_separates_four_implementations() {
 
 #[test]
 fn filter_multiple_examples_without_overriding_declarations() {
-    let weak = PAIR.replace("ensures result nondecreasing", "");
+    let fixture_pair = contract!("../examples/specs/smallest-pair.tes");
+    let weak = fixture_pair.replace("ensures result nondecreasing", "");
     let first = (vec![1, 2], vec![1, 2]);
     let second = (vec![3, 1, 2], vec![2, 3]);
     let r = refine(&weak, std::slice::from_ref(&first)).unwrap();
@@ -47,10 +48,10 @@ fn filter_multiple_examples_without_overriding_declarations() {
     let r = refine(&weak, &[first.clone(), second]).unwrap();
     assert_eq!(r.alternatives.len(), 1);
     assert!(r.alternatives[0].spec.contains("largest-of input"));
-    assert!(refine(PAIR, &[(vec![1], vec![1, 1])]).is_err());
-    assert!(refine(PAIR, &[(vec![1, 2], vec![2, 1])]).is_err());
+    assert!(refine(fixture_pair, &[(vec![1], vec![1, 1])]).is_err());
+    assert!(refine(fixture_pair, &[(vec![1, 2], vec![2, 1])]).is_err());
     assert!(refine(&weak, &[first, (vec![1, 2], vec![2, 1])]).is_err());
-    let r = refine(PAIR, &[(vec![1, 2, 3], vec![1, 3])]).unwrap();
+    let r = refine(fixture_pair, &[(vec![1, 2, 3], vec![1, 3])]).unwrap();
     assert_eq!(r.generated, 2);
     assert!(r.alternatives.is_empty());
 }
@@ -72,11 +73,12 @@ fn domain_boundaries_and_ranking_families() {
 
 #[test]
 fn never_invent_domain_or_claim_bounded_completeness() {
+    let fixture_pair = contract!("../examples/specs/smallest-pair.tes");
     for header in [
-        PAIR.replace("requires input length ≥ 2", ""),
+        fixture_pair.replace("requires input length ≥ 2", ""),
         "ensures result length = 999".into(),
         "ensures result length = 0\nensures result nonempty".into(),
-        include_str!("../examples/positive-three.spec").into(),
+        contract!("../examples/specs/positive-three.tes").into(),
     ] {
         let r = refine(&header, &[]).unwrap();
         assert_eq!(r.generated, 0, "{header}");

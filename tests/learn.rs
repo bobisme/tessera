@@ -1,4 +1,6 @@
 use std::process::Command;
+include!("support/contract.rs");
+
 use tessera::{Graph, learn, parse};
 
 #[test]
@@ -19,7 +21,7 @@ fn cli_learns_only_from_the_requested_corpus() {
         .output()
         .unwrap();
     assert!(!empty.status.success() && empty.stdout.is_empty());
-    let target = "examples/smallest-three-desc.spec";
+    let target = "examples/specs/smallest-three-desc.tes";
     let generated = cli()
         .args([
             "synth",
@@ -84,7 +86,7 @@ fn savings_require_safe_uses() {
     let s = d
         .library()
         .unwrap()
-        .synthesize(include_str!("../examples/smallest-three.spec"))
+        .synthesize(contract!("../examples/specs/smallest-three.tes"))
         .unwrap();
     assert!(s.source.ends_with("xs → learned1"));
 }

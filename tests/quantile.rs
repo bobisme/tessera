@@ -1,17 +1,18 @@
 use tessera::{Specification, parse, refinement, repair, specification, synthesize};
-const MEDIAN: &str = include_str!("../examples/median.spec");
+include!("support/contract.rs");
 
 #[test]
 fn ambiguous_inconsistent_and_underdetermined() {
+    let fixture_median = contract!("../examples/specs/median.tes");
     assert!(matches!(
-        specification(MEDIAN).unwrap(),
+        specification(fixture_median).unwrap(),
         Specification::Ambiguous { .. }
     ));
-    assert!(synthesize(MEDIAN).is_err());
-    let (_, repairs) = repair(MEDIAN).unwrap();
+    assert!(synthesize(fixture_median).is_err());
+    let (_, repairs) = repair(fixture_median).unwrap();
     assert_eq!(repairs.len(), 2);
     let impossible = format!(
-        "{MEDIAN}{}\n{}",
+        "{fixture_median}{}\n{}",
         repairs[0].additions[0], repairs[1].additions[0]
     );
     assert!(matches!(
@@ -19,18 +20,18 @@ fn ambiguous_inconsistent_and_underdetermined() {
         Specification::NoOutput { .. }
     ));
     assert!(synthesize(&impossible).is_err());
-    for clause in MEDIAN.lines() {
-        let incomplete = MEDIAN.replace(clause, "");
+    for clause in fixture_median.lines() {
+        let incomplete = fixture_median.replace(clause, "");
         assert!(synthesize(&incomplete).is_err());
     }
-    assert!(refinement::refine(MEDIAN, &[(vec![0, 1], vec![5])]).is_err());
+    assert!(refinement::refine(fixture_median, &[(vec![0, 1], vec![5])]).is_err());
     assert!(
-        refinement::refine(MEDIAN, &[(vec![1, 1], vec![1])])
+        refinement::refine(fixture_median, &[(vec![1, 1], vec![1])])
             .unwrap()
             .question
             .is_some()
     );
-    let lower = refinement::refine(MEDIAN, &[(vec![1, 2], vec![1])]).unwrap();
+    let lower = refinement::refine(fixture_median, &[(vec![1, 2], vec![1])]).unwrap();
     let src = &lower.alternatives[0].program.source;
     let wrong = parse(&src.replace("lower", "upper")).unwrap();
     assert!(wrong.analyze().unresolved > 0);

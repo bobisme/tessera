@@ -1,5 +1,5 @@
 " Vim syntax file
-" Language: Tessera (.tes modules and programs, .spec contracts)
+" Language: Tessera (.tes modules, programs and contracts)
 " Follows the lexical design in notes/language/foundations.md.
 
 if exists("b:current_syntax")
@@ -20,7 +20,7 @@ syntax keyword tesWordOperator and or not
 syntax keyword tesAssert assert expectFailure
 syntax keyword tesBoolean true false
 
-" Contracts: `requires …` / `ensures …`, in a spec block or a .spec header.
+" Contracts: `requires …` / `ensures …` in a spec block.
 syntax match tesContractKeyword /^\s*\%(requires\|ensures\)\>/ nextgroup=tesContractSubject skipwhite
 syntax match tesContractSubject /\k\+\%(\.\k\+\)\?/ contained contains=tesContractName
 syntax keyword tesContractName input result

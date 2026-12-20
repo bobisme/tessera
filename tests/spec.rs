@@ -1,4 +1,5 @@
 use tessera::{Specification::*, specification};
+include!("support/contract.rs");
 
 const PERM: &str = "ensures result permutation-of input";
 const ASC: &str = "ensures result nondecreasing";
@@ -12,7 +13,7 @@ fn standalone_headers_and_exit_status() {
     for (source, ok, expected) in [
         (format!("{PERM}\n{ASC}"), true, "Complete:"),
         (
-            include_str!("../examples/smallest-pair.spec").into(),
+            contract!("../examples/specs/smallest-pair.tes").into(),
             false,
             "Ambiguous:",
         ),
@@ -27,6 +28,10 @@ fn standalone_headers_and_exit_status() {
             "Inconclusive:",
         ),
     ] {
+        let source = format!(
+            "example(input)\n  spec\n    {}\n  ← ?",
+            source.trim().replace('\n', "\n    ")
+        );
         let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
             .args(["spec", "-"])
             .env("TESSERA_LEAN", "/missing")

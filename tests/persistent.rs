@@ -5,7 +5,7 @@ use std::{fs, process::Command, time::Instant};
 fn fresh_requires_verification() {
     for (cmd, path) in [
         ("check", "examples/day1.tes"),
-        ("synth", "examples/top-three-seven.spec"),
+        ("synth", "examples/specs/top-three-seven.tes"),
         ("learn", "corpus/quotas"),
     ] {
         for flags in [["--no-lean", "--fresh"], ["--fresh", "--no-lean"]] {
@@ -99,7 +99,7 @@ fn independent_processes() {
             .success()
     );
     for args in [
-        ["synth", "examples/top-three-seven.spec"],
+        ["synth", "examples/specs/top-three-seven.tes"],
         ["learn", "corpus/quotas"],
     ] {
         run(&args);

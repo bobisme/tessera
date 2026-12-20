@@ -22,7 +22,6 @@ struct Document {
 enum Frontend {
     Graph,
     Composite,
-    Spec,
     // The package syntax in notes/language: `pub`, `use`, `type`, tests and
     // hanging headers. Checked lexically until its frontend lands.
     Module,
@@ -40,11 +39,8 @@ fn module_syntax(code: &str) -> bool {
 }
 
 fn frontend(code: &str) -> Frontend {
-    let contract = |l: &str| matches!(l.split_whitespace().next(), Some("requires" | "ensures"));
-    if module_syntax(code) {
+    if module_syntax(code) || tessera::modules::has_interface(code) {
         Frontend::Module
-    } else if !code.contains('←') && code.lines().any(contract) {
-        Frontend::Spec
     } else if !tessera::report_header(code) && tessera::composite::Program::uses_extensions(code) {
         Frontend::Composite
     } else {
@@ -229,6 +225,38 @@ impl Server {
         match frontend(&code) {
             Frontend::Graph => {}
             Frontend::Module => {
+                if let Ok(module) = tessera::modules::parse(uri, &doc.source) {
+                    let mut summaries = Vec::new();
+                    for def in module
+                        .definitions
+                        .iter()
+                        .filter(|d| d.spec.is_some() && d.is_hole())
+                    {
+                        let line = def.name.line + 1;
+                        match def.header().and_then(|h| tessera::specification(&h)) {
+                            Ok(v) => {
+                                let (text, severity) = verdict(&v);
+                                if let Some(level) = severity {
+                                    issues.push(issue(
+                                        &doc.source,
+                                        format!("line {line}: {text}"),
+                                        level,
+                                    ));
+                                }
+                                summaries.push(format!(
+                                    "{text}\n{}: implementation missing",
+                                    def.name.text
+                                ));
+                            }
+                            Err(e) => {
+                                issues.push(issue(&doc.source, format!("line {line}: {e}"), 1))
+                            }
+                        }
+                    }
+                    if !summaries.is_empty() {
+                        doc.summary = Some(summaries.join("\n"));
+                    }
+                }
                 self.docs.insert(uri.into(), doc);
                 return diagnostics(uri, version, issues);
             }
@@ -237,20 +265,6 @@ impl Server {
                     Ok(_) => {
                         doc.summary = Some(types(&code).unwrap_or_default());
                         doc.bindings = tessera::types::bindings(&code).unwrap_or_default();
-                    }
-                    Err(e) => issues.push(issue(&doc.source, e, 1)),
-                }
-                self.docs.insert(uri.into(), doc);
-                return diagnostics(uri, version, issues);
-            }
-            Frontend::Spec => {
-                match tessera::specification(&code) {
-                    Ok(v) => {
-                        let (text, severity) = verdict(&v);
-                        if let Some(severity) = severity {
-                            issues.push(issue(&doc.source, text.clone(), severity));
-                        }
-                        doc.summary = Some(text);
                     }
                     Err(e) => issues.push(issue(&doc.source, e, 1)),
                 }

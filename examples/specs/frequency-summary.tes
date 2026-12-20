@@ -1,0 +1,12 @@
+pub frequencySummary(input)
+  spec
+    requires input distinct-count ≥ 3
+    ensures result.popular length = 3
+    ensures result.popular most-frequent-of input
+    ensures result.popular frequency-nonincreasing
+    ensures result.popular ties-by-first-occurrence
+    ensures result.rare length = 3
+    ensures result.rare least-frequent-of input
+    ensures result.rare frequency-nondecreasing
+    ensures result.rare ties-by-first-occurrence
+  ← ?

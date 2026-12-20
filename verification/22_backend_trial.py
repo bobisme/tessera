@@ -25,7 +25,7 @@ def export(tessera, directory, name):
     else:
         path = directory / f"{name}.tes"
         path.write_bytes(subprocess.check_output([
-            tessera, "synth", ROOT / f"examples/{name}.spec", "--source", "--no-lean"
+            tessera, "synth", ROOT / f"examples/specs/{name}.tes", "--source", "--no-lean"
         ]))
     return subprocess.check_output([tessera, "plan", path, "--lean"], text=True)
 
@@ -75,7 +75,7 @@ def corpus(tessera, directory):
                 raise ValueError((label, before))
             yield f"{name}.{label}", False, plan.replace(before, after)
     for k in range(4, 9):
-        header = (ROOT / "examples/smallest-three.spec").read_text().replace("3", str(k))
+        header = (ROOT / "examples/specs/smallest-three.tes").read_text().replace("3", str(k))
         path = directory / "edit.tes"
         path.write_text(subprocess.check_output(
             [tessera, "synth", "-", "--no-lean", "--source"], input=header, text=True

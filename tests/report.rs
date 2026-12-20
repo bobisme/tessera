@@ -1,10 +1,9 @@
 use tessera::{Specification, parse, specification, synthesize};
-
-const REPORT: &str = include_str!("../examples/report.spec");
+include!("support/contract.rs");
 
 #[test]
 fn distance_matches_checked_pairs_at_the_limits() {
-    let graph = synthesize(include_str!("../examples/distance.spec"))
+    let graph = synthesize(contract!("../examples/specs/distance.tes"))
         .unwrap()
         .graph;
     let check = |xs: Vec<i64>| {
@@ -53,7 +52,7 @@ fn distance_matches_checked_pairs_at_the_limits() {
 
 #[test]
 fn equations_resolve_forward_dependencies_without_reordering_fields() {
-    let header = include_str!("../examples/relations.spec");
+    let header = contract!("../examples/specs/relations.tes");
     let s = synthesize(header).unwrap();
     assert!(s.source.starts_with(header));
     let merged = s.graph.proposals(1).unwrap().pop().unwrap();
@@ -81,7 +80,7 @@ fn equations_resolve_forward_dependencies_without_reordering_fields() {
 
 #[test]
 fn equations_reject_unjustified_numeric_assumptions() {
-    let header = include_str!("../examples/relations.spec");
+    let header = contract!("../examples/specs/relations.tes");
     for (equation, reason) in [
         ("average × count = total", "0.9999999999999999"),
         ("average = count ÷ total", "sum ÷ length"),
@@ -97,9 +96,13 @@ fn equations_reject_unjustified_numeric_assumptions() {
 
 #[test]
 fn scalar_declarations_and_formula_checks() {
-    let s = synthesize(REPORT).unwrap();
-    assert!(s.source.starts_with(REPORT));
-    assert_eq!(specification(REPORT).unwrap(), Specification::Report);
+    let fixture_report = contract!("../examples/specs/report.tes");
+    let s = synthesize(fixture_report).unwrap();
+    assert!(s.source.starts_with(fixture_report));
+    assert_eq!(
+        specification(fixture_report).unwrap(),
+        Specification::Report
+    );
     assert_eq!(specification(&s.source).unwrap(), Specification::Report);
     assert!(s.graph.selection_request().is_err());
     assert_eq!(s.graph.analyze().unresolved, 0);

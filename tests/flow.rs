@@ -1,9 +1,9 @@
 use tessera::{parse, synthesize, verification::Claim};
-
-const SPEC: &str = include_str!("../examples/positive-three.spec");
+include!("support/contract.rs");
 
 #[test]
 fn learned_filtered_templates_specialize_and_compose() {
+    let fixture_spec = contract!("../examples/specs/positive-three.tes");
     let mut corpus = vec![];
     for k in [2, 3, 4, 5] {
         for tail in ["sum", "product", "length"] {
@@ -20,7 +20,7 @@ fn learned_filtered_templates_specialize_and_compose() {
     assert!(h.source.contains("smallest-of positive-input"));
     let lib = d.library().unwrap();
     assert!(matches!(lib.contract_sites()[0].claim, Claim::Composed(_)));
-    let s = lib.synthesize(&SPEC.replace('3', "7")).unwrap();
+    let s = lib.synthesize(&fixture_spec.replace('3', "7")).unwrap();
     assert!(
         s.source.ends_with("xs → learned1 → reverse"),
         "{}",
@@ -32,7 +32,8 @@ fn learned_filtered_templates_specialize_and_compose() {
 
 #[test]
 fn positive_pool_contract_drives_search() {
-    let s = synthesize(SPEC).unwrap();
+    let fixture_spec = contract!("../examples/specs/positive-three.tes");
+    let s = synthesize(fixture_spec).unwrap();
     assert!(s.source.ends_with("positive → sort → take 3 → reverse"));
     assert_eq!(
         s.graph.run(vec![-9, 0, 5, 3, 7, 3, 8], false).unwrap(),
@@ -50,7 +51,7 @@ fn positive_pool_contract_drives_search() {
         assert!(proof.contains(step), "{proof}");
     }
     assert!(!proof.contains("selection_contract"));
-    assert!(synthesize(&SPEC.replace("positive-count", "length")).is_err());
+    assert!(synthesize(&fixture_spec.replace("positive-count", "length")).is_err());
     for edit in [
         s.source.replace("positive-input", "input"),
         s.source.replace("positive-count", "length"),
@@ -66,7 +67,8 @@ fn positive_pool_contract_drives_search() {
 
 #[test]
 fn recipe_keys_remember_the_chain_and_abstract_only_the_quota() {
-    let body = |ops: &str| format!("{SPEC}\nf(xs) ← xs → {ops}");
+    let fixture_spec = contract!("../examples/specs/positive-three.tes");
+    let body = |ops: &str| format!("{fixture_spec}\nf(xs) ← xs → {ops}");
     let a = body("positive → sort → take 3 → reverse");
     let b = body("sort → positive → take 3 → reverse");
     let c = body("reverse → sort → positive → take 3 → sort → reverse");

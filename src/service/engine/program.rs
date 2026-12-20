@@ -52,6 +52,8 @@ impl Job {
         if original.len() > 16384 {
             return Err(Error::params("spec exceeds 16 KiB"));
         }
+        let original = super::spec_header(original)?;
+        let original = original.as_str();
         let objective = p
             .get("objective")
             .map(|_| text(p, "objective"))

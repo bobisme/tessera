@@ -52,7 +52,7 @@ fn distinguish_inconclusive_from_complete() {
             "noOutput",
         ),
         (
-            include_str!("../../examples/frequent-three.spec"),
+            include_str!("../../examples/specs/frequent-three.tes"),
             "complete",
         ),
     ] {
@@ -63,7 +63,7 @@ fn distinguish_inconclusive_from_complete() {
     }
     let r = c.call(
         "tessera/refine",
-        json!({"spec":include_str!("../../examples/smallest-pair.spec")}),
+        json!({"spec":include_str!("../../examples/specs/smallest-pair.tes")}),
     );
     for opt in r["options"].as_array().unwrap() {
         assert!(

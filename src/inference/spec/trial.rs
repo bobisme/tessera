@@ -1,5 +1,8 @@
 use super::*;
 
+use crate as tessera;
+include!("../../../tests/support/contract.rs");
+
 // Every output is constrained to be a submultiset. Enumerating all lists
 // over the input alphabet through its length covers the entire output space.
 fn outputs(g: &Graph, xs: &[i64]) -> Vec<Vec<i64>> {
@@ -290,7 +293,7 @@ fn joint_rank_sweep() {
 
 #[test]
 fn joint_rank_storage() {
-    let header = include_str!("../../../examples/top-three-seven.spec");
+    let header = contract!("../../../examples/specs/top-three-seven.tes");
     let baseline = Library::default().local(header).unwrap();
     let selected = synthesize(header).unwrap();
     let xs = (0..16384)
@@ -338,7 +341,7 @@ fn record_sweep() {
         (17, 16),
     ] {
         for same in [false, true] {
-            let mut header = include_str!("../../../examples/frequency-summary.spec")
+            let mut header = contract!("../../../examples/specs/frequency-summary.tes")
                 .replace("≥ 3", &format!("≥ {}", a.max(b)))
                 .replace("popular length = 3", &format!("popular length = {a}"))
                 .replace("rare length = 3", &format!("rare length = {b}"));
@@ -403,8 +406,8 @@ fn frequency_sweep() {
     let mut paths = [0; 2];
     for k in [1, 2, 3, 4, 7, 16, 17] {
         for desc in [true, false] {
-            let mut header =
-                include_str!("../../../examples/frequent-three.spec").replace('3', &k.to_string());
+            let mut header = contract!("../../../examples/specs/frequent-three.tes")
+                .replace('3', &k.to_string());
             if !desc {
                 header = header
                     .replace("most-", "least-")

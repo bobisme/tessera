@@ -32,7 +32,7 @@ fn terminal_and_pipe_formats() {
     for (args, heading) in [
         ("learn corpus/learning", "learned1"),
         (
-            "synth examples/smallest-three.spec --no-lean",
+            "synth examples/specs/smallest-three.tes --no-lean",
             "Generated program",
         ),
         ("spec examples/sort.tes", "Complete:"),
@@ -61,7 +61,7 @@ fn terminal_and_pipe_formats() {
     assert_eq!(tty(theorem, "xterm", ""), exported);
     let learned = "learn corpus/learning --source learned1";
     assert_eq!(tty(learned, "xterm", ""), pipe(learned));
-    let synth = "synth examples/smallest-three.spec --no-lean --source";
+    let synth = "synth examples/specs/smallest-three.tes --no-lean --source";
     assert_eq!(tty(synth, "xterm", ""), pipe(synth));
     assert_eq!(tty(lean, "xterm", ""), pipe(lean));
     let header = "suggest examples/prefixes.tes --header";

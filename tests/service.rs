@@ -277,7 +277,7 @@ fn editor_and_agent_share_the_same_document() {
     c.finish();
 }
 
-const SPEC: &str = include_str!("../examples/top-three-seven.spec");
+const SPEC: &str = include_str!("../examples/specs/top-three-seven.tes");
 #[test]
 #[ignore = "requires Lean 4.36.0"]
 fn pair_round_trips() {
@@ -313,7 +313,13 @@ fn pair_round_trips() {
     );
     let mut times = vec![];
     for k in 7..38 {
-        let spec = SPEC.replace('7', &k.to_string());
+        let spec = tessera::modules::parse("top.tes", SPEC)
+            .unwrap()
+            .select_spec(None, true)
+            .unwrap()
+            .header()
+            .unwrap()
+            .replace('7', &k.to_string());
         // Explicit programs keep the two graphs distinct even above the
         // planner's bounded-ranking cutoff.
         let left = format!(
@@ -503,15 +509,15 @@ fn editor_reads_typed_composite_and_specification_documents() {
     // Specifications: verdict in hover, ambiguity as a warning.
     let (diag, hover) = open(
         &mut c,
-        "file:///ok.spec",
-        "requires input length ≥ 3\nensures result length = 3\nensures result smallest-of input\nensures result nondecreasing\n",
+        "file:///ok.tes",
+        include_str!("../examples/specs/smallest-three.tes"),
     );
     assert_eq!(diag, json!([]), "{diag}");
     assert!(hover.starts_with("Complete:"), "{hover}");
     let (diag, _) = open(
         &mut c,
-        "file:///loose.spec",
-        "requires input length ≥ 2\nensures result length = 2\nensures result submultiset-of input\n",
+        "file:///loose.tes",
+        include_str!("../examples/specs/smallest-pair.tes"),
     );
     assert_eq!(diag[0]["severity"], 2, "{diag}");
     // Plain programs keep revision details and gain the signature.

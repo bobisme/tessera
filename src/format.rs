@@ -474,16 +474,27 @@ mod tests {
     #[test]
     fn examples_are_stable_and_equivalent() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/examples");
-        for entry in std::fs::read_dir(dir).unwrap() {
+        for entry in std::fs::read_dir(dir)
+            .unwrap()
+            .chain(std::fs::read_dir(format!("{dir}/specs")).unwrap())
+        {
             let path = entry.unwrap().path();
-            if !matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("tes" | "spec")
-            ) {
+            if !matches!(path.extension().and_then(|e| e.to_str()), Some("tes")) {
                 continue;
             }
             let src = std::fs::read_to_string(&path).unwrap();
             let once = format(&src).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            if crate::modules::has_interface(&src) {
+                let header = |text: &str| {
+                    crate::modules::parse(&path, text)
+                        .unwrap()
+                        .select_spec(None, false)
+                        .unwrap()
+                        .header()
+                        .unwrap()
+                };
+                assert_eq!(header(&src), header(&once), "{}", path.display());
+            }
             assert_eq!(
                 format(&once).unwrap(),
                 once,

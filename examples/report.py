@@ -6,7 +6,7 @@ from session import request
 
 
 def main():
-    spec = Path("examples/report.spec").read_text()
+    spec = Path("examples/specs/report.tes").read_text()
     with subprocess.Popen(
         ["target/release/tessera", "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as server:

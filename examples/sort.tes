@@ -1,4 +1,5 @@
-ensures result permutation-of input
-ensures result nondecreasing
-
-ascending(xs) ← xs → sort
+pub ascending(xs)
+  spec
+    ensures permutationOf(result, xs)
+    ensures nondecreasing result
+  ← xs → sort

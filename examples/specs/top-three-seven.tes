@@ -1,0 +1,12 @@
+pub topThreeSeven(input)
+  spec
+    requires input distinct-count ≥ 7
+    ensures result.shortlist length = 3
+    ensures result.shortlist most-frequent-of input
+    ensures result.shortlist frequency-nonincreasing
+    ensures result.shortlist ties-by-first-occurrence
+    ensures result.extended length = 7
+    ensures result.extended most-frequent-of input
+    ensures result.extended frequency-nonincreasing
+    ensures result.extended ties-by-first-occurrence
+  ← ?

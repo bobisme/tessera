@@ -122,7 +122,7 @@ Every response includes `original` (the unmodified specification verdict), `gene
 | `inconclusive` | No supported executable completion or no separating input within the search. |
 | `complete`, `noOutput` | The original header already has a general uniqueness rule or a witnessed impossibility. |
 
-Use standalone single-vector headers with the default `result` output. Supply at most 64 observations with at most 1,024 integers per input or output. The service rejects conflicting observations, inputs outside the declared domain and outputs violating original promises. See [search limits and validation](README.md#spike-32-executable-specification-refinement).
+The `spec` field accepts `.tes` source with a single untyped contracted hole, or normalized clauses as returned by the service. Use the CLI for typed synthesis. Refinement requires a single vector named `result`. Supply at most 64 observations with at most 1,024 integers per input or output. The service rejects conflicting observations, inputs outside the declared domain and outputs violating original promises. See [search limits and validation](README.md#spike-32-executable-specification-refinement).
 
 ### Spike 33: resumable programming
 
@@ -131,7 +131,7 @@ cargo build --release
 python examples/program.py
 ```
 
-The [demo](../examples/program.py) asks about one field of [an incomplete report](../examples/shortlist.spec). Choose `[1,2,3]` for the example input to request the most frequent keys. Approving the additions allows Tessera to compute the shortlist from the larger ranking. The other choice requests the least frequent keys, so the two fields need different rankings.
+The [demo](../examples/program.py) asks about one field of [an incomplete report](../examples/specs/shortlist.tes). Choose `[1,2,3]` for the example input to request the most frequent keys. Approving the additions allows Tessera to compute the shortlist from the larger ranking. The other choice requests the least frequent keys, so the two fields need different rankings.
 
 Use `tessera/program` for every step. Here is a smaller single-output exchange; each line is the body of a separate framed request. Read the `job` and `turn` from each reply.
 
@@ -160,7 +160,7 @@ The final step creates a fresh revision family. It promotes an improvement only 
 
 ### Order statistics
 
-Submit [the median header](../examples/median.spec) to `tessera/program`. For input `[0,1]`, reply with `output:[0]` or `output:[1]`. The example protocol wraps a scalar in a singleton array. Review the additional strict bound before approving. The final `run` response contains a scalar, for example `fields:[["result",4]]`.
+Submit [the median header](../examples/specs/median.tes) to `tessera/program`. For input `[0,1]`, reply with `output:[0]` or `output:[1]`. The example protocol wraps a scalar in a singleton array. Review the additional strict bound before approving. The final `run` response contains a scalar, for example `fields:[["result",4]]`.
 
 `refine` exposes `quantileEligible` on alternatives. Use `certify:"quantile"` on `open`, `edit` or `synthesize`, or `scope:"quantile"` on `certify`. `inspectGraph` reports `quantileCertified`. [Example client](../examples/median.py) · [Supported properties](../GUIDE.md#synthesize-an-order-statistic)
 

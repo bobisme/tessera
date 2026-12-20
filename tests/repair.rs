@@ -1,11 +1,12 @@
 use tessera::{Specification, parse, specification};
-const PAIR: &str = include_str!("../examples/smallest-pair.spec");
+include!("support/contract.rs");
 
 #[test]
 fn repair_cli_preserves_the_original_verdict_and_source() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("trial.tes");
-    let source = format!("{PAIR}\nf(x) ← x → sort → take 2");
+    let source =
+        include_str!("../examples/specs/smallest-pair.tes").replace('?', "input → sort → take 2");
     std::fs::write(&path, &source).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
         .args(["spec", "--repair"])
@@ -32,8 +33,9 @@ fn repair_cli_preserves_the_original_verdict_and_source() {
 
 #[test]
 fn two_different_intentions_survive_the_same_header() {
+    let fixture_pair = contract!("../examples/specs/smallest-pair.tes");
     use tessera::{Kept, repair};
-    let (verdict, options) = repair(PAIR).unwrap();
+    let (verdict, options) = repair(fixture_pair).unwrap();
     assert!(matches!(verdict, Specification::Ambiguous { .. }));
     assert_eq!(options.len(), 2);
     assert_eq!(options[0].keeps, Kept::A);
@@ -42,12 +44,12 @@ fn two_different_intentions_survive_the_same_header() {
         let clause = format!("ensures result {kind}-of input");
         assert_eq!(option.additions, std::slice::from_ref(&clause));
         assert_eq!(option.inferred_on_return, None);
-        let updated = format!("{clause}\n{PAIR}");
+        let updated = format!("{clause}\n{fixture_pair}");
         let (after, more) = repair(&updated).unwrap();
         assert!(matches!(after, Specification::Complete(_)));
         assert!(more.is_empty());
     }
-    let source = format!("{PAIR}\nf(x) ← x → sort → take 2");
+    let source = format!("{fixture_pair}\nf(x) ← x → sort → take 2");
     let (_, with_body) = repair(&source).unwrap();
     assert_eq!(with_body.len(), 2);
     assert_eq!(with_body[0].inferred_on_return, Some(true));
@@ -56,10 +58,11 @@ fn two_different_intentions_survive_the_same_header() {
 
 #[test]
 fn repair_preserves_domain_and_checks_every_clause() {
+    let fixture_pair = contract!("../examples/specs/smallest-pair.tes");
     use tessera::repair;
     for source in [
-        PAIR.replace("requires input length ≥ 2", ""),
-        format!("{PAIR}\nensures result positive"),
+        fixture_pair.replace("requires input length ≥ 2", ""),
+        format!("{fixture_pair}\nensures result positive"),
         "ensures result length = 999".into(),
         "ensures result nonempty\nensures result length = 0".into(),
     ] {
@@ -68,7 +71,7 @@ fn repair_preserves_domain_and_checks_every_clause() {
     let (_, repairs) = repair("ensures result permutation-of input").unwrap();
     assert_eq!(repairs.len(), 2);
     assert!(repairs.iter().all(|r| r.additions.len() == 1));
-    let weaker = PAIR.replace("ensures result nondecreasing", "");
+    let weaker = fixture_pair.replace("ensures result nondecreasing", "");
     let (_, pairs) = repair(&weaker).unwrap();
     assert_eq!(pairs.len(), 4);
     for r in pairs {
@@ -118,8 +121,9 @@ fn selection_is_independent_of_order() {
 
 #[test]
 fn selection_needs_size_domain_and_order() {
+    let fixture_pair = contract!("../examples/specs/smallest-pair.tes");
     for kind in ["smallest", "largest"] {
-        let header = format!("{PAIR}ensures result {kind}-of input\n");
+        let header = format!("{fixture_pair}ensures result {kind}-of input\n");
         assert!(matches!(
             specification(&header).unwrap(),
             Specification::Complete(_)

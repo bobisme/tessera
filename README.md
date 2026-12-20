@@ -127,7 +127,7 @@ These features run in the current toolchain. Support varies by program kind: int
 
 - Input requirements with `requires` and successful-return guarantees with `ensures`.
 - Predicates for length, sign, ordering, distinctness and membership.
-- [Relationships between output fields](examples/relations.spec), including references to fields declared later.
+- [Relationships between output fields](examples/specs/relations.tes), including references to fields declared later.
 - Runtime contract checks and inference of additional guarantees with `suggest`.
 - Bounded searches for failing inputs and [behavior changes between programs](GUIDE.md#find-a-behavior-change).
 - [Specification completeness checks](GUIDE.md#does-a-contract-determine-the-answer) with examples of competing legal answers.
@@ -194,13 +194,16 @@ Tessera infers `Int[] → ⟨most: Int, least: Int⟩` and reports what can stil
 
 ### Find a program from properties
 
-Pick a value from the input with at most half the elements on either side. The [specification](examples/median.spec) gives no instructions for finding it:
+Pick a value from the input with at most half the elements on either side. The [specification](examples/specs/median.tes) gives no instructions for finding it:
 
 ```tessera
-requires input nonempty
-ensures result ∈ input
-ensures count(input < result) ≤ length(input) ÷ 2
-ensures count(input > result) ≤ length(input) ÷ 2
+pub median(input)
+  spec
+    requires input nonempty
+    ensures result ∈ input
+    ensures count(input < result) ≤ length(input) ÷ 2
+    ensures count(input > result) ≤ length(input) ÷ 2
+  ← ?
 ```
 
 For `[0, 1]`, both answers work. The [interactive demo](examples/median.py) asks which you want, proposes a stricter bound and waits for approval.
@@ -214,17 +217,20 @@ Choose `0` and Tessera generates `f(xs) ← xs → selectRank(1/2, lower)`. On `
 
 ### Generate a program from guarantees
 
-The entire [smallest-three specification](examples/smallest-three.spec) is four lines:
+The [smallest-three specification](examples/specs/smallest-three.tes) leaves the implementation open with `← ?`:
 
 ```tessera
-requires input length ≥ 3
-ensures result length = 3
-ensures result smallest-of input
-ensures result nondecreasing
+pub smallestThree(input)
+  spec
+    requires input length ≥ 3
+    ensures result length = 3
+    ensures result smallest-of input
+    ensures result nondecreasing
+  ← ?
 ```
 
 ```sh
-cargo run -q -- synth examples/smallest-three.spec --no-lean --source
+cargo run -q -- synth examples/specs/smallest-three.tes --no-lean --source
 ```
 
 Tessera preserves those declarations and generates the function:
@@ -236,7 +242,7 @@ f(xs) ← xs → sort → take 3
 The execution plan keeps only the three smallest values. With **Lean 4.36.0** available on `PATH` or via `TESSERA_LEAN`, you can certify the optimized program and run a sample:
 
 ```sh
-cargo run -q -- synth examples/smallest-three.spec --certify --input examples/prefixes.txt
+cargo run -q -- synth examples/specs/smallest-three.tes --certify --input examples/prefixes.txt
 # Sample passed: ⟨result: [-2, -1, 0]⟩
 ```
 
@@ -244,7 +250,7 @@ Lean checks that the optimized graph succeeds and satisfies every declared promi
 
 ### Resolve ambiguity, then optimize
 
-What if you know you want a three-key shortlist, but haven't said which three? The [interactive demo](examples/program.py) starts from an [incomplete two-output report](examples/shortlist.spec). It needs Python 3 and Lean 4.36.0.
+What if you know you want a three-key shortlist, but haven't said which three? The [interactive demo](examples/program.py) starts from an [incomplete two-output report](examples/specs/shortlist.tes). It needs Python 3 and Lean 4.36.0.
 
 ```sh
 cargo build --release
@@ -280,7 +286,7 @@ cargo run -q -- run examples/stats.tes examples/stats.txt
 # ⟨mean: 3, variance: 2⟩
 ```
 
-You can also [specify six statistics](examples/report.spec) and let Tessera write the program. The [report demo](examples/report.py) shares repeated calculations, reducing 16 operations to 10. Lean checks that the optimized graph returns the same ordered values or fails on the same inputs. For instance, an integer sum can overflow before division by the count.
+You can also [specify six statistics](examples/specs/report.tes) and let Tessera write the program. The [report demo](examples/report.py) shares repeated calculations, reducing 16 operations to 10. Lean checks that the optimized graph returns the same ordered values or fails on the same inputs. For instance, an integer sum can overflow before division by the count.
 
 ```sh
 cargo build --release
@@ -291,7 +297,7 @@ python examples/report.py
 
 ### Specify relationships between outputs
 
-An [equation](examples/relations.spec) can refer to a field declared later. Tessera resolves the dependencies and returns the fields in the order you wrote them.
+An [equation](examples/specs/relations.tes) can refer to a field declared later. Tessera resolves the dependencies and returns the fields in the order you wrote them.
 
 ```tessera
 requires input nonempty
@@ -302,10 +308,10 @@ ensures energy = ∑i input[i]²
 ensures spread = mean ((input - average)²)
 ```
 
-You can also ask for the sum of squared differences over all ordered pairs. Tessera recognizes [this equation](examples/distance.spec) and computes it in **one linear pass**. Lean checks that it agrees with the quadratic loop, including overflow.
+You can also ask for the sum of squared differences over all ordered pairs. Tessera recognizes [this equation](examples/specs/distance.tes) and computes it in **one linear pass**. Lean checks that it agrees with the quadratic loop, including overflow.
 
 ```sh
-cargo run -q -- synth examples/distance.spec --certify --input examples/stats.txt
+cargo run -q -- synth examples/specs/distance.tes --certify --input examples/stats.txt
 # Sample passed: ⟨distance: 100⟩
 ```
 
@@ -333,7 +339,7 @@ target/analyze-report < examples/stats.txt
 
 Try the [two-package statistics example](examples/packages/README.md) with `tessera run examples/packages/analysis examples/stats.txt`. Local and Git packages support private helpers, selective imports and public re-exports. You can [check and fill a vector contract](examples/packages/README.md#check-and-fill-a-vector-contract) in a `.tes` file. The [module design](notes/language/modules.md) describes the broader typed array and verification work still in progress.
 
-The following syntax is **proposed**. Today, standalone synthesis targets still use `.spec`.
+Specifications live in `.tes` definitions. See [the synthesis examples](examples/specs) for supported predicates. The following example also illustrates planned features.
 
 ```tessera
 use stats (mean)

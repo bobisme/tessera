@@ -37,17 +37,20 @@ On a terminal, Tessera uses aligned fields, colored headings and text glyphs. Se
 
 ## Generate a program from a contract
 
-Start with [four declarations](examples/smallest-three.spec) and no function body:
+Start with [four clauses and an implementation hole](examples/specs/smallest-three.tes):
 
 ```tessera
-requires input length ≥ 3
-ensures result length = 3
-ensures result smallest-of input
-ensures result nondecreasing
+pub smallestThree(input)
+  spec
+    requires input length ≥ 3
+    ensures result length = 3
+    ensures result smallest-of input
+    ensures result nondecreasing
+  ← ?
 ```
 
 ```sh
-cargo run -- synth examples/smallest-three.spec --input examples/prefixes.txt
+cargo run -- synth examples/specs/smallest-three.tes --input examples/prefixes.txt
 ```
 
 Tessera finds `f(xs) ← xs → sort → take 3`, checks that the declarations hold and selects bounded smallest-three execution. The sample returns `[-2, -1, 0]`. Lean 4.36.0 checks the universal selection contract and the prefix optimization. Use `--no-lean` to skip those steps. The sample is optional and plays no role in choosing the program.
@@ -55,19 +58,19 @@ Tessera finds `f(xs) ← xs → sort → take 3`, checks that the declarations h
 To save and run the complete program, including its original contract:
 
 ```sh
-cargo run -q -- synth examples/smallest-three.spec --source > generated.tes
+cargo run -q -- synth examples/specs/smallest-three.tes --source > generated.tes
 cargo run -q -- run generated.tes examples/prefixes.txt
 ```
 
-`synth -` reads a standalone header from stdin. `--source` writes only after all requested checks succeed. Use a fresh output path because shell redirection truncates an existing file before Tessera starts.
+`synth -` reads `.tes` source from stdin. Use `--only NAME` to choose a hole. `--source` writes only after all requested checks succeed. Use a fresh output path because shell redirection truncates an existing file before Tessera starts. For a self-contained expression, `--write` fills the selected hole in place after validating the edit.
 
 The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. Positive selection adds `positive` and allows a fifth stage. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
 
 For [supported selection contracts](verification/README.md#spike-17-backward-search), `synth` works backward from the requested order and membership to rule out impossible paths. It then checks the remaining candidates forward. Compare the two searches on the same specification:
 
 ```sh
-cargo run -q -- synth examples/positive-three.spec --no-lean
-cargo run -q -- synth examples/positive-three.spec --no-lean --enumerate
+cargo run -q -- synth examples/specs/positive-three.tes --no-lean
+cargo run -q -- synth examples/specs/positive-three.tes --no-lean --enumerate
 ```
 
 The guided search checks 8 forward candidates and applies 56 backward rules. Enumeration checks 51 candidates. Both produce the same program. Omit `--no-lean` to verify the winning program with Lean.
@@ -75,7 +78,7 @@ The guided search checks 8 forward candidates and applies 56 backward rules. Enu
 ### Synthesize an order statistic
 
 ```sh
-cargo run -q -- spec examples/median.spec --repair
+cargo run -q -- spec examples/specs/median.tes --repair
 ```
 
 The command exits with status 1 for ambiguity. It shows two possible additions. The [interactive demo](examples/median.py) asks for the boundary decision and certifies the selected program. Use Python 3 and Lean 4.36.0 after `cargo build --release`.
@@ -84,10 +87,13 @@ To specify the lower first quartile directly:
 
 ```sh
 cargo run -q -- synth - --certify --input examples/stats.txt <<'EOF'
-requires input nonempty
-ensures result ∈ input
-ensures 4 × count(input < result) < 1 × length(input)
-ensures 4 × count(input > result) ≤ 3 × length(input)
+quartile(input)
+  spec
+    requires input nonempty
+    ensures result ∈ input
+    ensures 4 × count(input < result) < 1 × length(input)
+    ensures 4 × count(input > result) ≤ 3 × length(input)
+  ← ?
 EOF
 # Sample passed: ⟨result: 2⟩
 ```
@@ -108,8 +114,8 @@ ensures spread population-variance-of input
 Each field names one formula. `count-of`, `sum-of`, `product-of` and `sum-of-squares-of` return checked integers. On empty input their values are 0, 0, 1 and 0 respectively. `mean-of` and `population-variance-of` return binary64 values and require an explicit `requires input nonempty` or `requires input length ≥ N` with positive `N`.
 
 ```sh
-cargo run -q -- spec examples/report.spec
-cargo run -q -- synth examples/report.spec --certify --input examples/stats.txt
+cargo run -q -- spec examples/specs/report.tes
+cargo run -q -- synth examples/specs/report.tes --certify --input examples/stats.txt
 # Sample passed: ⟨count: 5, total: 15, product: 120, energy: 55, mean: 3, variance: 2⟩
 ```
 
@@ -120,11 +126,11 @@ Use `--no-lean --source` for executable source alone or `--certificate` for a Le
 ### Relate report fields
 
 ```sh
-cargo run -q -- synth examples/relations.spec --certify --input examples/stats.txt
+cargo run -q -- synth examples/specs/relations.tes --certify --input examples/stats.txt
 # Sample passed: ⟨average: 3, count: 5, total: 15, energy: 55, spread: 2⟩
 ```
 
-Use one declaration per field, with spaces around operators as in [the example](examples/relations.spec). Fields may refer to later declarations. Aliases such as `ensures copied = total` inherit the referenced formula. The resolver rejects unknown fields, duplicate definitions and cycles.
+Use one declaration per field, with spaces around operators as in [the example](examples/specs/relations.tes). Fields may refer to later declarations. Aliases such as `ensures result.copied = result.total` inherit the referenced formula. The resolver rejects unknown fields, duplicate definitions and cycles.
 
 | Equation form | Meaning |
 | --- | --- |
@@ -142,10 +148,10 @@ The distance equation also accepts `ensures d pair-distance-of input`. For this 
 ### Rank distinct keys by frequency
 
 ```sh
-cargo run -q -- synth examples/frequent-three.spec --input examples/prefixes.txt
+cargo run -q -- synth examples/specs/frequent-three.tes --input examples/prefixes.txt
 ```
 
-The [specification](examples/frequent-three.spec) asks for three different keys, most frequent first:
+The [specification](examples/specs/frequent-three.tes) asks for three different keys, most frequent first:
 
 ```tessera
 requires input distinct-count ≥ 3
@@ -162,9 +168,9 @@ Use `least-frequent-of input` and `frequency-nondecreasing` for the reverse freq
 ### Certify a synthesized program
 
 ```sh
-cargo run -q -- synth examples/top-three-seven.spec --certify --input examples/ranking.txt
-cargo run -q -- synth examples/top-three-seven.spec --certify --source > ranking.tes
-cargo run -q -- synth examples/top-three-seven.spec --certificate > Ranking.lean
+cargo run -q -- synth examples/specs/top-three-seven.tes --certify --input examples/ranking.txt
+cargo run -q -- synth examples/specs/top-three-seven.tes --certify --source > ranking.tes
+cargo run -q -- synth examples/specs/top-three-seven.tes --certificate > Ranking.lean
 ```
 
 `--certify` requires Lean to prove that the optimized graph succeeds and satisfies every entry promise for every admitted input in the list model. Here, seven distinct input keys suffice for both the three-key shortlist and the seven-key extended ranking. Lean checks the shared computation, output lengths, frequency order and first-occurrence ties together.
@@ -177,11 +183,11 @@ For comparison, add `--branch-proofs` to `synth --certify` or `synth --certifica
 
 ### Synthesize several outputs together
 
-Name each output in its `ensures` clauses. All fields share the same `requires input` clauses. The [frequency summary](examples/frequency-summary.spec) requests both the most and least frequent keys:
+Name each output in its `ensures` clauses. All fields share the same `requires input` clauses. The [frequency summary](examples/specs/frequency-summary.tes) requests both the most and least frequent keys:
 
 ```sh
-cargo run -q -- spec examples/frequency-summary.spec
-cargo run -q -- synth examples/frequency-summary.spec --input examples/prefixes.txt
+cargo run -q -- spec examples/specs/frequency-summary.tes
+cargo run -q -- synth examples/specs/frequency-summary.tes --input examples/prefixes.txt
 ```
 
 Tessera discovers a common count table and emits a local binding:
@@ -196,7 +202,7 @@ f(xs) ←
 The sample returns `⟨popular: [5, 3, -1], rare: [-1, 0, -2]⟩`. To see both branches reading the same slot, save the emitted program to a fresh file and inspect it:
 
 ```sh
-cargo run -q -- synth examples/frequency-summary.spec --source > summary.tes
+cargo run -q -- synth examples/specs/frequency-summary.tes --source > summary.tes
 cargo run -q -- inspect summary.tes examples/prefixes.txt
 cargo run -q -- plan summary.tes --lean
 ```
@@ -205,11 +211,11 @@ cargo run -q -- plan summary.tes --lean
 
 ### Share the largest requested prefix
 
-When two outputs request the same ranking at different cutoffs, Tessera compares the cost of retaining the full ranking with taking the larger prefix once. Try the [top-three and top-seven contract](examples/top-three-seven.spec):
+When two outputs request the same ranking at different cutoffs, Tessera compares the cost of retaining the full ranking with taking the larger prefix once. Try the [top-three and top-seven contract](examples/specs/top-three-seven.tes):
 
 ```sh
-cargo run -q -- synth examples/top-three-seven.spec --input examples/ranking.txt
-cargo run -q -- synth examples/top-three-seven.spec --input examples/ranking.txt --no-joint
+cargo run -q -- synth examples/specs/top-three-seven.tes --input examples/ranking.txt
+cargo run -q -- synth examples/specs/top-three-seven.tes --input examples/ranking.txt --no-joint
 ```
 
 The default plan generates:
@@ -225,11 +231,11 @@ f(xs) ←
 
 ### Compose reusable helpers
 
-Give `synth` a [sort](examples/helpers/ordered.tes) and a [prefix operation for sorted inputs](examples/helpers/first.tes):
+Give `synth` a [sort](examples/sort.tes) and a [prefix operation for sorted inputs](examples/helpers/first.tes):
 
 ```sh
-cargo run -- synth examples/smallest-three.spec \
-  --use ordered=examples/helpers/ordered.tes --use first=examples/helpers/first.tes \
+cargo run -- synth examples/specs/smallest-three.tes \
+  --use ordered=examples/sort.tes --use first=examples/helpers/first.tes \
   --input examples/prefixes.txt
 ```
 
@@ -251,7 +257,7 @@ Add `--source` to emit a standalone file with the entry contract, scoped contrac
 
 ```sh
 cargo run -q -- learn corpus/learning
-cargo run -q -- synth examples/smallest-three-desc.spec --learn corpus/learning --input examples/prefixes.txt
+cargo run -q -- synth examples/specs/smallest-three-desc.tes --learn corpus/learning --input examples/prefixes.txt
 ```
 
 The [six example programs](corpus/learning) all use `sort → take 3`. Tessera infers a standalone contract for that pipeline, checks where it can safely be called, and estimates whether those calls save enough to justify the helper. On the separate descending-order task, it generates:
@@ -269,7 +275,7 @@ The sample returns `[0, -1, -2]`. Use `learn corpus/learning --source learned1` 
 
 ```sh
 cargo run -q -- learn corpus/quotas
-cargo run -q -- synth examples/smallest-seven.spec --learn corpus/quotas --input examples/prefixes.txt
+cargo run -q -- synth examples/specs/smallest-seven.tes --learn corpus/quotas --input examples/prefixes.txt
 ```
 
 The [training programs](corpus/quotas) use `take 2`, `take 3`, `take 4` and `take 5`. Tessera finds one parameter shared by the operation and two contract clauses:
@@ -283,13 +289,13 @@ ensures result nondecreasing
 learned1(k, xs) ← xs → sort → take k
 ```
 
-The [new specification](examples/smallest-seven.spec) requests exactly seven results. Tessera substitutes `7` throughout the template and checks the concrete helper before using it. The sample returns `[-2, -1, 0, 3, 3, 5, 5]`.
+The [new specification](examples/specs/smallest-seven.tes) requests exactly seven results. Tessera substitutes `7` throughout the template and checks the concrete helper before using it. The sample returns `[-2, -1, 0, 3, 3, 5, 5]`.
 
 `k` is a compile-time parameter. To save the template for `synth --use`, keep the exported formatting:
 
 ```sh
 cargo run -q -- learn corpus/quotas --source learned1 > smallest.template
-cargo run -q -- synth examples/smallest-seven.spec --use low=smallest.template
+cargo run -q -- synth examples/specs/smallest-seven.tes --use low=smallest.template
 ```
 
 Use `synth --source` to get a runnable `.tes` program. The template itself is a library input. [How the parameter is inferred and tested](verification/README.md#spike-14-parameterized-helpers).
@@ -309,7 +315,7 @@ For templates outside the [supported shapes](verification/README.md#spike-15-uni
 
 ### Compose a proof from operation laws
 
-The [positive selection example](examples/positive-three.spec) asks for the three smallest strictly positive values, in descending order:
+The [positive selection example](examples/specs/positive-three.tes) asks for the three smallest strictly positive values, in descending order:
 
 ```tessera
 requires input positive-count ≥ 3
@@ -319,7 +325,7 @@ ensures result nonincreasing
 ```
 
 ```sh
-cargo run -q -- synth examples/positive-three.spec --input examples/prefixes.txt
+cargo run -q -- synth examples/specs/positive-three.tes --input examples/prefixes.txt
 ```
 
 Tessera generates `f(xs) ← xs → positive → sort → take 3 → reverse`. The sample returns `[5, 3, 3]`. The `positive-input` qualifier restricts the eligible values to those greater than zero. Both `smallest-of` and `largest-of` count repeated occurrences.
@@ -327,7 +333,7 @@ Tessera generates `f(xs) ← xs → positive → sort → take 3 → reverse`. T
 Lean checks one proof assembled from the filter, sort, strict take and reversal laws. The last reversal changes presentation while preserving the selected values. A separate proof checks the bounded execution plan. To inspect both obligations:
 
 ```sh
-cargo run -q -- synth examples/positive-three.spec --source > positive.tes
+cargo run -q -- synth examples/specs/positive-three.tes --source > positive.tes
 cargo run -q -- plan positive.tes --lean
 ```
 
@@ -431,16 +437,19 @@ For filters and prefixes, `ensures result submultiset-of input` allows dropping 
 
 ```sh
 cargo run -- spec examples/sort.tes
-cargo run -- spec examples/smallest-pair.spec
+cargo run -- spec examples/specs/smallest-pair.tes
 ```
 
-`spec` examines declarations alone. It accepts integer-vector results, including records of named vectors. A standalone header uses `result` for a single output or two or more distinct names for a record. Use `spec -` to read from stdin. You can write the header before choosing an implementation:
+`spec` examines declarations alone. It accepts integer-vector results, including records of named vectors. Use `result` for a single output or `result.field` for a record field. Use `spec -` to read from stdin. You can write the contract before choosing an implementation:
 
 ```tessera
-requires input length ≥ 2
-ensures result length = 2
-ensures result submultiset-of input
-ensures result nondecreasing
+pair(input)
+  spec
+    requires input length ≥ 2
+    ensures result length = 2
+    ensures result submultiset-of input
+    ensures result nondecreasing
+  ← ?
 ```
 
 ```text
@@ -457,7 +466,7 @@ Only `Complete` exits successfully. The other outcomes include `Ambiguous`, `No 
 ### Repair an ambiguous specification
 
 ```sh
-cargo run -- spec examples/smallest-pair.spec --repair
+cargo run -- spec examples/specs/smallest-pair.tes --repair
 cargo run -- spec examples/contract.tes --repair
 ```
 
@@ -519,8 +528,8 @@ On a receipt miss, Tessera automatically starts or contacts a [shared local work
 For example, run these within a minute of each other. With an empty cache, the second process submits a new bounded ranking claim to the first worker:
 
 ```sh
-cargo run -q --release -- synth examples/smallest-three.spec
-cargo run -q --release -- synth examples/smallest-seven.spec
+cargo run -q --release -- synth examples/specs/smallest-three.tes
+cargo run -q --release -- synth examples/specs/smallest-seven.tes
 ```
 
 Pass several program paths to `check` or start `cargo run -- check --batch` and enter one path per line. Repeat a path after saving an edit; each request reloads that source. The optional reference and sample are loaded once. Lean reuses the imported library, and Tessera remembers successful claims for this invocation. Each report ends with a `Status:` line. EOF ends the session. A parse error, failed sample, counterexample, inconclusive comparison or unconfirmed requested proof makes the final exit status nonzero, even if subsequent edits pass.
@@ -629,7 +638,7 @@ variance(xs) ←
   sum ((xs - μ)²) ÷ length xs
 ```
 
-`#` starts a comment that runs to the end of the line, in programs and `.spec` files alike. A `#` inside a string, rune or `"""` block is part of the literal. A line beginning with `##` in column one documents the next top-level declaration, and `tessera lsp` shows that text when you hover over the declaration or a use of it. The declaration can be a one-line definition, a module definition such as `pub f(xs)` with a hanging signature, `spec` and `←`, an import, a type, a test or a property. Plain comment lines, header contract clauses and a separate signature line may sit between the documentation and its declaration. A blank line, an indented `##` or anything else is an error. Line numbers in messages count comment lines, so they match the file you wrote. Commands that print source, such as `synth --source`, print it without comments.
+`#` starts a comment that runs to the end of the line, in programs and specifications alike. A `#` inside a string, rune or `"""` block is part of the literal. A line beginning with `##` in column one documents the next top-level declaration, and `tessera lsp` shows that text when you hover over the declaration or a use of it. The declaration can be a one-line definition, a module definition such as `pub f(xs)` with a hanging signature, `spec` and `←`, an import, a type, a test or a property. Plain comment lines, header contract clauses and a separate signature line may sit between the documentation and its declaration. A blank line, an indented `##` or anything else is an error. Line numbers in messages count comment lines, so they match the file you wrote. Commands that print source, such as `synth --source`, print it without comments.
 
 One scanner reads source for the parsers, the formatter and the editor. It follows the [lexical design](notes/language/foundations.md#reading-source). It reports an unterminated string or rune at its opening quote, an unknown escape, an underscore that does not separate digits and an invisible bidirectional control outside a literal. An unterminated quote stops at the end of its line, so the next definition still reads normally.
 
@@ -638,7 +647,7 @@ One scanner reads source for the parsers, the formatter and the editor. It follo
 ## Format source
 
 ```sh
-tessera fmt examples/*.tes examples/*.spec   # rewrite in place
+tessera fmt examples/*.tes examples/specs/*.tes   # rewrite in place
 tessera fmt --check src.tes                  # list files that differ, exit 1
 tessera fmt - < src.tes                      # stdin to stdout
 ```

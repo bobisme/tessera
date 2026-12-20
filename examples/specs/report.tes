@@ -1,0 +1,10 @@
+pub report(input)
+  spec
+    requires input nonempty
+    ensures result.count count-of input
+    ensures result.total sum-of input
+    ensures result.product product-of input
+    ensures result.energy sum-of-squares-of input
+    ensures result.mean mean-of input
+    ensures result.variance population-variance-of input
+  ← ?

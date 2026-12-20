@@ -246,7 +246,7 @@ fn search_uses_only_checked_exports_and_never_inserts_aliases() {
     let goal = format!("{SMALLEST}?");
     fs::write(root.join("goal.tes"), &goal).unwrap();
     let helper = root.join("helper.tes");
-    let sort = include_str!("../examples/helpers/ordered.tes");
+    let sort = include_str!("../examples/sort.tes");
     fs::write(
         root.join("first.tes"),
         include_str!("../examples/helpers/first.tes"),
@@ -378,6 +378,30 @@ fn choose_contract_or_hole_and_check_scope() {
             .unwrap_err()
             .contains("out-of-scope")
     );
+}
+
+#[test]
+fn fill_record_and_report_holes_in_field_order() {
+    let root = tempfile::tempdir().unwrap();
+    for src in [
+        include_str!("../examples/specs/top-three-seven.tes"),
+        include_str!("../examples/specs/frequency-summary.tes"),
+        include_str!("../examples/specs/report.tes"),
+        include_str!("../examples/specs/relations.tes"),
+    ] {
+        let file = root.path().join("target.tes");
+        let original = src.replace('\n', "\r\n");
+        fs::write(&file, &original).unwrap();
+        cli(
+            root.path(),
+            &["synth", "target.tes", "--write", "--no-lean"],
+        )
+        .unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(original.split_once('?').unwrap().0));
+        assert!(!text.replace("\r\n", "").contains('\n'));
+        cli(root.path(), &["check", "target.tes", "--no-lean"]).unwrap();
+    }
 }
 
 #[test]

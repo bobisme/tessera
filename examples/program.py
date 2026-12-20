@@ -26,7 +26,7 @@ def decide(event):
 
 
 def main():
-    spec = Path("examples/shortlist.spec").read_text()
+    spec = Path("examples/specs/shortlist.tes").read_text()
     print("Starting specification:\n", spec.rstrip(), sep="")
     with subprocess.Popen(
         ["target/release/tessera", "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE

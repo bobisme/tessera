@@ -1,14 +1,15 @@
 use tessera::{Library, Specification, parse, specification, synthesize};
-const TOP: &str = include_str!("../examples/frequent-three.spec");
+include!("support/contract.rs");
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
 fn universal_frequency_receipt_across_quotas() {
+    let fixture_top = contract!("../examples/specs/frequent-three.tes");
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
     cmd.args(["check", "--fresh", "--explain-reuse"]);
     for k in [3, 7, 17] {
-        let s = synthesize(&TOP.replace('3', &k.to_string())).unwrap();
+        let s = synthesize(&fixture_top.replace('3', &k.to_string())).unwrap();
         let path = dir.path().join(format!("rank{k}.tes"));
         std::fs::write(&path, s.source).unwrap();
         cmd.arg(path);
@@ -27,6 +28,7 @@ fn universal_frequency_receipt_across_quotas() {
 
 #[test]
 fn learn_and_specialize_frequency_ranking() {
+    let fixture_top = contract!("../examples/specs/frequent-three.tes");
     let mut corpus = vec![];
     for k in 2..=5 {
         for tail in ["sum", "product", "length"] {
@@ -43,7 +45,7 @@ fn learn_and_specialize_frequency_ranking() {
         d.helpers.iter().map(|h| &h.source).collect::<Vec<_>>()
     );
     for k in [7, 17] {
-        let header = TOP.replace('3', &k.to_string());
+        let header = fixture_top.replace('3', &k.to_string());
         let s = lib.synthesize(&header).unwrap();
         assert_eq!(s.source, lib.enumerate(&header).unwrap().source);
         assert_eq!(s.search.stages, 1);
@@ -59,11 +61,13 @@ fn learn_and_specialize_frequency_ranking() {
 
 #[test]
 fn typed_search_and_calls() {
+    let fixture_top = contract!("../examples/specs/frequent-three.tes");
     let mut lib = Library::default();
     for (header, expected) in [
-        (TOP.to_string(), "[9, 4, 1]"),
+        (fixture_top.to_string(), "[9, 4, 1]"),
         (
-            TOP.replace("most-", "least-")
+            fixture_top
+                .replace("most-", "least-")
                 .replace("nonincreasing", "nondecreasing"),
             "[1, 2, 9]",
         ),
@@ -78,21 +82,22 @@ fn typed_search_and_calls() {
         );
         assert!(s.graph.run(vec![9, 9, 4, 4], false).is_err());
     }
-    lib.add("popular", TOP).unwrap();
-    let s = lib.synthesize(TOP).unwrap();
+    lib.add("popular", fixture_top).unwrap();
+    let s = lib.synthesize(fixture_top).unwrap();
     assert_eq!(s.helpers, ["popular"]);
-    assert_eq!(s.source, lib.enumerate(TOP).unwrap().source);
+    assert_eq!(s.source, lib.enumerate(fixture_top).unwrap().source);
 }
 
 #[test]
 fn cutoff_and_order_are_independent() {
-    let missing = TOP.replace("ensures result ties-by-first-occurrence", "");
+    let fixture_top = contract!("../examples/specs/frequent-three.tes");
+    let missing = fixture_top.replace("ensures result ties-by-first-occurrence", "");
     assert!(matches!(
         specification(&missing).unwrap(),
         Specification::Ambiguous { .. }
     ));
-    assert!(synthesize(&TOP.replace("distinct-count", "length")).is_err());
-    let s = synthesize(TOP).unwrap();
+    assert!(synthesize(&fixture_top.replace("distinct-count", "length")).is_err());
+    let s = synthesize(fixture_top).unwrap();
     for edit in [
         s.source.replace("desc)", "asc)"),
         s.source.replace("→ frequencies", "→ reverse → frequencies"),

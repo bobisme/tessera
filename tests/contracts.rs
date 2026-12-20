@@ -1,6 +1,6 @@
 use tessera::parse;
 
-const EX: &str = include_str!("../examples/contract.tes");
+include!("support/program.rs");
 
 #[test]
 fn input_counts_follow_permutations_only() {
@@ -44,8 +44,10 @@ fn input_counts_follow_permutations_only() {
 
 #[test]
 fn inference_and_partiality() {
+    let fixture = example("contract.tes");
+    let fixture = fixture.as_str();
     use tessera::Safety::*;
-    let g = parse(EX).unwrap();
+    let g = parse(fixture).unwrap();
     assert_eq!(g.analyze().safety, Safe);
     assert_eq!(g.analyze().unresolved, 0);
     let stats = parse(&format!(
@@ -68,7 +70,10 @@ fn inference_and_partiality() {
         "requires input distinct\nrequires input nondecreasing\nrequires input nonincreasing",
     ] {
         assert_eq!(
-            parse(&format!("{extra}\n{EX}")).unwrap().analyze().safety,
+            parse(&format!("{extra}\n{fixture}"))
+                .unwrap()
+                .analyze()
+                .safety,
             Impossible
         );
     }
@@ -76,16 +81,18 @@ fn inference_and_partiality() {
 
 #[test]
 fn check_fails_closed() {
+    let fixture = example("contract.tes");
+    let fixture = fixture.as_str();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("contract.tes");
     for (source, success, hints) in [
         (
-            EX.to_string(),
+            fixture.to_string(),
             true,
             ["inferred on return", "no unresolved"],
         ),
         (
-            EX.replace("sort", "reverse"),
+            fixture.replace("sort", "reverse"),
             false,
             ["refuted: line 4", "on [1, 1, 2], got [2, 1, 1]"],
         ),
@@ -131,8 +138,10 @@ fn check_fails_closed() {
 
 #[test]
 fn runtime_and_inspection() {
-    let g = parse(EX).unwrap();
-    let bad = parse(&EX.replace("sort", "reverse")).unwrap();
+    let fixture = example("contract.tes");
+    let fixture = fixture.as_str();
+    let g = parse(fixture).unwrap();
+    let bad = parse(&fixture.replace("sort", "reverse")).unwrap();
     for inspect in [false, true] {
         assert!(
             g.run(vec![4, 1, 2, 2], inspect)
@@ -155,6 +164,8 @@ fn runtime_and_inspection() {
 
 #[test]
 fn typed_and_reviewed() {
+    let fixture = example("contract.tes");
+    let fixture = fixture.as_str();
     for clause in [
         "ensures missing positive",
         "ensures result distinct",
@@ -164,10 +175,10 @@ fn typed_and_reviewed() {
     ] {
         assert!(parse(&format!("{clause}\nf ← sum")).is_err(), "{clause}");
     }
-    let g = parse(EX).unwrap();
+    let g = parse(fixture).unwrap();
     for source in [
-        EX.replace("ensures result positive", ""),
-        format!("requires input distinct\n{EX}"),
+        fixture.replace("ensures result positive", ""),
+        format!("requires input distinct\n{fixture}"),
     ] {
         assert!(
             parse(&source)

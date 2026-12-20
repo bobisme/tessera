@@ -1,6 +1,5 @@
 use tessera::{Safety, parse, synthesize};
-
-const THREE: &str = include_str!("../examples/smallest-three.spec");
+include!("support/contract.rs");
 
 fn cli() -> std::process::Command {
     let mut cli = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
@@ -12,7 +11,7 @@ fn cli() -> std::process::Command {
 fn guided_search_and_control_emit_identical_source() {
     let run = |extra: &[&str]| {
         let out = cli()
-            .args(["examples/positive-three.spec", "--no-lean"])
+            .args(["examples/specs/positive-three.tes", "--no-lean"])
             .args(extra)
             .output()
             .unwrap();
@@ -28,12 +27,21 @@ fn guided_search_and_control_emit_identical_source() {
 
 #[test]
 fn emits_only_after_requested_checks() {
+    let fixture_three = contract!("../examples/specs/smallest-three.tes");
     use std::{io::Write, process::Stdio};
     for (args, message) in [
-        (vec!["examples/smallest-three.spec"], "Lean: unconfirmed"),
-        (vec!["examples/smallest-pair.spec"], "Ambiguous"),
         (
-            vec!["examples/smallest-three.spec", "--no-lean", "--input", "-"],
+            vec!["examples/specs/smallest-three.tes"],
+            "Lean: unconfirmed",
+        ),
+        (vec!["examples/specs/smallest-pair.tes"], "Ambiguous"),
+        (
+            vec![
+                "examples/specs/smallest-three.tes",
+                "--no-lean",
+                "--input",
+                "-",
+            ],
             "Sample failed",
         ),
         (vec!["-", "--input", "-"], "usage:"),
@@ -57,13 +65,13 @@ fn emits_only_after_requested_checks() {
         .stdin
         .take()
         .unwrap()
-        .write_all(THREE.as_bytes())
+        .write_all(include_bytes!("../examples/specs/smallest-three.tes"))
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        format!("{}\n", synthesize(THREE).unwrap().source)
+        format!("{}\n", synthesize(fixture_three).unwrap().source)
     );
 }
 
@@ -73,7 +81,7 @@ fn verifies_selected_plan_and_runs_sample() {
     let out = cli()
         .arg("--fresh")
         .args([
-            "examples/smallest-three.spec",
+            "examples/specs/smallest-three.tes",
             "--input",
             "examples/prefixes.txt",
         ])
@@ -125,24 +133,25 @@ fn synthesized_plans_share_receipts() {
 
 #[test]
 fn shortest_guard_free_programs() {
+    let fixture_three = contract!("../examples/specs/smallest-three.tes");
     for (header, body) in [
-        (THREE.to_owned(), "xs → sort → take 3"),
+        (fixture_three.to_owned(), "xs → sort → take 3"),
         (
-            THREE.replace("nondecreasing", "nonincreasing"),
+            fixture_three.replace("nondecreasing", "nonincreasing"),
             "xs → sort → take 3 → reverse",
         ),
         (
-            THREE.replace("smallest", "largest"),
+            fixture_three.replace("smallest", "largest"),
             "xs → sort → reverse → take 3 → reverse",
         ),
         (
-            THREE
+            fixture_three
                 .replace("smallest", "largest")
                 .replace("nondecreasing", "nonincreasing"),
             "xs → sort → reverse → take 3",
         ),
         (
-            format!("requires input nondecreasing\n{THREE}"),
+            format!("requires input nondecreasing\n{fixture_three}"),
             "xs → take 3",
         ),
         ("ensures result length = 0".into(), "xs → take 0"),
@@ -159,7 +168,7 @@ fn shortest_guard_free_programs() {
         assert_eq!(s.source, format!("{}\n\nf(xs) ← {body}", header.trim_end()));
         assert_eq!(parse(&s.source).unwrap().analyze().safety, Safety::Safe);
     }
-    let s = synthesize(THREE).unwrap();
+    let s = synthesize(fixture_three).unwrap();
     assert!(s.graph.plan(false).contains("StableTop.smallest_correct"));
     assert_eq!(
         s.graph.run(vec![9, 1, 4, 1, -3], false).unwrap(),
@@ -176,7 +185,10 @@ fn shortest_guard_free_programs() {
 #[test]
 fn refuses_to_guess_or_change_the_domain() {
     for (source, reason) in [
-        (include_str!("../examples/smallest-pair.spec"), "Ambiguous"),
+        (
+            contract!("../examples/specs/smallest-pair.tes"),
+            "Ambiguous",
+        ),
         (
             "ensures result length = 4\nensures result submultiset-of input",
             "No valid output",

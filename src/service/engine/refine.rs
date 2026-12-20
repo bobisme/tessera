@@ -25,7 +25,7 @@ pub(super) fn request(p: &Value) -> Result<Value> {
             "refine requires a standalone spec, without a revision",
         ));
     }
-    let header = text(p, "spec")?;
+    let header = &super::spec_header(text(p, "spec")?)?;
     let mut examples = vec![];
     if let Some(items) = p.get("examples") {
         let items = items

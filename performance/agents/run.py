@@ -1,4 +1,8 @@
-"""From performance/agents: run.py <frozen target/release> <new directory> [seed]."""
+"""From performance/agents: run.py <target/release> <new directory> [seed].
+
+The migrated sources require a build with .tes specification support.
+For the historical frozen run use its original runner and fixtures together.
+"""
 
 import os
 import pathlib
@@ -21,7 +25,7 @@ with (out / "certification.tsv").open("w") as log:
                 [
                     release / "tessera",
                     "synth",
-                    f"synth/{task}.spec",
+                    f"synth/{task}.tes",
                     "--certify",
                     "--source",
                 ],

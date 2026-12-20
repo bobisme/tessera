@@ -212,14 +212,14 @@ Of Spike 9's 109 ambiguous headers, 37 yielded a total of 58 repairs. Across 7,5
 ## Spike 11: program synthesis
 
 ```sh
-cargo run -- synth examples/smallest-three.spec --input examples/prefixes.txt
+cargo run -- synth examples/specs/smallest-three.tes --input examples/prefixes.txt
 cargo test --release --lib inference::spec -- --nocapture --test-threads=1
 cargo test --release --test synth -- --include-ignored
 ```
 
 The [search](../src/inference/spec/program.rs) accepts only a standalone header that passes `spec`. It visits typed pipelines in increasing stage count, starting with the identity. Its grammar permits at most one sort, one strict take at the declared exact output length, and reversals without adjacent cancellations, up to four stages total. It prunes an unresolved guard as soon as it appears. Acceptance requires every promise to follow from the declared requirements and the candidate's inferred facts. Emitted source is parsed again, checked for unchanged declarations, and analyzed through the same path as `check`. The CLI checks selected optimization claims with Lean unless explicitly skipped.
 
-The [example](../examples/smallest-three.spec) took nine candidate checks. With a nondecreasing input requirement, `take 3` alone suffices. For the three largest values in ascending order, the current grammar finds `sort → reverse → take 3 → reverse`. That plan still sorts the full input; the verified optimization reads the reversed suffix. Shortest here refers to stage count within the search grammar. No global runtime optimum is claimed.
+The [example](../examples/specs/smallest-three.tes) took nine candidate checks. With a nondecreasing input requirement, `take 3` alone suffices. For the three largest values in ascending order, the current grammar finds `sort → reverse → take 3 → reverse`. That plan still sorts the full input; the verified optimization reads the reversed suffix. Shortest here refers to stage count within the search grammar. No global runtime optimum is claimed.
 
 ### Replay
 
@@ -286,7 +286,7 @@ All eight targets used learned helpers. Direct and learned search each checked 1
 
 ```sh
 cargo run -q -- learn corpus/quotas
-cargo run -q -- synth examples/smallest-seven.spec --learn corpus/quotas --input examples/prefixes.txt
+cargo run -q -- synth examples/specs/smallest-seven.tes --learn corpus/quotas --input examples/prefixes.txt
 cargo test --release --lib unseen_quotas -- --nocapture
 cargo test --release --test generalize -- --include-ignored
 ```
@@ -346,7 +346,7 @@ In the separate four-program [integration test](../tests/generalize.rs), quotas 
 ## Spike 16: compositional proofs
 
 ```sh
-cargo run -q -- synth examples/positive-three.spec --input examples/prefixes.txt
+cargo run -q -- synth examples/specs/positive-three.tes --input examples/prefixes.txt
 cargo test --release --test flow
 cargo test --release --lib positive_selection_sweep -- --nocapture
 cargo test --release --lib relational_oracle -- --nocapture
@@ -411,8 +411,8 @@ The unseen-quota test additionally compares source for 20 targets with both fixe
 ## Spike 18: stable frequency ranking
 
 ```sh
-cargo run -q -- synth examples/frequent-three.spec --input examples/prefixes.txt
-cargo run -q -- synth examples/frequent-three.spec --enumerate --no-lean
+cargo run -q -- synth examples/specs/frequent-three.tes --input examples/prefixes.txt
+cargo run -q -- synth examples/specs/frequent-three.tes --enumerate --no-lean
 cargo test --release --lib frequency_sweep -- --nocapture
 cargo test --release --test frequency -- --include-ignored
 cargo test --release --bin tessera independently_check -- --ignored
@@ -449,8 +449,8 @@ The [integration tests](../tests/frequency.rs) learned a family at quotas 2–5 
 ## Spike 19: multi-output synthesis
 
 ```sh
-cargo run -q -- synth examples/frequency-summary.spec --input examples/prefixes.txt
-cargo run -q -- synth examples/frequency-summary.spec --enumerate --no-lean
+cargo run -q -- synth examples/specs/frequency-summary.tes --input examples/prefixes.txt
+cargo run -q -- synth examples/specs/frequency-summary.tes --enumerate --no-lean
 cargo test --release --lib record_sweep -- --nocapture
 cargo test --release --test record --test reuse -- --include-ignored
 cargo test --release --bin tessera composed_laws_and_mutations -- --ignored
@@ -468,15 +468,15 @@ The example generates five claims: two universal field contracts, one shared-tab
 
 ### Measurements
 
-The [example](../examples/frequency-summary.spec) used 8 forward candidates and 48 backward steps versus 77 enumerated candidates. The trace showed one count-table operation serving both ranks, reducing six graph operations to five. Runtime postcondition checks independently recount occurrences, so this is a graph operation count, not an end-to-end timing result.
+The [example](../examples/specs/frequency-summary.tes) used 8 forward candidates and 48 backward steps versus 77 enumerated candidates. The trace showed one count-table operation serving both ranks, reducing six graph operations to five. Runtime postcondition checks independently recount occurrences, so this is a graph operation count, not an end-to-end timing result.
 
 The [trial](../src/inference/spec/trial.rs) varied equal and opposite directions over eight quota pairs from 1 through 17. Both searches emitted identical source on all 16 requests (128 guided versus 1,208 enumerated forward candidates). Shared optimized and reference executions agreed with two independent reference pipelines on 9,960 admitted cases. Both forms excluded 12,392 cases. The test bank includes duplicate values, integer extremes, and inputs spanning the bounded rank threshold.
 
 ## Spike 20: joint prefix planning
 
 ```sh
-cargo run -q -- synth examples/top-three-seven.spec --input examples/ranking.txt
-cargo run -q -- synth examples/top-three-seven.spec --no-joint --input examples/ranking.txt
+cargo run -q -- synth examples/specs/top-three-seven.tes --input examples/ranking.txt
+cargo run -q -- synth examples/specs/top-three-seven.tes --no-joint --input examples/ranking.txt
 cargo test --release --lib joint_rank -- --nocapture
 cargo test --release --test joint --test reuse
 cargo test --release --bin tessera projected_prefix_laws -- --ignored
@@ -644,7 +644,7 @@ Lean rejected nine modifications to the optimized graph's direction, quota, wiri
 ## Spike 24: certified synthesis
 
 ```sh
-cargo run -q -- synth examples/top-three-seven.spec --certify --fresh
+cargo run -q -- synth examples/specs/top-three-seven.tes --certify --fresh
 cargo test --release --bin tessera certified_synthesis_links -- --ignored --nocapture
 cargo test --release --test certificate -- --include-ignored
 ```
@@ -653,7 +653,7 @@ For independent replay with upstream Lean 4.36.0:
 
 ```sh
 work=$(mktemp -d)
-cargo run -q -- synth examples/top-three-seven.spec --certificate > "$work/Ranking.lean"
+cargo run -q -- synth examples/specs/top-three-seven.tes --certificate > "$work/Ranking.lean"
 mise x lean@4.36.0 -- lean -DwarningAsError=true -R verification \
   -o "$work/StableTop.olean" verification/StableTop.lean
 LEAN_PATH="$work" mise x lean@4.36.0 -- lean -DwarningAsError=true "$work/Ranking.lean"
@@ -670,8 +670,8 @@ The worker trial certified 24 combinations of input pool, membership, presentati
 ```sh
 cargo test --release --bin tessera incremental_selection_edits -- --ignored --nocapture
 cargo test --release --test certificate -- --include-ignored
-cargo run -q -- synth examples/frequency-summary.spec --certify --branch-proofs
-cargo run -q -- synth examples/top-three-seven.spec --certify --branch-proofs
+cargo run -q -- synth examples/specs/frequency-summary.tes --certify --branch-proofs
+cargo run -q -- synth examples/specs/top-three-seven.tes --certify --branch-proofs
 ```
 
 The first synthesis needs two ranking directions. The second shares the descending ranking for both outputs and can reuse that single proof. The count is per distinct selection computation leading up to a strict take. Each theorem quantifies over the input and quota. Field names, slot numbers, concrete bounds, nested takes and presentation after selection belong to the graph proof checked on every edit.
@@ -720,7 +720,7 @@ The largest observed reduction was 22% for the twelve-output graph. The small di
 ## Spike 27: verified selection checker
 
 ```sh
-cargo run -q -- synth examples/top-three-seven.spec --certify --input examples/ranking.txt
+cargo run -q -- synth examples/specs/top-three-seven.tes --certify --input examples/ranking.txt
 cargo test --release --bin tessera selection_checker_trial -- --ignored --nocapture
 cargo test --release --bin tessera selection_checker_mutations -- --ignored --nocapture
 ```
@@ -764,7 +764,7 @@ The paired trial alternates request order for 21 quota edits per case on one war
 | Two projected rankings | 20.28 ms | 3.15 ms | 954 → 237 |
 | Most and least frequent | 19.84 ms | 3.59 ms | 904 → 264 |
 
-Separately, twelve release CLI launches of `tessera synth examples/top-three-seven.spec --certify` with an initially empty private cache took 2.34 s for the first launch and a median of 68.4 ms for the remaining eleven. These repeat the same specification and include process startup and ordinary receipt lookup. They do not measure a sequence of edits.
+Separately, twelve release CLI launches of `tessera synth examples/specs/top-three-seven.tes --certify` with an initially empty private cache took 2.34 s for the first launch and a median of 68.4 ms for the remaining eleven. These repeat the same specification and include process startup and ordinary receipt lookup. They do not measure a sequence of edits.
 
 ## Spike 30: equivalence between revisions
 
@@ -828,7 +828,7 @@ The [session tests](../tests/service/program.rs) cover interrupted certification
 
 ## Spike 34: checked arithmetic reports
 
-The [six-field report](../examples/report.spec) asks for count, sum, product, sum of squares, mean and population variance. The [synthesizer](../src/inference/spec/report.rs) emits the individual formulas. The optimizer merges identical expressions, reducing 16 graph operations to 10. This counts graph nodes; it gives no runtime speed guarantee.
+The [six-field report](../examples/specs/report.tes) asks for count, sum, product, sum of squares, mean and population variance. The [synthesizer](../src/inference/spec/report.rs) emits the individual formulas. The optimizer merges identical expressions, reducing 16 graph operations to 10. This counts graph nodes; it gives no runtime speed guarantee.
 
 `Graph.Report.Certified` in [StableTop.lean](StableTop.lean) equates optimized execution with a separate expression for each declared formula on every input meeting the minimum length. The observation is either failure or an ordered record of values. The symbolic comparison includes every partial operation, so a discarded product that could overflow can invalidate a sum-only implementation. The theorem does not distinguish failure messages or prove that arithmetic always succeeds.
 
@@ -850,7 +850,7 @@ This is a bounded vocabulary of [equations](../GUIDE.md#relate-report-fields). R
 
 ## Spike 36: verified pair distance
 
-For [the distance specification](../examples/distance.spec), let `c` be the first element (zero for empty input), `s = ∑ᵢ (xᵢ − c)` and `q = ∑ᵢ (xᵢ − c)²`. The sum over all ordered pairs equals `2(nq − s²)`. Centering lets a constant vector of maximal integers return zero. The energy `q` is one entire row of the nonnegative pair sum, so exceeding the signed 64-bit maximum while accumulating it implies failure of the reference.
+For [the distance specification](../examples/specs/distance.tes), let `c` be the first element (zero for empty input), `s = ∑ᵢ (xᵢ − c)` and `q = ∑ᵢ (xᵢ − c)²`. The sum over all ordered pairs equals `2(nq − s²)`. Centering lets a constant vector of maximal integers return zero. The energy `q` is one entire row of the nonnegative pair sum, so exceeding the signed 64-bit maximum while accumulating it implies failure of the reference.
 
 In [StableTop.lean](StableTop.lean), `Graph.Report.Distance.identity` proves the algebra for any center. `Distance.loop` proves that the ordered subtraction, square and addition checks succeed exactly when the total fits, for a valid starting accumulator. `Distance.checked` connects that loop to the guarded linear formula. `Report.certified` applies this equality to optimized execution before comparing against the declared goals.
 

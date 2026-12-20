@@ -1,10 +1,11 @@
 use std::time::{Duration, Instant};
-use tessera::{Library, Safety};
+include!("support/contract.rs");
 
-const POS: &str = include_str!("../examples/positive-three.spec");
+use tessera::{Library, Safety};
 
 #[test]
 fn compare_searches() {
+    let fixture_pos = contract!("../examples/specs/positive-three.tes");
     for wide in [false, true] {
         let mut lib = Library::default();
         if wide {
@@ -35,7 +36,7 @@ fn compare_searches() {
             for filtered in [false, true] {
                 for kind in ["smallest", "largest"] {
                     for order in ["nondecreasing", "nonincreasing"] {
-                        let mut header = POS
+                        let mut header = fixture_pos
                             .replace('3', &k.to_string())
                             .replace("smallest", kind)
                             .replace("nonincreasing", order);
@@ -77,20 +78,23 @@ fn compare_searches() {
 
 #[test]
 fn optimistic_depth_cannot_bypass_call_requirement() {
+    let fixture_pos = contract!("../examples/specs/positive-three.tes");
     let mut lib = Library::default();
     lib.add(
         "restricted",
-        &format!("requires input distinct\n{POS}\nf(x) ← x → positive → sort → take 3 → reverse"),
+        &format!(
+            "requires input distinct\n{fixture_pos}\nf(x) ← x → positive → sort → take 3 → reverse"
+        ),
     )
     .unwrap();
-    let s = lib.synthesize(POS).unwrap();
+    let s = lib.synthesize(fixture_pos).unwrap();
     assert!(s.helpers.is_empty());
     assert_eq!(s.search.stages, 4);
     assert_eq!(s.search.depths_skipped, 0);
-    assert_eq!(s.source, lib.enumerate(POS).unwrap().source);
+    assert_eq!(s.source, lib.enumerate(fixture_pos).unwrap().source);
     for header in [
-        POS.replace('3', "1"),
-        format!("requires input distinct\n{POS}"),
+        fixture_pos.replace('3', "1"),
+        format!("requires input distinct\n{fixture_pos}"),
         "ensures result length = 0".into(),
     ] {
         let s = lib.synthesize(&header).unwrap();
@@ -102,18 +106,19 @@ fn optimistic_depth_cannot_bypass_call_requirement() {
 #[test]
 #[ignore = "requires Lean 4.36.0"]
 fn expanded_proof() {
+    let fixture_pos = contract!("../examples/specs/positive-three.tes");
     let mut lib = Library::default();
     let body = format!("{}sort → take 3", "reverse → ".repeat(12));
     lib.add(
         "low",
         &format!(
             "{} \nf(x) ← x → {body}",
-            include_str!("../examples/smallest-three.spec").trim_end()
+            contract!("../examples/specs/smallest-three.tes").trim_end()
         ),
     )
     .unwrap();
-    let s = lib.synthesize(POS).unwrap();
-    assert_eq!(s.source, lib.enumerate(POS).unwrap().source);
+    let s = lib.synthesize(fixture_pos).unwrap();
+    assert_eq!(s.source, lib.enumerate(fixture_pos).unwrap().source);
     assert!(
         s.source.ends_with("xs → positive → low → reverse"),
         "{}",

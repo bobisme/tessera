@@ -1,12 +1,12 @@
 use tessera::{Library, RankCost, parse, synthesize};
-
-const HEADER: &str = include_str!("../examples/top-three-seven.spec");
+include!("support/contract.rs");
 
 #[test]
 fn multiple_shortlists_share_one_cap() {
+    let fixture_header = contract!("../examples/specs/top-three-seven.tes");
     let header = format!(
-        "{HEADER}{}",
-        HEADER
+        "{fixture_header}{}",
+        fixture_header
             .lines()
             .filter(|line| line.starts_with("ensures shortlist"))
             .map(|line| line.replace("shortlist", "middle").replace('3', "5"))
@@ -48,7 +48,7 @@ fn cli_baseline_and_joint_source() {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
             .args([
                 "synth",
-                "examples/top-three-seven.spec",
+                "examples/specs/top-three-seven.tes",
                 "--no-lean",
                 "--source",
             ])
@@ -63,8 +63,9 @@ fn cli_baseline_and_joint_source() {
 
 #[test]
 fn joint_and_local_keep_the_same_domain() {
-    let joint = synthesize(HEADER).unwrap();
-    let local = Library::default().local(HEADER).unwrap();
+    let fixture_header = contract!("../examples/specs/top-three-seven.tes");
+    let joint = synthesize(fixture_header).unwrap();
+    let local = Library::default().local(fixture_header).unwrap();
     assert_eq!(joint.search.before, local.graph.rank_cost());
     assert_eq!(
         joint.search.after,
@@ -84,7 +85,7 @@ fn joint_and_local_keep_the_same_domain() {
     assert!(joint.source.contains("shortlist: top7 → take 3"));
     assert_eq!(
         joint.source,
-        Library::default().enumerate(HEADER).unwrap().source
+        Library::default().enumerate(fixture_header).unwrap().source
     );
     let proof = joint.graph.plan(true);
     assert!(proof.contains("projectKeys fit enough"));
@@ -110,7 +111,8 @@ fn joint_and_local_keep_the_same_domain() {
 
 #[test]
 fn keep_full_ranks_when_needed() {
-    let large = HEADER.replace('7', "17");
+    let fixture_header = contract!("../examples/specs/top-three-seven.tes");
+    let large = fixture_header.replace('7', "17");
     let exposed = "requires input length ≥ 7
 ensures small length = 3
 ensures small smallest-of input

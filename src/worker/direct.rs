@@ -2,9 +2,15 @@ use super::*;
 use serde_json::{Value, json};
 use std::time::Instant;
 
-const JOINT: &str = include_str!("../../examples/top-three-seven.spec");
-const POSITIVE: &str = include_str!("../../examples/positive-three.spec");
-const SHARED: &str = include_str!("../../examples/frequency-summary.spec");
+fn joint_header() -> &'static str {
+    contract!("../../examples/specs/top-three-seven.tes")
+}
+fn positive_header() -> &'static str {
+    contract!("../../examples/specs/positive-three.tes")
+}
+fn shared_header() -> &'static str {
+    contract!("../../examples/specs/frequency-summary.tes")
+}
 
 fn data(body: &str) -> Value {
     serde_json::from_str(body).unwrap()
@@ -29,10 +35,10 @@ fn direct_propositions() {
         cases.push(json!([data(&g.graph_request()), g.certificate(), true]));
     }
     for header in [
-        JOINT,
-        POSITIVE,
-        SHARED,
-        include_str!("../../examples/smallest-seven.spec"),
+        joint_header(),
+        positive_header(),
+        shared_header(),
+        contract!("../../examples/specs/smallest-seven.tes"),
     ] {
         let g = tessera::synthesize(header).unwrap().graph;
         cases.push(json!([
@@ -43,8 +49,11 @@ fn direct_propositions() {
     }
     // Both proofs remain valid when the admission bound is strengthened,
     // yet a comparison of just the graph or axiom list would miss the change.
-    let g = tessera::synthesize(JOINT).unwrap().graph;
-    let other = tessera::Library::default().local(JOINT).unwrap().graph;
+    let g = tessera::synthesize(joint_header()).unwrap().graph;
+    let other = tessera::Library::default()
+        .local(joint_header())
+        .unwrap()
+        .graph;
     let export = g.pair_certificate(&other).unwrap();
     cases.push(json!([
         data(&g.pair_request(&other).unwrap()),
@@ -144,7 +153,7 @@ fn pair_mutations() {
 #[ignore = "requires Lean 4.36.0"]
 fn report_mutations() {
     let mut backend = LeanBackend::default();
-    let g = tessera::synthesize(include_str!("../../examples/report.spec"))
+    let g = tessera::synthesize(contract!("../../examples/specs/report.tes"))
         .unwrap()
         .graph;
     backend.verify_contract(&g).unwrap();
@@ -183,7 +192,7 @@ fn report_mutations() {
 #[ignore = "requires Lean 4.36.0"]
 fn direct_rejections() {
     let mut backend = LeanBackend::default();
-    let g = tessera::synthesize(JOINT).unwrap().graph;
+    let g = tessera::synthesize(joint_header()).unwrap().graph;
     backend.verify_selection(&g).unwrap();
     let valid = data(&g.selection_request().unwrap());
     let mut cases = vec![];
@@ -231,19 +240,19 @@ fn direct_rejections() {
 fn direct_replay_trial() {
     let mut backend = LeanBackend::default();
     backend
-        .verify_selection(&tessera::synthesize(JOINT).unwrap().graph)
+        .verify_selection(&tessera::synthesize(joint_header()).unwrap().graph)
         .unwrap();
     for (case, header) in [
         ("graph", None),
-        ("positive", Some(POSITIVE)),
-        ("projected", Some(JOINT)),
-        ("shared", Some(SHARED)),
+        ("positive", Some(positive_header())),
+        ("projected", Some(joint_header())),
+        ("shared", Some(shared_header())),
     ] {
         let mut times = [vec![], vec![]];
         let mut sizes = [0, 0];
         for i in 0..21 {
             let g = if let Some(h) = header {
-                let (old, k) = if h == JOINT {
+                let (old, k) = if h == joint_header() {
                     ('7', i + 7)
                 } else {
                     ('3', i + 3)

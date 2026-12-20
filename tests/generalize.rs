@@ -1,4 +1,6 @@
 use std::process::Command;
+include!("support/contract.rs");
+
 use tessera::{Library, parse};
 
 const FAMILY: &str = "requires input length ≥ k
@@ -46,7 +48,7 @@ fn discovery_pools_only_matching_safe_uses() {
     let s = d
         .library()
         .unwrap()
-        .synthesize(include_str!("../examples/smallest-seven.spec"))
+        .synthesize(contract!("../examples/specs/smallest-seven.tes"))
         .unwrap();
     assert_eq!(s.helpers, ["learned1"]);
     assert!(s.source.contains("learned1(xs) ← xs → sort → take 7"));
@@ -57,7 +59,7 @@ fn binds_only_from_target_and_rechecks() {
     let mut lib = Library::default();
     lib.add("low", FAMILY).unwrap();
     for k in [7, 13, 0, 1, 17] {
-        let goal = include_str!("../examples/smallest-three.spec").replace('3', &k.to_string());
+        let goal = contract!("../examples/specs/smallest-three.tes").replace('3', &k.to_string());
         let s = lib.synthesize(&goal).unwrap();
         if k > 0 {
             assert_eq!(s.helpers, ["low"]);
@@ -131,10 +133,10 @@ fn exported_template_checks_new_claims_and_reuses_only_matching_quotas() {
     let mut check = cli();
     check.args(["check", "--fresh", "--explain-reuse"]);
     for k in [7, 13] {
-        let goal = dir.path().join(format!("low{k}.spec"));
+        let goal = dir.path().join(format!("low{k}.tes"));
         std::fs::write(
             &goal,
-            include_str!("../examples/smallest-seven.spec").replace('7', &k.to_string()),
+            include_str!("../examples/specs/smallest-seven.tes").replace('7', &k.to_string()),
         )
         .unwrap();
         for (flag, arg, name) in [

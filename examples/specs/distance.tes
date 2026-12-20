@@ -1,0 +1,4 @@
+pub distance(input)
+  spec
+    ensures result.distance = ∑i,j (input[i] - input[j])²
+  ← ?

@@ -1,7 +1,7 @@
 use super::*;
 
 const METHOD: &str = "tessera/program";
-const OPEN: &str = include_str!("../../examples/shortlist.spec");
+const OPEN: &str = include_str!("../../examples/specs/shortlist.tes");
 
 fn resume(r: &Value, action: &str) -> Value {
     json!({"job":r["job"],"turn":r["turn"],"action":action})
@@ -53,10 +53,14 @@ fn checkpoints_reject_stale_and_invalid_decisions() {
         ])
     );
     assert!(
-        review["spec"]
-            .as_str()
-            .unwrap()
-            .starts_with(OPEN.trim_end())
+        review["spec"].as_str().unwrap().starts_with(
+            &tessera::modules::parse("shortlist.tes", OPEN)
+                .unwrap()
+                .select_spec(None, true)
+                .unwrap()
+                .header()
+                .unwrap()
+        )
     );
     let mut edited = resume(&review, "approve");
     edited["spec"] = json!(SPEC);
@@ -117,7 +121,7 @@ fn independent_fields_and_blocked_jobs() {
     c.call(METHOD, resume(&review, "cancel"));
     let unsupported = c.call(
         METHOD,
-        json!({"spec":include_str!("../../examples/first-three.spec")}),
+        json!({"spec":include_str!("../../examples/specs/first-three.tes")}),
     );
     assert_eq!(unsupported["reason"], "unsupportedCertification");
     let q = c.call(
@@ -203,7 +207,7 @@ fn end_to_end_program() {
 #[ignore = "requires Lean 4.36.0"]
 fn arithmetic_report_program() {
     let mut c = Client::start("serve", true);
-    let spec = include_str!("../../examples/report.spec");
+    let spec = include_str!("../../examples/specs/report.tes");
     let start = c.call(METHOD, json!({"spec":spec,"export":true,"maxSteps":2}));
     assert_eq!(start["next"], "optimize");
     let r = c.call(METHOD, resume(&start, "continue"));
@@ -269,9 +273,18 @@ fn arithmetic_report_program() {
 #[ignore = "requires Lean 4.36.0"]
 fn relational_distance_program() {
     let mut c = Client::start("serve", true);
-    let spec = concat!(
-        include_str!("../../examples/relations.spec"),
-        include_str!("../../examples/distance.spec")
+    let header = |source: &str| {
+        tessera::modules::parse("report.tes", source)
+            .unwrap()
+            .select_spec(None, true)
+            .unwrap()
+            .header()
+            .unwrap()
+    };
+    let spec = format!(
+        "{}\n{}\n",
+        header(include_str!("../../examples/specs/relations.tes")),
+        header(include_str!("../../examples/specs/distance.tes"))
     );
     let bad = spec.replace("average = total ÷ count", "average × count = total");
     let err = c.rpc(METHOD, json!({"spec":bad}));
@@ -284,7 +297,7 @@ fn relational_distance_program() {
     let r = finish_computation(&mut c, json!({"spec":spec,"export":true,"maxSteps":2}));
     assert_eq!(r["baseline"], 1);
     assert_eq!(r["evidence"]["scope"], "report");
-    assert!(r["text"].as_str().unwrap().starts_with(spec));
+    assert!(r["text"].as_str().unwrap().starts_with(&spec));
     let result = c.call(
         "tessera/run",
         json!({"revision":r["revision"],"input":[1,2,3,4,5]}),
@@ -318,7 +331,7 @@ fn relational_distance_program() {
 #[ignore = "requires Lean 4.36.0"]
 fn quantile_intent_and_independent_proof() {
     let mut c = Client::start("serve", true);
-    let spec = include_str!("../../examples/median.spec");
+    let spec = include_str!("../../examples/specs/median.tes");
     let mut last = Value::Null;
     for (answer, value) in [(0, 4), (1, 6)] {
         let q = c.call(METHOD, json!({"spec":spec,"export":true}));

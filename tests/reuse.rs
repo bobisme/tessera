@@ -1,4 +1,6 @@
 use std::cell::RefCell;
+include!("support/contract.rs");
+
 use tessera::{
     parse,
     verification::{Backend, Batch, Claim, Evidence, Session},
@@ -39,7 +41,7 @@ const DAY: &str = include_str!("../examples/day1.tes");
 fn projections_recheck_bounds_and_reuse_universal_laws() {
     let recorder = Recorder::default();
     let mut session = Session::new(&recorder);
-    let header = include_str!("../examples/top-three-seven.spec");
+    let header = contract!("../examples/specs/top-three-seven.tes");
     let run = |src: &str| tessera::synthesize(src).unwrap().graph;
     let first = session.check(&run(header)).unwrap();
     assert_eq!(first.checked, 4);
@@ -56,7 +58,7 @@ fn projections_recheck_bounds_and_reuse_universal_laws() {
 fn shared_frequency_receipts_follow_actual_table_identity() {
     let recorder = Recorder::default();
     let mut session = Session::new(&recorder);
-    let s = tessera::synthesize(include_str!("../examples/frequency-summary.spec")).unwrap();
+    let s = tessera::synthesize(contract!("../examples/specs/frequency-summary.tes")).unwrap();
     let first = session.check(&s.graph).unwrap();
     assert_eq!(first.checked, 5);
     let split = s.source.replace("rare: counts", "rare: xs → frequencies");
@@ -98,7 +100,7 @@ fn certify_once_across_quotas_and_revalidate_on_edits() {
     let recorder = Recorder::default();
     let mut session = Session::new(&recorder);
     let mut lib = tessera::Library::default();
-    let header = include_str!("../examples/smallest-three.spec");
+    let header = contract!("../examples/specs/smallest-three.tes");
     lib.add(
         "low",
         &format!(

@@ -7,6 +7,8 @@ use tessera::verification::{
 };
 mod cache;
 #[cfg(test)]
+include!("../tests/support/contract.rs");
+#[cfg(test)]
 mod direct;
 #[cfg(unix)]
 pub mod managed;
@@ -224,16 +226,16 @@ impl std::error::Error for PairRejected {}
 fn incremental_selection_edits() {
     let graph = |header: &str| tessera::synthesize(header).unwrap().graph;
     let mut backend = LeanBackend::default();
-    let header = include_str!("../examples/frequency-summary.spec");
+    let header = contract!("../examples/specs/frequency-summary.tes");
     let both = graph(header);
     assert_eq!(backend.certify_selection(&both).unwrap(), (0, 2));
     let renamed = graph(&header.replace("rare", "other").replace('3', "5"));
     assert_eq!(backend.certify_selection(&renamed).unwrap(), (2, 2));
-    let joint = graph(include_str!("../examples/top-three-seven.spec"));
+    let joint = graph(contract!("../examples/specs/top-three-seven.tes"));
     assert_eq!(backend.certify_selection(&joint).unwrap(), (1, 1));
     let mixed = format!(
         "requires input length ≥ 3\n{}\nensures small length = 3\nensures small smallest-of input\nensures small nondecreasing",
-        include_str!("../examples/frequent-three.spec")
+        contract!("../examples/specs/frequent-three.tes")
     );
     let edited = graph(&mixed);
     let body = edited.incremental_certificate().unwrap();
@@ -305,12 +307,18 @@ fn incremental_selection_edits() {
 fn selection_checker_trial() {
     let mut backend = LeanBackend::default();
     for (case, header) in [
-        ("positive", include_str!("../examples/positive-three.spec")),
+        (
+            "positive",
+            contract!("../examples/specs/positive-three.tes"),
+        ),
         (
             "projected",
-            include_str!("../examples/top-three-seven.spec"),
+            contract!("../examples/specs/top-three-seven.tes"),
         ),
-        ("shared", include_str!("../examples/frequency-summary.spec")),
+        (
+            "shared",
+            contract!("../examples/specs/frequency-summary.tes"),
+        ),
     ] {
         let mut times = [vec![], vec![]];
         let mut sizes = [0, 0];
@@ -356,7 +364,7 @@ fn selection_checker_mutations() {
     let mut count = 0;
     for (header, changes) in [
         (
-            include_str!("../examples/top-three-seven.spec"),
+            contract!("../examples/specs/top-three-seven.tes"),
             &[
                 ("(.distinct, 7)", "(.distinct, 6)"),
                 ("(.distinct, 7)", "(.input, 7)"),
@@ -374,7 +382,7 @@ fn selection_checker_mutations() {
             ][..],
         ),
         (
-            include_str!("../examples/positive-three.spec"),
+            contract!("../examples/specs/positive-three.tes"),
             &[
                 ("(.positives, 3)", "(.input, 3)"),
                 (".pick true false true", ".pick false false true"),
@@ -427,7 +435,7 @@ fn selection_checker_mutations() {
 #[ignore = "requires Lean 4.36.0"]
 fn certified_synthesis_links() {
     let mut backend = LeanBackend::default();
-    let joint = tessera::synthesize(include_str!("../examples/top-three-seven.spec"))
+    let joint = tessera::synthesize(contract!("../examples/specs/top-three-seven.tes"))
         .unwrap()
         .graph;
     backend.certify_selection(&joint).unwrap();
@@ -435,7 +443,7 @@ fn certified_synthesis_links() {
         .check_selection(&joint.checked_certificate().unwrap())
         .unwrap();
     let mut times = vec![];
-    let mut headers = vec![include_str!("../examples/frequency-summary.spec").to_owned()];
+    let mut headers = vec![contract!("../examples/specs/frequency-summary.tes").to_owned()];
     for k in [2, 16, 17] {
         for (bound, base) in [("length", "input"), ("positive-count", "positive-input")] {
             for side in ["smallest", "largest"] {
@@ -491,7 +499,7 @@ fn certified_synthesis_links() {
 #[ignore = "requires Lean 4.36.0"]
 fn graph_checker_trial() {
     let mut backend = LeanBackend::default();
-    let header = include_str!("../examples/top-three-seven.spec");
+    let header = contract!("../examples/specs/top-three-seven.tes");
     let seed = tessera::synthesize(header).unwrap().graph;
     backend.certify_selection(&seed).unwrap();
     // Swap only the equivalence proof; the branch terms, graph statement,
@@ -577,8 +585,8 @@ fn graph_certificates_and_mutations() {
         sites += graph.obligations().len();
     }
     for header in [
-        include_str!("../examples/top-three-seven.spec"),
-        include_str!("../examples/frequency-summary.spec"),
+        contract!("../examples/specs/top-three-seven.tes"),
+        contract!("../examples/specs/frequency-summary.tes"),
     ] {
         let graph = tessera::synthesize(header).unwrap().graph;
         backend.certify_graph(&graph).unwrap();
@@ -689,7 +697,7 @@ fn projected_prefix_laws() {
 #[ignore = "requires Lean 4.36.0"]
 fn composed_laws_and_mutations() {
     let mut worker = Worker::start().unwrap();
-    let header = include_str!("../examples/positive-three.spec");
+    let header = contract!("../examples/specs/positive-three.tes");
     let mut claims = vec![];
     for before in [
         "positive → sort",
@@ -962,7 +970,7 @@ impl Drop for Worker {
 fn one_contract_receipt_for_a_thousand_quotas() {
     use tessera::verification::Session;
     let mut library = tessera::Library::default();
-    let goal = include_str!("../examples/smallest-three.spec");
+    let goal = contract!("../examples/specs/smallest-three.tes");
     library
         .add(
             "low",

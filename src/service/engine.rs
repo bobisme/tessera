@@ -7,6 +7,20 @@ mod optimize;
 mod program;
 mod refine;
 
+fn spec_header(source: &str) -> Result<String> {
+    if !tessera::modules::has_interface(source) {
+        return Ok(source.into());
+    }
+    let module = tessera::modules::parse("request.tes", source)?;
+    let def = module.select_spec(None, true)?;
+    if !def.signature.is_empty() {
+        return Err(Error::params(
+            "typed synthesis requires the CLI for result validation",
+        ));
+    }
+    Ok(def.header()?)
+}
+
 fn input(value: &Value) -> Result<Vec<i64>> {
     serde_json::from_value(value.clone()).map_err(|_| Error::params("expected i64 input array"))
 }
@@ -231,7 +245,9 @@ impl Engine {
             "tessera/program" => return self.program(p),
             "tessera/optimize" => return self.optimize(p),
             "tessera/spec" => {
-                return Ok(refine::verdict(tessera::specification(text(p, "spec")?)?));
+                return Ok(refine::verdict(tessera::specification(&spec_header(
+                    text(p, "spec")?,
+                )?)?));
             }
             "tessera/refine" => return refine::request(p),
             "tessera/open" => {
@@ -246,7 +262,7 @@ impl Engine {
                 if let Some(id) = parent {
                     self.get(id)?;
                 }
-                let spec = text(p, "spec")?;
+                let spec = &spec_header(text(p, "spec")?)?;
                 let library = Library::default();
                 let program = match p
                     .get("strategy")

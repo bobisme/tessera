@@ -20,17 +20,41 @@ pub fn write_candidate(
         .source
         .split_once('←')
         .ok_or("candidate has no implementation")?;
-    if body.contains('←') || !candidate.helpers.is_empty() || body.trim().lines().count() != 1 {
-        return Err("--write requires a self-contained single-expression candidate".into());
+    if !candidate.helpers.is_empty() {
+        return Err(
+            "--write requires a self-contained candidate; review helper imports separately".into(),
+        );
     }
-    let body = body.trim();
+    let hole = &selected.body[0];
+    let multiline = body.trim().lines().count() > 1;
+    let body = if multiline {
+        body.trim_end()
+    } else {
+        body.trim()
+    };
     let mut replacement = body.to_owned();
     for token in crate::source::scan(body).tokens.into_iter().rev() {
         if token.kind == crate::source::Kind::Name && &body[token.span.clone()] == "xs" {
             replacement.replace_range(token.span, &parameter.text);
         }
     }
-    let hole = &selected.body[0];
+    if multiline {
+        let newline = if snapshot.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let indent = " ".repeat(selected.arrow.start + 2);
+        let mut block = String::new();
+        for (i, line) in replacement.trim_start_matches('\n').lines().enumerate() {
+            if i > 0 || hole.line == selected.arrow.line {
+                block.push_str(newline);
+                block.push_str(&indent);
+            }
+            block.push_str(line.strip_prefix("  ").unwrap_or(line));
+        }
+        replacement = block;
+    }
     let start = snapshot
         .split_inclusive('\n')
         .take(hole.line)

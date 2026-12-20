@@ -420,22 +420,24 @@ fn take_only(args: &mut Vec<String>) -> Result<Option<String>, String> {
     Ok(Some(args.remove(i)))
 }
 
-fn selected_header(path: &str, only: Option<&str>, synthesis: bool) -> Result<String, String> {
+fn selected_header(path: &str, only: Option<&str>, repair: bool) -> Result<String, String> {
     let text = read_text(path)?;
-    if only.is_none() && !tessera::modules::has_interface(&text) {
-        return Ok(text);
-    }
     let module = tessera::modules::parse(path, &text)?;
-    module
-        .select_spec(only, synthesis)
-        .and_then(|d| d.header())
-        .map_err(|e| format!("{path}: {e}"))
+    let def = module
+        .select_spec(only, false)
+        .map_err(|e| format!("{path}: {e}"))?;
+    if repair && !def.is_hole() && path != "-" {
+        return Ok(tessera::modules::Project::load(path)?
+            .link_entry(Some(&def.name.text), false)?
+            .source);
+    }
+    def.header().map_err(|e| format!("{path}: {e}"))
 }
 
 fn synth(args: &[String]) -> Result<ExitCode, String> {
     let mut args = args.to_vec();
     let only = take_only(&mut args)?;
-    const USAGE: &str = "usage: tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]";
+    const USAGE: &str = "usage: tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]";
     let mut branches = false;
     let mut write = false;
     let mut certify = false;
@@ -538,17 +540,9 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         Some(s) => s.clone(),
         None => read_text(path)?,
     };
-    let module = (only.is_some() || write || tessera::modules::has_interface(&text))
-        .then(|| tessera::modules::parse(path, &text))
-        .transpose()?;
-    let selected = module
-        .as_ref()
-        .map(|m| m.select_spec(only.as_deref(), true))
-        .transpose()?;
-    let header = match selected {
-        Some(d) => d.header()?,
-        None => text,
-    };
+    let module = tessera::modules::parse(path, &text)?;
+    let selected = module.select_spec(only.as_deref(), true)?;
+    let header = selected.header()?;
     let s = if local {
         library.local(&header)
     } else if enumerate {
@@ -557,9 +551,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         library.synthesize(&header)
     }
     .map_err(|e| format!("{path}: {e}"))?;
-    if let Some(d) = selected {
-        d.validate_candidate(&s.graph)?;
-    }
+    selected.validate_candidate(&s.graph)?;
     if branches && (s.graph.is_report() || s.graph.is_quantile()) {
         return Err("branch proofs require a selection".into());
     }
@@ -634,9 +626,9 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
         [path] if path != "--repair" => (path, false),
         [flag, path] if flag == "--repair" => (path, true),
         [path, flag] if flag == "--repair" => (path, true),
-        _ => return Err("usage: tessera spec FILE|- [--repair]".into()),
+        _ => return Err("usage: tessera spec FILE.tes|- [--only NAME] [--repair]".into()),
     };
-    let source = selected_header(path, only.as_deref(), false)?;
+    let source = selected_header(path, only.as_deref(), repair)?;
     let (verdict, options) = if repair {
         tessera::repair(&source)
     } else {
@@ -861,10 +853,12 @@ fn execute() -> Result<String, String> {
         }
         return module_report(&args);
     }
-    let only = if args
-        .first()
-        .is_some_and(|s| matches!(s.as_str(), "build" | "run" | "inspect" | "plan" | "type"))
-    {
+    let only = if args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "build" | "run" | "inspect" | "plan" | "type" | "suggest" | "certify"
+        )
+    }) {
         take_only(&mut args)?
     } else {
         None
@@ -901,7 +895,7 @@ fn execute() -> Result<String, String> {
         let linked = program_source(path, only.as_deref())?;
         return tessera::types::describe(&linked.source).map_err(|e| linked.diagnostic(e));
     }
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
         "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );
@@ -909,7 +903,7 @@ fn execute() -> Result<String, String> {
         "{help}\n       tessera (modules|exports) PATH [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
     let help = format!(
-        "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
+        "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
     );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
@@ -921,13 +915,8 @@ fn execute() -> Result<String, String> {
         return Err(usage.into());
     }
     let path = &args[1];
-    if matches!(args[0].as_str(), "run" | "inspect" | "plan") {
-        let linked = program_source(path, only.as_deref())?;
-        return execute_source(&args, usage, &linked.source, |e| linked.diagnostic(e));
-    }
-    execute_source(&args, usage, &read_source(path)?, |e| {
-        format!("{path}: {e}")
-    })
+    let linked = program_source(path, only.as_deref())?;
+    execute_source(&args, usage, &linked.source, |e| linked.diagnostic(e))
 }
 
 fn has_main(text: &str) -> bool {

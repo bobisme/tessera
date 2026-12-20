@@ -1,24 +1,23 @@
 use tessera::parse;
+include!("support/contract.rs");
 
-const TARGET: &str = include_str!("../examples/smallest-three.spec");
-const FIRST: &str = include_str!("../examples/first-three.spec");
-const SORT: &str = include_str!("../examples/sort.tes");
+include!("support/program.rs");
 
 #[test]
 fn cli_emits_portable_source() {
     for extra in [
         None,
-        Some("ordered=examples/helpers/ordered.tes"),
-        Some("bad=examples/smallest-pair.spec"),
+        Some("ordered=examples/sort.tes"),
+        Some("bad=examples/specs/smallest-pair.tes"),
     ] {
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
         cmd.args([
             "synth",
-            "examples/smallest-three.spec",
+            "examples/specs/smallest-three.tes",
             "--source",
             "--no-lean",
             "--use",
-            "ordered=examples/helpers/ordered.tes",
+            "ordered=examples/sort.tes",
             "--use",
             "first=examples/helpers/first.tes",
         ]);
@@ -46,17 +45,21 @@ fn cli_emits_portable_source() {
 #[test]
 #[ignore = "requires Lean 4.36.0"]
 fn helper_boundaries_preserve_proof_reuse() {
+    let fixture = example("sort.tes");
+    let fixture = fixture.as_str();
+    let fixture_first = contract!("../examples/specs/first-three.tes");
+    let fixture_target = contract!("../examples/specs/smallest-three.tes");
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
     cmd.args(["check", "--fresh", "--explain-reuse"]);
     for k in [2, 3, 16] {
         let mut lib = tessera::Library::default();
-        let target = TARGET.replace('3', &k.to_string());
+        let target = fixture_target.replace('3', &k.to_string());
         for stage in 0..3 {
             match stage {
-                1 => lib.add("ordered", SORT).unwrap(),
+                1 => lib.add("ordered", fixture).unwrap(),
                 2 => lib
-                    .add("first", &FIRST.replace('3', &k.to_string()))
+                    .add("first", &fixture_first.replace('3', &k.to_string()))
                     .unwrap(),
                 _ => {}
             }
@@ -76,12 +79,15 @@ fn helper_boundaries_preserve_proof_reuse() {
 
 #[test]
 fn compose_and_reimport() {
+    let fixture = example("sort.tes");
+    let fixture = fixture.as_str();
+    let fixture_first = contract!("../examples/specs/first-three.tes");
+    let fixture_target = contract!("../examples/specs/smallest-three.tes");
     let mut lib = tessera::Library::default();
-    lib.add("first", FIRST).unwrap();
-    lib.add("ordered", SORT).unwrap();
-    lib.add("restricted", include_str!("../examples/contract.tes"))
-        .unwrap();
-    let s = lib.synthesize(TARGET).unwrap();
+    lib.add("first", fixture_first).unwrap();
+    lib.add("ordered", fixture).unwrap();
+    lib.add("restricted", &example("contract.tes")).unwrap();
+    let s = lib.synthesize(fixture_target).unwrap();
     assert_eq!(s.helpers, ["first", "ordered"]);
     assert!(
         s.source.ends_with("f(xs) ← xs → ordered → first"),
@@ -96,7 +102,7 @@ fn compose_and_reimport() {
     let mut next = tessera::Library::default();
     next.add("three", &s.source).unwrap();
     let t = next
-        .synthesize(&TARGET.replace("nondecreasing", "nonincreasing"))
+        .synthesize(&fixture_target.replace("nondecreasing", "nonincreasing"))
         .unwrap();
     assert!(t.source.ends_with("xs → three → reverse"));
 }
@@ -119,20 +125,22 @@ f(x) ← x → sort → guarded"
 
 #[test]
 fn invalid_components_are_rejected() {
+    let fixture = example("sort.tes");
+    let fixture = fixture.as_str();
     let mut lib = tessera::Library::default();
     for name in ["f", "sort", "take", "a b", "1bad", "xs", "keysByCount"] {
-        assert!(lib.add(name, SORT).is_err());
+        assert!(lib.add(name, fixture).is_err());
     }
     for bad in [
         "f(x) ← x",
         "ensures result positive\nf(x) ← x",
         "ensures result length = 3\nf(x) ← x → take 3",
-        include_str!("../examples/smallest-pair.spec"),
+        contract!("../examples/specs/smallest-pair.tes"),
     ] {
         assert!(lib.add("bad", bad).is_err());
     }
-    lib.add("a", SORT).unwrap();
-    assert!(lib.add("a", SORT).is_err());
+    lib.add("a", fixture).unwrap();
+    assert!(lib.add("a", fixture).is_err());
 }
 
 const SCOPED: &str = "requires input length ≥ 3

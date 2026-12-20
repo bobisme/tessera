@@ -1,9 +1,11 @@
 use tessera::{Safety, parse};
 
-const SORT: &str = include_str!("../examples/sort.tes");
+include!("support/program.rs");
 
 #[test]
 fn each_half_of_sorting_excludes_a_different_bug() {
+    let fixture = example("sort.tes");
+    let fixture = fixture.as_str();
     let clauses = parse("f(x) ← sort(x)").unwrap().suggest().unwrap().promises;
     assert_eq!(
         clauses,
@@ -12,14 +14,14 @@ fn each_half_of_sorting_excludes_a_different_bug() {
             "ensures result nondecreasing"
         ]
     );
-    let g = parse(SORT).unwrap();
+    let g = parse(fixture).unwrap();
     assert_eq!(g.analyze().safety, Safety::Safe);
     assert!(g.suggest().unwrap().promises.is_empty());
     for (edit, missing) in [
         ("reverse", "nondecreasing"),
         ("positive → sort", "permutation-of input"),
     ] {
-        let broken = parse(&SORT.replace("→ sort", &format!("→ {edit}"))).unwrap();
+        let broken = parse(&fixture.replace("→ sort", &format!("→ {edit}"))).unwrap();
         let a = broken.analyze();
         assert_eq!(a.unresolved, 1);
         assert!(
@@ -29,7 +31,7 @@ fn each_half_of_sorting_excludes_a_different_bug() {
         );
         assert!(broken.suggest().is_err());
     }
-    let deleted = parse(&SORT.replace("ensures result permutation-of input", "")).unwrap();
+    let deleted = parse(&fixture.replace("ensures result permutation-of input", "")).unwrap();
     assert!(
         deleted
             .compare(&g, None)

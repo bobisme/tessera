@@ -109,7 +109,12 @@ use Predicate::*;
 
 #[test]
 fn relational_oracle() {
-    let graph = crate::parse(include_str!("../examples/sort.tes")).unwrap();
+    let linked =
+        crate::modules::Project::load(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/sort.tes"))
+            .unwrap()
+            .link()
+            .unwrap();
+    let graph = crate::parse(&linked.source).unwrap();
     let extremes =
         crate::parse("ensures result smallest-of input\nensures result largest-of input\nensures result smallest-of positive-input\nensures result largest-of positive-input\nf(x) ← x")
             .unwrap();

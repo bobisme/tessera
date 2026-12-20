@@ -1,7 +1,8 @@
-requires input length ≥ 3
-requires input positive
-ensures result length = 3
-ensures result nondecreasing
-ensures result positive
-
-smallest(xs) ← xs → sort → take 3
+pub smallest(xs)
+  spec
+    requires length xs ≥ 3
+    requires positive xs
+    ensures length result = 3
+    ensures nondecreasing result
+    ensures positive result
+  ← xs → sort → take 3

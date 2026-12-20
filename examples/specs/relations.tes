@@ -1,0 +1,9 @@
+pub relations(input)
+  spec
+    requires input nonempty
+    ensures result.average = result.total ÷ result.count
+    ensures result.count = length input
+    ensures result.total = sum input
+    ensures result.energy = ∑i input[i]²
+    ensures result.spread = mean ((input - result.average)²)
+  ← ?
