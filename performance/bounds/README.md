@@ -1,5 +1,7 @@
 # A schedule from three rules
 
+For arbitrary-length sequences, see [solving neighboring constraints with two scans](scan.md).
+
 The input holds opening time and deadline. The output holds two appointments. The first appointment starts 2–5 minutes after opening. The second starts 3–6 minutes after the first. The deadline follows the second by 1–4 minutes.
 
 The [example](../../examples/relative.rs) compiles these requirements once. The same program handles all three inputs:

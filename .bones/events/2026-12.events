@@ -2190,3 +2190,7 @@
 1797730659840889	tessera-i5b/sub-ud2	itc:AQ		item.assign	bn-19e6	{"action":"assign","agent":"tessera-i5b/sub-ud2"}	blake3:2cEqIHLtbUZgIjmrPPC2HZccuRv08ZTqdjwkLrLUFZg
 1797731283212636	tessera-i5b	itc:AQ		item.move	bn-19e6	{"reason":"Verified idempotence and tree checks over examples, corpus and embedded sources. Added native discovery checks to preserve row IDs and refuse incomplete tables. 99 focused tests and strict Clippy passed.","state":"done"}	blake3:r-Q_B16fIBscRCSVb2EVlAVJCWHh3FG4o2QLGyElApQ
 1797731283228831	tessera-i5b	itc:AQ		item.move	bn-1rnz	{"reason":"auto-completed: all children of bn-1rnz are done","state":"done"}	blake3:DSSWiwXeTzviHuQXaPXxVQXIzAr53hwveQUBCGNg6Z8
+1797731196660198	tessera-dni	itc:AQ		item.create	bn-19i	{"kind":"task","title":"Compile arbitrary-length neighboring bounds into linear scans with Lean proofs of exact feasible ranges"}	blake3:6qHo3a8kKElPFwxICcpZpFLYcldhwkS0oT1GlyIVGxE
+1797731209978309	tessera-dni	itc:AQ		item.move	bn-19i	{"state":"doing"}	blake3:HpePbqgHEGy8qPGfQRKqsorId0fNE6_0xOiyAMJB4cU
+1797731209982862	tessera-dni	itc:AQ		item.assign	bn-19i	{"action":"assign","agent":"tessera-dni"}	blake3:6xdVMpJdb83LPvUNogmZ6yx0l8jdvm4cQL8A48ipDOk
+1797731461682978	tessera-dni	itc:AQ		item.move	bn-19i	{"reason":"Path recognition, linear scan, arbitrary-length Lean feasibility and extrema, dense comparisons and 100k reverse propagation passed.","state":"done"}	blake3:U2GJOSE53uOrjrsJMkRskcen4wLU-XYZ6OWM7JPm_78

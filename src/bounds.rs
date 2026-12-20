@@ -1,6 +1,8 @@
 //! Compile relative requirements into two pointwise extremal array programs.
 //! No search over output values at execution time.
 use std::fmt::Write;
+mod scan;
+pub use scan::{BoundsPlan, Strategy, scan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -142,14 +144,14 @@ impl BoundsProgram {
         })
     }
 
-    fn accepts(&self, x: &[i64], y: &[i64]) -> bool {
+    fn accepts(rules: &[Difference], x: &[i64], y: &[i64]) -> bool {
         let value = |s| {
             i128::from(match s {
                 Slot::Input(i) => x[i],
                 Slot::Output(i) => y[i],
             })
         };
-        self.rules.iter().all(|r| {
+        rules.iter().all(|r| {
             (i128::from(r.min)..=i128::from(r.max)).contains(&(value(r.to) - value(r.from)))
         })
     }
@@ -166,9 +168,15 @@ impl BoundsProgram {
         let (Ok(lower), Ok(upper)) = (eval(&self.lower, true), eval(&self.upper, false)) else {
             return Ok(Answer::Impossible);
         };
-        if !self.accepts(x, &lower) || !self.accepts(x, &upper) {
+        if !Self::accepts(&self.rules, x, &lower) || !Self::accepts(&self.rules, x, &upper) {
             return Ok(Answer::Impossible);
         }
+        Ok(Answer::extrema(lower, upper))
+    }
+}
+
+impl Answer {
+    fn extrema(lower: Vec<i64>, upper: Vec<i64>) -> Self {
         let mut widest = 0;
         let mut ask = 0;
         for (i, (&a, &b)) in lower.iter().zip(&upper).enumerate() {
@@ -177,13 +185,15 @@ impl BoundsProgram {
                 ask = i;
             }
         }
-        Ok(if widest == 0 {
+        if widest == 0 {
             Answer::Unique(lower)
         } else {
             Answer::Ambiguous { lower, upper, ask }
-        })
+        }
     }
+}
 
+impl BoundsProgram {
     /// Standalone Lean proof for all input assignments. Check both
     /// synthesized arrays against the original rules and bound every
     /// other admissible output between them, component by component.
