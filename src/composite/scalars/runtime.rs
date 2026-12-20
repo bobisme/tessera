@@ -1,5 +1,5 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
-use std::{fmt, sync::Arc};
+use std::{cmp::Ordering, fmt, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -13,6 +13,8 @@ pub(super) enum Kind {
     Bytes,
     Seq(Arc<Kind>),
     Dense(Arc<Kind>, Arc<[Option<usize>]>),
+    Tuple(Arc<[Kind]>),
+    Record(Arc<[(String, Kind)]>),
     Utf8Result,
 }
 
@@ -36,6 +38,8 @@ impl Kind {
                 | Self::Bytes
                 | Self::Seq(_)
                 | Self::Dense(..)
+                | Self::Tuple(_)
+                | Self::Record(_)
                 | Self::Utf8Result
         )
     }
@@ -71,6 +75,8 @@ impl fmt::Display for Kind {
                 }
             }
             Self::Utf8Result => f.write_str("Result String Utf8Error"),
+            Self::Tuple(items) => write_tuple(f, items.iter()),
+            Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
     }
 }
@@ -91,9 +97,28 @@ pub(crate) enum Scalar {
         cells: Arc<[Scalar]>,
     },
     Utf8Result(Result<Arc<str>, usize>),
+    Tuple(Arc<[Scalar]>),
+    Record(Arc<[(String, Scalar)]>),
 }
 
 impl Scalar {
+    pub(super) fn order(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Int(x), Self::Int(y)) => x.cmp(y),
+            (Self::Real(x), Self::Real(y)) => x.partial_cmp(y).expect("finite Real"),
+            (Self::F32(x), Self::F32(y)) => x.partial_cmp(y).expect("finite F32"),
+            (Self::Rune(x), Self::Rune(y)) => x.cmp(y),
+            (Self::String(x), Self::String(y)) => x.cmp(y),
+            (Self::Tuple(x), Self::Tuple(y)) => x
+                .iter()
+                .zip(y.iter())
+                .map(|(a, b)| a.order(b))
+                .find(|order| !order.is_eq())
+                .unwrap_or(Ordering::Equal),
+            _ => unreachable!("checked ordering operands"),
+        }
+    }
+
     pub(super) fn boolean(&self) -> bool {
         let &Self::Bool(value) = self else {
             unreachable!("checked scalar Bool")
@@ -117,8 +142,42 @@ impl fmt::Display for Scalar {
             Self::Dense { shape, cells } => write_dense(f, shape, &mut cells.iter()),
             Self::Utf8Result(Ok(x)) => write!(f, "Ok({x:?})"),
             Self::Utf8Result(Err(offset)) => write!(f, "Err(Utf8Error(byteOffset: {offset}))"),
+            Self::Tuple(items) => write_tuple(f, items.iter()),
+            Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
     }
+}
+
+fn write_tuple<'a, T: fmt::Display + 'a>(
+    f: &mut fmt::Formatter<'_>,
+    items: impl ExactSizeIterator<Item = &'a T>,
+) -> fmt::Result {
+    let singleton = items.len() == 1;
+    f.write_str("(")?;
+    for (i, item) in items.enumerate() {
+        if i != 0 {
+            f.write_str(", ")?;
+        }
+        item.fmt(f)?;
+    }
+    if singleton {
+        f.write_str(",")?;
+    }
+    f.write_str(")")
+}
+
+fn write_record<'a, T: fmt::Display + 'a>(
+    f: &mut fmt::Formatter<'_>,
+    fields: impl Iterator<Item = (&'a str, &'a T)>,
+) -> fmt::Result {
+    f.write_str("⟨")?;
+    for (i, (name, value)) in fields.enumerate() {
+        if i != 0 {
+            f.write_str(" ∥ ")?;
+        }
+        write!(f, "{name}: {value}")?;
+    }
+    f.write_str("⟩")
 }
 
 fn write_list<T>(
@@ -262,6 +321,16 @@ pub(crate) enum Binary {
 }
 
 impl Binary {
+    pub(super) fn test_order(self, order: Ordering) -> bool {
+        match self {
+            Self::Less => order.is_lt(),
+            Self::LessEqual => order.is_le(),
+            Self::Greater => order.is_gt(),
+            Self::GreaterEqual => order.is_ge(),
+            _ => unreachable!("checked comparison operator"),
+        }
+    }
+
     pub(super) fn apply(
         self,
         left: Scalar,
@@ -274,22 +343,7 @@ impl Binary {
             Self::Equal => return Ok(Bool(left == right)),
             Self::Unequal => return Ok(Bool(left != right)),
             Self::Less | Self::LessEqual | Self::Greater | Self::GreaterEqual => {
-                let order = match (left, right) {
-                    (Int(x), Int(y)) => Some(x.cmp(&y)),
-                    (Real(x), Real(y)) => x.partial_cmp(&y),
-                    (F32(x), F32(y)) => x.partial_cmp(&y),
-                    (Rune(x), Rune(y)) => Some(x.cmp(&y)),
-                    (String(x), String(y)) => Some(x.cmp(&y)),
-                    _ => unreachable!("checked scalar comparison"),
-                }
-                .expect("finite scalar operands");
-                return Ok(Bool(match self {
-                    Self::Less => order.is_lt(),
-                    Self::LessEqual => order.is_le(),
-                    Self::Greater => order.is_gt(),
-                    Self::GreaterEqual => order.is_ge(),
-                    _ => unreachable!(),
-                }));
+                return Ok(Bool(self.test_order(left.order(&right))));
             }
             _ => {}
         }

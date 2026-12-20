@@ -135,6 +135,10 @@ Canonicalize signed floating zero for equality and hashes. Hashable keys
 start with integers, booleans, text, runes, bytes and immutable products of
 keys. Exclude floating keys initially to avoid accidental rounded identities.
 
+See [executable comparisons and keys](../../TYPES.md#equality-masks-ordering-and-keys)
+for the CPU interpreter's array masks, structural comparison, `sortBy` and
+`distinct`.
+
 `Map K V` and `Set K` iterate by insertion order, independent of table
 layout. Replacing preserves position, removal and reinsertion append.
 Compare maps and sets by contents; serialize explicitly sorted keys where

@@ -1,0 +1,4 @@
+type Entry ← ⟨id: (String, Int) ∥ active: Bool⟩
+keys(xs, priorities) : Seq Entry × Vec Int _ → ⟨sorted: Seq Entry ∥ unique: Seq Entry ∥ first: String⟩ ←
+  ordered ← xs → sortBy(priorities)
+  ⟨sorted: ordered ∥ unique: distinct(xs) ∥ first: ordered[0].id.0⟩

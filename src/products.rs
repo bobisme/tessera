@@ -15,16 +15,24 @@ impl<T> Layout<T> {
         other: &Layout<U>,
         leaf: &mut impl FnMut(&T, &U) -> bool,
     ) -> bool {
+        self.matches_subtrees(other, &mut |a, b| b.leaf().is_some_and(|b| leaf(a, b)))
+    }
+
+    pub(crate) fn matches_subtrees<U>(
+        &self,
+        other: &Layout<U>,
+        leaf: &mut impl FnMut(&T, &Layout<U>) -> bool,
+    ) -> bool {
         match (self, other) {
-            (Self::Leaf(a), Layout::Leaf(b)) => leaf(a, b),
+            (Self::Leaf(a), b) => leaf(a, b),
             (Self::Record(a), Layout::Record(b)) => {
                 a.len() == b.len()
                     && a.iter()
                         .zip(b)
-                        .all(|((ka, a), (kb, b))| ka == kb && a.matches(b, leaf))
+                        .all(|((ka, a), (kb, b))| ka == kb && a.matches_subtrees(b, leaf))
             }
             (Self::Tuple(a), Layout::Tuple(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.matches(b, leaf))
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.matches_subtrees(b, leaf))
             }
             _ => false,
         }

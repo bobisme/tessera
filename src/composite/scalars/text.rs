@@ -16,6 +16,10 @@ pub(crate) enum TextOp {
     Slice,
     Stack,
     Filter,
+    EqualEach,
+    Sort,
+    SortBy,
+    Distinct,
     IsOk,
     GetOr,
     ErrorOffset,
@@ -34,6 +38,10 @@ impl TextOp {
             "slice" => Self::Slice,
             "stack" => Self::Stack,
             "filter" => Self::Filter,
+            "equalEach" => Self::EqualEach,
+            "sort" => Self::Sort,
+            "sortBy" => Self::SortBy,
+            "distinct" => Self::Distinct,
             "isOk" => Self::IsOk,
             "utf8Or" => Self::GetOr,
             "utf8ErrorOffset" => Self::ErrorOffset,
@@ -54,6 +62,10 @@ impl TextOp {
             Self::Slice => "slice",
             Self::Stack => "stack",
             Self::Filter => "filter",
+            Self::EqualEach => "equalEach",
+            Self::Sort => "sort",
+            Self::SortBy => "sortBy",
+            Self::Distinct => "distinct",
             Self::IsOk => "isOk",
             Self::GetOr => "utf8Or",
             Self::ErrorOffset => "utf8ErrorOffset",
@@ -63,7 +75,7 @@ impl TextOp {
     pub(crate) fn arity(self) -> usize {
         match self {
             Self::Slice => 3,
-            Self::Index | Self::GetOr | Self::Filter => 2,
+            Self::Index | Self::GetOr | Self::Filter | Self::EqualEach | Self::SortBy => 2,
             _ => 1,
         }
     }
@@ -79,6 +91,36 @@ impl TextOp {
         hint: Option<&Kind>,
     ) -> Result<Kind, String> {
         use Kind::*;
+        match self {
+            Self::EqualEach => {
+                return collections::mask_kind(extras.next().expect("checked arity"), value, false);
+            }
+            Self::Sort | Self::SortBy | Self::Distinct => {
+                let item = value
+                    .linear_element()
+                    .ok_or_else(|| format!("{} expects a Seq or Vec, got {value}", self.name()))?;
+                let key = if matches!(self, Self::SortBy) {
+                    let keys = extras.next().expect("checked arity");
+                    keys.linear_element()
+                        .ok_or_else(|| format!("sortBy expects a Seq or Vec of keys, got {keys}"))?
+                } else {
+                    item
+                };
+                if matches!(self, Self::Distinct) {
+                    if !key.hashable() {
+                        return Err(format!("{key} is not a hashable key"));
+                    }
+                    return Ok(value.with_dynamic_length());
+                }
+                if !key.ordered() {
+                    return Err(format!(
+                        "{key} is not an ordered key; use explicit comparable sort keys"
+                    ));
+                }
+                return Ok(value.clone());
+            }
+            _ => {}
+        }
         let valid = match self {
             Self::Index | Self::Slice => extras.all(Kind::integer),
             Self::GetOr => extras.eq([&String]),
@@ -162,6 +204,14 @@ impl TextOp {
             (Self::Filter, _) => {
                 collections::filter(&extra.next().expect("checked filter mask"), value)?
             }
+            (Self::EqualEach, _) => collections::mask(
+                &extra.next().expect("checked operand"),
+                value,
+                PartialEq::eq,
+            )?,
+            (Self::Sort, _) => collections::sort(value, value)?,
+            (Self::SortBy, _) => collections::sort(value, &extra.next().expect("checked keys"))?,
+            (Self::Distinct, _) => collections::distinct(value)?,
             (Self::Index, _) => {
                 let index = offset()?;
                 match value {
@@ -258,6 +308,37 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
                 .map(Scalar::Seq);
         }
         Kind::Dense(el, shape) => return collections::dense_input(el, shape, value),
+        Kind::Tuple(kinds) => {
+            let items = value
+                .as_array()
+                .filter(|items| items.len() == kinds.len())
+                .ok_or_else(expected)?;
+            return items
+                .iter()
+                .zip(kinds.iter())
+                .enumerate()
+                .map(|(i, (item, kind))| {
+                    input(kind, item).map_err(|error| format!("member {}: {error}", i + 1))
+                })
+                .collect::<Result<_, _>>()
+                .map(Scalar::Tuple);
+        }
+        Kind::Record(kinds) => {
+            let fields = value
+                .as_object()
+                .filter(|fields| fields.len() == kinds.len())
+                .ok_or_else(expected)?;
+            return kinds
+                .iter()
+                .map(|(name, kind)| {
+                    let field = fields.get(name).ok_or_else(expected)?;
+                    input(kind, field)
+                        .map(|value| (name.clone(), value))
+                        .map_err(|error| format!("field {name}: {error}"))
+                })
+                .collect::<Result<_, _>>()
+                .map(Scalar::Record);
+        }
         Kind::Utf8Result => {
             return Err("UTF-8 decode results must be constructed by decodeUtf8".into());
         }

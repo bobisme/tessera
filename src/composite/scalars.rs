@@ -1,10 +1,12 @@
 //! Type-check scalar slots lowered by the pipeline parser.
 use super::{Graph, Op, parser, stages::Stage, types};
+use crate::products::{self, Layout};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
 use std::fmt::Write;
 use std::ops::Range;
 
 mod collections;
+mod keys;
 mod runtime;
 mod text;
 pub(crate) use runtime::Unary;
@@ -21,10 +23,10 @@ impl Kind {
             return None;
         }
         let text = text.trim();
-        if let Some(inner) = text.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
-            && !inner.trim().is_empty()
-        {
-            return Self::parse_at(inner, depth + 1);
+        if text.starts_with(['(', '⟨']) {
+            return Self::from_layout(&products::parse_type_with_unit(text, true).ok()?, |ty| {
+                Self::parse_at(ty, depth + 1)
+            });
         }
         Some(match text {
             "Int" => Self::INT,
@@ -44,12 +46,51 @@ impl Kind {
         })
     }
 
+    fn from_layout<T>(layout: &Layout<T>, leaf: impl Fn(&T) -> Option<Self>) -> Option<Self> {
+        product_value(
+            layout,
+            &leaf,
+            |items| Self::Tuple(items.into()),
+            |fields| Self::Record(fields.into()),
+        )
+    }
+
+    fn ordered(&self) -> bool {
+        match self {
+            Self::Tuple(items) => items.iter().all(Self::ordered),
+            _ => self.numeric() || matches!(self, Self::Rune | Self::String),
+        }
+    }
+
+    fn field(&self, name: &str) -> Option<(usize, &Self)> {
+        match self {
+            Self::Tuple(items) => {
+                let i = source::natural(name).ok()?;
+                Some((i, items.get(i)?))
+            }
+            Self::Record(fields) => fields
+                .iter()
+                .enumerate()
+                .find_map(|(i, (key, kind))| (key == name).then_some((i, kind))),
+            _ => None,
+        }
+    }
+
     fn accepts(&self, actual: &Self) -> bool {
         self == actual
             || match (self, actual) {
                 (&Self::INT, Self::Int(_)) => true,
                 (Self::Int(Some((lo, hi))), Self::Int(Some((a, b)))) => a >= lo && b <= hi,
                 (Self::Seq(a), Self::Seq(b)) => a.accepts(b),
+                (Self::Tuple(a), Self::Tuple(b)) => {
+                    a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a.accepts(b))
+                }
+                (Self::Record(a), Self::Record(b)) => {
+                    a.len() == b.len()
+                        && a.iter()
+                            .zip(b.iter())
+                            .all(|((k, a), (l, b))| k == l && a.accepts(b))
+                }
                 (Self::Dense(a, dims), Self::Dense(b, actual)) => {
                     a.accepts(b)
                         && dims.len() == actual.len()
@@ -70,6 +111,23 @@ impl Kind {
             }
             (Self::Int(_), Self::Int(_)) => Some(Self::INT),
             (Self::Seq(a), Self::Seq(b)) => Some(Self::seq(a.common(b)?)),
+            (Self::Tuple(a), Self::Tuple(b)) if a.len() == b.len() => Some(Self::Tuple(
+                a.iter()
+                    .zip(b.iter())
+                    .map(|(a, b)| a.common(b))
+                    .collect::<Option<_>>()?,
+            )),
+            (Self::Record(a), Self::Record(b)) if a.len() == b.len() => Some(Self::Record(
+                a.iter()
+                    .zip(b.iter())
+                    .map(|((k, a), (l, b))| {
+                        if k != l {
+                            return None;
+                        }
+                        Some((k.clone(), a.common(b)?))
+                    })
+                    .collect::<Option<_>>()?,
+            )),
             (Self::Dense(a, dims), Self::Dense(b, other)) if dims.len() == other.len() => {
                 let shape = dims
                     .iter()
@@ -88,6 +146,29 @@ impl Kind {
         } else {
             Err(format!("{operation} needs scalar Bool, got {self}"))
         }
+    }
+}
+
+fn product_value<T, V>(
+    layout: &Layout<T>,
+    leaf: &impl Fn(&T) -> Option<V>,
+    tuple: impl Copy + Fn(Vec<V>) -> V,
+    record: impl Copy + Fn(Vec<(String, V)>) -> V,
+) -> Option<V> {
+    match layout {
+        Layout::Leaf(id) => leaf(id),
+        Layout::Tuple(items) => Some(tuple(
+            items
+                .iter()
+                .map(|item| product_value(item, leaf, tuple, record))
+                .collect::<Option<_>>()?,
+        )),
+        Layout::Record(fields) => Some(record(
+            fields
+                .iter()
+                .map(|(key, item)| Some((key.clone(), product_value(item, leaf, tuple, record)?)))
+                .collect::<Option<_>>()?,
+        )),
     }
 }
 
@@ -152,6 +233,13 @@ impl Binary {
         )
     }
 
+    fn is_order(self) -> bool {
+        matches!(
+            self,
+            Self::Less | Self::LessEqual | Self::Greater | Self::GreaterEqual
+        )
+    }
+
     fn comparison(token: &str) -> Option<Self> {
         Some(match token {
             "=" | "==" => Self::Equal,
@@ -186,17 +274,15 @@ impl Binary {
                 ))
             };
         }
-        if matches!(
-            self,
-            Self::Less | Self::LessEqual | Self::Greater | Self::GreaterEqual
-        ) {
-            return if (a.numeric() || matches!(a, Kind::Rune | Kind::String))
-                && a.common(b).is_some()
-            {
+        if self.is_order() {
+            if matches!(a, Kind::Dense(..)) || matches!(b, Kind::Dense(..)) {
+                return collections::mask_kind(a, b, true);
+            }
+            return if a.ordered() && a.common(b).is_some() {
                 Ok(Kind::Bool)
             } else {
                 Err(format!(
-                    "ordering needs numbers, runes or strings of the same kind, got {a} and {b}"
+                    "ordering needs numbers, runes, strings or comparable tuples of the same kind, got {a} and {b}; use explicit sort keys for records and variants"
                 ))
             };
         }
@@ -233,6 +319,8 @@ pub(crate) enum ScalarOp {
     Argument(usize),
     Constant(Scalar, Option<f32>),
     Collection(Vec<usize>),
+    Product(Layout<usize>, Vec<usize>),
+    Field(String),
     Unary(Unary),
     Binary(Binary, usize),
     Text(TextOp, [Option<usize>; 2]),
@@ -242,6 +330,19 @@ pub(crate) enum ScalarOp {
 }
 
 impl ScalarOp {
+    pub(crate) fn product(layout: Layout<usize>) -> Self {
+        fn collect(layout: &Layout<usize>, ids: &mut Vec<usize>) {
+            match layout {
+                Layout::Leaf(id) => ids.push(*id),
+                Layout::Tuple(items) => items.iter().for_each(|item| collect(item, ids)),
+                Layout::Record(fields) => fields.iter().for_each(|(_, item)| collect(item, ids)),
+            }
+        }
+        let mut ids = vec![];
+        collect(&layout, &mut ids);
+        Self::Product(layout, ids)
+    }
+
     pub(crate) fn literal(word: &str, negative: bool) -> Result<Self, &'static str> {
         let signed = if negative {
             format!("-{word}")
@@ -316,7 +417,9 @@ impl ScalarOp {
             _ => {}
         }
         let (elements, links) = match self {
-            Self::Collection(elements) => (elements.as_slice(), &[][..]),
+            Self::Collection(elements) | Self::Product(_, elements) => {
+                (elements.as_slice(), &[][..])
+            }
             Self::Chain(links) => (&[][..], links.as_slice()),
             _ => (&[][..], &[][..]),
         };
@@ -344,11 +447,21 @@ impl ScalarOp {
             Self::Constant(Scalar::Rune(_), _) => Kind::Rune,
             Self::Constant(Scalar::String(_), _) => Kind::String,
             Self::Constant(Scalar::Bytes(_), _) => Kind::Bytes,
-            Self::Constant(Scalar::Seq(_) | Scalar::Dense { .. }, _) => {
+            Self::Constant(
+                Scalar::Seq(_) | Scalar::Dense { .. } | Scalar::Record(_) | Scalar::Tuple(_),
+                _,
+            ) => {
                 unreachable!("collection literal has its own operation")
             }
             Self::Constant(Scalar::Utf8Result(_), _) => Kind::Utf8Result,
             Self::Collection(ref elements) => collections::literal_kind(elements, slots, hint)?,
+            Self::Product(ref layout, _) => {
+                Kind::from_layout(layout, |&id| Some(slots[id].clone())).unwrap()
+            }
+            Self::Field(ref key) => slots[src]
+                .field(key)
+                .map(|(_, kind)| kind.clone())
+                .ok_or_else(|| format!("type {} has no product field {key}", slots[src]))?,
             Self::Unary(op) => op.kind(slots[src].clone())?,
             Self::Binary(op, rhs) => op.kind(&slots[src], &slots[rhs])?,
             Self::Text(op, args) => op.kind(
@@ -371,14 +484,21 @@ impl ScalarOp {
                 slots[rhs.result].require_bool(self.name())?;
                 Kind::Bool
             }
-            Self::Chain(_) => Kind::Bool,
+            Self::Chain(ref links) => {
+                slots[src].require_bool(self.name())?;
+                for link in links {
+                    slots[link.result].require_bool(self.name())?;
+                }
+                Kind::Bool
+            }
         })
     }
 
     fn name(&self) -> &'static str {
         match self {
             Self::Argument(_) => "input",
-            Self::Constant(..) | Self::Collection(_) => "literal",
+            Self::Constant(..) | Self::Collection(_) | Self::Product(..) => "literal",
+            Self::Field(_) => "projection",
             Self::Unary(op) => op.name(),
             Self::Binary(op, _) => op.name(),
             Self::Text(op, _) => op.name(),
@@ -413,13 +533,18 @@ pub(super) struct Plan {
 pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(_, _, sig)| {
         signature(sig)
-            || (sig
-                .split_once('→')
-                .is_some_and(|(args, _)| args.split('×').all(|arg| Kind::parse(arg).is_some()))
-                && source::scan(source)
-                    .tokens
-                    .iter()
-                    .any(|token| matches!(&source[token.span.clone()], "stack" | "filter")))
+            || (sig.split_once('→').is_some_and(|(args, _)| {
+                products::split(args, '×').all(|arg| Kind::parse(arg).is_some())
+            }) && crate::syntax_tree::compound_symbols(source, source::scan(source).tokens)
+                .iter()
+                .skip_while(|token| &source[token.span.clone()] != "←")
+                .any(|token| {
+                    let word = &source[token.span.clone()];
+                    matches!(
+                        word,
+                        "stack" | "filter" | "equalEach" | "sortBy" | "distinct"
+                    ) || Binary::comparison(word).is_some()
+                }))
     })
 }
 
@@ -432,7 +557,7 @@ pub(crate) fn signature(sig: &str) -> bool {
         // An existing ranked program keeps its array backend. Mixed Seq and
         // dense signatures use the interpreter's JSON argument convention.
         args.trim() == "()"
-            || args.split('×').all(|arg| match Kind::parse(arg) {
+            || products::split(args, '×').all(|arg| match Kind::parse(arg) {
                 Some(Kind::Dense(..)) => {
                     explicit_seq || Kind::parse(ret).is_some_and(|k| matches!(k, Kind::Seq(_)))
                 }
@@ -526,7 +651,10 @@ impl Plan {
     pub(super) fn primitive(&self, index: usize) -> Option<&'static crate::catalogue::Primitive> {
         let op = &self.steps[index].op;
         match op {
-            ScalarOp::Constant(..) | ScalarOp::Collection(_) | ScalarOp::Argument(_) => None,
+            ScalarOp::Constant(..)
+            | ScalarOp::Collection(_)
+            | ScalarOp::Product(..)
+            | ScalarOp::Argument(_) => None,
             _ => crate::catalogue::find(op.name()).next(),
         }
     }
@@ -539,7 +667,7 @@ impl Plan {
         let inputs = if args.trim() == "()" {
             vec![]
         } else {
-            args.split('×')
+            products::split(args, '×')
                 .map(|arg| {
                     Kind::parse(arg).ok_or_else(|| format!("expected scalar input type, got {arg}"))
                 })
@@ -614,8 +742,8 @@ impl Plan {
         let layout = graph.result_layout();
         let expected = crate::products::parse_type_with_unit(ret, true)?;
         let mut hints = vec![None; steps.len() + 1];
-        layout.matches(&expected, &mut |id, ty| {
-            hints[*id] = Kind::parse(ty);
+        layout.matches_subtrees(&expected, &mut |id, ty| {
+            hints[*id] = Kind::from_layout(ty, |ty| Kind::parse(ty));
             true
         });
         collection_contexts(&steps, &mut hints);
@@ -661,9 +789,10 @@ impl Plan {
         let mut error = None;
         let mut leaves = graph.outputs.iter();
         let mut output_kinds = Vec::new();
-        if !layout.matches(&expected, &mut |id, ty| {
+        if !layout.matches_subtrees(&expected, &mut |id, ty| {
             let field = leaves.next();
-            let Some(expected) = Kind::parse(ty) else {
+            let Some(expected) = Kind::from_layout(ty, |ty| Kind::parse(ty)) else {
+                let ty = ty.label(&|ty| ty.to_string());
                 error = Some(format!(
                     "line {line}: expected scalar output type, got {ty}"
                 ));
@@ -755,6 +884,9 @@ impl Plan {
                         .unwrap();
                     }
                     ScalarOp::Chain(_) => text.push_str(" = comparison chain (short-circuit)"),
+                    ScalarOp::Binary(op, rhs) if op.is_comparison() => {
+                        write!(text, " = {} %{}, %{rhs}", op.name(), step.src).unwrap();
+                    }
                     ScalarOp::Collection(elements) => {
                         text.push_str(" = literal");
                         for id in elements {
@@ -804,7 +936,31 @@ impl Plan {
                     elements.iter().map(|&id| values[id].clone()).collect(),
                     &self.slots[i + 1],
                 ),
+                ScalarOp::Product(layout, _) => Ok(product_value(
+                    layout,
+                    &|&id| Some(values[id].clone()),
+                    |items| Scalar::Tuple(items.into()),
+                    |fields| Scalar::Record(fields.into()),
+                )
+                .unwrap()),
+                ScalarOp::Field(key) => {
+                    let (index, _) = self.slots[step.src]
+                        .field(key)
+                        .expect("checked product field");
+                    Ok(match &values[step.src] {
+                        Scalar::Tuple(items) => items[index].clone(),
+                        Scalar::Record(fields) => fields[index].1.clone(),
+                        _ => unreachable!("checked product"),
+                    })
+                }
                 ScalarOp::Unary(op) => op.apply(values[step.src].clone()),
+                ScalarOp::Binary(op, rhs)
+                    if op.is_order() && matches!(self.slots[i + 1], Kind::Dense(..)) =>
+                {
+                    collections::mask(&values[step.src], &values[*rhs], |a, b| {
+                        op.test_order(a.order(b))
+                    })
+                }
                 ScalarOp::Binary(op, rhs) => op.apply(
                     values[step.src].clone(),
                     values[*rhs].clone(),
@@ -847,9 +1003,12 @@ impl Plan {
                 let class = match step.op {
                     ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
                     ScalarOp::Text(TextOp::ErrorOffset, _) => FailureClass::Precondition,
-                    ScalarOp::Collection(_) | ScalarOp::Text(TextOp::Stack | TextOp::Filter, _) => {
-                        FailureClass::Precondition
-                    }
+                    ScalarOp::Collection(_)
+                    | ScalarOp::Text(
+                        TextOp::Stack | TextOp::Filter | TextOp::EqualEach | TextOp::SortBy,
+                        _,
+                    ) => FailureClass::Precondition,
+                    ScalarOp::Binary(op, _) if op.is_order() => FailureClass::Precondition,
                     _ => FailureClass::Arithmetic,
                 };
                 let mut failure = ExecutionFailure::new(class, step.op.name(), e);
@@ -955,7 +1114,7 @@ impl Plan {
                 ScalarOp::Binary(op, rhs) => write!(
                     code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), Kind::{kind:?}, |x| warnings.push(warn({line}, x))).map_err(|e| format!(\"line {line}: {{e}}\"))?"
                 ).unwrap(),
-                ScalarOp::Text(..) | ScalarOp::Collection(_) => unreachable!("collection and text operations have no native kernel"),
+                ScalarOp::Text(..) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_) => unreachable!("collection and text operations have no native kernel"),
                 ScalarOp::Select { arms: [yes, no], .. } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
                     self.rust_steps(yes.steps.clone(), code);

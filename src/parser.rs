@@ -230,6 +230,14 @@ impl<'a> Parser<'a> {
         self.push_at(src, Op::Stage(Stage::Array(i)), span)
     }
 
+    fn scalar_value(&mut self, value: Operand, span: &SourceSpan) -> Result<Operand, String> {
+        if matches!(value, Operand::Slot(_)) {
+            return Ok(value);
+        }
+        let layout = self.layout(value)?;
+        self.scalar(Operand::Slot(0), ScalarOp::product(layout), span.clone())
+    }
+
     fn text_call(
         &mut self,
         op: TextOp,
@@ -240,7 +248,8 @@ impl<'a> Parser<'a> {
         let mut args = [None; 2];
         if self.eat("(") {
             for (i, arg) in args.iter_mut().take(op.arity() - 1).enumerate() {
-                *arg = Some(self.pipeline()?.slot(span.line)?);
+                let value = self.pipeline()?;
+                *arg = Some(self.scalar_value(value, &span)?.slot(span.line)?);
                 if i + 1 < explicit {
                     self.expect(",")?;
                 }
@@ -251,6 +260,7 @@ impl<'a> Parser<'a> {
                 self.pipeline()?
             };
             self.expect(")")?;
+            let value = self.scalar_value(value, &span)?;
             return self.scalar(value, ScalarOp::Text(op, args), span);
         }
         match (explicit, flowing) {
@@ -464,7 +474,11 @@ impl<'a> Parser<'a> {
         } else if self.scalars.is_some() && self.eat("[") {
             let mut elements = Vec::new();
             while !self.eat("]") {
-                elements.push(self.pipeline()?.slot(line)?);
+                let item = self.pipeline()?;
+                elements.push(
+                    self.scalar_value(item, &self.token_span(start))?
+                        .slot(line)?,
+                );
                 if !self.eat(",") {
                     self.expect("]")?;
                     break;
@@ -758,6 +772,11 @@ impl<'a> Parser<'a> {
             }
             let (key, line) = self.current();
             let Some(parts) = self.product_parts(id) else {
+                if self.scalars.is_some() && (identifier(key) || source::natural(key).is_ok()) {
+                    self.pos += 1;
+                    id = self.scalar(id, ScalarOp::Field(key.into()), self.token_span(postfix))?;
+                    continue;
+                }
                 return Err(format!("line {line}: projection requires a product"));
             };
             id = match parts {
@@ -833,7 +852,9 @@ impl<'a> Parser<'a> {
         let token = self.current().0;
         let span = self.token_span(self.pos);
         self.pos += 1;
+        let lhs = self.scalar_value(lhs, &span)?;
         let rhs = self.arithmetic(1)?;
+        let rhs = self.scalar_value(rhs, &span)?;
         let compare = ScalarOp::comparison(token, rhs.slot(span.line)?).unwrap();
         Ok((self.scalar(lhs, compare, span)?, rhs))
     }

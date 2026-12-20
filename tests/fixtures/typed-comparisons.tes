@@ -1,0 +1,3 @@
+compare : Matrix Real 2 2 × Matrix Real 2 2 → ⟨same: Bool ∥ different: Bool ∥ equal: Matrix Bool 2 2 ∥ less: Matrix Bool 2 2 ∥ tuple: Bool⟩
+compare(a, b) ←
+  ⟨same: a == b ∥ different: a != b ∥ equal: b → equalEach(a) ∥ less: a < b ∥ tuple: (a[0][0], "α") < (b[0][0], "β")⟩

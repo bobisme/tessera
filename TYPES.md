@@ -157,6 +157,46 @@ elements, and dense inputs use nested JSON arrays in axis order. Collection
 types in this interpreter support literal extents and `_`. General ranked
 array kernels with symbolic dimensions use the [array backend](ARRAYS.md).
 
+### Equality, masks, ordering and keys
+
+`=` (`==`) and `≠` (`!=`) return one `Bool`. Operands must have compatible
+types. A dense value compares by shape and cells, including when it has no
+cells; unequal extents of the same rank compare false. Sequences compare by
+length and corresponding values. Tuples compare by position; records
+require the same labels and field order. Signed floating zero compares
+equal to positive zero in both precisions.
+
+`equalEach(a, b)` or `b → equalEach(a)` returns a dense Boolean mask.
+Numeric `<`, `≤`, `>` and `≥` also return masks when at least one operand
+is dense. Both forms broadcast trailing axes when extents agree, one is
+singleton, or the axis is missing. Incompatible known extents fail type
+checking; incompatible input-dependent extents fail at runtime. Masks
+cannot serve as scalar conditions or links in a comparison chain. Use a
+whole-value comparison to test equality, or consume the mask with an
+operation that accepts it, such as `filter` for vectors.
+
+Numbers of the same kind, runes and strings are ordered; tuples of
+ordered components are lexicographic. `sort(xs)` orders a sequence of
+these elements. For records, supply a parallel sequence or vector of
+comparable keys: `sortBy(keys, xs)` (also `xs → sortBy(keys)`) preserves
+the original order of tied items and checks that there is one key per
+item. Tuples can serve as multi-part sort keys.
+
+`distinct(xs)` keeps the first occurrence of each key in a sequence or
+vector. Hashable keys are integers (including integer refinements),
+booleans, runes, strings, bytes, and tuples or records whose members
+are all keys. Equal keys hash identically within a table; implementation
+hashes are not identities. Floats are orderable but cannot be hash keys.
+Secrets, closures and handles have no equality, ordering or key
+operations in this interpreter.
+
+The collection and product operations here use the CPU interpreter
+with JSON arguments; write tuples as JSON arrays and records as JSON
+objects with exactly the declared fields. Record order comes from the
+type. Use literal dense extents or independent `_` extents. Generated
+native kernels, nominal variant comparisons, `Map` and `Set` are outside
+these operations.
+
 ### Scalar control flow
 
 ```tessera
@@ -173,7 +213,6 @@ and both values left to right before choosing a result.
 `or` (`∨`, `||`) only when the left is false. Both operands must be scalar
 `Bool`. Comparisons bind tighter than `and`, which binds tighter than `or`.
 `a < b ≤ c` evaluates `b` once and skips `c` if `a < b` is false.
-Equality uses like scalar kinds; ordering also supports like runes and strings.
 An exactly representable integer literal can take `Real` from the other
 comparison operand.
 
