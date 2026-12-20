@@ -125,3 +125,5 @@ search can miss useful pairs. It falls back to ordinary bounded recursion.
 The proof pattern and compressed layer strategies are built in; the
 selected witnesses and pivot depend on the target. The Lean lemma does
 not verify the Rust search, layer counts or replay.
+
+For more than one adaptive answer, see [Minimum proof rounds](proof-rounds.md).

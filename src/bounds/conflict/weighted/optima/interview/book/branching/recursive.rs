@@ -4,6 +4,8 @@ use super::super::{Optima, Orders, QuestionBook};
 use super::{Mode, Order, bits};
 use std::collections::BTreeMap;
 mod conditional;
+mod rounds;
+pub use rounds::LayerInterview;
 
 #[derive(Debug, Clone, Copy)]
 enum Step {

@@ -269,6 +269,45 @@ theorem conditional_lower {α : Type} [DecidableEq α] (edge : α → α → Pro
   · simp [path]
   · exact boundary_subset edge x valid _ identifies coords boundary h
 
+-- A certificate may commit to a single schedule now, or delay the
+-- commitment by one answer for every possible next question.
+def Delayed {S : Type} (step : S → S → S → Prop) (base : S → Nat) :
+    Nat → S → Nat → Prop
+  | 0, s, k => k ≤ base s
+  | r+1, s, k => k ≤ base s ∨
+    (∃ a b, step s a b) ∧
+      ∀ a b, step s a b → Delayed step base r a (k-1) ∨ Delayed step base r b (k-1)
+
+theorem delayed_sound {S : Type} {step : S → S → S → Prop} {done : S → Prop}
+    {base : S → Nat} (terminal : ∀ s a b, step s a b → ¬done s)
+    (sound : ∀ s d, Solves done step s d → base s ≤ d)
+    {r s k d} (proof : Delayed step base r s k) (tree : Solves done step s d) :
+    k ≤ d := by
+  induction r generalizing s k d with
+  | zero => exact Nat.le_trans proof (sound _ _ tree)
+  | succ r ih =>
+    rw [Delayed] at proof
+    rcases proof with h | ⟨⟨u,v,e⟩,h⟩
+    · exact Nat.le_trans h (sound _ _ tree)
+    cases tree with
+    | leaf ok => exact (terminal _ _ _ e ok).elim
+    | ask move l p =>
+      rcases h _ _ move with ha | hb
+      · have := ih ha l; omega
+      · have := ih hb p; omega
+
+-- A pivot whose two children both fall short refutes a claimed bound.
+theorem delayed_refute {S : Type} {step : S → S → S → Prop} {base : S → Nat}
+    {r s k a b} (small : base s < k) (pivot : step s a b)
+    (l : ¬Delayed step base r a (k-1)) (h : ¬Delayed step base r b (k-1)) :
+    ¬Delayed step base (r+1) s k := by
+  rw [Delayed]
+  rintro (bad | ⟨_,all⟩)
+  · omega
+  · exact (all _ _ pivot).elim l h
+
+#print axioms delayed_sound
+#print axioms delayed_refute
 #print axioms conditional_lower
 #print axioms boundary_lower
 #print axioms strict_lower

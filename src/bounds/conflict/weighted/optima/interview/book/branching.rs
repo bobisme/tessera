@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 mod conjecture;
 mod recursive;
 pub use conjecture::{Boundary, CutChallenge, CutFormula};
-pub use recursive::QuestionTree;
+pub use recursive::{LayerInterview, QuestionTree};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Mode {

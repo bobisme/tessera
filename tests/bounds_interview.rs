@@ -543,6 +543,122 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
 }
 
 #[test]
+fn delayed_bounds_match_explicit_schedules() {
+    fn oracle(
+        rows: &[usize],
+        n: usize,
+        r: usize,
+        cache: &mut BTreeMap<(Vec<usize>, usize), usize>,
+    ) -> usize {
+        if rows.len() == 1 {
+            return 0;
+        }
+        let key = (rows.to_vec(), r);
+        if let Some(&v) = cache.get(&key) {
+            return v;
+        }
+        let v = if r == 0 {
+            rows.iter()
+                .map(|x| (0..n).filter(|i| rows.contains(&(x ^ (1 << i)))).count())
+                .max()
+                .unwrap()
+        } else {
+            (0..n)
+                .filter_map(|i| {
+                    let (a, b): (Vec<_>, Vec<_>) =
+                        rows.iter().copied().partition(|x| x >> i & 1 == 0);
+                    if a.is_empty() || b.is_empty() {
+                        return None;
+                    }
+                    Some(1 + oracle(&a, n, r - 1, cache).max(oracle(&b, n, r - 1, cache)))
+                })
+                .min()
+                .unwrap()
+        };
+        cache.insert(key, v);
+        v
+    }
+    let book = QuestionBook::default();
+    for n in 2..=8 {
+        for cuts in 1usize..1 << (n - 1) {
+            let level = |i: usize| (cuts & ((1 << i) - 1)).count_ones();
+            let edges: Vec<_> = (0..n)
+                .flat_map(|i| {
+                    (i + 1..n)
+                        .filter(move |&j| level(i) + 1 == level(j))
+                        .map(move |j| (n - 1 - i, n - 1 - j))
+                })
+                .collect();
+            let rows: Vec<_> = (0usize..1 << n)
+                .filter(|x| edges.iter().all(|&(i, j)| x >> i & 1 <= x >> j & 1))
+                .collect();
+            let p = binary(n, &edges);
+            let set = p
+                .weighted_repair(&[-4], &[])
+                .unwrap()
+                .optima(&p, &[-4], &[])
+                .unwrap()
+                .unwrap();
+            let plan = book.layered(&set, 0, 1000).unwrap().unwrap();
+            plan.verify(&set, 0).unwrap();
+            let mut cache = BTreeMap::new();
+            for (r, &d) in plan.bounds_by_round().iter().enumerate() {
+                assert_eq!(d, oracle(&rows, n, r, &mut cache));
+                if r < plan.rounds() {
+                    assert!(d < plan.depth());
+                }
+            }
+            let mut paths = std::collections::BTreeSet::new();
+            let mut worst = 0;
+            for x in &rows {
+                let mut answers = vec![];
+                while let Some((i, v)) = plan.next(&answers).unwrap() {
+                    assert_eq!(v, [-4, -3]);
+                    answers.push(v[(x >> i) & 1]);
+                }
+                worst = worst.max(answers.len());
+                assert!(paths.insert(answers));
+            }
+            assert_eq!(worst, plan.depth());
+            if n <= 6 {
+                assert_eq!(depth(&rows, n, &mut BTreeMap::new()), plan.depth());
+            }
+        }
+    }
+}
+
+#[test]
+fn layered_budget_and_target_checks() {
+    let book = QuestionBook::default();
+    let p = binary(4, &[(0, 2), (1, 2), (1, 3)]);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    assert!(book.layered(&set, 0, 100).unwrap().is_none());
+    let p = binary(4, &[(0, 1), (1, 2), (2, 3)]);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    assert!(book.layered(&set, 0, 0).unwrap().is_none());
+    let plan = book.layered(&set, 0, 100).unwrap().unwrap();
+    assert!(plan.next(&[2]).is_err());
+    assert!(plan.next(&[0; 5]).is_err());
+    let shifted = p
+        .weighted_repair(&[1], &[])
+        .unwrap()
+        .optima(&p, &[1], &[])
+        .unwrap()
+        .unwrap();
+    assert!(plan.verify(&shifted, 0).is_err());
+}
+
+#[test]
 fn two_schedules_force_an_extra_question() {
     let book = QuestionBook::default().with_conditional_bounds();
     for k in 2..=16 {
