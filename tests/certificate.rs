@@ -47,6 +47,12 @@ fn synthesis_export_and_atomic_failure() {
 #[ignore = "requires Lean 4.36.0"]
 fn synthesis_reuses_terms_across_clients_only_in_shared_worker() {
     let dir = tempfile::tempdir().unwrap();
+    let cache = if cfg!(target_os = "linux") {
+        // Exceed the Unix socket pathname limit even under a short TMPDIR.
+        dir.path().join("long-cache-path".repeat(8)).join("cache")
+    } else {
+        dir.path().join("cache")
+    };
     for (file, fresh, expected) in [
         ("examples/specs/frequency-summary.tes", false, "0/2"),
         ("examples/specs/top-three-seven.tes", false, "1/1"),
@@ -56,7 +62,7 @@ fn synthesis_reuses_terms_across_clients_only_in_shared_worker() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_tessera"));
         cmd.args(["synth", file, "--certify", "--branch-proofs"])
             .env_remove("TESSERA_WORKER")
-            .env("TESSERA_CACHE_DIR", dir.path().join("cache"));
+            .env("TESSERA_CACHE_DIR", &cache);
         if fresh {
             cmd.arg("--fresh");
         }
@@ -69,7 +75,8 @@ fn synthesis_reuses_terms_across_clients_only_in_shared_worker() {
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(
             text.contains(&format!("Selection proofs reused: {expected}.")),
-            "{text}"
+            "{text}\n{}",
+            String::from_utf8_lossy(&out.stderr)
         );
     }
 }

@@ -12,9 +12,10 @@ use std::{
     io::{self, Read, Write},
     os::unix::{
         fs::{FileTypeExt, MetadataExt},
-        net::{UnixListener, UnixStream},
+        net::{SocketAddr, UnixListener, UnixStream},
         process::CommandExt,
     },
+    path::Path,
     process::{Command, Stdio},
     time::Duration,
 };
@@ -50,15 +51,39 @@ fn receive(stream: &mut UnixStream, cache: &Cache, domain: &str) -> io::Result<V
     Ok(data)
 }
 
+fn with_socket_address<T>(
+    path: &Path,
+    operation: impl FnOnce(&SocketAddr) -> io::Result<T>,
+) -> io::Result<T> {
+    let address = SocketAddr::from_pathname(path);
+    #[cfg(target_os = "linux")]
+    if address.is_err() {
+        use std::os::fd::AsRawFd;
+
+        // Keep the socket in its private cache directory. A short procfs
+        // pathname through the open directory fits in sockaddr_un.
+        let dir = fs::File::open(path.parent().unwrap())?;
+        let alias = Path::new("/proc/self/fd")
+            .join(dir.as_raw_fd().to_string())
+            .join(path.file_name().unwrap());
+        return operation(&SocketAddr::from_pathname(alias)?);
+    }
+    operation(&address?)
+}
+
 fn connect(cache: &Cache) -> io::Result<UnixStream> {
     let path = cache.endpoint();
-    if let Ok(stream) = UnixStream::connect(&path) {
+    with_socket_address(&path, |address| connect_or_launch(&path, address))
+}
+
+fn connect_or_launch(path: &Path, address: &SocketAddr) -> io::Result<UnixStream> {
+    if let Ok(stream) = UnixStream::connect_addr(address) {
         return Ok(stream);
     }
     // Serialize simultaneous first launches. The child owns the lifetime lock.
     let launch = fs::File::create(path.with_extension("launch"))?;
     launch.lock()?;
-    if let Ok(stream) = UnixStream::connect(&path) {
+    if let Ok(stream) = UnixStream::connect_addr(address) {
         return Ok(stream);
     }
     let mut child = Command::new(env::current_exe()?)
@@ -77,7 +102,7 @@ fn connect(cache: &Cache) -> io::Result<UnixStream> {
     }
     // Reap during long batch sessions; standalone clients may exit first.
     std::thread::spawn(move || child.wait());
-    UnixStream::connect(path)
+    UnixStream::connect_addr(address)
 }
 
 // An authenticated rejection is final. Only transport failures fall back.
@@ -152,7 +177,7 @@ pub fn serve() -> io::Result<()> {
     {
         fs::remove_file(&path)?;
     }
-    let listener = UnixListener::bind(&path)?;
+    let listener = with_socket_address(&path, UnixListener::bind_addr)?;
     let inode = path.symlink_metadata()?.ino();
     let still_ours = || path.symlink_metadata().is_ok_and(|m| m.ino() == inode);
     io::stdout().write_all(&[1])?;

@@ -2163,3 +2163,6 @@
 1797729585160441	tessera-dni	itc:AQ		item.move	bn-3ha	{"state":"doing"}	blake3:OVrYE7DWCy-YfIXr0Dz_HNJUia9cd07QIuJpBy8UBxo
 1797729585170714	tessera-dni	itc:AQ		item.assign	bn-3ha	{"action":"assign","agent":"tessera-dni"}	blake3:41KrdVl1fOq5zei8T6qPItYBnJa-y6h3-jmnGPrNaXU
 1797729752281151	tessera-dni	itc:AQ		item.move	bn-3ha	{"reason":"Signed slope refinement handles all three earlier controls and 729 small tariffs. Lean accepted the recovered hidden surcharge. Added runnable example.","state":"done"}	blake3:dlmGPl2f2Z5zUMoxf7giBBkqApZilEi1JyDZ-AdTPwI
+1797729642603909	tessera-i5b/sub-rvh	itc:AQ		item.move	bn-2319	{"state":"doing"}	blake3:c6T8JXfSzvHOyPLZhnwzrptmlzR2FLwNMYgL-il-naQ
+1797729642609086	tessera-i5b/sub-rvh	itc:AQ		item.assign	bn-2319	{"action":"assign","agent":"tessera-i5b/sub-rvh"}	blake3:VTrq7_eudsFTPqj7pGcH1jCGtlttIUErHmYIR6V-pa8
+1797729922326623	tessera-i5b	itc:AQ		item.move	bn-2319	{"reason":"Validated case-1z3 and reran six certificate tests with long TMPDIR. Linux procfs alias keeps the Unix socket in the private cache directory.","state":"done"}	blake3:xt0ZJeSTGbZwMdIIuPxrSUCLadshDUwdotnBioqiPf8
