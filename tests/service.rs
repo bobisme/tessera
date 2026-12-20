@@ -82,6 +82,89 @@ impl Drop for Client {
 }
 
 #[test]
+fn shared_operations_keep_revision_local_spans() {
+    let mut c = Client::start("serve", false);
+    let original = "f(xs) ← xs → take 3";
+    let edited = "f(xs) ← xs →    take 3";
+    c.call("tessera/open", json!({"text":original}));
+    let next = c.call("tessera/edit", json!({"revision":1,"text":edited}));
+    assert_eq!(next["sharedNodes"], 1);
+    for (revision, text) in [(2, edited), (1, original)] {
+        let reply = c.rpc("tessera/run", json!({"revision":revision,"input":[]}));
+        assert_eq!(
+            reply["error"]["data"]["declaration"]["start"],
+            text.find("take").unwrap()
+        );
+    }
+    c.finish();
+}
+
+#[test]
+fn execution_failures_expose_class_counts_and_span_without_parsing_messages() {
+    let mut client = Client::start("serve", false);
+    let text = "requires input nonempty\nensures result sum-of input\nf(xs) ← length(xs)\n";
+    let id = client.call("tessera/open", json!({"text":text}))["revision"].clone();
+    for (input, class, operation, line) in [
+        (json!([]), "precondition", "requires", 1),
+        (json!([2]), "postcondition", "ensures", 2),
+        (json!([i64::MAX, 1]), "predicate_evaluation", "sum", 2),
+    ] {
+        let reply = client.rpc("tessera/run", json!({"revision":id,"input":input}));
+        let failure = &reply["error"]["data"];
+        assert_eq!(reply["error"]["code"], -32000, "{reply}");
+        assert_eq!(failure["class"], class);
+        assert_eq!(failure["operation"], operation);
+        assert_eq!(failure["declaration"]["line"], line);
+        if class == "precondition" {
+            assert_eq!(
+                failure["counts"],
+                json!({"unit":"elements","observed":0,"permitted":1})
+            );
+        }
+    }
+    let reply = client.rpc(
+        "tessera/run",
+        json!({"revision":id,"input":[1],"target":"cuda"}),
+    );
+    assert_eq!(reply["error"]["data"]["class"], "unsupported_target");
+    assert_eq!(reply["error"]["data"]["operation"], "run");
+    assert_eq!(reply["error"]["data"]["target"], "cuda");
+    assert_eq!(
+        client.call(
+            "tessera/run",
+            json!({"revision":id,"input":[1],"target":"cpu"})
+        )["fields"],
+        json!([["result", 1]])
+    );
+    let counterexample = client.call("tessera/findCounterexample", json!({"revision":id}));
+    assert_eq!(counterexample["found"], true);
+    assert_eq!(counterexample["failure"]["class"], "postcondition");
+    client.finish();
+}
+
+#[test]
+fn revision_quota_returns_structured_counts_and_allows_retry() {
+    let mut client = Client::start("serve", false);
+    let source = json!({"text":"f(xs) ← xs"});
+    let first = client.call("tessera/open", source.clone())["revision"].clone();
+    for _ in 1..1024 {
+        client.call("tessera/open", source.clone());
+    }
+    let reply = client.rpc("tessera/open", source.clone());
+    let failure = &reply["error"]["data"];
+    assert_eq!(reply["error"]["code"], -32004);
+    assert_eq!(failure["class"], "resource_limit");
+    assert_eq!(failure["operation"], "open_revision");
+    assert_eq!(
+        failure["counts"],
+        json!({"unit":"revisions","observed":1025,"permitted":1024})
+    );
+    client.call("tessera/close", json!({"revision":first}));
+    assert_eq!(client.call("tessera/open", source)["revision"], 1025);
+    client.finish();
+}
+
+#[test]
 fn determination_works_in_session_and_on_current_editor_selection() {
     let source = include_str!("../examples/specs/frequency-ties.tes");
     let input = json!([5, 5, 2, 2, 3, 3, 1, 7]);

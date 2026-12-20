@@ -111,3 +111,173 @@ fn diagnostics() {
         assert!(String::from_utf8_lossy(&output.stderr).contains(message));
     }
 }
+
+#[test]
+fn json_failure_is_one_document_even_when_a_name_shadows_the_prelude() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    let input = dir.path().join("input");
+    std::fs::write(&entry, "sort(xs) ← sum xs\nmain(xs) ← sort xs").unwrap();
+    std::fs::write(&input, format!("{} 1", i64::MAX)).unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .arg("run")
+            .arg(&entry)
+            .arg(&input)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    assert!(String::from_utf8_lossy(&run(&[]).stderr).contains("shadows"));
+    let result = run(&["--json"]);
+    assert!(!result.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["class"], "arithmetic");
+    assert_eq!(error["operation"], "sum");
+}
+
+#[test]
+fn structured_run_failure_keeps_linked_origins_and_first_operation() {
+    let dir = tempfile::tempdir().unwrap();
+    let helper = dir.path().join("reducers.tes");
+    let entry = dir.path().join("entry.tes");
+    std::fs::write(&helper, "# checked reducer\npub total(xs) ← sum xs\n").unwrap();
+    std::fs::write(
+        &entry,
+        "use reducers (total)\nmain(xs) ←\n  a ← total(xs)\n  ⟨total: a ∥ later: a ÷ length(xs)⟩\n",
+    )
+    .unwrap();
+    let input = dir.path().join("input.txt");
+    std::fs::write(&input, format!("{} 1", i64::MAX)).unwrap();
+
+    for cmd in ["run", "inspect"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .arg(cmd)
+            .arg(&entry)
+            .arg(&input)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["class"], "arithmetic");
+        assert_eq!(error["operation"], "sum");
+        assert_eq!(
+            error["declaration"],
+            serde_json::json!({
+                "file":helper,"line":2,"start":18,"end":21
+            })
+        );
+        assert_eq!(
+            error["call"],
+            serde_json::json!({
+                "file":entry,"line":3,"start":8,"end":13
+            })
+        );
+    }
+}
+
+#[test]
+fn structured_planning_rejection_and_array_size_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("array.tes");
+    let input = dir.path().join("empty.txt");
+    let artifact = dir.path().join("native");
+    std::fs::write(&source, "f : Vec F32 n → F32\nf(xs) ← sum xs\n").unwrap();
+    std::fs::write(&input, "").unwrap();
+
+    let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("run")
+        .arg(&source)
+        .arg(&input)
+        .args(["--dims", "n=16777217", "--json"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["class"], "resource_limit");
+    assert_eq!(error["operation"], "input_shape");
+    assert_eq!(
+        error["counts"],
+        serde_json::json!({
+            "unit":"elements","observed":16777217,"permitted":16777216
+        })
+    );
+    assert_eq!(error["declaration"]["line"], 1);
+
+    std::fs::write(&input, "3e38 3e38").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("run")
+        .arg(&source)
+        .arg(&input)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["class"], "arithmetic");
+    assert_eq!(error["operation"], "sum");
+    assert_eq!(error["declaration"]["line"], 2);
+
+    let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(&source)
+        .args(["--target", "invalid", "-o"])
+        .arg(&artifact)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(!artifact.exists());
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["class"], "unsupported_target");
+    assert_eq!(error["operation"], "build");
+    assert_eq!(error["target"], "invalid");
+}
+
+#[cfg(unix)]
+#[test]
+fn structured_build_failure_reports_aborted_compiler() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let rustc = dir.path().join("rustc");
+    std::fs::write(&rustc, "#!/bin/sh\nkill -TERM \"$$\"\n").unwrap();
+    std::fs::set_permissions(&rustc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let artifact = dir.path().join("native");
+    let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .env("PATH", dir.path())
+        .args(["build", "examples/day1.tes", "-o"])
+        .arg(&artifact)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(!artifact.exists());
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["class"], "host_abort");
+    assert_eq!(error["operation"], "rustc");
+}
+
+#[test]
+fn structured_link_failure_reports_reachable_hole() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("hole.tes");
+    std::fs::write(&source, "missing(xs) ← ?\nmain(xs) ← missing(xs)\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("run")
+        .arg(&source)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["class"], "missing_implementation");
+    assert_eq!(
+        error["declaration"],
+        serde_json::json!({
+            "file": source, "line": 1, "start": 0, "end": 7
+        })
+    );
+}

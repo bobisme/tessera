@@ -1,4 +1,4 @@
-use crate::{Graph, Ty, Value};
+use crate::{ExecutionFailure, FailureClass, Graph, Ty, Value};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,13 +91,13 @@ impl Metric {
         Some(Value::Int(integer))
     }
 
-    fn accepts(self, xs: &[i64], value: &Value) -> bool {
+    fn accepts(self, xs: &[i64], value: &Value) -> Option<bool> {
         match (self.result(xs), value) {
             (Some(Value::Real(expected)), Value::Real(actual)) => {
-                expected.to_bits() == actual.to_bits()
+                Some(expected.to_bits() == actual.to_bits())
             }
-            (Some(expected), _) => &expected == value,
-            (None, _) => false,
+            (Some(expected), _) => Some(&expected == value),
+            (None, _) => None,
         }
     }
 }
@@ -108,6 +108,7 @@ pub(crate) struct Clause {
     pub slot: usize,
     pub predicate: Predicate,
     pub text: String,
+    pub line: usize,
 }
 
 use Predicate::*;
@@ -328,7 +329,7 @@ impl Clause {
             return matches!((input,value),(Value::Vector(xs),Value::Int(y)) if r.accepts(xs,*y));
         }
         if let Reduction(m) = self.predicate {
-            return matches!(input,Value::Vector(xs) if m.accepts(xs,value));
+            return matches!(input,Value::Vector(xs) if m.accepts(xs,value) == Some(true));
         }
         if matches!(self.predicate, Frequent(_) | FrequencyOrder(_) | FirstTies) {
             let (Value::Vector(xs), Value::Vector(ys)) = (input, value) else {
@@ -445,6 +446,7 @@ impl Graph {
                 slot,
                 predicate: Rank(property),
                 text: format!("line {line}: {}", text.trim()),
+                line,
             });
             return Ok(());
         }
@@ -536,17 +538,78 @@ impl Graph {
             slot,
             predicate,
             text: format!("line {line}: {}", text.trim()),
+            line,
         });
         Ok(())
     }
 
     pub(crate) fn admit(&self, xs: &[i64]) -> Result<(), String> {
+        self.admit_checked(xs).map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn admit_checked(&self, xs: &[i64]) -> Result<(), ExecutionFailure> {
         for c in &self.contracts {
             if c.output.is_none() && !c.integers(xs) {
-                return Err(format!("{} failed", c.text));
+                let mut failure = ExecutionFailure::new(
+                    FailureClass::Precondition,
+                    "requires",
+                    format!("{} failed", c.text),
+                );
+                failure.declaration = self.span(c.line).map(Box::new);
+                return Err(match c.predicate {
+                    Length(n) | AtLeast(n) => failure.with_counts("elements", xs.len(), n),
+                    PositiveCount(n) => {
+                        let count = xs.iter().filter(|&&v| v > 0).count();
+                        failure.with_counts("positive_elements", count, n)
+                    }
+                    DistinctCount(n) => {
+                        let count = xs.iter().collect::<HashSet<_>>().len();
+                        failure.with_counts("distinct_elements", count, n)
+                    }
+                    _ => failure,
+                });
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn check_postcondition(
+        &self,
+        c: &Clause,
+        values: &[Value],
+    ) -> Result<(), ExecutionFailure> {
+        let value = &values[c.slot];
+        let failure = if let (Reduction(metric), Value::Vector(xs)) = (c.predicate, &values[0]) {
+            match metric.accepts(xs, value) {
+                Some(true) => return Ok(()),
+                Some(false) => None,
+                None => Some(ExecutionFailure::new(
+                    FailureClass::PredicateEvaluation,
+                    metric.tag(),
+                    format!("{} could not be evaluated", c.text),
+                )),
+            }
+        } else if c.holds(values) {
+            return Ok(());
+        } else {
+            None
+        };
+        let mut failure = failure.unwrap_or_else(|| {
+            let failure = ExecutionFailure::new(
+                FailureClass::Postcondition,
+                "ensures",
+                format!("{} failed: got {value}", c.text),
+            );
+            match c.predicate {
+                Length(n) | AtLeast(n) => failure.with_counts("elements", value.len().unwrap(), n),
+                InputLength => {
+                    failure.with_counts("elements", value.len().unwrap(), values[0].len().unwrap())
+                }
+                _ => failure,
+            }
+        });
+        failure.declaration = self.span(c.line).map(Box::new);
+        Err(failure)
     }
 
     // Conservative review gate: additions to requires or deletions from

@@ -173,6 +173,30 @@ impl Program {
     pub fn run(&self, xs: &[i64]) -> Result<String, String> {
         self.evaluate(xs, None)
     }
+
+    pub fn run_with_failure(
+        &self,
+        xs: &[i64],
+        inspect: bool,
+    ) -> Result<String, crate::ExecutionFailure> {
+        if !inspect {
+            return self.evaluate_checked(xs, None);
+        }
+        if self.arrays.is_some() {
+            return self.run_dims_with_failure(xs, "", true);
+        }
+        self.check_input(xs)?;
+        self.graph
+            .run_with_failure(xs.to_vec(), true, ToString::to_string)
+            .map(|output| output.to_string())
+    }
+
+    fn check_input(&self, xs: &[i64]) -> Result<(), crate::ExecutionFailure> {
+        self.input.check_failure(xs).map_err(|mut failure| {
+            failure.declaration = self.graph.span(1).map(Box::new);
+            failure
+        })
+    }
     pub fn explain(&self) -> String {
         if let Some(p) = &self.arrays {
             return p.describe(true);
@@ -242,10 +266,18 @@ impl Program {
         text
     }
     fn evaluate(&self, xs: &[i64], cache: Option<&Cache>) -> Result<String, String> {
-        if let Some(p) = &self.arrays {
-            return p.eval(xs, "", true, false);
+        self.evaluate_checked(xs, cache).map_err(|e| e.to_string())
+    }
+
+    fn evaluate_checked(
+        &self,
+        xs: &[i64],
+        cache: Option<&Cache>,
+    ) -> Result<String, crate::ExecutionFailure> {
+        if self.arrays.is_some() {
+            return self.run_dims_with_failure(xs, "", false);
         }
-        self.input.check(xs)?;
+        self.check_input(xs)?;
         if let Some(out) = self.window_kernel(xs) {
             return Ok(self.render_linear(out));
         }
@@ -305,9 +337,10 @@ impl Program {
                 Ok(value)
             } else {
                 match &node.op {
-                    Op::Binary(op, r) => op
-                        .apply(x, &slots[*r], node.ty)
-                        .map_err(|e| format!("{op:?} %{} %{r}: {e}", src)),
+                    Op::Binary(op, r) => op.apply(x, &slots[*r], node.ty).map_err(|mut e| {
+                        e.message = format!("{op:?} %{src} %{r}: {e}");
+                        e
+                    }),
                     Op::Take(k) if matches!(self.schedule.routes[i], Route::Rank { .. }) => {
                         let Route::Rank { input, .. } = self.schedule.routes[i] else {
                             unreachable!()
@@ -317,7 +350,7 @@ impl Program {
                     op => op.apply(x),
                 }
             };
-            let value = result.map_err(|e| format!("line {}: {e} (from %{src})", node.line))?;
+            let value = result.map_err(|e| self.graph.operation_failure(node, e))?;
             slots.push(value)
         }
         Ok(self.render(&slots))

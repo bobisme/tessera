@@ -377,7 +377,7 @@ impl Server {
                     let _ = self.engine.forget(old);
                 }
             }
-            Err(err) => parse_diagnostics(&doc.source, err.1, &mut issues),
+            Err(err) => parse_diagnostics(&doc.source, err.message, &mut issues),
         }
         self.docs.insert(uri.into(), doc);
         diagnostics(uri, version, issues)
@@ -386,7 +386,7 @@ impl Server {
     fn document(&self, uri: &str) -> Result<&Document> {
         self.docs
             .get(uri)
-            .ok_or_else(|| Error(-32001, "document is not open".into()))
+            .ok_or_else(|| Error::new(-32001, "document is not open".into()))
     }
 
     pub fn handle(
@@ -405,11 +405,11 @@ impl Server {
             return Ok(Value::Null);
         }
         if self.shutdown {
-            return Err(Error(-32600, "server has shut down".into()));
+            return Err(Error::new(-32600, "server has shut down".into()));
         }
         if method == "initialize" && !notification {
             if self.initialized {
-                return Err(Error(-32600, "already initialized".into()));
+                return Err(Error::new(-32600, "already initialized".into()));
             }
             self.initialized = true;
             return Ok(
@@ -422,7 +422,7 @@ impl Server {
             );
         }
         if self.require_init && !self.initialized {
-            return Err(Error(-32002, "server not initialized".into()));
+            return Err(Error::new(-32002, "server not initialized".into()));
         }
         let item = &p["textDocument"];
         match method {
@@ -437,7 +437,10 @@ impl Server {
                 let uri = text(item, "uri")?;
                 let doc = self.document(uri)?;
                 if !doc.synced || item.get("version").is_some_and(|v| *v != doc.version) {
-                    return Err(Error(-32801, "document changed or is out of sync".into()));
+                    return Err(Error::new(
+                        -32801,
+                        "document changed or is out of sync".into(),
+                    ));
                 }
                 let start = edits::offset(&doc.source, &p["range"]["start"])?;
                 let end = edits::offset(&doc.source, &p["range"]["end"])?;
@@ -518,7 +521,7 @@ impl Server {
                             doc.valid = false;
                             doc.synced = false;
                             doc.version = version;
-                            events.push(diagnostics(uri, version, vec![issue("", e.1, 1)]));
+                            events.push(diagnostics(uri, version, vec![issue("", e.message, 1)]));
                             self.refresh_modules(Some(uri), events);
                             return Ok(Value::Null);
                         }
@@ -688,7 +691,7 @@ impl Server {
                 let (line, col) = byte_column(&doc.source, &p["position"])?;
                 let new = text(&p, "newName")?;
                 let (symbol, _) = tessera::names::rename(&doc.source, line, col, new)
-                    .map_err(|e| Error(-32803, e))?;
+                    .map_err(|e| Error::new(-32803, e))?;
                 let edits: Vec<Value> = tessera::names::edits(&doc.source, &symbol, new)
                     .into_iter()
                     .map(|(sp, text)| json!({"range":range(&doc.source, sp),"newText":text}))
@@ -750,10 +753,13 @@ impl Server {
                             .ok_or_else(|| Error::params("expected string uri"))?,
                     )?;
                     if !doc.valid {
-                        return Err(Error(-32001, "current document has no valid graph".into()));
+                        return Err(Error::new(
+                            -32001,
+                            "current document has no valid graph".into(),
+                        ));
                     }
                     if p.get("version").is_some() && p["version"] != doc.version {
-                        return Err(Error(-32801, "document changed".into()));
+                        return Err(Error::new(-32801, "document changed".into()));
                     }
                     p["revision"] = json!(doc.last);
                 }

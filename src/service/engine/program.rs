@@ -222,9 +222,9 @@ impl Engine {
             let current = self
                 .jobs
                 .get(&id)
-                .ok_or_else(|| Error(-32020, "unknown or finished job".into()))?;
+                .ok_or_else(|| Error::new(-32020, "unknown or finished job".into()))?;
             if number(p, "turn")? != current.turn {
-                return Err(Error(-32021, "stale programming turn".into()));
+                return Err(Error::new(-32021, "stale programming turn".into()));
             }
             if p["action"] == "cancel" {
                 keys(p, &["job", "turn", "action"])?;
@@ -237,7 +237,10 @@ impl Engine {
             (id, job)
         } else {
             if self.jobs.len() >= 32 {
-                return Err(Error(-32004, "cancel or finish an existing job".into()));
+                return Err(Error::new(
+                    -32004,
+                    "cancel or finish an existing job".into(),
+                ));
             }
             let job = Job::new(p)?;
             let id = self.next_job;
@@ -272,11 +275,13 @@ impl Engine {
                 Phase::Certify => {
                     let graph = tessera::parse(&job.draft)?;
                     if let Some(xs) = job.options.get("input") {
-                        graph.run_with(input(xs)?, false, |_| ())?;
+                        graph
+                            .run_with_failure(input(xs)?, false, |_| ())
+                            .map_err(|failure| Error::execution(-32000, failure))?;
                     }
                     self.kernel
                         .verify_contract(&graph)
-                        .map_err(|e| Error(-32010, e))?;
+                        .map_err(|e| Error::new(-32010, e))?;
                     job.phase = Phase::Optimize(graph.contract_request()?);
                 }
                 Phase::Optimize(ref checked) => {
@@ -307,7 +312,7 @@ impl Engine {
         // All revisions created here belong to a new, isolated family.
         let graph = tessera::parse(&job.draft)?;
         if graph.contract_request()? != checked {
-            return Err(Error(
+            return Err(Error::new(
                 -32010,
                 "draft no longer matches checked theorem".into(),
             ));

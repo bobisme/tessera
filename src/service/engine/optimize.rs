@@ -156,7 +156,7 @@ impl Engine {
             let Some(deps) = self
                 .kernel
                 .certify_pair(&body)
-                .map_err(|e| Error(-32010, e.to_string()))?
+                .map_err(|e| Error::new(-32010, e.to_string()))?
             else {
                 trials[i]["status"] = json!("inconclusive");
                 continue;

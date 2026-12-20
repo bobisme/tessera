@@ -17,7 +17,7 @@ fn read_source(path: &str) -> Result<String, String> {
 }
 
 fn load(path: &str) -> Result<tessera::Graph, String> {
-    let linked = program_source(path, None, None)?;
+    let linked = program_source(path, None, None, false).map_err(|e| e.to_string())?;
     tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))
 }
 
@@ -822,7 +822,9 @@ fn build_native(
     args: &[String],
     only: Option<&str>,
     requested: Option<&str>,
-) -> Result<String, String> {
+    json_failure: bool,
+) -> Result<String, tessera::ExecutionFailure> {
+    use tessera::{ExecutionFailure, FailureClass};
     let mut args = args.to_vec();
     let target = if let Some(i) = args.iter().position(|a| a == "--target") {
         if i + 1 >= args.len() {
@@ -844,21 +846,29 @@ fn build_native(
     if flag != "-o" {
         return Err("expected -o OUTPUT".into());
     }
-    let linked = program_source(source, only, requested)?;
+    let unsupported = |message| ExecutionFailure::unsupported_target("build", &target, message);
+    if !matches!(target.as_str(), "cpu" | "cuda" | "cuda-tree" | "cublas") {
+        return Err(unsupported(format!("unknown build target: {target}")));
+    }
+    let linked = program_source(source, only, requested, json_failure)?;
     let graph =
         tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
     let code = if target != "cpu" {
         if profile.is_some() {
-            return Err("--train supports only CPU builds".into());
+            return Err(unsupported("--train supports only CPU builds".into()));
         }
-        graph.gpu_rust(&target).map_err(|e| linked.diagnostic(e))?
+        graph
+            .gpu_rust(&target)
+            .map_err(|e| unsupported(linked.diagnostic(e)))?
     } else if let Some(file) = profile {
         if graph.real_inputs() {
             return Err("training requires integer inputs".into());
         }
         let xs = read_input(file)?;
         let plan = tessera::composite::Program::train(&[(&graph, &xs)])?[0];
-        eprintln!("Selected {plan:?} for {} training elements", xs.len());
+        if !json_failure {
+            eprintln!("Selected {plan:?} for {} training elements", xs.len());
+        }
         graph.rust_for(plan)?
     } else {
         graph.rust()?
@@ -880,7 +890,15 @@ fn build_native(
         .output()
         .map_err(|e| format!("rustc: {e}"))?;
     if !result.status.success() {
-        return Err(String::from_utf8_lossy(&result.stderr).into_owned());
+        let message = String::from_utf8_lossy(&result.stderr).into_owned();
+        if result.status.code().is_none() {
+            return Err(ExecutionFailure::new(
+                FailureClass::HostAbort,
+                "rustc",
+                format!("rustc terminated ({})\n{message}", result.status),
+            ));
+        }
+        return Err(message.into());
     }
     // Publish only the finished binary. Never overwrite an existing file.
     fs::hard_link(&bin, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
@@ -970,8 +988,7 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
     }
 }
 
-fn execute() -> Result<String, String> {
-    let mut args: Vec<_> = env::args().skip(1).collect();
+fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera::ExecutionFailure> {
     let requested = take_edition(&mut args)?;
     if requested.is_some()
         && !args.first().is_some_and(|a| {
@@ -992,7 +1009,7 @@ fn execute() -> Result<String, String> {
         return Err("--edition requires a standalone source command".into());
     }
     if args.first().is_some_and(|s| s == "test") {
-        return native_tests::list(&args[1..]);
+        return Ok(native_tests::list(&args[1..])?);
     }
     if args.first().is_some_and(|s| {
         matches!(
@@ -1044,7 +1061,7 @@ fn execute() -> Result<String, String> {
         if args.len() < 2 {
             return Err("usage: tessera (modules|exports) PATH [--json]".into());
         }
-        return module_report(&args, requested);
+        return Ok(module_report(&args, requested)?);
     }
     if args.first().is_some_and(|s| s == "prelude") {
         use tessera::modules::{EDITION, PRELUDE};
@@ -1053,7 +1070,7 @@ fn execute() -> Result<String, String> {
             [flag] if flag == "--json" => serde_json::to_string_pretty(
                 &serde_json::json!({"edition":EDITION,"names":PRELUDE}),
             )
-            .map_err(|e| e.to_string()),
+            .map_err(|e| e.to_string().into()),
             _ => Err("usage: tessera prelude [--json]".into()),
         };
     }
@@ -1068,14 +1085,14 @@ fn execute() -> Result<String, String> {
         None
     };
     if args.first().is_some_and(|s| s == "build") {
-        return build_native(&args, only.as_deref(), requested);
+        return build_native(&args, only.as_deref(), requested, json_failure);
     }
     if let [cmd, path, rest @ .., flag, dims] = args.as_slice()
         && matches!(cmd.as_str(), "run" | "inspect")
         && flag == "--dims"
         && rest.len() <= 1
     {
-        let linked = program_source(path, only.as_deref(), requested)?;
+        let linked = program_source(path, only.as_deref(), requested, json_failure)?;
         let program =
             tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
         if program.real_inputs() {
@@ -1085,25 +1102,22 @@ fn execute() -> Result<String, String> {
                 dims,
                 cmd == "inspect",
             )
-            .map_err(|e| linked.diagnostic(e));
+            .map_err(|failure| linked.execution_failure(failure));
         }
         let xs = read_input(rest.first().map_or("-", String::as_str))?;
-        return if cmd == "inspect" {
-            program.inspect_dims(&xs, dims)
-        } else {
-            program.run_dims(&xs, dims)
-        }
-        .map_err(|e| linked.diagnostic(e));
+        return program
+            .run_dims_with_failure(&xs, dims, cmd == "inspect")
+            .map_err(|failure| linked.execution_failure(failure));
     }
     if let [cmd, path] = args.as_slice()
         && cmd == "type"
     {
-        let linked = program_source(path, only.as_deref(), requested)?;
-        return tessera::types::describe(&linked.source).map_err(|e| linked.diagnostic(e));
+        let linked = program_source(path, only.as_deref(), requested, json_failure)?;
+        return tessera::types::describe(&linked.source).map_err(|e| linked.diagnostic(e).into());
     }
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );
     let help = format!(
         "{help}\n       tessera (modules|exports) PATH [--json]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
@@ -1125,8 +1139,8 @@ fn execute() -> Result<String, String> {
         return Err(usage.into());
     }
     let path = &args[1];
-    let linked = program_source(path, only.as_deref(), requested)?;
-    execute_source(&args, usage, &linked.source, |e| linked.diagnostic(e))
+    let linked = program_source(path, only.as_deref(), requested, json_failure)?;
+    execute_source(&args, usage, &linked)
 }
 
 fn has_main(text: &str) -> bool {
@@ -1152,7 +1166,8 @@ fn program_source(
     path: &str,
     only: Option<&str>,
     requested: Option<&str>,
-) -> Result<tessera::modules::Linked, String> {
+    json_failure: bool,
+) -> Result<tessera::modules::Linked, tessera::ExecutionFailure> {
     let file = std::path::Path::new(path);
     if !file.is_dir() && !file.ends_with("tessera.toml") {
         let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
@@ -1162,22 +1177,27 @@ fn program_source(
             && !tessera::modules::has_interface(&text)
             && !tessera::modules::Workspace::owns_file(file)?
         {
-            standalone_warnings(file, &text);
+            if !json_failure {
+                standalone_warnings(file, &text);
+            }
             let source = tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))?;
             return Ok(tessera::modules::Linked::standalone(file, source));
         }
     }
     let project = tessera::modules::Project::load_edition(path, requested)?;
-    report_warnings(&project);
-    project.link_entry(only, file.is_dir() || file.ends_with("tessera.toml"))
+    if !json_failure {
+        report_warnings(&project);
+    }
+    project.link_entry_with_failure(only, file.is_dir() || file.ends_with("tessera.toml"))
 }
 
 fn execute_source(
     args: &[String],
     usage: &str,
-    source: &str,
-    diagnostic: impl Fn(String) -> String,
-) -> Result<String, String> {
+    linked: &tessera::modules::Linked,
+) -> Result<String, tessera::ExecutionFailure> {
+    let source = &linked.source;
+    let diagnostic = |e| linked.diagnostic(e);
     let path = &args[1];
     if !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source) {
         let arg = args.get(2).map(String::as_str);
@@ -1190,26 +1210,24 @@ fn execute_source(
             return match (program.plan(), arg) {
                 (Some(p), Some("--safety")) => Ok(p.safety(&read_input("-")?)),
                 (Some(p), Some("--rust")) => Ok(p.rust()),
-                (Some(p), Some("--lean")) => p.lean(),
+                (Some(p), Some("--lean")) => Ok(p.lean()?),
                 _ => Err("no such indexed export for this program".into()),
             };
         }
         let mixed = tessera::composite::Program::parse(source).map_err(&diagnostic)?;
         return match (args[0].as_str(), arg) {
             ("plan", None) => Ok(mixed.explain()),
-            ("plan", Some("--rust")) => mixed.rust(),
-            ("plan", Some("--ptx")) => mixed.ptx(false),
-            ("plan", Some("--ptx-tree")) => mixed.ptx(true),
-            ("plan", Some("--lean")) => tessera::composite::Program::algebra(&[mixed]),
+            ("plan", Some("--rust")) => Ok(mixed.rust()?),
+            ("plan", Some("--ptx")) => Ok(mixed.ptx(false)?),
+            ("plan", Some("--ptx-tree")) => Ok(mixed.ptx(true)?),
+            ("plan", Some("--lean")) => Ok(tessera::composite::Program::algebra(&[mixed])?),
             (cmd @ ("run" | "inspect"), _) if mixed.real_inputs() => {
-                real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect").map_err(&diagnostic)
+                real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect")
+                    .map_err(|failure| linked.execution_failure(failure))
             }
-            ("run", _) => mixed
-                .run(&read_input(arg.unwrap_or("-"))?)
-                .map_err(&diagnostic),
-            ("inspect", _) => mixed
-                .inspect(&read_input(arg.unwrap_or("-"))?)
-                .map_err(&diagnostic),
+            (cmd @ ("run" | "inspect"), _) => mixed
+                .run_with_failure(&read_input(arg.unwrap_or("-"))?, cmd == "inspect")
+                .map_err(|failure| linked.execution_failure(failure)),
             _ => Err("unsupported command for composite graph".into()),
         };
     }
@@ -1261,9 +1279,9 @@ fn execute_source(
     }
     let file = args.get(2).map(String::as_str).unwrap_or("-");
     graph
-        .run_output(read_input(file)?, args[0] == "inspect")
+        .run_with_failure(read_input(file)?, args[0] == "inspect", ToString::to_string)
         .map(|result| ui.output(&result, "Result"))
-        .map_err(diagnostic)
+        .map_err(|failure| linked.execution_failure(failure))
 }
 
 fn real_input(
@@ -1271,7 +1289,7 @@ fn real_input(
     file: &str,
     dims: &str,
     inspect: bool,
-) -> Result<String, String> {
+) -> Result<String, tessera::ExecutionFailure> {
     let raw = if file == "-" {
         io::read_to_string(io::stdin())
     } else {
@@ -1286,11 +1304,7 @@ fn real_input(
                     .map_err(|_| format!("expected F32, got '{s}'"))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        return if inspect {
-            p.inspect_f32(&xs, dims)
-        } else {
-            p.run_f32(&xs, dims)
-        };
+        return p.run_f32_with_failure(&xs, dims, inspect);
     }
     let xs = raw
         .split_whitespace()
@@ -1299,11 +1313,7 @@ fn real_input(
                 .map_err(|_| format!("expected Real, got '{s}'"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if inspect {
-        p.inspect_real(&xs, dims)
-    } else {
-        p.run_real(&xs, dims)
-    }
+    p.run_real_with_failure(&xs, dims, inspect)
 }
 fn read_input(file: &str) -> Result<Vec<i64>, String> {
     let raw = match file {
@@ -1428,6 +1438,14 @@ fn rename(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn main() -> ExitCode {
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    let json_failure = matches!(
+        args.first().map(String::as_str),
+        Some("run" | "inspect" | "build")
+    ) && args.iter().position(|a| a == "--json").is_some_and(|i| {
+        args.remove(i);
+        true
+    });
     let result = match env::args().nth(1).as_deref() {
         Some(mode @ ("serve" | "lsp")) if env::args().len() == 2 => {
             service::serve(mode == "lsp").map_err(|e| e.to_string())
@@ -1444,12 +1462,19 @@ fn main() -> ExitCode {
         Some("check") => {
             check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)
         }
-        _ => execute().map(|text| {
-            if !text.is_empty() {
-                println!("{text}");
+        _ => match execute(args, json_failure) {
+            Ok(text) => {
+                if !text.is_empty() {
+                    println!("{text}");
+                }
+                Ok(ExitCode::SUCCESS)
             }
-            ExitCode::SUCCESS
-        }),
+            Err(err) if json_failure => {
+                eprintln!("{}", serde_json::json!(err));
+                Ok(ExitCode::FAILURE)
+            }
+            Err(err) => Err(err.to_string()),
+        },
     };
     match result {
         Ok(code) => code,

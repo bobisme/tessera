@@ -1,5 +1,5 @@
 use super::composite::{arrays::ArrayOp, stages::Stage};
-use super::{Binary, Graph, Op};
+use super::{Binary, Graph, Op, SourceSpan};
 #[cfg(test)]
 use crate::parse;
 use crate::source::{self, Kind, identifier};
@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 struct Parser<'a> {
     tokens: Vec<(&'a str, usize)>,
+    token_columns: Vec<std::ops::Range<usize>>,
     pos: usize,
     names: HashMap<&'a str, usize>,
     graph: Graph,
@@ -64,6 +65,7 @@ fn lower_with_calls(
     let scanned = source::runtime_tokens(source)?;
     let mut remaining = scanned.as_slice();
     let mut tokens = Vec::with_capacity(scanned.len());
+    let mut token_columns = Vec::with_capacity(scanned.len());
     let mut header = Vec::new();
     for (i, line) in source.lines().enumerate() {
         let (row, tail) = remaining.split_at(remaining.partition_point(|t| t.line == i));
@@ -84,15 +86,19 @@ fn lower_with_calls(
                 .is_some_and(|t| t.column == 0 && matches!(t.kind, Kind::Name | Kind::Wildcard))
         {
             tokens.push(("", i));
+            token_columns.push(0..0);
         }
         tokens.extend(row.iter().map(|t| (text(t), i + 1)));
+        token_columns.extend(row.iter().map(|t| t.column..t.column + t.span.len()));
     }
     tokens.push(("", source.lines().count().max(1)));
+    token_columns.push(0..0);
     if composite && !header.is_empty() {
         return Err("contracts are not supported for composite programs".into());
     }
     let parser = Parser {
         tokens,
+        token_columns,
         pos: 0,
         names: HashMap::new(),
         graph: Graph::default(),
@@ -111,6 +117,7 @@ fn lower_with_calls(
     }
     .program()?;
     let mut graph = parser.graph;
+    graph.set_source_spans(source);
     if let Some(calls) = calls {
         calls.extend(parser.sites.iter().map(|site| ModuleCall {
             name: site.name.to_string(),
@@ -156,6 +163,20 @@ impl<'a> Parser<'a> {
         self.tokens[self.pos]
     }
 
+    fn token_span(&self, pos: usize) -> SourceSpan {
+        let columns = &self.token_columns[pos];
+        SourceSpan {
+            file: None,
+            line: self.tokens[pos].1,
+            start: columns.start,
+            end: columns.end,
+        }
+    }
+
+    fn push_at(&mut self, input: usize, op: Op, span: SourceSpan) -> Result<usize, String> {
+        self.graph.push_at(input, op, span.line, Some(span))
+    }
+
     fn eat(&mut self, token: &str) -> bool {
         if self.current().0 != token {
             return false;
@@ -183,6 +204,7 @@ impl<'a> Parser<'a> {
     }
 
     fn atom(&mut self) -> Result<usize, String> {
+        let start = self.pos;
         let (name, line) = self.current();
         let mut id = if self.arrays.is_some()
             && (matches!(name, "-" | "−") || name.starts_with(|c: char| c.is_ascii_digit()))
@@ -220,8 +242,11 @@ impl<'a> Parser<'a> {
             } else {
                 src
             };
-            self.graph
-                .push(src, Op::Indexed(Box::new(reduction)), line)?
+            self.push_at(
+                src,
+                Op::Indexed(Box::new(reduction)),
+                self.token_span(start),
+            )?
         } else if self.eat("(") {
             let id = self.pipeline()?;
             self.expect(")")?;
@@ -333,15 +358,15 @@ impl<'a> Parser<'a> {
                 } else {
                     self.atom()?
                 };
-                self.call(name, arg, line)?
+                self.call(name, arg, self.token_span(start))?
             } else {
                 return Err(format!("line {line}: unknown binding {name}"));
             }
         };
         while self.current().0 == "²" {
-            let line = self.current().1;
+            let span = self.token_span(self.pos);
             self.pos += 1;
-            id = self.graph.push(id, Op::Binary(Binary::Mul, id), line)?;
+            id = self.push_at(id, Op::Binary(Binary::Mul, id), span)?;
         }
         Ok(id)
     }
@@ -366,12 +391,13 @@ impl<'a> Parser<'a> {
             if prec < min {
                 break;
             }
+            let span = self.token_span(self.pos);
             self.pos += 1;
             let rhs = self.arithmetic(prec + 1)?;
             id = if self.arrays.is_some() && matches!(op, Binary::Div) {
                 self.array(id, ArrayOp::Binary("/", rhs), line)?
             } else {
-                self.graph.push(id, Op::Binary(op, rhs), line)?
+                self.push_at(id, Op::Binary(op, rhs), span)?
             };
         }
         Ok(id)
@@ -380,6 +406,7 @@ impl<'a> Parser<'a> {
     fn pipeline(&mut self) -> Result<usize, String> {
         let mut id = self.arithmetic(1)?;
         while self.eat("→") {
+            let start = self.pos;
             let line = self.current().1;
             let op = match self.name()? {
                 name @ ("exp" | "sqrt" | "softmax" | "layerNorm") if self.arrays.is_some() => {
@@ -470,20 +497,21 @@ impl<'a> Parser<'a> {
                     Op::Take(n)
                 }
                 stage => {
-                    id = self.call(stage, id, line)?;
+                    id = self.call(stage, id, self.token_span(start))?;
                     continue;
                 }
             };
-            id = self.graph.push(id, op, line)?;
+            id = self.push_at(id, op, self.token_span(start))?;
         }
         Ok(id)
     }
 
     // Read glyphs in source order, then connect each chain right to left.
-    fn glyph_chain(&mut self) -> Result<Vec<(Op, usize)>, String> {
+    fn glyph_chain(&mut self) -> Result<Vec<(Op, SourceSpan)>, String> {
         let mut chain = Vec::new();
         loop {
             let (token, line) = self.current();
+            let span = self.token_span(self.pos);
             let op = match token {
                 "∏" => Op::Product,
                 "⍖" | "⍏" => Op::KeysByCount {
@@ -499,12 +527,12 @@ impl<'a> Parser<'a> {
                 "⊕" => {
                     self.pos += 1;
                     self.expect("⧻")?;
-                    chain.push((Op::Frequencies, line));
+                    chain.push((Op::Frequencies, span));
                     continue;
                 }
                 _ => break,
             };
-            chain.push((op, line));
+            chain.push((op, span));
             self.pos += 1;
         }
         if chain.is_empty() {
@@ -516,11 +544,11 @@ impl<'a> Parser<'a> {
         Ok(chain)
     }
 
-    fn lower_chain(&mut self, input: usize, chain: Vec<(Op, usize)>) -> Result<usize, String> {
+    fn lower_chain(&mut self, input: usize, chain: Vec<(Op, SourceSpan)>) -> Result<usize, String> {
         chain
             .into_iter()
             .rev()
-            .try_fold(input, |id, (op, line)| self.graph.push(id, op, line))
+            .try_fold(input, |id, (op, span)| self.push_at(id, op, span))
     }
 
     fn glyph_body(&mut self) -> Result<(), String> {
@@ -557,10 +585,11 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn call(&mut self, name: &'a str, arg: usize, line: usize) -> Result<usize, String> {
+    fn call(&mut self, name: &'a str, arg: usize, site: SourceSpan) -> Result<usize, String> {
+        let line = site.line;
         let name = self.resolve(name);
         if let Some(op) = primitive(name) {
-            return self.graph.push(arg, op, line);
+            return self.push_at(arg, op, site);
         }
         if name == "sqrt" && self.arrays.is_none() && !self.defs.contains_key(name) {
             return Err(format!(
@@ -605,12 +634,14 @@ impl<'a> Parser<'a> {
         self.function = function;
         self.pos = start;
         self.active.push(name);
+        let previous_call = self.graph.call_span.replace(site);
         let header = self.tokens[start - 1].1;
         if let Some(p) = param {
             self.graph.names.push((p.into(), header, arg));
         }
         self.bind(param, arg)?;
         let result = self.pipeline()?;
+        self.graph.call_span = previous_call;
         self.end()?;
         self.graph.names.push((name.into(), header, result));
         self.active.pop();

@@ -1,15 +1,55 @@
 //! Bridge resolved helpers and scoped vector contracts to the graph frontend.
 //! Replace only resolved references, never parameters, fields or comments.
-use super::{Definition, Project, Target};
+use super::{Definition, Fragment, Project, Target};
+use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::Range,
     path::PathBuf,
 };
+
+struct LinkedOrigin {
+    fragment: SourceSpan,
+    rewritten_body: Option<Vec<(Range<usize>, Range<usize>)>>,
+}
+
+fn source_span(file: &std::path::Path, fragment: &Fragment) -> SourceSpan {
+    SourceSpan {
+        file: Some(file.to_owned()),
+        line: fragment.line + 1,
+        start: fragment.start,
+        end: fragment.end,
+    }
+}
+
+impl LinkedOrigin {
+    fn original_span(&self, span: SourceSpan) -> SourceSpan {
+        let mut location = self.fragment.clone();
+        if let Some(references) = &self.rewritten_body {
+            let column = |generated: usize| {
+                let mut cursor = (2, self.fragment.start);
+                for (rewritten, original) in references {
+                    if generated < rewritten.start {
+                        break;
+                    }
+                    if generated < rewritten.end {
+                        return original.start;
+                    }
+                    cursor = (rewritten.end, original.end);
+                }
+                cursor.1 + generated.saturating_sub(cursor.0)
+            };
+            location.start = column(span.start);
+            location.end = column(span.end);
+        }
+        location
+    }
+}
 
 pub struct Linked {
     helpers: BTreeMap<String, String>,
     pub source: String,
-    origins: Vec<(PathBuf, usize)>,
+    origins: Vec<LinkedOrigin>,
     standalone: Option<PathBuf>,
 }
 
@@ -22,8 +62,11 @@ impl Linked {
             standalone: Some(file.into()),
         }
     }
-    fn push(&mut self, file: &std::path::Path, line: usize, text: &str) {
-        self.origins.push((file.to_owned(), line + 1));
+    fn push(&mut self, file: &std::path::Path, fragment: &Fragment, text: &str) {
+        self.origins.push(LinkedOrigin {
+            fragment: source_span(file, fragment),
+            rewritten_body: None,
+        });
         self.source.push_str(text);
         self.source.push('\n');
     }
@@ -43,11 +86,35 @@ impl Linked {
             .strip_prefix("line ")
             .and_then(|s| s.split_once(':'))
             && let Ok(line) = n.parse::<usize>()
-            && let Some((file, original)) = line.checked_sub(1).and_then(|i| self.origins.get(i))
+            && let Some(origin) = line.checked_sub(1).and_then(|i| self.origins.get(i))
         {
-            return format!("{}:line {original}:{why}", file.display());
+            let origin = &origin.fragment;
+            return format!(
+                "{}:line {}:{why}",
+                origin.file.as_ref().unwrap().display(),
+                origin.line
+            );
         }
         message
+    }
+
+    pub fn execution_failure(&self, mut failure: ExecutionFailure) -> ExecutionFailure {
+        failure.message = self.diagnostic(failure.message);
+        let remap = |mut span: SourceSpan| {
+            if let Some(file) = &self.standalone {
+                span.file = Some(file.clone());
+                Some(span)
+            } else {
+                self.origins
+                    .get(span.line.checked_sub(1)?)
+                    .map(|origin| origin.original_span(span))
+            }
+        };
+        failure.declaration = failure
+            .declaration
+            .and_then(|span| remap(*span).map(Box::new));
+        failure.call = failure.call.and_then(|span| remap(*span).map(Box::new));
+        failure
     }
 }
 
@@ -200,6 +267,15 @@ impl Project {
     }
 
     pub fn link_entry(&self, only: Option<&str>, package_path: bool) -> Result<Linked, String> {
+        self.link_entry_with_failure(only, package_path)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn link_entry_with_failure(
+        &self,
+        only: Option<&str>,
+        package_path: bool,
+    ) -> Result<Linked, ExecutionFailure> {
         let entry = &self.workspace.entry;
         let root = &self.workspace.packages[&self.workspace.root];
         if package_path
@@ -209,7 +285,8 @@ impl Project {
             return Err(format!(
                 "{}: package execution requires src/main.tes",
                 entry.display()
-            ));
+            )
+            .into());
         }
         let defs = &self.files[entry].module.definitions;
         let main = if let Some(name) = only {
@@ -222,7 +299,7 @@ impl Project {
                 .or_else(|| root.version.is_none().then(|| defs.last()).flatten())
                 .ok_or_else(|| format!("{}: missing main definition", entry.display()))?
         };
-        self.link_definition(entry, main)
+        self.link_definition_with_failure(entry, main)
     }
 
     pub fn link_definition(
@@ -230,6 +307,15 @@ impl Project {
         entry: &std::path::Path,
         main: &Definition,
     ) -> Result<Linked, String> {
+        self.link_definition_with_failure(entry, main)
+            .map_err(|e| e.to_string())
+    }
+
+    fn link_definition_with_failure(
+        &self,
+        entry: &std::path::Path,
+        main: &Definition,
+    ) -> Result<Linked, ExecutionFailure> {
         let start = Target {
             module: entry.to_owned(),
             definition: Some(main.name.text.clone()),
@@ -240,15 +326,21 @@ impl Project {
                 .definition(target)
                 .ok_or("missing resolved definition")?;
             if def.is_hole() {
-                return Err(format!(
-                    "{}:{}: {} has no implementation (← ?)",
-                    target.module.display(),
-                    def.name.line + 1,
-                    def.name.text
-                ));
+                let mut failure = ExecutionFailure::new(
+                    FailureClass::MissingImplementation,
+                    "link",
+                    format!(
+                        "{}:{}: {} has no implementation (← ?)",
+                        target.module.display(),
+                        def.name.line + 1,
+                        def.name.text
+                    ),
+                );
+                failure.declaration = Some(Box::new(source_span(&target.module, &def.name)));
+                return Err(failure);
             }
         }
-        self.lower(start, main, reachable, true)
+        Ok(self.lower(start, main, reachable, true)?)
     }
 
     pub fn reachable(&self, start: &Target) -> BTreeSet<Target> {
@@ -372,7 +464,7 @@ impl Project {
             };
             out.push(
                 &entry,
-                main.signature[0].line,
+                &main.signature[0],
                 &format!("{} {signature}", ids[order.last().unwrap()]),
             );
         }
@@ -386,7 +478,7 @@ impl Project {
                 return Err("typed entry with helper contracts is unsupported".into());
             }
             for (c, text) in def.clauses.iter().zip(clauses) {
-                out.push(&target.module, c.line, &text);
+                out.push(&target.module, c, &text);
             }
         }
         for target in &order {
@@ -405,17 +497,23 @@ impl Project {
                     )
                 })
                 .unwrap_or_default();
-            out.push(file, def.name.line, &format!("{}{} ←", ids[target], params));
+            out.push(file, &def.name, &format!("{}{} ←", ids[target], params));
             let refs = &self.files[file].references[&def.name.text];
             for part in &def.body {
-                let mut text = part.text.clone();
-                for r in refs.iter().rev().filter(|r| r.site.line == part.line) {
-                    text.replace_range(
-                        r.site.start - part.start..r.site.end - part.start,
-                        &ids[&r.target],
-                    );
+                let mut text = String::from("  ");
+                let mut cursor = 0;
+                let mut rewritten = vec![];
+                for r in refs.iter().filter(|r| r.site.line == part.line) {
+                    let original = r.site.start..r.site.end;
+                    text.push_str(&part.text[cursor..original.start - part.start]);
+                    let start = text.len();
+                    text.push_str(&ids[&r.target]);
+                    rewritten.push((start..text.len(), original.clone()));
+                    cursor = original.end - part.start;
                 }
-                out.push(file, part.line, &format!("  {text}"));
+                text.push_str(&part.text[cursor..]);
+                out.push(file, part, &text);
+                out.origins.last_mut().unwrap().rewritten_body = Some(rewritten);
             }
         }
         let typed_helpers: Vec<_> = order

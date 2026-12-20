@@ -1,0 +1,3 @@
+Before: shared_operations_keep_revision_local_spans changed only whitespace before take and observed 0 shared nodes instead of 1 without Lean.
+Before: src/lib.rs Node derived PartialEq over operation_span and call_span; share_unchanged required node == previous.
+After: the same test passed with equality and Arc reuse on Computation and revision-local Node spans; both revision byte offsets were checked.

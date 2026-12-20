@@ -3,8 +3,11 @@ use std::fmt;
 use std::sync::Arc;
 pub mod bounds;
 mod check;
+pub use check::{ComparisonFailure, FailureSearch};
 pub mod composite;
 mod contract;
+mod failure;
+pub use failure::{ExecutionFailure, FailureClass, FailureCounts, SourceSpan};
 pub mod indexed;
 mod inference;
 pub use inference::spec::{
@@ -110,6 +113,30 @@ enum Op {
 }
 
 impl Op {
+    fn operation(&self) -> &'static str {
+        match self {
+            Self::Stage(s) => s.law().name,
+            Self::Abs => "abs",
+            Self::Sign => "sign",
+            Self::Indexed(_) => "indexed_sum",
+            Self::Frequencies => "frequencies",
+            Self::KeysByCount { .. } => "keys_by_count",
+            Self::Take(_) => "take",
+            Self::SelectRank(_) => "select_rank",
+            Self::Product => "product",
+            Self::Sum => "sum",
+            Self::Length => "length",
+            Self::Reverse => "reverse",
+            Self::Positive => "positive",
+            Self::Sort => "sort",
+            Self::Binary(op, _) => op.operation(),
+        }
+    }
+
+    fn arithmetic_failure(&self, message: impl Into<String>) -> ExecutionFailure {
+        ExecutionFailure::new(FailureClass::Arithmetic, self.operation(), message)
+    }
+
     fn output(&self, actual: Ty, graph: &Graph) -> Result<Ty, String> {
         let (expected, result) = match self {
             // Rank-aware numeric types and shapes are validated by the array plan.
@@ -140,19 +167,23 @@ impl Op {
         Ok(result)
     }
 
-    fn apply(&self, x: &Value) -> Result<Value, String> {
+    fn apply(&self, x: &Value) -> Result<Value, ExecutionFailure> {
         Ok(match (self, x) {
-            (Self::Stage(s), Value::Vector(xs)) => Value::Vector(s.direct(xs)?),
+            (Self::Stage(s), Value::Vector(xs)) => {
+                Value::Vector(s.direct(xs).map_err(|e| self.arithmetic_failure(e))?)
+            }
             (Self::Abs, Value::Vector(xs)) => Value::Vector(
                 xs.iter()
                     .map(|x| x.checked_abs())
                     .collect::<Option<_>>()
-                    .ok_or("absolute value overflow")?,
+                    .ok_or_else(|| self.arithmetic_failure("absolute value overflow"))?,
             ),
             (Self::Sign, Value::Vector(xs)) => {
                 Value::Vector(xs.iter().map(|x| x.signum()).collect())
             }
-            (Self::Indexed(p), Value::Vector(xs)) => Value::Int(p.reference(xs)?[0]),
+            (Self::Indexed(p), Value::Vector(xs)) => {
+                Value::Int(p.reference(xs).map_err(|e| self.arithmetic_failure(e))?[0])
+            }
             (Self::Frequencies, Value::Vector(xs)) => {
                 let mut indices = HashMap::new();
                 let mut counts = Vec::new();
@@ -177,17 +208,22 @@ impl Op {
                 Value::Vector(ranked.into_iter().map(|(key, _)| key).collect())
             }
             (Self::Take(n), Value::Vector(xs)) => {
-                let prefix = xs
-                    .get(..*n)
-                    .ok_or_else(|| format!("take {n} requires length ≥ {n}, got {}", xs.len()))?;
+                let prefix = xs.get(..*n).ok_or_else(|| {
+                    ExecutionFailure::new(
+                        FailureClass::Bounds,
+                        self.operation(),
+                        format!("take {n} requires length ≥ {n}, got {}", xs.len()),
+                    )
+                    .with_counts("elements", xs.len(), *n)
+                })?;
                 Value::Vector(prefix.to_vec())
             }
-            (Self::SelectRank(rank), Value::Vector(xs)) => Value::Int(rank.select(xs, false)?),
+            (Self::SelectRank(rank), Value::Vector(xs)) => Self::select_rank(*rank, xs, false)?,
             (Self::Product, Value::Vector(xs)) => Value::Int(
                 xs.iter()
                     .copied()
                     .try_fold(1i64, i64::checked_mul)
-                    .ok_or("product overflow (i64)")?,
+                    .ok_or_else(|| self.arithmetic_failure("product overflow (i64)"))?,
             ),
             (Self::Length, Value::Vector(xs)) => Value::Int(xs.len() as i64),
             (Self::Length, Value::Reals(xs)) => Value::Int(xs.len() as i64),
@@ -195,9 +231,11 @@ impl Op {
                 xs.iter()
                     .copied()
                     .try_fold(0i64, i64::checked_add)
-                    .ok_or("sum overflow (i64)")?,
+                    .ok_or_else(|| self.arithmetic_failure("sum overflow (i64)"))?,
             ),
-            (Self::Sum, Value::Reals(xs)) => Value::Real(numeric::finite(xs.iter().sum())?),
+            (Self::Sum, Value::Reals(xs)) => Value::Real(
+                numeric::finite(xs.iter().sum()).map_err(|e| self.arithmetic_failure(e))?,
+            ),
             (Self::Reverse, Value::Vector(xs)) => Value::Vector(xs.iter().rev().copied().collect()),
             (Self::Positive, Value::Vector(xs)) => {
                 Value::Vector(xs.iter().copied().filter(|x| *x > 0).collect())
@@ -210,14 +248,42 @@ impl Op {
             _ => unreachable!("graph edges checked on insertion"),
         })
     }
+
+    fn select_rank(
+        rank: quantile::Rank,
+        xs: &[i64],
+        fast: bool,
+    ) -> Result<Value, ExecutionFailure> {
+        rank.select(xs, fast).map(Value::Int).map_err(|message| {
+            ExecutionFailure::new(FailureClass::Bounds, "select_rank", message).with_counts(
+                "elements",
+                xs.len(),
+                1,
+            )
+        })
+    }
 }
 
 #[derive(PartialEq)]
-struct Node {
+struct Computation {
     ty: Ty,
     op: Op,
     source: usize,
+}
+
+// A revision owns the location of each use, even when the operation is shared.
+struct Node {
+    computation: Arc<Computation>,
     line: usize,
+    operation_span: Option<SourceSpan>,
+    call_span: Option<SourceSpan>,
+}
+
+impl std::ops::Deref for Node {
+    type Target = Computation;
+    fn deref(&self) -> &Computation {
+        &self.computation
+    }
 }
 
 #[derive(Default)]
@@ -226,11 +292,13 @@ pub struct Graph {
     helper_contracts: Vec<(String, contract::Clause)>,
     helper_selections: Vec<verification::ContractSite>,
     // %0 is the input. Each node reads a previously computed slot.
-    nodes: Vec<Arc<Node>>,
+    nodes: Vec<Node>,
     outputs: Vec<(String, usize)>,
     // Source names and the slots they denote: (name, one-based line of the
     // declaration, slot). A helper inlined at several calls has several.
     names: Vec<(String, usize, usize)>,
+    source_spans: Vec<SourceSpan>,
+    call_span: Option<SourceSpan>,
 }
 
 pub struct TraceRow {
@@ -268,11 +336,11 @@ impl Graph {
         let mut same = vec![true];
         let mut shared = 0;
         for (node, previous) in self.nodes.iter_mut().zip(&old.nodes) {
-            let reuse = node == previous
+            let reuse = node.computation == previous.computation
                 && same[node.source]
                 && !matches!(node.op, Op::Binary(_, rhs) if !same[rhs]);
             if reuse {
-                *node = Arc::clone(previous);
+                node.computation = Arc::clone(&previous.computation);
                 shared += 1;
             }
             same.push(reuse);
@@ -295,7 +363,18 @@ impl Graph {
         inspect: bool,
         encode: impl Fn(&Value) -> T,
     ) -> Result<RunOutput<T>, String> {
-        let values = self.execute(input, !inspect)?;
+        self.run_with_failure(input, inspect, encode)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Run the checked graph and return a typed failure if execution stops.
+    pub fn run_with_failure<T>(
+        &self,
+        input: Vec<i64>,
+        inspect: bool,
+        encode: impl Fn(&Value) -> T,
+    ) -> Result<RunOutput<T>, ExecutionFailure> {
+        let values = self.execute_checked(input, !inspect)?;
         let mut trace = Vec::new();
         if inspect {
             for (id, value) in values.iter().enumerate() {
@@ -345,15 +424,25 @@ impl Graph {
     }
 
     fn push(&mut self, source: usize, op: Op, line: usize) -> Result<usize, String> {
+        self.push_at(source, op, line, None)
+    }
+
+    fn push_at(
+        &mut self,
+        source: usize,
+        op: Op,
+        line: usize,
+        operation_span: Option<SourceSpan>,
+    ) -> Result<usize, String> {
         let ty = op
             .output(self.ty(source), self)
             .map_err(|e| format!("line {line}: {e} from %{source}"))?;
-        self.nodes.push(Arc::new(Node {
-            op,
-            source,
+        self.nodes.push(Node {
+            computation: Arc::new(Computation { op, source, ty }),
             line,
-            ty,
-        }));
+            operation_span,
+            call_span: self.call_span.clone(),
+        });
         Ok(self.nodes.len())
     }
 
@@ -363,17 +452,35 @@ impl Graph {
     }
 
     fn execute(&self, input: Vec<i64>, optimize: bool) -> Result<Vec<Value>, String> {
-        self.admit(&input)?;
-        let values = self.body(input, optimize)?;
+        self.execute_checked(input, optimize)
+            .map_err(|e| e.to_string())
+    }
+
+    fn execute_checked(
+        &self,
+        input: Vec<i64>,
+        optimize: bool,
+    ) -> Result<Vec<Value>, ExecutionFailure> {
+        self.admit_checked(&input)?;
+        let values = self.body_checked(input, optimize)?;
         for c in &self.contracts {
-            if c.output.is_some() && !c.holds(&values) {
-                return Err(format!("{} failed: got {}", c.text, values[c.slot]));
+            if c.output.is_some() {
+                self.check_postcondition(c, &values)?;
             }
         }
         Ok(values)
     }
 
     fn body(&self, input: Vec<i64>, optimize: bool) -> Result<Vec<Value>, String> {
+        self.body_checked(input, optimize)
+            .map_err(|e| e.to_string())
+    }
+
+    fn body_checked(
+        &self,
+        input: Vec<i64>,
+        optimize: bool,
+    ) -> Result<Vec<Value>, ExecutionFailure> {
         let choices = optimize.then(|| {
             let mut slots = vec![None; self.nodes.len()];
             for site in self.obligations() {
@@ -392,23 +499,51 @@ impl Graph {
                     let Value::Vector(xs) = &values[node.source] else {
                         unreachable!("integer rank input")
                     };
-                    rank.select(xs, true).map(Value::Int)
+                    Op::select_rank(*rank, xs, true)
                 }
                 Op::Indexed(p) if optimize && p.is_distance() => {
                     let Value::Vector(xs) = &values[node.source] else {
                         unreachable!("typed indexed input")
                     };
-                    indexed::distance(xs).map(Value::Int)
+                    indexed::distance(xs)
+                        .map(Value::Int)
+                        .map_err(|e| node.op.arithmetic_failure(e))
                 }
                 Op::Binary(op, rhs) => op
                     .apply(&values[node.source], &values[*rhs], node.ty)
-                    .map_err(|e| format!("{op:?} %{} %{rhs}: {e}", node.source)),
+                    .map_err(|mut e| {
+                        e.message = format!("{op:?} %{} %{rhs}: {e}", node.source);
+                        e
+                    }),
                 op => op.apply(&values[node.source]),
             }
-            .map_err(|e| format!("line {}: {e} (from %{})", node.line, node.source))?;
+            .map_err(|e| self.operation_failure(node, e))?;
             values.push(result);
         }
         Ok(values)
+    }
+
+    fn span(&self, line: usize) -> Option<SourceSpan> {
+        self.source_spans.get(line.checked_sub(1)?).cloned()
+    }
+
+    fn set_source_spans(&mut self, source: &str) {
+        self.source_spans = source
+            .lines()
+            .enumerate()
+            .map(|(line, text)| SourceSpan::line(line + 1, text))
+            .collect();
+    }
+
+    fn operation_failure(&self, node: &Node, mut failure: ExecutionFailure) -> ExecutionFailure {
+        failure.message = format!("line {}: {failure} (from %{})", node.line, node.source);
+        failure.declaration = node
+            .operation_span
+            .clone()
+            .or_else(|| self.span(node.line))
+            .map(Box::new);
+        failure.call = node.call_span.clone().map(Box::new);
+        failure
     }
 }
 

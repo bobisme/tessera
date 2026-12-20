@@ -29,17 +29,27 @@ impl Input {
         }
     }
     pub fn check(self, xs: &[i64]) -> Result<(), String> {
+        self.check_failure(xs).map_err(|e| e.to_string())
+    }
+
+    pub fn check_failure(self, xs: &[i64]) -> Result<(), ExecutionFailure> {
         if let Some(n) = self.len
             && xs.len() != n
         {
-            return Err(format!("expected length {n}, got {}", xs.len()));
+            return Err(ExecutionFailure::new(
+                FailureClass::Precondition,
+                "input",
+                format!("expected length {n}, got {}", xs.len()),
+            )
+            .with_counts("elements", xs.len(), n));
         }
         if let Some((lo, hi)) = self.range
             && xs.iter().any(|x| !(lo..=hi).contains(x))
         {
-            return Err(format!(
-                "expected {} elements in {lo}..{hi}",
-                self.element()
+            return Err(ExecutionFailure::new(
+                FailureClass::Precondition,
+                "input",
+                format!("expected {} elements in {lo}..{hi}", self.element()),
             ));
         }
         Ok(())
@@ -113,7 +123,8 @@ pub(crate) fn parse_calls(
             n => Some(source::natural(n).map_err(|_| "expected n or a fixed length")?),
         },
     };
-    let graph = parser::lower(&format!("{}{body}", "\n".repeat(line)), true, calls)?;
+    let mut graph = parser::lower(&format!("{}{body}", "\n".repeat(line)), true, calls)?;
+    graph.set_source_spans(source);
     let report = infer(&graph, input)?;
     report
         .check(&graph, result.trim())

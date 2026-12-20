@@ -91,6 +91,7 @@ impl State {
                 slot: 0,
                 predicate,
                 text: format!("requires input {predicate}"),
+                line: 0,
             })
         };
         let length = self.dims[0];

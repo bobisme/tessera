@@ -13,21 +13,43 @@ use std::{
 const MAX_FRAME: usize = 4 * 1024 * 1024;
 type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
-struct Error(i32, String);
+struct Error {
+    code: i32,
+    message: String,
+    failure: Option<Box<tessera::ExecutionFailure>>,
+}
 impl Error {
+    fn new(code: i32, message: String) -> Self {
+        Self {
+            code,
+            message,
+            failure: None,
+        }
+    }
+    fn execution(code: i32, failure: tessera::ExecutionFailure) -> Self {
+        Self {
+            code,
+            message: failure.to_string(),
+            failure: Some(Box::new(failure)),
+        }
+    }
     fn params(s: &str) -> Self {
-        Self(-32602, s.into())
+        Self::new(-32602, s.into())
     }
     fn method(s: &str) -> Self {
-        Self(-32601, format!("unknown method: {s}"))
+        Self::new(-32601, format!("unknown method: {s}"))
     }
     fn reply(self, id: &Value) -> Value {
-        json!({"jsonrpc":"2.0","id":id,"error":{"code":self.0,"message":self.1}})
+        let mut error = json!({"code":self.code,"message":self.message});
+        if let Some(failure) = self.failure {
+            error["data"] = json!(failure);
+        }
+        json!({"jsonrpc":"2.0","id":id,"error":error})
     }
 }
 impl From<String> for Error {
     fn from(s: String) -> Self {
-        Self(-32000, s)
+        Self::new(-32000, s)
     }
 }
 fn number(v: &Value, key: &str) -> Result<u64> {
@@ -56,7 +78,7 @@ fn determination(
         .transpose()?;
     let mut claims = def.determination_claims(selection, input.as_deref())?;
     def.check_specification_implementation(&mut claims, project);
-    serde_json::to_value(claims).map_err(|err| Error(-32603, err.to_string()))
+    serde_json::to_value(claims).map_err(|err| Error::new(-32603, err.to_string()))
 }
 
 fn read_frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
@@ -98,7 +120,7 @@ fn send(output: &mut impl Write, msg: &Value) -> io::Result<()> {
 
 fn dispatch(server: &mut lsp::Server, msg: Value, events: &mut Vec<Value>) -> Option<Value> {
     let id = &msg["id"];
-    let invalid = || Error(-32600, "invalid JSON-RPC request".into()).reply(&Value::Null);
+    let invalid = || Error::new(-32600, "invalid JSON-RPC request".into()).reply(&Value::Null);
     let Some(method) = msg["method"].as_str() else {
         return Some(invalid());
     };
@@ -114,9 +136,9 @@ fn dispatch(server: &mut lsp::Server, msg: Value, events: &mut Vec<Value>) -> Op
     };
     if notification {
         if let Err(e) = result
-            && e.0 != -32601
+            && e.code != -32601
         {
-            eprintln!("{method}: {}", e.1);
+            eprintln!("{method}: {}", e.message);
         }
         return None;
     }
@@ -133,7 +155,7 @@ pub fn serve(lsp: bool) -> io::Result<ExitCode> {
     while let Some(data) = read_frame(&mut input)? {
         let mut events = vec![];
         let reply = match serde_json::from_slice(&data) {
-            Err(_) => Some(Error(-32700, "parse error".into()).reply(&Value::Null)),
+            Err(_) => Some(Error::new(-32700, "parse error".into()).reply(&Value::Null)),
             Ok(Value::Array(batch)) if !lsp && !batch.is_empty() => {
                 let mut replies = vec![];
                 for item in batch {

@@ -1,4 +1,4 @@
-use super::{Ty, Value};
+use super::{ExecutionFailure, FailureClass, Ty, Value};
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(super) enum Binary {
@@ -43,6 +43,15 @@ impl Value {
 }
 
 impl Binary {
+    pub(super) fn operation(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Sub => "subtract",
+            Self::Mul => "multiply",
+            Self::Div => "divide",
+        }
+    }
+
     pub(super) fn output(self, a: Ty, b: Ty) -> Result<Ty, String> {
         let types = [a, b];
         if types.contains(&Ty::Counts) {
@@ -60,10 +69,18 @@ impl Binary {
         })
     }
 
-    pub(super) fn apply(self, a: &Value, b: &Value, ty: Ty) -> Result<Value, String> {
+    pub(super) fn apply(self, a: &Value, b: &Value, ty: Ty) -> Result<Value, ExecutionFailure> {
+        let arithmetic = |message: String| {
+            ExecutionFailure::new(FailureClass::Arithmetic, self.operation(), message)
+        };
         let len = match (a.len(), b.len()) {
             (Some(m), Some(n)) if m != n => {
-                return Err(format!("incompatible lengths {m} and {n}"));
+                return Err(ExecutionFailure::new(
+                    FailureClass::Bounds,
+                    self.operation(),
+                    format!("incompatible lengths {m} and {n}"),
+                )
+                .with_counts("elements", n, m));
             }
             (x, y) => x.or(y).unwrap_or(1),
         };
@@ -75,7 +92,7 @@ impl Binary {
                 Self::Mul => x.checked_mul(y),
                 Self::Div => unreachable!("division returns real"),
             }
-            .ok_or_else(|| format!("integer overflow at index {i}"))
+            .ok_or_else(|| arithmetic(format!("integer overflow at index {i}")))
         };
         let real = |i| {
             let (x, y) = (a.real_at(i), b.real_at(i));
@@ -83,9 +100,12 @@ impl Binary {
                 Self::Add => x + y,
                 Self::Sub => x - y,
                 Self::Mul => x * y,
-                Self::Div if y == 0.0 => return Err(format!("division by zero at index {i}")),
+                Self::Div if y == 0.0 => {
+                    return Err(arithmetic(format!("division by zero at index {i}")));
+                }
                 Self::Div => x / y,
             })
+            .map_err(arithmetic)
         };
         Ok(match ty {
             Ty::Int => Value::Int(integer(0)?),

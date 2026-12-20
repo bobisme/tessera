@@ -27,6 +27,15 @@ Use the returned `result.revision` in subsequent requests:
 
 The result contains `fields` as ordered `[name,value]` pairs. Integers, real numbers, vectors and ordered frequency rows use JSON numbers and arrays. Use a client that preserves 64-bit integers. `inspect:true` uses the reference interpreter and adds display strings for each trace slot.
 
+On an execution failure, `error.data` contains `class` and `message`, plus
+`operation`, `target`, `counts`, `declaration`, and `call` where available. Use `class`
+for dispatch: `arithmetic`, `bounds`, `precondition`, `postcondition`,
+`predicate_evaluation` or `unsupported_target`. A false clause and a clause
+whose formula cannot be evaluated have different classes. `resource_limit`
+also applies to the revision limit (`-32004`), with `observed`, `permitted`,
+and `unit` in `counts`. Source spans refer to the revision text: a one-based
+`line` and zero-based half-open UTF-8 byte columns (`start`, `end`).
+
 ## Semantic methods
 
 All methods have the `tessera/` prefix. `revision` refers to an immutable program. For an open editor buffer, substitute `uri` and optionally the expected `version`. URIs never trigger file reads. Programs use the standard `tessera::parse` graph, including the certified pair-distance expression. General indexed and composite report commands remain separate CLI operations.
@@ -41,12 +50,12 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `program` | `spec` to start; `job`, `turn` and `action` to resume | [Resolve intent, certify and optimize](#spike-33-resumable-programming) in a new revision family. |
 | `synthesize` | `spec`, optional `revision`, `strategy` | Return a new root or child with generated `text` and candidate count. Strategies: `joint` (default), `local`, `enumerate`. |
 | `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan and certification state. |
-| `run` | `revision`, `input`, optional `inspect` | Execute with runtime contracts. |
+| `run` | `revision`, `input`, optional `inspect`, optional `target` (`cpu`) | Execute with runtime contracts. |
 | `suggest` | `revision` | Inferred promises, possible requirements and remaining conditions. |
 | `check` | `revision` | Analysis and eligible local Lean claims. Reuse and change counts compare successive `check` requests in this process. |
 | `certify` | `revision`, `scope` | Check a concrete theorem or return evidence already earned for this revision. |
 | `explainInvalidation` | `revision`, `against` (another revision) | Added, retained and removed eligible claims plus any required contract review. Eligibility alone does not establish a proof. |
-| `findCounterexample` | `revision` | Bounded failure search. `found:null` means inconclusive. |
+| `findCounterexample` | `revision` | Bounded failure search. `found:true` includes `input` and structured `failure`; `found:null` means inconclusive. |
 | `comparePlans` | `revision`, `against`, optional `input` | Ranking costs and bounded behavior comparison: `agree`, `different`, `review` or `inconclusive`. Supply an admitted input when built-in samples are too short. |
 | `equivalent` | `revision`, `against`, optional `export:true` | Prove equality of the optimized graph bodies under matching contracts, or return `inconclusive`. |
 | `optimize` | `revision`, optional `objective`, `input`, `maxCandidates`, `budgetMs`, `preserve` | Search for a cheaper equivalent child. Leaves the head unchanged. |

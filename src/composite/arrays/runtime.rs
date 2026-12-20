@@ -5,15 +5,50 @@ type Bindings = BTreeMap<String, usize>;
 type ResultOf<T> = Result<T, String>;
 const LIMIT: usize = 16_777_216;
 
-fn volume(d: &[usize]) -> ResultOf<usize> {
+#[derive(Debug)]
+enum TensorFailure {
+    Overflow,
+    Limit(usize),
+    Arithmetic(String),
+    Bounds(&'static str),
+    Invalid(String),
+}
+
+impl fmt::Display for TensorFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Overflow | Self::Limit(_) => f.write_str("array exceeds element limit"),
+            Self::Arithmetic(message) | Self::Invalid(message) => f.write_str(message),
+            Self::Bounds(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<String> for TensorFailure {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl From<&str> for TensorFailure {
+    fn from(message: &str) -> Self {
+        Self::from(message.to_owned())
+    }
+}
+
+fn volume_checked(d: &[usize]) -> Result<usize, TensorFailure> {
     let mut n = 1usize;
     for &k in d {
-        n = n
-            .checked_mul(k.max(1))
-            .filter(|&v| v <= LIMIT)
-            .ok_or("array exceeds element limit")?;
+        n = n.checked_mul(k.max(1)).ok_or(TensorFailure::Overflow)?;
+        if n > LIMIT {
+            return Err(TensorFailure::Limit(n));
+        }
     }
     Ok(if d.contains(&0) { 0 } else { n })
+}
+
+fn volume(d: &[usize]) -> ResultOf<usize> {
+    volume_checked(d).map_err(|failure| failure.to_string())
 }
 
 fn resolve(axes: &[&str], env: &Bindings) -> ResultOf<Vec<usize>> {
@@ -27,17 +62,26 @@ fn resolve(axes: &[&str], env: &Bindings) -> ResultOf<Vec<usize>> {
         .collect()
 }
 
+#[allow(dead_code)] // Called by generated code.
 fn bind(inputs: &[&[&str]], count: usize, bindings: &str) -> ResultOf<Bindings> {
+    bind_checked(inputs, count, bindings).map_err(|failure| failure.to_string())
+}
+
+fn bind_checked(
+    inputs: &[&[&str]],
+    count: usize,
+    bindings: &str,
+) -> Result<Bindings, TensorFailure> {
     let mut env = Bindings::new();
     if !bindings.is_empty() {
         for pair in bindings.split(',') {
             let (k, v) = pair.split_once('=').ok_or("expected --dims m=2,n=3")?;
             if k.parse::<usize>().is_ok() || !inputs.iter().any(|d| d.contains(&k)) {
-                return Err(format!("unknown dimension {k}"));
+                return Err(format!("unknown dimension {k}").into());
             }
             let v = v.parse().map_err(|_| format!("invalid dimension {k}"))?;
             if env.insert(k.to_owned(), v).is_some() {
-                return Err(format!("duplicate dimension {k}"));
+                return Err(format!("duplicate dimension {k}").into());
             }
         }
     }
@@ -59,23 +103,23 @@ fn bind(inputs: &[&[&str]], count: usize, bindings: &str) -> ResultOf<Bindings> 
                 variable = true;
             }
         }
-        let n = volume(&known)?;
+        let n = volume_checked(&known)?;
         if variable { coeff += n } else { fixed += n }
     }
     if let Some(s) = missing {
         if coeff == 0 {
-            return Err(format!("ambiguous empty shape: supply --dims {s}=..."));
+            return Err(format!("ambiguous empty shape: supply --dims {s}=...").into());
         }
         if count < fixed || !(count - fixed).is_multiple_of(coeff) {
-            return Err(format!("input length {count} cannot satisfy dimension {s}"));
+            return Err(format!("input length {count} cannot satisfy dimension {s}").into());
         }
         env.insert(s.to_string(), (count - fixed) / coeff);
     }
-    let expected = inputs
-        .iter()
-        .try_fold(0usize, |n, d| volume(&resolve(d, &env)?).map(|k| n + k))?;
+    let expected = inputs.iter().try_fold(0usize, |n, d| {
+        volume_checked(&resolve(d, &env)?).map(|k| n + k)
+    })?;
     if count != expected {
-        return Err(format!("expected {expected} elements, got {count}"));
+        return Err(format!("expected {expected} elements, got {count}").into());
     }
     Ok(env)
 }
@@ -508,7 +552,12 @@ impl<T: Element> Tensor<T> {
         Self::new(vec![], vec![T::from_length(self.shape[0])])
     }
 
+    #[allow(dead_code)] // Called by generated code.
     fn unary(&self, op: &str) -> ResultOf<Self> {
+        self.unary_checked(op).map_err(|e| e.to_string())
+    }
+
+    fn unary_checked(&self, op: &str) -> Result<Self, TensorFailure> {
         let vals = self.values().map(|v| match op {
             "exp" => finite(v.real().exp()).map(T::from_real),
             "sqrt" => v.root(),
@@ -516,13 +565,17 @@ impl<T: Element> Tensor<T> {
             "sign" => Some(v.signum()),
             _ => unreachable!(),
         });
-        Self::new(
+        Ok(Self::new(
             self.shape.clone(),
             vals.collect::<Option<_>>()
-                .ok_or_else(|| format!("{op} overflow or invalid argument"))?,
-        )
+                .ok_or_else(|| TensorFailure::Arithmetic(format!("{op} overflow or invalid argument")))?,
+        )?)
     }
     fn binary(&self, r: &Self, op: &str) -> ResultOf<Self> {
+        self.binary_checked(r, op).map_err(|e| e.to_string())
+    }
+
+    fn binary_checked(&self, r: &Self, op: &str) -> Result<Self, TensorFailure> {
         let rank = self.shape.len().max(r.shape.len());
         let mut d = vec![1; rank];
         let mut views = [self.clone(), r.clone()];
@@ -535,14 +588,14 @@ impl<T: Element> Tensor<T> {
                 }
                 let i = j + pad;
                 if d[i] != 1 && d[i] != k {
-                    return Err("broadcast mismatch".into());
+                    return Err(TensorFailure::Bounds("broadcast mismatch"));
                 }
                 d[i] = k;
                 steps[i] = v.strides[j];
             }
             v.strides = steps;
         }
-        let n = volume(&d)?;
+        let n = volume_checked(&d)?;
         let dense = views
             .each_ref()
             .map(|v| v.shape == d && v.strides == strides(&d));
@@ -560,18 +613,23 @@ impl<T: Element> Tensor<T> {
                 _ => unreachable!(),
             }
         });
-        Self::new(
+        Ok(Self::new(
             d,
             vals.collect::<Option<_>>()
-                .ok_or("elementwise overflow or division by zero")?,
-        )
+                .ok_or_else(|| TensorFailure::Arithmetic("elementwise overflow or division by zero".into()))?,
+        )?)
     }
+    #[allow(dead_code)] // Called by generated code.
     fn sum(&self) -> ResultOf<Self> {
+        self.sum_checked().map_err(|e| e.to_string())
+    }
+
+    fn sum_checked(&self) -> Result<Self, TensorFailure> {
         let s = self
             .values()
             .try_fold(T::default(), T::checked_add)
-            .ok_or("sum overflow")?;
-        Self::new(vec![], vec![s])
+            .ok_or_else(|| TensorFailure::Arithmetic("sum overflow".into()))?;
+        Ok(Self::new(vec![], vec![s])?)
     }
     fn reduce(&self, axis: usize, fast: bool) -> ResultOf<Self> {
         let mut d = self.shape.clone();

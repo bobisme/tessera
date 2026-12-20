@@ -2,7 +2,9 @@ use super::{Error, Result, edits, number, text};
 use crate::worker::LeanBackend;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use tessera::{Graph, Library, Safety, Specification, verification::Session};
+use tessera::{
+    ExecutionFailure, FailureClass, Graph, Library, Safety, Specification, verification::Session,
+};
 mod optimize;
 mod program;
 mod refine;
@@ -66,7 +68,7 @@ impl Revision {
                     .map(|_| ())
                     .map_err(|e| e.to_string())
             };
-            verdict.map_err(|message| Error(-32010, message))?;
+            verdict.map_err(|message| Error::new(-32010, message))?;
             self.graph_checked = true;
             self.contract_checked = scope != "graph";
         }
@@ -104,7 +106,7 @@ impl Engine {
     pub fn get(&self, id: u64) -> Result<&Revision> {
         self.revisions
             .get(&id)
-            .ok_or_else(|| Error(-32001, format!("unknown revision {id}")))
+            .ok_or_else(|| Error::new(-32001, format!("unknown revision {id}")))
     }
 
     pub fn same_family(&self, a: u64, b: u64) -> Result<bool> {
@@ -129,10 +131,16 @@ impl Engine {
         mut graph: Graph,
         scope: Option<&str>,
     ) -> Result<u64> {
-        if self.revisions.len() >= 1024 {
-            return Err(Error(
+        const MAX_REVISIONS: usize = 1024;
+        if self.revisions.len() >= MAX_REVISIONS {
+            return Err(Error::execution(
                 -32004,
-                "revision limit reached; release unused revisions".into(),
+                ExecutionFailure::new(
+                    FailureClass::ResourceLimit,
+                    "open_revision",
+                    "revision limit reached; release unused revisions",
+                )
+                .with_counts("revisions", self.revisions.len() + 1, MAX_REVISIONS),
             ));
         }
         let id = self.next;
@@ -207,7 +215,7 @@ impl Engine {
             let Some(deps) = self
                 .kernel
                 .certify_pair(&body)
-                .map_err(|e| Error(-32010, e.to_string()))?
+                .map_err(|e| Error::new(-32010, e.to_string()))?
             else {
                 return Ok(unknown("symbolic equivalence was not established".into()));
             };
@@ -338,22 +346,37 @@ impl Engine {
                 Ok(info)
             }
             "tessera/run" => {
+                if p.get("target").is_some() {
+                    let target = text(p, "target")?;
+                    if target != "cpu" {
+                        return Err(Error::execution(
+                            -32000,
+                            ExecutionFailure::unsupported_target(
+                                "run",
+                                target,
+                                format!("unsupported service execution target: {target}"),
+                            ),
+                        ));
+                    }
+                }
                 let xs = input(&p["input"])?;
                 let inspect = match p.get("inspect") {
                     None => false,
                     Some(Value::Bool(b)) => *b,
                     _ => return Err(Error::params("expected boolean inspect")),
                 };
-                let out = graph.run_with(xs, inspect, |field| {
-                    use tessera::Value::*;
-                    match field {
-                        Int(n) => json!(n),
-                        Real(n) => json!(n),
-                        Vector(xs) => json!(xs),
-                        Reals(xs) => json!(xs),
-                        Counts(rows) => json!(rows),
-                    }
-                })?;
+                let out = graph
+                    .run_with_failure(xs, inspect, |field| {
+                        use tessera::Value::*;
+                        match field {
+                            Int(n) => json!(n),
+                            Real(n) => json!(n),
+                            Vector(xs) => json!(xs),
+                            Reals(xs) => json!(xs),
+                            Counts(rows) => json!(rows),
+                        }
+                    })
+                    .map_err(|failure| Error::execution(-32000, failure))?;
                 let trace = out
                     .trace
                     .iter()
@@ -382,7 +405,7 @@ impl Engine {
                 let report = self
                     .claims
                     .check(&self.revisions[&id].graph)
-                    .map_err(|e| Error(-32010, e))?;
+                    .map_err(|e| Error::new(-32010, e))?;
                 Ok(
                     json!({"revision":id,"checkSequence":report.revision,"checked":report.checked,
                     "safety":format!("{:?}",a.safety),"unresolved":a.unresolved,"guards":a.guards,
@@ -392,12 +415,17 @@ impl Engine {
                 )
             }
             "tessera/findCounterexample" => {
-                let (found, message) = match graph.find_failure() {
-                    Ok(s) => (Some(false), s),
-                    Err(s) if s.starts_with("Failure witness:") => (Some(true), s),
-                    Err(s) => (None, s),
+                use tessera::FailureSearch::*;
+                let outcome = graph.search_failure();
+                let message = outcome.to_string();
+                let result = match outcome {
+                    Witness { input, failure } => json!({
+                        "found":true,"input":input,"failure":failure,"bounded":true,"message":message
+                    }),
+                    NoFailure { .. } => json!({"found":false,"bounded":true,"message":message}),
+                    NoAdmittedInputs => json!({"found":null,"bounded":true,"message":message}),
                 };
-                Ok(json!({"bounded":true,"found":found,"message":message}))
+                Ok(result)
             }
             "tessera/explainInvalidation" => {
                 let old = &self.get(number(p, "against")?)?.graph;
@@ -427,22 +455,23 @@ impl Engine {
                     json!({"fullRankings":c.full,"boundedEntries":c.bounded_entries,"rewrites":g.obligations().len()})
                 };
                 let sample = p.get("input").map(input).transpose()?;
-                let result = graph.compare(old, sample.as_deref());
+                use tessera::ComparisonFailure::*;
+                let result = graph.compare_checked(old, sample.as_deref());
                 let status = match &result {
                     Ok(_) => "agree",
-                    Err(e) if e.starts_with("Counterexample:") => "different",
-                    Err(e) if e.starts_with("Comparison inconclusive:") => "inconclusive",
-                    Err(_) => "review",
+                    Err(Different(_)) => "different",
+                    Err(Inconclusive(_)) => "inconclusive",
+                    Err(Review(_)) => "review",
                 };
                 Ok(
-                    json!({"bounded":true,"status":status,"passed":result.is_ok(),"message":result.unwrap_or_else(|s|s),
+                    json!({"bounded":true,"status":status,"passed":result.is_ok(),"message":result.unwrap_or_else(|e|e.to_string()),
                     "candidate":cost(graph),"reference":cost(old)}),
                 )
             }
             "tessera/promote" => {
                 let head = self.heads[&r.root];
                 if head != number(p, "expectedHead")? {
-                    return Err(Error(
+                    return Err(Error::new(
                         -32003,
                         format!("stale head; current revision {head}"),
                     ));
@@ -456,7 +485,7 @@ impl Engine {
                     || analysis.safety == Safety::Impossible
                     || analysis.unresolved != 0
                 {
-                    return Err(Error(
+                    return Err(Error::new(
                         -32010,
                         "promotion requires certification covering the candidate's guarantees"
                             .into(),
@@ -468,7 +497,7 @@ impl Engine {
                     Some(v) if v == "equivalent" => {
                         let evidence = self.equivalent(id, head, false)?;
                         if evidence["status"] != "equivalent" {
-                            return Err(Error(
+                            return Err(Error::new(
                                 -32010,
                                 format!("equivalence required: {}", evidence["reason"]),
                             ));

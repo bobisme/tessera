@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-81j","command_id":"batch-3c59a8aa3596adf060f0b90096dc9d7d.source-1","extract_text":true,"paths":["target/reuse-check.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"reuse-check.txt","verification_limits":[]}}

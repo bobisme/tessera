@@ -1,0 +1,2 @@
+Lean 4.36.0 tests/service.rs session_round_trips failed at line 576: sharedNodes >= 2.
+The preceding selectionCertified assertion passed.

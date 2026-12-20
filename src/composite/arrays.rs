@@ -1,8 +1,32 @@
 //! Rank-aware elaboration of the pipeline graph. A symbol names one extent
 //! everywhere in a signature, including separate operands and helper calls.
 use super::*;
+use crate::{ExecutionFailure, FailureClass};
 use stages::Stage;
 include!("arrays/runtime.rs");
+
+impl TensorFailure {
+    fn execution(self, operation: &str) -> ExecutionFailure {
+        match self {
+            Self::Overflow => ExecutionFailure::new(
+                FailureClass::Arithmetic,
+                operation,
+                "array element count overflow",
+            ),
+            Self::Limit(count) => {
+                ExecutionFailure::new(FailureClass::ResourceLimit, operation, self.to_string())
+                    .with_counts("elements", count, LIMIT)
+            }
+            Self::Arithmetic(message) => {
+                ExecutionFailure::new(FailureClass::Arithmetic, operation, message)
+            }
+            Self::Bounds(message) => {
+                ExecutionFailure::new(FailureClass::Bounds, operation, message)
+            }
+            Self::Invalid(message) => message.into(),
+        }
+    }
+}
 include!("arrays/reverse.rs");
 mod gpu;
 type Shape = Vec<String>;
@@ -40,6 +64,8 @@ struct Step {
     src: usize,
     op: ArrayOp,
     line: usize,
+    origin: Option<crate::SourceSpan>,
+    call: Option<crate::SourceSpan>,
 }
 impl Step {
     fn rule(&self) -> Rule<'_> {
@@ -72,6 +98,7 @@ pub(super) struct Plan {
     steps: Vec<Step>,
     slots: Vec<Shape>,
     outputs: Vec<(String, usize)>,
+    signature: Option<crate::SourceSpan>,
 }
 pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(_, _, sig)| {
@@ -432,11 +459,12 @@ impl Plan {
         {
             return Err("signature must name the entry function".into());
         }
-        let (graph, ops) = parser::lower_graph(
+        let (mut graph, ops) = parser::lower_graph(
             &format!("{}{body}", "\n".repeat(line)),
             true,
             Some(inputs.len()),
         )?;
+        graph.set_source_spans(source);
         let mut slots = vec![inputs[0].shape.clone()];
         let mut steps = vec![];
         let mut differentiated = vec![false];
@@ -478,6 +506,11 @@ impl Plan {
                 src: node.source,
                 op,
                 line: node.line,
+                origin: node
+                    .operation_span
+                    .clone()
+                    .or_else(|| graph.span(node.line)),
+                call: node.call_span.clone(),
             });
             let rule = steps.last().unwrap().rule();
             differentiated.push(
@@ -543,6 +576,7 @@ impl Plan {
                 ));
             }
         }
+        let signature = graph.span(line);
         Ok((
             graph,
             Self {
@@ -550,6 +584,7 @@ impl Plan {
                 steps,
                 slots,
                 outputs,
+                signature,
             },
         ))
     }
@@ -704,6 +739,17 @@ impl Plan {
         fast: bool,
         trace: bool,
     ) -> Result<String, String> {
+        self.evaluate_checked(xs, dims, fast, trace)
+            .map_err(|e| e.to_string())
+    }
+
+    fn evaluate_checked<T: Element>(
+        &self,
+        xs: &[T],
+        dims: &str,
+        fast: bool,
+        trace: bool,
+    ) -> Result<String, ExecutionFailure> {
         let (slots, mut out) = self.execute_slots(xs, dims, fast, trace)?;
         let fields = self
             .outputs
@@ -719,7 +765,7 @@ impl Plan {
         dims: &str,
         fast: bool,
         trace: bool,
-    ) -> ResultOf<(Vec<Tensor<T>>, String)> {
+    ) -> Result<(Vec<Tensor<T>>, String), ExecutionFailure> {
         if self.inputs[0].real != (T::NAME != "Int") || self.inputs[0].single != (T::NAME == "F32")
         {
             return Err("array input element type mismatch".into());
@@ -732,11 +778,16 @@ impl Plan {
             .iter()
             .map(|i| refs(&i.shape))
             .collect::<Vec<_>>();
-        let env = bind(
+        let env = bind_checked(
             &axes.iter().map(Vec::as_slice).collect::<Vec<_>>(),
             xs.len(),
             dims,
-        )?;
+        )
+        .map_err(|error| {
+            let mut failure = error.execution("input_shape");
+            failure.declaration = self.signature.clone().map(Box::new);
+            failure
+        })?;
         let mut pos = 0;
         let mut input =
             |i: usize| Tensor::input(xs, &mut pos, &axes[i], &env, self.inputs[i].range);
@@ -748,7 +799,7 @@ impl Plan {
         }
         for step in &self.steps {
             let x = &slots[step.src];
-            let v = match &step.op {
+            let result = match &step.op {
                 Grad(loss) => {
                     let adj = match gradients.entry(*loss) {
                         std::collections::btree_map::Entry::Vacant(e) => e.insert(reverse(
@@ -760,30 +811,46 @@ impl Plan {
                         )?),
                         std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                     };
-                    adj.get(step.src, x)
+                    adj.get(step.src, x).map_err(Into::into)
                 }
-                Argument(i) => input(*i),
-                Embedding(i) => x.embedding(&slots[*i]),
-                CrossEntropy(i) => x.row_loss(Some(&slots[*i])),
-                Causal => x.row_loss(None),
-                Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
-                Normalize(i, layer) => x.normalize(*i, *layer),
-                Attention(k, v) => x.attention(&slots[*k], &slots[*v], fast),
-                Contract(labels, out, b) => {
-                    x.contract(b.map(|i| &slots[i]), &refs(labels), out, fast)
-                }
-                Swap(a, b) => x.swap(*a, *b, fast),
-                Reduce(k) => x.reduce(*k, fast),
-                Matmul(b) => x.matmul(&slots[*b], fast),
-                Binary(op, b) => x.binary(&slots[*b], op),
-                Unary(op) => x.unary(op),
-                Sum => x.sum(),
-                Length => x.length(),
-                Flatten => x.reshape(vec![x.data.len()]),
-                Reshape(d) => x.reshape_named(&refs(d), &env),
+                Argument(i) => input(*i).map_err(Into::into),
+                Embedding(i) => x.embedding(&slots[*i]).map_err(Into::into),
+                CrossEntropy(i) => x.row_loss(Some(&slots[*i])).map_err(Into::into),
+                Causal => x.row_loss(None).map_err(Into::into),
+                Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]).map_err(Into::into),
+                Normalize(i, layer) => x.normalize(*i, *layer).map_err(Into::into),
+                Attention(k, v) => x
+                    .attention(&slots[*k], &slots[*v], fast)
+                    .map_err(Into::into),
+                Contract(labels, out, b) => x
+                    .contract(b.map(|i| &slots[i]), &refs(labels), out, fast)
+                    .map_err(Into::into),
+                Swap(a, b) => x.swap(*a, *b, fast).map_err(Into::into),
+                Reduce(k) => x.reduce(*k, fast).map_err(Into::into),
+                Matmul(b) => x.matmul(&slots[*b], fast).map_err(Into::into),
+                Binary(op, b) => x.binary_checked(&slots[*b], op).map_err(|e| {
+                    let operation = match *op {
+                        "+" => "add",
+                        "-" => "subtract",
+                        "*" => "multiply",
+                        "/" => "divide",
+                        _ => unreachable!(),
+                    };
+                    e.execution(operation)
+                }),
+                Unary(op) => x.unary_checked(op).map_err(|e| e.execution(op)),
+                Sum => x.sum_checked().map_err(|e| e.execution("sum")),
+                Length => x.length().map_err(Into::into),
+                Flatten => x.reshape(vec![x.data.len()]).map_err(Into::into),
+                Reshape(d) => x.reshape_named(&refs(d), &env).map_err(Into::into),
                 Transpose => unreachable!(),
-            }
-            .map_err(|e| format!("line {}: {e}", step.line))?;
+            };
+            let v = result.map_err(|mut e: ExecutionFailure| {
+                e.message = format!("line {}: {e}", step.line);
+                e.declaration = step.origin.clone().map(Box::new);
+                e.call = step.call.clone().map(Box::new);
+                e
+            })?;
             if trace {
                 writeln!(out, "%{} : {}{:?} = {v}", slots.len(), T::NAME, v.shape).unwrap()
             }
@@ -930,7 +997,9 @@ impl Program {
     /// Return numeric fields in declaration order, without text formatting.
     pub fn real_outputs(&self, xs: &[f64], dims: &str) -> Result<Vec<RealOutput>, String> {
         let p = self.real_plan()?;
-        let (slots, _) = p.execute_slots(xs, dims, true, false)?;
+        let (slots, _) = p
+            .execute_slots(xs, dims, true, false)
+            .map_err(|e| e.to_string())?;
         Ok(p.outputs
             .iter()
             .map(|(name, id)| {
@@ -954,6 +1023,38 @@ impl Program {
     }
     pub fn inspect_real(&self, xs: &[f64], dims: &str) -> Result<String, String> {
         self.real_plan()?.evaluate(xs, dims, false, true)
+    }
+
+    pub fn run_f32_with_failure(
+        &self,
+        xs: &[f32],
+        dims: &str,
+        inspect: bool,
+    ) -> Result<String, ExecutionFailure> {
+        self.real_plan()?
+            .evaluate_checked(xs, dims, !inspect, inspect)
+    }
+
+    pub fn run_real_with_failure(
+        &self,
+        xs: &[f64],
+        dims: &str,
+        inspect: bool,
+    ) -> Result<String, ExecutionFailure> {
+        self.real_plan()?
+            .evaluate_checked(xs, dims, !inspect, inspect)
+    }
+
+    pub fn run_dims_with_failure(
+        &self,
+        xs: &[i64],
+        dims: &str,
+        inspect: bool,
+    ) -> Result<String, ExecutionFailure> {
+        self.arrays
+            .as_ref()
+            .ok_or("--dims requires an array signature")?
+            .evaluate_checked(xs, dims, !inspect, inspect)
     }
     fn real_plan(&self) -> Result<&Plan, String> {
         self.arrays

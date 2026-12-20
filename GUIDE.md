@@ -11,6 +11,15 @@ cargo run -- inspect examples/day1.tes examples/day1.txt
 cargo test
 ```
 
+Add `--json` to `run`, `inspect` or `build` to receive a JSON failure object
+on the last stderr line, with a nonzero exit status. Successful output keeps its usual
+format. Use `class` for decisions and `message` for display. The object can
+include an `operation`, `target`, `counts` (`unit`, `observed`, `permitted`), and source
+spans. `declaration` points to the failed clause or operation; `call` points
+to the inlined helper invocation when available. Spans use one-based `line`
+and zero-based half-open UTF-8 byte columns (`start`, `end`).
+Standalone binaries emitted by `build` retain their current diagnostics.
+
 The [ergonomics corpus](corpus/README.md) lists 24 tasks and the edge cases driving the next additions.
 
 The [frozen performance corpus](performance/frozen/README.md) pairs 50 short
