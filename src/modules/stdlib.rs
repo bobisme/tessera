@@ -25,12 +25,24 @@ pub(super) fn package() -> Package {
 pub fn source(path: &Path) -> Option<&'static str> {
     match path.strip_prefix(root()).ok()?.to_str()? {
         "lib.tes" => Some(include_str!("../../stdlib/1/lib.tes")),
+        "fs.tes" => Some(include_str!("../../stdlib/1/fs.tes")),
+        "io.tes" => Some(include_str!("../../stdlib/1/io.tes")),
         "array.tes" => Some(include_str!("../../stdlib/1/array.tes")),
         "array/reductions.tes" => Some(include_str!("../../stdlib/1/array/reductions.tes")),
         "math.tes" => Some(include_str!("../../stdlib/1/math.tes")),
         "math/numeric.tes" => Some(include_str!("../../stdlib/1/math/numeric.tes")),
         "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
         "test.tes" => Some(include_str!("../../stdlib/1/test.tes")),
+        _ => None,
+    }
+}
+
+/// Only toolchain-owned host declarations can introduce operational effects.
+/// Their bodies remain holes until a backend supports provider dispatch.
+pub(super) fn host_effect(file: &Path, name: &str) -> Option<&'static str> {
+    match (file.strip_prefix(root()).ok()?.to_str()?, name) {
+        ("fs.tes", "readText") => Some("fs.read"),
+        ("io.tes", "print") => Some("io.stdout"),
         _ => None,
     }
 }

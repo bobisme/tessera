@@ -1,0 +1,2 @@
+## Read a file as UTF-8. Requires a filesystem provider.
+pub readText(path) ← ?

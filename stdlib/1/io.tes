@@ -1,0 +1,2 @@
+## Write a line to standard output. Requires a console provider.
+pub print(text) ← ?

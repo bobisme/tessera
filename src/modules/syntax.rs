@@ -16,7 +16,7 @@ pub fn has_interface(text: &str) -> bool {
     for t in scan.tokens {
         let value = &text[t.span];
         let first = prev.is_none_or(|(line, _)| line != t.line);
-        if first && matches!(value, "pub" | "use" | "spec" | "type" | "←")
+        if first && matches!(value, "pub" | "use" | "effects" | "spec" | "type" | "←")
             || !first
                 && matches!(
                     (prev.map(|(_, s)| s), value),
@@ -79,6 +79,9 @@ pub struct Definition {
     pub parameters: Option<Vec<Fragment>>,
     pub docs: Vec<Fragment>,
     pub signature: Vec<Fragment>,
+    /// None infers the bound; an explicit empty suite requires purity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Vec<Fragment>>,
     pub spec: Option<Fragment>,
     pub clauses: Vec<Fragment>,
     pub arrow: Fragment,
@@ -231,6 +234,7 @@ fn definition(
     let name = head.name()?;
     let parameters = head.parameters()?;
     let mut signature = vec![];
+    let mut effects = None;
     let mut spec = None;
     let mut clauses = vec![];
     let mut lines = suite.iter().copied().peekable();
@@ -255,6 +259,31 @@ fn definition(
             }
             if line.rest.starts_with('←') {
                 break;
+            }
+            if line.rest == "effects" {
+                if effects.is_some() {
+                    return Err(line.error("duplicate effects bound"));
+                }
+                let mut names = Vec::new();
+                let mut seen = std::collections::BTreeSet::new();
+                let mut indent = None;
+                while let Some(effect) = lines.next_if(|l| l.column > base) {
+                    if *indent.get_or_insert(effect.column) != effect.column {
+                        return Err(effect.error("effect names must align"));
+                    }
+                    if !effect.rest.split('.').all(identifier) {
+                        return Err(effect.error("expected a dotted effect name"));
+                    }
+                    if !seen.insert(effect.rest) {
+                        return Err(effect.error("duplicate effect name"));
+                    }
+                    names.push(effect.finish());
+                }
+                effects = Some(names);
+                line = lines
+                    .next()
+                    .ok_or_else(|| line.error("expected '←' after effects"))?;
+                continue;
             }
             if line.rest == "spec" {
                 spec = Some(line.finish());
@@ -283,6 +312,9 @@ fn definition(
                     return Err(line.error("'←' must align with spec"));
                 }
                 break;
+            }
+            if effects.is_some() {
+                return Err(line.error("expected spec or '←' after effects"));
             }
             let leading = if signature.is_empty() {
                 line.rest.starts_with(':')
@@ -349,6 +381,7 @@ fn definition(
         parameters,
         docs,
         signature,
+        effects,
         spec,
         clauses,
         arrow,
@@ -498,6 +531,7 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
                 parameters: None,
                 docs: std::mem::take(&mut docs),
                 signature: vec![],
+                effects: None,
                 spec: None,
                 clauses: vec![],
                 arrow,

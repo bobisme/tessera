@@ -18,6 +18,158 @@ fn cli(cwd: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 #[test]
+fn effects_suites_preserve_order_and_empty_bounds_across_formatting() {
+    let text = "pub total(xs)\n  : Vec Int n → Int\n  effects\n  spec\n    requires length xs ≥ 1\n  ← sum xs\n";
+    let formatted = tessera::format::format(text).unwrap();
+    for source in [text, &formatted] {
+        assert!(tessera::syntax_tree::parse(source).problems.is_empty());
+        let module = tessera::modules::parse("example.tes", source).unwrap();
+        let def = &module.definitions[0];
+        assert_eq!(def.effects.as_deref(), Some([].as_slice()));
+        assert_eq!(def.clauses.len(), 1);
+    }
+    for suite in [
+        "  effects\n  effects",
+        "  effects\n    fs.read\n    fs.read",
+        "  effects\n    fs..read",
+        "  effects\n    fs.read\n      io.stdout",
+        "  effects\n  : Vec Int n → Int",
+        "  spec\n    requires length xs ≥ 1\n  effects",
+        "  effects fs.read",
+    ] {
+        let source = format!("pub f(xs)\n{suite}\n  ← xs\n");
+        assert!(
+            tessera::modules::parse("example.tes", &source).is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn effects_follow_resolved_imports_branches_and_callbacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("worker.tes"),
+        "use std.fs (readText as fetch)\n\
+         use std.io (print)\n\
+         pub load(enabled, path) ← if enabled then fetch(path) else print(path)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.tes"),
+        "use worker as w\nuse std.io (print as emit)\n\
+         flag(path) ←\n  message ← emit(path)\n  true\n\
+         pub direct(path) ← w.load(false, path)\n\
+         pub deferred(flag) ← w.load(flag)\n\
+         pub capture(path) ← w.load(flag(path))\n\
+         pub batch(paths) ← paths → map(w.load(true))\n\
+         pub apply(callback, value) ← callback(value)\n\
+         pub composed(path) ← apply(w.load(true), path)\n\
+         pub shadow(w, path) ← w(path)\n\
+         pub pureCall(path) ← shadow(x ↦ x, path)\n\
+         pub numeric(x) ← quotient(x, 2)\n\
+         pub diagonal(x) ← einsum[ii→i](x)\n",
+    )
+    .unwrap();
+    let exports = cli(root, &["exports", "app.tes", "--json"]).unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&exports).unwrap();
+    let lookup = |name| &rows.iter().find(|r| r["name"] == name).unwrap()["effects"];
+    let expected = serde_json::json!(["fs.read", "io.stdout"]);
+    assert_eq!(lookup("direct")["inferred"], expected);
+    assert!(lookup("direct")["declared"].is_null());
+    assert_eq!(lookup("batch")["inferred"], expected);
+    assert_eq!(lookup("composed")["inferred"], expected);
+    assert_eq!(
+        lookup("apply")["callback_variables"],
+        serde_json::json!(["callback"])
+    );
+    assert_eq!(lookup("deferred")["inferred"], serde_json::json!([]));
+    assert_eq!(
+        lookup("capture")["inferred"],
+        serde_json::json!(["io.stdout"])
+    );
+    assert_eq!(lookup("pureCall")["inferred"], serde_json::json!([]));
+    assert_eq!(lookup("pureCall")["unresolved_callback"], false);
+    assert_eq!(lookup("numeric")["inferred"], serde_json::json!([]));
+    assert_eq!(
+        lookup("numeric")["checked_failures"],
+        serde_json::json!(["arithmetic"])
+    );
+    assert_eq!(lookup("diagonal")["inferred"], serde_json::json!([]));
+    assert_eq!(lookup("diagonal")["unresolved_callback"], false);
+    let effects = cli(root, &["effects", "app.tes"]).unwrap();
+    assert!(effects.contains("Inferred effects: {fs.read, io.stdout}"));
+    assert!(effects.contains("Declared effects: none"));
+}
+
+#[test]
+fn impure_predicates_report_the_call_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("worker.tes"),
+        "use std.fs (readText as fetch)\n\
+         pub probe(path) ← fetch(path)\n",
+    )
+    .unwrap();
+    let imports = "use worker (probe as p)\nrelay(path) ← p(path)\n";
+    fs::write(
+        root.join("app.tes"),
+        format!("{imports}pub check(path)\n  spec\n    requires relay(path)\n  ← path\n"),
+    )
+    .unwrap();
+    let error = cli(root, &["effects", "app.tes"]).unwrap_err();
+    for want in [
+        "contract predicate must be pure",
+        "app.tes:5:14",
+        "relay",
+        "p at",
+        "fetch at",
+        "fs.read",
+        "worker.tes:2",
+    ] {
+        assert!(error.contains(want), "missing {want} in {error}");
+    }
+}
+
+#[test]
+fn effects_bounds_are_upper_bounds_and_checked_failures_are_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let read = "use std.fs (readText as fetch)\nrelay(path) ← fetch(path)\n";
+    fs::write(
+        root.join("app.tes"),
+        format!("{read}pub load(path)\n  effects\n  ← relay(path)\n"),
+    )
+    .unwrap();
+    let error = cli(root, &["effects", "app.tes"]).unwrap_err();
+    for want in [
+        "effects bound",
+        "app.tes:3:5",
+        "relay at",
+        "fetch at",
+        "fs.read",
+    ] {
+        assert!(error.contains(want), "missing {want} in {error}");
+    }
+    fs::write(
+        root.join("app.tes"),
+        format!(
+            "{read}pub load(path)\n  effects\n    fs.read\n    io.stdout\n  ← relay(path)\n\
+             pub half(x)\n  effects\n  ← quotient(x, 2)\n"
+        ),
+    )
+    .unwrap();
+    let effects = cli(root, &["effects", "app.tes"]).unwrap();
+    assert!(effects.contains("Declared effects: {}"));
+    assert!(
+        effects.contains("Inferred effects: {fs.read}\n  Declared effects: {fs.read, io.stdout}")
+    );
+    assert!(effects.contains("Checked failures: {arithmetic}"));
+}
+
+#[test]
 fn check_reports_identifier_warnings_and_rejects_invalid_source() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("unicode.tes");

@@ -1207,6 +1207,37 @@ fn editor_reports_lexical_problems_and_accepts_module_syntax() {
 }
 
 #[test]
+fn hover_shows_effects_for_local_and_imported_definitions() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.tes");
+    let app =
+        "use std.fs (readText as fetch)\npub load(path)\n  effects\n    fs.read\n  ← fetch(path)\n";
+    std::fs::write(&entry, app).unwrap();
+    let uri = format!("file://{}", entry.display());
+    let mut client = Client::start("lsp", false);
+    client.call("initialize", json!({"capabilities":{}}));
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":app}}),
+    );
+    client.read();
+    for (line, character, bound) in [(1, 5, "{fs.read}"), (4, 5, "none")] {
+        let hover = client.call(
+            "textDocument/hover",
+            json!({"textDocument":{"uri":uri},"position":{"line":line,"character":character}}),
+        );
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(value.contains("Inferred effects: {fs.read}"), "{value}");
+        assert!(
+            value.contains(&format!("Declared effects: {bound}")),
+            "{value}"
+        );
+    }
+    client.finish();
+}
+
+#[test]
 fn editor_completes_scope_imports_and_module_exports() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -74,6 +74,13 @@ impl Definition {
     /// Resolve declaration-local operands before asking a particular backend
     /// to interpret the predicate. Predicate operators have no value binding.
     pub fn contract_references(&self) -> Result<Vec<ContractReference>, String> {
+        self.scoped_contract_references(&[])
+    }
+
+    pub(super) fn scoped_contract_references(
+        &self,
+        calls: &[super::Reference],
+    ) -> Result<Vec<ContractReference>, String> {
         let mut names = BTreeMap::new();
         let mut fields = std::collections::BTreeSet::new();
         let mut refs = vec![];
@@ -190,6 +197,12 @@ impl Definition {
                     continue;
                 }
                 let text = word(i).unwrap();
+                if calls.iter().any(|r| {
+                    r.site.line == clause.line
+                        && (r.site.start..r.site.end).contains(&(clause.start + t.column))
+                }) {
+                    continue;
+                }
                 let binding = if word(i - 1) == Some(".") {
                     if i < 2
                         || word(i - 2) != Some("result")

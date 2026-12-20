@@ -576,9 +576,14 @@ impl Parser<'_> {
         let keyword = self.leaf();
         let mut children = vec![keyword];
         if self.pos < self.end {
-            if kind == NodeKind::Spec {
-                self.report(self.pos, "'spec' takes an indented clause suite");
-            }
+            self.report(
+                self.pos,
+                if kind == NodeKind::Spec {
+                    "'spec' takes an indented clause suite"
+                } else {
+                    "put each effect name on an indented line"
+                },
+            );
             children.extend(self.rest());
         }
         *row += 1;
@@ -609,7 +614,7 @@ impl Parser<'_> {
             children.push(self.branch(NodeKind::Clause, tokens));
             *row += 1;
         }
-        if children.len() == 1 {
+        if children.len() == 1 && kind != NodeKind::Effects {
             self.report(header.start, "expected an indented clause suite");
         }
         self.branch(kind, children)

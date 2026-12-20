@@ -503,7 +503,7 @@ impl Server {
                     )
                 })
             })?;
-        if target.module == file {
+        if target.module == file && !hover {
             return None;
         }
         let def = project.definition(target)?;
@@ -531,8 +531,9 @@ impl Server {
                 signature
             };
             let body = format!(
-                "{} {ty}\n{docs}\n{}",
+                "{} {ty}\n{docs}\n{}\n{}",
                 def.name.text,
+                project.effects(target)?,
                 target.module.display()
             );
             return Some(json!({"contents":{"kind":"plaintext","value":body}}));

@@ -797,6 +797,37 @@ external suites. Listing validates declaration structure and resolves module
 references. It does not type-check or execute assertions, compare values,
 or generate property inputs.
 
+## Inspect possible effects
+
+`tessera effects PATH [--json]` lists effects of definitions in the entry
+module, including private helpers and public re-exports. `tessera exports`
+includes the same information for exported definitions; hover shows it for
+resolved names.
+
+An `effects` block before `spec` bounds the possible operations of the
+definition. Leave its suite empty to require purity. An annotation can
+permit effects the body never uses. The inferred set includes possible
+effects of callees and branches. Checked failures such as arithmetic
+overflow are reported separately and can occur in pure definitions.
+Contract predicates must be pure.
+
+```tessera
+use std.fs (readText)
+
+pub load(path)
+  effects
+    fs.read
+  ← readText(path)
+```
+
+Write one effect per indented line. In this example, `tessera effects`
+reports `fs.read` for both the inferred set and declared bound. Removing
+`fs.read` while keeping the `effects` header makes the bound empty and
+produces an error pointing to the call.
+
+The `std.fs.readText` and `std.io.print` interfaces currently provide effect
+metadata for analysis; execution requires a provider backend.
+
 ## Format source
 
 ```sh

@@ -920,6 +920,8 @@ fn build_native(
     Ok(format!("Built {}", dest.display()))
 }
 
+const MODULE_REPORT_USAGE: &str = "usage: tessera (modules|exports|effects) PATH [--json]";
+
 fn module_report(args: &[String], requested: Option<&str>) -> Result<String, String> {
     use tessera::modules::Project;
     let mut json = false;
@@ -929,7 +931,7 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
             "--json" if !json => json = true,
             "--expanded" if !expanded && args[0] == "exports" => expanded = true,
             _ => return Err(
-                "usage: tessera modules PATH [--json] | tessera exports PATH [--json] [--expanded]"
+                "usage: tessera (modules|effects) PATH [--json] | tessera exports PATH [--json] [--expanded]"
                     .into(),
             ),
         }
@@ -954,16 +956,35 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
     let mut rows = vec![];
     let mut lines = vec![];
     for (name, binding) in &project.files[&project.workspace.entry].bindings {
-        if !binding.public {
+        if !binding.public
+            && (args[0] != "effects" || binding.target.module != project.workspace.entry)
+        {
             continue;
         }
         let target = &binding.target;
         let edition = project.files[&target.module].module.edition;
         let Some(def) = project.definition(target) else {
+            if args[0] == "effects" {
+                continue;
+            }
             lines.push(format!("pub use {} as {name}", target.module.display()));
             rows.push(serde_json::json!({"name":name,"origin":target,"kind":"namespace","edition":edition}));
             continue;
         };
+        if args[0] == "effects" && def.type_alias.is_some() {
+            continue;
+        }
+        let effects = project
+            .effects(target)
+            .ok_or_else(|| format!("missing effect summary for {name}"))?;
+        if args[0] == "effects" {
+            lines.push(format!(
+                "{name}\n  {}",
+                effects.to_string().replace('\n', "\n  ")
+            ));
+            rows.push(serde_json::json!({"name":name,"origin":target,"effects":effects}));
+            continue;
+        }
         let params = def
             .parameters
             .as_ref()
@@ -1012,6 +1033,7 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
             format!(" {signature}")
         };
         lines.push(format!("pub {name}{params}{suffix}"));
+        lines.push(format!("  {}", effects.to_string().replace('\n', "\n  ")));
         if def.spec.is_some() {
             lines.push("  spec".into());
             lines.extend(def.clauses.iter().map(|c| format!("    {}", c.text)));
@@ -1021,7 +1043,7 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
         }
         let mut row = serde_json::json!({"kind":"definition","name":name,"origin":target,"edition":edition,
             "declaration":def.name,"parameters":def.parameters,"signature":def.signature,
-            "docs":def.docs,"clauses":def.clauses,"hole":def.is_hole()});
+            "docs":def.docs,"clauses":def.clauses,"hole":def.is_hole(),"effects":effects});
         if expanded && !signature.is_empty() {
             row["expanded"] = serde_json::json!(signature);
         }
@@ -1049,6 +1071,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
                     | "suggest"
                     | "modules"
                     | "exports"
+                    | "effects"
             )
         })
     {
@@ -1063,7 +1086,15 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
-            "fetch" | "update" | "run" | "inspect" | "plan" | "modules" | "exports" | "build"
+            "fetch"
+                | "update"
+                | "run"
+                | "inspect"
+                | "plan"
+                | "modules"
+                | "exports"
+                | "effects"
+                | "build"
         )
     }) {
         let locked = args.iter().any(|s| s == "--locked");
@@ -1105,10 +1136,10 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     }
     if args
         .first()
-        .is_some_and(|s| matches!(s.as_str(), "exports" | "modules"))
+        .is_some_and(|s| matches!(s.as_str(), "exports" | "modules" | "effects"))
     {
         if args.len() < 2 {
-            return Err("usage: tessera (modules|exports) PATH [--json]".into());
+            return Err(MODULE_REPORT_USAGE.into());
         }
         return Ok(module_report(&args, requested)?);
     }
@@ -1195,7 +1226,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
     let help = format!(
-        "{help}\n       tessera test [--list] [PATH] [--json]\n       tessera random --help"
+        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       tessera test [--list] [PATH] [--json]\n       tessera random --help"
     );
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"

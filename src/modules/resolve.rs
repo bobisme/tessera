@@ -33,6 +33,7 @@ pub struct Resolved {
     pub module: Module,
     pub bindings: BTreeMap<String, Binding>,
     pub references: BTreeMap<String, Vec<Reference>>,
+    pub effects: BTreeMap<String, super::EffectSummary>,
     pub warnings: Vec<Warning>,
 }
 
@@ -87,15 +88,16 @@ pub struct NativeSuite {
     pub cases: Vec<TestCase>,
 }
 
-fn location(file: &Path, at: &Fragment) -> String {
+pub(super) fn location(file: &Path, at: &Fragment) -> String {
     format!("{}:{}:{}", file.display(), at.line + 1, at.start + 1)
 }
 
 impl Resolved {
     // Module imports already form a DAG, so every remaining cycle is local.
     // Traverse even unused definitions, with an explicit stack for long chains.
-    fn check_cycles(&self) -> Result<(), String> {
+    fn dependency_order(&self) -> Result<Vec<&str>, String> {
         let mut done = std::collections::BTreeSet::new();
+        let mut order = Vec::new();
         let file = &self.module.file;
         for root in self.references.keys() {
             if done.contains(root.as_str()) {
@@ -108,6 +110,7 @@ impl Resolved {
                 let Some(edge) = self.references[*caller].get(*next) else {
                     active.remove(*caller);
                     done.insert(*caller);
+                    order.push(*caller);
                     stack.pop();
                     continue;
                 };
@@ -134,7 +137,7 @@ impl Resolved {
                 stack.push((callee, 0));
             }
         }
-        Ok(())
+        Ok(order)
     }
 
     fn bind(&mut self, site: &Fragment, public: bool, target: Target) -> Result<(), String> {
@@ -503,6 +506,7 @@ impl Project {
             module,
             bindings: BTreeMap::new(),
             references: BTreeMap::new(),
+            effects: BTreeMap::new(),
             warnings: prelude_warnings(&text),
         };
         for index in 0..resolved.module.definitions.len() {
@@ -534,8 +538,9 @@ impl Project {
             }
         }
         for def in &resolved.module.definitions {
+            let calls = self.predicate_calls(&resolved, def)?;
             let refs = def
-                .contract_references()
+                .scoped_contract_references(&calls)
                 .map_err(|e| format!("{}: {e}", file.display()))?;
             if !refs.is_empty() {
                 resolved.contracts.insert(def.name.text.clone(), refs);
@@ -595,7 +600,7 @@ impl Project {
             }
             resolved.references.insert(def.name.text.clone(), refs);
         }
-        resolved.check_cycles()?;
+        resolved.effects = self.infer_effects(&resolved, &text, resolved.dependency_order()?)?;
         self.files.insert(file.to_owned(), resolved);
         stack.pop();
         Ok(())
