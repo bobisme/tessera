@@ -1,0 +1,5 @@
+# Corrections after the first run
+
+The frozen routing mode at `7e72f14` alternated timing buckets even though each routing arm runs one method. The original `first.tsv` and `replay.tsv` have **nine fields with an eight-field header**. After observations, read the next two fields as the middle sample of six even rounds and the median of five odd rounds. Status, Lean time and formula are the final three fields. Do not use these runs for timing conclusions.
+
+All eight fourth-family inputs exceeded Lean's default recursion depth when elaborating the expanded source definition. This affected 40 budget-24 decisions because five arms shared each failed proof. Keep these failures in the frozen results. The follow-up sets `maxRecDepth` to 4096 inside the discovery namespace, keeps the same theorem statements, tactic, heartbeat budget, warning policy and timeout, and combines all 11 samples in the single routing bucket. Rerun both unchanged input files, retaining results with a `-corrected` suffix. Check decisions and formulas against the initial data separately from proof status.

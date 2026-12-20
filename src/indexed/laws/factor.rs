@@ -434,7 +434,7 @@ impl FactorFit {
                 .collect(),
         );
         text += &format!(
-            "\nnamespace Indexed.Discovery\ntheorem factored (x y : Int) : target x y + target y x = ({factor}) * ({residual}) := by\n  unfold target\n  grind\n#print axioms factored\nend Indexed.Discovery\n"
+            "\nnamespace Indexed.Discovery\nset_option maxRecDepth 4096\ntheorem factored (x y : Int) : target x y + target y x = ({factor}) * ({residual}) := by\n  unfold target\n  grind\n#print axioms factored\nend Indexed.Discovery\n"
         );
         Ok(text)
     }

@@ -46,6 +46,7 @@ impl Conjecture {
             r#"
 namespace Indexed.Discovery
 set_option maxHeartbeats 4000000
+set_option maxRecDepth 4096
 def target (x y : Int) : Int := {source}
 theorem identity (xs : List Int) : pairs xs target = {result} := by
   have h : ∀ x y, target x y + target y x =

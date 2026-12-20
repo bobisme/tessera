@@ -170,7 +170,7 @@ fn main() -> Result<(), String> {
                 let mut times = [vec![], vec![]];
                 for round in 0..if prepared || routing { 11 } else { 1 } {
                     for j in 0..if prepared { 2 } else { 1 } {
-                        let i = (round + j) % 2;
+                        let i = if prepared { (round + j) % 2 } else { 0 };
                         let start = Instant::now();
                         for _ in 0..50 {
                             black_box(run(i == 1)?);
