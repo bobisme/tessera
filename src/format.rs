@@ -34,24 +34,6 @@ struct Line<'a> {
     code: &'a str,
 }
 
-fn tokenize(code: &str) -> Vec<(&str, bool)> {
-    let mut tokens = vec![];
-    let mut rest = code;
-    let mut first = true;
-    loop {
-        let trimmed = rest.trim_start();
-        let spaced = !first && trimmed.len() != rest.len();
-        first = false;
-        let Some(c) = trimmed.chars().next() else {
-            break;
-        };
-        let (token, tail) = trimmed.split_at(crate::source::expression_token_len(trimmed, c));
-        tokens.push((token, spaced));
-        rest = tail;
-    }
-    tokens
-}
-
 fn word(t: &str) -> bool {
     t.starts_with(crate::source::name_start) || number(t)
 }
@@ -60,8 +42,12 @@ fn number(t: &str) -> bool {
     t.starts_with(|c: char| c.is_ascii_digit())
 }
 
-fn contract(code: &str) -> bool {
-    matches!(code.split_whitespace().next(), Some("requires" | "ensures")) && !code.contains('←')
+fn has_arrow(tokens: &[(&str, bool)]) -> bool {
+    tokens.iter().any(|&(t, _)| t == "←")
+}
+
+fn contract(tokens: &[(&str, bool)]) -> bool {
+    matches!(tokens.first(), Some(("requires" | "ensures", _))) && !has_arrow(tokens)
 }
 
 fn signature(tokens: &[(&str, bool)]) -> bool {
@@ -69,29 +55,29 @@ fn signature(tokens: &[(&str, bool)]) -> bool {
 }
 
 fn classify(raw: &str) -> Line<'_> {
-    let (code, comment) = match crate::source::scan(raw)
-        .tokens
-        .into_iter()
-        .find(|t| {
-            matches!(
-                t.kind,
-                crate::source::Kind::Comment | crate::source::Kind::Doc
-            )
-        })
-        .map(|t| t.column)
-    {
-        Some(at) => (&raw[..at], Some(raw[at..].trim_end())),
-        None => (raw, None),
-    };
+    use crate::source::Kind::{Comment, Doc};
+    let mut code = raw;
+    let mut comment = None;
+    let mut tokens = vec![];
+    let mut prev_end = 0;
+    for t in crate::source::scan(raw).tokens {
+        if matches!(t.kind, Comment | Doc) {
+            code = &raw[..t.span.start];
+            comment = Some(raw[t.span.start..].trim_end());
+            break;
+        }
+        let spaced = !tokens.is_empty() && t.span.start != prev_end;
+        prev_end = t.span.end;
+        tokens.push((&raw[t.span], spaced));
+    }
     let flush = !raw.starts_with(char::is_whitespace);
-    let tokens = tokenize(code);
     let kind = if tokens.is_empty() {
         if comment.is_some() {
             Kind::Comment
         } else {
             Kind::Blank
         }
-    } else if contract(code) {
+    } else if contract(&tokens) {
         Kind::Contract
     } else {
         Kind::Code
@@ -134,17 +120,12 @@ fn module_layout(source: &str, lines: &[Line<'_>]) -> Result<Option<Vec<usize>>,
 pub fn format(source: &str) -> Result<String, String> {
     let scanned = crate::source::scan(source);
     crate::source::check(&scanned)?;
-    // Until the layout engine handles literal tokens atomically, avoid
-    // rewriting whitespace or comment markers inside literal contents.
-    if source.contains(['"', '\''])
-        && scanned.tokens.iter().any(|t| {
-            matches!(
-                t.kind,
-                crate::source::Kind::Text | crate::source::Kind::Rune
-            )
-        })
-    {
-        return Err("formatting text and rune literals is not supported yet".into());
+    // Reindenting a multiline block changes its literal token and can change
+    // its contents. The line-based layout engine cannot handle that yet.
+    if scanned.tokens.iter().any(|t| {
+        t.kind == crate::source::Kind::Text && source[t.span.clone()].starts_with("\"\"\"")
+    }) {
+        return Err("formatting multiline text blocks is not supported yet".into());
     }
     let lines: Vec<Line> = source.lines().map(classify).collect();
     let layout = module_layout(source, &lines)?;
@@ -159,7 +140,7 @@ pub fn format(source: &str) -> Result<String, String> {
             if l.kind != Kind::Code || !l.flush {
                 return false;
             }
-            if layout.is_some() || l.code.contains('←') {
+            if layout.is_some() || has_arrow(&l.tokens) {
                 return true;
             }
             signature(&l.tokens)
@@ -167,7 +148,7 @@ pub fn format(source: &str) -> Result<String, String> {
                     .iter()
                     .find(|n| n.kind == Kind::Code)
                     .is_some_and(|n| {
-                        n.flush && n.code.contains('←') && n.tokens[0].0 == l.tokens[0].0
+                        n.flush && has_arrow(&n.tokens) && n.tokens[0].0 == l.tokens[0].0
                     })
         })
         .collect();
@@ -207,7 +188,15 @@ pub fn format(source: &str) -> Result<String, String> {
             Kind::Comment => rendered.push((String::new(), l.comment, Kind::Comment)),
             Kind::Contract => rendered.push((
                 " ".repeat(layout.as_ref().map_or(0, |v| v[i]))
-                    + &l.code.split_whitespace().collect::<Vec<_>>().join(" "),
+                    + &l.tokens
+                        .iter()
+                        .fold(String::new(), |mut text, &(token, spaced)| {
+                            if spaced {
+                                text.push(' ');
+                            }
+                            text.push_str(token);
+                            text
+                        }),
                 l.comment,
                 Kind::Contract,
             )),
@@ -333,7 +322,7 @@ fn space(
         let Some(a) = prev else {
             out.push_str(t);
             prev = Some(t);
-            unary_prev = t == "-";
+            unary_prev = matches!(t, "-" | "−");
             if t == "∑" {
                 index_list = true;
             }
@@ -343,17 +332,11 @@ fn space(
         let listed = index_list && ((word(t) && matches!(a, "∑" | ",")) || (t == "," && word(a)));
         let list_end = index_list && !listed;
         index_list = listed;
-        let exponent = (number(a) && a.ends_with(['e', 'E']) && matches!(t, "+" | "-"))
-            || (matches!(a, "+" | "-")
-                && number(t)
-                && k >= 2
-                && number(tokens[k - 2].0)
-                && tokens[k - 2].0.ends_with(['e', 'E']));
-        let gap = if word(a) && word(t) && !exponent {
+        let gap = if word(a) && word(t) {
             true
         } else if list_end {
             true
-        } else if exponent || index_list {
+        } else if index_list {
             false
         } else if brackets > 0 && t != "]" || a == "[" {
             false
@@ -391,7 +374,7 @@ fn space(
             _ => {}
         }
         // A minus is unary where no operand precedes it.
-        unary_prev = t == "-" && !exponent && !(word(a) || matches!(a, ")" | "]" | "²" | "⟩"));
+        unary_prev = matches!(t, "-" | "−") && !(word(a) || matches!(a, ")" | "]" | "²" | "⟩"));
         prev = Some(t);
     }
     out
@@ -405,12 +388,20 @@ fn verify(before: &str, after: &str) -> Result<(), String> {
             .map(classify)
             .filter(|l| l.kind != Kind::Blank)
             .map(|l| {
-                let tokens = if l.kind == Kind::Contract {
-                    l.code.split_whitespace().map(str::to_owned).collect()
-                } else {
-                    l.tokens.iter().map(|(t, _)| (*t).to_owned()).collect()
-                };
-                let margin = l.code.contains('←').then_some(l.flush);
+                // Contract parsers still use word boundaries. Preserve whether
+                // each contract token had a separating space, too.
+                let tokens = l
+                    .tokens
+                    .iter()
+                    .map(|(t, spaced)| {
+                        if l.kind == Kind::Contract && *spaced {
+                            format!(" {t}")
+                        } else {
+                            (*t).to_owned()
+                        }
+                    })
+                    .collect();
+                let margin = has_arrow(&l.tokens).then_some(l.flush);
                 (tokens, l.comment.map(str::to_owned), margin)
             })
             .collect()

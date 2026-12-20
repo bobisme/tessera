@@ -17,7 +17,7 @@ pub(crate) fn interval(el: &str) -> Option<(i64, i64)> {
         .strip_prefix("Int[")?
         .strip_suffix(']')?
         .split_once("..")?;
-    let (lo, hi) = (lo.parse().ok()?, hi.parse().ok()?);
+    let (lo, hi) = (source::signed_int(lo).ok()?, source::signed_int(hi).ok()?);
     (lo <= hi).then_some((lo, hi))
 }
 impl Input {
@@ -110,7 +110,7 @@ pub(crate) fn parse_calls(
         },
         len: match *dim {
             "n" => None,
-            n => Some(n.parse().map_err(|_| "expected n or a fixed length")?),
+            n => Some(source::natural(n).map_err(|_| "expected n or a fixed length")?),
         },
     };
     let graph = parser::lower(&format!("{}{body}", "\n".repeat(line)), true, calls)?;

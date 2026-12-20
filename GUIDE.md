@@ -674,6 +674,19 @@ the same scope. Latin `A` and Greek `Α` remain separate, case-sensitive
 names. Source diagnostic columns count UTF-8 bytes; editor ranges use
 UTF-16 positions in the original LF or CRLF buffer.
 
+Decimal and hexadecimal integers support digit separators (`1_000`, `0x3_e8`).
+Use them in sizes such as `take 0x3`, integer bounds such as
+`Int[-0x80..0x7f]`, and array extents. Numeric array expressions also accept
+decimal real literals such as `1.25e-3`. Integers in those expressions are
+checked as signed 64-bit values before conversion to the array's real type.
+
+The source tools recognize quoted text, Unicode runes, and multiline text
+blocks. `#` inside a literal is content. In `f"…"` interpolation, braces
+enclose a name or dotted field path (`{item.price}`), and `{{` and `}}` give
+literal braces. Ordinary strings leave braces alone. The numeric evaluators
+do not execute text or rune expressions and reject interpolation because
+they cannot check disclosure rights.
+
 ## Format source
 
 ```sh
@@ -685,6 +698,10 @@ tessera fmt - < src.tes                      # stdin to stdout
 The formatter changes whitespace only. It puts single spaces around `←`, `→` and binary operators and after commas. Brackets, indexing, `einsum` subscripts, `∑i,j` index lists, `↑3`, `⊕⧻`, `²` and field access stay tight. Local bindings get two spaces of indentation, plus two more for each bracket still open from an earlier line. A record that spans lines is written `⟨ a: …` through `… ⟩`; a one-line record stays tight. Whether a name and its opening parenthesis are separated (`sum (x²)` or `abs(x)`) is kept as written. Trailing comments on consecutive lines align, and runs of blank lines collapse to one.
 
 Contract clauses are only trimmed, with runs of blanks collapsed, because several contract readers compare words. The formatter checks that its output has the same tokens on the same lines, the same comments and the same definition and binding lines as the input. If any of that differs it leaves the file unchanged and reports an error. `tessera lsp` offers the same formatting to editors, including for buffers that do not parse yet.
+
+The formatter preserves each single-line literal's spelling, including
+escapes and spaces inside it. It reports an error for multiline text blocks
+rather than rewriting their indentation.
 
 ## Rename a name
 

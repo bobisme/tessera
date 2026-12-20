@@ -151,10 +151,8 @@ pub fn property(text: &str) -> Result<Option<Property>, String> {
         ] => (*q, *side, false, "1"),
         _ => return Err(format!("unsupported rank property: {text}")),
     };
-    let number = |n: &str| {
-        n.parse::<usize>()
-            .map_err(|_| format!("invalid rank coefficient {n}"))
-    };
+    let number =
+        |n: &str| crate::source::natural(n).map_err(|_| format!("invalid rank coefficient {n}"));
     let (p, q) = (number(p)?, number(q)?);
     Rank::new(p, q, false)?;
     let above = match side {

@@ -2,7 +2,7 @@ use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op};
 #[cfg(test)]
 use crate::parse;
-use crate::source::{expression_token_len, identifier, name_start};
+use crate::source::{self, Kind, identifier};
 use std::collections::HashMap;
 
 struct Parser<'a> {
@@ -61,25 +61,31 @@ fn lower_with_calls(
     arrays: Option<usize>,
     calls: Option<&mut Vec<ModuleCall>>,
 ) -> Result<(Graph, Vec<ArrayOp>), String> {
-    let mut tokens = Vec::new();
+    let scanned = source::runtime_tokens(source)?;
+    let mut remaining = scanned.as_slice();
+    let mut tokens = Vec::with_capacity(scanned.len());
     let mut header = Vec::new();
     for (i, line) in source.lines().enumerate() {
+        let (row, tail) = remaining.split_at(remaining.partition_point(|t| t.line == i));
+        remaining = tail;
+        let text = |t: &source::Token| &source[t.span.clone()];
+        let arrow = row.iter().any(|t| text(t) == "←");
         if tokens.is_empty()
-            && matches!(line.split_whitespace().next(), Some("requires" | "ensures"))
-            && !line.contains('←')
+            && matches!(row.first().map(text), Some("requires" | "ensures"))
+            && !arrow
         {
             header.push((i + 1, line));
             continue;
         }
-        if !tokens.is_empty() && line.starts_with(name_start) && line.contains('←') {
+        if !tokens.is_empty()
+            && arrow
+            && row
+                .first()
+                .is_some_and(|t| t.column == 0 && matches!(t.kind, Kind::Name | Kind::Wildcard))
+        {
             tokens.push(("", i));
         }
-        let mut rest = line.trim_start();
-        while let Some(c) = rest.chars().next() {
-            let (token, tail) = rest.split_at(expression_token_len(rest, c));
-            tokens.push((token, i + 1));
-            rest = tail.trim_start();
-        }
+        tokens.extend(row.iter().map(|t| (text(t), i + 1)));
     }
     tokens.push(("", source.lines().count().max(1)));
     if composite && !header.is_empty() {
@@ -141,9 +147,8 @@ impl<'a> Parser<'a> {
 
     fn axis(&mut self) -> Result<usize, String> {
         let (n, line) = self.current();
-        let axis = n
-            .parse()
-            .map_err(|_| format!("line {line}: expected zero-based axis"))?;
+        let axis =
+            source::natural(n).map_err(|_| format!("line {line}: expected zero-based axis"))?;
         self.pos += 1;
         Ok(axis)
     }
@@ -180,39 +185,13 @@ impl<'a> Parser<'a> {
     fn atom(&mut self) -> Result<usize, String> {
         let (name, line) = self.current();
         let mut id = if self.arrays.is_some()
-            && (name == "-" || name.starts_with(|c: char| c.is_ascii_digit()))
+            && (matches!(name, "-" | "−") || name.starts_with(|c: char| c.is_ascii_digit()))
         {
-            let negative = self.eat("-");
-            let mut literal = self.current().0.to_owned();
-            if !literal.starts_with(|c: char| c.is_ascii_digit()) {
-                return Err(format!("line {line}: expected numeric literal"));
-            }
+            let negative = self.eat("-") || self.eat("−");
+            let x = source::real(self.current().0, negative)
+                .map_err(|e| format!("line {line}: {e}"))?;
             self.pos += 1;
-            if self.eat(".") {
-                literal.push('.');
-                let fraction = self.current().0;
-                if !fraction.starts_with(|c: char| c.is_ascii_digit()) {
-                    return Err(format!("line {line}: expected fractional digits"));
-                }
-                literal.push_str(fraction);
-                self.pos += 1;
-            }
-            if literal.ends_with(['e', 'E']) && matches!(self.current().0, "+" | "-") {
-                literal.push_str(self.current().0);
-                self.pos += 1;
-                let exponent = self.current().0;
-                if exponent.is_empty() || !exponent.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err(format!("line {line}: expected exponent digits"));
-                }
-                literal.push_str(exponent);
-                self.pos += 1;
-            }
-            let x = literal
-                .parse::<f64>()
-                .ok()
-                .filter(|x| x.is_finite())
-                .ok_or_else(|| format!("line {line}: invalid real literal"))?;
-            self.array(0, ArrayOp::Literal(if negative { -x } else { x }), line)?
+            self.array(0, ArrayOp::Literal(x), line)?
         } else if name == "∑" {
             let (input, transform, reduction) =
                 crate::indexed::parser::embedded(&self.tokens, &mut self.pos)
@@ -379,7 +358,7 @@ impl<'a> Parser<'a> {
             }
             let (op, prec) = match token {
                 "+" => (Binary::Add, 1),
-                "-" => (Binary::Sub, 1),
+                "-" | "−" => (Binary::Sub, 1),
                 "*" | "×" => (Binary::Mul, 2),
                 "/" | "÷" => (Binary::Div, 2),
                 _ => break,
@@ -426,13 +405,13 @@ impl<'a> Parser<'a> {
                             let mut dims = vec![];
                             loop {
                                 let dim = self.current().0;
-                                if dim != "_"
-                                    && !identifier(dim)
-                                    && !dim.bytes().all(|b| b.is_ascii_digit())
-                                {
+                                if dim == "_" || identifier(dim) {
+                                    dims.push(dim.to_string());
+                                } else if let Ok(n) = source::natural(dim) {
+                                    dims.push(n.to_string());
+                                } else {
                                     return Err(format!("line {line}: expected dimension"));
                                 }
-                                dims.push(dim.to_string());
                                 self.pos += 1;
                                 if self.eat("]") {
                                     break;
@@ -452,10 +431,7 @@ impl<'a> Parser<'a> {
                 {
                     let mut k = 1;
                     if name != "scanSum" {
-                        k = self
-                            .current()
-                            .0
-                            .parse::<usize>()
+                        k = source::natural(self.current().0)
                             .ok()
                             .filter(|&n| n > 0)
                             .ok_or_else(|| {
@@ -488,10 +464,8 @@ impl<'a> Parser<'a> {
                     Op::SelectRank(crate::quantile::Rank::new(p, q, upper)?)
                 }
                 "take" => {
-                    let n =
-                        self.current().0.parse().map_err(|_| {
-                            format!("line {line}: take expects a nonnegative integer")
-                        })?;
+                    let n = source::natural(self.current().0)
+                        .map_err(|_| format!("line {line}: take expects a nonnegative integer"))?;
                     self.pos += 1;
                     Op::Take(n)
                 }
@@ -518,9 +492,7 @@ impl<'a> Parser<'a> {
                 "↑" => {
                     self.pos += 1;
                     Op::Take(
-                        self.current()
-                            .0
-                            .parse()
+                        source::natural(self.current().0)
                             .map_err(|_| format!("line {line}: ↑ expects a nonnegative integer"))?,
                     )
                 }

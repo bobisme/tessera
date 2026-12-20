@@ -466,8 +466,7 @@ impl Graph {
             }
         };
         let n = |s: &str| {
-            s.parse::<usize>()
-                .map_err(|_| format!("line {line}: invalid length {s}"))
+            crate::source::natural(s).map_err(|_| format!("line {line}: invalid length {s}"))
         };
         let predicate = match rest {
             [word, "input"] if output.is_some() && Metric::parse(word).is_some() => {

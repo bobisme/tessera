@@ -23,6 +23,10 @@
 use std::{fmt, ops::Range};
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
+mod literal;
+pub use literal::{TextLiteral, TextPart, lower_text};
+pub(crate) use literal::{natural, real, signed_int};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Name,
@@ -110,38 +114,18 @@ pub fn identifier(text: &str) -> bool {
     !text.is_empty() && text != "_" && name_len(text) == text.len() && is_nfc(text)
 }
 
-/// The legacy expression grammar also reads digit-led words (e.g. `1e`
-/// before an exponent sign). Keep those boundaries while sharing name rules.
-pub(crate) fn expression_token_len(text: &str, first: char) -> usize {
-    if first.is_ascii_digit() {
-        text.find(|c| !name_part(c)).unwrap_or(text.len())
-    } else {
-        name_len(text).max(first.len_utf8())
-    }
-}
-
-/// Byte ranges of brace-delimited expressions inside the token `f"…"`.
+/// Byte ranges of valid field paths inside the token `f"…"`.
 pub(crate) fn interpolations(text: &str) -> impl Iterator<Item = Range<usize>> {
-    let mut at = 2;
-    std::iter::from_fn(move || {
-        let bytes = text.as_bytes();
-        while at < bytes.len() {
-            match bytes[at] {
-                b'\\' if bytes.get(at + 1..at + 3) == Some(b"u{") => {
-                    at += 3 + text[at + 3..].find('}')? + 1;
-                }
-                b'\\' => at += 2,
-                b'{' | b'}' if bytes.get(at + 1) == Some(&bytes[at]) => at += 2,
-                b'{' => {
-                    let open = at;
-                    let close = open + text[open..].find('}')?;
-                    at = close + 1;
-                    return Some(open + 1..close);
-                }
-                _ => at += 1,
-            }
-        }
-        None
+    let parts = match text.strip_prefix("f\"").and_then(|s| s.strip_suffix('"')) {
+        Some(_) => match literal::quoted(text, 0) {
+            Ok(TextLiteral::Interpolated(parts)) => parts,
+            _ => vec![],
+        },
+        None => vec![],
+    };
+    parts.into_iter().filter_map(|part| match part {
+        TextPart::Text(_) => None,
+        TextPart::Path { span, .. } => Some(span),
     })
 }
 
@@ -235,88 +219,53 @@ impl Scanner<'_> {
         self.at + row.len()
     }
 
-    /// One escape after a backslash inside a quoted literal.
-    fn escape(&mut self) {
-        let at = self.at - 1;
-        match self.peek() {
-            Some('\\' | '"' | '\'' | 'n' | 'r' | 't') => {
-                self.bump();
-            }
-            Some('u') => {
-                self.bump();
-                let body = self.rest();
-                let close = body.find('}');
-                let ok = body.starts_with('{')
-                    && close.is_some_and(|n| {
-                        n > 1
-                            && n <= 7
-                            && u32::from_str_radix(&body[1..n], 16)
-                                .ok()
-                                .and_then(char::from_u32)
-                                .is_some()
-                    });
-                if ok {
-                    self.at += close.unwrap() + 1;
-                } else {
-                    self.problem(
-                        at,
-                        "invalid \\u{…} escape: expected 1 to 6 hex digits naming a Unicode scalar",
-                    );
-                }
-            }
-            _ => self.problem(
-                at,
-                "unknown escape; use \\\\, \\\", \\', \\n, \\r, \\t or \\u{…}",
-            ),
-        }
-    }
-
-    /// A quoted string on one line, after its opening quote.
-    fn string(&mut self, start: usize, line: usize, column: usize) {
+    /// A string or rune on one line, after its opening quote.
+    fn quoted(&mut self, quote: char, start: usize, line: usize, column: usize) {
+        let (kind, unclosed) = if quote == '"' {
+            (Kind::Text, "unterminated string")
+        } else {
+            (Kind::Rune, "unterminated rune")
+        };
         let end = self.line_end();
+        let previous_problems = self.out.problems.len();
         while self.at < end {
             match self.bump() {
-                '"' => {
-                    let text = &self.text[start..self.at];
-                    if text.starts_with("f\"") {
-                        for inner in interpolations(text) {
-                            let base = start + inner.start;
-                            let expr = &text[inner];
-                            for problem in scan(expr).problems {
-                                // Raw bidi controls were already checked by bump.
-                                if !expr[problem.at..].starts_with(bidi) {
-                                    self.problem_with_replacement(
-                                        base + problem.at..base + problem.end,
-                                        problem.message,
-                                        problem.replacement,
-                                    );
-                                }
-                            }
-                        }
+                c if c == quote => {
+                    if self.out.problems.len() == previous_problems
+                        && let Err(problem) = literal::quoted(&self.text[start..self.at], start)
+                    {
+                        self.problem_with_replacement(
+                            start + problem.at..start + problem.end,
+                            problem.message,
+                            problem.replacement,
+                        );
                     }
-                    return self.push(Kind::Text, start, line, column);
+                    return self.push(kind, start, line, column);
                 }
-                '\\' if self.at < end => self.escape(),
+                '\\' if self.at < end => {
+                    self.bump();
+                }
                 _ => {}
             }
         }
-        self.problem(start, "unterminated string");
-        self.push(Kind::Text, start, line, column);
+        self.problem(start, unclosed);
+        self.push(kind, start, line, column);
     }
 
     /// A `"""` block: the opener ends its line and the closer stands alone.
     fn block(&mut self, start: usize, line: usize, column: usize) {
         self.at += 3;
-        if !self
-            .rest()
-            .trim_start_matches([' ', '\t'])
-            .starts_with(['\n', '\r'])
-            && self.line_end() != self.text.len()
+        let end = self.line_end();
+        if !self.text[self.line_start..start]
+            .trim_matches(' ')
+            .is_empty()
+            || !self.text[self.at..end].trim_matches([' ', '\t']).is_empty()
         {
-            self.problem(
-                start,
-                "text after an opening \"\"\" must start on the next line",
-            );
+            self.problem(start, "opening \"\"\" must be on its own line");
+            while self.at < end {
+                self.bump();
+            }
+            return self.push(Kind::Text, start, line, column);
         }
         let mut lines = self.rest().split_inclusive('\n');
         let mut consumed = 0;
@@ -328,38 +277,18 @@ impl Scanner<'_> {
                 while self.at < target {
                     self.bump();
                 }
+                if let Err((at, message)) = literal::block(&self.text[start..target]) {
+                    self.problem(start + at, message);
+                }
                 return self.push(Kind::Text, start, line, column);
             }
             consumed += l.len();
         }
         self.problem(start, "unterminated \"\"\" text block");
-        let end = self.line_end();
         while self.at < end {
             self.bump();
         }
         self.push(Kind::Text, start, line, column);
-    }
-
-    fn rune(&mut self, start: usize, line: usize, column: usize) {
-        let end = self.line_end();
-        let mut scalars = 0;
-        while self.at < end {
-            match self.bump() {
-                '\'' => {
-                    if scalars != 1 {
-                        self.problem(start, "a rune holds exactly one Unicode scalar");
-                    }
-                    return self.push(Kind::Rune, start, line, column);
-                }
-                '\\' if self.at < end => {
-                    self.escape();
-                    scalars += 1;
-                }
-                _ => scalars += 1,
-            }
-        }
-        self.problem(start, "unterminated rune");
-        self.push(Kind::Rune, start, line, column);
     }
 
     fn number(&mut self, start: usize, line: usize, column: usize) {
@@ -369,8 +298,11 @@ impl Scanner<'_> {
                 s.bump();
             }
             let run = &s.text[from..s.at];
-            if run.starts_with('_') || run.ends_with('_') || run.contains("__") {
-                s.problem(from, "underscores may only separate digits");
+            if let Some(offset) = run.bytes().enumerate().find_map(|(i, b)| {
+                (b == b'_' && (i == 0 || i + 1 == run.len() || run.as_bytes()[i + 1] == b'_'))
+                    .then_some(i)
+            }) {
+                s.problem(from + offset, "underscores may only separate digits");
             }
         };
         if self.rest().starts_with("0x") || self.rest().starts_with("0X") {
@@ -380,28 +312,25 @@ impl Scanner<'_> {
             if self.at == from {
                 self.problem(start, "expected hexadecimal digits after 0x");
             }
-            return self.push(Kind::Number, start, line, column);
-        }
-        digits(self, |c| c.is_ascii_digit());
-        if self.peek() == Some('.') && self.peek2().is_some_and(|c| c.is_ascii_digit()) {
-            self.bump();
+        } else {
             digits(self, |c| c.is_ascii_digit());
-        }
-        let exponent = {
-            let r = self.rest().as_bytes();
-            matches!(r.first(), Some(b'e' | b'E'))
-                && match r.get(1) {
-                    Some(b'+' | b'-') => r.get(2).is_some_and(u8::is_ascii_digit),
-                    Some(c) => c.is_ascii_digit(),
-                    None => false,
-                }
-        };
-        if exponent {
-            self.bump();
-            if matches!(self.peek(), Some('+' | '-')) {
+            if self.peek() == Some('.')
+                && self.peek2().is_some_and(|c| c.is_ascii_digit() || c == '_')
+            {
                 self.bump();
+                digits(self, |c| c.is_ascii_digit());
             }
-            digits(self, |c| c.is_ascii_digit());
+            if matches!(self.peek(), Some('e' | 'E')) {
+                self.bump();
+                if matches!(self.peek(), Some('+' | '-')) {
+                    self.bump();
+                }
+                let from = self.at;
+                digits(self, |c| c.is_ascii_digit());
+                if from == self.at {
+                    self.problem(start, "expected decimal exponent digits");
+                }
+            }
         }
         if self.peek().is_some_and(name_start) {
             self.problem(self.at, "a name cannot start immediately after a number");
@@ -433,16 +362,16 @@ impl Scanner<'_> {
                 '"' if self.rest().starts_with("\"\"\"") => self.block(start, line, column),
                 '"' => {
                     self.bump();
-                    self.string(start, line, column);
+                    self.quoted('"', start, line, column);
                 }
                 'f' if self.peek2() == Some('"') => {
                     self.bump();
                     self.bump();
-                    self.string(start, line, column);
+                    self.quoted('"', start, line, column);
                 }
                 '\'' => {
                     self.bump();
-                    self.rune(start, line, column);
+                    self.quoted('\'', start, line, column);
                 }
                 c if c.is_ascii_digit() => self.number(start, line, column),
                 c if name_start(c) => {
@@ -510,6 +439,33 @@ pub(crate) fn check(scan: &Scan) -> Result<(), String> {
         Some(problem) => Err(problem.to_string()),
         None => Ok(()),
     }
+}
+
+/// Tokens for the numeric execution frontends. A path may be parsed for
+/// editing, but these frontends have no type or disclosure check for it.
+pub(crate) fn runtime_tokens(source: &str) -> Result<Vec<Token>, String> {
+    let mut scanned = scan(source);
+    check(&scanned)?;
+    for token in &scanned.tokens {
+        let message = match token.kind {
+            Kind::Text if source[token.span.clone()].starts_with("f\"") => {
+                "cannot execute interpolation: disclosure rights are unavailable"
+            }
+            Kind::Text | Kind::Rune => {
+                "text and rune expressions are not supported by this evaluator"
+            }
+            _ => continue,
+        };
+        return Err(format!(
+            "line {}:{}: {message}",
+            token.line + 1,
+            token.column + 1
+        ));
+    }
+    scanned
+        .tokens
+        .retain(|t| !matches!(t.kind, Kind::Comment | Kind::Doc));
+    Ok(scanned.tokens)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -710,10 +666,11 @@ mod tests {
         assert_eq!(strip(src).unwrap(), "  μ ← \"a#b\"");
         assert_eq!(strip("x ← '#' # rune").unwrap(), "x ← '#'");
         assert_eq!(strip("x ← f\"{n}#\"").unwrap(), "x ← f\"{n}#\"");
-        let block = "t ←\n  \"\"\"\n  # not a comment\n## nor documentation\n  \"\"\"\n# comment\n";
+        let block =
+            "t ←\n  \"\"\"\n  # not a comment\n  ## nor documentation\n  \"\"\"\n# comment\n";
         assert_eq!(
             strip(block).unwrap(),
-            "t ←\n  \"\"\"\n  # not a comment\n## nor documentation\n  \"\"\"\n\n"
+            "t ←\n  \"\"\"\n  # not a comment\n  ## nor documentation\n  \"\"\"\n\n"
         );
     }
 
@@ -854,8 +811,8 @@ mod tests {
             ("r ← 'ab'", "'ab'", "exactly one"),
             ("s ← \"\\q\"", "\\q", "unknown escape"),
             ("s ← \"\\u{d800}\"", "\\u", "invalid \\u"),
-            ("n ← 1__0", "1__0", "underscores"),
-            ("n ← 1_", "1_", "underscores"),
+            ("n ← 1__0", "__0", "underscores"),
+            ("n ← 1_", "_", "underscores"),
             ("n ← 0x", "0x", "hexadecimal"),
             (
                 "t ←\n  \"\"\"\n  never closed\n",

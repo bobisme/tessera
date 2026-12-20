@@ -92,7 +92,7 @@ pub(crate) fn recognized(source: &str) -> bool {
     })
 }
 fn axis(s: &str) -> Result<String, String> {
-    if let Ok(n) = s.parse::<usize>() {
+    if let Ok(n) = crate::source::natural(s) {
         volume(&[n])?;
         return Ok(n.to_string());
     }

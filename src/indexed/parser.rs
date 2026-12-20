@@ -11,16 +11,10 @@ struct Parser<'a, 's> {
 impl Program {
     pub fn parse(source: &str) -> Result<Self, String> {
         let source = &crate::source::strip(source)?;
-        let mut tokens = vec![];
-        for (line, mut rest) in source.lines().enumerate() {
-            while !rest.trim_start().is_empty() {
-                rest = rest.trim_start();
-                let n = crate::source::expression_token_len(rest, rest.chars().next().unwrap());
-                let (token, tail) = rest.split_at(n);
-                tokens.push((token, line + 1));
-                rest = tail;
-            }
-        }
+        let mut tokens: Vec<_> = crate::source::runtime_tokens(source)?
+            .into_iter()
+            .map(|t| (&source[t.span], t.line + 1))
+            .collect();
         tokens.push(("", source.lines().count().max(1)));
         let mut p = Parser {
             tokens: &tokens,

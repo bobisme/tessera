@@ -1,0 +1,290 @@
+use super::{Kind, Problem, Token, scan};
+use std::{borrow::Cow, ops::Range};
+
+/// The decoded contents of a source literal, before runtime type checking.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TextLiteral<'a> {
+    Plain(String),
+    Rune(char),
+    Interpolated(Vec<TextPart<'a>>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TextPart<'a> {
+    Text(String),
+    /// The names in a field path and the byte range inside its braces in the
+    /// original source. A path is syntax only; lowering grants no disclosure.
+    Path {
+        fields: Vec<&'a str>,
+        span: Range<usize>,
+    },
+}
+
+/// Decode a scanner token. Diagnostics and paths refer to the original source.
+pub fn lower_text<'a>(source: &'a str, token: &Token) -> Result<TextLiteral<'a>, String> {
+    let raw = source
+        .get(token.span.clone())
+        .ok_or("invalid source token span")?;
+    let scanned = scan(raw);
+    if let Some(problem) = scanned.problems.first() {
+        let line = token.line + problem.line;
+        let column = problem.column + if problem.line == 0 { token.column } else { 0 };
+        return Err(format!(
+            "line {}:{}: {}",
+            line + 1,
+            column + 1,
+            problem.message
+        ));
+    }
+    if !matches!(scanned.tokens.as_slice(), [t] if t.kind == token.kind && t.span == (0..raw.len()))
+    {
+        return Err("expected a complete text or rune token".into());
+    }
+    if token.kind == Kind::Text && raw.starts_with("\"\"\"") {
+        return block(raw)
+            .map(TextLiteral::Plain)
+            .map_err(|(_, msg)| msg.into());
+    }
+    if matches!(token.kind, Kind::Text | Kind::Rune) {
+        return quoted(raw, token.span.start).map_err(|p| p.message);
+    }
+    Err("expected a text or rune token".into())
+}
+
+fn escape(tail: &str) -> Result<(char, usize), &'static str> {
+    let simple = match tail.as_bytes().first() {
+        Some(b'\\') => '\\',
+        Some(b'"') => '"',
+        Some(b'\'') => '\'',
+        Some(b'n') => '\n',
+        Some(b'r') => '\r',
+        Some(b't') => '\t',
+        Some(b'u') => {
+            let Some((digits, _)) = tail.strip_prefix("u{").and_then(|t| t.split_once('}')) else {
+                return Err(UNICODE_ESCAPE);
+            };
+            if digits.is_empty()
+                || digits.len() > 6
+                || !digits.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(UNICODE_ESCAPE);
+            }
+            let scalar = u32::from_str_radix(digits, 16)
+                .ok()
+                .and_then(char::from_u32);
+            return scalar
+                .map(|ch| (ch, digits.len() + 3))
+                .ok_or(UNICODE_ESCAPE);
+        }
+        _ => return Err("unknown escape; use \\\\, \\\", \\', \\n, \\r, \\t or \\u{…}"),
+    };
+    Ok((simple, 1))
+}
+
+const UNICODE_ESCAPE: &str =
+    "invalid \\u{…} escape: expected 1 to 6 hex digits naming a Unicode scalar";
+const PATH: &str = "interpolation requires a local name or field path";
+
+fn problem(span: Range<usize>, message: &str) -> Problem {
+    Problem {
+        at: span.start,
+        end: span.end,
+        line: 0,
+        column: span.start,
+        message: message.into(),
+        replacement: None,
+    }
+}
+
+fn path(text: &str, base: usize) -> Result<Vec<&str>, Problem> {
+    let scanned = scan(text);
+    if let Some(mut error) = scanned.problems.into_iter().next() {
+        error.at += base;
+        error.end += base;
+        return Err(error);
+    }
+    let mut fields = Vec::new();
+    for (i, token) in scanned.tokens.iter().enumerate() {
+        let word = &text[token.span.clone()];
+        if i % 2 == 0 && token.kind == Kind::Name {
+            fields.push(word);
+        } else if i % 2 == 0 || word != "." {
+            return Err(problem(
+                base + token.span.start..base + token.span.end,
+                PATH,
+            ));
+        }
+    }
+    if scanned.tokens.len().is_multiple_of(2) {
+        let at = base + scanned.tokens.last().map_or(0, |t| t.span.start);
+        return Err(problem(at..at + 1, PATH));
+    }
+    Ok(fields)
+}
+
+/// Decode an already delimited one-line token. Errors use token-relative
+/// offsets; successful paths use absolute source offsets.
+pub(super) fn quoted(raw: &str, base: usize) -> Result<TextLiteral<'_>, Problem> {
+    let interpolated = raw.starts_with("f\"");
+    let rune = raw.starts_with('\'');
+    let mut at = if interpolated { 2 } else { 1 };
+    let end = raw.len() - 1;
+    let mut text = String::new();
+    let mut parts = Vec::new();
+    while at < end {
+        let ch = raw[at..].chars().next().unwrap();
+        match ch {
+            '\\' => {
+                let (ch, len) =
+                    escape(&raw[at + 1..end]).map_err(|msg| problem(at..at + 1, msg))?;
+                text.push(ch);
+                at += 1 + len;
+            }
+            '{' | '}' if interpolated && raw[at + 1..].starts_with(ch) => {
+                text.push(ch);
+                at += 2;
+            }
+            '{' if interpolated => {
+                let start = at + 1;
+                let close = raw[start..end]
+                    .find('}')
+                    .map(|n| start + n)
+                    .ok_or_else(|| {
+                        problem(
+                            at..at + 1,
+                            "unclosed interpolation; use '{{' for a literal brace",
+                        )
+                    })?;
+                let fields = path(&raw[start..close], start)?;
+                if !text.is_empty() {
+                    parts.push(TextPart::Text(std::mem::take(&mut text)));
+                }
+                parts.push(TextPart::Path {
+                    fields,
+                    span: base + start..base + close,
+                });
+                at = close + 1;
+            }
+            '}' if interpolated => {
+                return Err(problem(
+                    at..at + 1,
+                    "unmatched '}'; use '}}' for a literal brace",
+                ));
+            }
+            _ => {
+                text.push(ch);
+                at += ch.len_utf8();
+            }
+        }
+    }
+    if interpolated {
+        if !text.is_empty() {
+            parts.push(TextPart::Text(text));
+        }
+        Ok(TextLiteral::Interpolated(parts))
+    } else if rune {
+        let mut chars = text.chars();
+        match (chars.next(), chars.next()) {
+            (Some(ch), None) => Ok(TextLiteral::Rune(ch)),
+            _ => Err(problem(0..1, "a rune holds exactly one Unicode scalar")),
+        }
+    } else {
+        Ok(TextLiteral::Plain(text))
+    }
+}
+
+/// Decode an already delimited block. Keep the exact content line endings.
+pub(super) fn block(raw: &str) -> Result<String, (usize, &'static str)> {
+    let (opener, body) = raw.split_once('\n').unwrap();
+    if !opener[3..].trim_matches([' ', '\t', '\r']).is_empty() {
+        return Err((
+            0,
+            "text after an opening \"\"\" must start on the next line",
+        ));
+    }
+    let body_end = body.rfind('\n').map_or(0, |n| n + 1);
+    let indent = &body[body_end..body.len() - 3];
+    if !indent.bytes().all(|b| b == b' ') {
+        return Err((
+            opener.len() + 1 + body_end,
+            "text block closing indentation must use spaces",
+        ));
+    }
+    let mut text = String::new();
+    let mut at = opener.len() + 1;
+    for line in body[..body_end].split_inclusive('\n') {
+        let (content, newline) = line
+            .strip_suffix("\r\n")
+            .map_or((&line[..line.len() - 1], "\n"), |s| (s, "\r\n"));
+        let dedented = content
+            .strip_prefix(indent)
+            .or_else(|| content.trim_matches([' ', '\t']).is_empty().then_some(""))
+            .ok_or((at, "text block line is underindented"))?;
+        text.push_str(dedented);
+        text.push_str(newline);
+        at += line.len();
+    }
+    Ok(text)
+}
+
+fn numeric(raw: &str) -> Result<Cow<'_, str>, &'static str> {
+    let scanned = scan(raw);
+    if !scanned.problems.is_empty()
+        || !matches!(scanned.tokens.as_slice(), [t] if t.kind == Kind::Number && t.span == (0..raw.len()))
+    {
+        return Err("invalid numeric literal");
+    }
+    Ok(if raw.contains('_') {
+        Cow::Owned(raw.replace('_', ""))
+    } else {
+        Cow::Borrowed(raw)
+    })
+}
+
+fn radix(raw: &str) -> (&str, u32) {
+    raw.strip_prefix("0x")
+        .or_else(|| raw.strip_prefix("0X"))
+        .map_or((raw, 10), |digits| (digits, 16))
+}
+
+fn int(raw: &str, negative: bool) -> Result<i64, &'static str> {
+    let (digits, radix) = radix(raw);
+    let magnitude =
+        u64::from_str_radix(digits, radix).map_err(|_| "integer literal out of range")?;
+    let signed = i128::from(magnitude);
+    i64::try_from(if negative { -signed } else { signed })
+        .map_err(|_| "integer literal out of range")
+}
+
+pub(crate) fn signed_int(raw: &str) -> Result<i64, &'static str> {
+    let (digits, negative) = raw
+        .strip_prefix(['-', '−'])
+        .map_or((raw.strip_prefix('+').unwrap_or(raw), false), |digits| {
+            (digits, true)
+        });
+    int(&numeric(digits)?, negative)
+}
+
+pub(crate) fn natural(raw: &str) -> Result<usize, &'static str> {
+    let digits = numeric(raw.strip_prefix('+').unwrap_or(raw))?;
+    let (digits, radix) = radix(&digits);
+    usize::from_str_radix(digits, radix).map_err(|_| "expected a nonnegative integer")
+}
+
+pub(crate) fn real(raw: &str, negative: bool) -> Result<f64, &'static str> {
+    let digits = numeric(raw)?;
+    if radix(&digits).1 == 16 || !digits.contains(['.', 'e', 'E']) {
+        let value = int(&digits, negative)?;
+        return Ok(if negative && value == 0 {
+            -0.0
+        } else {
+            value as f64
+        });
+    }
+    let value = digits
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .ok_or("real literal out of range")?;
+    Ok(if negative { -value } else { value })
+}

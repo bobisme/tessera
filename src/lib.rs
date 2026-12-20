@@ -31,7 +31,13 @@ pub fn parse(source: &str) -> Result<Graph, String> {
 fn parse_calls(source: &str, calls: Option<&mut Vec<parser::ModuleCall>>) -> Result<Graph, String> {
     let source = &source::strip(source)?;
     // General indexed programs still belong to the composite frontend.
-    if source.contains('∑') && !report_header(source) {
+    if source.contains('∑')
+        && !report_header(source)
+        && source::scan(source)
+            .tokens
+            .iter()
+            .any(|t| &source[t.span.clone()] == "∑")
+    {
         return Err("indexed operations require a composite plan or scalar report".into());
     }
     if let Some(normalized) = inference::spec::equations(source)? {
