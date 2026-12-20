@@ -33,10 +33,43 @@ pub enum Distribution {
     UniformI64 { lower: i64, upper: i64 },
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(tag = "version", deny_unknown_fields)]
+pub enum FloatDistribution {
+    /// Uniform on the binary64 grid `{n / 2^53 | 0 <= n < 2^53}`.
+    #[serde(rename = "uniform-f64/1")]
+    UniformF64,
+}
+
+/// A versioned layout for drawing offsets of contiguous, full windows.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "version", deny_unknown_fields)]
+pub enum WindowSampler {
+    /// Uses `uniform-i64/1` and the labels `"batch"`, absolute step, row.
+    #[serde(rename = "windows/1")]
+    V1 {
+        key: Key,
+        corpus_len: u64,
+        window_len: u64,
+    },
+}
+
+/// Serializable progress independent of the order in which workers sample.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowCursor {
+    pub sampler: WindowSampler,
+    pub next_step: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
     SplitCount,
     EmptyRange,
+    EmptyWindowRange,
+    WindowStartCount,
+    WindowStep,
+    WindowRow,
     ShapeOverflow,
     CoordinateRank {
         expected: usize,
@@ -57,6 +90,10 @@ impl fmt::Display for Error {
         match self {
             Self::SplitCount => f.write_str("split count exceeds the nonnegative Int label space"),
             Self::EmptyRange => f.write_str("uniform-i64 needs lower < upper"),
+            Self::EmptyWindowRange => f.write_str("windows need 1 <= window_len <= corpus_len"),
+            Self::WindowStartCount => f.write_str("number of window starts exceeds i64::MAX"),
+            Self::WindowStep => f.write_str("window steps exceed the nonnegative Int label space"),
+            Self::WindowRow => f.write_str("window row exceeds the nonnegative Int label space"),
             Self::ShapeOverflow => f.write_str("shape element count exceeds u64"),
             Self::CoordinateRank { expected, actual } => {
                 write!(f, "coordinate has rank {actual}, expected {expected}")
@@ -108,25 +145,33 @@ impl Key {
         if lower >= upper {
             return Err(Error::EmptyRange);
         }
-        let mut hash = match self.generator {
-            Generator::PhiloxV1 => self.philox_v1_path(),
-        };
+        let mut hash = self.stream_prefix();
         hash.update(b"uniform-i64/1\0");
         hash.update(&lower.to_le_bytes());
         hash.update(&upper.to_le_bytes());
-        let stream = hash.finalize();
-        let (chunks, _) = stream.as_bytes().as_chunks::<4>();
-        let mut words = [0; 3];
-        for (word, &bytes) in words.iter_mut().zip(chunks) {
-            *word = u32::from_le_bytes(bytes);
-        }
         let width = upper.abs_diff(lower);
         Ok(Draw {
-            stream: words,
+            stream: Stream::new(hash),
             lower,
             width,
             threshold: ((1u128 << 64) % u128::from(width)) as u64,
         })
+    }
+
+    pub fn prepare_float(&self, distribution: FloatDistribution) -> FloatDraw {
+        let mut hash = self.stream_prefix();
+        match distribution {
+            FloatDistribution::UniformF64 => hash.update(b"uniform-f64/1\0"),
+        };
+        FloatDraw {
+            stream: Stream::new(hash),
+        }
+    }
+
+    fn stream_prefix(&self) -> blake3::Hasher {
+        match self.generator {
+            Generator::PhiloxV1 => self.philox_v1_path(),
+        }
     }
 
     fn philox_v1_path(&self) -> blake3::Hasher {
@@ -148,6 +193,62 @@ impl Key {
             }
         }
         hash
+    }
+}
+
+impl WindowSampler {
+    fn distribution(&self) -> Result<Distribution, Error> {
+        let Self::V1 {
+            corpus_len,
+            window_len,
+            ..
+        } = *self;
+        if window_len == 0 || window_len > corpus_len {
+            return Err(Error::EmptyWindowRange);
+        }
+        let upper =
+            i64::try_from(corpus_len - window_len + 1).map_err(|_| Error::WindowStartCount)?;
+        Ok(Distribution::UniformI64 { lower: 0, upper })
+    }
+
+    /// Draw in the supplied `(absolute_step, row)` order, without allocating an array.
+    /// The layout is validated even when no positions are requested.
+    pub fn offsets(
+        &self,
+        positions: impl IntoIterator<Item = (u64, u64)>,
+    ) -> Result<impl Iterator<Item = Result<i64, Error>>, Error> {
+        let distribution = self.distribution()?;
+        let Self::V1 { key, .. } = self;
+        let batch = key.derive(Label::Text("batch".into()));
+        Ok(positions.into_iter().map(move |(step, row)| {
+            let step = i64::try_from(step).map_err(|_| Error::WindowStep)?;
+            let row = i64::try_from(row).map_err(|_| Error::WindowRow)?;
+            batch
+                .derive(Label::Int(step))
+                .derive(Label::Int(row))
+                .prepare(distribution)?
+                .at(0)
+        }))
+    }
+}
+
+impl WindowCursor {
+    /// Compute the absolute interval and a new checkpoint, leaving this cursor
+    /// reusable. Persist the new checkpoint only after consuming the interval.
+    pub fn advance(&self, steps: u64) -> Result<(std::ops::Range<u64>, Self), Error> {
+        self.sampler.distribution()?;
+        let end = self
+            .next_step
+            .checked_add(steps)
+            .filter(|&end| end <= i64::MAX as u64 + 1)
+            .ok_or(Error::WindowStep)?;
+        Ok((
+            self.next_step..end,
+            Self {
+                sampler: self.sampler.clone(),
+                next_step: end,
+            },
+        ))
     }
 }
 
@@ -189,7 +290,7 @@ pub fn row_major_index(shape: &[u64], coordinate: &[u64]) -> Result<u64, Error> 
 /// A prepared key and distribution. Sampling never changes either.
 #[derive(Debug)]
 pub struct Draw {
-    stream: [u32; 3],
+    stream: Stream,
     lower: i64,
     width: u64,
     threshold: u64,
@@ -200,11 +301,7 @@ pub const RETRY_LIMIT: u32 = 256;
 
 impl Draw {
     pub fn at(&self, index: u64) -> Result<i64, Error> {
-        self.sample(index, |retry| {
-            let counter = [index as u32, (index >> 32) as u32, retry, self.stream[2]];
-            let output = philox(counter, [self.stream[0], self.stream[1]]);
-            u64::from(output[0]) | (u64::from(output[1]) << 32)
-        })
+        self.sample(index, |retry| self.stream.word(index, retry))
     }
 
     fn sample(&self, index: u64, candidate: impl Fn(u32) -> u64) -> Result<i64, Error> {
@@ -217,6 +314,43 @@ impl Draw {
             }
         }
         Err(Error::RetryExhausted { index })
+    }
+}
+
+/// A prepared key and floating-point distribution.
+#[derive(Debug)]
+pub struct FloatDraw {
+    stream: Stream,
+}
+
+impl FloatDraw {
+    pub fn at(&self, index: u64) -> f64 {
+        unit_f64(self.stream.word(index, 0))
+    }
+}
+
+fn unit_f64(word: u64) -> f64 {
+    // The retained integer fits binary64 exactly; scaling is exact as well.
+    ((word >> 11) as f64) * (1.0 / (1u64 << 53) as f64)
+}
+
+#[derive(Debug)]
+struct Stream([u32; 3]);
+
+impl Stream {
+    fn new(hash: blake3::Hasher) -> Self {
+        let digest = hash.finalize();
+        let (chunks, _) = digest.as_bytes().as_chunks::<4>();
+        Self([chunks[0], chunks[1], chunks[2]].map(u32::from_le_bytes))
+    }
+
+    fn word(&self, index: u64, retry: u32) -> u64 {
+        let [key_lo, key_hi, stream] = self.0;
+        let output = philox(
+            [index as u32, (index >> 32) as u32, retry, stream],
+            [key_lo, key_hi],
+        );
+        u64::from(output[0]) | (u64::from(output[1]) << 32)
     }
 }
 
@@ -240,6 +374,15 @@ fn philox(mut counter: [u32; 4], mut key: [u32; 2]) -> [u32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unit_float_truncates_before_exact_scaling() {
+        assert_eq!(unit_f64(0), 0.0);
+        assert_eq!(unit_f64((1 << 11) - 1), 0.0);
+        assert_eq!(unit_f64(1 << 11), f64::EPSILON / 2.0);
+        assert_eq!(unit_f64(1 << 63), 0.5);
+        assert_eq!(unit_f64(u64::MAX).to_bits(), 1.0f64.to_bits() - 1);
+    }
 
     #[test]
     fn random123_philox4x32_ten_round_vectors() {

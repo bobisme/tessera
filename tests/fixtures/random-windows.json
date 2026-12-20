@@ -1,0 +1,17 @@
+{
+  "cursor": {
+    "sampler": {
+      "version": "windows/1",
+      "key": {
+        "generator": "philox4x32-10/1",
+        "seed": 123,
+        "path": [{"text": "fixture"}]
+      },
+      "corpus_len": 100,
+      "window_len": 65
+    },
+    "next_step": 17
+  },
+  "steps": 3,
+  "rows": [0, 1, 2, 3]
+}

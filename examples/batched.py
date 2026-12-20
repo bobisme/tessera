@@ -53,7 +53,44 @@ def initial(v):
 def batch(train, step):
     rng = random.Random(9001 + step)
     offsets = [rng.randrange(len(train)-T) for _ in range(B)]
+    return windows_from_offsets(train, offsets)
+
+
+def windows_from_offsets(train, offsets):
+    validate_offsets(len(train), offsets)
     return [train[i:i+T+1] for i in offsets]
+
+
+def validate_offsets(train_len, offsets):
+    if not isinstance(offsets, list) or len(offsets) != B or any(
+        type(offset) is not int or not 0 <= offset < train_len - T for offset in offsets
+    ):
+        raise ValueError(f"expected {B} integer offsets for complete {T+1}-token windows")
+
+
+def read_batch_offsets(path, train_len, start, steps):
+    """Read the explicit offsets in a `tessera random window-next` response."""
+    state = json.loads(path.read_text())
+    cursor = state["cursor"]
+    sampler = cursor["sampler"]
+    if (sampler.get("version") != "windows/1"
+            or sampler["key"].get("generator") != "philox4x32-10/1"):
+        raise ValueError("unsupported batch sampler or generator version")
+    if (state["rows"] != list(range(B)) or sampler["corpus_len"] != train_len
+            or sampler["window_len"] != T + 1):
+        raise ValueError("explicit batch layout differs from training layout")
+    offsets = state["offsets"]
+    end = cursor["next_step"]
+    if type(end) is not int or not 0 <= end <= 2**63 or not isinstance(offsets, list):
+        raise ValueError("invalid batch cursor or offsets")
+    first = end - len(offsets)
+    if not 0 <= first <= start <= start + steps <= end:
+        raise ValueError("explicit batches do not cover the requested absolute steps")
+    selected = offsets[start-first:start-first+steps]
+    # Reject an invalid later step before the first update changes model state.
+    for batch_offsets in selected:
+        validate_offsets(train_len, batch_offsets)
+    return selected
 
 
 class Batched(Decoder):
@@ -94,6 +131,8 @@ def main():
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--resume", type=Path)
     parser.add_argument("--save", type=Path)
+    parser.add_argument("--batch-offsets", type=Path,
+                        help="use explicit training batches from tessera random window-next")
     parser.add_argument("--prompt", default="ROMEO:\n")
     args = parser.parse_args()
     alphabet, train, valid = corpus()
@@ -110,6 +149,8 @@ def main():
                 raise ValueError("checkpoint precision or corpus mismatch")
             model.send("restore " + state["snapshot"])
             start = int(state["snapshot"].split()[1])
+        explicit = (read_batch_offsets(args.batch_offsets, len(train), start, args.steps)
+                    if args.batch_offsets else None)
         elapsed = 0.
         for step in range(start, start + args.steps + 1):
             if step in (start, start + args.steps) or step % 1000 == 0:
@@ -118,7 +159,9 @@ def main():
             if step == start + args.steps:
                 break
             now = time.perf_counter()
-            model.batch(batch(train, step))
+            windows = (batch(train, step) if explicit is None
+                       else windows_from_offsets(train, explicit[step-start]))
+            model.batch(windows)
             model.send("adamw 1 0.0004")
             elapsed += time.perf_counter() - now
         if elapsed:

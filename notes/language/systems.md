@@ -61,7 +61,7 @@ bindings with their published functional test vectors.
 ### Numerical sampling v1
 
 `tessera random` and the Rust `tessera::random` module implement pure integer
-draws on the CPU. The CLI reads and writes JSON. Create a key with
+and unit-float draws on the CPU. The CLI reads and writes JSON. Create a key with
 `tessera random key 123`; derive a child with
 `tessera random derive key.json '{"text":"batch"}'`. `random split key.json 3`
 returns the array of children labeled `{"int":0}`, `{"int":1}`, `{"int":2}`.
@@ -100,7 +100,7 @@ selection feeds the following bytes to unkeyed BLAKE3, in order:
 * Each label in order: byte `0` plus little-endian `i64` for an integer;
   byte `1` plus little-endian `u64` byte length and the UTF-8 bytes for text.
 * ASCII `uniform-i64/1` followed by a zero byte, then `lower`, `upper` as
-  little-endian `i64`.
+  little-endian `i64`, or ASCII `uniform-f64/1` followed by a zero byte.
 
 Read the first 12 digest bytes as three little-endian `u32` words. The
 first two words form the Philox key. The four counter words in order are
@@ -112,12 +112,75 @@ use numbers 0 through 255 and fail if all candidates are rejected. Neither
 index nor retry carries into any other field. Distinct stream inputs can
 collide in the finite 96-bit stream identifier.
 
+Use `{"version":"uniform-f64/1"}` for a unit draw. Read retry zero, discard
+the 11 low bits, and multiply the resulting integer by `2^-53` in IEEE
+binary64. Both the integer conversion and the scaling are exact in
+round-to-nearest, ties-to-even; no intermediate rounded 64-bit integer
+conversion is used. The possible values are `0`, `2^-53`, …, `1 − 2^-53`,
+each with the same number of preimages. This policy involves no
+transcendental functions. A draw batch can mix the two distribution versions.
+
 Shape and coordinate select indices; they do not change the stream. Use a
 stable label or an absolute index for each logical event so reordering or
 partitioning work leaves samples unchanged. The Rust API prepares a draw
-once and reads any `u64` index without allocating an array. Version 1 has
-no `.tes` import, device execution, floating transforms, or persisted
-simulation cursor. This interface is for numerical simulation.
+once and reads any `u64` index without allocating an array. This numerical
+interface currently runs on the CPU and has no `.tes` import.
+
+#### Reproducible window offsets
+
+A `windows/1` sampler binds a root key, corpus length, and full window
+length. Version 1 fixes the offset transform to `uniform-i64/1` over
+`[0, corpus_len − window_len + 1)`. It rejects zero window length, windows
+longer than the corpus, and a start count above `i64::MAX`. For a row and
+absolute step, append `"batch"`, the step, and the row to the root path
+using the typed labels above. Draw at element index zero. Step and row
+are nonnegative `i64` labels, independent of the worker and request order.
+The sampler returns starts; the caller supplies the corpus and can slice
+the indicated full windows. The existing Shakespeare driver uses
+65-token windows for 64 next-token predictions per row.
+
+Pass `{sampler, positions:[{step,row},...]}` as JSON to
+`tessera random windows REQUEST.json` to address rows independently. The
+result contains the offsets in request order. To sample contiguous steps
+and advance a checkpoint, pass this to `tessera random window-next REQUEST.json`
+(both commands also accept `-`):
+
+```json
+{
+  "cursor": {
+    "sampler": {
+      "version": "windows/1",
+      "key": {"generator":"philox4x32-10/1","seed":123,"path":[{"text":"fixture"}]},
+      "corpus_len": 100,
+      "window_len": 65
+    },
+    "next_step": 17
+  },
+  "steps": 2,
+  "rows": [0,1,2,3]
+}
+```
+
+The result includes `rows`, `offsets: [[22,30,13,26],[12,13,18,22]]`, and
+the cursor with `next_step: 19`. Save the returned `cursor` after
+consuming the offsets and use it in the next request. The key retains
+the generator version and labels; the window sampler version fixes the
+distribution version and its parameters. Unknown versions fail to decode.
+Sampling the final `i64::MAX` step advances the cursor to the exhausted
+sentinel `i64::MAX + 1`; it can be restored, but cannot advance further.
+Zero steps leave the cursor unchanged, and zero rows give an empty offset
+array per step. CLI requests are limited to 8 MiB of input and one
+million steps or offsets.
+
+To compare against the Python training driver, save the full `window-next`
+response to a file and pass `--batch-offsets FILE` to `examples/batched.py`.
+Use the driver's corpus length, a window length of 65, and rows
+`[0,1,2,3]`. The offsets must cover the run's absolute steps, including
+after a model restore. Supply the file again when resuming an explicit-batch
+run. The driver's usual Python generator stays available for runs without
+explicit offsets. `python3 tests/random_parity.py target/debug/tessera`
+checks the shifted Python inputs using the saved offsets on a synthetic
+corpus, without a model or GPU.
 
 [random123-vectors]: https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors
 
