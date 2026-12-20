@@ -505,11 +505,39 @@ Standalone graph cases do not support package sources or imports. A graph
 case can name a versioned simulation model, but neither runner supports
 simulation replay.
 
+#### Tests from executable specs
+
+`tessera test --spec [PATH] [--only NAME] [--json]` selects one local scoped
+spec in the selected module (a package path selects its entry module).
+It links the implementation and checks the existing predicates with the
+unoptimized CPU integer-vector graph. Reachable holes, unsupported clauses
+or signatures, and unestablished helper contracts stop setup. The run uses the same `exhaustive_int_vector`
+generator, version 1, and length bound as standalone graph cases. It takes
+neither `--list` nor `--seed`.
+
+JSON names the module, definition, generator, length bound and outcome.
+`draws` partition into `invalid_inputs` (false entry requirement),
+`successful_returns` (body and entry guarantees succeeded), and the sum of
+`checked_failures` by class. The latter includes arithmetic and bounds
+failures, helper contract failures, and the first checked failure in entry
+guarantee order. `vacuous_inputs` is a subset of checked failures: admission
+succeeded but the body failed before producing a value for the entry
+guarantees. Invalid inputs need no checks of the body or guarantees.
+
+For each entry guarantee the report records its source line, pass, violation,
+and predicate evaluation failure counts, and its first failing zero-based
+generator draw. It evaluates later entry guarantees independently after
+an earlier guarantee fails. Reports omit generated values and value-bearing
+failure messages. There is no new replay file schema for spec suites.
+
+A false guarantee or a failed helper precondition fails the suite. If there
+is no witnessed contract violation, unresolved predicate evaluation or a lack
+of successful returns or guarantees is inconclusive. Arithmetic and bounds
+failures are compatible with successful-return guarantees. The results
+describe only the bounded draws and do not affect proof status.
+
 Use one case representation with separate strategies:
 
-* Generate from an executable `spec` without retyping its assertions.
-  A hole cannot be tested as an implementation. Count successful returns,
-  checked failures and vacuous predicates independently.
 * Fuzz the bounded JSON decoder with bytes. Malformed data should return
   a structured error. For successes check `decode(encode(v)) = Ok(v)`.
   Keep new coverage and distinct failures, shrink by byte deletion and

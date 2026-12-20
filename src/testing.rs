@@ -12,6 +12,8 @@ use std::{
 };
 
 pub(crate) mod property;
+mod spec;
+pub use spec::{CheckedFailures, GuaranteeTrials, SpecReport};
 
 pub(crate) const MAX_NODES: usize = 16_384;
 const CASE_FUEL: usize = 1_000_000;

@@ -24,6 +24,180 @@ const MANIFEST: &str = "[package]\nname = 'stats'\nversion = '1.0.0'\n";
 const LIB: &str = "secret(xs) ← sum xs\npub total(xs) ← secret xs\n";
 
 #[test]
+fn generates_spec_tests_from_linked_requirements_and_guarantees() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(root, "tessera.toml", MANIFEST);
+    put(
+        root,
+        "src/lib.tes",
+        r#"use self.ops (total)
+
+measure(values) : Vec Int size → Int
+  spec
+    requires size ≥ 1
+    ensures result sum-of values
+  ← total values
+
+untouched(values)
+  spec
+    ensures result nondecreasing
+  ← ?
+"#,
+    );
+    put(root, "src/ops.tes", "pub total(xs) ← sum xs\n");
+    assert!(
+        cli(root, &["test", "--spec"])
+            .unwrap_err()
+            .contains("ambiguous")
+    );
+    let args = ["test", "--spec", "--only", "measure", "--json"];
+    let first = cli(root, &args).unwrap();
+    assert_eq!(first, cli(root, &args).unwrap());
+    let report: serde_json::Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(report["suite"], "spec");
+    assert_eq!(report["module"], "src/lib.tes");
+    assert_eq!(report["status"], "passed");
+    assert_eq!(report["generator"]["kind"], "exhaustive_int_vector");
+    assert_eq!(report["generator"]["version"], 1);
+    assert_eq!(report["max_length"], 4);
+    assert_eq!(report["draws"], 1_555);
+    assert_eq!(report["invalid_inputs"], 1);
+    let returned = report["successful_returns"].as_u64().unwrap();
+    let overflow = report["checked_failures"]["arithmetic"].as_u64().unwrap();
+    assert!(returned > 0 && overflow > 0);
+    assert_eq!(returned + overflow + 1, 1_555);
+    assert_eq!(report["vacuous_inputs"], overflow);
+    assert_eq!(report["guarantees"][0]["passed"], returned);
+    assert_eq!(report["guarantees"][0]["line"], 6);
+    assert!(!first.contains(root.to_str().unwrap()));
+    assert_eq!(
+        cli(root, &["test", "--list", "--json"]).unwrap().trim(),
+        "[]"
+    );
+
+    put(
+        root,
+        "src/blocked.tes",
+        "use super.ops (missing)\nblocked(values)\n  spec\n    ensures result nondecreasing\n  ← missing values\n",
+    );
+    put(
+        root,
+        "src/ops.tes",
+        "pub total(xs) ← sum xs\npub missing(xs) ← ?\n",
+    );
+    for (path, name) in [("src/lib.tes", "untouched"), ("src/blocked.tes", "blocked")] {
+        let error = cli(root, &["test", "--spec", path, "--only", name, "--json"]).unwrap_err();
+        assert!(error.contains("has no implementation"), "{error}");
+    }
+}
+
+#[test]
+fn reports_distinct_spec_test_outcomes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "outcomes.tes",
+        r#"wrong(values)
+  spec
+    ensures result.ordered nondecreasing
+    ensures length result.prefix = 1
+  ← ⟨ordered: values ∥ prefix: values⟩
+
+unreached(values)
+  spec
+    requires length values ≥ 5
+    ensures result nondecreasing
+  ← values
+
+alwaysFails(values)
+  spec
+    ensures result nondecreasing
+  ← values → take 5
+
+undefined(values)
+  spec
+    requires length values = 2
+    ensures result sum-of values
+  ← length values
+
+guard(values)
+  spec
+    requires length values ≥ 1
+  ← values
+
+callsGuard(values)
+  spec
+    ensures result permutation-of values
+  ← guard values
+"#,
+    );
+    let report = |name| {
+        let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .current_dir(root)
+            .args(["test", "--spec", "outcomes.tes", "--only", name, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            output.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let wrong = report("wrong");
+    assert_eq!(wrong["status"], "failed");
+    assert_eq!(wrong["guarantees"][1]["first_failure_draw"], 0);
+    assert!(wrong["guarantees"][0]["violated"].as_u64().unwrap() > 0);
+    assert_eq!(wrong["guarantees"][1]["violated"], 1_549);
+    assert!(wrong["checked_failures"]["postcondition"].as_u64().unwrap() > 0);
+
+    let unreached = report("unreached");
+    assert_eq!(unreached["status"], "inconclusive");
+    assert_eq!(unreached["invalid_inputs"], 1_555);
+    assert_eq!(unreached["vacuous_inputs"], 0);
+    assert_eq!(unreached["guarantees"][0]["passed"], 0);
+
+    let always_fails = report("alwaysFails");
+    assert_eq!(always_fails["status"], "inconclusive");
+    assert_eq!(always_fails["invalid_inputs"], 0);
+    assert_eq!(always_fails["successful_returns"], 0);
+    assert_eq!(always_fails["checked_failures"]["bounds"], 1_555);
+    assert_eq!(always_fails["vacuous_inputs"], 1_555);
+
+    let undefined = report("undefined");
+    assert!(
+        undefined["checked_failures"]["predicate_evaluation"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(undefined["vacuous_inputs"], 0);
+    assert_eq!(undefined["checked_failures"]["arithmetic"], 0);
+    assert_eq!(
+        undefined["guarantees"][0]["predicate_failures"],
+        undefined["checked_failures"]["predicate_evaluation"]
+    );
+
+    let guard = report("guard");
+    assert_eq!(guard["status"], "inconclusive");
+    assert_eq!(guard["successful_returns"], 1_554);
+    assert_eq!(guard["guarantees"], serde_json::json!([]));
+
+    let error = cli(
+        root,
+        &["test", "--spec", "outcomes.tes", "--only", "callsGuard"],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("guard: helper contracts: cannot establish"),
+        "{error}"
+    );
+}
+
+#[test]
 fn lists_selected_package_and_resolves_private_colocated_helpers() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

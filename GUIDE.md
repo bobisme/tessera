@@ -804,6 +804,34 @@ external suites. Listing validates declaration structure and resolves module
 references. It does not type-check or execute assertions, compare values,
 or generate property inputs.
 
+### Generate tests from a spec
+
+```sh
+tessera test --spec examples/contract.tes
+tessera test --spec examples/contract.tes --only smallest --json
+```
+
+`--spec` selects one local definition with a `spec` in the selected module
+(the package entry module for a package path). Use `--only NAME` if the module
+contains several specs. It runs the checked integer-vector graph using the
+definition's own `requires` and `ensures` clauses. Missing implementations,
+unsupported signatures or predicates, and helper contracts the linker cannot
+establish are setup errors.
+
+The bounded generator visits lengths 0 through 4 using `0, 1, -1, 2, Int.min,
+Int.max` as elements. No `--seed` is needed. The report separates rejected
+inputs, successful returns, and checked failures by class. Admitted inputs
+that fail before returning from the body are counted as vacuous for the entry
+guarantees. Each entry guarantee is checked on every body return, with its
+source line and the first failing draw reported when applicable.
+
+False guarantees and helper contract violations fail the suite. Checked
+arithmetic and bounds failures are recorded; the suite can still pass when
+there are successful returns and all exercised guarantees hold. No successful
+returns, no guarantees, or a predicate evaluation failure without a witnessed
+violation makes the suite inconclusive. Failed and inconclusive runs exit
+nonzero. These tests do not change proof status.
+
 ## Inspect possible effects
 
 `tessera effects PATH [--json]` lists effects of definitions in the entry

@@ -4,15 +4,26 @@ use tessera::{
     testing::Status,
 };
 
-pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]";
+pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --spec [PATH] [--only NAME] [--json]";
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let (mut list, mut json, mut path, mut seed) = (false, false, None, None);
+    let mut spec = false;
+    let mut only = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--list" if !list => list = true,
             "--json" if !json => json = true,
+            "--spec" if !spec => spec = true,
+            "--only" if only.is_none() => {
+                only = Some(
+                    args.next()
+                        .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                        .ok_or("expected a definition name after --only")?
+                        .as_str(),
+                );
+            }
             "--seed" if seed.is_none() => {
                 seed = Some(
                     args.next()
@@ -27,7 +38,17 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             _ => return Err(format!("usage: {USAGE}")),
         }
     }
-    let suite = Project::discover_tests(path.unwrap_or("."))?;
+    let path = path.unwrap_or(".");
+    if spec {
+        if list || seed.is_some() {
+            return Err(format!("usage: {USAGE}"));
+        }
+        return run_spec(path, only, json);
+    }
+    if only.is_some() {
+        return Err(format!("usage: {USAGE}"));
+    }
+    let suite = Project::discover_tests(path)?;
     if list {
         if json {
             let ids: Vec<_> = suite.cases.iter().map(|case| &case.id).collect();
@@ -50,12 +71,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         );
     } else {
         for case in &report.cases {
-            let status = match case.status {
-                Status::Passed => "PASS",
-                Status::Failed => "FAIL",
-                Status::Inconclusive => "INCONCLUSIVE",
-                Status::Unsupported => "UNSUPPORTED",
-            };
+            let status = status_label(case.status);
             println!("{status} {}", identity(&case.id));
             if let Some(detail) = &case.detail {
                 println!("  {detail}");
@@ -80,6 +96,63 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+fn run_spec(path: &str, only: Option<&str>, json: bool) -> Result<ExitCode, String> {
+    let report = Project::load(path)?.test_spec(only)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
+        );
+    } else {
+        let failures = &report.checked_failures;
+        println!(
+            "{} {}::{} (bounded spec tests)",
+            status_label(report.status),
+            report.module.display(),
+            report.definition
+        );
+        println!(
+            "  {} draws; {} invalid; {} successful returns; {} checked failures; {} admitted inputs with no return (vacuous)",
+            report.draws,
+            report.invalid_inputs,
+            report.successful_returns,
+            failures.total(),
+            report.vacuous_inputs
+        );
+        println!(
+            "  checked failures: {} arithmetic; {} bounds; {} precondition; {} postcondition; {} predicate evaluation",
+            failures.arithmetic,
+            failures.bounds,
+            failures.precondition,
+            failures.postcondition,
+            failures.predicate_evaluation
+        );
+        for guarantee in &report.guarantees {
+            println!(
+                "  ensures line {}: {} passed; {} violated; {} predicate evaluation failures",
+                guarantee.line, guarantee.passed, guarantee.violated, guarantee.predicate_failures
+            );
+            if let Some(draw) = guarantee.first_failure_draw {
+                println!("    first failure at draw {draw} (zero-based)");
+            }
+        }
+    }
+    Ok(if report.status == Status::Passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn status_label(status: Status) -> &'static str {
+    match status {
+        Status::Passed => "PASS",
+        Status::Failed => "FAIL",
+        Status::Inconclusive => "INCONCLUSIVE",
+        Status::Unsupported => "UNSUPPORTED",
+    }
 }
 
 fn identity(id: &TestCaseId) -> String {

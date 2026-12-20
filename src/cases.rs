@@ -34,7 +34,11 @@ pub fn is_property_case(bytes: &[u8]) -> Result<bool, String> {
 // Frozen generator v1 parameters. Changes to the separate check search
 // should not change the meaning of an existing draw index.
 const V1_ALPHABET: &[i64] = &[0, 1, -1, 2, i64::MIN, i64::MAX];
-const V1_MAX_LENGTH: u32 = 4;
+pub(crate) const V1_MAX_LENGTH: u32 = 4;
+
+pub(crate) fn generated_vectors() -> impl Iterator<Item = Vec<i64>> {
+    check::inputs(V1_ALPHABET, V1_MAX_LENGTH)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -153,12 +157,12 @@ enum GeneratorKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Generator {
+pub(crate) struct Generator {
     kind: GeneratorKind,
     version: u32,
 }
 
-const GENERATOR: Generator = Generator {
+pub(crate) const GENERATOR: Generator = Generator {
     kind: GeneratorKind::ExhaustiveIntVector,
     version: 1,
 };
@@ -288,11 +292,7 @@ impl Case {
         let first = draw.unwrap_or(0) as usize;
         let count = if draw.is_some() { 1 } else { usize::MAX };
         let mut admitted = 0;
-        for (draw, values) in check::inputs(V1_ALPHABET, V1_MAX_LENGTH)
-            .enumerate()
-            .skip(first)
-            .take(count)
-        {
+        for (draw, values) in generated_vectors().enumerate().skip(first).take(count) {
             if program.graph.admit(&values).is_err() {
                 continue;
             }
