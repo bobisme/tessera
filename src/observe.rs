@@ -2,6 +2,7 @@
 //! a dispatch decision, not evidence that the work was attempted.
 pub mod coverage;
 pub mod events;
+pub mod query;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Progress {
@@ -251,52 +252,81 @@ impl Dictionary {
         metadata: Classification,
         source: Classification,
     ) -> Result<Self, String> {
-        policy.check_metadata(metadata)?;
-        let source_granted = policy.allows_source(source);
-        // Do not fall back to diagnostics that may contain paths or source.
-        let unavailable = |_| "dictionary unavailable for this source or entry".to_string();
-        let package_path = path.is_dir() || path.ends_with("tessera.toml");
-        if !package_path && only.is_none() {
-            let exact = std::fs::read_to_string(path)
-                .map_err(|_| "dictionary unavailable for this source or entry")?;
-            let text = modules::production_source(&exact);
-            if !modules::has_main(&text)
-                && !modules::has_interface(&text)
-                && !modules::Workspace::owns_file(path).map_err(unavailable)?
-            {
-                let edition = modules::supported_edition(edition.unwrap_or(modules::EDITION))
-                    .map_err(unavailable)?;
-                let stripped = crate::source::strip(&text).map_err(unavailable)?;
-                let linked = modules::Linked::standalone(path, stripped);
-                let sources =
-                    source_granted.then(|| source::Builder::standalone(path, &exact, edition));
-                return Self::from_linked(&linked, sources, mode);
-            }
-        }
-        let project = modules::Project::load_with_sources(path, edition, source_granted)
-            .map_err(unavailable)?;
-        let linked = project
-            .link_entry(only, package_path)
-            .map_err(unavailable)?;
-        let sources = source_granted.then(|| source::Builder::project(&project, &linked));
-        Self::from_linked(&linked, sources, mode)
+        load_graph(path, only, edition, mode, policy, metadata, source)
+            .map(|loaded| loaded.dictionary)
     }
+}
 
-    fn from_linked(
-        linked: &modules::Linked,
-        sources: Option<source::Builder>,
-        mode: Mode,
-    ) -> Result<Self, String> {
-        if !crate::report_header(&linked.source)
-            && crate::composite::Program::uses_extensions(&linked.source)
+struct LoadedGraph {
+    graph: Graph,
+    dictionary: Dictionary,
+    paths: Vec<std::path::PathBuf>,
+}
+
+fn load_graph(
+    path: &Path,
+    only: Option<&str>,
+    edition: Option<&str>,
+    mode: Mode,
+    policy: CapturePolicy,
+    metadata: Classification,
+    source: Classification,
+) -> Result<LoadedGraph, String> {
+    policy.check_metadata(metadata)?;
+    let source_granted = policy.allows_source(source);
+    // Do not fall back to diagnostics that may contain paths or source.
+    let unavailable = |_| "dictionary unavailable for this source or entry".to_string();
+    let package_path = path.is_dir() || path.ends_with("tessera.toml");
+    if !package_path && only.is_none() {
+        let exact = std::fs::read_to_string(path)
+            .map_err(|_| "dictionary unavailable for this source or entry")?;
+        let text = modules::production_source(&exact);
+        if !modules::has_main(&text)
+            && !modules::has_interface(&text)
+            && !modules::Workspace::owns_file(path).map_err(unavailable)?
         {
-            return Err("dictionary requires the integer graph interpreter".into());
+            let edition = modules::supported_edition(edition.unwrap_or(modules::EDITION))
+                .map_err(unavailable)?;
+            let stripped = crate::source::strip(&text).map_err(unavailable)?;
+            let linked = modules::Linked::standalone(path, stripped);
+            let sources =
+                source_granted.then(|| source::Builder::standalone(path, &exact, edition));
+            return lower_graph(&linked, sources, mode);
         }
-        let graph = parse_graph(&linked.source, None, sources.is_some())
-            .map_err(|_| "dictionary unavailable for this integer graph")?;
-        Self::build(&graph, mode, sources.map(|sources| (sources, linked)))
     }
+    let project =
+        modules::Project::load_with_sources(path, edition, source_granted).map_err(unavailable)?;
+    let linked = project
+        .link_entry(only, package_path)
+        .map_err(unavailable)?;
+    let sources = source_granted.then(|| source::Builder::project(&project, &linked));
+    lower_graph(&linked, sources, mode)
+}
 
+fn lower_graph(
+    linked: &modules::Linked,
+    sources: Option<source::Builder>,
+    mode: Mode,
+) -> Result<LoadedGraph, String> {
+    if !crate::report_header(&linked.source)
+        && crate::composite::Program::uses_extensions(&linked.source)
+    {
+        return Err("dictionary requires the integer graph interpreter".into());
+    }
+    let graph = parse_graph(&linked.source, None, sources.is_some())
+        .map_err(|_| "dictionary unavailable for this integer graph")?;
+    let paths = sources
+        .as_ref()
+        .map_or_else(Vec::new, source::Builder::paths);
+    let dictionary = Dictionary::build(&graph, mode, sources.map(|sources| (sources, linked)))?;
+    Ok(LoadedGraph {
+        graph,
+        dictionary,
+        paths,
+    })
+}
+
+impl Dictionary {
     fn build(
         graph: &Graph,
         mode: Mode,

@@ -37,6 +37,10 @@ impl MetadataCapture {
     ) -> Result<Self, String> {
         policy.check_metadata(classification)?;
         let dictionary = graph.execution_dictionary(mode)?;
+        Self::with_dictionary(dictionary)
+    }
+
+    fn with_dictionary(dictionary: Dictionary) -> Result<Self, String> {
         let work = dictionary
             .work
             .iter()
@@ -196,7 +200,28 @@ impl<'g> MetadataRecorder<'g> {
         classification: Classification,
         event_capacity: usize,
     ) -> Result<Self, String> {
-        let mut capture = MetadataCapture::new(graph, mode, policy, classification)?;
+        let capture = MetadataCapture::new(graph, mode, policy, classification)?;
+        Self::with_capture(graph, capture, event_capacity)
+    }
+
+    // Internal: the dictionary was built from this exact lowered graph.
+    pub(in crate::observe) fn with_dictionary(
+        graph: &'g Graph,
+        dictionary: Dictionary,
+        event_capacity: usize,
+    ) -> Result<Self, String> {
+        Self::with_capture(
+            graph,
+            MetadataCapture::with_dictionary(dictionary)?,
+            event_capacity,
+        )
+    }
+
+    fn with_capture(
+        graph: &'g Graph,
+        mut capture: MetadataCapture,
+        event_capacity: usize,
+    ) -> Result<Self, String> {
         capture.header.minor = 2;
         let limit = event_capacity
             .min(super::wire::MAX_EVENTS)

@@ -426,6 +426,14 @@ impl Builder {
         self.entry
     }
 
+    pub(super) fn paths(&self) -> Vec<PathBuf> {
+        let mut paths = vec![PathBuf::new(); self.dictionary.snapshots.len()];
+        for (path, file) in &self.files {
+            paths[file.snapshot] = path.clone();
+        }
+        paths
+    }
+
     pub(super) fn finish(self) -> Sources {
         self.dictionary
     }

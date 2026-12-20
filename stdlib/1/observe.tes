@@ -1,0 +1,17 @@
+## An observed physical attempt. Work IDs are local to the snapshot's dictionary.
+pub type Attempt ← ⟨work: Int ∥ kind: String ∥ outcome: String ∥ failed: Bool⟩
+
+## The authorized record projected by `trace query --tessera`.
+pub type Snapshot ← ⟨complete: Bool ∥ application: String ∥ evidence: String ∥ attempts: Seq Attempt ∥ failed: Seq Bool⟩
+
+## Return recorded attempts, in order. This includes checked clauses, not aggregate admission.
+pub attempts(snapshot) ← snapshot.attempts
+
+## Return failed attempts. An incomplete snapshot supplies only a lower bound.
+pub failedAttempts(snapshot) ← filter(snapshot.failed, snapshot.attempts)
+
+## Check completeness before interpreting counts.
+pub complete(snapshot) ← snapshot.complete
+
+## Return the recorded application result: "ok", "failed", or "unknown".
+pub application(snapshot) ← snapshot.application

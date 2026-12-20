@@ -148,8 +148,19 @@ fn dispatch(server: &mut lsp::Server, msg: Value, events: &mut Vec<Value>) -> Op
     })
 }
 
-pub fn serve(lsp: bool) -> io::Result<ExitCode> {
-    let mut server = lsp::Server::new(lsp);
+pub fn serve(lsp: bool, observe: bool) -> io::Result<ExitCode> {
+    use tessera::observe::{CapturePolicy, Grant};
+    let policy = if observe {
+        CapturePolicy::new(
+            Grant::Metadata,
+            Grant::Metadata,
+            Grant::Metadata,
+            Grant::Metadata,
+        )
+    } else {
+        CapturePolicy::default()
+    };
+    let mut server = lsp::Server::new(lsp, policy);
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     while let Some(data) = read_frame(&mut input)? {

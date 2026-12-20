@@ -10,6 +10,7 @@ use std::{
 use tessera::observe::{
     CapturePolicy, Classification, Grant, Mode,
     events::{Application, MetadataRecorder, check_trace, write_trace},
+    query::Snapshot,
 };
 
 fn cli(dir: &Path, args: &[&str]) -> Output {
@@ -24,6 +25,160 @@ fn cli(dir: &Path, args: &[&str]) -> Output {
 fn report(output: Output) -> Value {
     assert!(output.status.success(), "{:?}", output);
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn queries_keep_loss_static_inventory_and_attempt_outcomes_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = recording(include_str!("../examples/day1.tes"), 3, vec![1, 1, 2]);
+    let grant = Grant::Metadata;
+    let policy = CapturePolicy::new(grant, grant, grant, grant);
+    for (policy, class) in [
+        (CapturePolicy::default(), Classification::Public),
+        (policy, Classification::Sensitive),
+        (policy, Classification::Unknown),
+    ] {
+        assert!(matches!(
+            Snapshot::read(b"not parsed", false, policy, class),
+            Err("observation withheld by policy")
+        ));
+    }
+    let path = dir.path().join("loss");
+    fs::write(&path, raw).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let view = report(cli(dir.path(), &["trace", "query", "loss"]));
+    assert_eq!(view["evidence"], "observed");
+    assert_eq!(view["summary"]["application"], "failed");
+    assert_eq!(view["summary"]["complete"], false);
+    assert_eq!(view["summary"]["dropped"]["value"], "1");
+    assert_eq!(view["attempts"].as_array().unwrap().len(), 2);
+    assert!(
+        view["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| { row["outcome"] == "ok" && row.get("duration").is_none() })
+    );
+    assert_eq!(view["static_operations"].as_array().unwrap().len(), 7);
+    assert_eq!(view["static_operations"][2]["kind"], "take");
+    assert!(
+        !cli(
+            dir.path(),
+            &["trace", "query", "loss", "--salvage", "--salvage"]
+        )
+        .status
+        .success()
+    );
+    let raw = fs::read_to_string(&path).unwrap();
+    let truncated = &raw[..raw.find(",\"trailer\":").unwrap()];
+    fs::write(
+        &path,
+        truncated.replacen(
+            "\"kind\":\"frequencies\"",
+            "\"kind\":\"untrusted_label\"",
+            1,
+        ),
+    )
+    .unwrap();
+    let view = report(cli(dir.path(), &["trace", "query", "loss", "--salvage"]));
+    assert_eq!(view["summary"]["application"], Value::Null);
+    assert_eq!(view["summary"]["dropped"], Value::Null);
+    assert_eq!(view["static_operations"][0]["kind"], Value::Null);
+    assert!(!view.to_string().contains("untrusted_label"));
+}
+
+#[test]
+fn explain_links_only_granted_failures_and_labels_explicit_reconstruction() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let source = "# original\nf(xs) ← xs → take 2\n";
+    fs::write(dir.join("private.tes"), source).unwrap();
+    fs::write(dir.join("private.in"), "2389121783").unwrap();
+    let explain = |extra: &[&str]| {
+        let mut args = vec!["explain", "--run", "private.tes", "private.in", "--json"];
+        args.extend(extra);
+        let output = cli(dir, &args);
+        assert!(!output.status.success());
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let raw = String::from_utf8(output.stdout).unwrap();
+        for secret in ["2389121783", "private.in", "# original", "requires length"] {
+            assert!(!raw.contains(secret), "{raw}");
+        }
+        serde_json::from_str::<Value>(&raw).unwrap()
+    };
+    let metadata = explain(&[]);
+    assert_eq!(metadata["observed"]["summary"]["application"], "failed");
+    assert_eq!(metadata["observed"]["attempts"][0]["outcome"], "bounds");
+    assert_eq!(
+        metadata["observed"]["attempts"][0]["sources"],
+        serde_json::json!([])
+    );
+    assert!(!metadata.to_string().contains("private.tes"));
+    assert!(metadata["reconstructed"].is_null());
+
+    let linked = explain(&["--source", "--reconstruct"]);
+    let failure = &linked["observed"]["attempts"][0]["sources"][0];
+    assert_eq!(failure["path"], "private.tes");
+    assert_eq!(failure["location"]["line"], 1);
+    let bytes = &failure["location"]["bytes"];
+    let boundary = |name: &str| bytes[name].as_u64().unwrap() as usize;
+    assert_eq!(&source[boundary("start")..boundary("end")], "take 2");
+    assert_eq!(linked["reconstructed"]["evidence"], "reconstructed");
+    assert_eq!(linked["reconstructed"]["mode"], "reference");
+    assert_ne!(linked["observed"]["run"], linked["reconstructed"]["run"]);
+    assert_ne!(
+        linked["observed"]["dictionary"],
+        linked["reconstructed"]["dictionary"]
+    );
+}
+
+#[test]
+fn typed_std_observe_queries_the_authorized_projection() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let bytes = recording(include_str!("../examples/day1.tes"), 30, vec![1, 1, 2]);
+    fs::write(dir.join("trace.json"), bytes).unwrap();
+    fs::set_permissions(dir.join("trace.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    let projection = cli(dir, &["trace", "query", "trace.json", "--tessera"]);
+    assert!(projection.status.success(), "{projection:?}");
+    fs::write(dir.join("input.json"), projection.stdout).unwrap();
+    fs::write(
+        dir.join("query.tes"),
+        include_str!("../examples/trace-query.tes"),
+    )
+    .unwrap();
+    let output = cli(dir, &["run", "query.tes", "input.json"]);
+    assert!(output.status.success(), "{output:?}");
+    let output = String::from_utf8(output.stdout).unwrap();
+    assert!(output.contains("failures: 1"), "{output}");
+    assert!(output.contains("sealed: true"), "{output}");
+    assert!(output.contains("status: \"failed\""), "{output}");
+}
+
+#[test]
+fn explain_rejects_effectful_programs_before_input_and_reconstruction() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(
+        dir.join("effect.tes"),
+        "use std.io (print)\nmain(text) : String → Unit ← print(text)\n",
+    )
+    .unwrap();
+    let output = cli(
+        dir,
+        &[
+            "explain",
+            "--run",
+            "effect.tes",
+            "absent-input",
+            "--reconstruct",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("dictionary"), "{error}");
+    assert!(!error.contains("absent-input"), "{error}");
 }
 
 #[test]

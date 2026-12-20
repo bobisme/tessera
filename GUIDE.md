@@ -1151,6 +1151,19 @@ problems leave the application result and exit status intact. Use
 unsealed file. A prefix cannot establish the application outcome or
 how much evidence was lost. See the [trace format and limits](notes/observability/events.md#checking-a-local-json-trace).
 
+Use `tessera trace query failed.json` for JSON with observed attempts,
+static plan facts and a completeness summary. Use
+`tessera trace query failed.json --tessera | tessera run examples/trace-query.tes -`
+to query the typed snapshot with `std.observe`. Both read the saved trace
+without running the original program again.
+
+To explain a new run, use `tessera explain --run examples/day1.tes -`
+with integer input. Add `--json` for the structured view, or add `--source`
+to authorize source locations and snapshot fingerprints for failures from
+public sources. Add `--reconstruct` only to request a separate reference
+execution and metadata view. The observed run's success or failure sets
+the exit status.
+
 ## Inspect an optimization
 
 ```sh

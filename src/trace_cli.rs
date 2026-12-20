@@ -1,9 +1,12 @@
-use std::{io, path::Path};
+use std::{fmt::Write as _, io, path::Path, process::ExitCode};
 use tessera::observe::events::Recording;
+use tessera::observe::{CapturePolicy, Classification, Grant, Mode, query};
 use tessera::{ExecutionFailure, Graph, RunOutput};
 
 pub const RUN_USAGE: &str = "usage: tessera run PROGRAM.tes [INPUT|-] --trace-out PATH";
 pub const CHECK_USAGE: &str = "usage: tessera trace check FILE [--salvage]";
+pub const QUERY_USAGE: &str = "usage: tessera trace query FILE [--salvage] [--tessera]";
+pub const EXPLAIN_USAGE: &str = "usage: tessera explain --run PROGRAM.tes [INPUT|-] [--json] [--source] [--reconstruct] [--only NAME]";
 pub const UNSUPPORTED: &str = "--trace-out requires the checked integer CPU interpreter on Unix";
 const CAPACITY: usize = 16_384;
 
@@ -32,7 +35,7 @@ pub fn run(
     path: &Path,
     issue: &mut Option<&'static str>,
 ) -> Result<RunOutput, ExecutionFailure> {
-    use tessera::observe::{CapturePolicy, Classification, Grant, Mode, events::MetadataRecorder};
+    use tessera::observe::events::MetadataRecorder;
     // A local --trace-out request authorizes the metadata view and the named
     // destination. It never authorizes source identities or application data.
     let metadata = Grant::Metadata;
@@ -56,7 +59,36 @@ pub fn run(
     result
 }
 
-pub fn check(args: &[String]) -> Result<String, &'static str> {
+pub fn dispatch(args: &[String]) -> Result<String, &'static str> {
+    if args.first().is_some_and(|verb| verb == "query") {
+        let [_, path, flags @ ..] = args else {
+            return Err(QUERY_USAGE);
+        };
+        if path.starts_with('-') {
+            return Err(QUERY_USAGE);
+        }
+        let (mut salvage, mut tessera) = (false, false);
+        for flag in flags {
+            match flag.as_str() {
+                "--salvage" if !salvage => salvage = true,
+                "--tessera" if !tessera => tessera = true,
+                _ => return Err(QUERY_USAGE),
+            }
+        }
+        let bytes = read_private(Path::new(path))?;
+        let snapshot = query::Snapshot::read(
+            &bytes,
+            salvage,
+            local_policy(Grant::Metadata),
+            Classification::Public,
+        )?;
+        return if tessera {
+            serde_json::to_string_pretty(&[snapshot.tessera_snapshot()])
+        } else {
+            serde_json::to_string_pretty(&snapshot.view())
+        }
+        .map_err(|_| "cannot encode trace query");
+    }
     let (path, salvage) = match args {
         [verb, path] if verb == "check" => (path, false),
         [verb, path, flag] if verb == "check" && flag == "--salvage" => (path, true),
@@ -65,6 +97,136 @@ pub fn check(args: &[String]) -> Result<String, &'static str> {
     let bytes = read_private(Path::new(path))?;
     let report = tessera::observe::events::check_trace(&bytes, salvage)?;
     serde_json::to_string_pretty(&report).map_err(|_| "cannot encode trace report")
+}
+
+fn local_policy(grant: Grant) -> CapturePolicy {
+    CapturePolicy::new(grant, grant, grant, grant)
+}
+
+pub fn explain(args: &[String]) -> Result<ExitCode, String> {
+    let mut args = args.to_vec();
+    let edition = super::take_edition(&mut args)?;
+    let only = super::take_only(&mut args)?;
+    let [flag, path, rest @ ..] = args.as_slice() else {
+        return Err(EXPLAIN_USAGE.into());
+    };
+    if flag != "--run" || path.starts_with('-') {
+        return Err(EXPLAIN_USAGE.into());
+    }
+    let (mut json, mut source, mut reconstruct) = (false, false, false);
+    let mut input = None;
+    for arg in rest {
+        match arg.as_str() {
+            "--json" if !json => json = true,
+            "--source" if !source => source = true,
+            "--reconstruct" if !reconstruct => reconstruct = true,
+            file if input.is_none() && (file == "-" || !file.starts_with('-')) => {
+                input = Some(file)
+            }
+            _ => return Err(EXPLAIN_USAGE.into()),
+        }
+    }
+    let access = query::Access {
+        policy: local_policy(if source {
+            Grant::Source
+        } else {
+            Grant::Metadata
+        }),
+        metadata: Classification::Public,
+        source: if source {
+            Classification::Public
+        } else {
+            Classification::Unknown
+        },
+    };
+    let explain =
+        query::Explain::prepare(path.as_ref(), only.as_deref(), edition, access, reconstruct)?;
+    // Input diagnostics can include raw values. They are outside this view.
+    let input = super::read_input(input.unwrap_or("-"))
+        .map_err(|_| "invalid or unavailable integer input")?;
+    let result = explain.run(input, CAPACITY)?;
+    let observed = result.observed.view();
+    let reconstructed = result.reconstructed.as_ref().map(query::Snapshot::view);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "version": 1, "observed": observed, "reconstructed": reconstructed
+            }))
+            .map_err(|_| "cannot encode run explanation")?
+        );
+    } else {
+        print!("{}", explain_text("Observed execution", &observed, source));
+        if let Some(view) = reconstructed {
+            print!(
+                "{}",
+                explain_text(
+                    "Reference reconstruction (separate execution)",
+                    &view,
+                    false
+                )
+            );
+        }
+    }
+    Ok(
+        if matches!(
+            observed.summary.application,
+            Some(tessera::observe::events::Application::Ok)
+        ) {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
+}
+
+fn explain_text(label: &str, view: &query::View<'_>, source_requested: bool) -> String {
+    use tessera::observe::{Location, events::Application};
+    let application = match view.summary.application {
+        Some(Application::Ok) => "ok",
+        Some(Application::Failed) => "failed",
+        _ => "unknown",
+    };
+    let mut text = format!(
+        "{label} ({:?}): {application}\nSummary: {} attempts, collection {}\nStatic plan: {} work alternatives\n",
+        view.mode,
+        view.summary.observed_attempts.value,
+        if view.summary.complete {
+            "complete"
+        } else {
+            "incomplete"
+        },
+        view.static_work.len(),
+    );
+    if let Some(admission) = &view.admission {
+        writeln!(text, "Admission: {:?}", admission.outcome).unwrap();
+    }
+    for attempt in &view.attempts {
+        writeln!(
+            text,
+            "Work {} {:?}: {:?}",
+            attempt.work, attempt.kind, attempt.outcome
+        )
+        .unwrap();
+        if source_requested && attempt.failed && attempt.sources.is_empty() {
+            writeln!(text, "  source unavailable").unwrap();
+        }
+        for source in &attempt.sources {
+            let detail = match source.location {
+                Location::Line { line } => format!("{} (line precision)", line + 1),
+                Location::Token { line, bytes } | Location::Expression { line, bytes } => {
+                    format!("{} (bytes {}..{})", line + 1, bytes.start, bytes.end)
+                }
+            };
+            writeln!(
+                text,
+                "  {:?}:{detail} [snapshot {}]",
+                source.path, source.snapshot
+            )
+            .unwrap();
+        }
+    }
+    text
 }
 
 #[cfg(unix)]

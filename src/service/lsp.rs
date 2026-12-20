@@ -109,6 +109,7 @@ fn verdict(v: &tessera::Specification) -> (String, Option<u8>) {
 }
 
 pub struct Server {
+    observation_policy: tessera::observe::CapturePolicy,
     engine: Engine,
     docs: HashMap<String, Document>,
     require_init: bool,
@@ -337,8 +338,9 @@ fn diagnostics(uri: &str, version: i64, issues: Vec<Value>) -> Value {
 }
 
 impl Server {
-    pub fn new(require_init: bool) -> Self {
+    pub fn new(require_init: bool, observation_policy: tessera::observe::CapturePolicy) -> Self {
         Self {
+            observation_policy,
             engine: Engine::default(),
             docs: HashMap::new(),
             require_init,
@@ -765,6 +767,30 @@ impl Server {
         let item = &p["textDocument"];
         match method {
             "initialized" | "$/cancelRequest" if notification => Ok(Value::Null),
+            "tessera/queryTrace" if !notification => {
+                use tessera::observe::{Classification, query::Snapshot};
+                if p.as_object().is_none_or(|params| {
+                    params
+                        .keys()
+                        .any(|key| !matches!(key.as_str(), "snapshot" | "salvage"))
+                }) {
+                    return Err(Error::params("expected snapshot and optional salvage"));
+                }
+                let salvage = match p.get("salvage") {
+                    None => false,
+                    Some(Value::Bool(value)) => *value,
+                    _ => return Err(Error::params("expected boolean salvage")),
+                };
+                let snapshot = Snapshot::read(
+                    text(&p, "snapshot")?.as_bytes(),
+                    salvage,
+                    self.observation_policy,
+                    Classification::Public,
+                )
+                .map_err(Error::params)?;
+                serde_json::to_value(snapshot.view())
+                    .map_err(|_| Error::new(-32603, "cannot encode trace query".into()))
+            }
             "tessera/stdSource" if !notification => {
                 let uri = text(&p, "uri")?;
                 let source = tessera::modules::std_source(std::path::Path::new(uri))

@@ -1137,7 +1137,7 @@ fn execute(
         return Ok(random_cli::run(&args[1..])?);
     }
     if args.first().is_some_and(|s| s == "trace") {
-        return Ok(trace_cli::check(&args[1..])?);
+        return Ok(trace_cli::dispatch(&args[1..])?);
     }
     if args.first().is_some_and(|s| s == "events") {
         use std::io::Read;
@@ -1299,7 +1299,7 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
@@ -1325,7 +1325,11 @@ fn execute(
         "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan HOST_EFFECTS.tes [--explain]"
     );
     let help = format!(
-        "{help}\n       tessera run INTEGER.tes [INPUT|-] --trace-out PATH\n       tessera trace check FILE [--salvage]"
+        "{help}\n       {}\n       {}\n       {}\n       {}",
+        trace_cli::RUN_USAGE,
+        trace_cli::CHECK_USAGE,
+        trace_cli::QUERY_USAGE,
+        trace_cli::EXPLAIN_USAGE
     );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
@@ -1721,8 +1725,12 @@ fn main() -> ExitCode {
     });
     let result = match env::args().nth(1).as_deref() {
         Some(mode @ ("serve" | "lsp")) if env::args().len() == 2 => {
-            service::serve(mode == "lsp").map_err(|e| e.to_string())
+            service::serve(mode == "lsp", false).map_err(|e| e.to_string())
         }
+        Some("serve") if args.get(1).is_some_and(|arg| arg == "--observe") && args.len() == 2 => {
+            service::serve(false, true).map_err(|e| e.to_string())
+        }
+        Some("explain") => trace_cli::explain(&args[1..]),
         #[cfg(unix)]
         Some("__lean-worker") => worker::managed::serve()
             .map(|()| ExitCode::SUCCESS)

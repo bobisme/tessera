@@ -27,6 +27,25 @@ Use the returned `result.revision` in subsequent requests:
 
 The result contains `fields` as ordered `[name,value]` pairs. Integers, real numbers, vectors and ordered frequency rows use JSON numbers and arrays. Use a client that preserves 64-bit integers. `inspect:true` uses the reference interpreter and adds display strings for each trace slot.
 
+### Authorized trace queries
+
+A trusted local host may launch `tessera serve --observe` for an authorized
+agent. The switch permits disclosure of the uploaded trace metadata to the
+session, including which operations ran and their outcomes. The host must
+establish that the full metadata projection is public and that the
+requester and destination are authorized. Ordinary `serve` and `lsp`
+deny the query.
+
+Send `tessera/queryTrace` with `params.snapshot` containing the local JSON
+artifact as a string, and optional Boolean `params.salvage`. The server never
+opens an artifact or source path for this request. The response is the same
+versioned JSON view as `tessera trace query`. It has no source links, values
+or timings. The 4 MiB RPC request-frame limit applies to the complete JSON
+request, including escaping; use the local CLI for larger snapshots.
+Checking a partial artifact requires `salvage: true`. A structurally valid
+response can still be incomplete; check `summary.complete` before
+interpreting counts.
+
 On an execution failure, `error.data` contains `class` and `message`, plus
 `operation`, `target`, `counts`, `declaration`, and `call` where available. Use `class`
 for dispatch: `arithmetic`, `bounds`, `precondition`, `postcondition`,

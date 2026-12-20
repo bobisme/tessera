@@ -13,9 +13,13 @@ struct Client {
 
 impl Client {
     fn start(mode: &str, lean: bool) -> Self {
+        Self::start_with(&[mode], lean)
+    }
+
+    fn start_with(args: &[&str], lean: bool) -> Self {
         let cache = tempfile::tempdir().unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_tessera"));
-        cmd.arg(mode)
+        cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .env("TESSERA_CACHE_DIR", cache.path().join("proofs"))
@@ -72,6 +76,48 @@ impl Client {
         self.child.stdin.take();
         assert!(self.child.wait().unwrap().success());
     }
+}
+
+#[test]
+fn agent_trace_query_requires_host_opt_in_and_accepts_no_paths() {
+    use tessera::observe::{
+        CapturePolicy, Classification, Grant, Mode,
+        events::{MetadataRecorder, write_trace},
+        query::Snapshot,
+    };
+    let policy = CapturePolicy::new(
+        Grant::Metadata,
+        Grant::Metadata,
+        Grant::Metadata,
+        Grant::Metadata,
+    );
+    let graph = tessera::parse("f(xs) ← xs → take 2").unwrap();
+    let recorder =
+        MetadataRecorder::new(&graph, Mode::Optimized, policy, Classification::Public, 5).unwrap();
+    let (_, recording) = recorder.run_with(vec![1], |_| ());
+    let mut bytes = vec![];
+    write_trace(&mut bytes, &recording).unwrap();
+    let snapshot = String::from_utf8(bytes).unwrap();
+    let params = json!({"snapshot": snapshot});
+    let mut denied = Client::start("serve", false);
+    assert_eq!(
+        denied.rpc("tessera/queryTrace", params.clone())["error"]["message"],
+        "observation withheld by policy"
+    );
+    denied.finish();
+
+    let mut permitted = Client::start_with(&["serve", "--observe"], false);
+    assert_eq!(
+        permitted.rpc("tessera/queryTrace", json!({"path": "/usr/share/private"}))["error"]["code"],
+        -32602
+    );
+    let expected =
+        Snapshot::read(snapshot.as_bytes(), false, policy, Classification::Public).unwrap();
+    assert_eq!(
+        permitted.call("tessera/queryTrace", params),
+        json!(expected.view())
+    );
+    permitted.finish();
 }
 
 impl Drop for Client {

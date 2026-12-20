@@ -1,0 +1,4 @@
+use std.observe (Snapshot, failedAttempts, complete, application)
+
+main(snapshot) : Snapshot → ⟨failures: Int ∥ sealed: Bool ∥ status: String⟩ ←
+  ⟨failures: length(failedAttempts(snapshot)) ∥ sealed: complete(snapshot) ∥ status: application(snapshot)⟩

@@ -126,6 +126,56 @@ is structural validation of an owner-local snapshot; it does not
 authenticate the file or establish that every reported action happened.
 The local reader does not accept the binary event wire format below.
 
+`tessera trace query FILE [--salvage]` uses the same reader and private
+file boundary. The versioned JSON view has separate `static_work` and
+`static_operations` inventories, `attempts` actually seen, aggregate
+`admission`, and a `summary` with collection status and loss. A selected
+static work alternative does not prove it ran. A failed attempt does not
+establish a final application failure; use the sealed trailer for that.
+Missing attempts from an incomplete prefix cannot be counted as successes
+or failures. This untimed view has no timestamps, values, elapsed durations
+or component attribution. It does not execute the application.
+
+Use `trace query FILE --tessera` to emit a single JSON argument for the
+edition 1 `std.observe.Snapshot` type. Pass it to an ordinary query program:
+
+```sh
+printf '1 1 2\n' | tessera run examples/day1.tes --trace-out failure.trace
+# The run fails its first take; the authorized trace is still published.
+tessera trace query failure.trace --tessera | tessera run examples/trace-query.tes -
+# ⟨failures: 1, sealed: true, status: "failed"⟩
+```
+
+`std.observe` provides typed projections `attempts`, `failedAttempts`,
+`complete` and `application`. Their immutable input already crossed the
+host's authorization boundary; these functions cannot open artifacts,
+subscribe, or acquire authority. Passing a typed record directly does not
+establish that it came from a validated artifact. The typed work IDs are
+local to one snapshot. Do not join them across runs.
+
+For a new execution, use
+`tessera explain --run PROGRAM.tes [INPUT|-] [--json]`. It runs the checked
+integer CPU graph once and reports metadata even on a checked failure, with
+the observed execution's exit status. Malformed input or an unsupported
+graph fails before that run. `--source` additionally authorizes linking
+failed attempts to paths, snapshot fingerprints and byte or line locations
+from the exact sources used for lowering. Use it only with public source
+closures and paths. Check the snapshot before navigating; a line-only
+location is not a token range. A failure can have no recorded source site,
+for example at aggregate admission. No trace loaded from disk can gain
+source links by supplying a path. `--reconstruct` explicitly adds a separate
+reference execution of the same pure checked integer graph and input, labeled
+`reconstructed` with its own run and dictionary. It cannot fill gaps in the
+observed execution. It collects metadata, not reference values. Neither
+mode runs effectful programs, reports component timings, or supports
+composite, generated native and device execution.
+
+For a local agent, `tessera serve --observe` enables the same snapshot
+projection over uploaded metadata; see the
+[session protocol](../../verification/session.md#authorized-trace-queries).
+The Rust `observe::query::Snapshot::read` and `observe::query::Explain`
+interfaces require independent host-established grants and classifications.
+
 ### Checking a v1 recording
 
 `tessera events check FILE` reads a binary recording and prints a JSON

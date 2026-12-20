@@ -74,6 +74,13 @@ pub struct TraceReport {
 /// Check an already authorized local snapshot. Salvage accepts only an EOF
 /// after an intact header and dictionary, and never trusts an unsealed trailer.
 pub fn check_trace(bytes: &[u8], salvage: bool) -> Result<TraceReport, &'static str> {
+    read_trace(bytes, salvage).map(|(_, _, report)| report)
+}
+
+pub(in crate::observe) fn read_trace(
+    bytes: &[u8],
+    salvage: bool,
+) -> Result<(Run, Dictionary, TraceReport), &'static str> {
     if bytes.len() > super::MAX_BYTES {
         return Err("trace exceeds byte budget");
     }
@@ -103,9 +110,14 @@ pub fn check_trace(bytes: &[u8], salvage: bool) -> Result<TraceReport, &'static 
         unknown_required: false,
     };
     check_prefix(&run, &dictionary)?;
+    let report = trace_report(&run)?;
+    Ok((run, dictionary, report))
+}
+
+pub(in crate::observe) fn trace_report(run: &Run) -> Result<TraceReport, &'static str> {
     let report = run.validate()?;
     let mut issues = report.issues;
-    if truncated {
+    if run.truncated {
         issues.remove("truncated frame");
         issues.insert("truncated trace");
     }
@@ -115,7 +127,10 @@ pub fn check_trace(bytes: &[u8], salvage: bool) -> Result<TraceReport, &'static 
         issues,
         observed_events: run.events.len(),
         observed_attempts: report.attempts,
-        dropped: run.trailer.as_ref().map(|trailer| trailer.loss[CHANNEL]),
+        dropped: run
+            .trailer
+            .as_ref()
+            .and_then(|trailer| trailer.loss.get(CHANNEL).copied()),
     })
 }
 

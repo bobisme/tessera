@@ -94,6 +94,12 @@ latencies(snapshot) ←
     → map(g ↦ percentile(g.duration, 99))
 ```
 
+The checked integer prototype's [trace query and `std.observe`
+projection](events.md#checking-a-local-json-trace) expose physical work
+and checked clause attempts, outcome classes and completeness. That
+projection does not yet include effect retries, invocation durations,
+release/shape groups, or cross-run queries.
+
 The retry fixture in [events](events.md) contributes one failed attempt;
 it gives no final logical failure count. Report counts and missingness
 alongside quantiles. For example:
