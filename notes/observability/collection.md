@@ -33,6 +33,90 @@ on access and purge on collector startup and periodically while active.
 An offline artifact may remain on disk past expiry; deployments requiring
 guaranteed timed erasure need an independently managed store.
 
+## Checked integer collection API
+
+`tessera::observe::collection::Collection` binds one lowered integer graph,
+its execution mode and the policy for a sequence of invocations. All
+channels are off in `Options::default()`. Enabled channels require a
+metadata grant and public classification for the entire view, including the
+information controlling work presence, outcomes and loss. The configured
+execution mode does not change when a channel fills, the sink fails or an
+invocation is unsampled.
+
+```rust
+use tessera::observe::{
+    CapturePolicy, Classification, Grant, Mode,
+    collection::{Collection, MAX_FLIGHT_BYTES, Options, Sample},
+};
+
+let source = std::fs::read_to_string("examples/day1.tes").unwrap();
+let graph = tessera::parse(&source).unwrap();
+let g = Grant::Metadata; // public fixture
+let mut collection = Collection::new(
+    &graph,
+    Mode::Optimized,
+    CapturePolicy::new(g, g, g, g),
+    Classification::Public,
+    Options {
+        aggregate: true,
+        sampled: Some(Sample::one_percent(128)),
+        flight_bytes: Some(MAX_FLIGHT_BYTES),
+        ..Options::default()
+    },
+).unwrap();
+
+assert!(collection.run_with(vec![1, 2, 3], ToString::to_string).is_ok());
+assert!(collection.run_with(vec![1, 1, 2], ToString::to_string).is_err());
+assert_eq!(collection.health().unsampled_invocations.value, 1);
+assert!(collection.health().flight_frozen);
+let last = collection.flight_frames().last().unwrap();
+assert_eq!(last.invocation, 2);
+```
+
+- Aggregate counters count completions and failures for at most 4,096
+  static selected work IDs, including admission (ID zero). Resolve work
+  through `dictionary()`. The counters also count work in unsampled
+  invocations; they saturate and set an overflow flag.
+- Sampling selects invocation 1 and then every Nth invocation in that
+  collection, including its admission, attempts and termination. Read the
+  rule with `sampling_rule()`. A full buffer may retain part of a selected
+  invocation. Unsampled invocations and capacity drops are separate.
+- Enable details with `Detail::new(&work_ids, capacity)`. Only the listed
+  physical sites (including admission if requested) and invocation termination
+  are eligible. The fixed one-second windows start when the collection opens;
+  `health()` records the first and last windows with rate drops. Default
+  ceilings are 10,000 records and 1 MiB of frame bytes per window. They can be
+  lowered; the tighter limit applies. A burst can span two adjacent windows.
+  Bytes here are fixed in-memory charges, not JSON export sizes. Capacity
+  drops are tracked independently.
+- The flight recorder retains the most recent complete frames. Its size
+  rounds down to whole frames, capped at 4 MiB. `flight_evicted` marks a
+  missing prefix. The first checked error freezes the buffer after its
+  termination frame. Later invocations cannot overwrite it.
+  If invocation ID space is exhausted, `unidentifiable_invocations` reports
+  subsequent calls for which no channel can issue identifiable frames.
+- The 8 MiB limit includes a conservative allowance for the metadata
+  inventory, counters, inline health and the reserved buffers for all
+  enabled channels together. Frames contain only numeric metadata, with a
+  compile-time size check against 64 KiB. There are no variable-sized
+  fields to truncate. The limit does not cover application memory, the
+  caller's copies or exports, or allocator bookkeeping outside the requested
+  storage.
+- Use `pending(channel)` to inspect the oldest retained records, then
+  `acknowledge(channel, count)` after delivery. `sink_failed()` stops both
+  delivery channels, accounts for outstanding records and reports subsequent
+  stopped invocations. Local counters and the flight ring are independent
+  of that sink. The collector does no I/O and does not invoke callbacks to
+  deliver records while the graph runs.
+
+`Collection` is a synchronous Rust API for one executor and one owner; it
+does not detect blocked sinks automatically or seal a portable artifact.
+The existing `tessera run --trace-out` and `MetadataRecorder` publish the
+single-invocation contiguous prefix format described in [Events](events.md).
+That CLI writes its requested local file synchronously after evaluation.
+The in-memory flight ring is not a salvage or replay file. Panic, process
+exit and device/array execution are outside the checked-failure guarantee.
+
 ## Measurement plan
 
 Compare an unchanged baseline, compiled-out build, enabled counters,

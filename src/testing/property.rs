@@ -1,4 +1,6 @@
-use super::{CaseResult, Outcome, Program, RunFailure, Status, relative_path, report_failure};
+use super::{
+    CaseResult, CoverageEvent, Outcome, Program, RunFailure, Status, relative_path, report_failure,
+};
 use crate::{
     ExecutionFailure, FailureClass, Value,
     cases::Site,
@@ -273,6 +275,14 @@ pub(crate) enum Search {
 }
 
 pub(crate) fn search(program: &Program, sampler: &Sampler) -> (TrialCounts, Search) {
+    search_observed(program, sampler, |_| {})
+}
+
+fn search_observed(
+    program: &Program,
+    sampler: &Sampler,
+    mut observe: impl FnMut(CoverageEvent),
+) -> (TrialCounts, Search) {
     let mut counts = TrialCounts::default();
     loop {
         let draw = counts.draws;
@@ -283,7 +293,7 @@ pub(crate) fn search(program: &Program, sampler: &Sampler) -> (TrialCounts, Sear
             );
         };
         counts.draws += 1;
-        match program.run(input.values()) {
+        match program.run_observed(input.values(), &mut observe) {
             Ok(Outcome::Passed) => counts.valid += 1,
             Ok(Outcome::Rejected) => counts.rejected += 1,
             Err(observed) => {
@@ -330,8 +340,9 @@ pub(super) fn run_case(
     generators: &Generators<'_>,
     seed: u64,
     root: &Path,
+    observe: &mut impl FnMut(CoverageEvent),
 ) {
-    let (counts, outcome) = search(program, &Sampler::new(seed, generators));
+    let (counts, outcome) = search_observed(program, &Sampler::new(seed, generators), observe);
     result.trials = Some(counts);
     match outcome {
         Search::Passed => {}

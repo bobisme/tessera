@@ -303,7 +303,7 @@ impl Module {
 impl Definition {
     /// A symbolic Vec Int input matches the reference graph's entire input
     /// domain. Narrower or higher-rank signatures need the array checker.
-    pub(super) fn vector_signature(&self) -> Result<Option<(String, String)>, String> {
+    pub(crate) fn vector_signature(&self) -> Result<Option<(String, String)>, String> {
         let Some(VectorSignature {
             input,
             dimension: Some(dimension),

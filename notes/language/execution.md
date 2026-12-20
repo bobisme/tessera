@@ -150,8 +150,13 @@ chains entered by their control node; its successor waits for the selected
 chain to finish. The [guide](../../GUIDE.md#inspect-possible-effects)
 describes the provider API, preflight, run-wide grant intersection, explicit
 CLI stdout and modeled I/O results. Virtual file keys are exact strings.
-An OS filesystem provider, finer-grained delegation, and the additional
-host capabilities below are future work.
+On supported Linux kernels the Rust host can bind an already-authorized
+directory handle. Text opens enforce containment, reject symlinks and
+mount crossings, and are limited to regular files. Rename requires
+write rights at both endpoints and is limited to direct children of the
+root, where the kernel can act directly on the authorized directory
+handle. Finer-grained delegation and the additional host capabilities
+below are future work.
 
 ### Enforcement
 

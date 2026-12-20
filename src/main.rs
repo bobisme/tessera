@@ -1,6 +1,7 @@
 use std::{env, fs, io, process::ExitCode};
 mod case_cli;
 mod ci_evidence;
+mod coverage_cli;
 mod migration_cli;
 mod native_tests;
 mod random_cli;
@@ -1315,8 +1316,9 @@ fn execute(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
     let help = format!(
-        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       tessera random --help",
-        native_tests::USAGE
+        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       {}\n       tessera random --help",
+        native_tests::USAGE,
+        coverage_cli::USAGE
     );
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
@@ -1806,6 +1808,7 @@ fn main() -> ExitCode {
             check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)
         }
         Some("test") => native_tests::run(&args[1..]),
+        Some("coverage") => coverage_cli::run(&args[1..], true),
         Some("migrate") => migration_cli::run(&args[1..]).map(|()| ExitCode::SUCCESS),
         Some("abi") => match &args[1..] {
             [command] if command == "header" => tessera::abi::header()

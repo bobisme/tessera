@@ -727,10 +727,10 @@ report exploration counts. Do not infer source execution from an optimized
 node when the mapping is ambiguous.
 
 Feed gaps back into input generation and fault injection. Suggest small
-permanent regression cases for review. Start with human-readable summaries
-and versioned JSON, including changed-code coverage. HTML, LCOV and CI
-thresholds can follow. Keep project-specific obligations visible when an
-interchange format cannot express them.
+permanent regression cases for review. The native test graph publishes
+[human, JSON, HTML and LCOV coverage with line thresholds](GUIDE.md#test-coverage-and-changed-sites).
+It reports changed lines against a local Git baseline. Keep project-specific
+obligations visible when an interchange format cannot express them.
 
 **Evidence stays separate.** For each claim, identify the tested program,
 target, bounds, assumptions, numerical policy and proof boundary. A proof

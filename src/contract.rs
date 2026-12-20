@@ -558,10 +558,10 @@ impl Graph {
     }
 
     pub(crate) fn admit_checked(&self, xs: &[i64]) -> Result<(), ExecutionFailure> {
-        self.admit_recording(xs, |_, _| {})
+        self.admit_recording::<false>(xs, |_, _| {})
     }
 
-    pub(crate) fn admit_recording(
+    pub(crate) fn admit_recording<const OBSERVE: bool>(
         &self,
         xs: &[i64],
         mut record: impl FnMut(usize, crate::observe::Progress),
@@ -569,13 +569,19 @@ impl Graph {
         use crate::observe::Progress::*;
         for (id, c) in self.contracts.iter().enumerate() {
             if c.output.is_none() {
-                let work = crate::observe::clause_work_id(self.nodes.len(), id);
-                record(work, Enter(None));
+                if OBSERVE {
+                    record(
+                        crate::observe::clause_work_id(self.nodes.len(), id),
+                        Enter(None),
+                    );
+                }
                 let failure = c.precondition_failure(xs);
-                record(
-                    work,
-                    Finished(failure.as_ref().map(|failure| failure.class)),
-                );
+                if OBSERVE {
+                    record(
+                        crate::observe::clause_work_id(self.nodes.len(), id),
+                        Finished(failure.as_ref().map(|failure| failure.class)),
+                    );
+                }
                 if let Some(mut failure) = failure {
                     failure.declaration = self.span(c.line).map(Box::new);
                     return Err(failure);

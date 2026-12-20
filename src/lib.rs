@@ -555,40 +555,60 @@ impl Graph {
         input: Vec<i64>,
         optimize: bool,
     ) -> Result<Vec<Value>, ExecutionFailure> {
-        self.execute_recording(input, optimize, |_, _| {})
+        self.execute_observed::<false>(input, optimize, |_, _| {})
+    }
+
+    fn execute_recording(
+        &self,
+        input: Vec<i64>,
+        optimize: bool,
+        record: impl FnMut(usize, observe::Progress),
+    ) -> Result<Vec<Value>, ExecutionFailure> {
+        self.execute_observed::<true>(input, optimize, record)
     }
 
     // Work 0 represents admission as a whole and never denotes a node.
-    fn execute_recording(
+    fn execute_observed<const OBSERVE: bool>(
         &self,
         input: Vec<i64>,
         optimize: bool,
         mut record: impl FnMut(usize, observe::Progress),
     ) -> Result<Vec<Value>, ExecutionFailure> {
         use observe::Progress::*;
-        record(0, Enter(None));
-        let admission = self.admit_recording(&input, &mut record);
-        record(
-            0,
-            Finished(admission.as_ref().err().map(|failure| failure.class)),
-        );
+        if OBSERVE {
+            record(0, Enter(None));
+        }
+        let admission = self.admit_recording::<OBSERVE>(&input, &mut record);
+        if OBSERVE {
+            record(
+                0,
+                Finished(admission.as_ref().err().map(|failure| failure.class)),
+            );
+        }
         admission?;
-        record(0, BodyEnter);
-        let body = self.body_recording(input, optimize, &mut record);
-        record(
-            0,
-            BodyFinished(body.as_ref().err().map(|failure| failure.class)),
-        );
+        if OBSERVE {
+            record(0, BodyEnter);
+        }
+        let body = self.body_recording::<OBSERVE>(input, optimize, &mut record);
+        if OBSERVE {
+            record(
+                0,
+                BodyFinished(body.as_ref().err().map(|failure| failure.class)),
+            );
+        }
         let values = body?;
         for (id, c) in self.contracts.iter().enumerate() {
             if c.output.is_some() {
-                let work = observe::clause_work_id(self.nodes.len(), id);
-                record(work, Enter(None));
+                if OBSERVE {
+                    record(observe::clause_work_id(self.nodes.len(), id), Enter(None));
+                }
                 let result = self.check_postcondition(c, &values);
-                record(
-                    work,
-                    Finished(result.as_ref().err().map(|failure| failure.class)),
-                );
+                if OBSERVE {
+                    record(
+                        observe::clause_work_id(self.nodes.len(), id),
+                        Finished(result.as_ref().err().map(|failure| failure.class)),
+                    );
+                }
                 result?;
             }
         }
@@ -605,10 +625,10 @@ impl Graph {
         input: Vec<i64>,
         optimize: bool,
     ) -> Result<Vec<Value>, ExecutionFailure> {
-        self.body_recording(input, optimize, |_, _| {})
+        self.body_recording::<false>(input, optimize, |_, _| {})
     }
 
-    fn body_recording(
+    fn body_recording<const OBSERVE: bool>(
         &self,
         input: Vec<i64>,
         optimize: bool,
@@ -619,25 +639,31 @@ impl Graph {
         for (i, node) in self.nodes.iter().enumerate() {
             let choice = choices.as_ref().and_then(|all| all[i]);
             let optimized = choice.is_some() || (optimize && node.optimized_work().is_some());
-            let work = observe::node_work_id(i + 1, optimized);
-            // Optimized producers may have truncated the actual input already.
-            let boundary = match (&node.op, optimize) {
-                (Op::Take(k), false) => match &values[node.source] {
-                    Value::Vector(xs) => Some(xs.len().cmp(k)),
+            if OBSERVE {
+                // Optimized producers may have truncated the actual input already.
+                let boundary = match (&node.op, optimize) {
+                    (Op::Take(k), false) => match &values[node.source] {
+                        Value::Vector(xs) => Some(xs.len().cmp(k)),
+                        _ => None,
+                    },
                     _ => None,
-                },
-                _ => None,
-            };
-            record(work, observe::Progress::Enter(boundary));
+                };
+                record(
+                    observe::node_work_id(i + 1, optimized),
+                    observe::Progress::Enter(boundary),
+                );
+            }
             let result = if let Some(choice) = choice {
                 Ok(choice.apply(&values[node.source]))
             } else {
                 self.execute_node(node, &values, optimized)
             };
-            record(
-                work,
-                observe::Progress::Finished(result.as_ref().err().map(|failure| failure.class)),
-            );
+            if OBSERVE {
+                record(
+                    observe::node_work_id(i + 1, optimized),
+                    observe::Progress::Finished(result.as_ref().err().map(|failure| failure.class)),
+                );
+            }
             values.push(result?);
         }
         Ok(values)

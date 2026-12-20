@@ -8,6 +8,19 @@ const PRODUCER: u32 = 1;
 const CLOCK: u32 = 1;
 const CHANNEL: &str = "integer_metadata";
 
+pub(in crate::observe) fn metadata_outcome(failure: Option<FailureClass>) -> u32 {
+    use code::outcome::*;
+    match failure {
+        None => OK,
+        Some(FailureClass::Arithmetic) => ARITHMETIC,
+        Some(FailureClass::Bounds) => BOUNDS,
+        Some(FailureClass::PredicateEvaluation) => PREDICATE_EVALUATION,
+        Some(FailureClass::Precondition) => PRECONDITION,
+        Some(FailureClass::Postcondition) => POSTCONDITION,
+        Some(_) => UNKNOWN_FAILURE,
+    }
+}
+
 /// A policy-bound producer of untimed integer-graph evidence. It does not
 /// attach to the interpreter, own an event buffer or choose where to write.
 pub struct MetadataCapture {
@@ -287,16 +300,7 @@ impl<'g> MetadataRecorder<'g> {
     }
 
     fn record(&mut self, work: usize, failure: Option<FailureClass>) {
-        use code::outcome::*;
-        let outcome = match failure {
-            None => OK,
-            Some(FailureClass::Arithmetic) => ARITHMETIC,
-            Some(FailureClass::Bounds) => BOUNDS,
-            Some(FailureClass::PredicateEvaluation) => PREDICATE_EVALUATION,
-            Some(FailureClass::Precondition) => PRECONDITION,
-            Some(FailureClass::Postcondition) => POSTCONDITION,
-            Some(_) => UNKNOWN_FAILURE,
-        };
+        let outcome = metadata_outcome(failure);
         let event = if work == 0 {
             self.capture.event(code::kind::ADMISSION, 0, 0, outcome)
         } else {

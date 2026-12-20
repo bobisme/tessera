@@ -932,6 +932,48 @@ contracts stay visible even when a local claim is confirmed. Neither proof
 mode certifies the executable or other execution targets. CI mode does not
 collect coverage or run the separate spec or documentation suites.
 
+### Test coverage and changed sites
+
+```sh
+tessera test --coverage PATH
+tessera test --coverage PATH --json --fail-under 90
+tessera coverage --diff main PATH --json --fail-under 90
+tessera coverage --diff main PATH --html coverage.html --lcov coverage.info
+```
+
+These commands run the native unit, table and property suite once on the
+checked CPU test graph. `--seed N` also applies here. Reports show package-local
+source lines reached during that run, function bodies entered after admission,
+and runtime `requires` and `ensures` checks attempted. A line earns one hit per
+test execution or property draw that reaches it, including a draw that sees a
+checked failure there. A checked failure stops credit for work skipped later
+in that execution. Excluded declarations, such as holes and signatures that
+need another target, are visible in the raw denominator.
+
+`coverage --diff REV` reads a local Git commit and counts only selected sites
+in the current working sources, including untracked modules in the suite.
+It uses package-relative file, owning definition, source role, and ordered
+trivia-free rows. Ambiguous rows and candidates with changed context count
+as changed. Removed sites are listed outside the current denominator. Renames
+appear as removals and additions. The tool does not run tests at the baseline
+or transfer evidence from it.
+
+`--fail-under PERCENT` gates eligible current or changed **lines** using the
+exact fraction, with up to two decimal places in the threshold. At 90%,
+8/10 fails and 9/10 passes. A complete run with 0/0 is not applicable and
+passes the coverage gate. No executions, failed, unsupported or inconclusive
+tests, unavailable baseline source, or counter loss mean missing evidence and
+fail the gate even when the reported fraction meets the threshold.
+
+`--json` emits `tessera.test-coverage/1` with the source snapshot, runtime
+build, bounds, site records and the threshold outcome. `--html FILE` exports
+the human report. `--lcov FILE` exports eligible selected lines only, with no
+function, contract, failure, target, exclusion, matching or completeness data.
+Both exports are local files and refuse to overwrite existing paths. Test
+coverage does not include individual expressions or branch arms, dependency
+bodies, generated code, or provider-backed and device runs. A coverage gate
+does not establish any proof claim.
+
 ## Browse a public interface
 
 `tessera exports PATH [--json] [--expanded]` lists the entry module's public
@@ -1118,7 +1160,7 @@ reports `fs.read` for both the inferred set and declared bound. Removing
 produces an error pointing to the call.
 
 For an entry with a scalar signature that calls `std.fs.readText`,
-`std.fs.writeText`, or `std.io.print`, `tessera plan PATH --explain` shows
+`std.fs.writeText`, `std.fs.rename`, or `std.io.print`, `tessera plan PATH --explain` shows
 typed slots and execution dependencies. A step waits for its predecessor
 to succeed. A lazy branch runs only its selected region and rejoins that
 region before continuing. Repeated calls run separately even with the same
@@ -1154,22 +1196,52 @@ before reading launcher input or running a step. A missing implementation
 is reported as `missing_provider`, even if the operation occurs only in
 a skipped branch. A supported operation checks its grant only when the
 program requests it. `tryReadText(String)` returns `Result String IOError`;
-`tryWriteText(String, String)` and `tryPrint(String)` return
+`tryWriteText(String, String)`, `tryRename(String, String)`, and `tryPrint(String)` return
 `Result Unit IOError`. A denied operation returns `Err(Denied)` without
 calling the provider. A virtual read of an authorized but absent key
 returns `Err(NotFound)`. `isOk` tests these results and `ioTextOk` constructs
 an `Ok` text result. These operations can return `Err` as a normal value;
 a provider abort still stops execution. The existing `readText`,
-`writeText`, and `print` signatures return bare values and report modeled
+`writeText`, `rename`, and `print` signatures return bare values and report modeled
 errors as `host_operation` failures with source locations.
+
+### Bind an OS directory in a Rust host
+
+Construct `DirectoryProvider::new(root)` with a `std::fs::File` handle
+the launcher has already authorized as the root directory, then use it
+with `EffectBindings::new`. Check the constructor result before launch:
+the provider requires Linux with kernel support for constrained,
+regular-only `openat2` and has no fallback. The handle continues to refer
+to the same directory if the launcher path is renamed or replaced.
+
+Text operations accept exact relative names such as `settings/theme`,
+with no empty, `.` or `..` components. Resolution through the final open
+rejects symlinks (including ones that point inside the root) and mount
+crossings. Text operations reject special files and files with more than
+one hard link at the time of the handle check. Use a trusted filesystem
+where users outside the launcher's trust boundary cannot create hard
+links to the files while they are in use. The provider offers no resource
+quotas. `writeText` may create a file or truncate one and may leave
+partial contents on an I/O failure.
+
+`rename` and `tryRename` have the `fs.write` effect. Both names need
+separate exact write grants from every policy. The directory provider
+only renames direct children of the root: Linux cannot atomically
+verify containment of separately resolved parent directories during a
+rename. It renames directory entries, which can move a directory and
+its subtree or replace a symlink itself; it never follows a symlink at
+either endpoint. Grant rename endpoints only when those entry changes
+are intended.
+
+### Bind CLI output
 
 Use `tessera run PATH INPUT --stdout` (or `inspect`) to bind language
 output to the process stdout. Each `print` writes a line before the CLI
 prints the final result. The launcher reads arguments from `INPUT`
 (or stdin for `-`); that does not give the language access to the input
 stream or file. A top-level I/O `Err` gives a nonzero exit without
-rolling back earlier effects. The CLI has no filesystem provider for
-language code; native builds of these plans are unavailable.
+rolling back earlier effects. OS filesystem bindings are only available
+through the Rust API. Native builds of these plans are unavailable.
 
 For ordinary numerical randomness, `tessera random system-seed` explicitly
 requests an OS seed and prints a reusable JSON key. Save the key to replay
@@ -1269,6 +1341,10 @@ problems leave the application result and exit status intact. Use
 `trace check FILE --salvage` to inspect a surviving prefix of an
 unsealed file. A prefix cannot establish the application outcome or
 how much evidence was lost. See the [trace format and limits](notes/observability/events.md#checking-a-local-json-trace).
+
+Rust hosts can use the [bounded collection API](notes/observability/collection.md#checked-integer-collection-api)
+to count, sample or select metadata across repeated checked integer runs,
+and retain the most recent complete records when a run fails.
 
 Use `tessera trace query failed.json` for JSON with observed attempts,
 static plan facts and a completeness summary. Use

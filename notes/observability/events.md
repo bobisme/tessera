@@ -234,6 +234,15 @@ status reads. Do not insert synchronization just to fill a report.
 
 ## Counting coverage
 
+[`tessera test --coverage`](../../GUIDE.md#test-coverage-and-changed-sites)
+instruments the CPU native test graph used by isolated unit, table and
+property tests. It freezes package-local line, definition and contract sites
+before execution. It reports runtime attempts, checked failure classes,
+explicit exclusions and lower bounds if source mark limits are exhausted.
+`tessera coverage --diff REV` filters the current inventory against local Git
+source at line precision; a candidate or ambiguous match stays in scope.
+This report is separate from the finer reference interpreter counters below.
+
 Run `cargo run --offline --example coverage` for cumulative integer and
 scalar coverage on public inputs. `tessera::observe::coverage::Coverage::new` freezes the
 reference CPU integer graph and its metadata dictionary. The caller must

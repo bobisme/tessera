@@ -13,6 +13,7 @@ use std::{
 
 mod mutation;
 pub use mutation::{MutationCounts, MutationReport, MutationResult, MutationSite, MutationStatus};
+pub mod coverage;
 pub(crate) mod property;
 mod spec;
 pub use spec::{CheckedFailures, GuaranteeTrials, SpecReport};
@@ -90,6 +91,7 @@ impl Node {
 pub(crate) struct Program {
     pub graph: Graph,
     pub steps: Vec<Step>,
+    pub coverage_lost: bool,
 }
 
 pub(crate) struct Step {
@@ -97,6 +99,26 @@ pub(crate) struct Step {
     pub line: usize,
     pub check: Check,
     pub requirement: bool,
+    pub coverage_marks: Vec<CoverageMark>,
+}
+
+pub(crate) struct CoverageMark {
+    pub after_nodes: usize,
+    pub line: usize,
+    pub function: bool,
+}
+
+enum CoverageEvent {
+    Run,
+    Mark {
+        line: usize,
+        function: bool,
+    },
+    Operation {
+        line: usize,
+        contract: bool,
+        failure: Option<FailureClass>,
+    },
 }
 
 pub(crate) enum Check {
@@ -221,6 +243,14 @@ impl NativeSuite {
     }
 
     pub fn run_seeded(&self, seed: u64) -> Report {
+        self.run_with_observer(seed, None)
+    }
+
+    fn run_with_observer(
+        &self,
+        seed: u64,
+        mut coverage: Option<&mut coverage::Collector>,
+    ) -> Report {
         // Compile every case before running any of them; an invalid case
         // cannot execute partial code and does not suppress independent cases.
         let compiled: Vec<_> = self
@@ -236,7 +266,7 @@ impl NativeSuite {
                 };
                 Some(
                     self.project
-                        .compile_native(case, generators.as_ref())
+                        .compile_native_with_coverage(case, generators.as_ref(), coverage.is_some())
                         .map(|(linked, program)| (linked, program, generators)),
                 )
             })
@@ -254,6 +284,12 @@ impl NativeSuite {
                     failure: None,
                     trials: None,
                 };
+                if let Some(Ok((_, program, _))) = &compiled
+                    && program.coverage_lost
+                    && let Some(coverage) = &mut coverage
+                {
+                    coverage.mark_loss();
+                }
                 match compiled {
                     None => {
                         result.status = Status::Unsupported;
@@ -265,7 +301,20 @@ impl NativeSuite {
                         result.detail = Some(relative_message(&detail, root));
                     }
                     Some(Ok((linked, program, Some(generators)))) => {
-                        property::run_case(&mut result, &linked, &program, &generators, seed, root);
+                        let mut observe = |event| {
+                            if let Some(coverage) = &mut coverage {
+                                coverage.record(&linked, event);
+                            }
+                        };
+                        property::run_case(
+                            &mut result,
+                            &linked,
+                            &program,
+                            &generators,
+                            seed,
+                            root,
+                            &mut observe,
+                        );
                     }
                     Some(Ok((linked, program, None))) => {
                         if let Err(RunFailure {
@@ -273,8 +322,11 @@ impl NativeSuite {
                             detail,
                             execution,
                             ..
-                        }) = program.run(vec![Value::Vector(Vec::new())])
-                        {
+                        }) = program.run_observed(vec![Value::Vector(Vec::new())], |event| {
+                            if let Some(coverage) = &mut coverage {
+                                coverage.record(&linked, event);
+                            }
+                        }) {
                             result.status = Status::Failed;
                             let location = linked
                                 .origin(line)
@@ -367,7 +419,16 @@ impl Program {
             })
     }
 
-    fn run(&self, mut values: Vec<Value>) -> Result<Outcome, RunFailure> {
+    fn run(&self, values: Vec<Value>) -> Result<Outcome, RunFailure> {
+        self.run_observed(values, |_| {})
+    }
+
+    fn run_observed(
+        &self,
+        mut values: Vec<Value>,
+        mut observe: impl FnMut(CoverageEvent),
+    ) -> Result<Outcome, RunFailure> {
+        observe(CoverageEvent::Run);
         let mut remaining = CASE_FUEL;
         for (index, step) in self.steps.iter().enumerate() {
             let failed = |detail, execution: Option<ExecutionFailure>, node| RunFailure {
@@ -387,7 +448,17 @@ impl Program {
                 )
             };
             let mut stopped = None;
-            while values.len() <= step.end {
+            let mut marks = step.coverage_marks.iter().peekable();
+            loop {
+                while let Some(mark) = marks.next_if(|mark| mark.after_nodes < values.len()) {
+                    observe(CoverageEvent::Mark {
+                        line: mark.line,
+                        function: mark.function,
+                    });
+                }
+                if values.len() > step.end {
+                    break;
+                }
                 let node = &self.graph.nodes[values.len() - 1];
                 let cost = match &node.op {
                     Op::Test(op) => match op.as_ref() {
@@ -410,7 +481,13 @@ impl Program {
                     _ => value_cost(&values[node.source]),
                 };
                 remaining = remaining.checked_sub(cost).ok_or_else(exhausted)?;
-                match self.graph.execute_node(node, &values, false) {
+                let outcome = self.graph.execute_node(node, &values, false);
+                observe(CoverageEvent::Operation {
+                    line: node.line,
+                    contract: matches!(&node.op, Op::Test(op) if matches!(**op, Node::Contract { .. })),
+                    failure: outcome.as_ref().err().map(|failure| failure.class),
+                });
+                match outcome {
                     Ok(value) => values.push(value),
                     Err(failure) => {
                         stopped = Some(failure);

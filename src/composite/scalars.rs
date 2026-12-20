@@ -1162,10 +1162,12 @@ impl Plan {
                     ),
                     capability => host_value(
                         *op,
-                        if capability == Capability::Stdout {
-                            provider.print(input)
-                        } else {
-                            provider.write_text(input, text(rhs.unwrap()))
+                        match capability {
+                            Capability::Stdout => provider.print(input),
+                            Capability::WriteText => provider.write_text(input, text(rhs.unwrap())),
+                            Capability::Rename => provider.rename(input, text(rhs.unwrap())),
+                            Capability::ReadText => unreachable!("separate text result"),
+                            Capability::RandomSystem => unreachable!("not a text operation"),
                         },
                         |()| Scalar::Unit,
                         Scalar::IoUnitResult,

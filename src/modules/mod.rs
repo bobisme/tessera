@@ -24,7 +24,9 @@ mod package;
 pub use git::Fetch;
 pub use link::Linked;
 pub use link::OrderedPlan;
+mod directory_provider;
 mod provider;
+pub use directory_provider::DirectoryProvider;
 pub(crate) use provider::HostOp;
 pub use provider::{
     Capability, EffectBindings, EffectGrants, EffectProvider, IoError, OsSeedProvider,

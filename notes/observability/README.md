@@ -138,6 +138,11 @@ dictionary and may encode the recording for a separately authorized sink.
 Panic or process abort does not produce a sealed recording. Coverage
 queries and performance measurements are separate milestones.
 
+For repeated invocations of the checked integer interpreter, the
+[bounded Rust collection API](collection.md#checked-integer-collection-api)
+adds independent counters, whole-invocation sampling, rate-limited
+metadata capture and a flight ring that freezes on checked failure.
+
 ## Proposed first milestone
 
 1. Give the single-file integer graph interpreter a build-local dictionary

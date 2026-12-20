@@ -702,6 +702,9 @@ impl<'a> Parser<'a> {
     fn atom(&mut self) -> Result<Operand, String> {
         let start = self.pos;
         let (name, line) = self.current();
+        if self.test.is_some() {
+            self.mark_test_coverage(line, false);
+        }
         let numeric = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
         let mut id = if self.eat("if") {
             if self.scalars.is_none() {

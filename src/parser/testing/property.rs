@@ -30,6 +30,7 @@ impl<'a> Parser<'a> {
                     op,
                 },
                 requirement: true,
+                coverage_marks: self.take_test_coverage_marks(),
             });
             compared = true;
             left = right;
@@ -43,6 +44,7 @@ impl<'a> Parser<'a> {
                 line,
                 check: Check::Assert(left),
                 requirement: true,
+                coverage_marks: self.take_test_coverage_marks(),
             });
         }
         if !self.current().0.is_empty() && self.current().1 == line {

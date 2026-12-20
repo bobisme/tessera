@@ -58,9 +58,11 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
     match (file.strip_prefix(root()).ok()?.to_str()?, name) {
         ("fs.tes", "readText") => Some(HostOp::ReadText),
         ("fs.tes", "writeText") => Some(HostOp::WriteText),
+        ("fs.tes", "rename") => Some(HostOp::Rename),
         ("io.tes", "print") => Some(HostOp::Print),
         ("fs.tes", "tryReadText") => Some(HostOp::TryReadText),
         ("fs.tes", "tryWriteText") => Some(HostOp::TryWriteText),
+        ("fs.tes", "tryRename") => Some(HostOp::TryRename),
         ("io.tes", "tryPrint") => Some(HostOp::TryPrint),
         _ => None,
     }

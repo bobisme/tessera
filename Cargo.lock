@@ -426,6 +426,7 @@ dependencies = [
  "icu_casemap",
  "icu_locale_core",
  "icu_properties",
+ "libc",
  "rustix",
  "semver",
  "serde",

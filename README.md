@@ -347,6 +347,8 @@ Run native unit, table and property tests with `tessera test [PATH]`; use `--jso
 
 Use [`tessera test --ci PATH`](GUIDE.md#ci-evidence-and-proof-gates) for versioned CI evidence. With `--prove` or `--require-proof REPORT.json`, passing runtime tests cannot substitute for current proof evidence.
 
+Use [`tessera test --coverage PATH`](GUIDE.md#test-coverage-and-changed-sites) for native test coverage, or `tessera coverage --diff main PATH --fail-under 90` to gate changed source lines.
+
 Use `tessera random --help` for replayable, seed-driven sampling. The [numerical sampling interface](notes/language/systems.md#numerical-sampling-v1) shows how to derive typed keys, draw row-major integer and unit-float batches, and checkpoint reproducible window offsets.
 
 Specifications live in `.tes` definitions. See [the synthesis examples](examples/specs) for supported predicates. The following example also illustrates planned features.

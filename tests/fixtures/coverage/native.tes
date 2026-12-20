@@ -1,0 +1,25 @@
+keep(xs) : Vec Int n → Vec Int n
+  spec
+    requires n ≥ 1
+    ensures result permutation-of xs
+  ← xs
+
+prefix(xs) ←
+  first ← xs → take 2
+  sum first
+
+unimplemented(xs) ← ?
+scalar(x) : Real → Real ← x
+
+test keep
+  [7] ⇒ [7]
+
+test "rejected admission"
+  expectFailure(Precondition, keep, () ↦ keep([]))
+
+test "checked failure before the second line"
+  expectFailure(Bounds, prefix, () ↦ prefix([1]))
+
+property "count the actual draws"
+  for xs : Vec Int n, k : Int
+    assert length(keep([k])) = 1

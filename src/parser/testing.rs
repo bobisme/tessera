@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     Ty, Value,
-    testing::{Check, Comparison, Node, Program, Step, failure_class},
+    testing::{Check, Comparison, CoverageMark, Node, Program, Step, failure_class},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,12 +26,16 @@ pub(super) struct Lowering<'a> {
     functions: HashMap<&'a str, Function<'a>>,
     metadata: &'a BTreeMap<String, TestHelper>,
     calls_left: usize,
+    marks: Option<Vec<CoverageMark>>,
+    marks_left: usize,
+    coverage_lost: bool,
 }
 
 pub(crate) fn lower_test(
     source: &str,
     metadata: &BTreeMap<String, TestHelper>,
     property: Option<&crate::testing::property::Generators<'_>>,
+    coverage: bool,
 ) -> Result<Program, String> {
     let (mut parser, header) = tokens(source, false, None, None)?;
     if !header.is_empty() {
@@ -77,6 +81,9 @@ pub(crate) fn lower_test(
         functions,
         metadata,
         calls_left: crate::testing::MAX_NODES,
+        marks: coverage.then(Vec::new),
+        marks_left: crate::testing::coverage::MARKS_PER_CASE,
+        coverage_lost: false,
     });
     if let Some(generators) = property {
         parser.property_inputs(generators)?;
@@ -125,6 +132,7 @@ pub(crate) fn lower_test(
             line,
             check,
             requirement: false,
+            coverage_marks: parser.take_test_coverage_marks(),
         });
     }
     if assertions == 0 {
@@ -132,12 +140,39 @@ pub(crate) fn lower_test(
     }
     parser.graph.set_source_spans(source);
     Ok(Program {
+        coverage_lost: parser.test.as_ref().unwrap().coverage_lost,
         graph: parser.graph,
         steps,
     })
 }
 
 impl<'a> Parser<'a> {
+    pub(super) fn mark_test_coverage(&mut self, line: usize, function: bool) {
+        let lowering = self.test.as_mut().unwrap();
+        if let Some(marks) = &mut lowering.marks {
+            let Some(left) = lowering.marks_left.checked_sub(1) else {
+                lowering.coverage_lost = true;
+                return;
+            };
+            lowering.marks_left = left;
+            marks.push(CoverageMark {
+                after_nodes: self.graph.nodes.len(),
+                line,
+                function,
+            });
+        }
+    }
+
+    fn take_test_coverage_marks(&mut self) -> Vec<CoverageMark> {
+        self.test
+            .as_mut()
+            .unwrap()
+            .marks
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
     fn test_list<T>(
         &mut self,
         end: &str,
@@ -312,7 +347,9 @@ impl<'a> Parser<'a> {
         {
             self.test_contract(input.slot(*line)?, &[], *line, text)?;
         }
+        self.mark_test_coverage(*meta.origin.start() + contracts.len(), true);
         while self.binding_head() {
+            self.mark_test_coverage(self.current().1, false);
             self.binding()?;
         }
         let output = self.pipeline()?;

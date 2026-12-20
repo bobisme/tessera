@@ -7,6 +7,7 @@ mod capture;
 mod wire;
 pub use artifact::{TraceReport, check_trace, write_trace};
 pub(super) use artifact::{read_trace, trace_report};
+pub(super) use capture::metadata_outcome;
 pub use capture::{MetadataCapture, MetadataRecorder, OperationOutcome, Recording};
 pub use wire::{MAX_BYTES, decode, encode};
 

@@ -12,6 +12,9 @@ use tessera::{
 pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --mutate [PATH] [--json]\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]";
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
+    if args.iter().any(|arg| arg == "--coverage") {
+        return crate::coverage_cli::run(args, false);
+    }
     let (mut list, mut json, mut path, mut seed) = (false, false, None, None);
     let mut spec = false;
     let mut doc = false;
@@ -364,7 +367,7 @@ fn run_spec(path: &str, only: Option<&str>, json: bool) -> Result<ExitCode, Stri
     })
 }
 
-fn status_label(status: Status) -> &'static str {
+pub(crate) fn status_label(status: Status) -> &'static str {
     match status {
         Status::Passed => "PASS",
         Status::Failed => "FAIL",
@@ -373,7 +376,7 @@ fn status_label(status: Status) -> &'static str {
     }
 }
 
-fn identity(id: &TestCaseId) -> String {
+pub(crate) fn identity(id: &TestCaseId) -> String {
     let declaration = match &id.declaration {
         TestDeclarationId::Test(name) => format!("test {name:?}"),
         TestDeclarationId::Table(name) => format!("test {name}"),

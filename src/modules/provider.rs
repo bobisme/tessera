@@ -13,6 +13,7 @@ pub use crate::composite::scalars::IoError;
 pub enum Capability {
     ReadText,
     WriteText,
+    Rename,
     Stdout,
     RandomSystem,
 }
@@ -22,6 +23,7 @@ impl Capability {
         match self {
             Self::ReadText => "fs.read",
             Self::WriteText => "fs.write",
+            Self::Rename => "fs.rename",
             Self::Stdout => "io.stdout",
             Self::RandomSystem => "random.system",
         }
@@ -52,6 +54,10 @@ pub trait EffectProvider {
 
     fn write_text(&mut self, _path: &str, _text: &str) -> Result<(), ProviderError> {
         Err(missing(Capability::WriteText).into())
+    }
+
+    fn rename(&mut self, _source: &str, _destination: &str) -> Result<(), ProviderError> {
+        Err(missing(Capability::Rename).into())
     }
 
     fn print(&mut self, _text: &str) -> Result<(), ProviderError> {
@@ -169,6 +175,13 @@ impl<'a> EffectBindings<'a> {
         self.provider.write_text(path, text)
     }
 
+    pub(crate) fn rename(&mut self, source: &str, destination: &str) -> Result<(), ProviderError> {
+        self.authorize(|grants| {
+            grants.writes.contains(source) && grants.writes.contains(destination)
+        })?;
+        self.provider.rename(source, destination)
+    }
+
     pub(crate) fn print(&mut self, text: &str) -> Result<(), ProviderError> {
         self.authorize(|grants| grants.stdout)?;
         self.provider.print(text)
@@ -276,7 +289,10 @@ impl EffectProvider for VirtualProvider {
     fn supports(&self, capability: Capability) -> bool {
         match capability {
             Capability::RandomSystem => self.seeds.is_some(),
-            Capability::ReadText | Capability::WriteText | Capability::Stdout => true,
+            Capability::ReadText
+            | Capability::WriteText
+            | Capability::Rename
+            | Capability::Stdout => true,
         }
     }
 
@@ -299,6 +315,12 @@ impl EffectProvider for VirtualProvider {
         Ok(())
     }
 
+    fn rename(&mut self, source: &str, destination: &str) -> Result<(), ProviderError> {
+        let text = self.files.remove(source).ok_or(IoError::NotFound)?;
+        self.files.insert(destination.into(), text);
+        Ok(())
+    }
+
     fn print(&mut self, text: &str) -> Result<(), ProviderError> {
         self.stdout.push_str(text);
         self.stdout.push('\n');
@@ -310,9 +332,11 @@ impl EffectProvider for VirtualProvider {
 pub(crate) enum HostOp {
     ReadText,
     WriteText,
+    Rename,
     Print,
     TryReadText,
     TryWriteText,
+    TryRename,
     TryPrint,
 }
 
@@ -321,9 +345,11 @@ impl HostOp {
         match self {
             Self::ReadText => "readText",
             Self::WriteText => "writeText",
+            Self::Rename => "rename",
             Self::Print => "print",
             Self::TryReadText => "tryReadText",
             Self::TryWriteText => "tryWriteText",
+            Self::TryRename => "tryRename",
             Self::TryPrint => "tryPrint",
         }
     }
@@ -332,6 +358,7 @@ impl HostOp {
         match self {
             Self::ReadText | Self::TryReadText => Capability::ReadText,
             Self::WriteText | Self::TryWriteText => Capability::WriteText,
+            Self::Rename | Self::TryRename => Capability::Rename,
             Self::Print | Self::TryPrint => Capability::Stdout,
         }
     }
@@ -339,17 +366,20 @@ impl HostOp {
     pub(crate) fn returns_result(self) -> bool {
         matches!(
             self,
-            Self::TryReadText | Self::TryWriteText | Self::TryPrint
+            Self::TryReadText | Self::TryWriteText | Self::TryRename | Self::TryPrint
         )
     }
 
     pub(crate) fn effect(self) -> &'static str {
-        self.capability().name()
+        match self.capability() {
+            Capability::Rename => Capability::WriteText.name(),
+            capability => capability.name(),
+        }
     }
 
     pub(crate) fn arity(self) -> usize {
         match self {
-            Self::WriteText | Self::TryWriteText => 2,
+            Self::WriteText | Self::TryWriteText | Self::Rename | Self::TryRename => 2,
             Self::ReadText | Self::TryReadText | Self::Print | Self::TryPrint => 1,
         }
     }

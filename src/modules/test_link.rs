@@ -16,6 +16,15 @@ impl Project {
         case: &TestCase,
         property: Option<&Generators<'_>>,
     ) -> Result<(Linked, Program), String> {
+        self.compile_native_with_coverage(case, property, false)
+    }
+
+    pub(crate) fn compile_native_with_coverage(
+        &self,
+        case: &TestCase,
+        property: Option<&Generators<'_>>,
+        coverage: bool,
+    ) -> Result<(Linked, Program), String> {
         let file = &case.file;
         let test = self.native_declaration(case);
         let mut reachable = BTreeSet::new();
@@ -148,8 +157,8 @@ impl Project {
                 push_fragment(&mut linked, file, part, &case.references, &ids, None);
             }
         }
-        let program =
-            crate::parser::lower_test(&linked.source, &metadata, property).map_err(|error| {
+        let program = crate::parser::lower_test(&linked.source, &metadata, property, coverage)
+            .map_err(|error| {
                 let mut error = linked.diagnostic(error);
                 for (target, id) in ids.iter().rev() {
                     error = error.replace(id, target.definition.as_deref().unwrap());
