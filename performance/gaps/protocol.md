@@ -1,0 +1,7 @@
+# Nonpolynomial discovery trial
+
+Freeze the [runner](../../examples/gap_trial.rs), solver, Lean export and protocol before one unsigned 64-bit seed. Use zero, absolute distance, a breakpoint at the limit, and three random tariffs each with 1, 2, 4 or 8 interior or boundary breakpoints. The oracle computes unordered gap costs by charging an absolute rate over each distance band. The learner sees only answers, a last-change bound of 4096 and a query budget of 32, 96 or 256. Compare the largest budget against a scan of 4097 forward samples assuming zero cost at zero.
+
+Keep three negative controls: a later breakpoint beyond even the far probe, decreasing rates, and a cancelling nonconvex bump between probes. Require a standalone Lean 4.36.0 proof against the oracle's band specification, timeout 30 seconds and warnings as errors. Reuse identical proofs within a case. Count any accepted negative control as a failure. Keep all rows.
+
+Compare predictions with two independent Rust calculations on the same 512 seeded readings in −10000…10000. Pin release execution to CPU 8. At the largest budget report median elapsed ns over nine batches for the direct quadratic tariff (one call), sorted prefix sums with binary searches (20 calls), and the discovered sweep (20 calls). Include allocation and sorting, exclude discovery and proof. These inputs are small enough for both unchecked reference calculations. Separate the zero shortcut and report losses as well as wins.

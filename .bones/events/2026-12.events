@@ -2124,3 +2124,11 @@
 1797728050312497	tessera-dni	itc:AQ		item.move	bn-2yhz	{"state":"doing"}	blake3:J04ydrgn_PZmcgHglZ0wKBeZSXu1H-taMzbZq0q1gjE
 1797728050325632	tessera-dni	itc:AQ		item.assign	bn-2yhz	{"action":"assign","agent":"tessera-dni"}	blake3:Nzo5g34LInYErSLqRki5n9SSjV4WYaSPuom-fvZ8Y0w
 1797728502616030	tessera-dni	itc:AQ		item.move	bn-2yhz	{"reason":"Shared interpolation raised 11-query success from 16 to 24 of 32 on both draws, recovering all earlier losses. No adaptive gain on the draws; constructed ambiguity resolved in three probes vs four. All 64 Lean runs passed.","state":"done"}	blake3:FkCvTeyoMFCj022zN7L8-peAjBATSFE3mUSuwo9e2DQ
+1797728824310101	tessera-dni	itc:AQ		item.create	bn-3vk	{"kind":"task","title":"Discover piecewise-linear gap scores, prove a fast sorted evaluator and test unseen breakpoints"}	blake3:DqgcH1aqiwn0gqbU2FJh7xNNkjZKB4e68KPb5lp3bTI
+1797728838272394	tessera-dni	itc:AQ		item.move	bn-3vk	{"state":"doing"}	blake3:6ZBMAISES0XVyX8lC_TnFpi5XhH35vZC5Eo1qvyM6rs
+1797728838293436	tessera-dni	itc:AQ		item.assign	bn-3vk	{"action":"assign","agent":"tessera-dni"}	blake3:6VGLP1Ny9b8mxi6yZdcQs8qiqzTMHMaHxCjBHZrqWaY
+1797729161954018	tessera-dni	itc:AQ		item.create	bn-2iei	{"kind":"task","title":"Fix unused Lean binders for the zero tariff and replay the frozen gap trial"}	blake3:hiq8cOvDVYkPRfK8AiGRjsWjjqyfUjgoLytjISHmkpM
+1797729166589717	tessera-dni	itc:AQ		item.move	bn-2iei	{"state":"doing"}	blake3:SbnYi6BzsoUwoHrqNSsTcP2sKLKcb_tJMIZ5dpMYp_w
+1797729166596454	tessera-dni	itc:AQ		item.assign	bn-2iei	{"action":"assign","agent":"tessera-dni"}	blake3:ORdEXhdRL-Vsq4GhIcRgyMe1emb9N6Yj_hYhZB6j3fo
+1797729281019627	tessera-dni	itc:AQ		item.move	bn-2iei	{"reason":"Corrected empty rate parameters, positive and negative Lean regression tests pass. Replay changed only case 1 proof status.","state":"done"}	blake3:_kQtWlgkDFj4Qa5H919AgrxAmjtqCp3QALtbHd1qIE4
+1797729436194802	tessera-dni	itc:AQ		item.move	bn-3vk	{"reason":"Recovered all 15 tariffs, rejected three controls, checked the sweep identity in Lean and validated the corrected replay report.","state":"done"}	blake3:3JjDo1eCrrXblHBY6FaFYoqmPPPo77oqELGh26_W74w

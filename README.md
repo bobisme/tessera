@@ -388,5 +388,6 @@ Tessera is a research prototype. The verified programming workflow covers suppor
 - [Choosing observations](performance/active/README.md) — distinguish competing formulas and challenge guesses that fit only two answers.
 - [Learning common factors](performance/factors/README.md) — recover a shared polynomial from expanded identities and reuse it on mixed-degree problems.
 - [Finding overlapping families](performance/groups/README.md) — discover which laws share a factor in a mixed library and measure the effect of two new examples.
+- [Discovering gap penalties](performance/gaps/README.md) — infer changing rates from examples and check a sorted sweep in Lean.
 - [Performance experiments](performance/README.md) — indexed reductions, native compilation and [50 programs paired with Rust implementations](performance/frozen/README.md).
 - [Early brainstorm](notes/brainstorm.md) and [ergonomics corpus](corpus/README.md) — the original questions and the tasks shaping the language.

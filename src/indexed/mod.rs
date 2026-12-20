@@ -1,7 +1,9 @@
 //! Experimental, integer-only reductions over one input. No selection certificates.
 mod finite;
 pub use finite::{DomainPlan, Representation, WindowCosts, WindowStrategy};
+mod gaps;
 mod incremental;
+pub use gaps::{GapLaw, GapSearch};
 mod laws;
 pub use laws::{
     Conjecture, Experiment, ExperimentResult, Factor, FactorFamily, FactorFit, FactorIndex,

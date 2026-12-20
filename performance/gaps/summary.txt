@@ -1,0 +1,10 @@
+Only the zero tariff changed status after the export fix.
+Budget 32: 6/15 tariffs passed.
+Budget 96: 12/15 tariffs passed.
+Budget 256: 15/15 tariffs passed.
+At 256: median 49 observations, range 9 to 143.
+direct_ns: 14/14 sweep wins, median ratio 81.51.
+binary_ns: 14/14 sweep wins, median ratio 1.50.
+direct_ns: 14/14 sweep wins, median ratio 83.40.
+binary_ns: 14/14 sweep wins, median ratio 1.58.
+All three negative controls rejected: two by Lean and one by slope checks.
