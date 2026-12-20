@@ -3,12 +3,15 @@
 use super::super::{Optima, Orders, QuestionBook};
 use super::{Mode, Order, bits};
 use std::collections::BTreeMap;
+mod conditional;
 
 #[derive(Debug, Clone, Copy)]
 enum Step {
     Ask(usize),
     Product(u64),
     Layers(u64),
+    Middle(u64),
+    Pair(usize, [u64; 2]),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -71,7 +74,11 @@ impl Order {
             return Some((node.count, node.depth));
         }
         let part = self.component(mask);
-        let node = if book.hard_cut
+        let node = if book.conditional
+            && let Some(node) = self.middle(mask)
+        {
+            node
+        } else if (book.hard_cut || book.conditional)
             && let Some(lower) = self.layers(mask)
         {
             Node {
@@ -115,6 +122,16 @@ impl Order {
                     });
                 }
                 if a + b > 1u128 << (depth - 1) {
+                    break;
+                }
+                if book.conditional
+                    && let Some(pair) = self.find_pair(mask, depth)
+                {
+                    best = Some(Node {
+                        step: Step::Pair(i, pair),
+                        count: a + b,
+                        depth,
+                    });
                     break;
                 }
             }
@@ -249,6 +266,9 @@ impl QuestionTree {
                 Some((a + b, 1 + l.max(r)))
             };
             match v.step {
+                Step::Middle(m) => {
+                    self.check_middle(mask, m, v)?;
+                }
                 Step::Layers(a) => {
                     let b = mask ^ a;
                     if a == 0
@@ -276,11 +296,13 @@ impl QuestionTree {
                         return Err("incorrect product".into());
                     }
                 }
-                Step::Ask(i) => {
+                Step::Ask(i) | Step::Pair(i, _) => {
                     if i >= 64 || mask & (1 << i) == 0 || candidate(i) != Some((v.count, v.depth)) {
                         return Err("invalid question proof".into());
                     }
-                    if v.count <= 1u128 << (v.depth - 1) {
+                    if let Step::Pair(_, pair) = v.step {
+                        self.check_pair(mask, pair, v.depth)?;
+                    } else if v.count <= 1u128 << (v.depth - 1) {
                         for j in bits(mask) {
                             let (count, depth) = candidate(j).ok_or("missing alternative")?;
                             if count != v.count || depth < v.depth {
@@ -310,7 +332,7 @@ impl QuestionTree {
                 .map(Step::Layers)
                 .unwrap_or_else(|| self.nodes[&mask].step);
             let (i, layer) = match step {
-                Step::Layers(lower) => {
+                Step::Layers(lower) | Step::Middle(lower) => {
                     let choices = if mask & lower != 0 {
                         mask & lower
                     } else {
@@ -323,7 +345,7 @@ impl QuestionTree {
                     pending.push((a, None));
                     continue;
                 }
-                Step::Ask(i) => (i, None),
+                Step::Ask(i) | Step::Pair(i, _) => (i, None),
             };
             let low = self.lows[i];
             let Some(&answer) = given.next() else {

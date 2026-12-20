@@ -16,6 +16,7 @@ pub struct QuestionBook {
     // and a low answer on the side with successors.
     hard_cut: bool,
     formulas: Vec<CutFormula>,
+    conditional: bool,
 }
 
 #[derive(Debug)]

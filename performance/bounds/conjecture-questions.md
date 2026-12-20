@@ -85,3 +85,43 @@ strategy are outside the Lean proof.
 This search uses at most 64 binary components per block and excludes
 varying edit questions. The feature vocabulary and flip argument are
 built in. A failed fit says nothing about strategies outside this family.
+
+## When every single schedule falls short
+
+Run `cargo run --example conditional_questions`. The [example](../../examples/conditional_questions.rs)
+generates complete layered orders of up to eight readings. It tries one
+recursive pivot per order and checks candidate gaps by enumerating all
+assignments. It finds four layers of two readings each. There are 13 valid
+schedules. Counting proves four questions necessary. The largest number of
+valid single flips over **all** schedules is also four.
+
+The first question itself can supply a fifth unit of evidence:
+
+| First question | Choose this schedule | Other readings that can flip |
+|---|---|---|
+| In layers 1 or 2 | `00 00 00 11` | Layers 3 and 4 |
+| In layers 3 or 4 | `00 11 11 11` | Layers 1 and 2 |
+
+Each row forces four more questions after the first. The two witnesses
+need only cover all possible first questions between them. The
+[Lean lemma](../../verification/QuestionBook.lean) `conditional_lower`
+proves this per-question argument for a given legal boundary excluding
+the first coordinate. Rust checks coverage by flipping bits directly.
+
+For four equal layers of width `k ≥ 2`, ask one reading in layer 2. A low
+answer leaves layers of sizes `(k−1,k,k)`; a high answer leaves `(k,k−1)`.
+On three complete layers of sizes `(a,b,c)`, asking the middle layer first
+leaves at most one outer layer, so the cost is `b + max(a,c)`. A schedule
+that allows flips in the middle and the larger adjacent layer matches it.
+Two layers cost their total width. Thus `2k + 1` questions suffice and
+the two witnesses prove optimality. At `k = 16` the strategy needs
+33 questions in the worst case and stores three states.
+
+Use `QuestionBook::default().with_conditional_bounds().recursive(&set, 0, 1)`
+and inspect `tree.conditional_schedules()` for a paired root certificate.
+The [implementation](../../src/bounds/conflict/weighted/optima/interview/book/branching/recursive/conditional.rs)
+generates schedules by sweeping thresholds on predecessor counts. This
+search can miss useful pairs. It falls back to ordinary bounded recursion.
+The proof pattern and compressed layer strategies are built in; the
+selected witnesses and pivot depend on the target. The Lean lemma does
+not verify the Rust search, layer counts or replay.

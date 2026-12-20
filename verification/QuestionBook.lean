@@ -209,19 +209,18 @@ theorem strict_lower {α : Type} [DecidableEq α] (edge : α → α → Prop)
     cases bit : x k <;> simp [flip, bit] at bad
 
 -- Only coordinates on the boundary need to admit a one-bit neighbor.
-theorem boundary_lower {α : Type} [DecidableEq α] (edge : α → α → Prop)
+theorem boundary_subset {α : Type} [DecidableEq α] (edge : α → α → Prop)
     (x : α → Bool) (valid : ∀ i j, edge i j → x i = true → x j = true)
     (t : Interview α)
     (identifies : ∀ y : α → Bool, (∀ i j, edge i j → y i = true → y j = true) →
       agrees x t y → x = y)
-    (coords : List α) (distinct : coords.Nodup)
+    (coords : List α)
     (boundary : ∀ k ∈ coords,
       (∀ i, edge i k → x i = false) ∧ (∀ j, edge k j → x j = true)) :
-    coords.length ≤ (path x t).length := by
-  apply all_needed x t coords distinct
+    coords ⊆ path x t := by
   intro k hk
   obtain ⟨before, after⟩ := boundary k hk
-  refine ⟨flip x k, ?_, ?_⟩
+  refine must_ask x (flip x k) k ?_ t ?_
   · intro j ne
     simp [flip, ne]
   · intro same
@@ -241,6 +240,36 @@ theorem boundary_lower {α : Type} [DecidableEq α] (edge : α → α → Prop)
     have bad := congrFun eq k
     cases bit : x k <;> simp [flip, bit] at bad
 
+theorem boundary_lower {α : Type} [DecidableEq α] (edge : α → α → Prop)
+    (x : α → Bool) (valid : ∀ i j, edge i j → x i = true → x j = true)
+    (t : Interview α)
+    (identifies : ∀ y : α → Bool, (∀ i j, edge i j → y i = true → y j = true) →
+      agrees x t y → x = y)
+    (coords : List α) (distinct : coords.Nodup)
+    (boundary : ∀ k ∈ coords,
+      (∀ i, edge i k → x i = false) ∧ (∀ j, edge k j → x j = true)) :
+    coords.length ≤ (path x t).length :=
+  distinct.length_le_of_subset (boundary_subset edge x valid t identifies coords boundary)
+
+-- Choose the witness after seeing the first question. The question
+-- itself is absent from the remaining list of necessary coordinates.
+theorem conditional_lower {α : Type} [DecidableEq α] (edge : α → α → Prop)
+    (i : α) (lo hi : Interview α) (x : α → Bool)
+    (valid : ∀ j k, edge j k → x j = true → x k = true)
+    (identifies : ∀ y : α → Bool, (∀ j k, edge j k → y j = true → y k = true) →
+      agrees x (.ask i lo hi) y → x = y)
+    (coords : List α) (distinct : coords.Nodup) (miss : i ∉ coords)
+    (boundary : ∀ k ∈ coords,
+      (∀ j, edge j k → x j = false) ∧ (∀ j, edge k j → x j = true)) :
+    coords.length + 1 ≤ (path x (.ask i lo hi)).length := by
+  have nd := List.nodup_cons.mpr ⟨miss, distinct⟩
+  apply nd.length_le_of_subset
+  intro k hk
+  rcases List.mem_cons.mp hk with rfl | h
+  · simp [path]
+  · exact boundary_subset edge x valid _ identifies coords boundary h
+
+#print axioms conditional_lower
 #print axioms boundary_lower
 #print axioms strict_lower
 #print axioms all_needed

@@ -493,20 +493,32 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
         let mut total = 0;
         for block in 0..set.interview(0).unwrap().blocks.len() {
             let tree = books[0].recursive(&set, block, 1000).unwrap().unwrap();
+            let compact = QuestionBook::default()
+                .with_conditional_bounds()
+                .recursive(&set, block, 1000)
+                .unwrap()
+                .unwrap();
+            compact.verify(&set, block).unwrap();
+            assert_eq!(
+                (compact.schedules(), compact.depth()),
+                (tree.schedules(), tree.depth())
+            );
             tree.verify(&set, block).unwrap();
             count *= tree.schedules();
             total += tree.depth();
-            let mut transcripts = std::collections::BTreeSet::new();
-            for row in &rows {
-                let mut answers = vec![];
-                while let Some((i, values)) = tree.next(&answers).unwrap() {
-                    assert_eq!(values, [0, 1]);
-                    answers.push(((row >> i) & 1) as i64);
-                    assert!(answers.len() <= tree.depth());
+            for strategy in [&tree, &compact] {
+                let mut transcripts = std::collections::BTreeSet::new();
+                for row in &rows {
+                    let mut answers = vec![];
+                    while let Some((i, values)) = strategy.next(&answers).unwrap() {
+                        assert_eq!(values, [0, 1]);
+                        answers.push(((row >> i) & 1) as i64);
+                        assert!(answers.len() <= tree.depth());
+                    }
+                    transcripts.insert(answers);
                 }
-                transcripts.insert(answers);
+                assert_eq!(transcripts.len() as u128, tree.schedules());
             }
-            assert_eq!(transcripts.len() as u128, tree.schedules());
         }
         assert_eq!(count, rows.len() as u128);
         assert_eq!(total, exact, "{edges:?}");
@@ -528,6 +540,67 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
     }
     assert!(hits.iter().all(|&n| n > 0));
     assert!(hits[2] >= hits[0] && hits[2] >= hits[1]);
+}
+
+#[test]
+fn two_schedules_force_an_extra_question() {
+    let book = QuestionBook::default().with_conditional_bounds();
+    for k in 2..=16 {
+        let n = 4 * k;
+        let edges: Vec<_> = (0..3 * k)
+            .flat_map(|i| ((i / k + 1) * k..(i / k + 2) * k).map(move |j| (n - 1 - i, n - 1 - j)))
+            .collect();
+        let p = binary(n, &edges);
+        let input = [i64::MAX - 1];
+        let set = p
+            .weighted_repair(&input, &[])
+            .unwrap()
+            .optima(&p, &input, &[])
+            .unwrap()
+            .unwrap();
+        assert!(book.recursive(&set, 0, 0).unwrap().is_none());
+        let tree = book.recursive(&set, 0, 1).unwrap().unwrap();
+        tree.verify(&set, 0).unwrap();
+        assert_eq!(
+            (tree.states(), tree.depth(), tree.schedules()),
+            (3, 2 * k + 1, 4 * (1u128 << k) - 3)
+        );
+        let mut covered = vec![false; n];
+        for witness in tree.conditional_schedules().unwrap() {
+            let mut y = vec![0; n];
+            for (i, v) in witness {
+                y[i] = v;
+            }
+            assert!(set.changes_for(&y).is_some());
+            let mut flips = 0;
+            for i in 0..n {
+                let mut alt = y.clone();
+                alt[i] ^= 1;
+                if set.changes_for(&alt).is_none() {
+                    covered[i] = true;
+                } else {
+                    flips += 1;
+                }
+            }
+            assert_eq!(flips, 2 * k);
+        }
+        assert!(covered.iter().all(|&v| v));
+        if k <= 3 {
+            let rows: Vec<_> = (0usize..1 << n)
+                .filter(|r| edges.iter().all(|&(i, j)| r >> i & 1 <= r >> j & 1))
+                .collect();
+            assert_eq!(depth(&rows, n, &mut BTreeMap::new()), tree.depth());
+            let mut traces = std::collections::BTreeSet::new();
+            for r in rows {
+                let mut answers = vec![];
+                while let Some((i, v)) = tree.next(&answers).unwrap() {
+                    answers.push(v[(r >> i) & 1]);
+                }
+                assert!(answers.len() <= tree.depth());
+                assert!(traces.insert(answers));
+            }
+        }
+    }
 }
 
 #[test]
