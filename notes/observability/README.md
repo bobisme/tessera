@@ -35,8 +35,17 @@ The statistics example returns mean 3 and variance 2. Its reference slots
 include the centered vector and squares. `plan` reports no eligible prefix
 rewrite. The fused variance example in the design is hypothetical.
 The successful `day1` inspection returns two products of 6. Both failing
-commands report line 3, `take 3` with length 2 from `%2`. Use the Rust
-recorder below to retain the completed prefix.
+commands report line 3, `take 3` with length 2 from `%2`. To retain the
+completed prefix from the ordinary optimized CPU run:
+
+```sh
+printf '1 1 2\n' | cargo run -q -- run examples/day1.tes - --trace-out failed.json
+cargo run -q -- trace check failed.json
+```
+
+The artifact includes the chosen physical work dictionary and checked
+attempts. The [local reader](events.md#checking-a-local-json-trace)
+distinguishes a complete collection from a successful application.
 
 In [Graph::run_with](../../src/lib.rs), `inspect` disables optimization
 and formats values only after `execute` succeeds. Calling it to explain a
@@ -126,8 +135,8 @@ buffer reports dropped events and incomplete collection; it still reports
 whether the application succeeded. Recording collects no values, file paths,
 diagnostic text, or timings and has no sink I/O. The caller owns the returned
 dictionary and may encode the recording for a separately authorized sink.
-Panic or process abort does not produce a sealed recording. The CLI writer,
-coverage queries, and performance measurements are separate milestones.
+Panic or process abort does not produce a sealed recording. Coverage
+queries and performance measurements are separate milestones.
 
 ## Proposed first milestone
 
@@ -137,11 +146,10 @@ coverage queries, and performance measurements are separate milestones.
    Upgrade to module and expression origins as the parser exposes them.
 2. Use the optional bounded Rust recorder above to retain admission, actual
    checked graph work, clauses and termination across an application `Err`.
-3. Prototype `tessera run FILE INPUT --trace-out PATH` for that executor
-   alone. Write one local, owner-only versioned JSON artifact with static
-   dictionary, events and trailer. Refuse unsupported modes before launch.
-   Keep application stdout, errors and status intact; separate collector
-   diagnostics. No automatic history. Test the reader with truncated data.
+3. `tessera run FILE INPUT --trace-out PATH` records that executor. It
+   writes one local, owner-only versioned JSON artifact with a dictionary,
+   events and trailer. `tessera trace check FILE [--salvage]` validates it.
+   No automatic history.
 4. Compare enabled and disabled runs using the [measurement plan](collection.md).
    Publish raw evidence before considering broader instrumentation.
 

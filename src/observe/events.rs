@@ -2,8 +2,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod artifact;
 mod capture;
 mod wire;
+pub use artifact::{TraceReport, check_trace, write_trace};
 pub use capture::{MetadataCapture, MetadataRecorder, OperationOutcome, Recording};
 pub use wire::{MAX_BYTES, decode, encode};
 
@@ -145,7 +147,8 @@ pub mod code {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Id {
     pub producer: u32,
     #[serde(with = "decimal")]

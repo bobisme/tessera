@@ -1053,6 +1053,28 @@ The same count slot feeds both branches. Follow a `take 3` requirement
 back through its ranking and frequency table to see why it needs three
 distinct input keys.
 
+## Record an integer run
+
+```sh
+printf '1 1 2\n' | cargo run -q -- run examples/day1.tes - --trace-out failed.json
+cargo run -q -- trace check failed.json
+```
+
+The first command reports the usual bounds error and fails. The second
+reports a complete recording of an application failure, including the
+attempts before the error. `run --trace-out` supports the checked integer
+CPU interpreter on Unix. It opts in to recording operation kinds, plan
+structure, outcomes and counts. It records no application values,
+diagnostic text, source text, fingerprints or paths. Use the flag only
+when that metadata is safe to disclose.
+
+Choose a new path in a directory you trust. The file is published
+atomically with owner-only permissions. Collection or publication
+problems leave the application result and exit status intact. Use
+`trace check FILE --salvage` to inspect a surviving prefix of an
+unsealed file. A prefix cannot establish the application outcome or
+how much evidence was lost. See the [trace format and limits](notes/observability/events.md#checking-a-local-json-trace).
+
 ## Inspect an optimization
 
 ```sh

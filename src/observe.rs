@@ -41,6 +41,7 @@ pub enum Mode {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Dictionary {
     pub version: u32,
     pub id: String,
@@ -59,6 +60,7 @@ pub struct Dictionary {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Specialization {
     pub id: usize,
     pub entry: Option<usize>,
@@ -95,6 +97,7 @@ impl From<Ty> for SlotType {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Slot {
     pub id: usize,
     pub ty: SlotType,
@@ -102,6 +105,7 @@ pub struct Slot {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Operation {
     pub id: usize,
     pub specialization: usize,
@@ -113,6 +117,7 @@ pub struct Operation {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Call {
     pub id: usize,
     pub origin: Option<usize>,
@@ -122,6 +127,7 @@ pub struct Call {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Contract {
     pub id: usize,
     pub kind: ContractKind,
@@ -151,6 +157,7 @@ pub enum WorkKind {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Work {
     pub id: usize,
     pub kind: WorkKind,

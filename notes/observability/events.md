@@ -81,6 +81,51 @@ children for self time only with complete comparable intervals.
 
 ## Plan versus execution
 
+### Checking a local JSON trace
+
+`tessera run FILE [INPUT|-] --trace-out PATH` records one ordinary
+optimized integer-graph execution on Unix. Composite execution,
+`--dims`, `inspect` and native builds do not support the flag. A failure
+before graph execution (for example, malformed input) produces no
+recording. Omitting the flag does not initialize a collector.
+
+The explicit local request authorizes the metadata view, including
+operation presence, outcomes and counts. These can depend on sensitive
+inputs even though raw values are withheld. The artifact contains no
+source or input paths, text, fingerprints, timings or rendered errors.
+Use it only when the metadata is safe to disclose. Hosted callers must
+establish their own grants rather than using this CLI authorization.
+
+Use a fresh filename in a trusted directory. The CLI writes a private
+temporary file there and publishes it atomically with mode `0600`.
+Existing entries, including symlinks, are never overwritten. The event
+buffer retains at most 16,384 events, starting at the first event. Loss
+is recorded independently of the application outcome. Publication
+finishes before the command exits. A collector warning goes to stderr,
+except when a failed `run --json` reserves stderr for its original JSON
+error. Neither loss nor a failed sink changes the program's output or
+exit status. There is no automatic retention, crash recovery or replay.
+
+`tessera trace check FILE` opens an owner-only regular file owned by
+the current user without following a final symlink. The reader checks
+the version, dictionary references, selected work, sequential event
+prefix and trailer against a 16 MiB byte budget. It prints a JSON
+report with `observed_events`, `observed_attempts`, `application`,
+`complete`, `dropped` and `issues`. A valid report with `complete: false`
+is not an exact count of the full run. The report command's status
+indicates whether the artifact could be read and validated; it is
+independent of the recorded application status.
+
+The local format is one UTF-8 JSON object. At the top level, fields
+appear in the order `version` (currently `1`), `header`, `dictionary`,
+`events`, `trailer`. `trace check FILE --salvage` explicitly allows a
+truncated suffix or absent trailer after an intact header and dictionary.
+Only complete, validated events survive. In the salvage report
+`application` and `dropped` are `null` and `complete` is `false`. This
+is structural validation of an owner-local snapshot; it does not
+authenticate the file or establish that every reported action happened.
+The local reader does not accept the binary event wire format below.
+
 ### Checking a v1 recording
 
 `tessera events check FILE` reads a binary recording and prints a JSON

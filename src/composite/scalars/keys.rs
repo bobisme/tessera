@@ -52,7 +52,7 @@ impl TryFrom<&Scalar> for Key {
             Scalar::Record(fields) => Self::Record(
                 fields
                     .iter()
-                    .map(|(label, value)| Ok((label.clone(), Self::try_from(value)?)))
+                    .map(|(label, value)| Self::try_from(value).map(|key| (label.clone(), key)))
                     .collect::<Result<_, _>>()?,
             ),
             _ => return Err("value is not a hashable key"),

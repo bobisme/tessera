@@ -7,10 +7,10 @@ publish = false
 [dependencies]
 blake3 = "1.8.9"
 getrandom = "0.4"
-rustix = { version = "1", features = ["process", "event"] }
+rustix = { version = "1", features = ["process", "event", "fs"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 tempfile = "3.27.0"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 # Tessera edition 1: Unicode 18.0.0 tables.

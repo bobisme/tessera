@@ -4,6 +4,7 @@ mod native_tests;
 mod random_cli;
 mod service;
 mod terminal;
+mod trace_cli;
 mod worker;
 use terminal::Terminal;
 use tessera::modules::has_main;
@@ -1036,7 +1037,12 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
     }
 }
 
-fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera::ExecutionFailure> {
+fn execute(
+    mut args: Vec<String>,
+    json_failure: bool,
+    trace_issue: &mut Option<&'static str>,
+) -> Result<String, tessera::ExecutionFailure> {
+    let trace_out = trace_cli::take_path(&mut args)?;
     let requested = take_edition(&mut args)?;
     if requested.is_some()
         && !args.first().is_some_and(|a| {
@@ -1079,6 +1085,9 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     }
     if args.first().is_some_and(|s| s == "random") {
         return Ok(random_cli::run(&args[1..])?);
+    }
+    if args.first().is_some_and(|s| s == "trace") {
+        return Ok(trace_cli::check(&args[1..])?);
     }
     if args.first().is_some_and(|s| s == "events") {
         use std::io::Read;
@@ -1254,6 +1263,9 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     );
     let help = format!("{help}\n       tessera api-diff OLD NEW [--consumer PATH]");
     let help = format!("{help}\n       tessera plan INTEGER.tes [--explain | --json]");
+    let help = format!(
+        "{help}\n       tessera run INTEGER.tes [INPUT|-] --trace-out PATH\n       tessera trace check FILE [--salvage]"
+    );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(
@@ -1264,6 +1276,14 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         return Err(usage.into());
     }
     let path = &args[1];
+    if trace_out.is_some()
+        && (path.starts_with('-')
+            || args
+                .get(2)
+                .is_some_and(|input| input != "-" && input.starts_with('-')))
+    {
+        return Err(trace_cli::RUN_USAGE.into());
+    }
     if args[0] == "plan"
         && let Some(flag @ ("--dictionary" | "--dictionary-source")) =
             args.get(2).map(String::as_str)
@@ -1285,7 +1305,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
             .map_err(|_| "could not format dictionary".into());
     }
     let linked = program_source(path, only.as_deref(), requested, json_failure)?;
-    execute_source(&args, usage, &linked)
+    execute_source(&args, usage, &linked, trace_out.as_deref(), trace_issue)
 }
 
 fn report_warnings(project: &tessera::modules::Project) {
@@ -1333,11 +1353,16 @@ fn execute_source(
     args: &[String],
     usage: &str,
     linked: &tessera::modules::Linked,
+    trace_out: Option<&str>,
+    trace_issue: &mut Option<&'static str>,
 ) -> Result<String, tessera::ExecutionFailure> {
     let source = &linked.source;
     let diagnostic = |e| linked.diagnostic(e);
     let path = &args[1];
     if !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source) {
+        if trace_out.is_some() {
+            return Err(trace_cli::UNSUPPORTED.into());
+        }
         let arg = args.get(2).map(String::as_str);
         // Keep the standalone reduction proof and array-returning Rust export
         // for the original fragment. Execution always uses the mixed graph.
@@ -1442,8 +1467,12 @@ fn execute_source(
         };
     }
     let file = args.get(2).map(String::as_str).unwrap_or("-");
-    graph
-        .run_with_failure(read_input(file)?, args[0] == "inspect", ToString::to_string)
+    let input = read_input(file)?;
+    let result = match trace_out {
+        Some(path) => trace_cli::run(&graph, input, path.as_ref(), trace_issue),
+        None => graph.run_with_failure(input, args[0] == "inspect", ToString::to_string),
+    };
+    result
         .map(|result| ui.output(&result, "Result"))
         .map_err(|failure| linked.execution_failure(failure))
 }
@@ -1603,6 +1632,7 @@ fn rename(args: &[String]) -> Result<ExitCode, String> {
 
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    let mut trace_issue = None;
     let json_failure = matches!(
         args.first().map(String::as_str),
         Some("run" | "inspect" | "build")
@@ -1627,7 +1657,7 @@ fn main() -> ExitCode {
             check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)
         }
         Some("test") => native_tests::run(&args[1..]),
-        _ => match execute(args, json_failure) {
+        _ => match execute(args, json_failure, &mut trace_issue) {
             Ok(text) => {
                 if !text.is_empty() {
                     println!("{text}");
@@ -1641,11 +1671,19 @@ fn main() -> ExitCode {
             Err(err) => Err(err.to_string()),
         },
     };
-    match result {
+    let code = match result {
         Ok(code) => code,
         Err(err) => {
             terminal::error(&err);
             ExitCode::FAILURE
         }
+    };
+    // Failed --json commands reserve stderr for the original error document.
+    if let Some(issue) = trace_issue
+        && (!json_failure || code == ExitCode::SUCCESS)
+    {
+        use io::Write;
+        let _ = writeln!(io::stderr().lock(), "trace: {issue}");
     }
+    code
 }
