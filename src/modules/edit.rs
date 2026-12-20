@@ -9,6 +9,34 @@ pub fn write_candidate(
     only: Option<&str>,
     candidate: &crate::Synthesis,
 ) -> Result<(), String> {
+    let (entry, edited) = fill_candidate(path, snapshot, only, candidate)?;
+    let io = |e: std::io::Error| format!("{}: {e}", entry.display());
+    let mut temp =
+        tempfile::NamedTempFile::new_in(entry.parent().ok_or("missing source directory")?)
+            .map_err(io)?;
+    temp.write_all(edited.as_bytes()).map_err(io)?;
+    temp.as_file()
+        .set_permissions(fs::metadata(&entry).map_err(io)?.permissions())
+        .map_err(io)?;
+    temp.as_file().sync_all().map_err(io)?;
+    if fs::read_to_string(&entry).map_err(io)? != snapshot
+        || path.canonicalize().map_err(io)? != entry
+    {
+        return Err("source changed during synthesis; no edit applied".into());
+    }
+    temp.persist(&entry).map_err(|e| io(e.error))?;
+    Ok(())
+}
+
+/// The source `write_candidate` would write: `snapshot` with the selected
+/// hole replaced by the candidate, checked to resolve to the same graph.
+/// Returns the canonical entry path and the edited text; writes nothing.
+pub fn fill_candidate(
+    path: &Path,
+    snapshot: &str,
+    only: Option<&str>,
+    candidate: &crate::Synthesis,
+) -> Result<(std::path::PathBuf, String), String> {
     let workspace = Workspace::discover(path)?;
     let entry = workspace.entry.clone();
     let module = parse(&entry, snapshot)?;
@@ -78,20 +106,5 @@ pub fn write_candidate(
     {
         return Err("edited implementation differs from the validated candidate".into());
     }
-    let io = |e: std::io::Error| format!("{}: {e}", entry.display());
-    let mut temp =
-        tempfile::NamedTempFile::new_in(entry.parent().ok_or("missing source directory")?)
-            .map_err(io)?;
-    temp.write_all(edited.as_bytes()).map_err(io)?;
-    temp.as_file()
-        .set_permissions(fs::metadata(&entry).map_err(io)?.permissions())
-        .map_err(io)?;
-    temp.as_file().sync_all().map_err(io)?;
-    if fs::read_to_string(&entry).map_err(io)? != snapshot
-        || path.canonicalize().map_err(io)? != entry
-    {
-        return Err("source changed during synthesis; no edit applied".into());
-    }
-    temp.persist(&entry).map_err(|e| io(e.error))?;
-    Ok(())
+    Ok((entry, edited))
 }

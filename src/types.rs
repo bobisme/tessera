@@ -531,6 +531,80 @@ pub fn bindings(source: &str) -> Result<Vec<(String, usize, String)>, String> {
     Ok(out)
 }
 
+/// Spell slot references (`%2`) in `text` the way the source does: by the
+/// name bound to the slot, else by the expression that computes it.
+fn spell(g: &Graph, text: &str, depth: usize) -> String {
+    // Operands of arithmetic need parentheses; a pipeline's source does not.
+    let wrap = [" + ", " − ", " × ", " ÷ "]
+        .iter()
+        .any(|op| text.contains(op));
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let digits = rest[at + 1..]
+            .find(|c: char| !c.is_ascii_digit())
+            .map_or(rest.len(), |n| at + 1 + n);
+        match rest[at + 1..digits].parse::<usize>() {
+            Ok(id) => {
+                let s = slot(g, id, depth);
+                if wrap && s.contains(' ') {
+                    out.push_str(&format!("({s})"));
+                } else {
+                    out.push_str(&s);
+                }
+            }
+            Err(_) => out.push('%'),
+        }
+        rest = &rest[digits..];
+    }
+    out + rest
+}
+
+fn slot(g: &Graph, id: usize, depth: usize) -> String {
+    if let Some((name, _, _)) = g.names.iter().find(|(_, _, s)| *s == id) {
+        return name.clone();
+    }
+    match id.checked_sub(1).and_then(|n| g.nodes.get(n)) {
+        Some(node) if depth > 0 => spell(g, &node.pipeline(), depth - 1),
+        Some(_) => "…".into(),
+        None => "input".into(),
+    }
+}
+
+/// Where a program can still fail: each check inference could not discharge,
+/// with the one-based source line of the operation it guards. Slots are
+/// spelled by source names or expressions, as in `division by length xs`.
+pub fn failure_sites(source: &str) -> Result<Vec<(usize, String)>, String> {
+    if composite::arrays::recognized(source) {
+        return Ok(vec![]);
+    }
+    let (g, input) = if composite::Program::uses_extensions(source) {
+        parse(source)?
+    } else {
+        (crate::parse(source)?, Input::default())
+    };
+    let report = infer(&g, input)?;
+    let mut out: Vec<(usize, String)> = vec![];
+    for check in &report.checks {
+        let Some((id, what)) = check
+            .strip_prefix('%')
+            .and_then(|c| c.split_once(": "))
+            .and_then(|(id, what)| Some((id.parse::<usize>().ok()?, what)))
+        else {
+            continue;
+        };
+        let Some(node) = id.checked_sub(1).and_then(|n| g.nodes.get(n)) else {
+            continue;
+        };
+        let text = format!("{}: {}", slot(&g, id, 3), spell(&g, what, 3));
+        if !out.contains(&(node.line, text.clone())) {
+            out.push((node.line, text));
+        }
+    }
+    Ok(out)
+}
+
 pub fn describe(source: &str) -> Result<String, String> {
     if composite::arrays::recognized(source) {
         return composite::Program::parse(source)?.array_types();
@@ -557,4 +631,26 @@ pub fn describe(source: &str) -> Result<String, String> {
         write!(text, "\n  check {check}").unwrap();
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod failure_sites_tests {
+    #[test]
+    fn checks_land_on_the_lines_of_their_operations() {
+        let src = "mean(xs) ←\n  total ← sum xs\n  total ÷ length xs";
+        assert_eq!(
+            super::failure_sites(src).unwrap(),
+            vec![
+                (2, "total: checked integer reduction".into()),
+                (3, "total ÷ (xs → length): n > 0".into()),
+                (
+                    3,
+                    "total ÷ (xs → length): finite division by xs → length on evaluated lanes"
+                        .into()
+                ),
+            ]
+        );
+        // Nothing left to check.
+        assert_eq!(super::failure_sites("f(xs) ← xs → sort").unwrap(), vec![]);
+    }
 }

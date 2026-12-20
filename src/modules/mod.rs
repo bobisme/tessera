@@ -6,7 +6,7 @@ mod edit;
 mod git;
 mod link;
 mod native;
-pub use edit::write_candidate;
+pub use edit::{fill_candidate, write_candidate};
 pub use native::*;
 mod package;
 pub use git::Fetch;

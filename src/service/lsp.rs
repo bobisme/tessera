@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, process::ExitCode};
 use tessera::Safety;
 mod modules;
+mod semantic;
 
 struct Document {
     version: i64,
@@ -18,6 +19,17 @@ struct Document {
     // Inferred types of named values: (name, one-based line, type).
     bindings: Vec<(String, usize, String)>,
     module: Option<modules::State>,
+    // Checks inference could not discharge: (zero-based line, what).
+    failures: Vec<(usize, String)>,
+}
+
+/// Failure sites with zero-based lines.
+fn failures(code: &str) -> Vec<(usize, String)> {
+    tessera::types::failure_sites(code)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(line, what)| Some((line.checked_sub(1)?, what)))
+        .collect()
 }
 
 /// Which frontend reads a document. Mirrors the CLI's dispatch.
@@ -103,6 +115,8 @@ pub struct Server {
     initialized: bool,
     shutdown: bool,
     pub exit: Option<ExitCode>,
+    // The client resolves code action edits lazily.
+    resolve_edits: bool,
 }
 
 fn reported_line(message: &str) -> Option<usize> {
@@ -212,6 +226,90 @@ fn binding_type(doc: &Document, symbol: &tessera::names::Symbol) -> Option<Strin
         .map(|(_, _, t)| t.clone())
 }
 
+/// A lens on each native test declaration and table row in a module file.
+fn test_lenses(uri: &str, source: &str) -> Vec<Value> {
+    use tessera::modules::{TestDeclarationId, TestRowId};
+    let path = modules::path(uri).unwrap_or_else(|| uri.into());
+    let edition = modules::path(uri)
+        .and_then(|p| tessera::modules::source_edition(&p, None).ok())
+        .unwrap_or(tessera::modules::EDITION);
+    let Ok(module) = tessera::modules::parse_edition(&path, source, edition) else {
+        return vec![];
+    };
+    let lens = |line: usize, title: String, case: Value| {
+        let at = json!({"line":line,"character":0});
+        json!({"range":{"start":at,"end":at},
+            "command":{"title":title,"command":"tessera.showTest","arguments":[case]}})
+    };
+    let mut out = vec![];
+    for test in &module.tests {
+        let id = serde_json::to_value(&test.id).unwrap_or_default();
+        let title = match &test.id {
+            TestDeclarationId::Test(name) => format!("test \"{name}\""),
+            TestDeclarationId::Table(name) => {
+                let rows = test.rows.len();
+                format!(
+                    "{rows} example{} of {name}",
+                    if rows == 1 { "" } else { "s" }
+                )
+            }
+            TestDeclarationId::Property(name) => {
+                let names: Vec<&str> = test
+                    .generators
+                    .iter()
+                    .map(|g| g.name.text.as_str())
+                    .collect();
+                format!("property \"{name}\" for all {}", names.join(", "))
+            }
+        };
+        out.push(lens(
+            test.header.line,
+            title,
+            json!({"uri":uri,"declaration":id}),
+        ));
+        for row in &test.rows {
+            let label = match &row.id {
+                TestRowId::Label(l) => l.clone(),
+                TestRowId::Ordinal(n) => format!("row {n}"),
+            };
+            let case = json!({"uri":uri,"declaration":id,"row":serde_json::to_value(&row.id).unwrap_or_default()});
+            out.push(lens(row.arguments.line, label, case));
+        }
+    }
+    out
+}
+
+/// An LSP position for a byte offset.
+fn position(source: &str, at: usize) -> Value {
+    let line = source[..at].matches('\n').count();
+    let start = source[..at].rfind('\n').map_or(0, |n| n + 1);
+    json!({"line":line,"character":source[start..at].encode_utf16().count()})
+}
+
+/// One edit turning `old` into `new`: the differing middle, between their
+/// longest common prefix and suffix.
+fn replacement(old: &str, new: &str) -> Value {
+    let mut prefix = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !old.is_char_boundary(prefix) || !new.is_char_boundary(prefix) {
+        prefix -= 1;
+    }
+    let mut suffix = old[prefix..]
+        .bytes()
+        .rev()
+        .zip(new[prefix..].bytes().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !old.is_char_boundary(old.len() - suffix) || !new.is_char_boundary(new.len() - suffix) {
+        suffix -= 1;
+    }
+    json!({"range":{"start":position(old, prefix),"end":position(old, old.len() - suffix)},
+        "newText":&new[prefix..new.len() - suffix]})
+}
+
 fn diagnostics(uri: &str, version: i64, issues: Vec<Value>) -> Value {
     json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
         "params":{"uri":uri,"version":version,"diagnostics":issues}})
@@ -226,6 +324,7 @@ impl Server {
             initialized: false,
             shutdown: false,
             exit: None,
+            resolve_edits: false,
         }
     }
 
@@ -241,6 +340,7 @@ impl Server {
             summary: None,
             bindings: vec![],
             module: None,
+            failures: vec![],
         };
         let edition = match modules::path(uri)
             .map(|path| tessera::modules::source_edition(&path, None))
@@ -346,6 +446,7 @@ impl Server {
                     Ok(_) => {
                         doc.summary = Some(types(&code).unwrap_or_default());
                         doc.bindings = tessera::types::bindings(&code).unwrap_or_default();
+                        doc.failures = failures(&code);
                     }
                     Err(e) => parse_diagnostics(&doc.source, e, &mut issues),
                 }
@@ -371,6 +472,7 @@ impl Server {
                 doc.valid = true;
                 doc.summary = types(&code);
                 doc.bindings = tessera::types::bindings(&code).unwrap_or_default();
+                doc.failures = failures(&code);
                 // Document snapshots are transient. Keep the accepted head
                 // and explicit speculative branches, retire the old buffer.
                 if let Some(old) = previous {
@@ -381,6 +483,158 @@ impl Server {
         }
         self.docs.insert(uri.into(), doc);
         diagnostics(uri, version, issues)
+    }
+
+    /// Completion items at a zero-based line and byte column. Clients filter
+    /// by the word being typed, so every candidate in scope is returned.
+    fn completions(&self, uri: &str, source: &str, line: usize, col: usize) -> Vec<Value> {
+        use tessera::names::Kind;
+        let text = source.lines().nth(line).unwrap_or("");
+        let before = &text[..col.min(text.len())];
+        let word = before.len()
+            - before
+                .chars()
+                .rev()
+                .take_while(|c| *c == '_' || (c.is_alphanumeric() && *c != '²'))
+                .map(char::len_utf8)
+                .sum::<usize>();
+        let lead = &before[..word];
+        let item = |label: &str, kind: u8, detail: &str| json!({"label":label,"kind":kind,"detail":detail});
+        let exports = |target| {
+            self.exports(uri, source, target)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, sig)| item(&name, 3, &sig))
+                .collect::<Vec<_>>()
+        };
+        let words: Vec<&str> = lead.split_whitespace().collect();
+        let importing = words.first() == Some(&"use")
+            || words.first() == Some(&"pub") && words.get(1) == Some(&"use");
+        // `use m (me|`: names the module exports.
+        if importing {
+            return if lead.contains('(') && !lead.contains(')') {
+                exports(modules::Export::Import(line))
+            } else {
+                vec![]
+            };
+        }
+        // `s.va|`: a namespace's exports; a record's fields are not listed.
+        if let Some(head) = lead.strip_suffix('.') {
+            let alias = head
+                .rsplit(|c: char| !(c == '_' || c.is_alphanumeric()))
+                .next()
+                .unwrap_or("");
+            return tessera::names::visible(source, line, col)
+                .into_iter()
+                .find(|s| s.name == alias && s.kind == Kind::Import)
+                .map_or(vec![], |_| exports(modules::Export::Namespace(alias)));
+        }
+        let mut items: Vec<Value> = tessera::names::visible(source, line, col)
+            .into_iter()
+            .filter(|s| s.declaration.line != line || s.declaration.end < col)
+            .map(|s| {
+                let (kind, detail) = match s.kind {
+                    Kind::Definition => (3, "definition"),
+                    Kind::Parameter => (6, "parameter"),
+                    Kind::Binding => (6, "binding"),
+                    Kind::Index => (6, "index"),
+                    Kind::Shape => (25, "shape variable"),
+                    Kind::Type => (7, "type"),
+                    Kind::Constructor => (20, "constructor"),
+                    Kind::Import => (9, "import"),
+                };
+                item(&s.name, kind, detail)
+            })
+            .collect();
+        let taken: std::collections::HashSet<String> = items
+            .iter()
+            .map(|i| i["label"].as_str().unwrap().to_owned())
+            .collect();
+        for name in tessera::modules::PRELUDE {
+            if !taken.contains(*name) {
+                let kind = if name.starts_with(char::is_uppercase) {
+                    7
+                } else {
+                    3
+                };
+                items.push(item(name, kind, "prelude"));
+            }
+        }
+        for k in tessera::names::keywords() {
+            if !taken.contains(k) {
+                items.push(item(k, 14, "keyword"));
+            }
+        }
+        items
+    }
+
+    /// "Synthesize implementation" for each specified hole the range touches.
+    fn hole_actions(&self, uri: &str, requested: &Value) -> Vec<Value> {
+        let Some(doc) = self.docs.get(uri) else {
+            return vec![];
+        };
+        let Some(file) = modules::path(uri) else {
+            return vec![];
+        };
+        let edition =
+            tessera::modules::source_edition(&file, None).unwrap_or(tessera::modules::EDITION);
+        let Ok(module) = tessera::modules::parse_edition(&file, &doc.source, edition) else {
+            return vec![];
+        };
+        let lines = |key: &str| requested[key]["line"].as_u64().map(|l| l as usize);
+        let (first, last) = (
+            lines("start").unwrap_or(0),
+            lines("end").unwrap_or(usize::MAX),
+        );
+        let mut out = vec![];
+        for def in &module.definitions {
+            let end = def.body.last().map_or(def.arrow.line, |b| b.line);
+            if !def.is_hole() || def.spec.is_none() || def.name.line > last || end < first {
+                continue;
+            }
+            let name = &def.name.text;
+            let data = json!({"uri":uri,"hole":name,"version":doc.version});
+            let mut action = json!({"title":format!("Synthesize implementation of {name}"),
+                "kind":"refactor.rewrite","data":data});
+            if !self.resolve_edits {
+                match self.fill_hole(uri, name, &data["version"]) {
+                    Ok(edit) => action["edit"] = edit,
+                    Err(e) => {
+                        action["disabled"] = json!({"reason":e.message});
+                    }
+                }
+            }
+            out.push(action);
+        }
+        out
+    }
+
+    /// The edit `tessera synth --only NAME --write` would make to the open
+    /// buffer, as a workspace edit. Proofs are not checked here.
+    fn fill_hole(&self, uri: &str, name: &str, version: &Value) -> Result<Value> {
+        let doc = self.document(uri)?;
+        if !doc.synced || *version != json!(doc.version) {
+            return Err(Error::new(
+                -32801,
+                "document changed; request the action again".into(),
+            ));
+        }
+        let fail = |e: String| Error::new(-32803, format!("cannot synthesize {name}: {e}"));
+        let file = modules::path(uri).ok_or_else(|| fail("save the file first".into()))?;
+        let edition = tessera::modules::source_edition(&file, None).map_err(fail)?;
+        let module = tessera::modules::parse_edition(&file, &doc.source, edition).map_err(fail)?;
+        let def = module.select_spec(Some(name), true).map_err(fail)?;
+        let header = def.header().map_err(fail)?;
+        let found = tessera::Library::default()
+            .synthesize(&header)
+            .map_err(fail)?;
+        def.validate_candidate(&found.graph).map_err(fail)?;
+        let (_, edited) = tessera::modules::fill_candidate(&file, &doc.source, Some(name), &found)
+            .map_err(fail)?;
+        Ok(
+            json!({"documentChanges":[{"textDocument":{"uri":uri,"version":doc.version},
+            "edits":[replacement(&doc.source, &edited)]}]}),
+        )
     }
 
     fn document(&self, uri: &str) -> Result<&Document> {
@@ -412,11 +666,19 @@ impl Server {
                 return Err(Error::new(-32600, "already initialized".into()));
             }
             self.initialized = true;
+            self.resolve_edits = p["capabilities"]["textDocument"]["codeAction"]["resolveSupport"]
+                ["properties"]
+                .as_array()
+                .is_some_and(|ps| ps.iter().any(|p| p == "edit"));
             return Ok(
                 json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2,"save":true},
                 "positionEncoding":"utf-16","hoverProvider":true,"documentFormattingProvider":true,
-                "definitionProvider":true,"inlayHintProvider":true,"referencesProvider":true,"documentHighlightProvider":true,
-                 "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["quickfix","refactor.rewrite"]},
+                "definitionProvider":true,"inlayHintProvider":true,
+                "completionProvider":{"triggerCharacters":["."]},
+                "codeLensProvider":{"resolveProvider":false},
+                "semanticTokensProvider":{"legend":semantic::legend(),"full":true},
+                "executeCommandProvider":{"commands":["tessera.showTest"]},"referencesProvider":true,"documentHighlightProvider":true,
+                 "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["quickfix","refactor.rewrite"],"resolveProvider":true},
                   "experimental":{"tesseraStdSource":true,"tesseraDetermine":true}},
                  "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
@@ -571,6 +833,15 @@ impl Server {
                 if let Some(answer) = self.import_at(uri, line, col, true) {
                     return Ok(answer);
                 }
+                let here: Vec<&str> = doc
+                    .failures
+                    .iter()
+                    .filter(|(l, _)| *l == line)
+                    .map(|(_, what)| what.as_str())
+                    .collect();
+                if !here.is_empty() {
+                    note = format!("Can fail on this line:\n  {}\n\n{note}", here.join("\n  "));
+                }
                 if let Some(ty) = symbol.as_ref().and_then(|s| binding_type(doc, s)) {
                     note = format!("{} : {ty}\n\n{note}", word.unwrap_or(""));
                 }
@@ -632,6 +903,21 @@ impl Server {
                     }
                     "textDocument/references" => {
                         let all = p["context"]["includeDeclaration"].as_bool().unwrap_or(true);
+                        // A public definition: every importer in the package.
+                        if let Some(sites) = self.package_sites(uri, &symbol, None) {
+                            let sites = sites.map_err(|e| Error::new(-32803, e))?;
+                            let mut out = vec![];
+                            for s in &sites {
+                                for sp in &s.spans {
+                                    if all || s.uri != uri || *sp != symbol.declaration {
+                                        out.push(
+                                            json!({"uri":s.uri,"range":range(&s.source, *sp)}),
+                                        );
+                                    }
+                                }
+                            }
+                            return Ok(json!(out));
+                        }
                         let spans = if all {
                             symbol.occurrences()
                         } else {
@@ -662,6 +948,12 @@ impl Server {
                     }
                 })
             }
+            "textDocument/completion" if !notification => {
+                let uri = text(item, "uri")?;
+                let doc = self.document(uri)?;
+                let (line, col) = byte_column(&doc.source, &p["position"])?;
+                Ok(json!(self.completions(uri, &doc.source, line, col)))
+            }
             "textDocument/inlayHint" if !notification => {
                 let doc = self.document(text(item, "uri")?)?;
                 let lines: Vec<&str> = doc.source.lines().collect();
@@ -683,6 +975,23 @@ impl Server {
                     hints.push(json!({"position":{"line":d.line,"character":character},
                         "label":format!(": {ty}"),"kind":1,"paddingRight":true}));
                 }
+                // Where the line can still fail, at its end.
+                let mut seen = vec![];
+                for (line, _) in &doc.failures {
+                    if seen.contains(line) || *line >= lines.len() {
+                        continue;
+                    }
+                    seen.push(*line);
+                    let what: Vec<&str> = doc
+                        .failures
+                        .iter()
+                        .filter(|(l, _)| l == line)
+                        .map(|(_, w)| w.split_once(": ").map_or(w.as_str(), |(_, w)| w))
+                        .collect();
+                    let character = lines[*line].encode_utf16().count();
+                    hints.push(json!({"position":{"line":line,"character":character},
+                        "label":format!("can fail: {}", what.join("; ")),"paddingLeft":true}));
+                }
                 Ok(json!(hints))
             }
             "textDocument/rename" if !notification => {
@@ -690,6 +999,24 @@ impl Server {
                 let doc = self.document(uri)?;
                 let (line, col) = byte_column(&doc.source, &p["position"])?;
                 let new = text(&p, "newName")?;
+                if let Some(symbol) = tessera::names::at(&doc.source, line, col)
+                    && new != symbol.name
+                    && let Some(sites) = self.package_sites(uri, &symbol, Some(new))
+                {
+                    let sites = sites.map_err(|e| Error::new(-32803, e))?;
+                    let changes: Vec<Value> = sites
+                        .iter()
+                        .map(|s| {
+                            let edits: Vec<Value> = s
+                                .spans
+                                .iter()
+                                .map(|sp| json!({"range":range(&s.source, *sp),"newText":new}))
+                                .collect();
+                            json!({"textDocument":{"uri":s.uri,"version":s.version},"edits":edits})
+                        })
+                        .collect();
+                    return Ok(json!({ "documentChanges": changes }));
+                }
                 let (symbol, _) = tessera::names::rename(&doc.source, line, col, new)
                     .map_err(|e| Error::new(-32803, e))?;
                 let edits: Vec<Value> = tessera::names::edits(&doc.source, &symbol, new)
@@ -705,12 +1032,25 @@ impl Server {
                 let uri = text(item, "uri")?;
                 let doc = self.document(uri)?;
                 let only = p["context"]["only"].as_array();
+                let rewrite = only.is_none_or(|kinds| {
+                    kinds
+                        .iter()
+                        .any(|k| k == "refactor" || k == "refactor.rewrite")
+                });
+                let holes = if rewrite {
+                    self.hole_actions(uri, &p["range"])
+                } else {
+                    vec![]
+                };
+                // Module files, where holes live, have no revision graph.
                 if !doc.valid {
-                    let fixes = if only.is_none_or(|kinds| kinds.iter().any(|k| k == "quickfix")) {
-                        normalization_actions(doc, uri, &p["range"])?
-                    } else {
-                        vec![]
-                    };
+                    let mut fixes =
+                        if only.is_none_or(|kinds| kinds.iter().any(|k| k == "quickfix")) {
+                            normalization_actions(doc, uri, &p["range"])?
+                        } else {
+                            vec![]
+                        };
+                    fixes.extend(holes);
                     return Ok(json!(fixes));
                 }
                 if only.is_some_and(|kinds| {
@@ -742,6 +1082,32 @@ impl Server {
                     "edit":{"documentChanges":[{"textDocument":{"uri":uri,"version":doc.version},
                         "edits":[{"range":{"start":zero,"end":zero},"newText":header}]}]}}]),
                 )
+            }
+            "textDocument/semanticTokens/full" if !notification => {
+                let doc = self.document(text(item, "uri")?)?;
+                Ok(json!({ "data": semantic::tokens(&doc.source) }))
+            }
+            "textDocument/codeLens" if !notification => {
+                let uri = text(item, "uri")?;
+                let doc = self.document(uri)?;
+                Ok(json!(test_lenses(uri, &doc.source)))
+            }
+            "workspace/executeCommand" if !notification => {
+                if text(&p, "command")? != "tessera.showTest" {
+                    return Err(Error::params("unknown command"));
+                }
+                // Until native tests run (bn-bkw6), report the case identity.
+                Ok(json!({"case":p["arguments"][0],
+                    "message":"native tests are discovered but not yet run; see tessera test --list"}))
+            }
+            "codeAction/resolve" if !notification => {
+                let mut action = p;
+                if action["data"]["hole"].is_string() {
+                    let uri = text(&action["data"], "uri")?.to_owned();
+                    let name = text(&action["data"], "hole")?.to_owned();
+                    action["edit"] = self.fill_hole(&uri, &name, &action["data"]["version"])?;
+                }
+                Ok(action)
             }
             m if m.starts_with("tessera/") => {
                 if let Some(uri) = p.get("uri") {

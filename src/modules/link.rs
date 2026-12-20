@@ -71,6 +71,16 @@ impl Linked {
         self.source.push('\n');
     }
 
+    /// The file and one-based line that a one-based line of `source` came
+    /// from. A standalone source maps to itself.
+    pub fn origin(&self, line: usize) -> Option<(&std::path::Path, usize)> {
+        if let Some(file) = &self.standalone {
+            return Some((file, line));
+        }
+        let origin = &self.origins.get(line.checked_sub(1)?)?.fragment;
+        Some((origin.file.as_deref()?, origin.line))
+    }
+
     pub fn diagnostic(&self, message: String) -> String {
         if let Some((name, why)) = message
             .strip_prefix("helper ")

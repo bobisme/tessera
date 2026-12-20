@@ -343,6 +343,54 @@ pub fn symbols(source: &str) -> Vec<Symbol> {
     analyze(source, None).0
 }
 
+/// Names a reader could write at a zero-based line and byte column: every
+/// global, plus the parameters, shape variables and earlier bindings of the
+/// enclosing declaration and the lambda, index and arm names already open on
+/// the cursor's line. A later binding of a name replaces an earlier one.
+pub fn visible(source: &str, line: usize, col: usize) -> Vec<Symbol> {
+    let lines: Vec<&str> = source.lines().collect();
+    let top = |l: &str| l.starts_with(|c: char| !c.is_whitespace() && c != '#');
+    let start = (0..=line.min(lines.len().saturating_sub(1)))
+        .rev()
+        .find(|&i| lines.get(i).is_some_and(|l| top(l)))
+        .unwrap_or(0);
+    let end = (line + 1..lines.len())
+        .find(|&i| top(lines[i]))
+        .unwrap_or(lines.len());
+    let before = |s: &Span| s.line < line || (s.line == line && s.end <= col);
+    let mut out: Vec<Symbol> = vec![];
+    for s in symbols(source) {
+        let d = s.declaration;
+        let inside = (start..end).contains(&d.line);
+        let open = match s.kind {
+            Kind::Definition | Kind::Import | Kind::Type | Kind::Constructor => true,
+            Kind::Shape => inside,
+            Kind::Index => d.line == line && before(&d),
+            Kind::Parameter => {
+                let generator = lines
+                    .get(d.line)
+                    .is_some_and(|l| l.trim_start().starts_with("for "));
+                inside && (d.line == start || generator || (d.line == line && before(&d)))
+            }
+            Kind::Binding => inside && d.line < line,
+        };
+        if !open {
+            continue;
+        }
+        match out.iter_mut().find(|o| o.name == s.name) {
+            Some(o) if o.declaration < s.declaration => *o = s,
+            Some(_) => {}
+            None => out.push(s),
+        }
+    }
+    out
+}
+
+/// Grammar keywords, for completion.
+pub fn keywords() -> impl Iterator<Item = &'static str> {
+    GRAMMAR.iter().copied()
+}
+
 /// Advisory diagnostics: confusable names keep distinct bindings.
 pub fn confusables(source: &str) -> Vec<(Span, String)> {
     let mut warnings = vec![];
@@ -972,6 +1020,29 @@ fn structure(symbols: &[Symbol]) -> Vec<(Kind, usize, Vec<usize>)> {
 /// without an alias adds one (`use m (mean as average)`), so the module it
 /// comes from is unchanged.
 pub fn edits(source: &str, symbol: &Symbol, new: &str) -> Vec<(Span, String)> {
+    edits_with(source, symbol, new, Options::default())
+}
+
+/// How far a rename may reach.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// Rename a `pub` name. The caller renames every importer as well.
+    pub public: bool,
+    /// Rename an import's name itself instead of adding an alias, because
+    /// the module it comes from is being renamed too.
+    pub follow: bool,
+}
+
+pub fn edits_for(
+    source: &str,
+    symbol: &Symbol,
+    new: &str,
+    options: Options,
+) -> Vec<(Span, String)> {
+    edits_with(source, symbol, new, options)
+}
+
+fn edits_with(source: &str, symbol: &Symbol, new: &str, options: Options) -> Vec<(Span, String)> {
     let d = symbol.declaration;
     let before = source.lines().nth(d.line).map_or("", |l| &l[..d.start]);
     let aliased = before
@@ -982,7 +1053,7 @@ pub fn edits(source: &str, symbol: &Symbol, new: &str) -> Vec<(Span, String)> {
         .occurrences()
         .into_iter()
         .map(|sp| {
-            let text = if sp == d && symbol.kind == Kind::Import && !aliased {
+            let text = if sp == d && symbol.kind == Kind::Import && !aliased && !options.follow {
                 format!("{} as {new}", symbol.name)
             } else {
                 new.to_owned()
@@ -1002,6 +1073,18 @@ pub fn rename(
     col: usize,
     new: &str,
 ) -> Result<(Symbol, String), String> {
+    rename_with(source, line, col, new, Options::default())
+}
+
+/// [`rename`] with [`Options`]. Returns the symbol and the new source; use
+/// [`edits_for`] for the edits themselves.
+pub fn rename_with(
+    source: &str,
+    line: usize,
+    col: usize,
+    new: &str,
+    options: Options,
+) -> Result<(Symbol, String), String> {
     source::validate(new)?;
     let (all, free) = analyze(source, None);
     let symbol = all
@@ -1018,7 +1101,7 @@ pub fn rename(
     if new == symbol.name {
         return Ok((symbol, source.to_owned()));
     }
-    if symbol.public {
+    if symbol.public && !options.public {
         return Err(format!(
             "'{}' is public and other modules may import it; nothing renamed",
             symbol.name
@@ -1036,7 +1119,7 @@ pub fn rename(
         .chain(source.match_indices('\n').map(|(byte, _)| byte + 1))
         .collect();
     let mut out = source.to_owned();
-    let mut changes = edits(source, &symbol, new);
+    let mut changes = edits_with(source, &symbol, new, options);
     changes.sort_by_key(|c| std::cmp::Reverse(c.0));
     for (sp, text) in &changes {
         let base = starts[sp.line];
@@ -1336,5 +1419,96 @@ mod tests {
         assert_eq!(symbol(src, "xs", 0).references.len(), 1);
         let (_, out) = rename(src, 0, 2, "ys").unwrap();
         assert_eq!(out, "g(ys) ← \"xs#\" + 'x' + ys # xs\n");
+    }
+}
+
+#[cfg(test)]
+mod tree_agreement {
+    use super::*;
+
+    fn span(tree: &Tree, id: usize) -> Span {
+        let at = tree.nodes[id].span.clone();
+        let before = &tree.source[..at.start];
+        let start = at.start - before.rfind('\n').map_or(0, |n| n + 1);
+        Span {
+            line: before.matches('\n').count(),
+            start,
+            end: start + at.len(),
+        }
+    }
+
+    fn declared(tree: &Tree, id: usize, out: &mut Vec<(Kind, Span)>) {
+        let node = &tree.nodes[id];
+        match node.kind {
+            NodeKind::Parameters => {
+                for &c in &node.children {
+                    if tree.nodes[c].kind == NodeKind::Name {
+                        out.push((Kind::Parameter, span(tree, c)));
+                    }
+                }
+            }
+            NodeKind::Binding => out.extend(
+                node.children
+                    .first()
+                    .map(|&c| (Kind::Binding, span(tree, c))),
+            ),
+            _ => {}
+        }
+        for &c in &node.children {
+            declared(tree, c, out);
+        }
+    }
+
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "tes") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Wherever the shared tree parses a file, the resolver declares the
+    /// same parameters and `x ←` bindings at the same spans. Lambda
+    /// parameters, generators and match arm bindings are the resolver's own.
+    #[test]
+    fn resolver_agrees_with_the_syntax_tree() {
+        let mut files = vec![];
+        for dir in ["examples", "stdlib", "corpus"] {
+            sources(std::path::Path::new(dir), &mut files);
+        }
+        let mut checked = 0;
+        for f in &files {
+            let src = std::fs::read_to_string(f).unwrap();
+            let tree = syntax_tree::parse(&src);
+            if !tree.problems.is_empty() {
+                continue;
+            }
+            checked += 1;
+            let mut want = vec![];
+            declared(&tree, tree.root, &mut want);
+            let lines: Vec<&str> = src.lines().collect();
+            let got: Vec<(Kind, Span)> = symbols(&src)
+                .iter()
+                .filter(|s| match s.kind {
+                    Kind::Parameter => {
+                        !lines[s.declaration.line].contains('↦')
+                            && !lines[s.declaration.line].trim_start().starts_with("for ")
+                    }
+                    Kind::Binding => lines[s.declaration.line][s.declaration.end..]
+                        .trim_start()
+                        .starts_with('←'),
+                    _ => false,
+                })
+                .map(|s| (s.kind, s.declaration))
+                .collect();
+            want.sort_by_key(|(k, s)| (*s, *k as u8));
+            let mut got = got;
+            got.sort_by_key(|(k, s)| (*s, *k as u8));
+            assert_eq!(got, want, "{}", f.display());
+        }
+        assert!(checked >= 40, "only {checked} files parsed");
     }
 }

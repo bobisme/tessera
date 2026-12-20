@@ -788,7 +788,7 @@ tessera rename examples/analyze.tes 5:3 centre     # LINE:COLUMN, from 1
 
 Rename works on definitions, parameters, local bindings and `∑` index variables. It follows the parser's scoping: a local hides a definition of the same name from its binding onward, and index variables end with their field or line. Record field keys, field access, `einsum` and `reshape` brackets, keyword arguments such as `keysByCount(desc)` and comments are left alone. Renaming a record field would change the program's output, so it is not offered. Signatures and scoped contract clauses such as `ensures pick.result …` follow a renamed definition.
 
-In module files, rename also covers names bound by `use`, shape variables a signature introduces (`: Vec Real n`, also visible in `spec` clauses), `type` names and constructors, `x ↦ …` lambda parameters, `match` arm bindings and `property` generators. Names inside strings and runes are left alone; names inside `f"{…}"` interpolations are renamed. Renaming a name imported without an alias adds one, so `use stats (mean)` becomes `use stats (mean as average)` and the other module is unchanged. A `pub` name is not renamed, because other modules may import it.
+In module files, rename also covers names bound by `use`, shape variables a signature introduces (`: Vec Real n`, also visible in `spec` clauses), `type` names and constructors, `x ↦ …` lambda parameters, `match` arm bindings and `property` generators. Names inside strings and runes are left alone; names inside `f"{…}"` interpolations are renamed. Renaming a name imported without an alias adds one, so `use stats (mean)` becomes `use stats (mean as average)` and the other module is unchanged. The CLI does not rename a `pub` name, because other modules may import it.
 
 The new name must be a valid name that is not a builtin or keyword, is not already declared anywhere in the file and is not a name the file uses from elsewhere. Rename then checks that every use still refers to the same declaration and that the program infers the same types and plan as before. If anything differs, it renames nothing and reports an error. `tessera lsp` offers the same rename, plus go to definition, references and highlighting of every use of the name under the cursor.
 
@@ -797,6 +797,17 @@ ranges. Local navigation, highlighting and rename can still work in
 declarations the parser recovers after an error.
 
 In an editor, `tessera lsp` also shows the inferred type of every parameter, local binding and helper as an inlay hint and in hover. Element bounds use `Int[lo..hi]` and leave out a side that is unbounded, and lengths name the values they depend on: `ys: Vec Int[1..] positive(xs)`. A helper called with different types shows each, separated by `|`.
+
+## Work on packages in an editor
+
+`tessera lsp` reads every module of the package that owns an open file, with unsaved buffers taking precedence over disk.
+
+- **References and rename across modules.** On a `pub` definition, references list every importer: selective imports, re-exports, aliased imports and `s.name` through a namespace. Rename edits all of them in one change. Importers that use an alias keep it, so only `use m (mean as μ)` changes, not the uses of `μ`. An unaliased import is renamed together with its uses. Rename refuses if any importer already binds the new name. It then re-resolves the whole renamed package and requires every reference to reach the renamed definition. Files that are not open are edited too; the editor applies those edits.
+- **Completion.** Inside a body: the parameters, shape variables and earlier bindings in scope, the file's definitions and imports, prelude names and keywords. After `s.` for `use stats as s`, and inside `use stats (`, it offers what the module exports, with signatures. Completion only resolves the file's imports, so it works while the body is still incomplete.
+- **Fill a hole.** On a definition whose body is `← ?` and that has a `spec`, the *Synthesize implementation* code action makes the same checked edit as `tessera synth FILE --only NAME --write`, to the open buffer. Clients that resolve code actions lazily start the search only when you pick it. The action does not run Lean; run `tessera check` for proofs.
+- **Where a calculation can fail.** Each check inference could not discharge appears at the end of the line of the operation it guards, as `can fail: finite division by xs → length on evaluated lanes`, and hover on that line lists them. Lines with nothing left to check stay clean. In module files, checks from imported helpers stay in their own files.
+- **Native tests.** Each `test`, table of examples and `property` has a code lens with its identity and row count, read from the open buffer. Tests cannot yet be run from the lens.
+- **Semantic highlighting.** Tokens come from the same scanner and resolver as the compiler: parameters, bindings, shape variables, imports, namespaces, types, constructors, prelude names, keywords, strings, numbers, comments and documentation, with `declaration` and `public` modifiers.
 
 ## Two ways to write Day 1
 

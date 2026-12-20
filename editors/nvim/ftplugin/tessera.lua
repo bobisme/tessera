@@ -87,3 +87,34 @@ vim.api.nvim_buf_create_user_command(0, "TesseraDetermine", function(command)
     end
   end, buf)
 end, { nargs = "?", range = true, desc = "Check determination of a contract result selection" })
+
+-- Native test lenses: refresh on open and after edits; show the case on run.
+vim.lsp.commands["tessera.showTest"] = function(command, ctx)
+  local client = vim.lsp.get_client_by_id(ctx.client_id)
+  if not client then
+    return
+  end
+  client:request("workspace/executeCommand", command, function(err, reply)
+    if err then
+      vim.notify(err.message, vim.log.levels.ERROR)
+    else
+      vim.notify(reply.message .. "\n" .. vim.inspect(reply.case), vim.log.levels.INFO)
+    end
+  end, ctx.bufnr)
+end
+local lens_buf = vim.api.nvim_get_current_buf()
+if vim.lsp.codelens.enable then
+  -- Neovim 0.12+ refreshes enabled lenses itself.
+  vim.lsp.codelens.enable(true, { bufnr = lens_buf })
+else
+  vim.api.nvim_create_autocmd({ "LspAttach", "BufEnter", "InsertLeave", "BufWritePost" }, {
+    group = vim.api.nvim_create_augroup("TesseraLens" .. lens_buf, { clear = true }),
+    buffer = lens_buf,
+    callback = function()
+      local client = vim.lsp.get_clients({ bufnr = lens_buf, name = "tessera" })[1]
+      if client and client:supports_method("textDocument/codeLens") then
+        pcall(vim.lsp.codelens.refresh, { bufnr = lens_buf })
+      end
+    end,
+  })
+end

@@ -1151,3 +1151,443 @@ fn editor_reports_lexical_problems_and_accepts_module_syntax() {
     );
     c.finish();
 }
+
+#[test]
+fn editor_completes_scope_imports_and_module_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let uri = |name: &str| format!("file://{}", root.join(name).display());
+    std::fs::write(
+        root.join("stats.tes"),
+        "pub mean(xs) : Vec Int n → Int ← sum xs\npub total(xs) ← sum xs\nhelper(xs) ← xs",
+    )
+    .unwrap();
+    // Still being typed: an open import list and a body ending in `s.`.
+    let app = "use stats as s\nuse stats (me\nmain(values) ←\n  μ ← s.mean values\n  s.\n";
+    std::fs::write(root.join("app.tes"), app).unwrap();
+    let mut c = Client::start("lsp", false);
+    let init = c.call("initialize", json!({"capabilities":{}}));
+    assert_eq!(
+        init["capabilities"]["completionProvider"]["triggerCharacters"],
+        json!(["."])
+    );
+    c.notify("initialized", json!({}));
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri("app.tes"),"version":1,"text":app}}),
+    );
+    c.read();
+    let mut labels = |line: usize, character: usize| {
+        let items = c.call(
+            "textDocument/completion",
+            json!({"textDocument":{"uri":uri("app.tes")},"position":{"line":line,"character":character}}),
+        );
+        let mut out: Vec<String> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["label"].as_str().unwrap().to_owned())
+            .collect();
+        out.sort();
+        (out, items)
+    };
+    // Public names only, with signatures where declared.
+    let (names, items) = labels(1, 13);
+    assert_eq!(names, ["mean", "total"], "{items}");
+    let mean = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["label"] == "mean")
+        .unwrap();
+    assert_eq!(mean["detail"], ": Vec Int n → Int");
+    assert_eq!(labels(4, 4).0, ["mean", "total"]);
+    // In a body: parameters, earlier bindings, imports, prelude and keywords.
+    let (names, _) = labels(4, 2);
+    for want in ["values", "μ", "s", "main", "sum", "match"] {
+        assert!(
+            names.iter().any(|n| n == want),
+            "{want} missing from {names:?}"
+        );
+    }
+    // A binding is not in scope on its own line.
+    assert!(!labels(3, 4).0.iter().any(|n| n == "μ"));
+    c.finish();
+}
+
+#[test]
+fn editor_renames_public_names_across_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let uri = |name: &str| format!("file://{}", root.join(name).display());
+    let basic = "pub mean(xs) ← sum xs ÷ length xs\nhelper(xs) ← mean xs\n";
+    let app = "use reexport (mean)\nuse basic (mean as μ)\nuse basic as b\nmain(xs) ← ⟨a: mean xs ∥ c: μ xs ∥ d: b.mean xs⟩\n";
+    for (name, source) in [
+        ("basic.tes", basic),
+        ("reexport.tes", "pub use basic (mean)\n"),
+        ("app.tes", app),
+        (
+            "other.tes",
+            "use basic (mean)\naverage(xs) ← xs\nmain(xs) ← mean (average xs)\n",
+        ),
+    ] {
+        std::fs::write(root.join(name), source).unwrap();
+    }
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    for (name, source) in [("basic.tes", basic), ("app.tes", app)] {
+        c.notify(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri(name),"version":1,"text":source}}),
+        );
+        let msg = c.read();
+        assert_eq!(msg["params"]["diagnostics"], json!([]), "{msg}");
+    }
+    let at = json!({"textDocument":{"uri":uri("basic.tes")},"position":{"line":0,"character":5}});
+    let refs = c.call(
+        "textDocument/references",
+        json!({"textDocument":at["textDocument"],"position":at["position"],"context":{"includeDeclaration":true}}),
+    );
+    let mut files: Vec<(String, u64)> = refs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let u = r["uri"].as_str().unwrap();
+            (
+                u.rsplit('/').next().unwrap().to_owned(),
+                r["range"]["start"]["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    let want: Vec<(String, u64)> = [
+        ("app.tes", 0),
+        ("app.tes", 1),
+        ("app.tes", 3),
+        ("app.tes", 3),
+        ("basic.tes", 0),
+        ("basic.tes", 1),
+        ("other.tes", 0),
+        ("other.tes", 2),
+        ("reexport.tes", 0),
+    ]
+    .iter()
+    .map(|(f, l)| (f.to_string(), *l))
+    .collect();
+    assert_eq!(files, want, "{refs}");
+    // `average` already names something in other.tes.
+    let refused = c.rpc(
+        "textDocument/rename",
+        json!({"textDocument":at["textDocument"],"position":at["position"],"newName":"average"}),
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("other.tes"),
+        "{refused}"
+    );
+    let edit = c.call(
+        "textDocument/rename",
+        json!({"textDocument":at["textDocument"],"position":at["position"],"newName":"avg"}),
+    );
+    let changes = edit["documentChanges"].as_array().unwrap();
+    let by_file = |name: &str| {
+        changes
+            .iter()
+            .find(|c| c["textDocument"]["uri"] == uri(name))
+            .unwrap_or_else(|| panic!("no edit for {name}: {edit}"))
+    };
+    assert_eq!(by_file("basic.tes")["textDocument"]["version"], 1);
+    assert_eq!(
+        by_file("reexport.tes")["textDocument"]["version"],
+        json!(null)
+    );
+    let app_edits = by_file("app.tes")["edits"].as_array().unwrap();
+    // Not the alias μ, not the namespace b: only `mean` itself.
+    assert_eq!(app_edits.len(), 4, "{edit}");
+    // `b.mean`: the member only, after the namespace and its dot.
+    let line = app.lines().nth(3).unwrap();
+    let col = line[..line.find("b.mean").unwrap() + 2]
+        .encode_utf16()
+        .count();
+    let member = app_edits
+        .iter()
+        .find(|e| e["range"]["start"]["character"] == col);
+    assert_eq!(
+        member.unwrap()["range"]["end"]["character"],
+        col + 4,
+        "{edit}"
+    );
+    c.finish();
+}
+
+#[test]
+fn editor_fills_a_specified_hole_with_a_checked_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("selection.tes");
+    let source = "## Three smallest.\npub smallest(items) : Vec Int n → Vec Int 3\n  spec\n    requires n ≥ 3\n    ensures length result = 3\n    ensures nondecreasing result\n    ensures smallestOf(result, items)\n  ← ?\n";
+    std::fs::write(&file, source).unwrap();
+    let uri = format!("file://{}", file.display());
+    for lazy in [true, false] {
+        let mut c = Client::start("lsp", false);
+        let caps = if lazy {
+            json!({"textDocument":{"codeAction":{"resolveSupport":{"properties":["edit"]}}}})
+        } else {
+            json!({})
+        };
+        let init = c.call("initialize", json!({ "capabilities": caps }));
+        assert_eq!(
+            init["capabilities"]["codeActionProvider"]["resolveProvider"],
+            true
+        );
+        c.notify("initialized", json!({}));
+        c.notify(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"version":3,"text":source}}),
+        );
+        c.read();
+        let range = json!({"start":{"line":7,"character":4},"end":{"line":7,"character":4}});
+        let actions = c.call(
+            "textDocument/codeAction",
+            json!({"textDocument":{"uri":uri},"range":range,"context":{"diagnostics":[]}}),
+        );
+        let action = actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["title"] == "Synthesize implementation of smallest")
+            .unwrap_or_else(|| panic!("{actions}"))
+            .clone();
+        assert_eq!(action.get("edit").is_none(), lazy, "{action}");
+        let action = if lazy {
+            c.call("codeAction/resolve", action)
+        } else {
+            action
+        };
+        let change = &action["edit"]["documentChanges"][0];
+        assert_eq!(change["textDocument"]["version"], 3);
+        let edit = &change["edits"][0];
+        // Only the `?` is replaced.
+        assert_eq!(
+            edit["range"]["start"],
+            json!({"line":7,"character":4}),
+            "{action}"
+        );
+        assert_eq!(
+            edit["range"]["end"],
+            json!({"line":7,"character":5}),
+            "{action}"
+        );
+        assert_eq!(edit["newText"], "items → sort → take 3");
+        // A stale version is refused instead of applied to changed text.
+        if lazy {
+            c.notify(
+                "textDocument/didChange",
+                json!({"textDocument":{"uri":uri,"version":4},
+                "contentChanges":[{"text":source.replace("Three", "3")}]}),
+            );
+            c.read();
+            let stale = c.rpc("codeAction/resolve", action.clone());
+            assert_eq!(stale["error"]["code"], -32801, "{stale}");
+        }
+        c.finish();
+    }
+    // Nothing was written to disk.
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+}
+
+#[test]
+fn editor_shows_where_calculations_can_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let module = dir.path().join("stats.tes");
+    let module_src = "use std.array (sum as total)\npub mean(xs) ← total xs ÷ length xs\npub ordered(xs) ← xs → sort\n";
+    std::fs::write(&module, module_src).unwrap();
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let program = "mean(xs) ←\n  total ← sum xs\n  total ÷ length xs\n";
+    for (uri, text) in [
+        ("file:///fail.tes".to_owned(), program),
+        (format!("file://{}", module.display()), module_src),
+    ] {
+        c.notify(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
+        );
+        let msg = c.read();
+        assert_eq!(msg["params"]["diagnostics"], json!([]), "{msg}");
+        let hints = c.call(
+            "textDocument/inlayHint",
+            json!({"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":0}}}),
+        );
+        let fail: Vec<(u64, String)> = hints
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|h| h["label"].as_str().unwrap().starts_with("can fail"))
+            .map(|h| {
+                (
+                    h["position"]["line"].as_u64().unwrap(),
+                    h["label"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        let division_line = if text == program { 2 } else { 1 };
+        let division = fail.iter().find(|(l, _)| *l == division_line);
+        assert!(
+            division.is_some_and(|(_, label)| label.contains("division")),
+            "{uri}: {hints}"
+        );
+        // Sorting cannot fail, so its line stays clean.
+        assert!(
+            fail.iter().all(|(l, _)| *l != 2 || text == program),
+            "{hints}"
+        );
+        let hover = c.call(
+            "textDocument/hover",
+            json!({"textDocument":{"uri":uri},"position":{"line":division_line,"character":3}}),
+        );
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("Can fail on this line:\n  "),
+            "{hover}"
+        );
+    }
+    c.finish();
+}
+
+#[test]
+fn editor_shows_native_tests_as_code_lenses() {
+    let source = "pub mean(xs) ← sum xs ÷ length xs\n\ntest \"empty fails\"\n  expectFailure(Precondition, () ↦ mean([]))\n\ntest mean\n  [1]       ⇒ 1\n  [1,2,3]   ⇒ 2\n\nproperty \"mean is bounded\"\n  for xs : Vec Int n, k : Int\n    requires n > 0\n    assert mean xs ≤ k\n";
+    let mut c = Client::start("lsp", false);
+    let init = c.call("initialize", json!({"capabilities":{}}));
+    assert_eq!(
+        init["capabilities"]["executeCommandProvider"]["commands"],
+        json!(["tessera.showTest"])
+    );
+    c.notify("initialized", json!({}));
+    let uri = "file:///tests.tes";
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    c.read();
+    let lenses = c.call("textDocument/codeLens", json!({"textDocument":{"uri":uri}}));
+    let titles: Vec<(u64, &str)> = lenses
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            (
+                l["range"]["start"]["line"].as_u64().unwrap(),
+                l["command"]["title"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            (2, "test \"empty fails\""),
+            (5, "2 examples of mean"),
+            (6, "row 1"),
+            (7, "row 2"),
+            (9, "property \"mean is bounded\" for all xs, k"),
+        ],
+        "{lenses}"
+    );
+    let shown = c.call(
+        "workspace/executeCommand",
+        json!({"command":"tessera.showTest","arguments":lenses[2]["command"]["arguments"]}),
+    );
+    assert_eq!(
+        shown["case"]["row"],
+        json!({"kind":"ordinal","value":1}),
+        "{shown}"
+    );
+    c.finish();
+}
+
+#[test]
+fn editor_serves_semantic_tokens_from_the_scanner_and_resolver() {
+    let source = "## Spread.\nuse stats as s\npub spread(xs) : Vec Int n → Int ←\n  μ ← s.mean xs  # \"x\"\n  t ←\n    \"\"\"\n    a#b\n    \"\"\"\n  sum xs - μ + 0x2a\n";
+    let mut c = Client::start("lsp", false);
+    let init = c.call("initialize", json!({"capabilities":{}}));
+    let legend = &init["capabilities"]["semanticTokensProvider"]["legend"];
+    let types: Vec<String> = serde_json::from_value(legend["tokenTypes"].clone()).unwrap();
+    let mods: Vec<String> = serde_json::from_value(legend["tokenModifiers"].clone()).unwrap();
+    c.notify("initialized", json!({}));
+    let uri = "file:///semantic.tes";
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    c.read();
+    let data = c.call(
+        "textDocument/semanticTokens/full",
+        json!({"textDocument":{"uri":uri}}),
+    )["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap() as usize)
+        .collect::<Vec<_>>();
+    let lines: Vec<&str> = source.lines().collect();
+    let (mut line, mut start) = (0, 0);
+    let mut seen = vec![];
+    for t in data.chunks(5) {
+        if t[0] > 0 {
+            start = 0;
+        }
+        line += t[0];
+        start += t[1];
+        let text: String = lines[line]
+            .encode_utf16()
+            .skip(start)
+            .take(t[2])
+            .map(|u| u as u8 as char)
+            .collect();
+        let names: Vec<&str> = mods
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| t[4] & (1 << i) != 0)
+            .map(|(_, m)| m.as_str())
+            .collect();
+        seen.push((line, text, types[t[3]].clone(), names.join(",")));
+    }
+    let has = |line: usize, text: &str, ty: &str, mods: &str| {
+        assert!(
+            seen.iter()
+                .any(|s| s.0 == line && s.1 == text && s.2 == ty && s.3 == mods),
+            "{line} {text} {ty} {mods}: {seen:#?}"
+        );
+    };
+    has(0, "## Spread.", "comment", "documentation");
+    has(1, "use", "keyword", "");
+    has(1, "s", "namespace", "declaration");
+    has(2, "spread", "function", "declaration,public");
+    has(2, "xs", "parameter", "declaration");
+    has(2, "n", "typeParameter", "declaration");
+    has(2, "Vec", "type", "defaultLibrary");
+    has(3, "s", "namespace", "");
+    has(3, "mean", "property", "");
+    has(3, "# \"x\"", "comment", "");
+    // A text block is one token per line, and `#` inside it is text.
+    has(5, "\"\"\"", "string", "");
+    has(6, "    a#b", "string", "");
+    has(7, "    \"\"\"", "string", "");
+    has(8, "sum", "function", "defaultLibrary");
+    has(8, "0x2a", "number", "");
+    // UTF-16 columns: μ is one unit.
+    let mu = data
+        .chunks(5)
+        .filter(|t| t[3] == types.iter().position(|t| t == "variable").unwrap());
+    assert_eq!(mu.count(), 3, "{seen:#?}");
+    let after = seen.iter().find(|s| s.0 == 8 && s.1 == "+").unwrap();
+    assert_eq!(after.2, "operator");
+    c.finish();
+}

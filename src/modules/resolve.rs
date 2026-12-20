@@ -288,7 +288,15 @@ impl Project {
     /// Include every module owned by the selected package. Dependency packages
     /// still expose only the reachable closure of their library interfaces.
     pub fn load_package(path: impl AsRef<Path>) -> Result<Self, String> {
-        let workspace = Workspace::discover(path)?;
+        Self::package_from_overlays(Workspace::discover(path)?, BTreeMap::new())
+    }
+
+    /// [`Project::load_package`] with editor buffers in place of disk files,
+    /// so every module that might import a name is resolved.
+    pub fn package_from_overlays(
+        workspace: Workspace,
+        overlays: BTreeMap<PathBuf, String>,
+    ) -> Result<Self, String> {
         let root = workspace.root.clone();
         let src = &workspace.packages[&root].source;
         let mut modules = BTreeMap::new();
@@ -296,7 +304,7 @@ impl Project {
         let mut project = Self {
             workspace,
             files: BTreeMap::new(),
-            overlays: BTreeMap::new(),
+            overlays,
         };
         for file in modules.into_values() {
             project.visit(&root, &file, false, &mut vec![])?;
