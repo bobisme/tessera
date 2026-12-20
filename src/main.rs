@@ -1083,6 +1083,22 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     if args.first().is_some_and(|s| s == "random") {
         return Ok(random_cli::run(&args[1..])?);
     }
+    if args.first().is_some_and(|s| s == "events") {
+        use std::io::Read;
+        use tessera::observe::events::{MAX_BYTES, decode};
+        let [_, verb, path] = args.as_slice() else {
+            return Err("usage: tessera events check FILE".into());
+        };
+        if verb != "check" {
+            return Err("usage: tessera events check FILE".into());
+        }
+        let mut bytes = vec![];
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
+            .map_err(|_| "cannot read event file")?;
+        let report = decode(&bytes)?.validate()?;
+        return Ok(serde_json::to_string_pretty(&report).map_err(|_| "cannot encode event report")?);
+    }
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
@@ -1235,8 +1251,9 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     let help = format!(
         "{help}\n       standalone sources: --edition 1 (packages select edition in tessera.toml)"
     );
-    let help =
-        format!("{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)");
+    let help = format!(
+        "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n       tessera events check FILE"
+    );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(

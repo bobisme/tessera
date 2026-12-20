@@ -1,5 +1,6 @@
 //! Static descriptions of the checked integer interpreter. Selected work is
 //! a dispatch decision, not evidence that the work was attempted.
+pub mod events;
 mod source;
 
 pub use source::{

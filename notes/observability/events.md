@@ -81,6 +81,31 @@ children for self time only with complete comparable intervals.
 
 ## Plan versus execution
 
+### Checking a v1 recording
+
+`tessera events check FILE` reads a binary recording and prints a JSON
+report. Check `complete` before using totals: a readable prefix returns a
+report even when a trailer or causal endpoint is missing. Malformed frames,
+cycles and incompatible major versions fail the command. Application failure
+and collection completeness are independent. Timing totals are per clock;
+`overlap` counts time with two or more active spans once. The reader does
+not estimate self time or join clocks.
+
+The Rust API is `tessera::observe::events::{encode, decode, Run}`.
+Use `Header::check_dictionary` with the original plan dictionary before
+joining to source sites. The CLI checks the embedded inventory only.
+The reader accepts up to 16 MiB, 100,000 events and 250,000 links.
+
+Each frame starts with a canonical unsigned LEB128 length including its
+one-byte tag. Tags 1 and 3 carry UTF-8 JSON `Header` and `Trailer` objects;
+tag 2 carries the tuple above as unsigned LEB128 fields. The fixed v1
+codes live in `events::code`. The link count precedes the triples. After
+the outcome, extensions use a varint tag, varint byte length and payload.
+Unknown even extension or frame tags are optional; odd ones mark the run
+incomplete. Header and trailer fields are closed. Counters use a decimal
+string `value` and an `overflow` flag. The tests read the example above
+directly, serialize it and check every truncated prefix.
+
 | Plan dictionary | Runtime evidence | Permitted conclusion |
 |---|---|---|
 | Variance: inline `mean`, then fuse subtract, square and sum into loop L | L completed in 8 µs, final scalar captured | One loop measurement. No component timings or centered array. A separately evaluated norm is a summary with its own cost. |

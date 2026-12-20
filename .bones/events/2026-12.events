@@ -2278,3 +2278,6 @@
 1797739372186593	tessera-dni	itc:AQ		item.move	bn-kne	{"state":"doing"}	blake3:NKIJJbgTVa0-zQxY3GxnYKJZOKX46BhL_BdXjFI5X6U
 1797739372191565	tessera-dni	itc:AQ		item.assign	bn-kne	{"action":"assign","agent":"tessera-dni"}	blake3:QAdtCIVhHq70Xmn697zNQbQGZ1saQuKQKNLK1ZqKWmw
 1797739575814214	tessera-dni	itc:AQ		item.move	bn-kne	{"reason":"Enumerated least single-side relaxations, verified feasibility and one-less contradictions, checked both directions in Lean and compared against explicit edits across 768 small instances.","state":"done"}	blake3:WGtl08YxUCCCY_xbbERKaKyfsXdbgO3_T8VRa5tifrk
+1797739390665298	tessera-i5b	itc:AQ		item.move	bn-1m85	{"state":"doing"}	blake3:k2X7oZ90u_zDyVyGErAzVqm3RF9Fmx5HeLei9E9GPDw
+1797739390669212	tessera-i5b	itc:AQ		item.assign	bn-1m85	{"action":"assign","agent":"tessera-i5b"}	blake3:6M2Bo0sNBrhmSEOC125-Q_MWKs8BG4y2mzmjE4RPuSA
+1797739730258313	tessera-i5b	itc:AQ		item.move	bn-1m85	{"reason":"v1 event frame codec and offline CLI validated with documented shared calls, retries, cross-producer clocks, partial frames, malformed links, loss and saturating counters. Full offline tests and strict Clippy pass.","state":"done"}	blake3:tAXUoEdtw3jxvXZe40cdzGMo4OVsauBbXGLKNka6QCI
