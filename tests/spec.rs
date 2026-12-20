@@ -115,3 +115,260 @@ fn existence_and_uniqueness_are_separate() {
     let source = "requires input length = 8\nensures result length = 3\nensures result nondecreasing\nensures result submultiset-of input";
     assert!(matches!(specification(source).unwrap(), Ambiguous { .. }));
 }
+
+fn json_spec(source: &str, args: &[&str]) -> (bool, serde_json::Value) {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["spec", "-", "--json"])
+        .args(args)
+        .env("TESSERA_LEAN", "/missing")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(source.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let report = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    (out.status.success(), report)
+}
+
+#[test]
+fn json_domain_and_relation_claims_do_not_mask_each_other() {
+    use serde_json::json;
+    let (ok, report) = json_spec(
+        "f(xs)\n  spec\n    ensures nonempty result\n    ensures submultisetOf(result, xs)\n  ← ?",
+        &[],
+    );
+    assert!(!ok);
+    assert_eq!(report["domain"]["status"], "witnessed");
+    assert_eq!(report["existence"]["status"], "refuted");
+    assert_eq!(report["existence"]["witness"]["input"], json!([]));
+    assert_eq!(report["determination"]["status"], "refuted");
+    let witness = &report["determination"]["witness"];
+    assert_ne!(witness["first"], witness["second"]);
+    assert_eq!(
+        report["implementation"]["successful_returns"]["status"],
+        "missing"
+    );
+
+    let (_, report) = json_spec(
+        "f(xs)\n  spec\n    requires nonempty xs\n    requires length xs = 0\n    ensures length result = 0\n  ← ?",
+        &[],
+    );
+    assert_eq!(report["domain"]["status"], "empty");
+    assert_eq!(report["existence"]["status"], "blocked");
+    assert_eq!(report["determination"]["status"], "blocked");
+
+    let (_, report) = json_spec(
+        "f(xs)\n  spec\n    requires length xs = 1000\n    ensures length result = 0\n  ← ?",
+        &[],
+    );
+    assert_eq!(report["domain"]["status"], "inconclusive");
+    assert_eq!(report["existence"]["status"], "inconclusive");
+    assert_eq!(report["determination"]["status"], "inconclusive");
+    assert_eq!(report["search"]["admitted_inputs_tested"], 0);
+    assert_eq!(report["search"]["exhausted"], true);
+    assert_eq!(report["search"]["boundary_max_length"], 64);
+}
+
+#[test]
+fn json_selected_field_still_requires_complete_legal_records() {
+    let source = "f(xs)\n  spec\n    ensures length result.fixed = 0\n    ensures permutationOf(result.open, xs)\n  ← ?";
+    let (ok, report) = json_spec(source, &[]);
+    assert!(!ok);
+    assert_eq!(report["existence"]["status"], "proved");
+    assert_eq!(report["determination"]["status"], "refuted");
+    assert_eq!(report["determination"]["witness"]["field"], "open");
+    assert_eq!(
+        report["determination"]["witness"]["first"]["fixed"],
+        serde_json::json!([])
+    );
+    let (ok, report) = json_spec(source, &["--field", "fixed"]);
+    assert!(ok);
+    assert_eq!(report["selected_field"], "fixed");
+    assert_eq!(report["determination"]["scope"], "admitted_domain");
+
+    let contradiction = source.replace(
+        "permutationOf(result.open, xs)",
+        "length result.open = 1\n    ensures length result.open = 0",
+    );
+    let (ok, report) = json_spec(&contradiction, &["--field", "fixed"]);
+    assert!(!ok);
+    assert_eq!(report["existence"]["status"], "refuted");
+    assert_eq!(report["determination"]["status"], "blocked");
+}
+
+#[test]
+fn json_checks_returns_failures_and_termination_independently() {
+    let source = "f(xs)\n  spec\n    ensures nondecreasing result\n  ← xs → sort → take 1";
+    let (_, report) = json_spec(source, &[]);
+    let implementation = &report["implementation"];
+    assert_eq!(implementation["successful_returns"]["status"], "proved");
+    assert_eq!(implementation["checked_failures"]["status"], "refuted");
+    assert_eq!(
+        implementation["checked_failures"]["witness"]["input"],
+        serde_json::json!([])
+    );
+    assert_eq!(implementation["termination"]["status"], "proved");
+    assert!(implementation["body_returns_observed"].as_u64().unwrap() > 0);
+
+    let (_, report) = json_spec(&source.replace("xs → sort → take 1", "xs"), &[]);
+    let implementation = &report["implementation"];
+    assert_eq!(implementation["successful_returns"]["status"], "refuted");
+    assert_eq!(
+        implementation["successful_returns"]["witness"]["field"],
+        "result"
+    );
+    assert_eq!(implementation["checked_failures"]["status"], "proved");
+
+    let never_returns =
+        "f(xs)\n  spec\n    requires length xs = 0\n    ensures length result = 1\n  ← xs → take 1";
+    let (_, report) = json_spec(never_returns, &[]);
+    assert_eq!(
+        report["implementation"]["successful_returns"]["status"],
+        "inconclusive"
+    );
+    assert_eq!(
+        report["implementation"]["checked_failures"]["status"],
+        "refuted"
+    );
+    assert_eq!(report["implementation"]["termination"]["status"], "proved");
+    assert_eq!(report["implementation"]["body_returns_observed"], 0);
+}
+
+#[test]
+fn json_forwarding_claim_names_only_the_reachable_hole() {
+    let source = "\
+helper(xs)
+  spec
+    requires length xs ≥ 1
+    ensures length result = 1
+  ← ?
+unused(xs) ← ?
+f(xs)
+  spec
+    requires length xs ≥ 1
+    ensures length result = 1
+  ← helper(xs)";
+    let (_, report) = json_spec(source, &["--only", "f"]);
+    let implementation = &report["implementation"];
+    assert_eq!(
+        implementation["successful_returns"]["status"],
+        "conditional"
+    );
+    assert_eq!(
+        implementation["successful_returns"]["scope"],
+        "assumed_contracts"
+    );
+    assert_eq!(implementation["checked_failures"]["status"], "blocked");
+    assert_eq!(implementation["termination"]["status"], "blocked");
+    assert_eq!(
+        implementation["dependencies"],
+        serde_json::json!([{"module": "-", "definition": "helper"}])
+    );
+    assert_eq!(implementation["body_returns_observed"], 0);
+
+    let (_, report) = json_spec(
+        &source.replace("← helper(xs)", "← helper(helper(xs))"),
+        &["--only", "f"],
+    );
+    assert_eq!(
+        report["implementation"]["successful_returns"]["status"],
+        "blocked"
+    );
+    assert_eq!(
+        report["implementation"]["dependencies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn json_checked_formula_can_fail_without_a_body() {
+    let (_, report) = json_spec(include_str!("../examples/specs/report.tes"), &[]);
+    assert_eq!(report["domain"]["status"], "witnessed");
+    assert_eq!(report["existence"]["status"], "refuted");
+    assert_eq!(report["determination"]["status"], "blocked");
+    assert_eq!(
+        report["implementation"]["successful_returns"]["status"],
+        "missing"
+    );
+}
+
+#[test]
+fn json_rank_ambiguity_has_universal_existence_and_concrete_disagreement() {
+    let (_, report) = json_spec(include_str!("../examples/specs/median.tes"), &[]);
+    assert_eq!(report["domain"]["status"], "witnessed");
+    assert_eq!(report["existence"]["status"], "proved");
+    assert_eq!(report["existence"]["scope"], "admitted_domain");
+    assert_eq!(report["determination"]["status"], "refuted");
+    assert_eq!(report["determination"]["scope"], "concrete_input");
+    assert_eq!(report["determination"]["witness"]["first"]["result"], 0);
+    assert_eq!(report["determination"]["witness"]["second"]["result"], 1);
+}
+
+#[test]
+fn json_includes_result_length_from_a_supported_signature() {
+    let source = "f(xs) : Vec Int n → Vec Int 0\n  spec\n    ensures nondecreasing result\n  ← ?";
+    let (ok, report) = json_spec(source, &[]);
+    assert!(ok);
+    assert_eq!(report["existence"]["status"], "proved");
+    assert_eq!(report["determination"]["status"], "proved");
+}
+
+#[test]
+fn json_reports_resolved_import_origin_for_conditional_forwarding() {
+    use std::{fs, process::Command};
+    let temp = tempfile::tempdir().unwrap();
+    let dependency = temp.path().join("dep.tes");
+    fs::write(
+        &dependency,
+        "pub helper(xs)\n  spec\n    requires length xs ≥ 1\n    ensures length result = 1\n  ← ?",
+    )
+    .unwrap();
+    let entry = temp.path().join("entry.tes");
+    let caller = "\
+use dep (helper as short)
+main(xs)
+  spec
+    requires length xs ≥ 1
+    ensures length result = 1
+  ← short xs";
+    let run = |source: &str| {
+        fs::write(&entry, source).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["spec", "--json"])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let report = run(caller);
+    assert_eq!(
+        report["implementation"]["successful_returns"]["status"],
+        "conditional"
+    );
+    assert_eq!(
+        report["implementation"]["dependencies"],
+        serde_json::json!([{
+            "module": dependency.canonicalize().unwrap(), "definition": "helper"
+        }])
+    );
+    let report = run(&caller.replace("length xs ≥ 1", "length xs ≥ 0"));
+    assert_eq!(
+        report["implementation"]["successful_returns"]["status"],
+        "blocked"
+    );
+}

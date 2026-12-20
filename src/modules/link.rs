@@ -52,6 +52,84 @@ impl Linked {
 }
 
 impl Project {
+    pub fn specification_implementation(
+        &self,
+        name: &str,
+        domain: &crate::Claim,
+    ) -> crate::ImplementationClaims {
+        use crate::{
+            ClaimStatus::*,
+            ImplementationClaims,
+            inference::spec::{declared, implementation_claims},
+        };
+        let entry = &self.workspace.entry;
+        let start = Target {
+            module: entry.clone(),
+            definition: Some(name.into()),
+        };
+        let Some(main) = self.definition(&start) else {
+            return ImplementationClaims::unavailable(
+                Inconclusive,
+                "Selected definition was not resolved.",
+            );
+        };
+        if main.is_hole() {
+            return ImplementationClaims::unavailable(
+                Missing,
+                "The selected definition has no body.",
+            );
+        }
+        let dependencies = self
+            .reachable(&start)
+            .into_iter()
+            .filter(|target| self.definition(target).is_some_and(Definition::is_hole))
+            .collect::<Vec<_>>();
+        if !dependencies.is_empty() {
+            let mut claims = ImplementationClaims::unavailable(
+                Blocked,
+                "Execution requires the named dependencies.",
+            );
+            let refs = &self.files[entry].references[name];
+            if domain.status == Witnessed
+                && let ([reference], [body], [dependency]) = (
+                    refs.as_slice(),
+                    main.body.as_slice(),
+                    dependencies.as_slice(),
+                )
+                && reference.target == *dependency
+                && forwards_input(main, &body.text, &reference.site.text)
+                && let (Ok(caller), Ok(callee)) = (
+                    main.claims_header(),
+                    self.definition(dependency).unwrap().claims_header(),
+                )
+            {
+                claims.assume_forwarded_contract(&caller, &callee);
+            }
+            claims.dependencies = dependencies;
+            return claims;
+        }
+        // Do not test a body on inputs from an unsupported declaration.
+        if matches!(domain.scope, crate::EvidenceScope::NoEvidence) {
+            return ImplementationClaims::unavailable(
+                Inconclusive,
+                "The declaration is outside the supported input model.",
+            );
+        }
+        if domain.status == Empty {
+            return ImplementationClaims::unavailable(Blocked, "The input domain is empty.");
+        }
+        let graph = main.claims_header().and_then(|header| {
+            let declaration = declared(&header)?;
+            let linked = self.link_definition(entry, main)?;
+            let graph = crate::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+            Ok((graph, declaration))
+        });
+        match graph {
+            Ok((graph, declaration)) => implementation_claims(&graph, &declaration, domain),
+            Err(reason) => ImplementationClaims::unavailable(Inconclusive, reason),
+        }
+    }
+
     /// Identify the resolved declarations used by a check. The statement
     /// proved by Lean has its own key, independent of source locations.
     pub fn verification_id(&self, start: &Target) -> Result<blake3::Hash, String> {
@@ -396,4 +474,24 @@ impl Project {
         }
         Ok(out)
     }
+}
+
+fn forwards_input(main: &Definition, body: &str, callee: &str) -> bool {
+    let Some([param]) = main.parameters.as_deref() else {
+        return main.parameters.is_none() && body == callee;
+    };
+    if body
+        .strip_prefix(callee)
+        .is_some_and(|rest| rest.starts_with(char::is_whitespace) && rest.trim() == param.text)
+    {
+        return true;
+    }
+    let compact = |text: &str| {
+        text.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+    };
+    let body = compact(body);
+    let callee = compact(callee);
+    body == format!("{callee}({})", param.text) || body == format!("{}→{callee}", param.text)
 }

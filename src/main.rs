@@ -646,14 +646,76 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+const SPEC_USAGE: &str =
+    "usage: tessera spec FILE.tes|- [--only NAME] [--repair | --json [--field NAME]]";
+
+fn spec_json(path: &str, only: Option<&str>, field: Option<&str>) -> Result<ExitCode, String> {
+    use tessera::{ClaimStatus, ImplementationClaims, modules::Project};
+    let text = read_text(path)?;
+    let module = tessera::modules::parse(path, &text)?;
+    let def = module
+        .select_spec(only, false)
+        .map_err(|e| format!("{path}: {e}"))?;
+    let mut claims = def
+        .specification_claims(field)
+        .map_err(|e| format!("{path}: {e}"))?;
+    claims.implementation = if def.is_hole() {
+        ImplementationClaims::unavailable(
+            ClaimStatus::Missing,
+            "The selected definition has no body.",
+        )
+    } else {
+        let project = if path == "-" {
+            Project::from_stdin(text)
+        } else {
+            Project::load(path)
+        };
+        match project {
+            Ok(project) => project.specification_implementation(&def.name.text, &claims.domain),
+            Err(reason) => ImplementationClaims::unavailable(ClaimStatus::Inconclusive, reason),
+        }
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&claims).map_err(|e| e.to_string())?
+    );
+    Ok(if claims.complete() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
 fn spec(args: &[String]) -> Result<ExitCode, String> {
     let mut args = args.to_vec();
     let only = take_only(&mut args)?;
+    if let Some(i) = args.iter().position(|a| a == "--json") {
+        args.remove(i);
+        let field = if let Some(i) = args.iter().position(|a| a == "--field") {
+            args.remove(i);
+            if args
+                .get(i)
+                .is_none_or(|s| s.is_empty() || s.starts_with('-'))
+            {
+                return Err(SPEC_USAGE.into());
+            }
+            Some(args.remove(i))
+        } else {
+            None
+        };
+        let [path] = args.as_slice() else {
+            return Err(SPEC_USAGE.into());
+        };
+        if path.starts_with("--") {
+            return Err(SPEC_USAGE.into());
+        }
+        return spec_json(path, only.as_deref(), field.as_deref());
+    }
     let (path, repair) = match args.as_slice() {
         [path] if path != "--repair" => (path, false),
         [flag, path] if flag == "--repair" => (path, true),
         [path, flag] if flag == "--repair" => (path, true),
-        _ => return Err("usage: tessera spec FILE.tes|- [--only NAME] [--repair]".into()),
+        _ => return Err(SPEC_USAGE.into()),
     };
     let source = selected_header(path, only.as_deref(), repair)?;
     let (verdict, options) = if repair {
@@ -934,7 +996,7 @@ fn execute() -> Result<String, String> {
         let linked = program_source(path, only.as_deref())?;
         return tessera::types::describe(&linked.source).map_err(|e| linked.diagnostic(e));
     }
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [--field NAME]]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
         "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );

@@ -325,6 +325,53 @@ impl Definition {
         self.predicates(None).map(|lines| lines.join("\n"))
     }
 
+    pub fn specification_claims(
+        &self,
+        field: Option<&str>,
+    ) -> Result<crate::SpecificationClaims, String> {
+        use crate::inference::spec::{SpecificationClaims, declaration_claims};
+        match self.claims_header() {
+            Ok(header) => declaration_claims(&header, field),
+            Err(reason) => Ok(SpecificationClaims::unsupported(field, reason)),
+        }
+    }
+
+    pub(super) fn claims_header(&self) -> Result<String, String> {
+        use crate::{Ty, inference::spec::declared};
+        let mut header = self.header()?;
+        if self.signature.is_empty() {
+            return Ok(header);
+        }
+        let (_, result) = self
+            .vector_signature()?
+            .ok_or("Unsupported specification signature.")?;
+        let result = result.split_whitespace().collect::<Vec<_>>();
+        let extra = match result.as_slice() {
+            ["Vec", "Int", "_"] => None,
+            ["Vec", "Int", "n"] => Some("ensures result length = input".into()),
+            ["Vec", "Int", n] if n.parse::<usize>().is_ok() => {
+                Some(format!("ensures result length = {n}"))
+            }
+            [kind @ ("Int" | "Real")] => {
+                let graph = declared(&header)?;
+                let expected = if *kind == "Int" { Ty::Int } else { Ty::Real };
+                if !matches!(graph.outputs.as_slice(), [(name, id)] if name == "result" && graph.ty(*id) == expected)
+                {
+                    return Err("Unsupported scalar specification signature.".into());
+                }
+                None
+            }
+            _ => return Err("Unsupported specification result signature.".into()),
+        };
+        if let Some(extra) = extra {
+            if !header.is_empty() {
+                header.push('\n');
+            }
+            header.push_str(&extra);
+        }
+        Ok(header)
+    }
+
     pub(super) fn predicates(&self, helper: Option<&str>) -> Result<Vec<String>, String> {
         if self.clauses.is_empty() {
             return Ok(vec![]);

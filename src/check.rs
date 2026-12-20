@@ -129,8 +129,11 @@ impl Graph {
     }
 }
 
+pub(crate) const FAILURE_ALPHABET: &[i64] = &[0, 1, -1, 2, i64::MIN, i64::MAX];
+pub(crate) const FAILURE_LENGTH: u32 = 4;
+
 pub(crate) fn failure_inputs() -> impl Iterator<Item = Vec<i64>> {
-    inputs(&[0, 1, -1, 2, i64::MIN, i64::MAX], 4)
+    inputs(FAILURE_ALPHABET, FAILURE_LENGTH)
 }
 
 pub(crate) fn inputs(keys: &[i64], max_len: u32) -> impl Iterator<Item = Vec<i64>> {

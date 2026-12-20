@@ -55,6 +55,10 @@ const RECORD_REASON: &str = "Every named field has a unique result on the common
 // Field order is the order of first declaration. Validate labels before
 // interpolating them into source, and parse all clauses in their original scope.
 fn record_header(source: &str) -> Result<Option<Graph>, String> {
+    record_interface(source, false)
+}
+
+fn record_interface(source: &str, allow_single_field: bool) -> Result<Option<Graph>, String> {
     let mut g = Graph::default();
     for line in source.lines() {
         let mut words = line.split_whitespace();
@@ -71,7 +75,9 @@ fn record_header(source: &str) -> Result<Option<Graph>, String> {
             g.outputs.push((name.to_string(), 0));
         }
     }
-    if g.outputs.len() < 2 {
+    if g.outputs.len() < 2
+        && !(allow_single_field && g.outputs.first().is_some_and(|(name, _)| name != "result"))
+    {
         return Ok(None);
     }
     for (i, line) in source.lines().enumerate() {
@@ -169,21 +175,7 @@ fn classify(g: &Graph) -> Result<Specification, String> {
     }
     let mut tested = 0;
     let complete = post.complete(&state, g);
-    // A small alphabet gives short witnesses first. Add larger shapes at
-    // the input and output bounds, without allocating user-sized vectors.
-    let sizes = [
-        domain.min,
-        domain.min.saturating_add(1),
-        post.min,
-        post.min.saturating_add(1),
-    ];
-    let boundary = sizes.into_iter().filter(|&n| n <= LIMIT).flat_map(|n| {
-        let up = (1..=n as i64).collect::<Vec<_>>();
-        let mut down = up.clone();
-        down.reverse();
-        [up, down, vec![1; n], vec![0; n], vec![-1; n]]
-    });
-    for xs in crate::check::inputs(&[0, 1, -1, 2], 4).chain(boundary) {
+    for xs in relation_inputs(domain.min, [post.min]) {
         if g.admit(&xs).is_err() {
             continue;
         }
@@ -192,18 +184,11 @@ fn classify(g: &Graph) -> Result<Specification, String> {
         if let Some(reason) = complete {
             return Ok(Specification::Complete(reason));
         }
-        let candidates = match post.candidates(&xs) {
+        let candidates = match post.legal_candidates(g, &xs) {
             Err(reason) => return Ok(Specification::NoOutput { input: xs, reason }),
             Ok(ys) => ys,
         };
-        let input = Value::Vector(xs.clone());
-        let mut valid = candidates.into_iter().filter(|ys| {
-            let output = Value::Vector(ys.clone());
-            g.contracts
-                .iter()
-                .filter(|c| c.output.is_some())
-                .all(|c| c.accepts(&input, &output))
-        });
+        let mut valid = candidates.into_iter();
         if let Some(first) = valid.next()
             && let Some(second) = valid.find(|ys| ys != &first)
         {
@@ -218,7 +203,29 @@ fn classify(g: &Graph) -> Result<Specification, String> {
 }
 
 const LIMIT: usize = 64;
+const ALPHABET: &[i64] = &[0, 1, -1, 2];
+const SHORT_LENGTH: u32 = 4;
 
+fn relation_inputs(
+    input_min: usize,
+    output_minima: impl IntoIterator<Item = usize>,
+) -> impl Iterator<Item = Vec<i64>> {
+    // Small inputs give short witnesses; also try a few patterns near bounds.
+    let boundary = std::iter::once(input_min)
+        .chain(output_minima)
+        .flat_map(|n| [n, n.saturating_add(1)])
+        .filter(|&n| n <= LIMIT)
+        .flat_map(|n| {
+            let up = (1..=n as i64).collect::<Vec<_>>();
+            let mut down = up.clone();
+            down.reverse();
+            [up, down, vec![1; n], vec![0; n], vec![-1; n]]
+        });
+    crate::check::inputs(ALPHABET, SHORT_LENGTH).chain(boundary)
+}
+
+mod claims;
+pub use claims::*;
 pub mod refinement;
 mod repair;
 pub use repair::{Kept, Repair, repair};
@@ -234,7 +241,7 @@ pub use report::report_header;
 #[cfg(test)]
 mod trial;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Promises {
     frequency: bool,
     min: usize,
@@ -252,6 +259,19 @@ struct Promises {
 }
 
 impl Promises {
+    fn legal_candidates(&self, g: &Graph, xs: &[i64]) -> Result<Vec<Vec<i64>>, &'static str> {
+        let input = Value::Vector(xs.to_vec());
+        let mut candidates = self.candidates(xs)?;
+        candidates.retain(|ys| {
+            let output = Value::Vector(ys.clone());
+            g.contracts
+                .iter()
+                .filter(|c| c.output.is_some())
+                .all(|c| c.accepts(&input, &output))
+        });
+        Ok(candidates)
+    }
+
     fn add(&mut self, p: Predicate) {
         match p {
             Rank(_) | Reduction(_) => unreachable!("scalar formula on a vector"),

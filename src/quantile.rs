@@ -268,7 +268,7 @@ impl Graph {
     }
 }
 
-fn interface(header: &str) -> Result<Graph, String> {
+pub(crate) fn interface(header: &str) -> Result<Graph, String> {
     if header.contains('←') {
         return Err("expected a standalone rank specification".into());
     }

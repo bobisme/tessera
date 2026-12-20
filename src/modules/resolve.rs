@@ -186,6 +186,15 @@ impl Project {
         })
     }
 
+    pub fn from_stdin(source: String) -> Result<Self, String> {
+        let entry = PathBuf::from("-");
+        if !parse(&entry, &source)?.imports.is_empty() {
+            return Err("Module imports require a file path.".into());
+        }
+        let workspace = Workspace::standalone(entry.clone(), PathBuf::new());
+        Self::from_overlays(workspace, BTreeMap::from([(entry, source)]))
+    }
+
     pub fn check_order(&self) -> Vec<(&PathBuf, &Resolved)> {
         let src = &self.workspace.packages[&self.workspace.root].source;
         let mut files = self.files.iter().collect::<Vec<_>>();

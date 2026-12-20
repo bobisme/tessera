@@ -193,6 +193,40 @@ For other cases, the search tries vectors of length 0–4 over `0, 1, -1, 2`, th
 
 The [matrix trial](../src/inference/spec/trial.rs) varied seven optional promises across five input domains, always requiring submultiset inclusion. Among 640 headers, 26 were classified complete, 109 ambiguous and 505 had an input with no valid output. Inclusion makes the possible outputs finite for each input. The trial enumerated all candidate lists over each witness input's own alphabet through its length. For complete verdicts it did so on every admitted input in the short bank. No discrepancy appeared. This uses the runtime predicates and tests classification on a restricted family. Separate tests cover inconclusive cases and unsupported interfaces.
 
+### Structured evidence
+
+`spec --json` reports independent `domain`, `existence`, `determination`
+and `implementation` claims. An admitted input with no legal result
+refutes existence. Two full legal results on another input can separately
+refute determination. An empty input domain blocks both claims; failing
+to find an admitted input leaves the domain inconclusive. `--field`
+narrows determination while still requiring full legal results.
+
+Each claim includes its status, evidence scope and reason; refutations
+include concrete inputs. `search` reports the input alphabet, exhaustive
+length range when the bank runs to completion, boundary length cap,
+candidate method, admitted input count and whether search exhausted its
+bank. Candidates are selected vectors, not an exhaustive enumeration of
+legal outputs. Recognized vector and rank rules can establish claims
+over the admitted domain; checked scalar formulas can lack a value
+on overflow. These are Rust rules and reference evaluations, without Lean.
+For an untyped declaration, the analyzed interface is inferred from the
+declared predicates. Extra body outputs are outside that interface and
+prevent proving the implementation's return claims.
+
+`implementation.successful_returns` checks promises against body
+results before `ensures` is enforced. `checked_failures` asks whether
+the checked body avoids primitive failures; a witnessed failure refutes
+that claim. `termination` is scoped to the supported acyclic reference
+graph on finite inputs, including executions that end in checked
+failure. A hole has no return observations. The implementation report
+names reachable unresolved definitions by module and definition. A
+direct call forwarding the input and result can establish return
+promises conditional on the callee's contract when the caller meets its
+requirements. Other calls through holes leave implementation
+obligations blocked. Unsupported predicates, signatures, and bodies
+leave the affected claims inconclusive.
+
 ## Spike 10: specification repair
 
 ```sh

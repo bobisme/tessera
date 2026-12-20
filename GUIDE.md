@@ -66,6 +66,21 @@ cargo run -q -- run generated.tes examples/prefixes.txt
 
 The [search](verification/README.md#spike-11-program-synthesis) requires a complete `Int[] → Int[]` specification. It tries pipelines up to four stages using `sort`, `reverse` and `take` with a declared length. Positive selection adds `positive` and allows a fifth stage. It preserves all clauses and rejects candidates with unresolved runtime conditions. For ambiguous headers, try `spec --repair` to review alternatives.
 
+To inspect the evidence for a declaration and its body separately:
+
+```sh
+cargo run -q -- spec examples/sort.tes --json
+cargo run -q -- spec examples/specs/shortlist.tes --json --field extended
+```
+
+`spec FILE.tes|- --json` reports the input domain, existence of a legal
+result, determination, and implementation obligations. Use `--only NAME`
+to select a definition and `--field NAME` to ask about agreement on one
+record field. Existence still covers the full record. A JSON report exits
+with status 0 when it exhibits an admitted input and establishes both
+existence and determination; read `implementation` separately. The text
+command and `--repair` retain their original behavior.
+
 For [supported selection contracts](verification/README.md#spike-17-backward-search), `synth` works backward from the requested order and membership to rule out impossible paths. It then checks the remaining candidates forward. Compare the two searches on the same specification:
 
 ```sh

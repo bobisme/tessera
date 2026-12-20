@@ -7,7 +7,8 @@ mod contract;
 pub mod indexed;
 mod inference;
 pub use inference::spec::{
-    Discovery, Kept, Learned, Library, RankCost, Repair, SearchStats, Specification, Synthesis,
+    Claim, ClaimStatus, Discovery, EvidenceScope, ImplementationClaims, Kept, Learned, Library,
+    RankCost, Repair, SearchBounds, SearchStats, Specification, SpecificationClaims, Synthesis,
     learn, refinement, repair, report_header, specification, synthesize,
 };
 pub use inference::{Analysis, Safety, Suggestions};

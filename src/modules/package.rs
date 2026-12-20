@@ -124,6 +124,24 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Workspace {
+    pub(super) fn standalone(entry: PathBuf, root: PathBuf) -> Self {
+        let package = Package {
+            name: "standalone".into(),
+            version: None,
+            edition: super::EDITION.into(),
+            source: root.clone(),
+            library: None,
+            main: None,
+            dependencies: BTreeMap::new(),
+        };
+        Self {
+            lock_changes: vec![],
+            entry,
+            root: root.clone(),
+            packages: BTreeMap::from([(root, package)]),
+        }
+    }
+
     pub fn owns_file(input: &Path) -> Result<bool, String> {
         let file = canonical(input)?;
         let owning = owner(file.parent().ok_or("missing parent directory")?)?;
@@ -158,21 +176,7 @@ impl Workspace {
                 ));
             }
             validate_standalone_name(&path)?;
-            let package = Package {
-                name: "standalone".into(),
-                version: None,
-                edition: super::EDITION.into(),
-                source: dir.to_owned(),
-                library: None,
-                main: None,
-                dependencies: BTreeMap::new(),
-            };
-            return Ok(Self {
-                lock_changes: vec![],
-                entry: path.clone(),
-                root: dir.to_owned(),
-                packages: BTreeMap::from([(dir.to_owned(), package)]),
-            });
+            return Ok(Self::standalone(path.clone(), dir.to_owned()));
         };
         let mut packages = BTreeMap::new();
         let mut resolution = Resolution::new(root, options)?;

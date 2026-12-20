@@ -64,25 +64,18 @@ impl Metric {
 
     // Execute the declared formula independently of the program's slots.
     // Checked integer folds are ordered, including overflow before cancellation.
-    fn accepts(self, xs: &[i64], value: &Value) -> bool {
+    pub(crate) fn result(self, xs: &[i64]) -> Option<Value> {
         let sum = || xs.iter().copied().try_fold(0i64, i64::checked_add);
-        match (self, value) {
-            (Self::Count, Value::Int(y)) => *y == xs.len() as i64,
-            (Self::Sum, Value::Int(y)) => sum() == Some(*y),
-            (Self::Distance, Value::Int(y)) => crate::indexed::distance(xs).ok() == Some(*y),
-            (Self::Product, Value::Int(y)) => {
-                xs.iter().copied().try_fold(1i64, i64::checked_mul) == Some(*y)
-            }
-            (Self::Energy, Value::Int(y)) => {
-                xs.iter()
-                    .try_fold(0i64, |s, &x| s.checked_add(x.checked_mul(x)?))
-                    == Some(*y)
-            }
-            (Self::Mean | Self::Variance, Value::Real(y)) if !xs.is_empty() => {
-                let Some(total) = sum() else {
-                    return false;
-                };
-                let mean = total as f64 / xs.len() as f64;
+        let integer = match self {
+            Self::Count => xs.len() as i64,
+            Self::Sum => sum()?,
+            Self::Distance => crate::indexed::distance(xs).ok()?,
+            Self::Product => xs.iter().copied().try_fold(1i64, i64::checked_mul)?,
+            Self::Energy => xs
+                .iter()
+                .try_fold(0i64, |s, &x| s.checked_add(x.checked_mul(x)?))?,
+            Self::Mean | Self::Variance if !xs.is_empty() => {
+                let mean = sum()? as f64 / xs.len() as f64;
                 let expected = if self == Self::Mean {
                     mean
                 } else {
@@ -91,13 +84,25 @@ impl Metric {
                         s + d * d
                     }) / xs.len() as f64
                 };
-                expected.is_finite() && y.to_bits() == expected.to_bits()
+                return expected.is_finite().then_some(Value::Real(expected));
             }
-            _ => false,
+            _ => return None,
+        };
+        Some(Value::Int(integer))
+    }
+
+    fn accepts(self, xs: &[i64], value: &Value) -> bool {
+        match (self.result(xs), value) {
+            (Some(Value::Real(expected)), Value::Real(actual)) => {
+                expected.to_bits() == actual.to_bits()
+            }
+            (Some(expected), _) => &expected == value,
+            (None, _) => false,
         }
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Clause {
     pub output: Option<String>,
     pub slot: usize,
@@ -382,12 +387,17 @@ impl Graph {
     pub(crate) fn admitted_cases(
         &self,
     ) -> impl Iterator<Item = (Vec<i64>, Result<Vec<Value>, String>)> {
-        crate::check::failure_inputs()
-            .filter(|xs| self.admit(xs).is_ok())
-            .map(|xs| {
-                let result = self.body(xs.clone(), false);
-                (xs, result)
-            })
+        self.admitted_cases_from(crate::check::failure_inputs())
+    }
+
+    pub(crate) fn admitted_cases_from(
+        &self,
+        inputs: impl Iterator<Item = Vec<i64>>,
+    ) -> impl Iterator<Item = (Vec<i64>, Result<Vec<Value>, String>)> {
+        inputs.filter(|xs| self.admit(xs).is_ok()).map(|xs| {
+            let result = self.body(xs.clone(), false);
+            (xs, result)
+        })
     }
 
     pub(crate) fn search_promises(&self, mut pending: Vec<&Clause>, report: &mut Vec<String>) {
