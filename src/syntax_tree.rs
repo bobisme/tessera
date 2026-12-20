@@ -103,7 +103,10 @@ impl Tree<'_> {
 
 /// Parse a snapshot, keeping any declarations that follow malformed ones.
 pub fn parse(text: &str) -> Tree<'_> {
-    let scan = source::scan(text);
+    parse_scanned(text, source::scan(text))
+}
+
+pub(crate) fn parse_scanned(text: &str, scan: source::Scan) -> Tree<'_> {
     let (trivia, tokens): (Vec<_>, Vec<_>) = scan
         .tokens
         .into_iter()
@@ -132,7 +135,7 @@ pub fn parse(text: &str) -> Tree<'_> {
 
 // Some scanner versions split ASCII operators. Combine only contiguous symbol
 // tokens so this also works with a scanner that already emits whole operators.
-fn compound_symbols(text: &str, tokens: Vec<Token>) -> Vec<Token> {
+pub(crate) fn compound_symbols(text: &str, tokens: Vec<Token>) -> Vec<Token> {
     let mut tokens = tokens.into_iter().peekable();
     let mut out = Vec::new();
     while let Some(mut token) = tokens.next() {
@@ -266,19 +269,29 @@ impl Parser<'_> {
     }
 
     fn error(&self, message: impl Into<String>) -> Problem {
-        let at = if self.pos < self.end {
-            self.tokens[self.pos].span.start
+        if self.pos < self.end {
+            self.token_problem(self.pos, message)
         } else if self.pos > 0 {
-            self.tokens[self.pos - 1].span.end
+            self.at(self.tokens[self.pos - 1].span.end, message)
         } else {
-            0
-        };
-        self.at(at, message)
+            self.at(0, message)
+        }
     }
 
     fn report(&mut self, index: usize, message: impl Into<String>) {
-        let problem = self.at(self.tokens[index].span.start, message);
+        let problem = self.token_problem(index, message);
         self.tree.problems.push(problem);
+    }
+
+    fn token_problem(&self, index: usize, message: impl Into<String>) -> Problem {
+        let span = &self.tokens[index].span;
+        let mut problem = self.at(span.start, message);
+        if let Some((first, _)) = self.tree.source[span.clone()].split_once('\n') {
+            problem.end = span.start + first.strip_suffix('\r').unwrap_or(first).len();
+        } else {
+            problem.end = span.end;
+        }
+        problem
     }
 
     fn expect(&mut self, word: &str) -> Parsed {

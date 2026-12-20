@@ -11,8 +11,8 @@
 //! they are only trimmed and have runs of blanks collapsed. Comment text is
 //! kept verbatim.
 
-const OPENERS: [&str; 3] = ["(", "[", "⟨"];
-const CLOSERS: [&str; 3] = [")", "]", "⟩"];
+const OPENERS: [&str; 4] = ["(", "[", "⟨", "{"];
+const CLOSERS: [&str; 4] = [")", "]", "⟩", "}"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -31,7 +31,26 @@ struct Line<'a> {
     tokens: Vec<(&'a str, bool)>,
     /// Trailing or whole-line comment, starting at `#`.
     comment: Option<&'a str>,
-    code: &'a str,
+    indent: usize,
+}
+
+impl PartialEq for Line<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        let margin_matters =
+            has_arrow(&self.tokens) || self.comment.is_some_and(|text| text.starts_with("##"));
+        self.kind == other.kind
+            && self.comment == other.comment
+            && (!margin_matters || self.flush == other.flush)
+            && self.tokens.len() == other.tokens.len()
+            && self
+                .tokens
+                .iter()
+                .zip(&other.tokens)
+                .all(|(&(a, a_gap), &(b, b_gap))| {
+                    // Contract readers still use word boundaries.
+                    a == b && (self.kind != Kind::Contract || a_gap == b_gap)
+                })
+    }
 }
 
 fn word(t: &str) -> bool {
@@ -54,82 +73,126 @@ fn signature(tokens: &[(&str, bool)]) -> bool {
     tokens.len() >= 2 && word(tokens[0].0) && tokens[1].0 == ":"
 }
 
-fn classify(raw: &str) -> Line<'_> {
+fn lines<'a>(source: &'a str, tokens: &[crate::source::Token]) -> Vec<Line<'a>> {
     use crate::source::Kind::{Comment, Doc};
-    let mut code = raw;
-    let mut comment = None;
-    let mut tokens = vec![];
-    let mut prev_end = 0;
-    for t in crate::source::scan(raw).tokens {
-        if matches!(t.kind, Comment | Doc) {
-            code = &raw[..t.span.start];
-            comment = Some(raw[t.span.start..].trim_end());
-            break;
+    let mut lines = vec![];
+    let mut tokens = tokens.iter().peekable();
+    let mut last_literal_row = None;
+    for (row, raw) in source.lines().enumerate() {
+        if last_literal_row.is_some_and(|last| row <= last) {
+            continue;
         }
-        let spaced = !tokens.is_empty() && t.span.start != prev_end;
-        prev_end = t.span.end;
-        tokens.push((&raw[t.span], spaced));
-    }
-    let flush = !raw.starts_with(char::is_whitespace);
-    let kind = if tokens.is_empty() {
-        if comment.is_some() {
-            Kind::Comment
+        let mut comment = None;
+        let mut words = vec![];
+        let mut prev_end = 0;
+        while let Some(t) = tokens.next_if(|t| t.line == row) {
+            let text = &source[t.span.clone()];
+            if matches!(t.kind, Comment | Doc) {
+                comment = Some(text);
+            } else {
+                let spaced = !words.is_empty() && t.span.start != prev_end;
+                prev_end = t.span.end;
+                words.push((text, spaced));
+                if t.kind == crate::source::Kind::Text && text.starts_with("\"\"\"") {
+                    last_literal_row = Some(row + text.matches('\n').count());
+                }
+            }
+        }
+        let kind = if words.is_empty() {
+            if comment.is_some() {
+                Kind::Comment
+            } else {
+                Kind::Blank
+            }
+        } else if contract(&words) {
+            Kind::Contract
         } else {
-            Kind::Blank
-        }
-    } else if contract(&tokens) {
-        Kind::Contract
-    } else {
-        Kind::Code
-    };
-    Line {
-        kind,
-        flush,
-        tokens,
-        comment,
-        code,
+            Kind::Code
+        };
+        let indent = raw.len() - raw.trim_start().len();
+        lines.push(Line {
+            kind,
+            flush: indent == 0,
+            tokens: words,
+            comment,
+            indent,
+        });
     }
+    lines
 }
 
-// Block structure in module syntax is significant even outside brackets.
-// Validate first, then normalize each indentation level without moving lines.
-fn module_layout(source: &str, lines: &[Line<'_>]) -> Result<Option<Vec<usize>>, String> {
-    if !crate::modules::has_interface(source) {
-        return Ok(None);
-    }
-    crate::modules::parse("<source>", source)?;
+// Normalize suites without letting continuation rows inside delimiters
+// introduce or close an indentation level.
+fn suite_layout(lines: &[Line<'_>]) -> Vec<usize> {
     let mut levels = vec![0];
     let mut layout = vec![0; lines.len()];
+    let mut depth = 0usize;
+    let mut base = 0;
     for (i, line) in lines.iter().enumerate() {
         if matches!(line.kind, Kind::Blank | Kind::Comment) {
             continue;
         }
-        let column = line.code.len() - line.code.trim_start().len();
-        while levels.last().is_some_and(|&n| n > column) {
-            levels.pop();
+        if depth == 0 {
+            let column = line.indent;
+            while levels.last().is_some_and(|&n| n > column) {
+                levels.pop();
+            }
+            if levels.last() != Some(&column) {
+                levels.push(column);
+            }
+            base = (levels.len() - 1) * 2;
         }
-        if levels.last() != Some(&column) {
-            levels.push(column);
-        }
-        layout[i] = (levels.len() - 1) * 2;
+        let leading = line
+            .tokens
+            .iter()
+            .take_while(|(t, _)| CLOSERS.contains(t))
+            .count();
+        layout[i] = base + 2 * depth.saturating_sub(leading);
+        depth = delimiter_depth(depth, &line.tokens);
     }
-    Ok(Some(layout))
+    layout
 }
 
-/// Format a whole file. Invalid module layouts are rejected before rewriting.
+fn delimiter_depth(mut depth: usize, tokens: &[(&str, bool)]) -> usize {
+    for (t, _) in tokens {
+        if OPENERS.contains(t) {
+            depth += 1;
+        } else if CLOSERS.contains(t) {
+            depth = depth.saturating_sub(1);
+        }
+    }
+    depth
+}
+
+/// Format a whole file, returning an error if the rewrite cannot be verified.
 pub fn format(source: &str) -> Result<String, String> {
     let scanned = crate::source::scan(source);
     crate::source::check(&scanned)?;
-    // Reindenting a multiline block changes its literal token and can change
-    // its contents. The line-based layout engine cannot handle that yet.
-    if scanned.tokens.iter().any(|t| {
-        t.kind == crate::source::Kind::Text && source[t.span.clone()].starts_with("\"\"\"")
-    }) {
-        return Err("formatting multiline text blocks is not supported yet".into());
+    crate::source::split(source)?;
+    let tokens = crate::syntax_tree::compound_symbols(source, scanned.tokens.clone());
+    let lines = lines(source, &tokens);
+    let original = crate::syntax_tree::parse_scanned(source, scanned);
+    let layout = original.problems.is_empty().then(|| suite_layout(&lines));
+    let out = render(source, &lines, layout.as_deref());
+    let formatted_scan = crate::source::scan(&out);
+    crate::source::check(&formatted_scan)?;
+    crate::source::split(&out)?;
+    let formatted_tokens =
+        crate::syntax_tree::compound_symbols(&out, formatted_scan.tokens.clone());
+    let formatted_lines = self::lines(&out, &formatted_tokens);
+    let formatted = crate::syntax_tree::parse_scanned(&out, formatted_scan);
+    verify(&original, &formatted, &lines, &formatted_lines)?;
+    let formatted_layout = formatted
+        .problems
+        .is_empty()
+        .then(|| suite_layout(&formatted_lines));
+    if render(&out, &formatted_lines, formatted_layout.as_deref()) != out {
+        return Err("formatter output is not stable; file left unchanged".into());
     }
-    let lines: Vec<Line> = source.lines().map(classify).collect();
-    let layout = module_layout(source, &lines)?;
+    Ok(out)
+}
 
+fn render(source: &str, lines: &[Line<'_>], layout: Option<&[usize]>) -> String {
     // A code line starts a top-level item when it is flush with the margin
     // and defines something or declares a type. Everything else continues
     // the current item and is indented by its bracket depth.
@@ -140,7 +203,10 @@ pub fn format(source: &str) -> Result<String, String> {
             if l.kind != Kind::Code || !l.flush {
                 return false;
             }
-            if layout.is_some() || has_arrow(&l.tokens) {
+            if let Some(layout) = layout {
+                return layout[i] == 0;
+            }
+            if has_arrow(&l.tokens) {
                 return true;
             }
             signature(&l.tokens)
@@ -187,7 +253,7 @@ pub fn format(source: &str) -> Result<String, String> {
             Kind::Blank => rendered.push((String::new(), None, Kind::Blank)),
             Kind::Comment => rendered.push((String::new(), l.comment, Kind::Comment)),
             Kind::Contract => rendered.push((
-                " ".repeat(layout.as_ref().map_or(0, |v| v[i]))
+                " ".repeat(layout.map_or(0, |v| v[i]))
                     + &l.tokens
                         .iter()
                         .fold(String::new(), |mut text, &(token, spaced)| {
@@ -214,30 +280,28 @@ pub fn format(source: &str) -> Result<String, String> {
                         .count();
                     2 * (1 + depth.saturating_sub(leading))
                 };
-                for (t, _) in &l.tokens {
-                    if OPENERS.contains(t) {
-                        depth += 1;
-                    } else if CLOSERS.contains(t) {
-                        depth = depth.saturating_sub(1);
-                    }
-                }
+                depth = delimiter_depth(depth, &l.tokens);
                 let text = " ".repeat(indent) + &space(i, &l.tokens, &loose, top(i));
                 rendered.push((text, l.comment, Kind::Code));
             }
         }
     }
 
-    // Comment-only lines take the indentation of the code they introduce.
-    // Documentation always sits at the margin.
+    // Comment-only lines take the indentation of the code they introduce
+    // unless that would turn a comment into documentation.
     let mut next_indent = 0;
-    for (text, comment, kind) in rendered.iter_mut().rev() {
+    for (i, (text, comment, kind)) in rendered.iter_mut().enumerate().rev() {
         match kind {
             Kind::Code | Kind::Contract => {
                 next_indent = text.len() - text.trim_start().len();
             }
             Kind::Comment => {
                 let c = comment.unwrap();
-                let indent = if c.starts_with("##") { 0 } else { next_indent };
+                let indent = if c.starts_with("##") {
+                    lines[i].indent
+                } else {
+                    next_indent
+                };
                 *text = " ".repeat(indent) + c;
                 *comment = None;
             }
@@ -286,11 +350,7 @@ pub fn format(source: &str) -> Result<String, String> {
         out.push('\n');
     }
 
-    verify(source, &out)?;
-    if layout.is_some() {
-        crate::modules::parse("<formatted>", &out)?;
-    }
-    Ok(out)
+    out
 }
 
 /// Lay out one line's tokens with canonical spacing.
@@ -322,6 +382,9 @@ fn space(
         let Some(a) = prev else {
             out.push_str(t);
             prev = Some(t);
+            if t == "[" {
+                brackets = 1;
+            }
             unary_prev = matches!(t, "-" | "−");
             if t == "∑" {
                 index_list = true;
@@ -348,7 +411,10 @@ fn space(
             loose.contains(&(line, k))
         } else if a == "⟨" {
             loose.contains(&(line, k - 1))
-        } else if matches!(t, "," | ")" | "]" | "²" | ".") || matches!(a, "(" | "." | "↑") {
+        } else if matches!(t, "," | ")" | "]" | "²" | ".")
+            || (t == "?" && a != "←")
+            || matches!(a, "(" | "." | "↑")
+        {
             false
         } else if unary_prev {
             false
@@ -382,41 +448,41 @@ fn space(
 
 /// The formatted text must tokenize identically line for line, keep every
 /// comment, and keep the margin status of every `←` line.
-fn verify(before: &str, after: &str) -> Result<(), String> {
-    let shape = |s: &str| -> Vec<(Vec<String>, Option<String>, Option<bool>)> {
-        s.lines()
-            .map(classify)
-            .filter(|l| l.kind != Kind::Blank)
-            .map(|l| {
-                // Contract parsers still use word boundaries. Preserve whether
-                // each contract token had a separating space, too.
-                let tokens = l
-                    .tokens
-                    .iter()
-                    .map(|(t, spaced)| {
-                        if l.kind == Kind::Contract && *spaced {
-                            format!(" {t}")
-                        } else {
-                            (*t).to_owned()
-                        }
-                    })
-                    .collect();
-                let margin = has_arrow(&l.tokens).then_some(l.flush);
-                (tokens, l.comment.map(str::to_owned), margin)
-            })
-            .collect()
+fn verify(
+    original: &crate::syntax_tree::Tree<'_>,
+    formatted: &crate::syntax_tree::Tree<'_>,
+    before: &[Line<'_>],
+    after: &[Line<'_>],
+) -> Result<(), String> {
+    let mismatch = "formatter output is not equivalent; file left unchanged";
+    crate::modules::verify_test_layout(original.source, formatted.source)?;
+    if !before
+        .iter()
+        .filter(|l| l.kind != Kind::Blank)
+        .eq(after.iter().filter(|l| l.kind != Kind::Blank))
+    {
+        return Err(mismatch.into());
+    }
+    let equivalent = if original.problems.is_empty() {
+        original.equivalent(formatted) && original.documentation == formatted.documentation
+    } else {
+        // Legacy flat contracts, separate signatures and indexed forms have
+        // executable frontends with grammar outside the shared tree.
+        let before = original.source;
+        let after = formatted.source;
+        if let Ok(graph) = crate::parse(before) {
+            crate::parse(after).is_ok_and(|other| graph.plan(false) == other.plan(false))
+        } else if let Ok(program) = crate::composite::Program::parse(before) {
+            crate::composite::Program::parse(after)
+                .is_ok_and(|other| program.explain() == other.explain())
+        } else if let Ok(types) = crate::types::describe(before) {
+            crate::types::describe(after).is_ok_and(|other| types == other)
+        } else {
+            return Err(original.problems[0].to_string());
+        }
     };
-    let original = crate::syntax_tree::parse(before);
-    // Some executable legacy forms are outside the shared tree's grammar.
-    // Keep the line-level check for those forms as well.
-    let tree_changed = original.problems.is_empty() && {
-        let formatted = crate::syntax_tree::parse(after);
-        !original.equivalent(&formatted) || original.documentation != formatted.documentation
-    };
-    if shape(before) != shape(after) || tree_changed {
-        return Err(
-            "internal formatter error: output is not equivalent; file left unchanged".into(),
-        );
+    if !equivalent {
+        return Err(mismatch.into());
     }
     Ok(())
 }
@@ -424,6 +490,16 @@ fn verify(before: &str, after: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::format;
+
+    fn verify(before: &str, after: &str) -> Result<(), String> {
+        let lines = |text| crate::source::scan(text).tokens;
+        super::verify(
+            &crate::syntax_tree::parse(before),
+            &crate::syntax_tree::parse(after),
+            &super::lines(before, &lines(before)),
+            &super::lines(after, &lines(after)),
+        )
+    }
 
     #[test]
     fn spacing() {
@@ -462,8 +538,8 @@ mod tests {
 
     #[test]
     fn layout() {
-        let src = "\n\n## Doc.\n   requires   input  nonempty  # why\nf(xs) ←\n      y ← xs → positive   # keep\n # about the record\n ⟨ a: y\n b: sum y # total\n            ⟩\n\n\n\ng ← f\n\n";
-        let want = "## Doc.\nrequires input nonempty  # why\nf(xs) ←\n  y ← xs → positive  # keep\n  # about the record\n  ⟨ a: y\n    b: sum y  # total\n  ⟩\n\ng ← f\n";
+        let src = "\n\n## Doc.\nrequires   input  nonempty  # why\nf(xs) ←\n      y ← xs → positive   # keep\n\n\n # about the record\n ⟨ a: y\n b: sum y # total\n            ⟩\n\n\n";
+        let want = "## Doc.\nrequires input nonempty  # why\nf(xs) ←\n  y ← xs → positive  # keep\n\n  # about the record\n  ⟨ a: y\n    b: sum y  # total\n  ⟩\n";
         assert_eq!(format(src).unwrap(), want);
         assert_eq!(format(want).unwrap(), want);
     }
@@ -474,20 +550,148 @@ mod tests {
         let once = format(input).unwrap();
         assert_eq!(once, "## Example.\npub f(xs)\n  ←\n    xs\n      → sum\n");
         assert_eq!(format(&once).unwrap(), once);
-        assert!(super::verify(input, &once.replace("      →", "    →")).is_err());
+        assert!(verify(input, &once.replace("      →", "    →")).is_err());
+    }
+
+    #[test]
+    fn delimiter_continuations_do_not_reset_suite_indentation() {
+        let input = concat!(
+            "pub process(xs)\n",
+            "   : Vec Int n → Int\n",
+            "   effects\n",
+            "      read\n",
+            "   spec\n",
+            "      requires n>0\n",
+            "   ←\n",
+            "      count←\n",
+            "         length(\n",
+            "xs)\n",
+            "            → abs\n",
+            "      count\n",
+        );
+        let output = format(input).unwrap();
+        assert_eq!(
+            output,
+            concat!(
+                "pub process(xs)\n",
+                "  : Vec Int n → Int\n",
+                "  effects\n",
+                "    read\n",
+                "  spec\n",
+                "    requires n>0\n",
+                "  ←\n",
+                "    count ←\n",
+                "      length(\n",
+                "        xs)\n",
+                "        → abs\n",
+                "    count\n",
+            )
+        );
+        assert_eq!(format(&output).unwrap(), output);
+    }
+
+    #[test]
+    fn preserves_comment_and_literal_bytes() {
+        let input = concat!(
+            "## Documented. \t\r\n",
+            "# Between docs and declaration.  \r\n",
+            "pub text\r\n",
+            "   ←\r\n",
+            "      \"\"\"  \r\n",
+            "    # literal text  \r\n",
+            "\r\n",
+            "    ## still literal\r\n",
+            "    \"\"\"\r\n",
+            "single←\"a#b\\n\\u{3bb}\" # a comment \t\r\n",
+            "rune←'\\u{3bb}'\r\n",
+            "interpolate(x)←f\"{{cost}} {x.amount} #\"\r\n",
+        );
+        let output = format(input).unwrap();
+        assert!(
+            output.contains("pub text\n  ←\n    \"\"\"  \r\n"),
+            "{output}"
+        );
+        assert!(output.contains("single ← \"a#b\\n\\u{3bb}\"  # a comment \t\n"));
+        let before = crate::syntax_tree::parse(input);
+        let after = crate::syntax_tree::parse(&output);
+        assert!(before.equivalent(&after), "{:?}", after.problems);
+        assert_eq!(before.documentation, after.documentation);
+        let bytes = |tree: &crate::syntax_tree::Tree<'_>| {
+            tree.trivia
+                .iter()
+                .map(|t| tree.source[t.span.clone()].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bytes(&before), bytes(&after));
+        assert_eq!(format(&output).unwrap(), output);
+    }
+
+    #[test]
+    fn ordered_expressions_are_kept_as_written() {
+        let src = concat!(
+            "pipe←input()→stage(argument())\n",
+            "call←stage(argument(),input())\n",
+            "check(x)←1<=x<0x1_0&&checkText(x)?\n",
+        );
+        let output = format(src).unwrap();
+        assert_eq!(
+            output,
+            concat!(
+                "pipe ← input() → stage(argument())\n",
+                "call ← stage(argument(), input())\n",
+                "check(x) ← 1 <= x < 0x1_0 && checkText(x)?\n",
+            )
+        );
+        assert!(crate::syntax_tree::parse(src).equivalent(&crate::syntax_tree::parse(&output)));
+        assert!(
+            verify(
+                src,
+                &output.replace("input() → stage(argument())", "stage(argument(), input())")
+            )
+            .is_err()
+        );
+        assert_eq!(format(&output).unwrap(), output);
+    }
+
+    #[test]
+    fn native_test_rows_must_remain_discoverable() {
+        let src = "total(xs)←sum xs\ntest total\n    \"a#b\": [1, 2] ⇒ 3\n";
+        let once = format(src).unwrap();
+        assert_eq!(format(&once).unwrap(), once);
+        assert!(once.contains("\"a#b\": [1,2] ⇒ 3"));
+        assert!(format("total(xs) ← sum xs\ntest total\n    [1,2] ⇒\n").is_err());
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_incomplete_source() {
+        for source in [
+            "broken←apply(\nnext←1\n",
+            "broken ←\r\n  \"\"\"\r\nnext←1\r\n",
+            "## Detached.\n\nnext←1\n",
+            "pub broken(x)\n  : Int → Int\n   ← x\n",
+        ] {
+            assert!(format(source).is_err(), "{source}");
+        }
     }
 
     #[test]
     fn examples_are_stable_and_equivalent() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/examples");
-        for entry in std::fs::read_dir(dir)
-            .unwrap()
-            .chain(std::fs::read_dir(format!("{dir}/specs")).unwrap())
-        {
-            let path = entry.unwrap().path();
-            if !matches!(path.extension().and_then(|e| e.to_str()), Some("tes")) {
-                continue;
+        fn files(dir: &std::path::Path, paths: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    files(&path, paths);
+                } else if path.extension().is_some_and(|ext| ext == "tes") {
+                    paths.push(path);
+                }
             }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut paths = vec![];
+        for dir in ["examples", "corpus", "stdlib"] {
+            files(&root.join(dir), &mut paths);
+        }
+        for path in paths {
             let src = std::fs::read_to_string(&path).unwrap();
             let once = format(&src).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             if crate::modules::has_interface(&src) {

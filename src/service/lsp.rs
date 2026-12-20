@@ -105,13 +105,17 @@ pub struct Server {
     pub exit: Option<ExitCode>,
 }
 
-fn issue(source: &str, message: String, severity: u8) -> Value {
-    let line = message
+fn reported_line(message: &str) -> Option<usize> {
+    message
         .strip_prefix("line ")
         .and_then(|s| s.split_once(':'))
         .and_then(|(n, _)| n.parse::<usize>().ok())
-        .unwrap_or(1)
-        .saturating_sub(1)
+        .and_then(|line| line.checked_sub(1))
+}
+
+fn issue(source: &str, message: String, severity: u8) -> Value {
+    let line = reported_line(&message)
+        .unwrap_or(0)
         .min(source.lines().count().saturating_sub(1));
     let end = source
         .lines()
@@ -146,13 +150,29 @@ fn range(source: &str, span: tessera::names::Span) -> Value {
         "end":{"line":span.line,"character":units(span.end)}})
 }
 
-fn lexical_diagnostic(source: &str, p: &tessera::source::Problem) -> Value {
+fn source_diagnostic(source: &str, p: &tessera::source::Problem) -> Value {
     let span = tessera::names::Span {
         line: p.line,
         start: p.column,
         end: p.column + p.end - p.at,
     };
     json!({"range":range(source, span),"severity":1,"source":"tessera","message":p.message})
+}
+
+fn parse_diagnostics(source: &str, message: String, issues: &mut Vec<Value>) {
+    let tree = tessera::syntax_tree::parse(source);
+    // Legacy frontends can accept syntax the shared tree does not model, such
+    // as a separate signature. Preserve a backend error on a different line.
+    let line = reported_line(&message);
+    if !tree
+        .problems
+        .iter()
+        .any(|p| line.is_none_or(|l| p.line == l))
+    {
+        issues.push(issue(source, message, 1));
+    } else {
+        issues.extend(tree.problems.iter().map(|p| source_diagnostic(source, p)));
+    }
 }
 
 fn normalization_actions(doc: &Document, uri: &str, requested: &Value) -> Result<Vec<Value>> {
@@ -171,7 +191,7 @@ fn normalization_actions(doc: &Document, uri: &str, requested: &Value) -> Result
                 start < problem.end && (problem.at < end || start == end && problem.at == start)
             })
         {
-            let diagnostic = lexical_diagnostic(&doc.source, &problem);
+            let diagnostic = source_diagnostic(&doc.source, &problem);
             actions.push(json!({
                 "title":format!("Replace identifier with '{replacement}'"),
                 "kind":"quickfix","diagnostics":[diagnostic],
@@ -236,7 +256,7 @@ impl Server {
         // Lexical problems point at the exact opener or character.
         let scanned = tessera::source::scan(&doc.source);
         for p in &scanned.problems {
-            issues.push(lexical_diagnostic(&doc.source, p));
+            issues.push(source_diagnostic(&doc.source, p));
         }
         if !scanned.problems.is_empty() {
             self.docs.insert(uri.into(), doc);
@@ -259,7 +279,7 @@ impl Server {
         let code = match tessera::source::strip(&doc.source) {
             Ok(code) => code,
             Err(e) => {
-                issues.push(issue(&doc.source, e, 1));
+                parse_diagnostics(&doc.source, e, &mut issues);
                 self.docs.insert(uri.into(), doc);
                 return diagnostics(uri, version, issues);
             }
@@ -267,7 +287,23 @@ impl Server {
         match frontend(&code) {
             Frontend::Graph => {}
             Frontend::Module => {
-                if let Ok(module) = tessera::modules::parse_edition(uri, &doc.source, edition) {
+                let module = tessera::modules::parse_edition(uri, &doc.source, edition);
+                // A module header can parse while its body is still being
+                // typed. The shared tree reports insertion points for missing
+                // syntax without requiring the body to be executable.
+                let tree = tessera::syntax_tree::parse(&doc.source);
+                let syntax: Vec<_> = tree
+                    .problems
+                    .iter()
+                    .filter(|p| module.is_err() || p.at == p.end)
+                    .map(|p| source_diagnostic(&doc.source, p))
+                    .collect();
+                if !syntax.is_empty() {
+                    issues.extend(syntax);
+                    self.docs.insert(uri.into(), doc);
+                    return diagnostics(uri, version, issues);
+                }
+                if let Ok(module) = module {
                     let mut summaries = Vec::new();
                     for def in module
                         .definitions
@@ -311,7 +347,7 @@ impl Server {
                         doc.summary = Some(types(&code).unwrap_or_default());
                         doc.bindings = tessera::types::bindings(&code).unwrap_or_default();
                     }
-                    Err(e) => issues.push(issue(&doc.source, e, 1)),
+                    Err(e) => parse_diagnostics(&doc.source, e, &mut issues),
                 }
                 self.docs.insert(uri.into(), doc);
                 return diagnostics(uri, version, issues);
@@ -341,7 +377,7 @@ impl Server {
                     let _ = self.engine.forget(old);
                 }
             }
-            Err(err) => issues.push(issue(&doc.source, err.1, 1)),
+            Err(err) => parse_diagnostics(&doc.source, err.1, &mut issues),
         }
         self.docs.insert(uri.into(), doc);
         diagnostics(uri, version, issues)
@@ -554,11 +590,10 @@ impl Server {
                 Ok(json!({"contents":{"kind":"plaintext","value":format!("{note}{body}")}}))
             }
             "textDocument/formatting" if !notification => {
-                // Formatting is whitespace-only, so it works on buffers that
-                // do not parse yet. Replace the whole document in one edit.
                 let doc = self.document(text(item, "uri")?)?;
-                let formatted =
-                    tessera::format::format(&doc.source).map_err(|e| Error(-32603, e))?;
+                let Ok(formatted) = tessera::format::format(&doc.source) else {
+                    return Ok(json!([]));
+                };
                 if formatted == doc.source {
                     return Ok(json!([]));
                 }

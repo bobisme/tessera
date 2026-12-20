@@ -2186,3 +2186,7 @@
 1797730892146657	tessera-dni	itc:AQ		item.move	bn-3i6h	{"state":"doing"}	blake3:rjXgATOGd3GMny-wk90igXcXUfs5cVHLd9EGOaWRjRQ
 1797730892150613	tessera-dni	itc:AQ		item.assign	bn-3i6h	{"action":"assign","agent":"tessera-dni"}	blake3:BtUAsW64Jiwff0e07toDX9uXqaJHXymGHyBCchSOsYY
 1797731110479478	tessera-dni	itc:AQ		item.move	bn-3i6h	{"reason":"Compiled fixed-shape relative constraints with checked extremal arrays, Lean feasibility and uniqueness, exhaustive small graphs and mutation rejection.","state":"done"}	blake3:P_F0uLlss_PaQmGA7FFq-3gqewPma4dXjO36ssDwdzI
+1797730659836806	tessera-i5b/sub-ud2	itc:AQ		item.move	bn-19e6	{"state":"doing"}	blake3:uYg00VMhSS4r0QJU-b9rjVGKYmQEfYXaRstSUE4CwGk
+1797730659840889	tessera-i5b/sub-ud2	itc:AQ		item.assign	bn-19e6	{"action":"assign","agent":"tessera-i5b/sub-ud2"}	blake3:2cEqIHLtbUZgIjmrPPC2HZccuRv08ZTqdjwkLrLUFZg
+1797731283212636	tessera-i5b	itc:AQ		item.move	bn-19e6	{"reason":"Verified idempotence and tree checks over examples, corpus and embedded sources. Added native discovery checks to preserve row IDs and refuse incomplete tables. 99 focused tests and strict Clippy passed.","state":"done"}	blake3:r-Q_B16fIBscRCSVb2EVlAVJCWHh3FG4o2QLGyElApQ
+1797731283228831	tessera-i5b	itc:AQ		item.move	bn-1rnz	{"reason":"auto-completed: all children of bn-1rnz are done","state":"done"}	blake3:DSSWiwXeTzviHuQXaPXxVQXIzAr53hwveQUBCGNg6Z8

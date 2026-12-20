@@ -762,11 +762,13 @@ tessera fmt - < src.tes                      # stdin to stdout
 
 The formatter changes whitespace only. It puts single spaces around `←`, `→` and binary operators and after commas. Brackets, indexing, `einsum` subscripts, `∑i,j` index lists, `↑3`, `⊕⧻`, `²` and field access stay tight. Local bindings get two spaces of indentation, plus two more for each bracket still open from an earlier line. A record that spans lines is written `⟨ a: …` through `… ⟩`; a one-line record stays tight. Whether a name and its opening parenthesis are separated (`sum (x²)` or `abs(x)`) is kept as written. Trailing comments on consecutive lines align, and runs of blank lines collapse to one.
 
-Contract clauses are only trimmed, with runs of blanks collapsed, because several contract readers compare words. The formatter checks that its output has the same tokens on the same lines, the same comments and the same definition and binding lines as the input. If any of that differs it leaves the file unchanged and reports an error. `tessera lsp` offers the same formatting to editors, including for buffers that do not parse yet.
+Contract clauses are only trimmed, with runs of blanks collapsed, because several contract readers compare words. The formatter checks that tokens stay on their original code lines, the syntax tree and documentation attachments are equivalent, and a second pass produces identical bytes. For older executable forms outside the shared tree's grammar, it checks the result with the legacy readers as well. If it cannot verify a rewrite, `tessera fmt` reports an error and leaves that file unchanged; editor formatting returns no edits.
 
-The formatter preserves each single-line literal's spelling, including
-escapes and spaces inside it. It reports an error for multiline text blocks
-rather than rewriting their indentation.
+Comments keep their text, including trailing spaces. Literals keep their
+exact spelling, including escapes, spaces and line endings inside a
+multiline text block. The formatter can move a block's opening delimiter
+to the suite's indentation; its contents and closing indentation stay as
+written.
 
 ## Rename a name
 
@@ -780,6 +782,10 @@ Rename works on definitions, parameters, local bindings and `∑` index variable
 In module files, rename also covers names bound by `use`, shape variables a signature introduces (`: Vec Real n`, also visible in `spec` clauses), `type` names and constructors, `x ↦ …` lambda parameters, `match` arm bindings and `property` generators. Names inside strings and runes are left alone; names inside `f"{…}"` interpolations are renamed. Renaming a name imported without an alias adds one, so `use stats (mean)` becomes `use stats (mean as average)` and the other module is unchanged. A `pub` name is not renamed, because other modules may import it.
 
 The new name must be a valid name that is not a builtin or keyword, is not already declared anywhere in the file and is not a name the file uses from elsewhere. Rename then checks that every use still refers to the same declaration and that the program infers the same types and plan as before. If anything differs, it renames nothing and reports an error. `tessera lsp` offers the same rename, plus go to definition, references and highlighting of every use of the name under the cursor.
+
+Incomplete declarations have syntax diagnostics on their original source
+ranges. Local navigation, highlighting and rename can still work in
+declarations the parser recovers after an error.
 
 In an editor, `tessera lsp` also shows the inferred type of every parameter, local binding and helper as an inlay hint and in hover. Element bounds use `Int[lo..hi]` and leave out a side that is unbounded, and lengths name the values they depend on: `ys: Vec Int[1..] positive(xs)`. A helper called with different types shows each, separated by `|`.
 

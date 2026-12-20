@@ -23,7 +23,10 @@
 //! not offered. Neither is renaming a `pub` name, which other modules may
 //! import.
 
-use crate::source::{self, Kind as Lex};
+use crate::{
+    source::{self, Kind as Lex},
+    syntax_tree::{self, NodeKind, Tree},
+};
 use std::collections::{HashMap, HashSet};
 
 /// A token's place in the source: zero-based line and byte columns.
@@ -129,8 +132,17 @@ struct Token<'a> {
 /// place the text in its file. `f"…"` interpolations follow their string as
 /// a bracketed group, so the names inside resolve like any other use.
 fn lex(text: &str, line: usize, column: usize) -> Vec<Vec<Token<'_>>> {
+    lex_tokens(text, line, column, &source::scan(text).tokens)
+}
+
+fn lex_tokens<'a>(
+    text: &'a str,
+    line: usize,
+    column: usize,
+    tokens: &[source::Token],
+) -> Vec<Vec<Token<'a>>> {
     let mut out: Vec<Vec<Token>> = vec![vec![]; text.split('\n').count()];
-    for t in source::scan(text).tokens {
+    for t in tokens {
         if matches!(t.kind, Lex::Comment | Lex::Doc) {
             continue;
         }
@@ -203,9 +215,28 @@ fn after_pub(line: &[Token]) -> usize {
     usize::from(line.first().is_some_and(|t| t.text == "pub"))
 }
 
-fn blocks(toks: &[Vec<Token>]) -> Vec<(Block, usize, usize)> {
+fn blocks(toks: &[Vec<Token>], tree: &Tree<'_>) -> Vec<(Block, usize, usize)> {
     let top = |l: &Vec<Token>| l.first().is_some_and(|t| t.span.start == 0);
-    let starts: Vec<usize> = (0..toks.len()).filter(|&i| top(&toks[i])).collect();
+    // A flush line inside a parsed definition belongs to that scope. The
+    // parser also ends that scope at a recovered declaration boundary even
+    // if the preceding body never closed a delimiter.
+    let mut definitions = tree.nodes[tree.root]
+        .children
+        .iter()
+        .map(|&id| &tree.nodes[id])
+        .filter(|node| node.kind == NodeKind::Definition)
+        .peekable();
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(tree.source.match_indices('\n').map(|(at, _)| at + 1))
+        .enumerate()
+        .filter_map(|(i, offset)| {
+            while definitions.peek().is_some_and(|n| n.span.end <= offset) {
+                definitions.next();
+            }
+            (top(&toks[i]) && !definitions.peek().is_some_and(|n| n.span.start < offset))
+                .then_some(i)
+        })
+        .collect();
     let mut out = vec![];
     for (n, &i) in starts.iter().enumerate() {
         let end = starts.get(n + 1).copied().unwrap_or(toks.len());
@@ -352,8 +383,10 @@ fn analyze(
     source: &str,
     mut warnings: Option<&mut Vec<(Span, String)>>,
 ) -> (Vec<Symbol>, HashSet<String>) {
-    let toks = lex(source, 0, 0);
-    let blocks = blocks(&toks);
+    let scanned = source::scan(source);
+    let toks = lex_tokens(source, 0, 0, &scanned.tokens);
+    let tree = syntax_tree::parse_scanned(source, scanned);
+    let blocks = blocks(&toks, &tree);
     let mut symbols: Vec<Symbol> = vec![];
     let mut globals: HashMap<&str, usize> = HashMap::new();
     fn global<'a>(

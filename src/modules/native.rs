@@ -204,6 +204,33 @@ pub fn production_source(source: &str) -> Cow<'_, str> {
     NativeSource::new(source).production()
 }
 
+/// The shared tree retains native suites as token sequences. Check their
+/// declaration boundaries and row identities with the discovery parser too.
+pub(crate) fn verify_test_layout(before: &str, after: &str) -> Result<(), String> {
+    if !before.contains("test") && !before.contains("property") {
+        return Ok(());
+    }
+    let file = Path::new("<source>");
+    let (_, original) = declarations(file, before)?;
+    let (_, formatted) = declarations(file, after)?;
+    if original.len() != formatted.len()
+        || original.iter().zip(&formatted).any(|(a, b)| {
+            a.id != b.id
+                || a.rows
+                    .iter()
+                    .map(|row| &row.id)
+                    .ne(b.rows.iter().map(|row| &row.id))
+                || a.generators
+                    .iter()
+                    .map(|g| &g.name.text)
+                    .ne(b.generators.iter().map(|g| &g.name.text))
+        })
+    {
+        return Err("formatter changed native test declarations; file left unchanged".into());
+    }
+    Ok(())
+}
+
 pub(super) fn declarations<'a>(
     file: &Path,
     source: &'a str,

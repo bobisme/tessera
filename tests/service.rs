@@ -886,6 +886,81 @@ fn editor_navigates_and_renames_names() {
 }
 
 #[test]
+fn editor_recovers_ranges_after_an_incomplete_expression() {
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let uri = "file:///incomplete.tes";
+    let broken = "broken ← apply(\"😀\",";
+    let source = format!("{broken}\r\nnext(𝑥) ← sum(\r\n𝑥)\r\n");
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":4,"text":source}}),
+    );
+    let diag = c.read();
+    let issues = diag["params"]["diagnostics"].as_array().unwrap();
+    let end = json!({"line":0,"character":broken.encode_utf16().count()});
+    assert_eq!(issues.len(), 1, "{diag}");
+    assert_eq!(issues[0]["range"], json!({"start":end,"end":end}));
+    assert!(
+        issues[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("expression")
+    );
+    assert_eq!(
+        c.call(
+            "textDocument/formatting",
+            json!({"textDocument":{"uri":uri}})
+        ),
+        json!([])
+    );
+
+    let at = json!({"textDocument":{"uri":uri},"position":{"line":2,"character":0}});
+    let highlights = c.call("textDocument/documentHighlight", at.clone());
+    assert_eq!(
+        highlights,
+        json!([
+            {"range":{"start":{"line":1,"character":5},"end":{"line":1,"character":7}},"kind":3},
+            {"range":{"start":{"line":2,"character":0},"end":{"line":2,"character":2}},"kind":2}
+        ])
+    );
+    let mut rename = at;
+    rename["newName"] = json!("value");
+    let result = c.call("textDocument/rename", rename);
+    let change = &result["documentChanges"][0];
+    assert_eq!(change["textDocument"]["version"], 4);
+    let edits = change["edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 2);
+    for (edit, highlight) in edits.iter().zip(highlights.as_array().unwrap()) {
+        assert_eq!(edit["range"], highlight["range"]);
+        assert_eq!(edit["newText"], "value");
+    }
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), &source).unwrap();
+    let format = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("fmt")
+        .arg(file.path())
+        .output()
+        .unwrap();
+    assert!(!format.status.success());
+    assert_eq!(std::fs::read_to_string(file.path()).unwrap(), source);
+    let rename = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("rename")
+        .arg(file.path())
+        .args(["3:1", "value"])
+        .output()
+        .unwrap();
+    assert!(rename.status.success(), "{:?}", rename);
+    assert_eq!(
+        std::fs::read_to_string(file.path()).unwrap(),
+        source.replace('𝑥', "value")
+    );
+    c.finish();
+}
+
+#[test]
 fn editor_shows_inferred_types_of_names() {
     let mut c = Client::start("lsp", false);
     c.call("initialize", json!({"capabilities":{}}));
