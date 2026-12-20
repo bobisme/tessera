@@ -3,8 +3,8 @@
 use super::{Choice, DecisionBlock, Interview, Optima, components};
 use std::collections::BTreeSet;
 mod branching;
+pub use branching::{Boundary, CutFormula, QuestionTree, Separator};
 use branching::{Mode, Order};
-pub use branching::{QuestionTree, Separator};
 
 /// Fractions of possible cut positions sent to the first child.
 #[derive(Default, Debug, Clone)]
@@ -15,6 +15,7 @@ pub struct QuestionBook {
     // From an exact tree: a high answer on the side with predecessors
     // and a low answer on the side with successors.
     hard_cut: bool,
+    formulas: Vec<CutFormula>,
 }
 
 #[derive(Debug)]
@@ -27,6 +28,8 @@ pub struct Replay {
     /// Per block, one hard schedule as (representative output, value)
     /// pairs. Each representative can vary without changing the others.
     pub hard_cases: Vec<Option<Vec<(usize, i64)>>>,
+    /// Independently checked lower bounds from synthesized schedules.
+    pub boundaries: Vec<Option<Boundary>>,
     pub pivots_checked: usize,
     pub rejected: usize,
 }
@@ -236,22 +239,32 @@ impl QuestionBook {
     pub fn plan(&self, set: &Optima<'_>, budget: usize) -> Result<Replay, String> {
         let branching = !self.roles.is_empty() || self.mode != Mode::Learned;
         let mut orders =
-            (!self.splits.is_empty() || branching || self.hard_cut).then(|| Orders::new(set));
+            (!self.splits.is_empty() || branching || self.hard_cut || !self.formulas.is_empty())
+                .then(|| Orders::new(set));
         let mut left = budget;
         let mut blocks = vec![];
         let mut applied = vec![];
         let mut rejected = 0;
         let mut separators = vec![];
         let mut hard_cases = vec![];
+        let mut boundaries = vec![];
         let mut pivots_checked = 0;
         for mut b in set.blocks() {
             let mut used = None;
             let mut separator = None;
             let mut hard = None;
+            let mut boundary = None;
             if b.info.lower < b.info.upper
                 && let Some(orders) = orders.as_mut()
             {
-                if self.hard_cut
+                if !self.formulas.is_empty()
+                    && let Some(order) = Order::new(orders, &b.info)
+                {
+                    boundary = order.boundary(orders, &self.formulas, &mut b.info);
+                }
+                if b.info.lower == b.info.upper {
+                    // The checked witness and strategy already agree.
+                } else if self.hard_cut
                     && let Some(witness) = orders.hard_case(&b.info)
                 {
                     b.info.lower = witness.len();
@@ -291,6 +304,7 @@ impl QuestionBook {
             }
             separators.push(separator);
             hard_cases.push(hard);
+            boundaries.push(boundary);
             applied.push(used);
             blocks.push(set.optimize_block(b, &mut left, 0)?);
         }
@@ -302,6 +316,7 @@ impl QuestionBook {
             applied,
             separators,
             hard_cases,
+            boundaries,
             pivots_checked,
             rejected,
         })

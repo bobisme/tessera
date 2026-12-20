@@ -208,6 +208,40 @@ theorem strict_lower {α : Type} [DecidableEq α] (edge : α → α → Prop)
     have bad := congrFun eq k
     cases bit : x k <;> simp [flip, bit] at bad
 
+-- Only coordinates on the boundary need to admit a one-bit neighbor.
+theorem boundary_lower {α : Type} [DecidableEq α] (edge : α → α → Prop)
+    (x : α → Bool) (valid : ∀ i j, edge i j → x i = true → x j = true)
+    (t : Interview α)
+    (identifies : ∀ y : α → Bool, (∀ i j, edge i j → y i = true → y j = true) →
+      agrees x t y → x = y)
+    (coords : List α) (distinct : coords.Nodup)
+    (boundary : ∀ k ∈ coords,
+      (∀ i, edge i k → x i = false) ∧ (∀ j, edge k j → x j = true)) :
+    coords.length ≤ (path x t).length := by
+  apply all_needed x t coords distinct
+  intro k hk
+  obtain ⟨before, after⟩ := boundary k hk
+  refine ⟨flip x k, ?_, ?_⟩
+  · intro j ne
+    simp [flip, ne]
+  · intro same
+    have eq := identifies (flip x k) (by
+      intro i j e h
+      by_cases left : i = k
+      · subst i
+        by_cases right : j = k
+        · subst j; exact h
+        · simp [flip, right, after j e]
+      · have hi : x i = true := by simpa [flip, left] using h
+        by_cases right : j = k
+        · subst j
+          rw [before i e] at hi
+          contradiction
+        · simp [flip, right, valid i j e hi]) same
+    have bad := congrFun eq k
+    cases bit : x k <;> simp [flip, bit] at bad
+
+#print axioms boundary_lower
 #print axioms strict_lower
 #print axioms all_needed
 #print axioms worst_case

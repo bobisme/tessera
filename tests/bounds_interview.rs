@@ -304,6 +304,101 @@ fn reject_product_with_unmatched_information_bound() {
 }
 
 #[test]
+#[ignore = "requires Lean 4.36"]
+fn conjectured_boundary_is_checked_on_new_orders() {
+    use tessera::bounds::CutFormula;
+    let solve = |n, edges: &[(usize, usize)]| {
+        let p = binary(n, edges);
+        let set = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        QuestionBook::default()
+            .recursive(&set, 0, 1000)
+            .unwrap()
+            .unwrap()
+    };
+    let fork = solve(3, &[(0, 1), (0, 2)]);
+    let left = solve(4, &[(0, 2), (1, 2), (2, 3)]);
+    let right = solve(4, &[(0, 1), (1, 2), (1, 3)]);
+    let wider = solve(6, &[(0, 3), (1, 3), (2, 3), (3, 4), (3, 5)]);
+    let examples = [&fork, &left, &right, &wider];
+    let mut book = QuestionBook::default();
+    assert!(CutFormula::conjecture(&[]).is_none());
+    let early = CutFormula::conjecture(&examples[..3]).unwrap();
+    assert!(!early.explains(&wider));
+    assert!(book.promote(early, &examples).is_err());
+    // Fits the fork, but fails monotonicity when predecessor counts grow.
+    let bad = CutFormula {
+        a: -1,
+        b: -1,
+        threshold: -1,
+    };
+    assert!(bad.explains(&fork));
+    assert!(
+        book.promote(bad, &[&fork])
+            .unwrap_err()
+            .contains("Lean did not certify")
+    );
+    assert!(book.formulas().is_empty());
+    book.promote(early, &examples[..3]).unwrap();
+    let f = CutFormula::conjecture(&examples).unwrap();
+    book.promote(f, &examples).unwrap();
+    book.promote(f, &examples).unwrap();
+    assert_eq!(book.formulas(), [early, f]);
+    let pairs: Vec<_> = (0..5)
+        .flat_map(|i| (i + 1..5).map(move |j| (i, j)))
+        .collect();
+    let mut cache = BTreeMap::new();
+    let mut improved = false;
+    for mask in 0..1024 {
+        let edges: Vec<_> = pairs
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| mask >> k & 1 == 1)
+            .map(|(_, e)| *e)
+            .collect();
+        let p = binary(5, &edges);
+        let set = p
+            .weighted_repair(&[-5], &[])
+            .unwrap()
+            .optima(&p, &[-5], &[])
+            .unwrap()
+            .unwrap();
+        let rows: Vec<_> = (0usize..32)
+            .filter(|r| edges.iter().all(|&(i, j)| r >> i & 1 <= r >> j & 1))
+            .collect();
+        let exact = depth(&rows, 5, &mut cache);
+        let r = book.plan(&set, 0).unwrap();
+        let (lo, hi) = r.interview.bounds();
+        assert!(lo <= exact && exact <= hi);
+        let Some(Choice::Output(i)) = r.interview.next_question() else {
+            panic!()
+        };
+        for bit in 0..=1 {
+            let part: Vec<_> = rows.iter().copied().filter(|r| r >> i & 1 == bit).collect();
+            assert!(depth(&part, 5, &mut cache) < hi);
+        }
+        for proof in r.boundaries.iter().flatten() {
+            improved = true;
+            let mut y = [-5; 5];
+            for &(i, v) in &proof.schedule {
+                y[i] = v;
+            }
+            assert!(set.changes_for(&y).is_some());
+            for &i in &proof.necessary {
+                let mut alt = y;
+                alt[i] = -9 - y[i];
+                assert!(set.changes_for(&alt).is_some());
+            }
+        }
+    }
+    assert!(improved);
+}
+
+#[test]
 fn five_bit_branching_bounds_match_explicit_decision_trees() {
     let pairs: Vec<_> = (0..5)
         .flat_map(|a| (a + 1..5).map(move |b| (a, b)))

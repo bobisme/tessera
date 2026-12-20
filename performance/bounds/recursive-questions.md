@@ -18,6 +18,8 @@ The recursive API also needs the exact schedule count. For a **complete** two-le
 
 ## Store the whole interview
 
+For an example that learns a formula from several solved trees, see [Conjecturing hard schedules](conjecture-questions.md).
+
 ```rust
 if let Some(tree) = book.recursive(&set, block, 1000)? {
     tree.verify(&set, block)?;

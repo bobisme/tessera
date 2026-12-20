@@ -22,7 +22,7 @@ type Table = BTreeMap<u64, Node>;
 /// A checked strategy for one binary output block.
 #[derive(Debug, Clone)]
 pub struct QuestionTree {
-    order: Order,
+    pub(super) order: Order,
     lows: Vec<i64>,
     nodes: Table,
     trials: usize,

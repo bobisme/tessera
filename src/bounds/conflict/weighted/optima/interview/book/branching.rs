@@ -1,7 +1,9 @@
 //! A binary pivot whose two answers each leave a product of chains.
 use super::{Choice, DecisionBlock, Orders};
 use std::collections::BTreeSet;
+mod conjecture;
 mod recursive;
+pub use conjecture::{Boundary, CutFormula};
 pub use recursive::QuestionTree;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

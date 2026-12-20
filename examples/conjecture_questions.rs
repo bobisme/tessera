@@ -1,0 +1,77 @@
+//! Learn a schedule from small optimal interviews, then replay it
+//! on a larger block without invoking the recursive planner.
+use tessera::bounds::{BoundsPlan, CutFormula, Difference, QuestionBook, QuestionTree, Slot::*};
+
+fn layers(a: usize, b: usize, c: usize) -> Result<BoundsPlan, String> {
+    let n = a + b + c;
+    let rule = |from, to| Difference {
+        from,
+        to,
+        min: 0,
+        max: 1,
+    };
+    let mut rules: Vec<_> = (0..n).map(|i| rule(Input(0), Output(i))).collect();
+    for (lower, upper) in [(0..a, a..a + b), (a..a + b, a + b..n)] {
+        for i in lower {
+            for j in upper.clone() {
+                rules.push(rule(Output(i), Output(j)));
+            }
+        }
+    }
+    BoundsPlan::compile(1, n, &rules)
+}
+
+fn solve(a: usize, b: usize, c: usize) -> Result<QuestionTree, String> {
+    let p = layers(a, b, c)?;
+    let set = p
+        .weighted_repair(&[0], &[])?
+        .optima(&p, &[0], &[])?
+        .ok_or("no schedules")?;
+    QuestionBook::default()
+        .recursive(&set, 0, 1000)?
+        .ok_or_else(|| "no exact strategy".into())
+}
+
+fn main() -> Result<(), String> {
+    let fork = solve(1, 2, 0)?;
+    let left = solve(2, 1, 1)?;
+    let right = solve(1, 1, 2)?;
+    let wider = solve(3, 1, 2)?;
+    let examples = [&fork, &left, &right, &wider];
+    for n in 1..=examples.len() {
+        println!(
+            "{n} example(s): {:?}",
+            CutFormula::conjecture(&examples[..n])
+        );
+    }
+    let f = CutFormula::conjecture(&examples).ok_or("no common formula")?;
+    let mut book = QuestionBook::default();
+    book.promote(f, &examples)?;
+    let mut early = QuestionBook::default();
+    early.promote(
+        CutFormula::conjecture(&examples[..3]).ok_or("no early formula")?,
+        &examples[..3],
+    )?;
+    for c in [1, 2] {
+        let target = layers(16, 16 - c, c)?;
+        let set = target
+            .weighted_repair(&[50], &[])?
+            .optima(&target, &[50], &[])?
+            .ok_or("no target")?;
+        let replay = book.plan(&set, 0)?;
+        let proof = replay.boundaries[0].as_ref().ok_or("no boundary")?;
+        println!(
+            "32 readings ({c} upper): {} valid single flips. Baseline {:?}, early {:?}, revised {:?}.",
+            proof.necessary.len(),
+            set.interview(0)?.bounds(),
+            early.plan(&set, 0)?.interview.bounds(),
+            replay.interview.bounds()
+        );
+        println!(
+            "First question: {:?}. Search branches: {}.",
+            replay.interview.next_question(),
+            replay.interview.branches_examined
+        );
+    }
+    Ok(())
+}
