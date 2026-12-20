@@ -47,6 +47,7 @@ pub enum BranchKind {
     And,
     Or,
     ComparisonLink,
+    MatchArm,
 }
 
 #[derive(Debug, Serialize)]
@@ -143,10 +144,10 @@ impl<'a> ScalarCoverage<'a> {
                 }));
             coverage.branch_start.push(coverage.branches.len());
             if let Some((kind, decisions)) = shape.branch {
-                let actions = if kind == BranchKind::If {
-                    ["then", "else"]
-                } else {
-                    ["evaluate_rhs", "short_circuit"]
+                let actions = match kind {
+                    BranchKind::If => ["then", "else"],
+                    BranchKind::MatchArm => ["select_arm", "try_next_arm"],
+                    _ => ["evaluate_rhs", "short_circuit"],
                 };
                 for decision in 0..decisions {
                     let condition = kind != BranchKind::Or;

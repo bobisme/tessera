@@ -28,7 +28,7 @@ impl fmt::Display for IoError {
 
 /// The module path identifies the resolved package instance, including the
 /// locked checkout for Git packages; the snapshot distinguishes overlays.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Nominal {
     pub module: std::path::PathBuf,
     pub name: String,

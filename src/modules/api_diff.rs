@@ -11,6 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod matches;
+
 #[derive(Debug, Serialize)]
 pub struct Review {
     pub changes: Vec<Change>,
@@ -50,6 +52,7 @@ struct Entry {
     target: Target,
     owner: PathBuf,
     facts: Facts,
+    cases: BTreeSet<String>,
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -80,6 +83,7 @@ fn shape(facts: &mut Facts, text: &str) {
 
 fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
     let root = &project.workspace.entry;
+    let nominal_names = matches::nominal_names(project);
     let mut pending = vec![(root.clone(), String::new())];
     let mut entries = BTreeMap::new();
     while let Some((owner, prefix)) = pending.pop() {
@@ -93,6 +97,7 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
             let name = format!("{prefix}{local}");
             let item = project.interface_item(root, &name, false, true)?;
             let mut facts = Facts::new();
+            let mut case_names = BTreeSet::new();
             let kind = match item.declaration {
                 Declaration::Namespace => {
                     pending.push((item.origin.module.clone(), format!("{name}.")));
@@ -105,27 +110,32 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
                 Declaration::Variant { opaque, cases, .. } => {
                     facts.insert("opaque", vec![opaque.to_string()]);
                     if let Some(cases) = cases {
-                        facts.insert(
-                            "cases",
-                            cases
-                                .iter()
-                                .map(|case| {
-                                    let payload = case
-                                        .payload
-                                        .iter()
-                                        .map(|p| p.text.as_str())
-                                        .collect::<Vec<_>>()
-                                        .join(", ");
-                                    format!("{}({payload})", case.name.text)
-                                })
-                                .collect(),
-                        );
+                        let mut signatures = Vec::new();
+                        for case in cases {
+                            case_names.insert(case.name.text.clone());
+                            let payload = matches::payload(
+                                project,
+                                item.origin,
+                                &case.payload,
+                                &nominal_names,
+                            )?;
+                            signatures.push(format!("{}({})", case.name.text, payload.join(", ")));
+                        }
+                        facts.insert("cases", signatures);
                     }
                     "variant"
                 }
                 Declaration::Constructor { variant, payload } => {
-                    facts.insert("variant", vec![variant.into()]);
-                    facts.insert("payload", payload.iter().map(|p| p.text.clone()).collect());
+                    let owner = Target {
+                        module: item.origin.module.clone(),
+                        definition: Some(variant.into()),
+                    };
+                    facts.insert("variant", vec![nominal_names[&owner].clone()]);
+                    facts.insert("case", vec![item.origin.definition.clone().unwrap()]);
+                    facts.insert(
+                        "payload",
+                        matches::payload(project, item.origin, payload, &nominal_names)?,
+                    );
                     "constructor"
                 }
                 Declaration::Definition {
@@ -242,6 +252,7 @@ fn inventory(project: &Project) -> Result<BTreeMap<String, Entry>, String> {
                     owner: owner.clone(),
                     target: item.origin.clone(),
                     facts,
+                    cases: case_names,
                 },
             );
         }
@@ -331,6 +342,9 @@ pub fn compare(old: &Project, new: &Project, consumer: Option<&Project>) -> Resu
     {
         return Err("consumer must resolve the old entry at the same source snapshot".into());
     }
+    let match_impacts = consumer.map_or_else(BTreeMap::new, |client| {
+        matches::sites(old, client, &before, &after)
+    });
     for name in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
         let prior = before.get(name);
         let next = after.get(name);
@@ -396,6 +410,14 @@ pub fn compare(old: &Project, new: &Project, consumer: Option<&Project>) -> Resu
                 || (aspect == "ensures" && y.iter().any(|v| !x.contains(v)))
                 || (matches!(aspect, "requires" | "inferred_requirements")
                     && x.iter().any(|v| !y.contains(v)));
+            let mut sites = affected.clone();
+            if matches!(aspect, "cases" | "removed")
+                && let Some(impacts) = match_impacts.get(name)
+            {
+                sites.extend(impacts.iter().cloned());
+                sites.sort_unstable();
+                sites.dedup();
+            }
             changes.push(Change {
                 name: name.clone(),
                 aspect,
@@ -403,7 +425,7 @@ pub fn compare(old: &Project, new: &Project, consumer: Option<&Project>) -> Resu
                 evidence_required,
                 before: x,
                 after: y,
-                sites: affected.clone(),
+                sites,
             });
         }
     }
@@ -411,7 +433,8 @@ pub fn compare(old: &Project, new: &Project, consumer: Option<&Project>) -> Resu
         changes,
         limitations: vec![
             "Structural review only; no implication, behavior or compatibility proof.",
-            "Variant declarations are compared structurally. Consumer match exhaustiveness and serialized schemas are not checked.",
+            "The match review rechecks added and removed case names in type-checked consumer scalar definitions. It skips unavailable bodies and does not recompile the consumer against the new library.",
+            "Serialized schemas are not checked.",
             "Consumer references are candidates by resolved target; aliases may share a target.",
         ],
     })

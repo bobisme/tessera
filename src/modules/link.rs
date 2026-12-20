@@ -14,7 +14,12 @@ use std::{
 
 struct LinkedOrigin {
     fragment: SourceSpan,
-    rewritten_body: Option<Vec<(Range<usize>, Range<usize>)>>,
+    rewritten_body: Option<RewrittenBody>,
+}
+
+struct RewrittenBody {
+    indent: usize,
+    references: Vec<(Range<usize>, Range<usize>)>,
 }
 
 fn source_span(file: &std::path::Path, fragment: &Fragment) -> SourceSpan {
@@ -29,10 +34,10 @@ fn source_span(file: &std::path::Path, fragment: &Fragment) -> SourceSpan {
 impl LinkedOrigin {
     fn original_span(&self, span: SourceSpan) -> SourceSpan {
         let mut location = self.fragment.clone();
-        if let Some(references) = &self.rewritten_body {
+        if let Some(body) = &self.rewritten_body {
             let column = |generated: usize| {
-                let mut cursor = (2, self.fragment.start);
-                for (rewritten, original) in references {
+                let mut cursor = (body.indent, self.fragment.start);
+                for (rewritten, original) in &body.references {
                     if generated < rewritten.start {
                         break;
                     }
@@ -273,7 +278,18 @@ impl Linked {
         refs: &[Reference],
         name_for: impl Fn(&Target) -> &'a str,
     ) {
-        let mut text = String::from("  ");
+        self.push_indented_body(file, part, 2, refs, name_for);
+    }
+
+    fn push_indented_body<'a>(
+        &mut self,
+        file: &std::path::Path,
+        part: &Fragment,
+        indent: usize,
+        refs: &[Reference],
+        name_for: impl Fn(&Target) -> &'a str,
+    ) {
+        let mut text = " ".repeat(indent);
         let mut cursor = 0;
         let mut rewritten = vec![];
         let mut relevant: Vec<_> = refs
@@ -293,7 +309,10 @@ impl Linked {
         }
         text.push_str(&part.text[cursor..]);
         self.push(file, part, &text);
-        self.origins.last_mut().unwrap().rewritten_body = Some(rewritten);
+        self.origins.last_mut().unwrap().rewritten_body = Some(RewrittenBody {
+            indent,
+            references: rewritten,
+        });
     }
 
     /// The file and one-based line that a one-based line of `source` came
@@ -872,6 +891,15 @@ impl Project {
                     .collect(),
                 ..Default::default()
             };
+            for target in names.keys() {
+                types
+                    .cases
+                    .insert(self.nominal(target), self.variant_cases(target, &names)?);
+            }
+            types.owners = ids
+                .iter()
+                .map(|(target, id)| (id.clone(), target.module.clone()))
+                .collect();
             for target in order.iter().filter(|target| Some(*target) != order.last()) {
                 if host_op(target).is_some() {
                     continue;
@@ -1036,8 +1064,21 @@ impl Project {
                 .unwrap_or_default();
             out.push(file, &def.name, &format!("{}{} ←", ids[target], params));
             let refs = &self.files[file].references[&def.name.text];
-            for part in &def.body {
-                out.push_body(file, part, refs, |target| ids[target].as_str());
+            for (i, part) in def.body.iter().enumerate() {
+                if scalar_signature {
+                    // Keep relative indentation, including arms below an inline
+                    // match. The added column keeps local ← off column zero.
+                    let indent = if i == 0 {
+                        def.inline_body_indent().unwrap_or(part.start)
+                    } else {
+                        part.start
+                    };
+                    out.push_indented_body(file, part, indent + 1, refs, |target| {
+                        ids[target].as_str()
+                    });
+                } else {
+                    out.push_body(file, part, refs, |target| ids[target].as_str());
+                }
             }
         }
         if completions || nominal {

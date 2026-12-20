@@ -1,0 +1,409 @@
+//! Typed pattern usefulness. Specialize one column at a time, partitioning
+//! integer domains at pattern boundaries rather than enumerating values.
+use super::{Block, Constructor, Kind, LinkedTypes, Nominal, Scalar};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
+
+#[derive(Clone, Debug)]
+pub(crate) enum Pattern {
+    Any,
+    Bool(bool),
+    Int(i64, i64),
+    Unit,
+    Tuple(Vec<Self>),
+    Record(Vec<(String, Self)>),
+    Case(Constructor, Vec<Self>),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Projection {
+    Field(String),
+    Payload(Constructor, usize),
+}
+
+impl Projection {
+    pub(super) fn kind(
+        &self,
+        subject: &Kind,
+        names: &BTreeMap<String, Nominal>,
+    ) -> Result<Kind, String> {
+        match self {
+            Self::Field(key) => subject
+                .field(key)
+                .map(|(_, ty)| ty.clone())
+                .ok_or_else(|| format!("pattern field {key} does not exist on {subject}")),
+            Self::Payload(ctor, index) => {
+                if subject != &Kind::Nominal(ctor.nominal.clone()) {
+                    return Err(format!("pattern {} cannot match {subject}", ctor.case));
+                }
+                Ok(Kind::parse_at(&ctor.payload[*index], 0, names).unwrap())
+            }
+        }
+    }
+
+    pub(super) fn value<'a>(&self, subject: &'a Scalar, ty: &Kind) -> &'a Scalar {
+        match (self, subject) {
+            (Self::Field(key), Scalar::Tuple(items)) => &items[ty.field(key).unwrap().0],
+            (Self::Field(key), Scalar::Record(items)) => &items[ty.field(key).unwrap().0].1,
+            (Self::Payload(_, i), Scalar::Variant(_, _, items)) => &items[*i],
+            _ => unreachable!("projection runs only after its pattern matches"),
+        }
+    }
+}
+
+impl Pattern {
+    fn uses_removed_case(&self, delta: &CaseDelta<'_>) -> bool {
+        match self {
+            Self::Case(ctor, items) => {
+                (&ctor.nominal == delta.variant && delta.removed.contains(&ctor.case))
+                    || items.iter().any(|p| p.uses_removed_case(delta))
+            }
+            Self::Tuple(items) => items.iter().any(|p| p.uses_removed_case(delta)),
+            Self::Record(fields) => fields.iter().any(|(_, p)| p.uses_removed_case(delta)),
+            _ => false,
+        }
+    }
+
+    fn validate(&self, ty: &Kind, types: &LinkedTypes) -> Result<(), String> {
+        let (patterns, kinds) = match (self, ty) {
+            (Self::Any, _)
+            | (Self::Unit, Kind::Unit)
+            | (Self::Bool(_), Kind::Bool)
+            | (Self::Int(..), Kind::Int(_)) => return Ok(()),
+            (Self::Tuple(items), Kind::Tuple(kinds)) => {
+                (items.iter().collect::<Vec<_>>(), kinds.to_vec())
+            }
+            (Self::Record(fields), Kind::Record(kinds))
+                if fields
+                    .iter()
+                    .map(|(key, _)| key)
+                    .eq(kinds.iter().map(|(key, _)| key)) =>
+            {
+                (
+                    fields.iter().map(|(_, p)| p).collect(),
+                    kinds.iter().map(|(_, k)| k.clone()).collect(),
+                )
+            }
+            (Self::Case(ctor, items), Kind::Nominal(id)) if &ctor.nominal == id => {
+                (items.iter().collect(), payload(ctor, &types.names))
+            }
+            _ => return Err(format!("pattern does not match subject type {ty}")),
+        };
+        if patterns.len() != kinds.len() {
+            return Err(format!("pattern has the wrong arity for {ty}"));
+        }
+        patterns
+            .into_iter()
+            .zip(&kinds)
+            .try_for_each(|(p, k)| p.validate(k, types))
+    }
+
+    pub(super) fn matches(&self, value: &Scalar) -> bool {
+        fn all<'a>(patterns: impl Iterator<Item = &'a Pattern>, values: &[Scalar]) -> bool {
+            patterns.zip(values).all(|(p, v)| p.matches(v))
+        }
+        match (self, value) {
+            (Self::Any, _) | (Self::Unit, Scalar::Unit) => true,
+            (Self::Bool(a), Scalar::Bool(b)) => a == b,
+            (Self::Int(lo, hi), Scalar::Int(x)) => (lo..=hi).contains(&x),
+            (Self::Case(ctor, patterns), Scalar::Variant(id, case, items)) => {
+                &ctor.nominal == id
+                    && ctor.case.as_str() == case.as_ref()
+                    && all(patterns.iter(), items)
+            }
+            (Self::Tuple(patterns), Scalar::Tuple(items)) => all(patterns.iter(), items),
+            (Self::Record(patterns), Scalar::Record(items)) => patterns
+                .iter()
+                .zip(items.iter())
+                .all(|((_, p), (_, value))| p.matches(value)),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Arm {
+    pub pattern: Pattern,
+    pub site: crate::SourceSpan,
+    pub guarded: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Match {
+    pub arms: Vec<Arm>,
+    // Each arm has a binding/guard region followed by its body region.
+    pub blocks: Vec<Block>,
+    pub owner: Option<PathBuf>,
+}
+
+impl Match {
+    pub(super) fn kind(&self, slots: &[Kind]) -> Result<Kind, String> {
+        let mut result: Option<Kind> = None;
+        for (arm, blocks) in self.arms.iter().zip(self.blocks.as_chunks::<2>().0) {
+            if arm.guarded && slots[blocks[0].result] != Kind::Bool {
+                return Err(format!(
+                    "match guard needs a Bool, got {}",
+                    slots[blocks[0].result]
+                ));
+            }
+            let ty = &slots[blocks[1].result];
+            result = Some(match result {
+                Some(expected) => expected.common(ty).ok_or_else(|| {
+                    format!("match needs a common arm type, got {expected} and {ty}")
+                })?,
+                None => ty.clone(),
+            });
+        }
+        Ok(result.expect("parser requires at least one arm"))
+    }
+}
+
+fn payload(ctor: &Constructor, names: &BTreeMap<String, Nominal>) -> Vec<Kind> {
+    ctor.payload
+        .iter()
+        .map(|ty| Kind::parse_at(ty, 0, names).unwrap())
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Head {
+    Other,
+    Bool(bool),
+    Int(i64),
+    Unit,
+    Tuple,
+    Record(Vec<String>),
+    Case(String),
+}
+
+impl Head {
+    fn specialize<'a>(&self, p: &'a Pattern, arity: usize) -> Option<Vec<&'a Pattern>> {
+        Some(match (self, p) {
+            (_, Pattern::Any) => vec![&Pattern::Any; arity],
+            (Self::Bool(a), Pattern::Bool(b)) if a == b => vec![],
+            (Self::Int(x), Pattern::Int(lo, hi)) if (lo..=hi).contains(&x) => vec![],
+            (Self::Unit, Pattern::Unit) => vec![],
+            (Self::Tuple, Pattern::Tuple(items)) => items.iter().collect(),
+            (Self::Record(_), Pattern::Record(fields)) => fields.iter().map(|(_, p)| p).collect(),
+            (Self::Case(name), Pattern::Case(ctor, items)) if name == &ctor.case => {
+                items.iter().collect()
+            }
+            _ => return None,
+        })
+    }
+
+    fn witness(&self, fields: &[String]) -> String {
+        match self {
+            Self::Other => "_".into(),
+            Self::Bool(x) => x.to_string(),
+            Self::Int(x) => x.to_string(),
+            Self::Unit => "()".into(),
+            Self::Tuple => format!("({})", fields.join(", ")),
+            Self::Record(keys) => format!(
+                "⟨{}⟩",
+                keys.iter()
+                    .zip(fields)
+                    .map(|(key, value)| format!("{key}: {value}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Self::Case(name) if fields.is_empty() => name.clone(),
+            Self::Case(name) => format!("{name}({})", fields.join(", ")),
+        }
+    }
+}
+
+pub(super) struct Space<'a> {
+    pub types: &'a LinkedTypes,
+    pub owner: Option<&'a std::path::Path>,
+    pub delta: Option<&'a CaseDelta<'a>>,
+}
+
+pub(crate) struct CaseDelta<'a> {
+    pub variant: &'a Nominal,
+    pub added: &'a BTreeSet<String>,
+    pub removed: &'a BTreeSet<String>,
+    pub still_visible: bool,
+}
+
+impl Space<'_> {
+    fn heads<'a>(
+        &self,
+        ty: &Kind,
+        patterns: impl Iterator<Item = &'a Pattern>,
+    ) -> Vec<(Head, Vec<Kind>)> {
+        match ty {
+            Kind::Bool => vec![(Head::Bool(false), vec![]), (Head::Bool(true), vec![])],
+            Kind::Int(range) => {
+                let (min, max) = range.unwrap_or((i64::MIN, i64::MAX));
+                let mut points = vec![min];
+                for p in patterns {
+                    if let Pattern::Int(lo, hi) = *p {
+                        if lo > min && lo <= max {
+                            points.push(lo);
+                        }
+                        if hi >= min && hi < max {
+                            points.push(hi + 1);
+                        }
+                    }
+                }
+                points.sort_unstable();
+                points.dedup();
+                points.into_iter().map(|x| (Head::Int(x), vec![])).collect()
+            }
+            Kind::Unit => vec![(Head::Unit, vec![])],
+            Kind::Tuple(items) => vec![(Head::Tuple, items.to_vec())],
+            Kind::Record(fields) => vec![(
+                Head::Record(fields.iter().map(|(key, _)| key.clone()).collect()),
+                fields.iter().map(|(_, ty)| ty.clone()).collect(),
+            )],
+            Kind::Nominal(id) if !id.opaque || self.owner == Some(id.module.as_path()) => {
+                let delta = self.delta.filter(|delta| delta.variant == id);
+                self.types.cases[id]
+                    .iter()
+                    .filter(|ctor| delta.is_none_or(|d| !d.removed.contains(&ctor.case)))
+                    .map(|ctor| {
+                        (
+                            Head::Case(ctor.case.clone()),
+                            payload(ctor, &self.types.names),
+                        )
+                    })
+                    // Old checked patterns cannot project a constructor that
+                    // did not exist. Its payload is immaterial to their coverage.
+                    .chain(
+                        delta
+                            .into_iter()
+                            .flat_map(|d| d.added)
+                            .map(|name| (Head::Case(name.clone()), vec![])),
+                    )
+                    .collect()
+            }
+            _ => vec![(Head::Other, vec![])],
+        }
+    }
+
+    fn witness(
+        &self,
+        kinds: &[Kind],
+        rows: &[Vec<&Pattern>],
+        query: &[&Pattern],
+        budget: &mut usize,
+        depth: usize,
+    ) -> Result<Option<Vec<String>>, String> {
+        *budget = budget
+            .checked_sub(1 + rows.len())
+            .filter(|_| depth < 256)
+            .ok_or("match coverage exceeds its analysis budget")?;
+        if rows
+            .iter()
+            .any(|row| row.iter().all(|p| matches!(p, Pattern::Any)))
+        {
+            return Ok(None);
+        }
+        let Some((first, tail)) = query.split_first() else {
+            return Ok(Some(vec![]));
+        };
+        for (head, fields) in self.heads(&kinds[0], rows.iter().map(|row| row[0]).chain([*first])) {
+            let arity = fields.len();
+            let Some(candidate) = head.specialize(first, arity) else {
+                continue;
+            };
+            let rows = rows
+                .iter()
+                .filter_map(|row| {
+                    let mut prefix = head.specialize(row[0], arity)?;
+                    prefix.extend_from_slice(&row[1..]);
+                    Some(prefix)
+                })
+                .collect::<Vec<_>>();
+            let kinds = fields
+                .into_iter()
+                .chain(kinds[1..].iter().cloned())
+                .collect::<Vec<_>>();
+            let query = candidate
+                .into_iter()
+                .chain(tail.iter().copied())
+                .collect::<Vec<_>>();
+            if let Some(mut witness) = self.witness(&kinds, &rows, &query, budget, depth + 1)? {
+                let rest = witness.split_off(arity);
+                return Ok(Some(
+                    std::iter::once(head.witness(&witness))
+                        .chain(rest)
+                        .collect(),
+                ));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn check(&self, subject: &Kind, arms: &[Arm], line: usize) -> Result<(), String> {
+        let mut rows = Vec::new();
+        let mut budget = 100_000;
+        let kinds = std::slice::from_ref(subject);
+        for arm in arms {
+            let at_arm = |e| format!("line {}: {e}", arm.site.line);
+            arm.pattern.validate(subject, self.types).map_err(at_arm)?;
+            if self
+                .witness(kinds, &rows, &[&arm.pattern], &mut budget, 0)
+                .map_err(at_arm)?
+                .is_none()
+            {
+                return Err(at_arm("unreachable match arm".into()));
+            }
+            if !arm.guarded {
+                rows.push(vec![&arm.pattern]);
+            }
+        }
+        if let Some(witness) = self
+            .witness(kinds, &rows, &[&Pattern::Any], &mut budget, 0)
+            .map_err(|e| format!("line {line}: {e}"))?
+        {
+            return Err(format!(
+                "line {line}: non-exhaustive match; missing {}",
+                witness[0]
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn impacts(
+        &self,
+        subject: &Kind,
+        branch: &Match,
+        site: &crate::SourceSpan,
+        report: &mut impl FnMut(&crate::SourceSpan, &'static str),
+    ) {
+        let delta = self.delta.expect("case comparison");
+        let kinds = std::slice::from_ref(subject);
+        let mut rows = Vec::new();
+        let mut budget = 100_000;
+        for arm in &branch.arms {
+            if arm.pattern.uses_removed_case(delta) {
+                report(&arm.site, "match_removed_case");
+                continue;
+            }
+            if delta.still_visible
+                && !delta.removed.is_empty()
+                && matches!(
+                    self.witness(kinds, &rows, &[&arm.pattern], &mut budget, 0),
+                    Ok(None)
+                )
+            {
+                report(&arm.site, "match_unreachable_arm");
+            }
+            if !arm.guarded {
+                rows.push(vec![&arm.pattern]);
+            }
+        }
+        if !delta.added.is_empty()
+            && matches!(
+                self.witness(kinds, &rows, &[&Pattern::Any], &mut budget, 0),
+                Ok(Some(_))
+            )
+        {
+            report(site, "match_non_exhaustive");
+        }
+    }
+}

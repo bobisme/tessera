@@ -588,7 +588,7 @@ enum Mode {
     /// Line zero is a `test` or `property` title; the rest is its body.
     Block,
     /// Line zero is empty; every later line is body.
-    Body,
+    Body(Option<usize>),
 }
 
 /// Look up a header name, or declare it as a shape variable when `shapes`.
@@ -625,7 +625,7 @@ fn resolve_in<'a>(
     // Where the body starts: (line, token).
     let mut body = (1, 0);
     match mode {
-        Mode::Body => {}
+        Mode::Body(_) => {}
         Mode::Block => {
             // `test mean` names the definition it tests.
             for t in head.iter().skip(1).filter(|t| name(t)) {
@@ -703,7 +703,11 @@ fn resolve_in<'a>(
         let Some(first) = line.get(from) else {
             continue;
         };
-        let indent = first.span.start;
+        let indent = match mode {
+            Mode::Body(Some(base)) if l == 1 => base,
+            Mode::Definition if l == 0 => head.first().map_or(0, |token| token.span.start),
+            _ => first.span.start,
+        };
         let whole = from == 0;
         if whole {
             while matches.last().is_some_and(|&(m, _)| indent <= m) {
@@ -844,7 +848,11 @@ fn resolve_in<'a>(
             if prev == Some(".") || next == Some(":") {
                 continue;
             }
-            if k < pattern && lower(t) && !builtin(t.text) {
+            if k < pattern
+                && lower(t)
+                && !GRAMMAR.contains(&t.text)
+                && !matches!(next, Some("." | "("))
+            {
                 let s = declare(symbols, t, Kind::Binding, false);
                 if let Some((start, scope)) = arms.last_mut() {
                     scope.insert(t.text, s);
@@ -855,7 +863,9 @@ fn resolve_in<'a>(
                 continue;
             }
             // `x ← …` at the start of a body line declares a binding.
-            if k < binding || (k == from && l > 0 && next == Some("←")) {
+            if k < binding
+                || ((k == from || k > pattern && prev == Some("→")) && l > 0 && next == Some("←"))
+            {
                 let s = declare(symbols, t, Kind::Binding, false);
                 if warnings.is_some()
                     && let Some((start, _)) = arms.last()
@@ -889,7 +899,11 @@ fn resolve_in<'a>(
                 free(l, k);
             }
         }
-        locals.extend(pending);
+        if let Some((_, scope)) = arms.last_mut() {
+            scope.extend(pending);
+        } else {
+            locals.extend(pending);
+        }
         if line.iter().skip(from).any(|t| t.text == "match") {
             matches.push((indent, None));
         }
@@ -968,7 +982,12 @@ pub(crate) fn body_references(
             });
         }
     }
-    free_references(&def.body, Mode::Body, &params, &mut locals)
+    free_references(
+        &def.body,
+        Mode::Body(def.inline_body_indent()),
+        &params,
+        &mut locals,
+    )
 }
 
 pub(crate) fn test_references(

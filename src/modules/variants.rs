@@ -101,6 +101,8 @@ pub(crate) struct LinkedTypes {
     pub names: BTreeMap<String, Nominal>,
     pub constructors: BTreeMap<String, Constructor>,
     pub helpers: BTreeMap<String, (Vec<String>, String)>,
+    pub cases: BTreeMap<Nominal, Vec<Constructor>>,
+    pub owners: BTreeMap<String, std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +113,33 @@ pub(crate) struct Constructor {
 }
 
 impl Project {
+    pub(super) fn variant_cases(
+        &self,
+        target: &Target,
+        names: &BTreeMap<Target, String>,
+    ) -> Result<Vec<Constructor>, String> {
+        let id = self.nominal(target);
+        self.definition(target)
+            .unwrap()
+            .variant
+            .as_ref()
+            .unwrap()
+            .cases
+            .iter()
+            .map(|case| {
+                Ok(Constructor {
+                    nominal: id.clone(),
+                    case: case.name.text.clone(),
+                    payload: case
+                        .payload
+                        .iter()
+                        .map(|part| self.expand_part(&target.module, part, 0, names))
+                        .collect::<Result<_, _>>()?,
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn uses_nominal_types(
         &self,
         reachable: &BTreeSet<Target>,

@@ -419,8 +419,8 @@ require flat results.
 
 `some(value)` and `none()` remain a small static option type. `getOr(o,
 fallback)` checks the base type of a present payload against the fallback
-and evaluates the fallback strictly. General user-defined variants and
-runtime pattern matching remain open.
+and evaluates the fallback strictly. See [nominal variants](#nominal-variants)
+for runtime construction and pattern matching.
 
 ## Optimization and evidence
 
@@ -499,6 +499,37 @@ Constructor payload extents can use `extent(...)`, resolved in the module that
 declares the variant.
 
 This subset runs on the scalar CPU interpreter. Variant declarations are
-monomorphic. Pattern matching, nominal command-line inputs, serialization of
+monomorphic. Nominal command-line inputs, serialization of
 variant values, native code generation, native `.tes` tests, and proofs for
 variant programs are not supported yet.
+
+### Match patterns
+
+```tessera
+type Outcome ← Found(Int) | Missing
+main(n) : Int → Int ←
+  match if n = 0 then Missing else Found(n)
+    Found(value) if value > 0 → value
+    Found(value) → 0 - value
+    Missing → 0
+```
+
+`match` evaluates the subject once, tries arms from top to bottom, and
+evaluates a guard only after its pattern matches. Only the first arm with a
+matching pattern and a true guard evaluates its body. Lowercase binders
+are visible in their own guard and body; `_` discards a value. Repeated
+binders in one pattern are errors. Arm results must have a common type.
+
+Patterns include nominal constructors, `true` and `false`, `()`, tuples,
+ordered records, integer literals and inclusive integer ranges such as
+`0..255`. Nested patterns are checked together. Every value of the subject's
+type must be covered by an unguarded arm, and a preceding set of unguarded
+arms must not make a later arm unreachable. An uncovered value is reported
+as a witness; `_` in a witness denotes an uninspected value. Outside an
+opaque variant's defining module, use a binder or wildcard for that value.
+
+Put the subject and each arm header on their own lines. An arm body can
+follow `→` or be an indented suite. Parenthesize a guard pipeline so its
+arrows are distinguishable from the arm delimiter. Match execution uses the
+scalar interpreter, including the ordered interpreter for provider effects;
+native builds and proofs for match are unavailable.

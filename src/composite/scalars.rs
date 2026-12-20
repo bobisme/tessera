@@ -18,6 +18,7 @@ mod folding;
 pub use folding::FoldBudget;
 mod keys;
 mod order;
+pub(crate) mod patterns;
 mod runtime;
 mod table_storage;
 mod tables;
@@ -356,6 +357,8 @@ pub(crate) enum ScalarOp {
     Construct(Constructor, Vec<usize>),
     Ascribe(String),
     Field(String),
+    MatchProject(patterns::Projection),
+    Match(patterns::Match),
     Unary(Unary),
     Binary(Binary, usize),
     Text(TextOp, [Option<usize>; 2]),
@@ -443,6 +446,7 @@ impl ScalarOp {
             Self::Select { arms, lazy: true } => arms,
             Self::Logical { rhs, .. } => std::slice::from_ref(rhs),
             Self::Chain(links) => links,
+            Self::Match(branch) => &branch.blocks,
             _ => &[],
         }
     }
@@ -462,6 +466,7 @@ impl ScalarOp {
             | Self::Product(_, elements)
             | Self::Construct(_, elements) => (elements.as_slice(), &[][..]),
             Self::Chain(links) => (&[][..], links.as_slice()),
+            Self::Match(branch) => (&[][..], branch.blocks.as_slice()),
             _ => (&[][..], &[][..]),
         };
         extra
@@ -522,6 +527,8 @@ impl ScalarOp {
                 .field(key)
                 .map(|(_, kind)| kind.clone())
                 .ok_or_else(|| format!("type {} has no product field {key}", slots[src]))?,
+            Self::MatchProject(ref field) => field.kind(&slots[src], names)?,
+            Self::Match(ref branch) => branch.kind(slots)?,
             Self::Unary(op) => op.kind(slots[src].clone())?,
             Self::Binary(op, rhs) => op.kind(&slots[src], &slots[rhs])?,
             Self::Text(op, args) => op.kind(
@@ -572,6 +579,8 @@ impl ScalarOp {
             Self::Construct(..) => "constructor",
             Self::Ascribe(_) => "type ascription",
             Self::Field(_) => "projection",
+            Self::MatchProject(_) => "pattern projection",
+            Self::Match(_) => "match",
             Self::Unary(op) => op.name(),
             Self::Binary(op, _) => op.name(),
             Self::Text(op, _) => op.name(),
@@ -763,6 +772,11 @@ fn collection_contexts(
                 set(arms[0].result, hint.clone());
                 set(arms[1].result, hint);
             }
+            ScalarOp::Match(branch) => {
+                for body in branch.blocks.iter().skip(1).step_by(2) {
+                    set(body.result, hint.clone());
+                }
+            }
             ScalarOp::Text(TextOp::FromRunes, _) => set(step.src, Some(Kind::seq(Kind::Rune))),
             ScalarOp::Text(TextOp::Table(op), _) => set(step.src, op.input_hint(hint.as_ref())),
             ScalarOp::Text(TextOp::Stack, _) if matches!(hint, Some(Kind::Dense(..))) => {
@@ -940,6 +954,25 @@ impl Plan {
                     _ => {}
                 }
             }
+            if let ScalarOp::Match(branch) = op {
+                let space = patterns::Space {
+                    types: linked,
+                    owner: branch.owner.as_deref(),
+                    delta: None,
+                };
+                space.check(&slots[src], &branch.arms, line)?;
+                for body in branch.blocks.iter().skip(1).step_by(2) {
+                    match hints[i + 1] {
+                        Some(Kind::F32) => {
+                            specialize_f32(body.result, &uses, previous, &mut slots)?
+                        }
+                        Some(Kind::Real) => {
+                            specialize_real_literal(body.result, &uses, previous, &mut slots)
+                        }
+                        _ => {}
+                    }
+                }
+            }
             let pair = match op {
                 ScalarOp::Binary(op, rhs) if !matches!(op, Binary::Quotient) => Some((src, *rhs)),
                 ScalarOp::Select { arms, .. } => Some((arms[0].result, arms[1].result)),
@@ -1034,6 +1067,25 @@ impl Plan {
         Ok((graph, plan))
     }
 
+    pub(crate) fn match_impacts(
+        &self,
+        types: &LinkedTypes,
+        delta: &patterns::CaseDelta<'_>,
+        mut report: impl FnMut(&SourceSpan, &'static str),
+    ) {
+        for step in &self.steps {
+            let (ScalarOp::Match(branch), Some(site)) = (&step.op, &step.origin) else {
+                continue;
+            };
+            let space = patterns::Space {
+                types,
+                owner: branch.owner.as_deref(),
+                delta: Some(delta),
+            };
+            space.impacts(&self.slots[step.src], branch, site, &mut report);
+        }
+    }
+
     pub(super) fn labels(&self) -> Vec<String> {
         self.slots.iter().map(ToString::to_string).collect()
     }
@@ -1081,6 +1133,15 @@ impl Plan {
                         .unwrap();
                     }
                     ScalarOp::Chain(_) => text.push_str(" = comparison chain (short-circuit)"),
+                    ScalarOp::Match(branch) => {
+                        write!(
+                            text,
+                            " = match %{} ({} lazy arms)",
+                            step.src,
+                            branch.arms.len()
+                        )
+                        .unwrap();
+                    }
                     ScalarOp::Unary(op) if self.ordering.is_some() => {
                         write!(text, " = {} %{}", op.name(), step.src).unwrap();
                     }
@@ -1132,8 +1193,9 @@ impl Plan {
 
     pub(crate) fn coverage_steps(&self) -> impl Iterator<Item = StepShape> + '_ {
         self.steps.iter().enumerate().map(|(i, step)| {
-            let expression = (!matches!(step.op, ScalarOp::Argument(_)))
-                .then(|| (step.op.name(), self.slots[i + 1] == Kind::Bool));
+            let expression =
+                (!matches!(step.op, ScalarOp::Argument(_) | ScalarOp::MatchProject(_)))
+                    .then(|| (step.op.name(), self.slots[i + 1] == Kind::Bool));
             let branch = match &step.op {
                 ScalarOp::Select { lazy: true, .. } => Some((BranchKind::If, 1)),
                 ScalarOp::Logical { and, .. } => Some((
@@ -1145,6 +1207,7 @@ impl Plan {
                     1,
                 )),
                 ScalarOp::Chain(links) => Some((BranchKind::ComparisonLink, links.len())),
+                ScalarOp::Match(branch) => Some((BranchKind::MatchArm, branch.arms.len() - 1)),
                 _ => None,
             };
             StepShape { expression, branch }
@@ -1351,6 +1414,35 @@ impl Plan {
                     result = run.values[link.result].boolean();
                 }
                 Ok(Scalar::Bool(result))
+            }
+            ScalarOp::MatchProject(field) => Ok(field
+                .value(&values[step.src], &self.slots[step.src])
+                .clone()),
+            ScalarOp::Match(branch) => {
+                for (decision, (arm, regions)) in branch
+                    .arms
+                    .iter()
+                    .zip(branch.blocks.as_chunks::<2>().0)
+                    .enumerate()
+                {
+                    let mut selected = arm.pattern.matches(&run.values[step.src]);
+                    if selected {
+                        self.evaluate_steps::<RECORD>(regions[0].steps.clone(), run, record)?;
+                        selected = !arm.guarded || run.values[regions[0].result].boolean();
+                    }
+                    if RECORD && decision + 1 < branch.arms.len() {
+                        record(ScalarEvent::Arm {
+                            step: i,
+                            decision,
+                            selected: usize::from(!selected),
+                        });
+                    }
+                    if selected {
+                        self.evaluate_steps::<RECORD>(regions[1].steps.clone(), run, record)?;
+                        return Ok(run.values[regions[1].result].clone());
+                    }
+                }
+                unreachable!("match exhaustiveness checked before evaluation")
             }
         }
         .map_err(|e| {
@@ -1589,7 +1681,8 @@ impl Plan {
                     code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), Kind::{kind:?}, |x| warnings.push(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, format!(\"line {line}: {{e}}\")))?"
                 ).unwrap(),
                 ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_)
-                | ScalarOp::Construct(..) | ScalarOp::Ascribe(_) => unreachable!("interpreter-only operation"),
+                | ScalarOp::Construct(..) | ScalarOp::Ascribe(_) | ScalarOp::Match(..)
+                | ScalarOp::MatchProject(..) => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], .. } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
                     self.rust_steps(yes.steps.clone(), code, sites);
@@ -1621,7 +1714,7 @@ impl Plan {
         if self
             .steps
             .iter()
-            .any(|step| matches!(step.op, ScalarOp::Ascribe(_)))
+            .any(|step| matches!(step.op, ScalarOp::Ascribe(_) | ScalarOp::Match(_)))
             || self
                 .slots
                 .iter()
@@ -1629,7 +1722,7 @@ impl Plan {
                 .any(Kind::needs_interpreter)
         {
             return Err(
-                "text, collection and nominal values require the CPU interpreter; native kernels are unavailable".into(),
+                "text, collection, nominal values and match require the CPU interpreter; native kernels are unavailable".into(),
             );
         }
         let mut code =

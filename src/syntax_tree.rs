@@ -43,6 +43,9 @@ pub enum NodeKind {
     And,
     Or,
     If,
+    Match,
+    MatchArm,
+    MatchPattern,
     Pipeline,
     Lambda,
     GlyphPipeline,
@@ -633,7 +636,7 @@ impl Parser<'_> {
         let mut statements = Vec::new();
         if self.pos < self.end {
             let mut index = 0;
-            statements.push(self.statement_expr(rest, &mut index, base));
+            statements.push(self.statement_expr(rest, &mut index, base, 0));
             for line in &rest[index..] {
                 self.report(
                     line.start,
@@ -713,18 +716,32 @@ impl Parser<'_> {
                     {
                         self.suite(lines, index, next.indent, depth + 1)
                     } else {
-                        self.statement_expr(lines, index, indent)
+                        self.statement_expr(lines, index, indent, depth)
                     };
                     self.branch(NodeKind::Binding, vec![pattern, arrow, value])
                 }
-                _ => self.statement_expr(lines, index, indent),
+                _ => self.statement_expr(lines, index, indent, depth),
             };
             statements.push(statement);
         }
         self.branch(NodeKind::Suite, statements)
     }
 
-    fn statement_expr(&mut self, lines: &[Line], index: &mut usize, indent: usize) -> NodeId {
+    fn statement_expr(
+        &mut self,
+        lines: &[Line],
+        index: &mut usize,
+        indent: usize,
+        depth: usize,
+    ) -> NodeId {
+        if self.peek() == "match" {
+            let start = self.pos;
+            let end = self.end;
+            return match self.match_expression(lines, index, indent, depth) {
+                Ok(node) => node,
+                Err(problem) => self.recover(problem, start, end),
+            };
+        }
         let start = self.pos;
         let mut end = self.end;
         let mut pipe_indent = None;
@@ -765,6 +782,90 @@ impl Parser<'_> {
                 self.recover(problem, start, end)
             }
         })
+    }
+
+    fn match_expression(
+        &mut self,
+        lines: &[Line],
+        index: &mut usize,
+        indent: usize,
+        depth: usize,
+    ) -> Parsed {
+        self.check_depth(depth)?;
+        let keyword = self.leaf();
+        let subject = self.expr(0, depth + 1)?;
+        if self.pos != self.end {
+            return Err(self.error("unexpected token in match subject"));
+        }
+        let arm_indent = lines
+            .get(*index)
+            .filter(|line| line.indent > indent)
+            .ok_or_else(|| self.error("expected indented match arms"))?
+            .indent;
+        let mut children = vec![keyword, subject];
+        while let Some(&line) = lines.get(*index).filter(|line| line.indent >= arm_indent) {
+            *index += 1;
+            self.range(line.start, line.end);
+            if line.indent != arm_indent {
+                let problem =
+                    self.error(format!("expected match arm in column {}", arm_indent + 1));
+                children.push(self.recover(problem, line.start, line.end));
+                continue;
+            }
+            let arm = self.match_arm(lines, index, line, depth + 1);
+            children
+                .push(arm.unwrap_or_else(|problem| self.recover(problem, line.start, line.end)));
+        }
+        Ok(self.branch(NodeKind::Match, children))
+    }
+
+    fn match_arm(&mut self, lines: &[Line], index: &mut usize, line: Line, depth: usize) -> Parsed {
+        let mut nesting = 0usize;
+        let mut pattern = Vec::new();
+        while self.pos < self.end {
+            match self.peek() {
+                "if" | "→" if nesting == 0 => break,
+                "(" | "[" | "⟨" => nesting += 1,
+                ")" | "]" | "⟩" => nesting = nesting.saturating_sub(1),
+                _ => {}
+            }
+            pattern.push(self.leaf());
+        }
+        if pattern.is_empty() {
+            return Err(self.error("expected a match pattern"));
+        }
+        let mut children = vec![self.branch(NodeKind::MatchPattern, pattern)];
+        if self.peek() == "if" {
+            children.push(self.leaf());
+            let mut nesting = 0usize;
+            self.end = (self.pos..line.end)
+                .find(|&i| {
+                    match self.word(i) {
+                        "→" if nesting == 0 => return true,
+                        "(" | "[" | "⟨" => nesting += 1,
+                        ")" | "]" | "⟩" => nesting = nesting.saturating_sub(1),
+                        _ => {}
+                    }
+                    false
+                })
+                .unwrap_or(line.end);
+            let guard = self.expr(0, depth)?;
+            if self.pos != self.end {
+                return Err(self.error("unexpected token in match guard"));
+            }
+            children.push(guard);
+            self.end = line.end;
+        }
+        children.push(self.expect("→")?);
+        let body = if self.pos == self.end
+            && let Some(next) = lines.get(*index).filter(|next| next.indent > line.indent)
+        {
+            self.suite(lines, index, next.indent, depth)
+        } else {
+            self.statement_expr(lines, index, line.indent, depth)
+        };
+        children.push(body);
+        Ok(self.branch(NodeKind::MatchArm, children))
     }
 }
 

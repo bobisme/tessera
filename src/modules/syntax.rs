@@ -98,6 +98,16 @@ impl Definition {
     pub fn is_hole(&self) -> bool {
         self.body.len() == 1 && self.body[0].text == "?"
     }
+
+    pub(crate) fn inline_body_indent(&self) -> Option<usize> {
+        (self.body.first()?.line == self.arrow.line).then_some(
+            if self.arrow.line == self.name.line {
+                0
+            } else {
+                self.arrow.start
+            },
+        )
+    }
 }
 
 pub(super) use crate::source::identifier;
@@ -365,6 +375,7 @@ fn definition(
     for part in &body {
         if let Some((lhs, _)) = part.text.split_once('←')
             && identifier(lhs.trim())
+            && part.start == body_indent.unwrap_or(part.start)
             && !locals.insert(lhs.trim())
         {
             return Err(format!(

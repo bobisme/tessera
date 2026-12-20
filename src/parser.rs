@@ -9,6 +9,7 @@ use crate::products::Layout;
 use crate::source::{self, Kind, identifier};
 use std::collections::{BTreeMap, HashMap};
 
+mod matching;
 mod testing;
 pub(crate) use testing::{TestHelper, lower_test};
 
@@ -62,6 +63,8 @@ struct Parser<'a> {
     tokens: Vec<(&'a str, usize)>,
     token_columns: Vec<std::ops::Range<usize>>,
     pos: usize,
+    limit: usize,
+    match_depth: usize,
     names: HashMap<&'a str, Operand>,
     graph: Graph,
     defs: HashMap<&'a str, Definition<'a>>,
@@ -278,6 +281,8 @@ fn tokens(
         tokens,
         token_columns,
         pos: 0,
+        limit: usize::MAX,
+        match_depth: 0,
         names: HashMap::new(),
         graph: Graph::default(),
         defs: HashMap::new(),
@@ -674,7 +679,8 @@ impl<'a> Parser<'a> {
         Ok(Unary::ToRange(lo, hi))
     }
     fn current(&self) -> (&'a str, usize) {
-        self.tokens[self.pos]
+        let (word, line) = self.tokens[self.pos];
+        (if self.pos < self.limit { word } else { "" }, line)
     }
 
     fn token_span(&self, pos: usize) -> SourceSpan {
@@ -814,7 +820,9 @@ impl<'a> Parser<'a> {
             self.mark_test_coverage(line, false);
         }
         let numeric = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
-        let mut id = if self.eat("if") {
+        let mut id = if self.eat("match") {
+            self.match_expression(start)?
+        } else if self.eat("if") {
             if self.scalars.is_none() {
                 return Err(format!(
                     "line {line}: if needs a scalar entry signature and a scalar Bool condition"
@@ -1620,10 +1628,16 @@ impl<'a> Parser<'a> {
         } else {
             values
         };
-        let saved = (self.pos, std::mem::take(&mut self.names), self.implicit);
+        let saved = (
+            self.pos,
+            std::mem::take(&mut self.names),
+            self.implicit,
+            self.limit,
+        );
         let options = std::mem::take(&mut self.options);
         let argument_depth = std::mem::take(&mut self.argument_depth);
         self.pos = start;
+        self.limit = usize::MAX;
         self.active.push(name);
         let mut expansion = None;
         if let Some(origins) = &mut self.graph.observation_origins {
@@ -1663,7 +1677,7 @@ impl<'a> Parser<'a> {
             self.graph.names.push((name.into(), header, result));
         }
         self.active.pop();
-        (self.pos, self.names, self.implicit) = saved;
+        (self.pos, self.names, self.implicit, self.limit) = saved;
         self.options = options;
         self.argument_depth = argument_depth;
         if cache {
@@ -1840,7 +1854,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "←")
+        !token.is_empty() && self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "←")
     }
 
     fn pattern(&mut self) -> Result<Pattern<'a>, String> {

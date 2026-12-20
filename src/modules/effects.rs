@@ -344,6 +344,41 @@ impl Analysis<'_> {
                 }
                 Value::Data
             }
+            Match => {
+                self.expression(children[1], locals, None);
+                for &arm in &children[2..] {
+                    let arm = &self.tree.nodes[arm];
+                    if arm.kind != MatchArm {
+                        self.conservative(arm.span.clone(), locals);
+                        continue;
+                    }
+                    let mut scope = locals.clone();
+                    let pattern = &self.tree.nodes[arm.children[0]];
+                    for (i, &token) in pattern.children.iter().enumerate() {
+                        let name = self.tree.text(token);
+                        let prev = i
+                            .checked_sub(1)
+                            .map(|i| self.tree.text(pattern.children[i]));
+                        let next = pattern
+                            .children
+                            .get(i + 1)
+                            .map(|&token| self.tree.text(token));
+                        if crate::source::identifier(name)
+                            && !name.starts_with(char::is_uppercase)
+                            && !crate::names::keywords().any(|word| word == name)
+                            && prev != Some(".")
+                            && !matches!(next, Some("." | ":" | "("))
+                        {
+                            scope.insert(name.into(), Value::Data);
+                        }
+                    }
+                    if arm.children.len() == 5 {
+                        self.expression(arm.children[2], &mut scope, None);
+                    }
+                    self.expression(*arm.children.last().unwrap(), &mut scope, piped.clone());
+                }
+                Value::Data
+            }
             Lambda => {
                 let value = Value::Lambda(id, locals.clone(), vec![]);
                 if let Some(input) = piped {

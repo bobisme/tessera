@@ -75,6 +75,41 @@ fn grants() -> EffectGrants {
 }
 
 #[test]
+fn match_evaluates_subject_and_matching_guards_once_in_source_order() {
+    let (_dir, entry) = fixture(
+        r#"use worker (fetch)
+type Outcome ← Found(String) | Missing
+main(path) : String → String ←
+  match Found(fetch(path))
+    Missing if fetch("denied") = "" → "missing"
+    Found(value) if fetch(path) = value → fetch("denied")
+    Found(value) if fetch(path) ≠ value → value
+    _ → fetch("denied")
+"#,
+    );
+    let project = Project::load(&entry).unwrap();
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = grants();
+    for mode in [Mode::Optimized, Mode::Reference] {
+        let mut world = World::default();
+        let policy = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+        let mut coverage =
+            OrderedScalarCoverage::new(&plan, mode, policy, Classification::Public).unwrap();
+        let result = coverage
+            .run(
+                r#"["path"]"#,
+                false,
+                &mut EffectBindings::new(&mut world, &grants, &grants, &grants),
+            )
+            .unwrap();
+        assert_eq!(result.0, "⟨result: \"version 1\"⟩");
+        assert_eq!(world.events, [0; 3].map(|_| Event::Read("path".into())));
+        assert_eq!(coverage.report().branches.len(), 3);
+    }
+}
+
+#[test]
 fn opaque_aliases_preserve_provider_order_and_scalar_coverage() {
     let (dir, entry) = fixture(
         r#"use bridge (Ticket, issue)

@@ -114,3 +114,175 @@ fn tracks_promises_and_authority_without_claiming_proof() {
             .any(|c| c["aspect"] == "effects" && c["risk"] == "potentially_breaking")
     );
 }
+
+#[test]
+fn tracks_added_and_removed_cases_in_resolved_consumer_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = "pub type Decision ← Accept(Int) | Decline\n";
+    package(root, "old", "1.0.0", "", old);
+    package(root, "other", "1.0.0", "", old);
+    package(
+        root,
+        "new",
+        "2.0.0",
+        "",
+        "pub type Decision ← Accept(Int) | Pending(Bool)\n",
+    );
+    package(
+        root,
+        "app",
+        "1.0.0",
+        "dep={path='../old'}\nother={path='../other'}",
+        "\
+use bridge (Approval as Choice, Yes as Used, No)
+use other as unrelated
+strict(x) : Choice → Int ←
+  match (true, x)
+    (_, Used(n)) → n
+    (_, No) → 0
+fallback(x) : Choice → Int ← match x
+  Used(n) if n > 0 → n
+  No → 0
+  _ → -1
+unrelatedMatch(x) : unrelated.Decision → Int ←
+  match x
+    unrelated.Accept(n) → n
+    unrelated.Decline → 0
+",
+    );
+    fs::write(
+        root.join("app/src/bridge.tes"),
+        "pub use dep (Decision as Approval, Accept as Yes, Decline as No)\n",
+    )
+    .unwrap();
+    let changes = diff(root, &["old", "new", "--consumer", "app"]);
+    let decision = changes
+        .iter()
+        .find(|c| c["name"] == "Decision" && c["aspect"] == "cases")
+        .unwrap();
+    let match_sites = decision["sites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["kind"].as_str().unwrap().starts_with("match_"))
+        .map(|s| {
+            (
+                s["file"].as_str().unwrap(),
+                s["line"].as_u64().unwrap(),
+                s["byte_column"].as_u64().unwrap(),
+                s["kind"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        match_sites,
+        [
+            ("src/lib.tes", 4, 3, "match_non_exhaustive"),
+            ("src/lib.tes", 6, 5, "match_removed_case"),
+            ("src/lib.tes", 9, 3, "match_removed_case"),
+        ]
+    );
+    assert!(
+        changes
+            .iter()
+            .any(|c| c["name"] == "Decline" && c["aspect"] == "removed")
+    );
+    assert!(
+        changes
+            .iter()
+            .any(|c| c["name"] == "Pending" && c["aspect"] == "added")
+    );
+}
+
+#[test]
+fn compares_resolved_constructor_payloads_and_keeps_opaque_cases_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = "\
+pub type Cell ← Cell(Int)
+pub type Link ← Cell
+pub type Tree ← Node(Seq Link) | Empty
+pub opaque type Token ← Secret(Int)
+";
+    let new = "\
+pub type Cell ← Cell( Int )
+pub type Link ← Cell
+pub type Tree ← Node( Seq Cell ) | Empty
+pub opaque type Token ← OtherSecret(Bool)
+";
+    package(root, "old", "1.0.0", "", old);
+    package(root, "new", "2.0.0", "", new);
+    assert!(diff(root, &["old", "new"]).is_empty());
+    package(
+        root,
+        "new",
+        "2.0.0",
+        "",
+        &new.replace("Node( Seq Cell )", "Node( Bool )"),
+    );
+    let changes = diff(root, &["old", "new"]);
+    for (name, aspect) in [("Tree", "cases"), ("Node", "payload")] {
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["name"] == name && c["aspect"] == aspect)
+        );
+    }
+    assert!(changes.iter().all(|c| c["name"] != "Token"));
+}
+
+#[test]
+fn reports_an_arm_that_case_removal_makes_unreachable() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    package(root, "old", "1.0.0", "", "pub type Flag ← On | Off\n");
+    package(root, "new", "2.0.0", "", "pub type Flag ← On()\n");
+    package(
+        root,
+        "app",
+        "1.0.0",
+        "dep={path='../old'}",
+        "\
+use dep (Flag, On)
+classify(x) : Flag → Int ←
+  match x
+    On → 1
+    _ → 0
+",
+    );
+    let changes = diff(root, &["old", "new", "--consumer", "app"]);
+    let flag = changes
+        .iter()
+        .find(|c| c["name"] == "Flag" && c["aspect"] == "cases")
+        .unwrap();
+    assert!(flag["sites"].as_array().unwrap().iter().any(|site| {
+        site["kind"] == "match_unreachable_arm" && site["line"] == 5 && site["byte_column"] == 5
+    }));
+}
+
+#[test]
+fn compares_the_constructor_behind_a_reexport() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (package_name, case) in [("old", "Accept"), ("new", "Decline")] {
+        package(
+            root,
+            package_name,
+            "1.0.0",
+            "",
+            &format!("pub use decision ({case} as Default)\n"),
+        );
+        fs::write(
+            root.join(package_name).join("src/decision.tes"),
+            "pub type Decision ← Accept(Int) | Decline(Int)\n",
+        )
+        .unwrap();
+    }
+    let changes = diff(root, &["old", "new"]);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["name"], "Default");
+    assert_eq!(changes[0]["aspect"], "case");
+    assert_eq!(changes[0]["before"], serde_json::json!(["Accept"]));
+    assert_eq!(changes[0]["after"], serde_json::json!(["Decline"]));
+}

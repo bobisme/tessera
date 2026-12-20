@@ -2,17 +2,18 @@
 
 Proposed semantics for control flow (`bn-2znc`), errors (`bn-34la`),
 capabilities (`bn-3j80`), storage (`bn-67v7`) and resources (`bn-1b3n`).
-The examples describe future Tessera.
+Except where marked implemented, the examples describe future Tessera.
 
 ## Control flow
 
 ```tessera
 reciprocalOrZero(x) ← if x = 0 then 0.0 else 1.0 ÷ x
 
-firstOr(fallback, xs) ←
-  match first(xs)
-    Some(x) → x
-    None → fallback
+type Outcome ← Found(Int) | Missing
+main(n) : Int → Int ←
+  match if n = 0 then Missing else Found(n)
+    Found(x) → x
+    Missing → 0
 ```
 
 `if` requires one Boolean. Check both branches against a common result
@@ -28,6 +29,10 @@ Boolean and product patterns; guards do not count toward exhaustiveness.
 Reject unreachable arms and repeated bindings. Integer ranges and opaque
 types need a catch-all unless exhaustiveness is established. Adding a new
 public variant can break downstream matches.
+
+Scalar `if` and `match` run in the current interpreter. See
+[match patterns](../../TYPES.md#match-patterns) for supported domains and
+syntax.
 
 Initially reject recursive call cycles with their call paths, as the
 current graph expansion requires. Use folds or an explicit work stack

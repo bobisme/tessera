@@ -1153,6 +1153,8 @@ tessera api-diff old-library new-library --consumer application
 Pass two module files or packages. The JSON report compares public paths,
 expanded and inferred signatures, ordered record fields, precision, contracts,
 effects, checked failures, implementation status and code generation targets.
+It compares public variant cases and resolved constructor payload types.
+Opaque representations stay private.
 It also flags changes to selected explicit numeric operations in reachable
 bodies. It ignores version labels, comments and whitespace.
 
@@ -1161,11 +1163,20 @@ library. The same old files must be reachable. Review candidate import and
 reference sites by one-based line and UTF-8 byte column. Adding an export
 can collide with an existing binding under `(*)`, even if the old wildcard
 imported no names. Multiple public aliases may point to the same call sites.
+For type-checked scalar bodies, `match_non_exhaustive` marks a match whose
+unguarded patterns leave a new case uncovered, and `match_removed_case`
+marks an arm that names a removed case. This follows resolved constructors
+through imports and re-exports, including nested patterns. A catch-all can
+cover an addition; it does not preserve references to a removed constructor.
+`match_unreachable_arm` marks an arm made redundant by a case removal.
 
 `evidence_required` flags new promises and removed assumptions, including
 clause replacements. The comparison is structural: it does not decide logical
-implication, compare arbitrary bodies, check exhaustive matches or compare
-serialized formats. An empty `changes` array gives no behavioral guarantee.
+implication, compare arbitrary bodies, recompile the consumer against the
+new library or compare serialized formats. Match review covers changes
+to case names, skips uncheckable bodies, and does not predict the effect
+of changed payload types on coverage. An empty `changes` array gives no
+behavioral guarantee.
 Exit status records whether the review ran successfully.
 
 ### Preview an edition migration
