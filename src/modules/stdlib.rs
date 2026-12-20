@@ -1,6 +1,6 @@
 //! The toolchain owns these sources. Their URI-shaped identities cannot
 //! collide with the canonical, absolute paths of user packages.
-use super::Package;
+use super::{HostOp, Package};
 use std::path::{Path, PathBuf};
 
 pub const EDITION: &str = "1";
@@ -48,11 +48,15 @@ pub(super) fn text_primitive(file: &Path, name: &str) -> bool {
 }
 
 /// Only toolchain-owned host declarations can introduce operational effects.
-/// Their bodies remain holes until a backend supports provider dispatch.
 pub(super) fn host_effect(file: &Path, name: &str) -> Option<&'static str> {
+    host_op(file, name).map(HostOp::effect)
+}
+
+pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
     match (file.strip_prefix(root()).ok()?.to_str()?, name) {
-        ("fs.tes", "readText") => Some("fs.read"),
-        ("io.tes", "print") => Some("io.stdout"),
+        ("fs.tes", "readText") => Some(HostOp::ReadText),
+        ("fs.tes", "writeText") => Some(HostOp::WriteText),
+        ("io.tes", "print") => Some(HostOp::Print),
         _ => None,
     }
 }

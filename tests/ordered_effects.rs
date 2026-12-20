@@ -1,0 +1,265 @@
+use std::{fs, process::Command};
+use tessera::{
+    ExecutionFailure, FailureClass,
+    modules::{EffectProvider, Project},
+};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Event {
+    Read(String),
+    Print(String),
+    Write(String, String),
+}
+
+#[derive(Default)]
+struct World {
+    reads: usize,
+    events: Vec<Event>,
+}
+
+impl EffectProvider for World {
+    fn read_text(&mut self, path: &str) -> Result<String, ExecutionFailure> {
+        self.events.push(Event::Read(path.into()));
+        self.reads += 1;
+        if path == "denied" {
+            return Err(ExecutionFailure::new(
+                FailureClass::HostAbort,
+                "readText",
+                "fixture provider denied read",
+            ));
+        }
+        Ok(format!("version {}", self.reads))
+    }
+
+    fn write_text(&mut self, path: &str, text: &str) -> Result<(), ExecutionFailure> {
+        self.events.push(Event::Write(path.into(), text.into()));
+        Ok(())
+    }
+
+    fn print(&mut self, text: &str) -> Result<(), ExecutionFailure> {
+        self.events.push(Event::Print(text.into()));
+        Ok(())
+    }
+}
+
+fn fixture(source: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.tes");
+    fs::write(&entry, source).unwrap();
+    fs::write(
+        dir.path().join("worker.tes"),
+        include_str!("fixtures/ordered-effects/worker.tes"),
+    )
+    .unwrap();
+    (dir, entry)
+}
+
+const APP: &str = include_str!("fixtures/ordered-effects/app.tes");
+
+#[test]
+fn plan_and_reference_preserve_committed_effects_and_first_failure() {
+    use Event::*;
+    let (_dir, entry) = fixture(APP);
+    let project = Project::load(entry.to_str().unwrap()).unwrap();
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let explain = plan.explain();
+    assert_eq!(explain.matches("[fs.read]").count(), 2, "{explain}");
+    assert_eq!(explain.matches("[io.stdout]").count(), 2, "{explain}");
+    assert_eq!(explain.matches("[fs.write]").count(), 1, "{explain}");
+    assert!(explain.contains("selects region 0"), "{explain}");
+    assert!(explain.contains("after success of"), "{explain}");
+    for (input, expected) in [
+        (
+            r#"[true, 1, "path"]"#,
+            vec![
+                Read("path".into()),
+                Read("path".into()),
+                Print("version 1".into()),
+                Print("version 1".into()),
+                Write("version 1".into(), "version 2".into()),
+            ],
+        ),
+        (
+            r#"[false, 1, "denied"]"#,
+            vec![
+                Print("disabled".into()),
+                Print("disabled".into()),
+                Write("disabled".into(), "disabled".into()),
+            ],
+        ),
+        (
+            r#"[true, 0, "path"]"#,
+            vec![
+                Read("path".into()),
+                Read("path".into()),
+                Print("version 1".into()),
+                Print("version 1".into()),
+            ],
+        ),
+        (r#"[true, 1, "denied"]"#, vec![Read("denied".into())]),
+    ] {
+        let mut planned = World::default();
+        let mut reference = World::default();
+        let actual = plan.run(input, false, &mut planned);
+        assert_eq!(actual, plan.reference(input, false, &mut reference));
+        assert_eq!(planned.events, reference.events);
+        assert_eq!(planned.events, expected);
+        match input {
+            r#"[true, 0, "path"]"# => {
+                let failure = actual.unwrap_err();
+                assert_eq!(failure.class, FailureClass::Arithmetic);
+                assert_eq!(failure.operation.as_deref(), Some("quotient"));
+                assert_eq!(failure.declaration.unwrap().line, 4);
+                assert_eq!(failure.call.unwrap().line, 17);
+            }
+            r#"[true, 1, "denied"]"# => {
+                let failure = actual.unwrap_err();
+                assert_eq!(failure.class, FailureClass::HostAbort);
+                assert_eq!(failure.operation.as_deref(), Some("readText"));
+                assert!(
+                    failure
+                        .declaration
+                        .unwrap()
+                        .file
+                        .unwrap()
+                        .ends_with("worker.tes")
+                );
+                assert_eq!(failure.call.unwrap().line, 13);
+            }
+            r#"[true, 1, "path"]"# => assert_eq!(actual.unwrap().0, "⟨result: \"version 2\"⟩"),
+            _ => assert_eq!(actual.unwrap().0, "⟨result: \"disabled\"⟩"),
+        }
+    }
+}
+
+#[test]
+fn nested_control_and_strict_host_arguments_take_source_order() {
+    let (_dir, entry) = fixture(
+        r#"use worker (fetch)
+use std.fs (writeText)
+
+main(enabled, path)
+  : Bool × String → Unit
+  ←
+    _ ← if enabled and (if enabled then fetch(path) = "version 1" else false) then () else ()
+    writeText(fetch(path), fetch(path))
+"#,
+    );
+    let project = Project::load(entry.to_str().unwrap()).unwrap();
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    for (input, reads, path, text) in [
+        (r#"[true, "path"]"#, 3, "version 2", "version 3"),
+        (r#"[false, "path"]"#, 2, "version 1", "version 2"),
+    ] {
+        let mut planned = World::default();
+        let mut reference = World::default();
+        let actual = plan.run(input, true, &mut planned);
+        assert_eq!(actual, plan.reference(input, true, &mut reference));
+        assert!(actual.is_ok());
+        let mut expected = Vec::from_iter((0..reads).map(|_| Event::Read("path".into())));
+        expected.push(Event::Write(path.into(), text.into()));
+        assert_eq!(planned.events, expected);
+        assert_eq!(reference.events, expected);
+    }
+}
+
+#[test]
+fn piped_text_is_evaluated_first_and_written_to_the_explicit_path() {
+    let (_dir, entry) = fixture(
+        "use worker (fetch)\nuse std.fs (writeText)\nmain(path) : String → Unit ← fetch(path) → writeText(fetch(path))\n",
+    );
+    let project = Project::load(entry.to_str().unwrap()).unwrap();
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let mut planned = World::default();
+    let mut reference = World::default();
+    let input = r#"["path"]"#;
+    let actual = plan.run(input, true, &mut planned);
+    assert_eq!(actual, plan.reference(input, true, &mut reference));
+    assert!(actual.is_ok());
+    assert_eq!(planned.events, reference.events);
+    assert_eq!(
+        planned.events,
+        vec![
+            Event::Read("path".into()),
+            Event::Read("path".into()),
+            Event::Write("version 2".into(), "version 1".into()),
+        ]
+    );
+}
+
+#[test]
+fn strict_selection_does_not_skip_a_failing_argument() {
+    use Event::*;
+    let (_dir, entry) = fixture(
+        r#"use std.fs (writeText)
+use worker (publish)
+
+first(path) ←
+  _ ← publish(path)
+  1
+
+main(path)
+  : String → Unit
+  ←
+    _ ← where(true, first(path), quotient(1, 0))
+    writeText(path, "later")
+"#,
+    );
+    let project = Project::load(entry.to_str().unwrap()).unwrap();
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let mut planned = World::default();
+    let mut reference = World::default();
+    let error = plan.run(r#"["path"]"#, false, &mut planned).unwrap_err();
+    assert_eq!(
+        error,
+        plan.reference(r#"["path"]"#, false, &mut reference)
+            .unwrap_err()
+    );
+    assert_eq!(error.class, FailureClass::Arithmetic);
+    assert_eq!(error.operation.as_deref(), Some("quotient"));
+    assert_eq!(planned.events, vec![Print("path".into())]);
+    assert_eq!(reference.events, planned.events);
+}
+
+#[test]
+fn cli_explains_provider_plans_and_requires_dispatch_at_setup() {
+    let (_dir, entry) = fixture(APP);
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .arg(args[0])
+            .arg(&entry)
+            .args(&args[1..])
+            .output()
+            .unwrap()
+    };
+    let plan = cli(&["plan", "--explain"]);
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    assert!(String::from_utf8_lossy(&plan.stdout).contains("[fs.write]"));
+    let typed = cli(&["type"]);
+    assert!(typed.status.success());
+    assert_eq!(typed.stdout, plan.stdout);
+    let failure = cli(&["run", "--json"]);
+    assert!(!failure.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&failure.stderr).unwrap();
+    assert_eq!(error["class"], "unsupported_target", "{error}");
+    assert_eq!(error["target"], "provider", "{error}");
+    let native = cli(&[
+        "build",
+        "-o",
+        entry.with_extension("bin").to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(!native.status.success());
+    let error: serde_json::Value = serde_json::from_slice(&native.stderr).unwrap();
+    assert_eq!(error["class"], "unsupported_target", "{error}");
+    assert_eq!(error["target"], "cpu", "{error}");
+    assert!(!entry.with_extension("bin").exists());
+}

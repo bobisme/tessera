@@ -895,6 +895,11 @@ fn build_native(
         return Err(unsupported(format!("unknown build target: {target}")));
     }
     let linked = program_source(source, only, requested, json_failure)?;
+    if linked.ordered_plan()?.is_some() {
+        return Err(unsupported(
+            "ordered host effects are supported only in the provider-backed interpreter".into(),
+        ));
+    }
     let graph =
         tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
     let code = if target != "cpu" {
@@ -1244,6 +1249,9 @@ fn execute(
         && rest.len() <= 1
     {
         let linked = program_source(path, only.as_deref(), requested, json_failure)?;
+        if linked.ordered_plan()?.is_some() {
+            return Err("--dims requires an array signature".into());
+        }
         let program =
             tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
         if program.scalar_inputs() {
@@ -1267,6 +1275,9 @@ fn execute(
         && cmd == "type"
     {
         let linked = program_source(path, only.as_deref(), requested, json_failure)?;
+        if let Some(plan) = linked.ordered_plan()? {
+            return Ok(plan.explain());
+        }
         return tessera::types::describe(&linked.source).map_err(|e| linked.diagnostic(e).into());
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
@@ -1290,7 +1301,9 @@ fn execute(
         "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n         --dictionary-source includes fingerprints; use only with public sources\n       tessera events check FILE"
     );
     let help = format!("{help}\n       tessera api-diff OLD NEW [--consumer PATH]");
-    let help = format!("{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]");
+    let help = format!(
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan HOST_EFFECTS.tes [--explain]"
+    );
     let help = format!(
         "{help}\n       tessera run INTEGER.tes [INPUT|-] --trace-out PATH\n       tessera trace check FILE [--salvage]"
     );
@@ -1387,6 +1400,16 @@ fn execute_source(
     let source = &linked.source;
     let diagnostic = |e| linked.diagnostic(e);
     let path = &args[1];
+    if let Some(plan) = linked.ordered_plan()? {
+        return match (args[0].as_str(), args.get(2).map(String::as_str)) {
+            ("plan", None | Some("--explain")) => Ok(plan.explain()),
+            _ => Err(tessera::ExecutionFailure::unsupported_target(
+                &args[0],
+                "provider",
+                "ordered host effects require an explicit provider; use tessera plan to inspect the graph",
+            )),
+        };
+    }
     if !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source) {
         if trace_out.is_some() {
             return Err(trace_cli::UNSUPPORTED.into());

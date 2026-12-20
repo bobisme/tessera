@@ -1,11 +1,12 @@
 use super::composite::scalars::{Block, ScalarOp, TextOp, Unary};
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
+use crate::modules::HostOp;
 #[cfg(test)]
 use crate::parse;
 use crate::products::Layout;
 use crate::source::{self, Kind, identifier};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 mod testing;
 pub(crate) use testing::{TestHelper, lower_test};
@@ -60,6 +61,7 @@ struct Parser<'a> {
     array_ops: Vec<ArrayOp>,
     scalars: Option<usize>,
     scalar_ops: Vec<ScalarOp>,
+    hosts: Option<&'a BTreeMap<String, HostOp>>,
     test: Option<testing::Lowering<'a>>,
 }
 
@@ -84,7 +86,7 @@ pub(crate) fn lower(
     composite: bool,
     calls: Option<&mut Vec<ModuleCall>>,
 ) -> Result<Graph, String> {
-    Ok(lower_with_calls(source, composite, None, None, calls, false)?.graph)
+    Ok(lower_with_calls(source, composite, None, None, calls, false, None)?.graph)
 }
 
 pub(crate) fn lower_integer(
@@ -92,7 +94,7 @@ pub(crate) fn lower_integer(
     calls: Option<&mut Vec<ModuleCall>>,
     observe: bool,
 ) -> Result<Graph, String> {
-    Ok(lower_with_calls(source, false, None, None, calls, observe)?.graph)
+    Ok(lower_with_calls(source, false, None, None, calls, observe, None)?.graph)
 }
 
 pub(crate) fn lower_graph(
@@ -100,12 +102,16 @@ pub(crate) fn lower_graph(
     composite: bool,
     arrays: Option<usize>,
 ) -> Result<(Graph, Vec<ArrayOp>), String> {
-    let parser = lower_with_calls(source, composite, arrays, None, None, false)?;
+    let parser = lower_with_calls(source, composite, arrays, None, None, false, None)?;
     Ok((parser.graph, parser.array_ops))
 }
 
-pub(crate) fn lower_scalars(source: &str, arity: usize) -> Result<(Graph, Vec<ScalarOp>), String> {
-    let parser = lower_with_calls(source, true, None, Some(arity), None, false)?;
+pub(crate) fn lower_scalars(
+    source: &str,
+    arity: usize,
+    hosts: Option<&BTreeMap<String, HostOp>>,
+) -> Result<(Graph, Vec<ScalarOp>), String> {
+    let parser = lower_with_calls(source, true, None, Some(arity), None, false, hosts)?;
     Ok((parser.graph, parser.scalar_ops))
 }
 
@@ -116,8 +122,10 @@ fn lower_with_calls<'a>(
     scalars: Option<usize>,
     calls: Option<&mut Vec<ModuleCall>>,
     observe: bool,
+    hosts: Option<&'a BTreeMap<String, HostOp>>,
 ) -> Result<Parser<'a>, String> {
     let (mut parser, header) = tokens(source, composite, arrays, scalars)?;
+    parser.hosts = hosts;
     parser.graph.observation_origins = observe.then(crate::observe::Origins::default);
     if composite && !header.is_empty() {
         return Err("contracts are not supported for composite programs".into());
@@ -220,6 +228,7 @@ fn tokens(
         array_ops: vec![],
         scalars,
         scalar_ops: vec![],
+        hosts: None,
         test: None,
     };
     Ok((parser, header))
@@ -238,6 +247,35 @@ impl<'a> Parser<'a> {
         }
         let layout = self.layout(value)?;
         self.scalar(Operand::Slot(0), ScalarOp::product(layout), span.clone())
+    }
+
+    fn host_call(
+        &mut self,
+        op: HostOp,
+        flowing: Option<Operand>,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
+        let remaining = op.arity() - usize::from(flowing.is_some());
+        let mut args = [None; 2];
+        if remaining > 0 {
+            self.expect("(")?;
+            for (i, slot) in args.iter_mut().take(remaining).enumerate() {
+                if i > 0 {
+                    self.expect(",")?;
+                }
+                *slot = Some(self.pipeline()?);
+            }
+            self.expect(")")?;
+        }
+        // Flowing input was evaluated first, but binds the last parameter.
+        if let Some(input) = flowing {
+            args[remaining] = Some(input);
+        }
+        let [Some(first), second] = args else {
+            unreachable!("host operation has an argument")
+        };
+        let second = second.map(|arg| arg.slot(span.line)).transpose()?;
+        self.scalar(first, ScalarOp::Host(op, second), span)
     }
 
     fn text_call(
@@ -636,6 +674,8 @@ impl<'a> Parser<'a> {
             self.name()?;
             if let Some(&id) = self.names.get(name) {
                 id
+            } else if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
+                self.host_call(op, None, self.token_span(start))?
             } else if name == "where" && !self.defs.contains_key(name) {
                 if self.scalars.is_none() {
                     return Err(format!(
@@ -1172,6 +1212,9 @@ impl<'a> Parser<'a> {
         }
         let line = site.line;
         let name = self.resolve(name);
+        if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
+            return self.host_call(op, Some(arg), site);
+        }
         if self.scalars.is_some()
             && let Some(op) = Unary::named(name)
         {
@@ -1205,7 +1248,10 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        if function.is_none() {
+        // A resolved provider call can be nested anywhere in a scalar helper.
+        // Preserve each expansion, including checked work before the effect.
+        let cache = function.is_none() && self.hosts.is_none();
+        if cache {
             let mut scope = self.scope;
             loop {
                 if let Some(&(id, expansion)) = self.calls.get(&(scope, name, arg)) {
@@ -1272,7 +1318,7 @@ impl<'a> Parser<'a> {
         self.active.pop();
         (self.pos, self.names, self.implicit) = saved;
         (self.options, self.function) = scope;
-        if function.is_none() {
+        if cache {
             self.calls
                 .insert((self.scope, name, arg), (result, expansion));
         }

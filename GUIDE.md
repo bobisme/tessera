@@ -1014,8 +1014,23 @@ reports `fs.read` for both the inferred set and declared bound. Removing
 `fs.read` while keeping the `effects` header makes the bound empty and
 produces an error pointing to the call.
 
-The `std.fs.readText` and `std.io.print` interfaces currently provide effect
-metadata for analysis; execution requires a provider backend.
+For an entry with a scalar signature that calls `std.fs.readText`,
+`std.fs.writeText`, or `std.io.print`, `tessera plan PATH --explain` shows
+typed slots and execution dependencies. A step waits for its predecessor
+to succeed. A lazy branch runs only its selected region and rejoins that
+region before continuing. Repeated calls run separately even with the same
+arguments; a checked failure stops execution before the next step.
+
+Rust embedders can link a project, compile it with `Linked::ordered_plan`,
+and supply an explicit `modules::EffectProvider` to `OrderedPlan::run`. Use
+`OrderedPlan::reference` with a separate, identically initialized provider to
+compare results and effect transcripts against source-order execution.
+The interpreter supports `readText(String) → String`,
+`writeText(String, String) → Unit`, and `print(String) → Unit`. Provider
+errors stop the plan and carry the operation's source location. Language-level
+I/O `Result` values, CLI provider configuration, and native builds for these
+plans are unavailable. `tessera run` diagnoses the absent provider before
+reading runtime arguments.
 
 ## Format source
 

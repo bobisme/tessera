@@ -1,2 +1,5 @@
 ## Read a file as UTF-8. Requires a filesystem provider.
 pub readText(path) ← ?
+
+## Write UTF-8 text to a file. Requires a filesystem provider.
+pub writeText(path, text) ← ?

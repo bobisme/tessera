@@ -1,12 +1,15 @@
 //! Type-check scalar slots lowered by the pipeline parser.
 use super::{Graph, Op, parser, stages::Stage, types};
+use crate::modules::{EffectProvider, HostOp};
 use crate::products::{self, Layout};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
 
 mod collections;
 mod keys;
+mod order;
 mod runtime;
 mod table_storage;
 mod tables;
@@ -331,6 +334,7 @@ pub(crate) enum ScalarOp {
     Unary(Unary),
     Binary(Binary, usize),
     Text(TextOp, [Option<usize>; 2]),
+    Host(HostOp, Option<usize>),
     Select { arms: [Block; 2], lazy: bool },
     Logical { rhs: Block, and: bool },
     Chain(Vec<Block>),
@@ -406,11 +410,15 @@ impl ScalarOp {
     }
 
     fn first_nested_step(&self) -> Option<usize> {
+        self.nested().first().map(|block| block.steps.start)
+    }
+
+    fn nested(&self) -> &[Block] {
         match self {
-            Self::Select { arms, lazy: true } => Some(arms[0].steps.start),
-            Self::Logical { rhs, .. } => Some(rhs.steps.start),
-            Self::Chain(links) => Some(links[0].steps.start),
-            _ => None,
+            Self::Select { arms, lazy: true } => arms,
+            Self::Logical { rhs, .. } => std::slice::from_ref(rhs),
+            Self::Chain(links) => links,
+            _ => &[],
         }
     }
 
@@ -419,6 +427,7 @@ impl ScalarOp {
         match self {
             Self::Binary(_, rhs) => extra[0] = Some(*rhs),
             Self::Text(_, args) => extra = *args,
+            Self::Host(_, rhs) => extra[0] = *rhs,
             Self::Select { arms, .. } => extra = arms.each_ref().map(|arm| Some(arm.result)),
             Self::Logical { rhs, .. } => extra[0] = Some(rhs.result),
             _ => {}
@@ -481,6 +490,15 @@ impl ScalarOp {
                 args.into_iter().flatten().map(|i| &slots[i]),
                 hint,
             )?,
+            Self::Host(op, rhs) => {
+                if slots[src] != Kind::String || rhs.is_some_and(|id| slots[id] != Kind::String) {
+                    return Err(format!("{} expects String arguments", op.name()));
+                }
+                match op {
+                    HostOp::ReadText => Kind::String,
+                    HostOp::WriteText | HostOp::Print => Kind::Unit,
+                }
+            }
             Self::Select { ref arms, .. } => {
                 slots[src].require_bool(self.name())?;
                 let [yes, no] = arms.each_ref().map(|arm| &slots[arm.result]);
@@ -514,6 +532,7 @@ impl ScalarOp {
             Self::Unary(op) => op.name(),
             Self::Binary(op, _) => op.name(),
             Self::Text(op, _) => op.name(),
+            Self::Host(op, _) => op.name(),
             Self::Select { lazy: true, .. } => "if",
             Self::Select { lazy: false, .. } => "where",
             Self::Logical { and: true, .. } => "and",
@@ -531,7 +550,7 @@ struct Step {
     call: Option<SourceSpan>,
 }
 
-pub(super) struct Plan {
+pub(crate) struct Plan {
     inputs: Vec<Kind>,
     slots: Vec<Kind>,
     steps: Vec<Step>,
@@ -540,6 +559,16 @@ pub(super) struct Plan {
     result_layout: crate::products::Layout<usize>,
     structured: bool,
     signature: Option<SourceSpan>,
+    ordering: Option<order::Ordering>,
+}
+
+struct Evaluation<'inputs, 'provider> {
+    inputs: &'inputs [Scalar],
+    values: Vec<Scalar>,
+    warnings: Vec<String>,
+    output: Option<String>,
+    provider: Option<&'provider mut dyn EffectProvider>,
+    reference: bool,
 }
 
 pub(crate) fn recognized(source: &str) -> bool {
@@ -676,6 +705,13 @@ impl Plan {
     }
 
     pub(super) fn parse(source: &str) -> Result<(Graph, Self), String> {
+        Self::parse_with_hosts(source, None)
+    }
+
+    pub(crate) fn parse_with_hosts(
+        source: &str,
+        hosts: Option<&BTreeMap<String, HostOp>>,
+    ) -> Result<(Graph, Self), String> {
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
         let (args, ret) = sig
             .split_once('→')
@@ -709,7 +745,7 @@ impl Plan {
             ));
         }
         let (mut graph, ops) =
-            parser::lower_scalars(&format!("{}{body}", "\n".repeat(line)), inputs.len())?;
+            parser::lower_scalars(&format!("{}{body}", "\n".repeat(line)), inputs.len(), hosts)?;
         graph.set_source_spans(source);
         let mut uses = vec![0; graph.nodes.len() + 1];
         for id in graph
@@ -847,7 +883,7 @@ impl Plan {
                 format!("line {line}: expected {ret}, inferred {inferred}")
             }));
         }
-        let plan = Self {
+        let mut plan = Self {
             inputs,
             slots,
             steps,
@@ -856,7 +892,11 @@ impl Plan {
             result_layout: layout,
             structured: graph.output_layout.is_some(),
             signature: graph.span(line),
+            ordering: None,
         };
+        if hosts.is_some() {
+            plan.ordering = Some(order::Ordering::new(&plan.steps));
+        }
         Ok((graph, plan))
     }
 
@@ -864,7 +904,7 @@ impl Plan {
         self.slots.iter().map(ToString::to_string).collect()
     }
 
-    pub(super) fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         let inputs = if self.inputs.is_empty() {
             "()".into()
         } else {
@@ -907,7 +947,10 @@ impl Plan {
                         .unwrap();
                     }
                     ScalarOp::Chain(_) => text.push_str(" = comparison chain (short-circuit)"),
-                    ScalarOp::Binary(op, rhs) if op.is_comparison() => {
+                    ScalarOp::Unary(op) if self.ordering.is_some() => {
+                        write!(text, " = {} %{}", op.name(), step.src).unwrap();
+                    }
+                    ScalarOp::Binary(op, rhs) if op.is_comparison() || self.ordering.is_some() => {
                         write!(text, " = {} %{}, %{rhs}", op.name(), step.src).unwrap();
                     }
                     ScalarOp::Collection(elements) => {
@@ -922,7 +965,17 @@ impl Plan {
                             write!(text, ", %{arg}").unwrap();
                         }
                     }
+                    ScalarOp::Host(op, rhs) => {
+                        write!(text, " = {} %{}", op.name(), step.src).unwrap();
+                        if let Some(rhs) = rhs {
+                            write!(text, ", %{rhs}").unwrap();
+                        }
+                        write!(text, " [{}]", op.effect()).unwrap();
+                    }
                     _ => {}
+                }
+                if let Some(order) = &self.ordering {
+                    write!(text, "; {}", order.after(i - 1)).unwrap();
                 }
             }
         }
@@ -945,15 +998,18 @@ impl Plan {
     fn evaluate_steps(
         &self,
         range: Range<usize>,
-        inputs: &[Scalar],
-        values: &mut [Scalar],
-        warnings: &mut Vec<String>,
-        output: &mut Option<String>,
+        run: &mut Evaluation<'_, '_>,
     ) -> Result<(), ExecutionFailure> {
-        for i in self.block_steps(range) {
+        let order = self.ordering.as_ref().filter(|_| !run.reference);
+        let reference = order.is_none().then(|| self.block_steps(range.clone()));
+        let planned = order
+            .into_iter()
+            .flat_map(|order| order.steps(range.clone()));
+        for i in planned.chain(reference.into_iter().flatten()) {
             let step = &self.steps[i];
+            let values = &run.values;
             let scalar = match &step.op {
-                ScalarOp::Argument(index) => Ok(inputs[*index].clone()),
+                ScalarOp::Argument(index) => Ok(run.inputs[*index].clone()),
                 ScalarOp::Constant(x, _) => Ok(x.clone()),
                 ScalarOp::Collection(elements) => collections::literal(
                     elements.iter().map(|&id| values[id].clone()).collect(),
@@ -988,24 +1044,46 @@ impl Plan {
                     values[step.src].clone(),
                     values[*rhs].clone(),
                     self.slots[i + 1].clone(),
-                    |x| warnings.push(runtime::warn(step.line, x)),
+                    |x| run.warnings.push(runtime::warn(step.line, x)),
                 ),
                 ScalarOp::Text(op, args) => op.apply(
                     &values[step.src],
                     args.iter().flatten().map(|&i| values[i].clone()),
                     &self.slots[i + 1],
                 ),
+                ScalarOp::Host(op, rhs) => {
+                    let text = |id: usize| match &values[id] {
+                        Scalar::String(text) => text.as_ref(),
+                        _ => unreachable!("checked provider argument"),
+                    };
+                    let provider = run.provider.as_deref_mut().expect("explicit provider");
+                    let value = match op {
+                        HostOp::ReadText => provider
+                            .read_text(text(step.src))
+                            .map(|text| Scalar::String(text.into())),
+                        HostOp::WriteText => provider
+                            .write_text(text(step.src), text(rhs.unwrap()))
+                            .map(|()| Scalar::Unit),
+                        HostOp::Print => provider.print(text(step.src)).map(|()| Scalar::Unit),
+                    };
+                    Ok(value.map_err(|mut failure| {
+                        failure.operation.get_or_insert_with(|| op.name().into());
+                        failure.declaration = step.origin.clone().map(Box::new);
+                        failure.call = step.call.clone().map(Box::new);
+                        failure
+                    })?)
+                }
                 ScalarOp::Select { arms, lazy } => {
                     let arm = &arms[usize::from(!values[step.src].boolean())];
                     if *lazy {
-                        self.evaluate_steps(arm.steps.clone(), inputs, values, warnings, output)?;
+                        self.evaluate_steps(arm.steps.clone(), run)?;
                     }
-                    Ok(values[arm.result].clone())
+                    Ok(run.values[arm.result].clone())
                 }
                 ScalarOp::Logical { rhs, and } => {
                     if values[step.src].boolean() == *and {
-                        self.evaluate_steps(rhs.steps.clone(), inputs, values, warnings, output)?;
-                        Ok(values[rhs.result].clone())
+                        self.evaluate_steps(rhs.steps.clone(), run)?;
+                        Ok(run.values[rhs.result].clone())
                     } else {
                         Ok(values[step.src].clone())
                     }
@@ -1016,8 +1094,8 @@ impl Plan {
                         if !result {
                             break;
                         }
-                        self.evaluate_steps(link.steps.clone(), inputs, values, warnings, output)?;
-                        result = values[link.result].boolean();
+                        self.evaluate_steps(link.steps.clone(), run)?;
+                        result = run.values[link.result].boolean();
                     }
                     Ok(Scalar::Bool(result))
                 }
@@ -1043,10 +1121,10 @@ impl Plan {
                 failure.call = step.call.clone().map(Box::new);
                 failure
             })?;
-            if let Some(output) = output {
+            if let Some(output) = &mut run.output {
                 writeln!(output, "%{} : {} = {scalar}", i + 1, self.slots[i + 1]).unwrap();
             }
-            values[i + 1] = scalar;
+            run.values[i + 1] = scalar;
         }
         Ok(())
     }
@@ -1055,6 +1133,16 @@ impl Plan {
         &self,
         raw: &str,
         inspect: bool,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.run_ordered(raw, inspect, None, false)
+    }
+
+    pub(crate) fn run_ordered(
+        &self,
+        raw: &str,
+        inspect: bool,
+        provider: Option<&mut dyn EffectProvider>,
+        reference: bool,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
         let precondition = |message: String| {
             let mut failure = ExecutionFailure::new(FailureClass::Precondition, "input", message);
@@ -1073,17 +1161,17 @@ impl Plan {
         .map_err(precondition)?;
         let mut values = vec![Scalar::Unit; self.slots.len()];
         values[0] = inputs.first().cloned().unwrap_or(Scalar::Unit);
-        let mut warnings = vec![];
-        let mut output = inspect.then(String::new);
-        self.evaluate_steps(
-            0..self.steps.len(),
-            &inputs,
-            &mut values,
-            &mut warnings,
-            &mut output,
-        )?;
+        let mut run = Evaluation {
+            inputs: &inputs,
+            values,
+            warnings: vec![],
+            output: inspect.then(String::new),
+            provider,
+            reference,
+        };
+        self.evaluate_steps(0..self.steps.len(), &mut run)?;
         for ((name, id), kind) in self.outputs.iter().zip(&self.output_kinds) {
-            collections::check_value(&values[*id], kind).map_err(|error| {
+            collections::check_value(&run.values[*id], kind).map_err(|error| {
                 let mut failure = ExecutionFailure::new(
                     FailureClass::Postcondition,
                     "result",
@@ -1093,13 +1181,13 @@ impl Plan {
                 failure
             })?;
         }
-        let mut output = output.unwrap_or_default();
+        let mut output = run.output.unwrap_or_default();
         output.push_str(&crate::products::render_outputs(
             &self.outputs,
             self.structured.then_some(&self.result_layout),
-            |id| values[*id].to_string(),
+            |id| run.values[*id].to_string(),
         ));
-        Ok((output, warnings))
+        Ok((output, run.warnings))
     }
 
     fn parse_inputs<T>(
@@ -1141,7 +1229,7 @@ impl Plan {
                 ScalarOp::Binary(op, rhs) => write!(
                     code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), Kind::{kind:?}, |x| warnings.push(warn({line}, x))).map_err(|e| format!(\"line {line}: {{e}}\"))?"
                 ).unwrap(),
-                ScalarOp::Text(..) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_) => unreachable!("collection and text operations have no native kernel"),
+                ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_) => unreachable!("interpreter operations have no native kernel"),
                 ScalarOp::Select { arms: [yes, no], .. } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
                     self.rust_steps(yes.steps.clone(), code);

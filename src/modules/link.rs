@@ -1,6 +1,7 @@
 //! Bridge resolved helpers and scoped vector contracts to the graph frontend.
 //! Replace only resolved references, never parameters, fields or comments.
-use super::{Definition, Fragment, Project, Reference, Target};
+use super::{Definition, EffectProvider, Fragment, HostOp, Project, Reference, Target, stdlib};
+use crate::composite::scalars;
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -54,6 +55,43 @@ pub struct Linked {
     standalone: Option<PathBuf>,
     pub(crate) entry_name: Option<String>,
     pub(super) completion_sites: BTreeMap<usize, Target>,
+    hosts: BTreeMap<String, HostOp>,
+}
+
+/// A resolved, type-checked scalar plan with explicit host dispatch.
+pub struct OrderedPlan<'a> {
+    linked: &'a Linked,
+    scalar: scalars::Plan,
+}
+
+impl OrderedPlan<'_> {
+    pub fn explain(&self) -> String {
+        self.scalar.describe()
+    }
+
+    /// Execute the lowered sequence with an explicitly supplied provider.
+    pub fn run(
+        &self,
+        raw: &str,
+        inspect: bool,
+        provider: &mut dyn EffectProvider,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.scalar
+            .run_ordered(raw, inspect, Some(provider), false)
+            .map_err(|failure| self.linked.execution_failure(failure))
+    }
+
+    /// Traverse the typed source blocks directly, without the lowered schedule.
+    pub fn reference(
+        &self,
+        raw: &str,
+        inspect: bool,
+        provider: &mut dyn EffectProvider,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.scalar
+            .run_ordered(raw, inspect, Some(provider), true)
+            .map_err(|failure| self.linked.execution_failure(failure))
+    }
 }
 
 impl Linked {
@@ -65,8 +103,27 @@ impl Linked {
             standalone: Some(file.into()),
             entry_name: None,
             completion_sites: BTreeMap::new(),
+            hosts: BTreeMap::new(),
         }
     }
+
+    /// Compile a provider-backed entry. Other entries use their existing
+    /// integer, array or scalar execution paths.
+    pub fn ordered_plan(&self) -> Result<Option<OrderedPlan<'_>>, String> {
+        if self.hosts.is_empty() {
+            return Ok(None);
+        }
+        let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
+        scalars::Plan::parse_with_hosts(&source, Some(&self.hosts))
+            .map(|(_, scalar)| {
+                Some(OrderedPlan {
+                    linked: self,
+                    scalar,
+                })
+            })
+            .map_err(|e| self.diagnostic(e))
+    }
+
     pub(super) fn push(&mut self, file: &std::path::Path, fragment: &Fragment, text: &str) {
         self.origins.push(LinkedOrigin {
             fragment: source_span(file, fragment),
@@ -403,11 +460,13 @@ impl Project {
             definition: Some(main.name.text.clone()),
         };
         let reachable = self.reachable(&start);
+        let provider_entry = reachable.iter().any(|target| host_op(target).is_some())
+            && has_scalar_signature(&self.with_expanded_signature(entry, main)?);
         for target in &reachable {
             let def = self
                 .definition(target)
                 .ok_or("missing resolved definition")?;
-            if def.is_hole() {
+            if def.is_hole() && !(provider_entry && host_op(target).is_some()) {
                 let mut failure = ExecutionFailure::new(
                     FailureClass::MissingImplementation,
                     "link",
@@ -466,15 +525,11 @@ impl Project {
         let main = &signatures[&start];
         let vector = main.vector_signature()?.is_some();
         let array_signature = !main.signature.is_empty() && !vector;
-        let scalar_signature = crate::composite::scalars::signature(
-            main.signature
-                .iter()
-                .map(|p| p.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-                .trim_start_matches(':'),
-        );
+        let scalar_signature = has_scalar_signature(main);
         for target in reachable.iter() {
+            if scalar_signature && host_op(target).is_some() {
+                continue;
+            }
             let def = &signatures[target];
             let loc = || {
                 format!(
@@ -581,6 +636,10 @@ impl Project {
             origins: vec![],
             entry_name,
             completion_sites: BTreeMap::new(),
+            hosts: ids
+                .iter()
+                .filter_map(|(target, id)| Some((id.clone(), host_op(target)?)))
+                .collect(),
         };
         if array_signature {
             let signature = if let Some(sig) = main.integer_vector()? {
@@ -616,6 +675,9 @@ impl Project {
             }
         }
         for target in &order {
+            if out.hosts.contains_key(&ids[target]) {
+                continue;
+            }
             let file = &target.module;
             let def = &signatures[target];
             if completions && def.is_hole() {
@@ -714,6 +776,21 @@ impl Project {
         }
         Ok(out)
     }
+}
+
+fn host_op(target: &Target) -> Option<HostOp> {
+    stdlib::host_op(&target.module, target.definition.as_deref()?)
+}
+
+fn has_scalar_signature(def: &Definition) -> bool {
+    scalars::signature(
+        def.signature
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_start_matches(':'),
+    )
 }
 
 fn forwards_input(main: &Definition, body: &str, callee: &str) -> bool {

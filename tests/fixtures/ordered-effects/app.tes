@@ -1,0 +1,19 @@
+use worker (fetch as load, publish)
+use std.fs (writeText)
+
+divide(x) ← quotient(1, x)
+
+main(enabled, divisor, path)
+  : Bool × Int × String → String
+  effects
+    fs.read
+    fs.write
+    io.stdout
+  ←
+    first ← if enabled then load(path) else "disabled"
+    second ← if enabled then load(path) else "disabled"
+    _ ← publish(first)
+    _ ← publish(first)
+    _ ← divide(divisor)
+    _ ← writeText(first, second)
+    second

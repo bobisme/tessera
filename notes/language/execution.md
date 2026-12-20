@@ -144,6 +144,13 @@ requires purity. Contracts and compile-time expressions require purity.
 An unresolved callback cannot be assumed pure for optimization. Do not
 common-subexpression eliminate reads or reorder them around failures.
 
+The current provider-backed scalar interpreter lowers strict steps and
+inlined calls into success-dependent chains. Lazy regions get independent
+chains entered by their control node; its successor waits for the selected
+chain to finish. The [guide](../../GUIDE.md#inspect-possible-effects)
+describes the explicit provider API and supported signatures. The
+language-level I/O `Result` and authority model below are still proposed.
+
 ### Enforcement
 
 1. Describe possible effects before launch, including dynamic targets.
