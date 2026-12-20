@@ -493,6 +493,19 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
         let mut total = 0;
         for block in 0..set.interview(0).unwrap().blocks.len() {
             let tree = books[0].recursive(&set, block, 1000).unwrap().unwrap();
+            let internal = books[0].internal(&set, block, 1000).unwrap().unwrap();
+            internal.verify(&set, block).unwrap();
+            assert_eq!(internal.depth(), tree.depth());
+            let mut paths = std::collections::BTreeSet::new();
+            for row in &rows {
+                let mut answers = vec![];
+                while let Some((i, v)) = internal.next(&answers).unwrap() {
+                    answers.push(v[(row >> i) & 1]);
+                    assert!(answers.len() <= internal.depth());
+                }
+                paths.insert(answers);
+            }
+            assert_eq!(paths.len() as u128, tree.schedules());
             let mid = books[0].middle_first(&set, block).unwrap();
             let mut height = [1; 5];
             for i in 0..5 {
@@ -580,6 +593,40 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
     }
     assert!(hits.iter().all(|&n| n > 0));
     assert!(hits[2] >= hits[0] && hits[2] >= hits[1]);
+}
+
+#[test]
+fn internal_core_budget_and_matching_leaves() {
+    let book = QuestionBook::default();
+    for k in [1, 4, 5000] {
+        let mut edges = vec![(k, k + 1)];
+        for i in 0..k {
+            edges.push((i, k));
+            edges.push((k + 1, k + 2 + i));
+        }
+        let p = binary(2 * k + 2, &edges);
+        let set = p
+            .weighted_repair(&[-3], &[])
+            .unwrap()
+            .optima(&p, &[-3], &[])
+            .unwrap()
+            .unwrap();
+        assert!(book.internal(&set, 0, 4).unwrap().is_none());
+        let plan = book.internal(&set, 0, 5).unwrap().unwrap();
+        plan.verify(&set, 0).unwrap();
+        assert_eq!(plan.states(), 5);
+        assert_eq!(plan.depth(), k + 2);
+        assert!(plan.next(&[0]).is_err());
+        assert!(plan.next(&vec![-3; 2 * k + 2]).is_err());
+        assert_eq!(plan.next(&[]).unwrap(), Some((k, [-3, -2])));
+        let other = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        assert!(plan.verify(&other, 0).is_err());
+    }
 }
 
 #[test]

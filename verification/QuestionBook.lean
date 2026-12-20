@@ -136,6 +136,119 @@ theorem independent_lower {S T : Type} {p : S → S → S → Prop}
     | left h => have := l.2 _ _ _ h; dsimp; omega
     | right h => have := r.2 _ _ _ h; dsimp; omega
 
+-- Depth-bounded identification on a domain of binary schedules.
+def restrictBit {α : Type} (p : (α → Bool) → Prop) (i : α) (b : Bool) :=
+  fun x => p x ∧ x i = b
+
+inductive Identifies {α : Type} : ((α → Bool) → Prop) → Nat → Prop
+  | stop {p d} : (∀ x y, p x → p y → x = y) → Identifies p d
+  | ask {p d} (i : α) : Identifies (restrictBit p i false) d →
+      Identifies (restrictBit p i true) d → Identifies p (d+1)
+
+-- On a domain where the postponed reading is fixed, simulate a tree
+-- for the default value by renaming this one bit.
+theorem simulate_bit {α : Type} {p q : (α → Bool) → Prop} {d : Nat}
+    (t : Identifies p d) (f : (α → Bool) → (α → Bool))
+    (inj : ∀ x y, q x → q y → f x = f y → x = y)
+    (maps : ∀ x, q x → p (f x))
+    (askable : ∀ i, ∃ (j : α) (g : Bool → Bool), ∀ x, q x → f x i = g (x j)) : Identifies q d := by
+  induction t generalizing q with
+  | stop h => exact .stop fun x y a b => inj x y a b (h _ _ (maps x a) (maps y b))
+  | @ask p d i _ _ l r =>
+    obtain ⟨j,g,h⟩ := askable i
+    have branch (b : Bool) : Identifies (restrictBit q j b) d := by
+      have m : ∀ x, restrictBit q j b x → restrictBit p i (g b) (f x) :=
+        fun x a => ⟨maps x a.1, (h x a.1).trans (congrArg g a.2)⟩
+      have a : ∀ k, ∃ (u : α) (g : Bool → Bool), ∀ x, restrictBit q j b x → f x k = g (x u) := by
+        intro k
+        obtain ⟨u,v,w⟩ := askable k
+        exact ⟨u,v,fun x hx => w x hx.1⟩
+      cases e : g b <;> rw [e] at m
+      · exact l (fun x y u v => inj x y u.1 v.1) m a
+      · exact r (fun x y u v => inj x y u.1 v.1) m a
+    exact .ask j (branch false) (branch true)
+
+-- If each extreme has a safe default, an identifying tree can start
+-- inside the order without increasing its worst-case depth.
+theorem internal_first {α : Type} [DecidableEq α] {p : (α → Bool) → Prop}
+    {d : Nat} (t : Identifies p d) (inside : α → Prop)
+    (safe : ∀ i, ¬inside i → ∃ b, ∀ x, p x → p (fun j => if j = i then b else x j))
+    (vary : ∃ x y j, p x ∧ p y ∧ inside j ∧ x j ≠ y j) :
+    ∃ j k, inside j ∧ d = k+1 ∧ ∀ b, Identifies (restrictBit p j b) k := by
+  induction t with
+  | stop h =>
+    obtain ⟨x,y,j,u,v,_,ne⟩ := vary
+    exact False.elim (ne (congrFun (h x y u v) j))
+  | @ask p d i low high l r =>
+    by_cases hi : inside i
+    · exact ⟨i,d,hi,rfl,fun b => by cases b; exact low; exact high⟩
+    obtain ⟨b,h⟩ := safe i hi
+    let f := fun (x : α → Bool) j => if j = i then b else x j
+    have m : ∀ x, p x → restrictBit p i b (f x) :=
+      fun x hx => ⟨h x hx, by simp [f]⟩
+    have safe' : ∀ j, ¬inside j → ∃ c, ∀ x, restrictBit p i b x →
+        restrictBit p i b (fun k => if k = j then c else x k) := by
+      intro j hj
+      by_cases e : i = j
+      · subst j; exact ⟨b,fun x hx => m x hx.1⟩
+      obtain ⟨c,hc⟩ := safe j hj
+      exact ⟨c,fun x hx => ⟨hc x hx.1, by simp [e,hx.2]⟩⟩
+    obtain ⟨x,y,j,u,v,hj,ne⟩ := vary
+    have ji : j ≠ i := by grind
+    have vary' : ∃ x y j, restrictBit p i b x ∧ restrictBit p i b y ∧ inside j ∧ x j ≠ y j :=
+      ⟨f x,f y,j,m x u,m y v,hj,by simpa [f,ji] using ne⟩
+    obtain ⟨a,k,ha,dk,sub⟩ : ∃ a k, inside a ∧ d = k+1 ∧
+        ∀ c, Identifies (restrictBit (restrictBit p i b) a c) k := by
+      cases b
+      · exact l safe' vary'
+      · exact r safe' vary'
+    have ai : a ≠ i := by grind
+    refine ⟨a,d,ha,rfl,?_⟩
+    intro c
+    rw [dk]
+    have branch (z : Bool) : Identifies (restrictBit (restrictBit p a c) i z) k := by
+      apply simulate_bit (sub c) f
+      · intro s t hs ht eq
+        funext w
+        by_cases e : w = i
+        · subst w; exact hs.2.trans ht.2.symm
+        · simpa [f,e] using congrFun eq w
+      · exact fun s hs => ⟨m s hs.1.1,by simp [f,ai,hs.1.2]⟩
+      · exact fun w => ⟨w,fun z => if w = i then b else z,fun _ _ => rfl⟩
+    exact .ask i (branch false) (branch true)
+
+def OrderedBits {α : Type} (edge : α → α → Prop) (x : α → Bool) : Prop :=
+  ∀ i j, edge i j → x i = true → x j = true
+
+def Internal {α : Type} (edge : α → α → Prop) (j : α) : Prop :=
+  (∃ i, edge i j) ∧ (∃ k, edge j k)
+
+theorem ordered_internal_first {α : Type} [DecidableEq α] (edge : α → α → Prop)
+    {d : Nat} (t : Identifies (OrderedBits edge) d) (live : ∃ j, Internal edge j) :
+    ∃ j k, Internal edge j ∧ d = k+1 ∧
+      ∀ b, Identifies (restrictBit (OrderedBits edge) j b) k := by
+  apply internal_first t
+  · intro i hi
+    by_cases h : ∃ j, edge j i
+    · have sink : ∀ k, ¬edge i k := fun k e => hi ⟨h,k,e⟩
+      refine ⟨true,?_⟩
+      intro x hx a b e ha
+      have ne : a ≠ i := fun eq => sink b (eq ▸ e)
+      simp [ne] at ha
+      simp [hx a b e ha]
+    · refine ⟨false,?_⟩
+      intro x hx a b e ha
+      have ne : b ≠ i := fun eq => h ⟨a,eq ▸ e⟩
+      by_cases eq : a = i
+      · simp [eq] at ha
+      · simp [eq] at ha
+        simpa [ne] using hx a b e ha
+  · obtain ⟨j,h⟩ := live
+    exact ⟨fun _ => false,fun _ => true,j,fun _ _ _ v => v,fun _ _ _ _ => rfl,h,by simp⟩
+
+#print axioms ordered_internal_first
+#print axioms internal_first
+
 -- An adaptive strategy that identifies a schedule must distinguish it
 -- from every schedule differing in a single coordinate.
 inductive Interview (α : Type) where

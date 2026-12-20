@@ -180,3 +180,52 @@ and path edges, and counts legal flips directly on the witness. It does
 not rely on trusting the matching algorithm. Lean checks forced endpoint
 agreement and the disjoint savings count (`saved_agree`, `matching_budget`);
 extraction, matching, witness checking and replay remain Rust code.
+
+## Taller orders: postpone the extremes
+
+`book.internal(&set, block, budget)` searches binary output blocks of any
+height. It tries every internal first question (a reading with both a
+predecessor and a successor), memoizes the two remaining orders for each
+choice and switches to `middle_first` at height three or below. The budget
+counts distinct remaining orders, including the root and matching leaves.
+An unsupported block or insufficient budget returns `None`. On success,
+`plan.verify(&set, block)` checks both answers to every candidate pivot,
+including alternatives the chosen strategy never uses.
+
+Why can we omit the extremes? A minimum can always be set low without
+changing any other reading. A maximum can always be set high. Call these
+their default answers. Take any correct interview and follow default answers
+until the first internal question. Such a question must occur: after fixing
+the extremes to their defaults, the internal readings could still be all
+low or all high. Ask this internal question first, then the postponed
+extremes. Continue down the original tree as though those extremes had
+their default answers, using the actual answers to report their values.
+This simulation identifies every reading because replacing the extremes
+by defaults preserves feasibility. It uses no more questions than the
+original worst case. Apply the same argument afresh in each residual order.
+
+A low answer removes the pivot and everything below it; a high answer
+removes it and everything above it. No path between surviving readings
+can pass through a removed one. This makes the surviving component list a
+sufficient memoization key. With `m` original internal readings there are
+at most `3^m` keys: each of those readings was either never asked, asked
+low or asked high, and these answers determine the union of removed sets.
+An extreme never becomes internal. The search can still be exponential
+in `m`, and each state may require storage proportional to the graph.
+
+Run `cargo run --release --example internal_questions`. This
+[height-four example](../../examples/internal_questions.rs) has four
+internal readings, three links between them, and no shared anchors.
+
+| Readings | Distinct states | Optimal questions |
+|---:|---:|---:|
+| 8 | 30 | 5 |
+| 68 | 30 | 35 |
+| 4,100 | 30 | 2,051 |
+
+Lean proves the postponement theorem for binary orders
+(`ordered_internal_first`) via a more general default-answer simulation
+(`internal_first`). The [Rust planner](../../src/bounds/conflict/weighted/optima/interview/book/middle/internal.rs)
+handles extraction, residuals, search and replay. Its independent test
+oracle checks depths and transcript counts across all 1,024 forward-edge
+subsets on five readings.

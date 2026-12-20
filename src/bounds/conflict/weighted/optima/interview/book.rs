@@ -6,7 +6,7 @@ mod alternating;
 mod branching;
 mod middle;
 pub use alternating::AlternatingInterview;
-pub use middle::MiddleInterview;
+pub use middle::{InternalInterview, MiddleInterview};
 mod widths;
 pub use branching::{Boundary, CutChallenge, CutFormula, LayerInterview, QuestionTree, Separator};
 use branching::{Mode, Order};

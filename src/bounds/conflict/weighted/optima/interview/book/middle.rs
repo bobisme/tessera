@@ -2,6 +2,8 @@
 //! A middle answer saves at least one endpoint per matched pair.
 use super::{Choice, Optima, Orders, QuestionBook};
 use std::collections::{BTreeSet, VecDeque};
+mod internal;
+pub use internal::InternalInterview;
 
 #[cfg(test)]
 #[test]
@@ -40,6 +42,10 @@ pub struct MiddleInterview {
 
 impl Graph {
     fn extract(set: &Optima<'_>, block: usize) -> Result<Option<Self>, String> {
+        Ok(Self::binary(set, block)?.filter(Self::short))
+    }
+
+    fn binary(set: &Optima<'_>, block: usize) -> Result<Option<Self>, String> {
         let blocks = set.blocks();
         let info = &blocks.get(block).ok_or("unknown decision block")?.info;
         let o = Orders::new(set);
@@ -79,16 +85,17 @@ impl Graph {
                 before[j].push(i);
             }
         }
-        let g = Self {
+        Ok(Some(Self {
             outputs,
             before,
             after,
-        };
+        }))
+    }
+
+    fn short(&self) -> bool {
         // Any longer chain contains two consecutive internal vertices.
-        if (0..n).any(|i| g.middle(i) && g.after[i].iter().any(|&j| g.middle(j))) {
-            return Ok(None);
-        }
-        Ok(Some(g))
+        !(0..self.outputs.len())
+            .any(|i| self.middle(i) && self.after[i].iter().any(|&j| self.middle(j)))
     }
 
     fn middle(&self, i: usize) -> bool {

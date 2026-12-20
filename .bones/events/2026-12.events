@@ -2863,3 +2863,7 @@
 1797807120669884	tessera-dni	itc:AQ		item.move	bn-2ec	{"state":"doing"}	blake3:XUm9W_GZdu0KKdXQCYCSoQBdfMani_yJZ3dpe6nILyU
 1797807120674609	tessera-dni	itc:AQ		item.assign	bn-2ec	{"action":"assign","agent":"tessera-dni"}	blake3:A1KW5LUeeiQJblAbTW3HybbalHQ31aUK3obXlrIKi3U
 1797807371367407	tessera-dni	itc:AQ		item.move	bn-2ec	{"reason":"Exact height-three matching and flip certificates, including split representatives and a 10001-component hub. 76 release tests, mutation test, Clippy, and Lean lemmas passed.","state":"done"}	blake3:KqegrhKCqK7Ry45qXMqx78_j6WJXlS1qLPl0hFApqjo
+1797809370522475	tessera-dni	itc:AQ		item.create	bn-3pf6	{"kind":"task","title":"Reduce exact interviews to internal pivots with matching leaves and replayable state budgets"}	blake3:MgptLExC41WFASJNBnpO39_XQa4quqXFTSbS9Sqbcz4
+1797809378438138	tessera-dni	itc:AQ		item.move	bn-3pf6	{"state":"doing"}	blake3:6S1zQ8pYYTotDCTCddyw_hnOf9bPYs_jQx7_Oi92MU4
+1797809378452359	tessera-dni	itc:AQ		item.assign	bn-3pf6	{"action":"assign","agent":"tessera-dni"}	blake3:_EPIaS5mMNV3OYLzfImBa50hbxteILUb3fnOL9CVizQ
+1797809709891799	tessera-dni	itc:AQ		item.move	bn-3pf6	{"reason":"Lean proved internal-first for ordered bits. Budgeted residual search matched unrestricted five-bit depths and transcripts; 77 targeted release tests and certificate mutation passed. Sparse height-four example uses 30 states at 4100 readings.","state":"done"}	blake3:f44BBKbBxHau1ts8S6efFGUvnyF5tH4CpasvDDEk8nE
