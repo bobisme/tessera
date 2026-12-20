@@ -69,6 +69,9 @@ descriptor size, feature flags, element kind, byte order and target word
 size before accepting data. Reject unknown required features. Exact offsets,
 calling conventions and header generation require a platform prototype.
 
+The [C ABI v1 prototype](ffi.md) implements the generated header and
+descriptor, scalar, text and status validation on x86-64 GNU/Linux.
+
 | Boundary | Contract |
 |---|---|
 | Scalars | Fixed-width integers, Boolean 0/1 and declared IEEE precision. Validate ranges and finite policies on ingress and egress. |

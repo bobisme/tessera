@@ -1321,6 +1321,7 @@ fn execute(
         "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       {}",
         migration_cli::USAGE
     );
+    let help = format!("{help}\n       tessera abi header");
     let help = format!(
         "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan HOST_EFFECTS.tes [--explain]"
     );
@@ -1746,6 +1747,19 @@ fn main() -> ExitCode {
         }
         Some("test") => native_tests::run(&args[1..]),
         Some("migrate") => migration_cli::run(&args[1..]).map(|()| ExitCode::SUCCESS),
+        Some("abi") => match &args[1..] {
+            [command] if command == "header" => tessera::abi::header()
+                .map_err(str::to_owned)
+                .and_then(|header| {
+                    use io::Write;
+                    io::stdout()
+                        .lock()
+                        .write_all(header.as_bytes())
+                        .map(|()| ExitCode::SUCCESS)
+                        .map_err(|e| e.to_string())
+                }),
+            _ => Err("usage: tessera abi header".into()),
+        },
         _ => match execute(args, json_failure, &mut trace_issue) {
             Ok(text) => {
                 if !text.is_empty() {
