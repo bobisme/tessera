@@ -589,5 +589,7 @@ impl Terminal {
 }
 
 pub fn error(text: &str) {
-    eprintln!("{}", Terminal::detect(io::stderr()).message(BAD, "✗", text));
+    use io::Write as _;
+    let message = Terminal::detect(io::stderr()).message(BAD, "✗", text);
+    let _ = writeln!(io::stderr().lock(), "{message}");
 }

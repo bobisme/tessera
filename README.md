@@ -105,7 +105,8 @@ These features run in the current toolchain. Support varies by program kind: int
 
 ### Multidimensional arrays and linear algebra
 
-- Scalar broadcasting and trailing-axis broadcasting with singleton dimensions.
+- Scalar broadcasting and trailing-axis broadcasting with singleton dimensions and CPU shape checks.
+- [Explicit element and row mapping](ARRAYS.md#map-elements-or-rows-explicitly) with `map` and `mapRows`.
 - Axis reductions such as `image → sumAxis 2`.
 - Flattening and reshaping in logical row-major order, with one inferred extent in `reshape [_,3]`.
 - Transposing the last two axes or exchanging arbitrary axes with `swapAxes`.

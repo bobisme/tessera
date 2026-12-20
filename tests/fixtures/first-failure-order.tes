@@ -1,4 +1,4 @@
-use std.io (print)
+use std.io (printOrFail as print)
 
 over(n) ← n + 1
 zero(n) ← quotient(1, n - n)

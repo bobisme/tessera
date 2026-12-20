@@ -614,3 +614,149 @@ f(x,witness) ←
         ),
     );
 }
+
+#[test]
+fn observes_mapping_as_one_step_including_empty_and_failing_callbacks() {
+    let plan = Program::parse(
+        "f : Matrix Int m 2 → Matrix Int m 2
+inc(x) ← x + 1
+row(x) ← map(inc,x)
+f(x) ← mapRows(row,x)",
+    )
+    .unwrap();
+    let cases = [
+        (&[1, 2, 3, 4][..], "m=2", ArrayPath::Direct, None),
+        (&[][..], "m=0", ArrayPath::Empty, None),
+        (
+            &[i64::MAX, 0][..],
+            "m=1",
+            ArrayPath::Direct,
+            Some(FailureClass::Arithmetic),
+        ),
+    ];
+    let mut recorder = recorder(8);
+    let mut generated_cases = String::new();
+    for (input, dims, path, class) in cases {
+        let observed =
+            plan.run_array_observed(ArrayInput::Int(input), dims, Mode::Optimized, &mut recorder);
+        assert_eq!(
+            observed.as_ref().map_err(ToString::to_string),
+            plan.run_dims(input, dims).as_ref().map_err(Clone::clone),
+        );
+        let records = recorder.records();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].site, ArraySite::Bind);
+        assert_eq!(records[1].site, ArraySite::Input(0));
+        let map = &records[2];
+        assert!(matches!(map.site, ArraySite::Step(_)));
+        assert_eq!(map.path, path);
+        assert_eq!(map.succeeded, class.is_none());
+        assert_eq!(map.failure_class, class);
+        generated_cases.push_str(&format!(
+            "({input:?}.as_slice(), {dims:?}, ArraySite::{site:?}, ArrayPath::{path:?}),\n",
+            site = map.site,
+        ));
+    }
+    compile_generated(
+        &plan.rust_array_observed(NativePlan::Auto).unwrap(),
+        &format!(
+            r#"
+            let mut recorder = ArrayRecorder::for_public_metadata(8).unwrap();
+            for (input, dims, site, path) in [{generated_cases}] {{
+                let observed = kernel_dims_observed(input, dims, &mut recorder);
+                let plain = kernel_dims_checked(input, dims);
+                assert_eq!(observed.as_ref().ok(), plain.as_ref().ok());
+                assert_eq!(observed.as_ref().err().map(NativeFailure::json),
+                           plain.as_ref().err().map(NativeFailure::json));
+                let records = recorder.records();
+                assert_eq!(records.len(), 3);
+                assert_eq!(records[0].site, ArraySite::Bind);
+                assert_eq!(records[1].site, ArraySite::Input(0));
+                assert_eq!(records[2].site, site);
+                assert_eq!(records[2].path, path);
+                assert_eq!(records[2].succeeded, plain.is_ok());
+                assert_eq!(records[2].failure_class, plain.as_ref().err().map(NativeFailure::class));
+            }}
+            "#
+        ),
+    );
+}
+
+#[test]
+fn native_maps_specialize_lambda_code_without_sharing_captures_or_rows() {
+    let plan = Program::parse(
+        "f : Matrix Int m 2 × Vec Int 1 × Vec Int 1 → ⟨a: Matrix Int m 2 ∥ b: Matrix Int m 2⟩
+shift(k) ← row ↦ row + k + 1
+f(x,a,b) ← ⟨a: mapRows(shift(a),x) ∥ b: x → mapRows(shift(b))⟩",
+    )
+    .unwrap();
+    let input = [1, 2, 3, 4, 10, 20];
+    let expected = "⟨a: [[12, 13], [14, 15]], b: [[22, 23], [24, 25]]⟩";
+    assert_eq!(plan.run_dims(&input, "").unwrap(), expected);
+    assert_eq!(plan.reference_dims(&input, "").unwrap(), expected);
+    assert!(!plan.explain().contains("CPU forward shares"));
+    for mode in [NativePlan::Auto, NativePlan::Materialized] {
+        let rust = plan.rust_array_observed(mode).unwrap();
+        assert_eq!(
+            rust.matches("fn helper_").count(),
+            usize::from(mode == NativePlan::Auto)
+        );
+        compile_generated(
+            &rust,
+            &format!(
+                r#"
+                let mut recorder = ArrayRecorder::for_public_metadata(6).unwrap();
+                assert_eq!(kernel_dims_observed(&{input:?}, "", &mut recorder).unwrap(), {expected:?});
+                assert_eq!(recorder.records().len(), 6);
+                assert_eq!(recorder.dropped(), 0);
+                assert_eq!(kernel_dims_observed(&[10,20], "m=0", &mut recorder).unwrap(),
+                           "⟨a: [], b: []⟩");
+                assert_eq!(recorder.records().len(), 6);
+                assert!(recorder.records()[4..].iter().all(|r| r.path == ArrayPath::Empty));
+                let input = [1,2,3,4,10,i64::MAX];
+                let fail = kernel_dims_observed(&input, "", &mut recorder).unwrap_err();
+                assert_eq!(fail.json(), kernel_dims_checked(&input, "").unwrap_err().json());
+                assert_eq!(recorder.records().len(), 6);
+                assert!(recorder.records()[4].succeeded);
+                assert_eq!(recorder.records()[5].failure_class, Some(FailureClass::Arithmetic));
+                "#
+            ),
+        );
+    }
+}
+
+#[test]
+fn observed_native_broadcast_preserves_zero_extent_with_a_dynamic_singleton() {
+    let plan = Program::parse(
+        "f : Matrix Real a 3 × Matrix Real b 3 → Matrix Real _ 3
+f(x,y) ← x+y",
+    )
+    .unwrap();
+    let dims = "a=0,b=1";
+    let input = [1., 2., 3.];
+    let mut recorder = recorder(8);
+    let result = plan
+        .run_array_observed(
+            ArrayInput::F64(&input),
+            dims,
+            Mode::Optimized,
+            &mut recorder,
+        )
+        .unwrap();
+    assert_eq!(result, "⟨result: []⟩");
+    assert_eq!(plan.real_outputs(&input, dims).unwrap()[0].shape, [0, 3]);
+    assert_eq!(recorder.records().len(), 4);
+    compile_generated(
+        &plan.rust_array_observed(NativePlan::Auto).unwrap(),
+        r#"
+        let mut recorder = ArrayRecorder::for_public_metadata(8).unwrap();
+        let dims = "a=0,b=1";
+        let input = [1., 2., 3.];
+        let result = kernel_dims_observed(&input, dims, &mut recorder).unwrap();
+        assert_eq!(result, "⟨result: []⟩");
+        assert_eq!(result, kernel_dims_checked(&input, dims).unwrap());
+        assert_eq!(recorder.records().len(), 4);
+        assert!(recorder.records()[3].succeeded);
+        "#,
+    );
+}

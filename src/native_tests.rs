@@ -31,6 +31,10 @@ struct IntegrationConfiguration {
     grants: EffectGrants,
     #[serde(default)]
     files: BTreeMap<String, String>,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
@@ -131,7 +135,10 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             )
         })?;
         let suite = Project::discover_integration_tests(path)?;
-        return print_report(&suite.run(&config.grants, &config.files), json);
+        return print_report(
+            &suite.run_with_inputs(&config.grants, &config.files, &config.args, &config.env),
+            json,
+        );
     }
     if integration_grants.is_some() {
         return Err(format!("usage: {USAGE}"));

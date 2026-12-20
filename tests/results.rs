@@ -326,7 +326,7 @@ fn ordered_provider_path_preserves_effects_before_propagation() {
     let path = dir.path().join("effects.tes");
     std::fs::write(
         &path,
-        "use std.io (print)\n\
+        "use std.io (printOrFail as print)\n\
          main(bytes) : Bytes → Result String Utf8Error ←\n  \
            _ ← print(\"before\")\n  \
            text ← bytes → decodeUtf8?\n  \

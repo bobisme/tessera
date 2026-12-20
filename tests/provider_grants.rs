@@ -249,7 +249,7 @@ fn covered_preflight_precedes_effects_and_bare_denial_stops_later_actions() {
     fs::write(
         &entry,
         r#"use std.fs (readText)
-use std.io (print)
+use std.io (printOrFail as print)
 
 main(path)
   : String → Unit
@@ -297,7 +297,7 @@ main(path)
         let prints: Vec<_> = report
             .expression_sites
             .iter()
-            .filter(|site| site.operation == "print")
+            .filter(|site| site.operation == "printOrFail")
             .map(|site| site.counts.attempts.value)
             .collect();
         assert_eq!(prints, [1, 0]);

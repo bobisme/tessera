@@ -1,0 +1,15 @@
+use std.cli (args)
+use std.fs (tryReadText, tryWriteText, tryRename)
+use std.path (fromText, fromNative, join, display)
+
+main() : () → Result (⟨shown: String ∥ original: Result String IOError ∥ displayRead: Result String IOError ∥ write: Result Unit IOError ∥ move: Result Unit IOError ∥ moved: Result String IOError⟩) IOError ←
+  argv ← args()?
+  original ← fromNative(argv[0])
+  child ← fromNative(argv[1])
+  destination ← join(fromText("directory"), child)?
+  shown ← display(original)
+  before ← tryReadText(original)
+  displayRead ← tryReadText(fromText(shown))
+  write ← tryWriteText(original, "changed")
+  moved ← tryRename(original, destination)
+  Ok(⟨shown: shown ∥ original: before ∥ displayRead: displayRead ∥ write: write ∥ move: moved ∥ moved: tryReadText(destination)⟩)

@@ -31,6 +31,10 @@ pub enum Outcome {
     Denied,
     NotFound,
     Unavailable,
+    BrokenPipe,
+    InvalidText,
+    InvalidName,
+    RootedChild,
     Exhausted,
     Aborted,
     MissingProvider,
@@ -43,6 +47,10 @@ impl Outcome {
             Err(ProviderError::Modeled(IoError::Denied)) => Self::Denied,
             Err(ProviderError::Modeled(IoError::NotFound)) => Self::NotFound,
             Err(ProviderError::Modeled(IoError::Unavailable)) => Self::Unavailable,
+            Err(ProviderError::Modeled(IoError::BrokenPipe)) => Self::BrokenPipe,
+            Err(ProviderError::Modeled(IoError::InvalidText)) => Self::InvalidText,
+            Err(ProviderError::Modeled(IoError::InvalidName)) => Self::InvalidName,
+            Err(ProviderError::Modeled(IoError::RootedChild)) => Self::RootedChild,
             Err(ProviderError::Abort(_)) => Self::Aborted,
         }
     }

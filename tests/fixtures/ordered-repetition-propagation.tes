@@ -1,4 +1,4 @@
-use std.io (print)
+use std.io (printOrFail as print)
 
 step(total, item) ←
   _ ← print("step")

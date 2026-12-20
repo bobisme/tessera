@@ -52,13 +52,13 @@ fn effects_follow_resolved_imports_branches_and_callbacks() {
     fs::write(
         root.join("worker.tes"),
         "use std.fs (readText as fetch)\n\
-         use std.io (print)\n\
+         use std.io (printOrFail as print)\n\
          pub load(enabled, path) ← if enabled then fetch(path) else print(path)\n",
     )
     .unwrap();
     fs::write(
         root.join("app.tes"),
-        "use worker as w\nuse std.io (print as emit)\n\
+        "use worker as w\nuse std.io (printOrFail as emit)\n\
          flag(path) ←\n  message ← emit(path)\n  true\n\
          pub direct(path) ← w.load(false, path)\n\
          pub deferred(flag) ← w.load(flag)\n\

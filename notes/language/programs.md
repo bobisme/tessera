@@ -34,26 +34,31 @@ hole filling separately on a supported integer selection contract.
 ## 2. A word-count CLI
 
 ```tessera
-use std.cli (singlePath)
-use std.fs (readText)
+use std.cli (args)
+use std.fs (tryReadText)
 use std.io (print)
+use std.path (fromNative)
 use std.text (lower, words)
+
+type CountError ← Usage | Args(IOError) | Read(IOError) | Write(IOError)
 
 counts(text) ← text → lower → words → frequencies
 
-main() ←
-  path ← (singlePath() → mapErr(Usage))?
-  text ← (readText(path) → mapErr(Read))?
-  counts(text) → print → mapErr(Write)
+report(path) : Path → Result Unit CountError ←
+  text ← (tryReadText(path) → mapErr(Read))?
+  counts(text) → serializeSorted → print → mapErr(Write)
+
+main() : () → Result Unit CountError ←
+  argv ← (args() → mapErr(Args))?
+  if length argv ≠ 1 then Err(Usage) else report(fromNative(argv[0]))
 ```
 
-Expose `Usage`, `Read` and `Write` as cases of one application error.
-`counts` is pure. `main` needs arguments, one bounded read and stdout.
-Input `"Β β A"` produces `β:2, a:1` in first-seen order. An invalid
-continuation byte reports a decoding offset without printing a partial
-table. A denied file must not be retried through another path. Replace
-the read with chunks of one byte: the streaming version must carry both
-incomplete UTF-8 and the unfinished word across chunks. Case mapping
+`counts` is pure. `main` needs arguments, an exact file read grant and
+stdout. Input `"Β β A"` produces counts of two for `β` and one for `a`.
+Invalid text fails before the program prints a table. A denied file must
+not be retried through another path. A future bounded streaming version
+reading one byte at a time must carry both incomplete UTF-8 and the
+unfinished word across chunks and report the original decoding offset. Case mapping
 with context must agree with the whole-text policy. Bound the table and
 maximum word length separately; streaming alone cannot bound distinct keys.
 

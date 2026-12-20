@@ -1150,6 +1150,7 @@ const CODEC_USAGE: &str = "usage: tessera codec (encode|decode) PATH TYPE [INPUT
 
 fn execute(
     mut args: Vec<String>,
+    native_args: Vec<std::ffi::OsString>,
     json_failure: bool,
     trace_issue: &mut Option<&'static str>,
 ) -> Result<String, tessera::ExecutionFailure> {
@@ -1353,7 +1354,7 @@ fn execute(
     } else {
         None
     };
-    let grants = LaunchGrants::take(&mut args)?;
+    let grants = LaunchGrants::take(&mut args, native_args)?;
     if args.first().is_some_and(|s| s == "build") {
         return build_native(&args, only.as_deref(), requested, json_failure);
     }
@@ -1433,7 +1434,7 @@ fn execute(
         restricted::USAGE
     );
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--stderr] [--args] [--env=NAME]... [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json] [-- ARG...]"
     );
     let help = [
         help.as_str(),
@@ -1539,6 +1540,9 @@ fn program_source(
 #[derive(Default)]
 struct LaunchGrants {
     stdout: bool,
+    stderr: bool,
+    args: Option<Vec<std::ffi::OsString>>,
+    env: std::collections::BTreeSet<String>,
     random_system: bool,
     crypto_entropy: bool,
     monotonic: bool,
@@ -1547,12 +1551,25 @@ struct LaunchGrants {
 }
 
 impl LaunchGrants {
-    fn take(args: &mut Vec<String>) -> Result<Self, String> {
+    fn take(args: &mut Vec<String>, native_args: Vec<std::ffi::OsString>) -> Result<Self, String> {
         let mut grants = Self::default();
         if matches!(args.first().map(String::as_str), Some("run" | "inspect")) {
+            let mut grant_args = false;
             while let Some(flag) = args.last() {
+                if let Some(name) = flag.strip_prefix("--env=") {
+                    if name.is_empty() || name.contains(['=', '\0']) {
+                        return Err("--env=NAME requires a valid environment name".into());
+                    }
+                    if !grants.env.insert(name.into()) {
+                        return Err(format!("duplicate flag {flag}"));
+                    }
+                    args.pop();
+                    continue;
+                }
                 let enabled = match flag.as_str() {
                     "--stdout" => &mut grants.stdout,
+                    "--stderr" => &mut grants.stderr,
+                    "--args" => &mut grant_args,
                     "--random-system" => &mut grants.random_system,
                     "--crypto-entropy" => &mut grants.crypto_entropy,
                     "--clock-monotonic" => &mut grants.monotonic,
@@ -1566,6 +1583,11 @@ impl LaunchGrants {
                 *enabled = true;
                 args.pop();
             }
+            if grant_args {
+                grants.args = Some(native_args);
+            } else if !native_args.is_empty() {
+                return Err("application arguments after -- require --args".into());
+            }
         }
         Ok(grants)
     }
@@ -1573,6 +1595,9 @@ impl LaunchGrants {
     fn require_ordered_entry(&self) -> Result<(), tessera::ExecutionFailure> {
         for (requested, flag) in [
             (self.stdout, "--stdout"),
+            (self.stderr, "--stderr"),
+            (self.args.is_some(), "--args"),
+            (!self.env.is_empty(), "--env=NAME"),
             (self.random_system, "--random-system"),
             (self.crypto_entropy, "--crypto-entropy"),
             (self.monotonic, "--clock-monotonic"),
@@ -1601,8 +1626,25 @@ fn launch_ordered(
 
     let mut provider = StreamProvider::new(requested.stdout.then(io::stdout));
     let mut grants = EffectGrants::default();
+    if requested.system_clock() {
+        provider = provider.with_system_clock();
+    }
     if requested.stdout {
         grants = grants.stdout();
+    }
+    if requested.stderr {
+        provider = provider.with_stderr(io::stderr());
+        grants = grants.stderr();
+    }
+    if let Some(args) = requested.args {
+        provider = provider.with_args(args);
+        grants = grants.args();
+    }
+    if !requested.env.is_empty() {
+        provider = provider.with_os_environment();
+        for name in requested.env {
+            grants = grants.env(name);
+        }
     }
     if requested.random_system {
         provider = provider.with_os_seeds();
@@ -1611,9 +1653,6 @@ fn launch_ordered(
     if requested.crypto_entropy {
         provider = provider.with_os_entropy();
         grants = grants.crypto_entropy();
-    }
-    if requested.system_clock() {
-        provider = provider.with_system_clock();
     }
     if requested.monotonic {
         grants = grants.monotonic_clock();
@@ -1637,7 +1676,8 @@ fn launch_ordered(
     .map_err(|e| format!("input {input}: {e}"))?;
     let (result, warnings) = plan.run_entry(&raw, inspect, &mut bindings)?;
     for warning in warnings {
-        eprintln!("{warning}");
+        use io::Write;
+        let _ = writeln!(io::stderr().lock(), "{warning}");
     }
     Ok(result)
 }
@@ -1990,7 +2030,22 @@ fn rename(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn main() -> ExitCode {
-    let mut args: Vec<_> = env::args().skip(1).collect();
+    let mut raw = env::args_os().skip(1).peekable();
+    let application_args = raw
+        .peek()
+        .is_some_and(|cmd| cmd == "run" || cmd == "inspect");
+    let mut args = Vec::new();
+    for argument in raw.by_ref() {
+        if application_args && argument == "--" {
+            break;
+        }
+        let Ok(argument) = argument.into_string() else {
+            terminal::error("Tessera command arguments must be Unicode text");
+            return ExitCode::FAILURE;
+        };
+        args.push(argument);
+    }
+    let native_args = raw.collect();
     let mut trace_issue = None;
     let json_failure = matches!(
         args.first().map(String::as_str),
@@ -1999,8 +2054,8 @@ fn main() -> ExitCode {
         args.remove(i);
         true
     });
-    let result = match env::args().nth(1).as_deref() {
-        Some(mode @ ("serve" | "lsp")) if env::args().len() == 2 => {
+    let result = match args.first().map(String::as_str) {
+        Some(mode @ ("serve" | "lsp")) if args.len() == 1 => {
             service::serve(mode == "lsp", false).map_err(|e| e.to_string())
         }
         Some("serve") if args.get(1).is_some_and(|arg| arg == "--observe") && args.len() == 2 => {
@@ -2012,15 +2067,13 @@ fn main() -> ExitCode {
         Some("__lean-worker") => worker::managed::serve()
             .map(|()| ExitCode::SUCCESS)
             .map_err(|e| e.to_string()),
-        Some("learn") => learn(&env::args().skip(2).collect::<Vec<_>>()),
-        Some("synth") => synth(&env::args().skip(2).collect::<Vec<_>>()),
-        Some("spec") => spec(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("learn") => learn(&args[1..]),
+        Some("synth") => synth(&args[1..]),
+        Some("spec") => spec(&args[1..]),
         Some("completions") => completions(&args[1..]),
-        Some("fmt") => fmt(&env::args().skip(2).collect::<Vec<_>>()),
-        Some("rename") => rename(&env::args().skip(2).collect::<Vec<_>>()),
-        Some("check") => {
-            check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)
-        }
+        Some("fmt") => fmt(&args[1..]),
+        Some("rename") => rename(&args[1..]),
+        Some("check") => check(&args[1..]).map(|()| ExitCode::SUCCESS),
         Some("test") => native_tests::run(&args[1..]),
         Some("coverage") => coverage_cli::run(&args[1..], true),
         Some("migrate") => migration_cli::run(&args[1..]).map(|()| ExitCode::SUCCESS),
@@ -2037,15 +2090,20 @@ fn main() -> ExitCode {
                 }),
             _ => Err("usage: tessera abi header".into()),
         },
-        _ => match execute(args, json_failure, &mut trace_issue) {
+        _ => match execute(args, native_args, json_failure, &mut trace_issue) {
             Ok(text) => {
                 if !text.is_empty() {
-                    println!("{text}");
+                    use io::Write;
+                    if let Err(error) = writeln!(io::stdout().lock(), "{text}") {
+                        terminal::error(&format!("output: {error}"));
+                        return ExitCode::FAILURE;
+                    }
                 }
                 Ok(ExitCode::SUCCESS)
             }
             Err(err) if json_failure => {
-                eprintln!("{}", serde_json::json!(err));
+                use io::Write;
+                let _ = writeln!(io::stderr().lock(), "{}", serde_json::json!(err));
                 Ok(ExitCode::FAILURE)
             }
             Err(err) => Err(err.to_string()),

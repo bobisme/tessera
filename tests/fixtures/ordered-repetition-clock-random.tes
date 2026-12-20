@@ -1,4 +1,4 @@
-use std.io (print)
+use std.io (printOrFail as print)
 use std.random as random
 use std.time as clock
 

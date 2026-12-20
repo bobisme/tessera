@@ -1,6 +1,6 @@
 //! The toolchain owns these sources. Their URI-shaped identities cannot
 //! collide with the canonical, absolute paths of user packages.
-use super::{CryptoOp, HostOp, Package, TimeOp};
+use super::{CryptoOp, HostOp, Package, ProcessOp, TimeOp};
 use std::path::{Path, PathBuf};
 
 pub const EDITION: &str = "1";
@@ -28,6 +28,9 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "lib.tes" => Some(include_str!("../../stdlib/1/lib.tes")),
         "fs.tes" => Some(include_str!("../../stdlib/1/fs.tes")),
         "io.tes" => Some(include_str!("../../stdlib/1/io.tes")),
+        "cli.tes" => Some(include_str!("../../stdlib/1/cli.tes")),
+        "env.tes" => Some(include_str!("../../stdlib/1/env.tes")),
+        "path.tes" => Some(include_str!("../../stdlib/1/path.tes")),
         "array.tes" => Some(include_str!("../../stdlib/1/array.tes")),
         "array/reductions.tes" => Some(include_str!("../../stdlib/1/array/reductions.tes")),
         "bytes.tes" => Some(include_str!("../../stdlib/1/bytes.tes")),
@@ -63,6 +66,11 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         ("fs.tes", "writeText") => Some(HostOp::WriteText),
         ("fs.tes", "rename") => Some(HostOp::Rename),
         ("io.tes", "print") => Some(HostOp::Print),
+        ("io.tes", "printOrFail") => Some(HostOp::PrintOrFail),
+        ("io.tes", "printError") => Some(HostOp::PrintError),
+        ("path.tes", "fromText" | "fromNative" | "join" | "display")
+        | ("cli.tes", "args" | "decode")
+        | ("env.tes", "get") => ProcessOp::named(name).map(HostOp::Process),
         ("fs.tes", "tryReadText") => Some(HostOp::TryReadText),
         ("fs.tes", "tryWriteText") => Some(HostOp::TryWriteText),
         ("fs.tes", "tryRename") => Some(HostOp::TryRename),
@@ -111,9 +119,11 @@ pub const PRELUDE: &[&str] = &[
     "Instant",
     "Map",
     "Matrix",
+    "NativeString",
     "None",
     "Ok",
     "Option",
+    "Path",
     "Real",
     "Result",
     "Rune",
@@ -163,6 +173,7 @@ pub const PRELUDE: &[&str] = &[
     "length",
     "map",
     "mapErr",
+    "mapRows",
     "mapEntries",
     "mapFromEntries",
     "mapGet",

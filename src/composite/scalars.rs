@@ -10,6 +10,7 @@ use crate::products::{self, Layout};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, source};
 pub(crate) use runtime::Nominal;
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt::Write;
 use std::ops::Range;
 
@@ -21,6 +22,7 @@ mod keys;
 mod order;
 pub(crate) mod patterns;
 pub(crate) mod polymorphism;
+mod process;
 mod random;
 pub(crate) use random::RandomOp;
 mod repetition;
@@ -72,6 +74,8 @@ impl Kind {
             "Duration" => Self::Duration,
             "Instant" => Self::Instant,
             "Timestamp" => Self::Timestamp,
+            "NativeString" => Self::NativeString,
+            "Path" => Self::Path,
             "RandomSeedError" => Self::RandomSeedError,
             "CryptoEntropyError" => Self::EntropyError,
             "Ed25519SigningKey" => Self::SigningKey,
@@ -685,6 +689,8 @@ impl ScalarOp {
             Self::Constant(Scalar::Duration(_), _) => Kind::Duration,
             Self::Constant(Scalar::Instant(_), _) => Kind::Instant,
             Self::Constant(Scalar::Timestamp(_), _) => Kind::Timestamp,
+            Self::Constant(Scalar::NativeString(_), _) => Kind::NativeString,
+            Self::Constant(Scalar::Path(_), _) => Kind::Path,
             Self::Collection(ref elements) => collections::literal_kind(elements, slots, hint)?,
             Self::Product(ref layout, _) => {
                 Kind::from_layout(layout, |&id| Some(slots[id].clone())).unwrap()
@@ -762,11 +768,23 @@ impl ScalarOp {
             Self::Host(HostOp::Time(op), args) => op.kind(
                 std::iter::once(&slots[src]).chain(args.into_iter().flatten().map(|i| &slots[i])),
             )?,
+            Self::Host(HostOp::Process(op), args) => {
+                op.kind([&slots[src], &slots[args[0].unwrap_or(0)]])?
+            }
             Self::Host(op, args) => {
-                for id in std::iter::once(src).chain(args.into_iter().flatten()) {
+                for (index, id) in std::iter::once(src)
+                    .chain(args.into_iter().flatten())
+                    .enumerate()
+                {
                     slots[id].require_public(op.name())?;
-                    if slots[id] != Kind::String {
-                        return Err(format!("{} expects String arguments", op.name()));
+                    let path = match op.capability() {
+                        Some(Capability::ReadText | Capability::Rename) => true,
+                        Some(Capability::WriteText) => index == 0,
+                        _ => false,
+                    };
+                    if slots[id] != Kind::String && !(path && slots[id] == Kind::Path) {
+                        let expected = if path { "Path or String" } else { "String" };
+                        return Err(format!("{} expects {expected} arguments", op.name()));
                     }
                 }
                 match (op.capability(), op.returns_result()) {
@@ -971,6 +989,7 @@ fn host_value<T>(
 
 pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(_, _, sig)| {
+        let mut ranked_map = None;
         signature(sig)
             || (sig.split_once('→').is_some_and(|(args, _)| {
                 products::split(args, '×').all(|arg| Kind::parse(arg).is_some())
@@ -987,7 +1006,6 @@ pub(crate) fn recognized(source: &str) -> bool {
                             | "sortBy"
                             | "distinct"
                             | "tryFold"
-                            | "map"
                             | "mapErr"
                             | "discard"
                             | "Some"
@@ -996,6 +1014,10 @@ pub(crate) fn recognized(source: &str) -> bool {
                             | "Err"
                             | "for"
                     ) || Repetition::named(word).is_some()
+                        || (word == "map"
+                            && !*ranked_map.get_or_insert_with(|| {
+                                super::arrays::prefers_ranked_map(source, sig)
+                            }))
                         || Binary::comparison(word).is_some()
                         || tables::TableOp::named(word)
                             .is_some_and(|op| op != tables::TableOp::Frequencies)
@@ -1232,6 +1254,8 @@ impl Plan {
             | ScalarOp::Collection(_)
             | ScalarOp::Product(..)
             | ScalarOp::Argument(_) => None,
+            ScalarOp::Map { .. } => crate::catalogue::find("map")
+                .find(|primitive| primitive.targets.contains(&"interpreter")),
             _ => crate::catalogue::find(op.name()).next(),
         }
     }
@@ -1913,6 +1937,11 @@ impl Plan {
                 Ok(Scalar::String(text.into()))
             }
             ScalarOp::Host(op, args) => {
+                let path = |id: usize| match &values[id] {
+                    Scalar::String(text) => OsStr::new(text.as_ref()),
+                    Scalar::Path(path) => path.as_ref(),
+                    _ => unreachable!("checked filesystem path"),
+                };
                 let text = |id: usize| match &values[id] {
                     Scalar::String(text) => text.as_ref(),
                     _ => unreachable!("checked provider argument"),
@@ -1933,6 +1962,14 @@ impl Plan {
                         let [second, third] = args.map(|id| id.map(|i| &values[i]));
                         crypto.apply(&values[step.src], second, third, run.provider.as_deref())
                     }
+                    HostOp::Process(process) => host_value(
+                        *op,
+                        process.apply(
+                            [&values[step.src], &values[args[0].unwrap_or(0)]],
+                            run.provider.as_deref_mut(),
+                        ),
+                        |value| value,
+                    ),
                     op => {
                         let provider = run.provider.as_deref_mut().expect("explicit provider");
                         match op {
@@ -1945,22 +1982,27 @@ impl Plan {
                                 })
                             }
                             HostOp::ReadText | HostOp::TryReadText => {
-                                host_value(*op, provider.read_text(text(step.src)), Scalar::String)
+                                host_value(*op, provider.read_text(path(step.src)), Scalar::String)
                             }
-                            HostOp::Print | HostOp::TryPrint => {
+                            HostOp::Print | HostOp::TryPrint | HostOp::PrintOrFail => {
                                 host_value(*op, provider.print(text(step.src)), |()| Scalar::Unit)
+                            }
+                            HostOp::PrintError => {
+                                host_value(*op, provider.print_error(text(step.src)), |()| {
+                                    Scalar::Unit
+                                })
                             }
                             HostOp::WriteText | HostOp::TryWriteText => host_value(
                                 *op,
-                                provider.write_text(text(step.src), text(args[0].unwrap())),
+                                provider.write_text(path(step.src), text(args[0].unwrap())),
                                 |()| Scalar::Unit,
                             ),
                             HostOp::Rename | HostOp::TryRename => host_value(
                                 *op,
-                                provider.rename(text(step.src), text(args[0].unwrap())),
+                                provider.rename(path(step.src), path(args[0].unwrap())),
                                 |()| Scalar::Unit,
                             ),
-                            HostOp::Time(_) | HostOp::Crypto(_) => {
+                            HostOp::Time(_) | HostOp::Crypto(_) | HostOp::Process(_) => {
                                 unreachable!("specialized intrinsics dispatched above")
                             }
                         }

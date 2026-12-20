@@ -396,10 +396,11 @@ restriction. Checked arithmetic can still fail in a pure helper.
 
 ### Typed array helpers
 
-[Typed array helpers](ARRAYS.md#typed-array-helper-calls) take one or more
-positional arrays by value and require the declared arity (up to 64).
-They use exact numeric kind and rank, with no implicit promotion or
-broadcasting at the call boundary. The array graph has one numeric kind
+[Typed array helpers](ARRAYS.md#typed-array-helper-calls) take up to 64
+positional numeric scalars or arrays by value. A complete call requires
+the declared arity, numeric kind and rank. Use [explicit mapping](ARRAYS.md#map-elements-or-rows-explicitly)
+to apply a scalar helper to a vector or a vector helper to matrix rows.
+The array graph has one numeric kind
 and precision; refined elements are supported at the entry but not in
 helper parameters. Helper results can be numeric scalars, arrays, or
 products of those values. Dimension names are local to the signature and
@@ -409,17 +410,17 @@ The array compiler elaborates each call in the active graph using its
 ordered argument slots, inferred shapes, and lexical references from the
 defining module. The CPU interpreter and generated Rust reuse the forward
 values of an earlier completed call with the same resolved definition
-and specialization. Calls with runtime shape guards or a `grad` in the
-expanded body are excluded. The budgeted CPU runner shares the payload
-and its lease for reused values. Reverse rules and the reference graph
+and specialization. Calls whose expanded body contains runtime shape guards,
+`grad`, `map`, `mapRows` or `compact` are excluded. The budgeted CPU runner
+shares the payload and its lease for reused values. Reverse rules and the reference graph
 keep their original slots. There is no persistent cache or reuse based
 on runtime equality of distinct slots. Recursive expansion is diagnosed
 with its call chain. Array lowering caps the active expansion stack at 64
 definitions and graphs with typed helpers at 4,096 expanded helper calls.
 
-Typed array helpers have no partial application, runtime closures, or
-effect and specification bodies. Runtime helper shape guards and
-call-local reshape extents require the CPU backend.
+Partial calls are resolved statically. Typed array helpers do not support
+runtime closures or effect and specification bodies. Runtime helper shape
+guards and call-local reshape extents require the CPU backend.
 
 ### Records and tuples
 

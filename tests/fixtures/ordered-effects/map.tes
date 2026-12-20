@@ -1,5 +1,5 @@
 use callbacks (captureFlag, loader)
-use std.io (print)
+use std.io (printOrFail as print)
 
 inputs(paths) ←
   _ ← print("inputs")

@@ -1,0 +1,11 @@
+## Convert text to a path using the platform's native representation.
+pub fromText(text) : String → Path ← ?
+
+## Preserve a native argument or environment value as a path.
+pub fromNative(value) : NativeString → Path ← ?
+
+## Join a child path; a root or platform prefix is an error.
+pub join(base, child) : Path × Path → Result Path IOError ← ?
+
+## Render a path for display, replacing invalid text.
+pub display(path) : Path → String ← ?

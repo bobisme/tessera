@@ -925,19 +925,26 @@ and does not execute cases. An example grant file:
 reads = ["settings"]
 writes = ["output"]
 stdout = true
+stderr = true
+args = true
+env = ["LANG"]
 
 [files]
 settings = "sample text"
+
+[env]
+LANG = "C"
 ```
 
-Each named test and each table row gets fresh virtual files and an empty
-captured stdout stream. File names are exact keys, including `./` if
-present. Language code cannot read OS files or write to process stdout.
-`[files]` seeds the virtual filesystem and does not grant access, and
+Each named test and each table row gets fresh virtual files and empty
+captured stdout and stderr streams. File names are exact keys, including
+`./` if present. Use a top-level `args = [...]` for virtual arguments and
+`[env]` for virtual environment values. Language code cannot access host
+files, arguments, environment or streams. Fixture data does not grant access, and
 omitted rights in `[grants]` deny access. The package and any reachable
 dependency `[grants]` tables can only narrow the launcher grants. A denied
-bare call fails the case; `tryReadText`, `tryWriteText`, `tryRename`, and
-`tryPrint` return `Err(Denied)` as a value, so a test can check that `isOk`
+bare call fails the case; `tryReadText`, `tryWriteText`, `tryRename`,
+`print`, and `printError` return `Err(Denied)` as a value, so a test can check that `isOk`
 returns `false`. Rename requires write permission on both keys.
 
 An integration run exits unsuccessfully if no case passes or if any case
@@ -1476,8 +1483,8 @@ arguments; a checked failure stops execution before the next step.
 Rust embedders can compile with `Linked::ordered_plan` and pass
 `EffectBindings::new(&mut provider, &operator, &package, &delegated)` to
 `OrderedPlan::run`. Each `EffectGrants::default()` denies everything. Add
-exact provider keys with `.read("name")` and `.write("name")`, and enable the
-output stream with `.stdout()`. Each operation requires permission from
+exact provider keys with `.read("name")` and `.write("name")`, and enable
+streams separately with `.stdout()` and `.stderr()`. Each operation requires permission from
 all three grant sets. The provider is trusted to honor each request; the
 bundled `VirtualProvider` stores files and output in memory and never
 opens OS paths. Use `OrderedPlan::reference` with a separate, identically
@@ -1490,6 +1497,9 @@ A package can further restrict the run in `tessera.toml`:
 reads = ["settings"]
 writes = ["output"]
 stdout = true
+stderr = true
+args = true
+env = ["LANG"]
 ```
 
 When present, omitted entries in `[grants]` deny that right. The entry
@@ -1508,9 +1518,42 @@ program requests it. `tryReadText(String)` returns `Result String IOError`;
 calling the provider. A virtual read of an authorized but absent key
 returns `Err(NotFound)`. `isOk` tests these results and `ioTextOk` constructs
 an `Ok` text result. These operations can return `Err` as a normal value;
-a provider abort still stops execution. The existing `readText`,
-`writeText`, `rename`, and `print` signatures return bare values and report modeled
-errors as `host_operation` failures with source locations.
+a provider abort still stops execution. `readText`, `writeText`, `rename`,
+and `printOrFail` return bare values and report modeled errors as
+`host_operation` failures with source locations.
+
+### Native paths, process inputs, and standard streams
+
+`std.path.fromText` converts a `String` to a `Path`, and `fromNative`
+preserves a `NativeString` from an argument or environment value. Each
+`std.fs` operation accepts `Path` or the existing `String` form for its
+path arguments. The Rust grant builders `.read_native()` and
+`.write_native()` accept exact native names; manifest allowlists contain
+Unicode text. `std.path.join(base, child)` rejects a rooted child or a
+platform prefix with `Err(RootedChild)`. A join is lexical and confers no
+authority to access the result. `std.path.display` may replace invalid
+text and is only for display.
+
+`std.cli.args()` returns `Result (Seq NativeString) IOError`, excluding
+the executable. `std.cli.decode` explicitly converts native text to
+`String` or returns `Err(InvalidText)`. `std.env.get("LANG")` returns
+`Result (Option NativeString) IOError`: `Ok(None)` means an authorized
+name is absent, and `Err(Denied)` means the name was not granted.
+
+On `tessera run` and `inspect`, use `--args` and put application arguments
+after `--`. Grant each environment name with `--env=NAME`. These options
+combine with `--stdout` and `--stderr`; put all launcher options before
+`--`. For example:
+
+```sh
+tessera run main.tes input.json --args --env=LANG --stdout --stderr -- 'one argument'
+```
+
+`std.io.print` and `std.io.printError` write a line to stdout and stderr,
+respectively, and return `Result Unit IOError`. Closed readers produce
+`Err(BrokenPipe)` on write or flush. `tryPrint` is also available as a
+compatibility spelling of `print`. Use `printOrFail` when the operation
+should stop execution on failure.
 
 ### Bind an OS directory in a Rust host
 

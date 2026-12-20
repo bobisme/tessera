@@ -795,10 +795,10 @@ impl Project {
                             && signatures[target]
                                 .signature_parts()
                                 .is_some_and(|(args, ret)| {
-                                    array_inputs(&args)
-                                        && crate::composite::arrays::recognized(&format!(
+                                    crate::composite::arrays::helper_inputs(&args)
+                                        && (crate::composite::arrays::recognized(&format!(
                                             "helper : {args} → {ret}\n"
-                                        ))
+                                        )) || !array_inputs(&args))
                                 })
                     })
                 {
@@ -816,7 +816,7 @@ impl Project {
             array_entry
                 && def
                     .signature_parts()
-                    .is_some_and(|(input, _)| array_inputs(&input))
+                    .is_some_and(|(input, _)| crate::composite::arrays::helper_inputs(&input))
         };
         for target in reachable.iter() {
             if scalar_signature && host_op(target).is_some() {

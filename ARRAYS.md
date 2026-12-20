@@ -82,6 +82,49 @@ order, including when a parameter appears in more than one argument.
 [helper specialization and limits](TYPES.md#typed-array-helpers) for the
 supported call boundary.
 
+### Map elements or rows explicitly
+
+A helper receives its entire argument. An unannotated `square(x) ← x²`
+works on an array because `²` is elementwise. An annotated
+`square(x) : Int → Int` requires `map(square, xs)` for an integer vector.
+In the same way, `std.stats.mean` takes a vector; use `mapRows` for a
+separate mean of each matrix row:
+
+```tessera
+use std.stats (mean)
+
+pub main(x) : Matrix Real m n → Vec Real m ← x → mapRows(mean)
+```
+
+```sh
+echo '1 2 3 4 5 6' | tessera run tests/fixtures/array-helpers/rank-map.tes --dims m=2,n=3
+# ⟨result: [2, 5]⟩
+```
+
+`map(f, xs)` passes one scalar at a time; `mapRows(f, x)` passes one
+logical row at a time, including for sliced or transposed views. Both call a
+statically resolved unary function in increasing index order and stack
+its numeric results along a new leading axis. A lexical lambda can
+capture immutable values; a partial call can bind all but one argument.
+The CPU compiler can reuse callback code while passing the current row
+and captures on every invocation. With zero elements or rows no callback
+runs; result axes must then be inferable from fixed extents, entry dimensions,
+or values whose shapes are already known. A matrix with rows of width zero still
+passes each empty row to the callback.
+
+The ranked `map` stacks numeric results from a pure callback. The
+interpreter's sequential `map` accepts sequences and vectors, returns a `Seq`,
+and preserves callback effects. `tessera primitives map` lists both
+overloads; `plan --primitives` shows which one the program uses.
+
+Mapping is supported by `run`, `inspect`, and generated CPU executables
+from `build`. `inspect` shows the stacked value; `type` and `plan` show
+the callback graph. CPU path recording measures the map once at its
+result slot, including its callbacks, and records an empty path when no
+callback runs. Mapping currently requires a single numeric element
+kind and precision throughout the program; explicit and grouped gradients,
+payload-budgeted execution and CUDA are not supported for these operations.
+
 ## Operations
 
 The signature determines rank at compile time. `Array Int [b,m,n]` has three
@@ -102,16 +145,23 @@ Use `_` for any extent in an output annotation. All axes are zero-based.
 | `sum x` | Sum all elements in logical row-major order. |
 | `x → flatten` | Produce a vector in logical row-major order. |
 | `x → reshape [_,3]` | Infer the number of triples; reject an incomplete triple. |
-| `x + y`, `x - y`, `x × y` | Elementwise arithmetic. Align trailing axes, expanding missing axes and literal singleton axes. |
+| `x + y`, `x - y`, `x × y` | Elementwise arithmetic. Align trailing axes, expanding missing axes and singleton axes. |
 | `x²`, `x → sign`, `x → abs` | Elementwise integer operations. |
 | `x @ y` | Matrix product on the final two axes. Any leading batch dimensions must match. |
 | `einsum[ij,jk→ik](x,y)` | Multiply and sum over `j`. Axis labels specify alignment and output order. |
 
 `@` shares multiplication precedence. Use parentheses around pipeline
-operands. Shape equalities use the same symbol or integer in corresponding
-positions. Distinct names cannot be substituted for one another simply
-because their values might coincide at runtime. Reshape preserves element
-count and can infer a single `_` by exact division. Empty axes are legal:
+operands. For elementwise arithmetic, aligned extents must be equal or
+one must be one. In particular, `[0,3] + [1,3]` has shape `[0,3]`.
+CPU execution checks unresolved axis pairs at runtime. `type`, `plan`,
+and `exports --expanded` expose the check; where neither extent is known
+statically, the result describes that axis as `broadcast(a,b)`. Use `_`
+for such an axis in a result annotation. A runtime singleton does not
+equate dimension names or justify statically expanding the axis.
+Matrix product requires exact equality of corresponding batch axes and
+of the inner axis; matching total batch size alone is insufficient.
+Reshape preserves element count and can infer a single `_` by exact
+division. Empty axes are legal:
 their sums are zero, and empty arrays print as `[]`. `inspect` preserves
 the dimensions when the printed values alone are ambiguous.
 

@@ -354,9 +354,19 @@ impl NativeSuite {
 }
 
 impl IntegrationSuite {
-    /// Each case receives a separate virtual filesystem and captured stdout.
+    /// Each case receives a separate virtual filesystem and captured streams.
     /// Fixture contents do not confer read or write authority.
     pub fn run(&self, grants: &EffectGrants, files: &BTreeMap<String, String>) -> Report {
+        self.run_with_inputs(grants, files, &[], &BTreeMap::new())
+    }
+
+    pub fn run_with_inputs(
+        &self,
+        grants: &EffectGrants,
+        files: &BTreeMap<String, String>,
+        args: &[String],
+        env: &BTreeMap<String, String>,
+    ) -> Report {
         let compiled: Vec<_> = self
             .cases()
             .iter()
@@ -388,11 +398,14 @@ impl IntegrationSuite {
                         result.detail = Some(relative_message(&detail, root));
                     }
                     Some(Ok((linked, plan))) => {
-                        let mut provider = files
-                            .iter()
-                            .fold(VirtualProvider::default(), |provider, (key, text)| {
-                                provider.with_file(key, text)
-                            });
+                        let mut provider = VirtualProvider::default()
+                            .with_args(args.iter().map(std::ffi::OsString::from).collect());
+                        for (key, text) in files {
+                            provider = provider.with_file(key, text);
+                        }
+                        for (name, value) in env {
+                            provider = provider.with_env(name, value);
+                        }
                         // The launcher supplies a ceiling for all three roles;
                         // the linked case also applies reachable package restrictions.
                         let mut bindings =

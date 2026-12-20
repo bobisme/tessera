@@ -229,7 +229,7 @@ impl Invocation {
         &self,
         out: &mut String,
         sites: impl Iterator<Item = (String, usize)>,
-        observed: bool,
+        recorder: Option<&str>,
     ) {
         let arguments = self
             .arguments
@@ -242,11 +242,9 @@ impl Invocation {
             .collect::<Vec<_>>()
             .join(",");
         let destinations = tuple(self.body.start + 1..self.body.end + 1);
-        let recording = if observed {
-            format!(",{},recorder", self.body.start)
-        } else {
-            String::new()
-        };
+        let recording = recorder.map_or_else(String::new, |recorder| {
+            format!(",{},{recorder}", self.body.start)
+        });
         writeln!(
             out,
             "let {destinations}=helper_{}(&[{arguments}],&[{sites}]{recording})?;",

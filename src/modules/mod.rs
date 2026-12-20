@@ -32,7 +32,7 @@ pub use provider::{
     Capability, EffectBindings, EffectGrants, EffectProvider, IoError, OsSeedProvider,
     ProviderError, StreamProvider, VirtualProvider,
 };
-pub(crate) use provider::{CryptoOp, HostOp, TimeOp};
+pub(crate) use provider::{CryptoOp, HostOp, ProcessOp, TimeOp};
 mod time;
 pub use time::VirtualClock;
 pub(crate) mod time_values;

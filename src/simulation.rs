@@ -4,6 +4,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     num::{NonZeroU32, NonZeroUsize},
 };
 
@@ -31,6 +32,9 @@ pub enum ProviderVersion {
     StdoutV1,
     RandomSystemV1,
     VirtualWallV1,
+    ArgumentsV1,
+    EnvironmentV1,
+    StderrV1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +129,9 @@ pub enum Operation {
     WriteText(String),
     Rename { source: String, destination: String },
     Stdout,
+    Stderr,
+    Arguments,
+    Environment(String),
     SystemSeed,
     WallNow,
 }
@@ -241,12 +248,13 @@ impl World {
 
     fn build(mut config: Config, trace: Option<EffectTrace>) -> Self {
         let streams = SimulationStreams::new(&Key::new(config.seed));
-        let mut virtual_provider = config
-            .files
-            .into_iter()
-            .fold(VirtualProvider::default(), |provider, (path, text)| {
-                provider.with_file(path, text)
-            });
+        let mut virtual_provider = config.files.into_iter().fold(
+            VirtualProvider::default().with_args(config.args.iter().map(OsString::from).collect()),
+            |provider, (path, text)| provider.with_file(path, text),
+        );
+        for (name, value) in &config.environment {
+            virtual_provider = virtual_provider.with_env(name, value);
+        }
         if config.providers.contains(&ProviderVersion::RandomSystemV1) {
             virtual_provider = virtual_provider.with_seed_provider(streams.seed_provider());
         }
@@ -294,11 +302,13 @@ impl World {
         for rule in rules {
             match (&rule.operation, rule.error) {
                 (Operation::ReadText(_) | Operation::Rename { .. }, IoError::NotFound)
+                | (Operation::Stdout | Operation::Stderr, IoError::BrokenPipe)
                 | (
                     Operation::ReadText(_)
                     | Operation::WriteText(_)
                     | Operation::Rename { .. }
-                    | Operation::Stdout,
+                    | Operation::Stdout
+                    | Operation::Stderr,
                     IoError::Unavailable,
                 ) => {}
                 _ => return Err(invalid("unsupported fault for the modeled operation").into()),
@@ -401,6 +411,10 @@ impl World {
 
     pub fn stdout(&self) -> &str {
         self.virtual_provider.stdout()
+    }
+
+    pub fn stderr(&self) -> &str {
+        self.virtual_provider.stderr()
     }
 
     pub fn now(&self) -> u64 {
@@ -612,7 +626,13 @@ impl WorldProvider<'_> {
             None => apply(&mut world.virtual_provider),
         };
         let result = match attempts {
-            Some(attempts) => attempts.io(attempt, !matches!(key.1, Operation::ReadText(_))),
+            Some(attempts) => attempts.io(
+                attempt,
+                !matches!(
+                    key.1,
+                    Operation::ReadText(_) | Operation::Arguments | Operation::Environment(_)
+                ),
+            ),
             None => attempt(),
         };
         let outcome = match &result {
@@ -650,6 +670,9 @@ impl EffectProvider for WorldProvider<'_> {
             // Simulation never delegates secure entropy to the host.
             Capability::CryptoEntropy => return false,
             Capability::Stdout => ProviderVersion::StdoutV1,
+            Capability::Stderr => ProviderVersion::StderrV1,
+            Capability::Arguments => ProviderVersion::ArgumentsV1,
+            Capability::Environment => ProviderVersion::EnvironmentV1,
             Capability::RandomSystem => ProviderVersion::RandomSystemV1,
             Capability::WallClock => ProviderVersion::VirtualWallV1,
             Capability::MonotonicClock | Capability::Timer => return false,
@@ -733,6 +756,33 @@ impl EffectProvider for WorldProvider<'_> {
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<(), ProviderError> {
         self.dispatch_io(Operation::Stdout, attempts, |provider| provider.print(text))
+    }
+
+    fn print_error_with_attempts(
+        &mut self,
+        text: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        self.dispatch_io(Operation::Stderr, attempts, |provider| {
+            provider.print_error(text)
+        })
+    }
+
+    fn args_with_attempts(
+        &mut self,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<Vec<OsString>, ProviderError> {
+        self.dispatch_io(Operation::Arguments, attempts, EffectProvider::args)
+    }
+
+    fn env_with_attempts(
+        &mut self,
+        name: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<Option<OsString>, ProviderError> {
+        self.dispatch_io(Operation::Environment(name.into()), attempts, |provider| {
+            provider.env(name)
+        })
     }
 
     fn rename_with_attempts(

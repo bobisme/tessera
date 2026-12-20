@@ -3,7 +3,7 @@ use super::random::{KeyValue, RandomError};
 use super::table_storage::{Key, Table};
 use super::time_values::{Duration, Instant, Timestamp};
 use crate::crypto::{EntropyError, SecretBytes, SigningKey};
-use std::{cmp::Ordering, fmt, sync::Arc};
+use std::{cmp::Ordering, ffi::OsStr, fmt, sync::Arc};
 
 /// Expected operation errors. No OS diagnostics or target data escape here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +11,10 @@ pub enum IoError {
     Denied,
     NotFound,
     Unavailable,
+    BrokenPipe,
+    InvalidText,
+    InvalidName,
+    RootedChild,
 }
 
 impl IoError {
@@ -19,6 +23,10 @@ impl IoError {
             Self::Denied => "denied",
             Self::NotFound => "not_found",
             Self::Unavailable => "unavailable",
+            Self::BrokenPipe => "broken_pipe",
+            Self::InvalidText => "invalid_text",
+            Self::InvalidName => "invalid_name",
+            Self::RootedChild => "rooted_child",
         }
     }
 }
@@ -77,6 +85,8 @@ pub(super) enum Kind {
     Instant,
     Timestamp,
     Transition(Arc<Kind>),
+    NativeString,
+    Path,
 }
 
 impl Kind {
@@ -118,6 +128,8 @@ impl Kind {
                 | Self::Instant
                 | Self::Timestamp
                 | Self::Transition(_)
+                | Self::NativeString
+                | Self::Path
         )
     }
 
@@ -203,6 +215,8 @@ impl fmt::Display for Kind {
             Self::Instant => f.write_str("Instant"),
             Self::Timestamp => f.write_str("Timestamp"),
             Self::Transition(state) => write!(f, "Transition {}", state.type_argument()),
+            Self::NativeString => f.write_str("NativeString"),
+            Self::Path => f.write_str("Path"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
@@ -238,6 +252,8 @@ pub(crate) enum Scalar {
     Duration(Duration),
     Instant(Instant),
     Timestamp(Timestamp),
+    NativeString(Arc<OsStr>),
+    Path(Arc<OsStr>),
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
@@ -359,6 +375,8 @@ impl fmt::Display for Scalar {
             Self::Duration(duration) => write!(f, "Duration({}ns)", duration.as_nanos()),
             Self::Instant(_) => f.write_str("Instant"),
             Self::Timestamp(timestamp) => write!(f, "Timestamp({}ns)", timestamp.unix_nanos()),
+            Self::NativeString(_) => f.write_str("<native string>"),
+            Self::Path(_) => f.write_str("<path>"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
             Self::Transition { stop, state } => {

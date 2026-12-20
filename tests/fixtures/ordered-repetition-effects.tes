@@ -1,4 +1,4 @@
-use std.io (print)
+use std.io (printOrFail as print)
 use std.fs (readText)
 
 step(state, item) : Int × String → Transition Int ←

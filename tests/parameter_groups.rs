@@ -243,6 +243,55 @@ f(x,y,z) ←
 }
 
 #[test]
+fn grouped_gradient_of_offset_broadcast_scatter_and_map_diagnostic() {
+    let program = Program::parse(
+        "f : Matrix Real 2 3 × Vec Real q → Real
+f(x,y) ←
+  view ← x → sliceAxis 1 1 3 → transpose
+  sum (view × y)",
+    )
+    .unwrap();
+    let group = InputGroup::Record(vec![field("matrix", input("x")), field("bias", input("y"))]);
+    let grouped = program.group_inputs(&group).unwrap();
+    let matrix = tensor(&[2, 3], &[1., 2., 3., 4., 5., 6.]);
+    let value = record(vec![
+        field("matrix", matrix.clone()),
+        field("bias", tensor(&[1], &[2.])),
+    ]);
+    let request = grouped.gradients("result", &[&[]]).unwrap();
+    let result = request.run_real(&value).unwrap();
+    assert_eq!(result.loss, 32.);
+    assert_eq!(
+        result.gradients,
+        record(vec![
+            field("matrix", tensor(&[2, 3], &[0., 2., 2., 0., 2., 2.])),
+            field("bias", tensor(&[1], &[16.])),
+        ]),
+    );
+    let bad = record(vec![
+        field("matrix", matrix),
+        field("bias", tensor(&[3], &[1., 2., 3.])),
+    ]);
+    let failure = request.run_real(&bad).err().unwrap();
+    assert_eq!(failure.class, tessera::FailureClass::Bounds);
+    assert!(failure.message.contains("broadcast mismatch"));
+
+    let program = Program::parse(
+        "f : Matrix Real 2 3 → Real
+f(x) ← sum (mapRows(sum,x))",
+    )
+    .unwrap();
+    let group = InputGroup::Record(vec![field("matrix", input("x"))]);
+    let grouped = program.group_inputs(&group).unwrap();
+    let failure = grouped.gradients("result", &[&[]]).err().unwrap();
+    assert!(
+        failure
+            .message
+            .contains("grad is not supported in programs using map or mapRows")
+    );
+}
+
+#[test]
 fn grouped_backward_preserves_checked_failure() {
     let program = Program::parse("f : Vec Real 1 → Real\nf(x) ← sum (x → abs)").unwrap();
     let explicit =

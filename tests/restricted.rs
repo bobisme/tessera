@@ -107,7 +107,7 @@ fn denied_host_access_and_unapproved_imports_do_not_touch_local_files() {
 
     fs::write(
         &source,
-        "use std.io (print)\nmain(text) : String → Unit ← print(text)\n",
+        "use std.io (printOrFail as print)\nmain(text) : String → Unit ← print(text)\n",
     )
     .unwrap();
     fs::write(&input, r#"["not granted"]"#).unwrap();

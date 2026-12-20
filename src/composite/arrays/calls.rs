@@ -31,13 +31,14 @@ impl Invocation {
         let call = &mut invocations[current];
         call.result = Some((steps.len(), result));
         // Arguments have already been evaluated and checked in source order.
-        // Reuse only a completed body with no guards, reverse calls or explicit copies.
+        // Reuse only a completed body with no guards, reverse calls, maps or explicit copies.
         // Keep distinct graph slots/rules for the reverse pass: coalescing
         // adjoints could change floating point rounding or the first failure.
         if guard_count != call.guard_count
-            || steps[call.start..]
-                .iter()
-                .any(|step| matches!(step.op, Grad(_) | Compact))
+            || steps[call.start..].iter().any(|step| {
+                matches!(step.op, Grad(_) | MapInput { .. } | Compact)
+                    || step.broadcast_check.is_some()
+            })
         {
             return;
         }
@@ -191,14 +192,14 @@ impl Extent {
         }
     }
 
-    fn value(self, extent: &impl Fn(usize, usize) -> usize) -> usize {
+    pub(super) fn value(self, extent: &impl Fn(usize, usize) -> usize) -> usize {
         match self {
             Self::Fixed(value) => value,
             Self::Axis(slot, axis) => extent(slot, axis),
         }
     }
 
-    fn rust(self) -> String {
+    pub(super) fn rust(self) -> String {
         match self {
             Self::Fixed(value) => value.to_string(),
             Self::Axis(slot, axis) => format!("v{slot}.shape[{axis}]"),

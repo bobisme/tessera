@@ -237,6 +237,9 @@ trait Element: Copy + Default + fmt::Display {
     fn from_real(_: f64) -> Self {
         unreachable!("Real operation on integer array")
     }
+    fn from_int(_: i64) -> Self {
+        unreachable!("Int literal in a floating-point array")
+    }
     fn real(self) -> f64 {
         unreachable!("Real operation on integer array")
     }
@@ -270,6 +273,9 @@ trait Element: Copy + Default + fmt::Display {
 }
 impl Element for i64 {
     const NAME: &'static str = "Int";
+    fn from_int(n: i64) -> Self {
+        n
+    }
     fn from_length(n: usize) -> Self {
         n as i64
     }
@@ -326,6 +332,53 @@ fn token(x: f64, limit: usize) -> TensorResult<usize> {
     Ok(x as usize)
 }
 impl<T: Element> Tensor<T> {
+    fn map_leading<E>(
+        &self,
+        empty_axes: Option<Vec<usize>>,
+        mut apply: impl FnMut(Self) -> Result<Self, E>,
+        fail: impl Fn(TensorFailure) -> E,
+        path: &mut impl SelectPath,
+    ) -> Result<Self, E> {
+        let count = self.shape[0];
+        let cell = &self.shape[1..];
+        if count == 0 {
+            path.select(ArrayPath::Empty, None);
+            let mut shape = vec![0];
+            shape.extend(empty_axes.ok_or_else(|| {
+                fail(TensorFailure::bounds("cannot infer result axes of an empty map"))
+            })?);
+            return Self::new(shape, vec![]).map_err(fail);
+        }
+        let width = volume_checked(cell).map_err(&fail)?;
+        path.select(ArrayPath::Direct, None);
+        let mut shape = vec![count];
+        let mut data = Vec::new();
+        for index in 0..count {
+            let offset = if width == 0 {
+                self.base_offset()
+            } else {
+                self.offset(index * width)
+            };
+            let input = ArrayView::from_owner(
+                self.data.clone(),
+                offset,
+                self.strides[1..].to_vec(),
+                cell.to_vec(),
+            )
+            .map(Self)
+            .map_err(|error| fail(error.into()))?;
+            let result = apply(input)?;
+            if index == 0 {
+                shape.extend_from_slice(&result.shape);
+                data.reserve_exact(volume_checked(&shape).map_err(&fail)?);
+            } else if result.shape != shape[1..] {
+                return Err(fail(TensorFailure::bounds("mapped results have different shapes")));
+            }
+            data.extend(result.values());
+        }
+        Self::new(shape, data).map_err(fail)
+    }
+
     fn embedding(&self, ids: &Self) -> TensorResult<Self> {
         let width = self.shape[1];
         let shape = vec![ids.len(), width];
@@ -799,7 +852,10 @@ impl<T: Element> Tensor<T> {
                 }
                 let i = j + pad;
                 if d[i] != 1 && d[i] != k {
-                    return Err(TensorFailure::bounds("broadcast mismatch"));
+                    return Err(TensorFailure::bounds(format!(
+                        "broadcast mismatch at trailing axis {}: {} and {k} are unequal and neither is 1",
+                        rank - i, d[i]
+                    )));
                 }
                 d[i] = k;
                 steps[i] = v.strides[j];
@@ -1119,6 +1175,18 @@ impl<T: Element> Tensor<T> {
         self.matmul_path(r, fast, &mut ())
     }
     fn matmul_path(&self, r: &Self, fast: bool, path: &mut impl SelectPath) -> TensorResult<Self> {
+        let rank = self.shape.len();
+        if rank < 2
+            || r.shape.len() != rank
+            || self.shape[..rank - 2] != r.shape[..rank - 2]
+            || self.shape[rank - 1] != r.shape[rank - 2]
+        {
+            path.select(
+                ArrayPath::GuardRejected(ArrayGuard::CompatibleProductDimensions),
+                None,
+            );
+            return Err(TensorFailure::bounds("matmul dimension mismatch"));
+        }
         T::product(self, r, fast, path)
     }
 }
@@ -1316,16 +1384,6 @@ impl Tensor<i64> {
         path: &mut impl SelectPath,
     ) -> TensorResult<Self> {
         let a = self.shape.len() - 2;
-        if r.shape.len() != a + 2
-            || self.shape[..a] != r.shape[..a]
-            || self.shape[a + 1] != r.shape[a]
-        {
-            path.select(
-                ArrayPath::GuardRejected(ArrayGuard::CompatibleProductDimensions),
-                None,
-            );
-            return Err(TensorFailure::bounds("matmul dimension mismatch"));
-        }
         let (m, k, n) = (self.shape[a], self.shape[a + 1], r.shape[a + 1]);
         let mut d = self.shape.clone();
         d[a + 1] = n;

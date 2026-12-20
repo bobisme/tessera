@@ -41,11 +41,14 @@ type Shape = Vec<String>;
 #[derive(Clone, Debug)]
 pub(crate) enum ArrayOp {
     Argument(usize),
+    MapInput { rows: bool, end: usize },
+    Map { input: usize, result: usize },
     Grad(usize),
     Embedding(usize),
     CrossEntropy(usize),
     Causal,
     Literal(f64),
+    IntLiteral(i64),
     Normalize(usize, bool),
     Attention(usize, usize),
     Transpose,
@@ -66,8 +69,15 @@ use ArrayOp::*;
 impl ArrayOp {
     fn initial_path(&self) -> ArrayPath {
         match self {
-            Swap(..) | Slice(..) | Compact | Reduce(_) | Matmul(_) | Contract(..)
-            | Attention(..) | Normalize(..) => ArrayPath::NotEntered,
+            Swap(..)
+            | Slice(..)
+            | Compact
+            | Reduce(_)
+            | Matmul(_)
+            | Contract(..)
+            | Attention(..)
+            | Normalize(..)
+            | MapInput { .. } => ArrayPath::NotEntered,
             _ => ArrayPath::Direct,
         }
     }
@@ -105,8 +115,16 @@ struct Step {
     call: Option<crate::SourceSpan>,
     reshape_axes: Vec<(String, calls::Extent)>,
     reshape_fact: Option<products::ReshapeFact>,
+    map_axes: Option<Vec<MapExtent>>,
+    broadcast_check: Option<usize>,
     shared_forward: Option<usize>,
 }
+
+enum MapExtent {
+    Witness(calls::Extent),
+    Entry(String),
+}
+
 impl Step {
     // Shared by the inline emitter and small reusable CPU helpers.
     fn native_expr(
@@ -116,8 +134,11 @@ impl Step {
         path: &str,
     ) -> Option<String> {
         let method = match &self.op {
-            Grad(_) | Argument(_) | Reshape(_) | Transpose => return None,
+            Grad(_) | Argument(_) | Reshape(_) | Transpose | MapInput { .. } | Map { .. } => {
+                return None;
+            }
             Literal(x) => return Some(format!("Tensor::new(vec![],vec![{x:?}f64 as Scalar])")),
+            IntLiteral(x) => return Some(format!("Tensor::new(vec![],vec![{x}i64])")),
             Embedding(i) => format!("embedding(&{})", slot(*i)),
             CrossEntropy(i) => format!("row_loss(Some(&{}))", slot(*i)),
             Causal => "row_loss(None)".into(),
@@ -163,7 +184,10 @@ impl Step {
     fn operation(&self) -> &str {
         match self.op {
             Argument(_) => "input",
-            Literal(_) => "literal",
+            Literal(_) | IntLiteral(_) => "literal",
+            MapInput { rows: true, .. } => "mapRows",
+            MapInput { .. } => "map",
+            Map { .. } => "map result",
             Binary("+", _) => "add",
             Binary("-", _) => "subtract",
             Binary("*", _) => "multiply",
@@ -182,7 +206,11 @@ impl Step {
 
     fn primitive(&self) -> Option<&'static crate::catalogue::Primitive> {
         let name = match &self.op {
-            Argument(_) | Literal(_) => return None,
+            Argument(_) | Literal(_) | IntLiteral(_) | Map { .. } => return None,
+            MapInput { rows: true, .. } => "mapRows",
+            MapInput { .. } => {
+                return crate::catalogue::find("map").find(|p| p.targets.contains(&"cpu"));
+            }
             Grad(_) => "grad",
             Embedding(_) => "embedding",
             CrossEntropy(_) => "crossEntropy",
@@ -213,7 +241,7 @@ impl Step {
     fn rule(&self) -> Rule<'_> {
         match &self.op {
             Argument(_) => Rule::Input,
-            Literal(_) => Rule::Constant,
+            Literal(_) | IntLiteral(_) | MapInput { .. } | Map { .. } => Rule::Constant,
             Grad(_) => Rule::Gradient,
             Embedding(i) => Rule::Embedding(*i),
             CrossEntropy(i) => Rule::CrossEntropy(*i),
@@ -270,7 +298,7 @@ pub(crate) fn recognized(source: &str) -> bool {
                             && line
                                 .split_once(':')
                                 .and_then(|(_, ty)| ty.split_once('→'))
-                                .is_some_and(|(args, _)| array_inputs(args))
+                                .is_some_and(|(args, _)| helper_inputs(args))
                     })
             || source.split('→').skip(1).any(|s| {
                 let s = s.trim_start();
@@ -285,7 +313,17 @@ pub(crate) fn recognized(source: &str) -> bool {
                         | "compact"
                 )
             })
+            || array_inputs(lhs)
+                && crate::source::scan(source)
+                    .tokens
+                    .iter()
+                    .any(|token| matches!(&source[token.span.clone()], "map" | "mapRows"))
     })
+}
+pub(crate) fn helper_inputs(input: &str) -> bool {
+    input
+        .split('×')
+        .all(|ty| matches!(ty.trim(), "Int" | "Real" | "F32" | "F64") || array_inputs(ty))
 }
 pub(crate) fn array_inputs(input: &str) -> bool {
     input.split('×').all(|ty| {
@@ -294,6 +332,35 @@ pub(crate) fn array_inputs(input: &str) -> bool {
             Some("Vec" | "Matrix" | "Array")
         )
     })
+}
+
+// A ranked numeric result selects the dense map rather than the interpreted
+// overload, whose result is a sequence. mapRows is only a ranked operation.
+pub(super) fn prefers_ranked_map(source: &str, signature: &str) -> bool {
+    let Some((args, result)) = signature.split_once('→') else {
+        return false;
+    };
+    if !array_inputs(args) || !args.split('×').all(|arg| shape(arg, false).is_ok()) {
+        return false;
+    }
+    let mut dense_result = false;
+    let numeric_result = crate::products::parse_type(result).is_ok_and(|layout| {
+        layout.matches(&layout, &mut |ty, _| {
+            shape(ty, true).is_ok_and(|ty| {
+                dense_result |= !ty.shape.is_empty();
+                true
+            })
+        })
+    });
+    crate::source::scan(source)
+        .tokens
+        .iter()
+        .skip_while(|token| &source[token.span.clone()] != "←")
+        .any(|token| match &source[token.span.clone()] {
+            "mapRows" => numeric_result,
+            "map" => numeric_result && dense_result,
+            _ => false,
+        })
 }
 fn axis_factor(s: &str) -> Result<String, String> {
     if let Ok(n) = crate::source::natural(s) {
@@ -319,7 +386,7 @@ fn axis(s: &str) -> Result<String, String> {
     Ok(products::product(factors.iter().map(String::as_str)))
 }
 fn shape(s: &str, output: bool) -> Result<Input, String> {
-    if output && matches!(s.trim(), "Int" | "Real" | "F32" | "F64") {
+    if matches!(s.trim(), "Int" | "Real" | "F32" | "F64") {
         return Ok(Input {
             real: s.trim() != "Int",
             single: s.trim() == "F32",
@@ -402,7 +469,7 @@ fn label(d: &Shape) -> String {
         _ => format!("Array Int [{}]", d.join(",")),
     }
 }
-fn broadcast(a: &Shape, b: &Shape) -> Result<Shape, String> {
+fn broadcast(a: &Shape, b: &Shape, dynamic: bool) -> Result<Shape, String> {
     let mut d = vec!["1".to_owned(); a.len().max(b.len())];
     for s in [a, b] {
         for (slot, k) in d.iter_mut().rev().zip(s.iter().rev()) {
@@ -410,9 +477,25 @@ fn broadcast(a: &Shape, b: &Shape) -> Result<Shape, String> {
                 continue;
             }
             if slot != "1" && slot != k {
-                return Err(format!("cannot broadcast {a:?} with {b:?}"));
+                let fixed = (slot.parse::<usize>().is_ok(), k.parse::<usize>().is_ok());
+                if !dynamic || fixed == (true, true) {
+                    return Err(format!("cannot broadcast {a:?} with {b:?}"));
+                }
+                match fixed {
+                    (true, false) => {}
+                    (false, true) => slot.clone_from(k),
+                    _ => {
+                        let [first, second] = if slot.as_str() < k.as_str() {
+                            [slot.as_str(), k]
+                        } else {
+                            [k, slot.as_str()]
+                        };
+                        *slot = format!("broadcast({first},{second})");
+                    }
+                }
+            } else {
+                slot.clone_from(k);
             }
-            slot.clone_from(k);
         }
     }
     Ok(d)
@@ -472,7 +555,18 @@ fn infer(
             }
         }
         Argument(i) => d = inputs[*i].shape.clone(),
-        Literal(_) => d.clear(),
+        Literal(_) | IntLiteral(_) => d.clear(),
+        MapInput { rows, .. } => {
+            if (*rows && rank != 2) || (!*rows && rank != 1) {
+                return Err(if *rows {
+                    "mapRows requires a matrix".into()
+                } else {
+                    "map requires a vector".into()
+                });
+            }
+            d.remove(0);
+        }
+        Map { .. } => unreachable!("map result is inferred at its scope boundary"),
         Normalize(i, _) => {
             if *i >= rank || d[*i] == "0" {
                 return Err(format!("normalization needs a nonempty axis {i}"));
@@ -562,7 +656,7 @@ fn infer(
             }
             d[rank - 1].clone_from(&r[rank - 1]);
         }
-        Binary(_, b) => d = broadcast(a, &slots[*b])?,
+        Binary(_, b) => d = broadcast(a, &slots[*b], true)?,
         Unary(_) => (),
         Sum => d.clear(),
         Length => {
@@ -687,6 +781,7 @@ impl Plan {
         } = parser::lower_arrays(
             &padded,
             inputs.len(),
+            !real,
             signatures
                 .iter()
                 .map(|(&name, sig)| (name, (sig.inputs.len(), &sig.site)))
@@ -709,6 +804,8 @@ impl Plan {
         let mut guard_count = 0;
         let mut frames = vec![];
         let mut active_calls = vec![];
+        let mut mapped = vec![];
+        let mut hidden = vec![false];
         let mut events = calls.into_iter().peekable();
         for (index, node) in graph.nodes.iter().map(Some).chain([None]).enumerate() {
             while events.peek().is_some_and(|(at, _)| *at == index) {
@@ -814,24 +911,92 @@ impl Plan {
             } else {
                 vec![]
             };
-            let mut d = infer(
-                &mut op,
-                &slots[node.source],
-                &slots,
-                inputs,
-                !reshape_axes.is_empty(),
-            )
-            .map_err(|e| format!("line {}: {e}", node.line))?;
+            let mut map_axes = None;
+            let map_shape = match op {
+                MapInput { .. } => {
+                    mapped.push((
+                        slots.clone(),
+                        refined.clone(),
+                        std::mem::take(&mut completed),
+                    ));
+                    None
+                }
+                Map { input, result } => {
+                    let (outside, prior_refinements, prior_calls) = mapped.pop().unwrap();
+                    map_axes = slots[result]
+                        .iter()
+                        .map(|dim| {
+                            if let Ok(value) = dim.parse() {
+                                return Some(MapExtent::Witness(calls::Extent::Fixed(value)));
+                            }
+                            let witness =
+                                outside.iter().enumerate().rev().find_map(|(slot, shape)| {
+                                    if hidden[slot] {
+                                        return None;
+                                    }
+                                    let axis = shape.iter().position(|axis| axis == dim)?;
+                                    Some(MapExtent::Witness(calls::Extent::Axis(slot, axis)))
+                                });
+                            witness.or_else(|| {
+                                let bound = dim.split('*').all(|factor| {
+                                    factor.parse::<usize>().is_ok()
+                                        || inputs
+                                            .iter()
+                                            .flat_map(|input| &input.shape)
+                                            .any(|axis| axis.split('*').any(|axis| axis == factor))
+                                });
+                                bound.then(|| MapExtent::Entry(dim.clone()))
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    let mut shape = vec![outside[node.source][0].clone()];
+                    shape.extend_from_slice(&slots[result]);
+                    debug_assert_eq!(input, outside.len());
+                    slots[..input].clone_from_slice(&outside);
+                    refined = prior_refinements;
+                    completed = prior_calls;
+                    hidden[input..].fill(true);
+                    validate(&shape)?;
+                    Some(shape)
+                }
+                _ => None,
+            };
+            let broadcast_check = match op {
+                Binary(_, b)
+                    if slots[node.source]
+                        .iter()
+                        .rev()
+                        .zip(slots[b].iter().rev())
+                        .any(|(a, b)| a != b && a != "1" && b != "1") =>
+                {
+                    Some(b)
+                }
+                _ => None,
+            };
+            let requested = if let Reshape(axes) = &op {
+                Some(axes.clone())
+            } else {
+                None
+            };
+            let mut d = match map_shape {
+                Some(shape) => shape,
+                None => infer(
+                    &mut op,
+                    &slots[node.source],
+                    &slots,
+                    inputs,
+                    !reshape_axes.is_empty(),
+                )
+                .map_err(|e| format!("line {}: {e}", node.line))?,
+            };
             for axis in &mut d {
                 if let Some(known) = refined.get(axis) {
                     axis.clone_from(known);
                 }
             }
-            let reshape_fact = if let Reshape(axes) = &op {
-                Some(products::ReshapeFact::new(&slots[node.source], axes, &d))
-            } else {
-                None
-            };
+            let reshape_fact = requested
+                .as_ref()
+                .map(|axes| products::ReshapeFact::new(&slots[node.source], axes, &d));
             steps.push(Step {
                 src: node.source,
                 op,
@@ -843,6 +1008,8 @@ impl Plan {
                 call: node.call_span.clone(),
                 reshape_axes,
                 reshape_fact,
+                map_axes,
+                broadcast_check,
                 shared_forward: None,
             });
             let rule = steps.last().unwrap().rule();
@@ -855,6 +1022,12 @@ impl Plan {
                         .any(|id| differentiated[id]),
             );
             slots.push(d);
+            hidden.push(false);
+        }
+        if steps.iter().any(|s| matches!(s.op, MapInput { .. }))
+            && steps.iter().any(|s| matches!(s.op, Grad(_)))
+        {
+            return Err("grad is not supported in programs using map or mapRows".into());
         }
         let outputs = graph.outputs.clone();
         for s in &steps {
@@ -1035,6 +1208,10 @@ impl Plan {
                 Matmul(b) => format!("%{} @ %{b}", s.src),
                 Slice(axis, start, end) => format!("%{} → sliceAxis {axis} {start} {end}", s.src),
                 Binary(op, b) => format!("%{} {op} %{b}", s.src),
+                MapInput { end, .. } => {
+                    format!("{}(%{}); map body ends at %{end}", s.operation(), s.src)
+                }
+                Map { input, result } => format!("stack %{result} for each slice at %{input}"),
                 other => format!("{other:?} %{}", s.src),
             };
             write!(
@@ -1046,6 +1223,14 @@ impl Plan {
             .unwrap();
             if plan && let Some(slot) = s.shared_forward {
                 write!(text, " (CPU forward reuses %{slot})").unwrap();
+            }
+            if let Some(b) = s.broadcast_check {
+                write!(
+                    text,
+                    " (check trailing axes of %{} and %{b}: equal or one is 1)",
+                    s.src
+                )
+                .unwrap();
             }
             if plan && let Some(fact) = &s.reshape_fact {
                 write!(text, "\n    {fact}").unwrap();
@@ -1081,6 +1266,16 @@ impl Plan {
             .map(|(index, call)| (index, &call.bindings))
             .filter(|(_, dims)| !dims.is_empty())
             .map(|(index, dims)| format!("call {}: {}", index + 1, dims.join(", ")))
+    }
+
+    fn broadcast_conditions(&self) -> impl Iterator<Item = String> {
+        self.steps.iter().filter_map(|step| {
+            let b = step.broadcast_check?;
+            Some(format!(
+                "trailing axes of %{} and %{b} must be equal or one must be 1",
+                step.src
+            ))
+        })
     }
     pub(super) fn eval(&self, xs: &[i64], dims: &str, fast: bool, trace: bool) -> ResultOf<String> {
         self.evaluate(xs, dims, fast, trace)
@@ -1137,7 +1332,7 @@ impl Plan {
             axis: usize,
             offset: usize,
         ) -> Value {
-            if value.data.is_empty() {
+            if value.is_empty() {
                 return Value::Array(vec![]);
             }
             match value.shape.get(axis) {
@@ -1166,7 +1361,7 @@ impl Plan {
         }
 
         let (slots, _) = self.execute_slots(xs, dims, !inspect, false, &mut ())?;
-        let leaf = |i| tensor(&slots[i], 0, 0);
+        let leaf = |i: usize| tensor(&slots[i], 0, slots[i].base_offset());
         let fields: Vec<_> = match &self.result_layout {
             Layout::Record(fields) if self.structured => fields
                 .iter()
@@ -1180,10 +1375,9 @@ impl Plan {
                 .collect(),
         };
         let trace: Vec<_> = if inspect {
-            slots
-                .iter()
-                .enumerate()
-                .map(|(i, slot)| {
+            self.visible_slots()
+                .map(|i| {
+                    let slot = &slots[i];
                     let expression = self
                         .steps
                         .get(i.wrapping_sub(1))
@@ -1258,15 +1452,42 @@ impl Plan {
                     input(0)
                 })?,
             ];
-        let mut gradients = BTreeMap::new();
         let mut out = String::new();
         if trace {
             writeln!(out, "%0 : {}{:?} = {}", T::NAME, slots[0].shape, slots[0]).unwrap()
         }
-        for (index, step) in self.execution_boundaries() {
+        self.execute_steps(
+            &mut slots,
+            &mut input,
+            (env, fast),
+            trace.then_some(&mut out),
+            0..=self.steps.len(),
+            recorder,
+        )?;
+        Ok((slots, out))
+    }
+
+    fn execute_steps<T: Element>(
+        &self,
+        slots: &mut Vec<Tensor<T>>,
+        input: &mut impl FnMut(usize) -> Result<Tensor<T>, ExecutionFailure>,
+        dispatch: (&Bindings, bool),
+        mut trace: Option<&mut String>,
+        range: std::ops::RangeInclusive<usize>,
+        recorder: &mut impl RecordArray,
+    ) -> Result<(), ExecutionFailure> {
+        let (env, fast) = dispatch;
+        let precision = self.precision();
+        let mut gradients = BTreeMap::new();
+        let mut index = *range.start();
+        let end = *range.end();
+        while index <= end {
             let extent = |slot: usize, axis: usize| slots[slot].shape[axis];
             self.check_guards_recorded(index, &extent, recorder)?;
-            let Some(step) = step else { break };
+            if index == end {
+                break;
+            }
+            let step = &self.steps[index];
             if fast && let Some(from) = step.shared_forward {
                 let reused = recorder.measure(
                     ArraySite::Step(index + 1),
@@ -1275,24 +1496,95 @@ impl Plan {
                     |_| Ok::<_, ExecutionFailure>(slots[from].clone()),
                 )?;
                 slots.push(reused);
+                index += 1;
+                continue;
+            }
+            let x = &slots[step.src];
+            if let MapInput { end, .. } = step.op {
+                let source = x.clone();
+                let output = &self.steps[end];
+                let Map { result, .. } = output.op else {
+                    unreachable!()
+                };
+                // The stacked result owns the whole loop interval, including
+                // callback guards and nested maps. Do not also charge its body.
+                let mapped = recorder.measure(
+                    ArraySite::Step(end + 1),
+                    precision,
+                    step.op.initial_path(),
+                    |path| {
+                        let empty = if source.shape[0] == 0 {
+                            let extent = |slot: usize, axis: usize| slots[slot].shape[axis];
+                            output
+                                .map_axes
+                                .as_ref()
+                                .map(|axes| {
+                                    axes.iter()
+                                        .map(|axis| match axis {
+                                            MapExtent::Witness(axis) => Ok(axis.value(&extent)),
+                                            MapExtent::Entry(axis) => {
+                                                resolve(&[axis], env).map(|axes| axes[0])
+                                            }
+                                        })
+                                        .collect::<TensorResult<Vec<_>>>()
+                                })
+                                .transpose()
+                                .map_err(|error| step.failure(error))?
+                        } else {
+                            None
+                        };
+                        source.map_leading(
+                            empty,
+                            |cell| {
+                                slots.push(cell);
+                                self.execute_steps(
+                                    slots,
+                                    input,
+                                    dispatch,
+                                    None,
+                                    index + 1..=end,
+                                    &mut (),
+                                )?;
+                                let result = slots[result].clone();
+                                slots.truncate(index + 1);
+                                Ok(result)
+                            },
+                            |error| step.failure(error),
+                            path,
+                        )
+                    },
+                )?;
+                // Reserve the internal SSA indices; only the stacked result escapes.
+                slots.resize(end + 1, source);
+                if let Some(out) = trace.as_deref_mut() {
+                    writeln!(
+                        out,
+                        "%{} : {}{:?} = {mapped}",
+                        slots.len(),
+                        T::NAME,
+                        mapped.shape
+                    )
+                    .unwrap();
+                }
+                slots.push(mapped);
+                index = end + 1;
                 continue;
             }
             let site = match step.op {
                 Argument(i) => ArraySite::Input(i),
                 _ => ArraySite::Step(index + 1),
             };
-            let x = &slots[step.src];
             let v = recorder.measure(site, precision, step.op.initial_path(), |path| {
                 let result = match &step.op {
                     Grad(loss) => {
                         let adj = match gradients.entry(*loss) {
                             std::collections::btree_map::Entry::Vacant(e) => {
                                 e.insert(self.reverse_at(
-                                    &slots,
+                                    slots,
                                     *loss,
                                     &self.targets(*loss),
                                     fast,
-                                    trace.then_some(&mut out),
+                                    trace.as_deref_mut(),
                                     Some(step),
                                 )?)
                             }
@@ -1305,10 +1597,12 @@ impl Plan {
                     CrossEntropy(i) => x.row_loss(Some(&slots[*i])),
                     Causal => x.row_loss(None),
                     Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
+                    IntLiteral(x) => Tensor::new(vec![], vec![T::from_int(*x)]),
                     Normalize(i, layer) => x.normalize_path(*i, *layer, path),
                     Attention(k, v) => x.attention_path(&slots[*k], &slots[*v], fast, path),
                     Contract(labels, out, b) => {
-                        x.contract_path(b.map(|i| &slots[i]), &refs(labels), out, fast, path)
+                        let labels = labels.iter().map(String::as_str).collect::<Vec<_>>();
+                        x.contract_path(b.map(|i| &slots[i]), &labels, out, fast, path)
                     }
                     Swap(a, b) => x.swap_path(*a, *b, fast, path),
                     Slice(axis, start, end) => x.slice_path(*axis, *start, *end, path),
@@ -1323,16 +1617,26 @@ impl Plan {
                     Reshape(d) => step
                         .reshape_shape(x, d, env, &extent)
                         .and_then(|shape| x.reshape(shape)),
-                    Transpose => unreachable!(),
+                    Transpose | MapInput { .. } | Map { .. } => unreachable!(),
                 };
                 result.map_err(|e| step.failure(e))
             })?;
-            if trace {
+            if let Some(out) = trace.as_deref_mut() {
                 writeln!(out, "%{} : {}{:?} = {v}", slots.len(), T::NAME, v.shape).unwrap()
             }
             slots.push(v);
+            index += 1;
         }
-        Ok((slots, out))
+        Ok(())
+    }
+
+    fn visible_slots(&self) -> impl Iterator<Item = usize> {
+        std::iter::successors(Some(0), |&slot| {
+            self.steps.get(slot).map(|step| match step.op {
+                MapInput { end, .. } => end + 1,
+                _ => slot + 1,
+            })
+        })
     }
 
     fn reverse_at<T: Element>(
@@ -1517,12 +1821,21 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
         }
         let mut generated = std::collections::BTreeSet::new();
         let step_site = |s: &Step| sites.site(s.operation(), s.origin.clone(), s.call.clone());
-        let path = if observed { "path" } else { "&mut ()" };
+        let mut map_depth = 0;
         let mut emitted_to = 0;
         for (i, step) in self.execution_boundaries() {
             if i < emitted_to {
                 continue;
             }
+            let record = observed && map_depth == 0;
+            let path = if record { "path" } else { "&mut ()" };
+            let measured = |site, initial, expr| {
+                if record {
+                    measured(site, initial, expr)
+                } else {
+                    expr
+                }
+            };
             if let Some(checks) = self.guards.get(&i) {
                 for (guard, check) in checks.iter().enumerate() {
                     let work = measured(
@@ -1534,18 +1847,21 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                 }
             }
             let Some(s) = step else { break };
-            let slot = i + 1;
             if fast && let Some(call) = self.specializations.at(i) {
+                // The map owns this interval; a specialized callback still
+                // receives its current row and captures, without its own records.
+                let recorder = observed.then_some(if record { "recorder" } else { "&mut ()" });
                 call.rust(
                     &mut code,
                     self.steps[call.body.clone()]
                         .iter()
                         .map(|step| (step_site(step), step.line)),
-                    observed,
+                    recorder,
                 );
                 emitted_to = call.body.end;
                 continue;
             }
+            let slot = i + 1;
             if fast && let Some(from) = s.shared_forward {
                 let work = measured(
                     ArraySite::Step(slot),
@@ -1594,6 +1910,49 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                     continue;
                 }
                 Argument(_) => continue,
+                MapInput { end, .. } => {
+                    let axes = self.steps[*end].map_axes.as_ref().map(|axes| {
+                        axes.iter()
+                            .map(|axis| match axis {
+                                MapExtent::Witness(axis) => axis.rust(),
+                                MapExtent::Entry(axis) => format!(
+                                    "resolve(&[{axis:?}],&env).map_err(|e|tensor_failure(e,{site},Some({line})))?[0]"
+                                ),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    });
+                    let empty = axes.map_or("None".into(), |axes| {
+                        format!("if {x}.shape[0]==0 {{Some(vec![{axes}])}} else {{None}}")
+                    });
+                    writeln!(code, "let v{}=", end + 1).unwrap();
+                    if record {
+                        writeln!(code,
+                            "recorder.measure(ArraySite::Step({}),ArrayPrecision::{precision:?},ArrayPath::NotEntered,|path|",
+                            end + 1
+                        ).unwrap();
+                    }
+                    writeln!(code, "{x}.map_leading({empty}, |v{slot}| {{").unwrap();
+                    map_depth += 1;
+                    continue;
+                }
+                Map { input, result } => {
+                    let split = &self.steps[input - 1];
+                    let site = step_site(split);
+                    map_depth -= 1;
+                    let (path, finish) = if observed && map_depth == 0 {
+                        ("path", ")")
+                    } else {
+                        ("&mut ()", "")
+                    };
+                    writeln!(
+                        code,
+                        "Ok(v{result}.clone())}}, |e|tensor_failure(e,{site},Some({})),{path}){finish}?;",
+                        split.line
+                    )
+                    .unwrap();
+                    continue;
+                }
                 Reshape(d) if !s.reshape_axes.is_empty() => {
                     calls::rust_bindings(&s.reshape_axes, &mut code);
                     format!("{x}.reshape_named(&{d:?},&local)")
@@ -1702,6 +2061,7 @@ impl Program {
                 .values()
                 .flatten()
                 .map(|check| check.describe(&plan.slots))
+                .chain(plan.broadcast_conditions())
                 .collect(),
         ))
     }

@@ -1,6 +1,6 @@
 use std.random (systemSeed)
 use std.time as clock
-use std.io (print)
+use std.io (printOrFail as print)
 
 main()
   : () → ⟨seeded: Bool ∥ reached: Bool ∥ wall: Timestamp⟩

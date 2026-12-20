@@ -7,6 +7,7 @@ use crate::{ExecutionFailure, FailureClass};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::{OsStr, OsString},
     io::Write,
     sync::Arc,
 };
@@ -19,6 +20,9 @@ pub enum Capability {
     WriteText,
     Rename,
     Stdout,
+    Stderr,
+    Arguments,
+    Environment,
     RandomSystem,
     CryptoEntropy,
     MonotonicClock,
@@ -33,6 +37,9 @@ impl Capability {
             Self::WriteText => "fs.write",
             Self::Rename => "fs.rename",
             Self::Stdout => "io.stdout",
+            Self::Stderr => "io.stderr",
+            Self::Arguments => "cli.args",
+            Self::Environment => "env.get",
             Self::RandomSystem => "random.system",
             Self::CryptoEntropy => "crypto.entropy",
             Self::MonotonicClock => "time.monotonic",
@@ -135,6 +142,59 @@ pub trait EffectProvider {
         observe_mutation(attempts, || self.print(text))
     }
 
+    fn print_error(&mut self, _text: &str) -> Result<(), ProviderError> {
+        Err(missing(Capability::Stderr).into())
+    }
+
+    fn print_error_with_attempts(
+        &mut self,
+        text: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        observe_mutation(attempts, || self.print_error(text))
+    }
+
+    fn args(&mut self) -> Result<Vec<OsString>, ProviderError> {
+        Err(missing(Capability::Arguments).into())
+    }
+
+    fn args_with_attempts(
+        &mut self,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<Vec<OsString>, ProviderError> {
+        observe_read(attempts, || self.args())
+    }
+
+    fn env(&mut self, _name: &str) -> Result<Option<OsString>, ProviderError> {
+        Err(missing(Capability::Environment).into())
+    }
+
+    fn env_with_attempts(
+        &mut self,
+        name: &str,
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<Option<OsString>, ProviderError> {
+        observe_read(attempts, || self.env(name))
+    }
+
+    /// Handle a native name. Ordered dispatch keeps using the corresponding
+    /// `*_with_attempts` method for Unicode names, preserving retry policies
+    /// already supplied by text providers.
+    fn read_native_text(&mut self, path: &OsStr) -> Result<String, ProviderError> {
+        self.read_text(path.to_str().ok_or(IoError::InvalidText)?)
+    }
+
+    fn write_native_text(&mut self, path: &OsStr, text: &str) -> Result<(), ProviderError> {
+        self.write_text(path.to_str().ok_or(IoError::InvalidText)?, text)
+    }
+
+    fn rename_native(&mut self, source: &OsStr, destination: &OsStr) -> Result<(), ProviderError> {
+        self.rename(
+            source.to_str().ok_or(IoError::InvalidText)?,
+            destination.to_str().ok_or(IoError::InvalidText)?,
+        )
+    }
+
     /// Return an ordinary numerical seed. The outer error stops execution;
     /// the inner error is the modeled outcome of the request.
     fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
@@ -178,6 +238,16 @@ fn observe_mutation(
     }
 }
 
+fn observe_read<T>(
+    attempts: Option<&mut Attempts<'_>>,
+    read: impl FnOnce() -> Result<T, ProviderError>,
+) -> Result<T, ProviderError> {
+    match attempts {
+        Some(attempts) => attempts.io(read, false),
+        None => read(),
+    }
+}
+
 impl From<ExecutionFailure> for ProviderError {
     fn from(error: ExecutionFailure) -> Self {
         Self::Abort(error)
@@ -189,9 +259,14 @@ impl From<ExecutionFailure> for ProviderError {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EffectGrants {
-    reads: BTreeSet<String>,
-    writes: BTreeSet<String>,
+    #[serde(deserialize_with = "native_keys")]
+    reads: BTreeSet<OsString>,
+    #[serde(deserialize_with = "native_keys")]
+    writes: BTreeSet<OsString>,
     stdout: bool,
+    stderr: bool,
+    args: bool,
+    env: BTreeSet<String>,
     random_system: bool,
     crypto_entropy: bool,
     monotonic_clock: bool,
@@ -199,19 +274,51 @@ pub struct EffectGrants {
     timer: bool,
 }
 
+fn native_keys<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeSet<OsString>, D::Error> {
+    Ok(BTreeSet::<String>::deserialize(input)?
+        .into_iter()
+        .map(OsString::from)
+        .collect())
+}
+
 impl EffectGrants {
     pub fn read(mut self, path: impl Into<String>) -> Self {
-        self.reads.insert(path.into());
+        self.reads.insert(path.into().into());
         self
     }
 
     pub fn write(mut self, path: impl Into<String>) -> Self {
+        self.writes.insert(path.into().into());
+        self
+    }
+
+    pub fn read_native(mut self, path: impl Into<OsString>) -> Self {
+        self.reads.insert(path.into());
+        self
+    }
+
+    pub fn write_native(mut self, path: impl Into<OsString>) -> Self {
         self.writes.insert(path.into());
         self
     }
 
     pub fn stdout(mut self) -> Self {
         self.stdout = true;
+        self
+    }
+
+    pub fn stderr(mut self) -> Self {
+        self.stderr = true;
+        self
+    }
+
+    pub fn args(mut self) -> Self {
+        self.args = true;
+        self
+    }
+
+    pub fn env(mut self, name: impl Into<String>) -> Self {
+        self.env.insert(name.into());
         self
     }
 
@@ -318,15 +425,18 @@ impl<'a> EffectBindings<'a> {
         self.provider.requires_source_steps()
     }
 
-    pub(crate) fn read_text(&mut self, path: &str) -> Result<Arc<str>, ProviderError> {
+    pub(crate) fn read_text(&mut self, path: &OsStr) -> Result<Arc<str>, ProviderError> {
         let allowed = self.allows(|grants| grants.reads.contains(path));
         let mut attempts = self
             .trace
             .as_deref_mut()
             .and_then(|trace| trace.call(Capability::ReadText, self.virtual_tick));
         let result = if allowed {
-            self.provider
-                .read_text_with_attempts(path, attempts.as_mut())
+            match (path.to_str(), attempts.as_mut()) {
+                (Some(path), attempts) => self.provider.read_text_with_attempts(path, attempts),
+                (None, Some(attempts)) => attempts.read(|| self.provider.read_native_text(path)),
+                (None, None) => self.provider.read_native_text(path),
+            }
         } else {
             Err(IoError::Denied.into())
         }
@@ -340,19 +450,31 @@ impl<'a> EffectBindings<'a> {
         result
     }
 
-    pub(crate) fn write_text(&mut self, path: &str, text: &str) -> Result<(), ProviderError> {
+    pub(crate) fn write_text(&mut self, path: &OsStr, text: &str) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::WriteText,
             |grants| grants.writes.contains(path),
-            |provider, attempts| provider.write_text_with_attempts(path, text, attempts),
+            |provider, attempts| match path.to_str() {
+                Some(path) => provider.write_text_with_attempts(path, text, attempts),
+                None => observe_mutation(attempts, || provider.write_native_text(path, text)),
+            },
         )
     }
 
-    pub(crate) fn rename(&mut self, source: &str, destination: &str) -> Result<(), ProviderError> {
+    pub(crate) fn rename(
+        &mut self,
+        source: &OsStr,
+        destination: &OsStr,
+    ) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::Rename,
             |grants| grants.writes.contains(source) && grants.writes.contains(destination),
-            |provider, attempts| provider.rename_with_attempts(source, destination, attempts),
+            |provider, attempts| match (source.to_str(), destination.to_str()) {
+                (Some(source), Some(destination)) => {
+                    provider.rename_with_attempts(source, destination, attempts)
+                }
+                _ => observe_mutation(attempts, || provider.rename_native(source, destination)),
+            },
         )
     }
 
@@ -361,6 +483,35 @@ impl<'a> EffectBindings<'a> {
             Capability::Stdout,
             |grants| grants.stdout,
             |provider, attempts| provider.print_with_attempts(text, attempts),
+        )
+    }
+
+    pub(crate) fn print_error(&mut self, text: &str) -> Result<(), ProviderError> {
+        self.dispatch(
+            Capability::Stderr,
+            |grants| grants.stderr,
+            |provider, attempts| provider.print_error_with_attempts(text, attempts),
+        )
+    }
+
+    pub(crate) fn args(&mut self) -> Result<Vec<OsString>, ProviderError> {
+        self.dispatch(
+            Capability::Arguments,
+            |grants| grants.args,
+            |provider, attempts| provider.args_with_attempts(attempts),
+        )
+    }
+
+    pub(crate) fn env(&mut self, name: &str) -> Result<Option<OsString>, ProviderError> {
+        self.dispatch(
+            Capability::Environment,
+            |grants| grants.env.contains(name),
+            |provider, attempts| {
+                if name.is_empty() || name.contains(['=', '\0']) {
+                    return Err(IoError::InvalidName.into());
+                }
+                provider.env_with_attempts(name, attempts)
+            },
         )
     }
 
@@ -534,6 +685,9 @@ fn missing(capability: Capability) -> ExecutionFailure {
 /// numerical seed and secure entropy providers.
 pub struct StreamProvider<W> {
     stdout: Option<W>,
+    stderr: Option<Box<dyn Write>>,
+    args: Option<Vec<OsString>>,
+    environment: bool,
     clock: Option<SystemClock>,
     seeds: Option<OsSeedProvider>,
     entropy: Option<OsEntropyProvider>,
@@ -543,10 +697,29 @@ impl<W: Write> StreamProvider<W> {
     pub fn new(stdout: Option<W>) -> Self {
         Self {
             stdout,
+            stderr: None,
+            args: None,
+            environment: false,
             clock: None,
             seeds: None,
             entropy: None,
         }
+    }
+
+    pub fn with_stderr(mut self, stderr: impl Write + 'static) -> Self {
+        self.stderr = Some(Box::new(stderr));
+        self
+    }
+
+    /// Bind the application's arguments, excluding the executable name.
+    pub fn with_args(mut self, args: Vec<OsString>) -> Self {
+        self.args = Some(args);
+        self
+    }
+
+    pub fn with_os_environment(mut self) -> Self {
+        self.environment = true;
+        self
     }
 
     pub fn with_os_seeds(mut self) -> Self {
@@ -569,6 +742,9 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
     fn supports(&self, capability: Capability) -> bool {
         match capability {
             Capability::Stdout => self.stdout.is_some(),
+            Capability::Stderr => self.stderr.is_some(),
+            Capability::Arguments => self.args.is_some(),
+            Capability::Environment => self.environment,
             Capability::RandomSystem => self.seeds.is_some(),
             Capability::CryptoEntropy => self.entropy.is_some(),
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
@@ -594,12 +770,28 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             .stdout
             .as_mut()
             .ok_or_else(|| missing(Capability::Stdout))?;
-        writeln!(stdout, "{text}")
-            .and_then(|()| stdout.flush())
-            .map_err(|_| {
-                ExecutionFailure::new(FailureClass::HostAbort, "print", "output stream failed")
-                    .into()
-            })
+        write_line(stdout, text)
+    }
+
+    fn print_error(&mut self, text: &str) -> Result<(), ProviderError> {
+        let stderr = self
+            .stderr
+            .as_mut()
+            .ok_or_else(|| missing(Capability::Stderr))?;
+        write_line(stderr, text)
+    }
+
+    fn args(&mut self) -> Result<Vec<OsString>, ProviderError> {
+        self.args
+            .clone()
+            .ok_or_else(|| missing(Capability::Arguments).into())
+    }
+
+    fn env(&mut self, name: &str) -> Result<Option<OsString>, ProviderError> {
+        if !self.environment {
+            return Err(missing(Capability::Environment).into());
+        }
+        Ok(std::env::var_os(name))
     }
 
     fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
@@ -634,19 +826,46 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
     }
 }
 
-/// Deterministic in-memory file and stdout implementation. It never
+fn write_line(writer: &mut impl Write, text: &str) -> Result<(), ProviderError> {
+    writeln!(writer, "{text}")
+        .and_then(|()| writer.flush())
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::BrokenPipe => IoError::BrokenPipe.into(),
+            _ => IoError::Unavailable.into(),
+        })
+}
+
+/// Deterministic in-memory files, process inputs and streams. It never
 /// interprets a file key as an operating-system path.
 #[derive(Default)]
 pub struct VirtualProvider {
-    files: BTreeMap<String, String>,
+    files: BTreeMap<OsString, String>,
     stdout: String,
+    stderr: String,
+    args: Vec<OsString>,
+    env: BTreeMap<String, OsString>,
     seeds: Option<VirtualSeedProvider>,
     clock: Option<VirtualClock>,
 }
 
 impl VirtualProvider {
     pub fn with_file(mut self, path: impl Into<String>, text: impl Into<String>) -> Self {
+        self.files.insert(path.into().into(), text.into());
+        self
+    }
+
+    pub fn with_native_file(mut self, path: impl Into<OsString>, text: impl Into<String>) -> Self {
         self.files.insert(path.into(), text.into());
+        self
+    }
+
+    pub fn with_args(mut self, args: Vec<OsString>) -> Self {
+        self.args = args;
+        self
+    }
+
+    pub fn with_env(mut self, name: impl Into<String>, value: impl Into<OsString>) -> Self {
+        self.env.insert(name.into(), value.into());
         self
     }
 
@@ -656,11 +875,19 @@ impl VirtualProvider {
     }
 
     pub fn file(&self, path: &str) -> Option<&str> {
+        self.native_file(OsStr::new(path))
+    }
+
+    pub fn native_file(&self, path: &OsStr) -> Option<&str> {
         self.files.get(path).map(String::as_str)
     }
 
     pub fn stdout(&self) -> &str {
         &self.stdout
+    }
+
+    pub fn stderr(&self) -> &str {
+        &self.stderr
     }
 
     pub fn with_clock(mut self, clock: VirtualClock) -> Self {
@@ -686,7 +913,10 @@ impl EffectProvider for VirtualProvider {
             Capability::ReadText
             | Capability::WriteText
             | Capability::Rename
-            | Capability::Stdout => true,
+            | Capability::Stdout
+            | Capability::Stderr
+            | Capability::Arguments
+            | Capability::Environment => true,
         }
     }
 
@@ -698,6 +928,10 @@ impl EffectProvider for VirtualProvider {
     }
 
     fn read_text(&mut self, path: &str) -> Result<String, ProviderError> {
+        self.read_native_text(OsStr::new(path))
+    }
+
+    fn read_native_text(&mut self, path: &OsStr) -> Result<String, ProviderError> {
         self.files
             .get(path)
             .cloned()
@@ -705,11 +939,19 @@ impl EffectProvider for VirtualProvider {
     }
 
     fn write_text(&mut self, path: &str, text: &str) -> Result<(), ProviderError> {
+        self.write_native_text(OsStr::new(path), text)
+    }
+
+    fn write_native_text(&mut self, path: &OsStr, text: &str) -> Result<(), ProviderError> {
         self.files.insert(path.into(), text.into());
         Ok(())
     }
 
     fn rename(&mut self, source: &str, destination: &str) -> Result<(), ProviderError> {
+        self.rename_native(OsStr::new(source), OsStr::new(destination))
+    }
+
+    fn rename_native(&mut self, source: &OsStr, destination: &OsStr) -> Result<(), ProviderError> {
         let text = self.files.remove(source).ok_or(IoError::NotFound)?;
         self.files.insert(destination.into(), text);
         Ok(())
@@ -719,6 +961,20 @@ impl EffectProvider for VirtualProvider {
         self.stdout.push_str(text);
         self.stdout.push('\n');
         Ok(())
+    }
+
+    fn print_error(&mut self, text: &str) -> Result<(), ProviderError> {
+        self.stderr.push_str(text);
+        self.stderr.push('\n');
+        Ok(())
+    }
+
+    fn args(&mut self) -> Result<Vec<OsString>, ProviderError> {
+        Ok(self.args.clone())
+    }
+
+    fn env(&mut self, name: &str) -> Result<Option<OsString>, ProviderError> {
+        Ok(self.env.get(name).cloned())
     }
 
     fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
@@ -744,13 +1000,16 @@ pub(crate) enum HostOp {
     WriteText,
     Rename,
     Print,
+    PrintOrFail,
     TryReadText,
     TryWriteText,
     TryRename,
     TryPrint,
+    PrintError,
     SystemSeed,
     Crypto(CryptoOp),
     Time(TimeOp),
+    Process(ProcessOp),
 }
 
 impl HostOp {
@@ -760,13 +1019,16 @@ impl HostOp {
             Self::WriteText => "writeText",
             Self::Rename => "rename",
             Self::Print => "print",
+            Self::PrintOrFail => "printOrFail",
             Self::TryReadText => "tryReadText",
             Self::TryWriteText => "tryWriteText",
             Self::TryRename => "tryRename",
             Self::TryPrint => "tryPrint",
+            Self::PrintError => "printError",
             Self::SystemSeed => "systemSeed",
             Self::Crypto(op) => op.name(),
             Self::Time(op) => op.name(),
+            Self::Process(op) => op.name(),
         }
     }
 
@@ -775,10 +1037,12 @@ impl HostOp {
             Self::ReadText | Self::TryReadText => Capability::ReadText,
             Self::WriteText | Self::TryWriteText => Capability::WriteText,
             Self::Rename | Self::TryRename => Capability::Rename,
-            Self::Print | Self::TryPrint => Capability::Stdout,
+            Self::Print | Self::TryPrint | Self::PrintOrFail => Capability::Stdout,
+            Self::PrintError => Capability::Stderr,
             Self::SystemSeed => Capability::RandomSystem,
             Self::Crypto(op) => return op.capability(),
             Self::Time(op) => return op.capability(),
+            Self::Process(op) => return op.capability(),
         })
     }
 
@@ -789,8 +1053,10 @@ impl HostOp {
                 | Self::TryWriteText
                 | Self::TryRename
                 | Self::TryPrint
+                | Self::Print
+                | Self::PrintError
                 | Self::SystemSeed
-        )
+        ) || matches!(self, Self::Process(op) if op.returns_result())
     }
 
     pub(crate) fn effect(self) -> Option<&'static str> {
@@ -804,9 +1070,15 @@ impl HostOp {
         match self {
             Self::SystemSeed => 0,
             Self::WriteText | Self::TryWriteText | Self::Rename | Self::TryRename => 2,
-            Self::ReadText | Self::TryReadText | Self::Print | Self::TryPrint => 1,
+            Self::ReadText
+            | Self::TryReadText
+            | Self::Print
+            | Self::TryPrint
+            | Self::PrintOrFail
+            | Self::PrintError => 1,
             Self::Crypto(op) => op.arity(),
             Self::Time(op) => op.arity(),
+            Self::Process(op) => op.arity(),
         }
     }
 }
@@ -866,3 +1138,19 @@ host_ops! { TimeOp {
     Sleep, "sleep", 1, Some(Capability::Timer);
     SleepUntil, "sleepUntil", 1, Some(Capability::Timer);
 } }
+
+host_ops! { ProcessOp {
+    PathFromText, "fromText", 1, None;
+    PathFromNative, "fromNative", 1, None;
+    Join, "join", 2, None;
+    Display, "display", 1, None;
+    Decode, "decode", 1, None;
+    Args, "args", 0, Some(Capability::Arguments);
+    EnvGet, "get", 1, Some(Capability::Environment);
+} }
+
+impl ProcessOp {
+    pub(crate) fn returns_result(self) -> bool {
+        matches!(self, Self::Join | Self::Decode | Self::Args | Self::EnvGet)
+    }
+}

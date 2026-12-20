@@ -185,7 +185,7 @@ fn tracks_promises_and_authority_without_claiming_proof() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let old = "pub f(xs)\n  spec\n    requires length xs > 0\n    ensures result nondecreasing\n  ← sort xs\npub emit(x) ← x\n";
-    let new = "use std.io (print)\npub f(xs)\n  spec\n    ensures result nondecreasing\n    ensures result permutation-of xs\n  ← sort xs\npub emit(x) ← print(x)\n";
+    let new = "use std.io (printOrFail as print)\npub f(xs)\n  spec\n    ensures result nondecreasing\n    ensures result permutation-of xs\n  ← sort xs\npub emit(x) ← print(x)\n";
     package(root, "old", "1.0.0", "", old);
     package(root, "new", "1.0.0", "", new);
     let changes = diff(root, &["old", "new"]);

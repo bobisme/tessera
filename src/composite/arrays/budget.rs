@@ -144,6 +144,7 @@ impl Plan {
                 step.op,
                 Argument(_)
                     | Literal(_)
+                    | IntLiteral(_)
                     | Unary(_)
                     | Binary(..)
                     | Swap(..)
@@ -288,9 +289,10 @@ impl Plan {
                             (Tensor::new(shape, data).map_err(failure)?, lease)
                         }
                     }
-                    Literal(_) | Length | Sum => {
+                    Literal(_) | IntLiteral(_) | Length | Sum => {
                         let value = match step.op {
                             Literal(v) => T::from_real(v),
+                            IntLiteral(v) => T::from_int(v),
                             Length => T::from_length(x.shape[0]),
                             Sum => x
                                 .values()

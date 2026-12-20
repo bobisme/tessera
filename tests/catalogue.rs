@@ -24,7 +24,9 @@ fn catalogue_has_unique_overloads_and_matches_cli() {
     );
     let mut overloads = BTreeSet::new();
     for p in PRIMITIVES {
-        assert!(overloads.insert((p.name, p.arity)));
+        for target in p.targets {
+            assert!(overloads.insert((p.name, p.arity, target)));
+        }
         assert_eq!(p.arguments.len(), p.arity);
         assert!(p.targets.contains(&"cpu") || p.targets == ["interpreter"]);
         assert!(!p.signature.is_empty() && !p.shape.is_empty());
@@ -36,7 +38,11 @@ fn catalogue_has_unique_overloads_and_matches_cli() {
     }
     let map = query(Some("map")).unwrap();
     assert_eq!(cli(&["primitives", "map", "--json"]), map);
-    assert_eq!(map["primitives"][0]["targets"], json!(["interpreter"]));
+    assert_eq!(map["primitives"].as_array().unwrap().len(), 2);
+    assert_eq!(map["primitives"][0]["targets"], json!(["cpu"]));
+    assert_eq!(map["primitives"][1]["targets"], json!(["interpreter"]));
+    assert_eq!(map["primitives"][0]["simulation"], "pure");
+    assert_eq!(map["primitives"][1]["simulation"], "depends on callback");
     assert_eq!(find("einsum").map(|p| p.arity).collect::<Vec<_>>(), [1, 2]);
 }
 
@@ -61,6 +67,59 @@ fn lowered_plans_identify_primitive_semantics() {
         query(Some("sumAxis")).unwrap()["primitives"][0]["targets"],
         json!(["cpu"])
     );
+}
+
+#[test]
+fn map_plan_catalogue_reports_the_overload_it_executes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.tes");
+    for (input, output, body, operation, target) in [
+        (
+            "Vec Int 3",
+            "Vec Int 3",
+            "xs → map(x ↦ x + 1)",
+            "map",
+            "cpu",
+        ),
+        (
+            "Vec Int 3",
+            "Seq Int",
+            "xs → map(x ↦ x + 1)",
+            "map",
+            "interpreter",
+        ),
+        (
+            "Seq Int",
+            "Seq Int",
+            "xs → map(x ↦ x + 1)",
+            "map",
+            "interpreter",
+        ),
+        (
+            "Vec Int 3",
+            "Vec Int 3",
+            "stack(map(x ↦ x + 1, xs))",
+            "map",
+            "interpreter",
+        ),
+        (
+            "Matrix Int 2 3",
+            "Matrix Int 2 3",
+            "xs → mapRows(x ↦ x + 1)",
+            "mapRows",
+            "cpu",
+        ),
+    ] {
+        std::fs::write(&path, format!("pub main(xs) : {input} → {output} ← {body}")).unwrap();
+        let plan = cli(&["plan", path.to_str().unwrap(), "--primitives"]);
+        let selected = plan["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|slot| slot["primitive"]["name"] == operation)
+            .unwrap_or_else(|| panic!("missing {operation}: {plan}"));
+        assert_eq!(selected["primitive"]["targets"], json!([target]));
+    }
 }
 
 #[test]

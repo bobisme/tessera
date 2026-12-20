@@ -322,6 +322,9 @@ fn sorted_json(value: &Scalar) -> Value {
         Transition { stop, state } => {
             json!({ if *stop { "Stop" } else { "Continue" }: sorted_json(state) })
         }
+        NativeString(_) | Path(_) => {
+            unreachable!("native values do not have a JSON representation")
+        }
         Map(entries) => Value::Array(
             entries
                 .sorted()
@@ -343,7 +346,12 @@ fn sorted_json(value: &Scalar) -> Value {
 
 fn json_compatible(kind: &Kind) -> bool {
     match kind {
-        Kind::Instant | Kind::Nominal(_) | Kind::Secret(_) | Kind::SigningKey => false,
+        Kind::Instant
+        | Kind::Nominal(_)
+        | Kind::Secret(_)
+        | Kind::SigningKey
+        | Kind::NativeString
+        | Kind::Path => false,
         Kind::Map(key, value) | Kind::Result(key, value) => {
             json_compatible(key) && json_compatible(value)
         }

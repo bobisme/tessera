@@ -235,7 +235,7 @@ fn explain_rejects_effectful_programs_before_input_and_reconstruction() {
     let dir = dir.path();
     fs::write(
         dir.join("effect.tes"),
-        "use std.io (print)\nmain(text) : String → Unit ← print(text)\n",
+        "use std.io (printOrFail as print)\nmain(text) : String → Unit ← print(text)\n",
     )
     .unwrap();
     let output = cli(

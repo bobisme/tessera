@@ -168,7 +168,7 @@ fn effectful_definitions_and_computed_functions_stay_monomorphic() {
     let entry = dir.path().join("main.tes");
     for (source, expected) in [
         (
-            "use std.io (print)
+            "use std.io (printOrFail as print)
 notice(x) ←
   _ ← print(\"hello\")
   x
@@ -176,7 +176,7 @@ main() : () → (Int, String) ← (notice(1), notice(\"two\"))",
             "effectful definition is monomorphic",
         ),
         (
-            "use std.io (print)
+            "use std.io (printOrFail as print)
 maker() ←
   _ ← print(\"hello\")
   x ↦ x
@@ -187,7 +187,7 @@ main() : () → (Int, String) ←
             "effectful computed function is monomorphic",
         ),
         (
-            "use std.io (print)
+            "use std.io (printOrFail as print)
 choose(ignored, x) ← x
 main() : () → (Int, String) ←
   f ← choose(print(\"hello\"))
@@ -195,7 +195,7 @@ main() : () → (Int, String) ←
             "effectful computed function is monomorphic",
         ),
         (
-            "use std.io (print)
+            "use std.io (printOrFail as print)
 keep(ignored,x) ← x
 main() : () → (Int, String) ←
   f ← x ↦ keep(print(\"hello\"), x)
@@ -210,7 +210,7 @@ main() : () → (Int, String) ←
 
     fs::write(
         &entry,
-        "use std.io (print)
+        "use std.io (printOrFail as print)
 notice(x) ←
   _ ← print(\"hello\")
   x

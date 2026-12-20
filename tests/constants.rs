@@ -96,7 +96,7 @@ fn extent_errors_include_callers_and_forbid_effects() {
     for part in ["main.tes:3:", "large", "twice", "overflow"] {
         assert!(err.contains(part), "{err}");
     }
-    fs::write(&path,"use std.io (print)\nwrite(x) ← print(x)\npub main(xs) : Vec Int extent(write(1)) → Int ← length xs").unwrap();
+    fs::write(&path,"use std.io (printOrFail as print)\nwrite(x) ← print(x)\npub main(xs) : Vec Int extent(write(1)) → Int ← length xs").unwrap();
     let project = Project::interface(&path).unwrap();
     let err = project.link().err().unwrap();
     assert!(err.contains("effectful"), "{err}");

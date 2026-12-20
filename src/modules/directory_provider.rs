@@ -45,10 +45,11 @@ mod linux {
     use crate::modules::{Capability, EffectProvider, IoError, ProviderError};
     use rustix::fs::{ResolveFlags, fstat, renameat};
     use std::{
-        ffi::{CStr, CString},
+        ffi::{CStr, CString, OsStr},
         fs::File,
         io::{self, Read, Write},
         os::fd::{AsRawFd, FromRawFd},
+        os::unix::ffi::OsStrExt,
     };
 
     // Linux UAPI values not yet exposed by rustix/libc. `openat2` rejects
@@ -98,15 +99,22 @@ mod linux {
         Ok(unsafe { File::from_raw_fd(fd as i32) })
     }
 
-    fn path(path: &str) -> Result<CString, IoError> {
+    fn path(path: &OsStr) -> Result<CString, IoError> {
+        let path = path.as_bytes();
         // Reject alternate spellings so exact grants name exact paths.
-        if path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        if path
+            .split(|byte| *byte == b'/')
+            .any(|part| matches!(part, b"" | b"." | b".."))
+        {
             return Err(IoError::Denied);
         }
         CString::new(path).map_err(|_| IoError::Denied)
     }
 
     fn modeled(error: io::Error) -> IoError {
+        if error.kind() == io::ErrorKind::InvalidData {
+            return IoError::InvalidText;
+        }
         match error.raw_os_error() {
             Some(libc::ENOENT) => IoError::NotFound,
             Some(
@@ -125,7 +133,7 @@ mod linux {
     }
 
     impl DirectoryProvider {
-        fn open(&self, name: &str, flags: i32) -> Result<File, IoError> {
+        fn open(&self, name: &OsStr, flags: i32) -> Result<File, IoError> {
             let name = path(name)?;
             let file = open_regular(&self.root, &name, flags).map_err(modeled)?;
             // Do not read or truncate named hard-link aliases. The operator
@@ -150,6 +158,10 @@ mod linux {
         }
 
         fn read_text(&mut self, name: &str) -> Result<String, ProviderError> {
+            self.read_native_text(OsStr::new(name))
+        }
+
+        fn read_native_text(&mut self, name: &OsStr) -> Result<String, ProviderError> {
             let mut file = self.open(name, libc::O_RDONLY)?;
             let mut text = String::new();
             file.read_to_string(&mut text).map_err(modeled)?;
@@ -157,6 +169,10 @@ mod linux {
         }
 
         fn write_text(&mut self, name: &str, text: &str) -> Result<(), ProviderError> {
+            self.write_native_text(OsStr::new(name), text)
+        }
+
+        fn write_native_text(&mut self, name: &OsStr, text: &str) -> Result<(), ProviderError> {
             // Do not pass O_TRUNC: validation must precede content changes
             // and truncation must target the same opened file.
             let mut file = self.open(name, libc::O_WRONLY | libc::O_CREAT)?;
@@ -167,7 +183,15 @@ mod linux {
         }
 
         fn rename(&mut self, source: &str, destination: &str) -> Result<(), ProviderError> {
-            if source.contains('/') || destination.contains('/') {
+            self.rename_native(OsStr::new(source), OsStr::new(destination))
+        }
+
+        fn rename_native(
+            &mut self,
+            source: &OsStr,
+            destination: &OsStr,
+        ) -> Result<(), ProviderError> {
+            if source.as_bytes().contains(&b'/') || destination.as_bytes().contains(&b'/') {
                 // Linux renameat cannot require a separately opened parent
                 // directory to still be beneath the authorized root.
                 return Err(IoError::Denied.into());

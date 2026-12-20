@@ -205,27 +205,50 @@ main(paths)
 
 #[test]
 fn map_stops_before_later_effects_on_checked_failure() {
-    let (_dir, entry) = fixture(
-        "use std.io (print)
+    for input_type in ["Seq Int", "Vec Int 3"] {
+        let (_dir, entry) = fixture(&format!(
+            "use std.io (printOrFail as print)
 step(n) ←
   _ ← print(\"step\")
   quotient(8, n)
-main(ns) : Seq Int → Seq Int ←
+main(ns) : {input_type} → Seq Int ←
   result ← ns → map(step)
   _ ← print(\"after\")
   result
+"
+        ));
+        let linked = Project::load(entry).unwrap().link().unwrap();
+        let plan = linked.ordered_plan().unwrap().unwrap();
+        let grants = EffectGrants::default().stdout();
+        for run in [OrderedPlan::run, OrderedPlan::reference] {
+            let mut world = World::default();
+            let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+            let failure = run(&plan, "[[2,0,4]]", false, &mut bindings).unwrap_err();
+            assert_eq!(failure.class, FailureClass::Arithmetic);
+            assert_eq!(failure.operation.as_deref(), Some("quotient"));
+            assert_eq!(world.events, [0; 2].map(|_| Event::Print("step".into())));
+        }
+    }
+}
+
+#[test]
+fn rank_map_callbacks_participate_in_effect_bounds() {
+    for (input, map) in [("Vec Int 2", "map"), ("Matrix Int 2 2", "mapRows")] {
+        let (_dir, entry) = fixture(&format!(
+            "use std.io (print)
+callback(row) ←
+  _ ← print(\"step\")
+  row
+pub main(xs) : {input} → {input}
+  effects
+  ← xs → {map}(callback)
 ",
-    );
-    let linked = Project::load(entry).unwrap().link().unwrap();
-    let plan = linked.ordered_plan().unwrap().unwrap();
-    let grants = EffectGrants::default().stdout();
-    for run in [OrderedPlan::run, OrderedPlan::reference] {
-        let mut world = World::default();
-        let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
-        let failure = run(&plan, "[[2,0,4]]", false, &mut bindings).unwrap_err();
-        assert_eq!(failure.class, FailureClass::Arithmetic);
-        assert_eq!(failure.operation.as_deref(), Some("quotient"));
-        assert_eq!(world.events, [0; 2].map(|_| Event::Print("step".into())));
+        ));
+        let failure = Project::load(entry).unwrap_err();
+        assert!(
+            failure.contains("effects bound") && failure.contains("stdout"),
+            "{failure}"
+        );
     }
 }
 
@@ -457,7 +480,7 @@ fn plan_and_reference_preserve_committed_effects_and_first_failure() {
                         .count(),
                 ),
                 (
-                    "print",
+                    "printOrFail",
                     expected
                         .iter()
                         .filter(|event| matches!(event, Print(_)))
@@ -642,7 +665,7 @@ main(path)
 #[test]
 fn both_provider_coverage_modes_execute_the_original_folded_branch() {
     let (_dir, entry) = fixture(
-        "use std.io (print)\nmain(path) : String → Int ←\n  _ ← print(path)\n  if true then 6 × 7 else quotient(1, 0)\n",
+        "use std.io (printOrFail as print)\nmain(path) : String → Int ←\n  _ ← print(path)\n  if true then 6 × 7 else quotient(1, 0)\n",
     );
     let project = Project::load(entry.to_str().unwrap()).unwrap();
     let linked = project.link().unwrap();

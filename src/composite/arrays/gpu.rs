@@ -84,9 +84,15 @@ fn unsupported(line: usize) -> String {
 }
 impl Plan {
     fn gpu_kernel(&self, tree: bool) -> ResultOf<Kernel> {
-        if !self.guards.is_empty() || self.steps.iter().any(|step| !step.reshape_axes.is_empty()) {
+        if !self.guards.is_empty()
+            || self
+                .steps
+                .iter()
+                .any(|step| !step.reshape_axes.is_empty() || step.broadcast_check.is_some())
+        {
             return Err(
-                "runtime checks or extents from typed array calls require --target cpu".into(),
+                "runtime shape checks or extents from typed array calls require --target cpu"
+                    .into(),
             );
         }
         if self.structured {
@@ -212,7 +218,7 @@ impl Plan {
             && matches!(self.steps[0].op, Swap(0, 1) | Swap(1, 0))
             && rank == 2;
         for (id, input) in self.inputs.iter().enumerate() {
-            if !transpose && broadcast(&input.shape, &shape)? != shape {
+            if !transpose && broadcast(&input.shape, &shape, false)? != shape {
                 return Err("GPU input does not broadcast to result".into());
             }
             let base = (rank + id * (rank + 1)) * 4;

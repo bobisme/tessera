@@ -1,0 +1,17 @@
+use std.cli (args, decode)
+use std.env (get)
+use std.io (print, printError)
+use std.path (fromNative, display)
+
+main() : () → Result (⟨count: Int ∥ argument: Result String IOError ∥ shown: String ∥ present: Result (Option String) IOError ∥ absent: Result (Option NativeString) IOError ∥ denied: Result (Option NativeString) IOError ∥ output: Result Unit IOError ∥ diagnostic: Result Unit IOError⟩) IOError ←
+  argv ← args()?
+  first ← argv[0]
+  value ← get("TESSERA_PRESENT")?
+  present ← match value
+    Some(native) → decode(native) → wrap
+    None → Ok(None)
+  Ok(⟨count: length argv ∥ argument: decode(first) ∥ shown: display(fromNative(first)) ∥ present: present ∥ absent: get("TESSERA_ABSENT") ∥ denied: get("TESSERA_DENIED") ∥ output: print("stdout line") ∥ diagnostic: printError("stderr line")⟩)
+
+wrap(value) ←
+  decoded ← value?
+  Ok(Some(decoded))

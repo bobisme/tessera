@@ -1,4 +1,4 @@
-use std.io (print)
+use std.io (printOrFail as print)
 
 main(groups, limit) : Seq (Seq Int) × Int → Result Unit String ←
   for group in groups

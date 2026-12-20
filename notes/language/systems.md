@@ -463,10 +463,12 @@ Unsupported targets must identify the missing primitive before execution.
 * `Path` preserves platform-native names. Conversion to display text can
   be lossy; never use a display string as an access token. Joining a child
   rejects rooted replacements. Lexical normalization cannot authorize an
-  open. `args()` returns native arguments excluding executable name; an
-  explicit decoder handles invalid text. `env.get` distinguishes absent
-  from denied. Separate stdout and stderr. `print` appends a newline and
-  returns a result; report a broken pipe.
+  open. `std.cli.args()` returns native arguments excluding the executable
+  name; `std.cli.decode` handles invalid text. `std.env.get` distinguishes
+  absent from denied. `std.io.print` and `std.io.printError` append a
+  newline to their independently granted stdout and stderr streams and
+  return a result, including `BrokenPipe` for closed readers. See
+  [native paths and process inputs](../../GUIDE.md#native-paths-process-inputs-and-standard-streams).
 * Prefer bounded `readBytes(path,limit)` and `readText(path,limit)` for
   untrusted input. A convenience `readText(path)` uses a published host
   quota. Decode strict UTF-8 without newline translation. In a stream,
@@ -501,16 +503,17 @@ Unsupported targets must identify the missing primitive before execution.
 ## Deterministic simulation
 
 The Rust `simulation::World` runs the same typed scalar application through
-explicit, versioned text file and stdout models. Missing models fail
-preflight even for untaken branches. No application operation falls back
+explicit, versioned text file, argument, environment and standard stream
+models. Missing models fail preflight even for untaken branches. No application operation falls back
 to host state, and the simulation compiler never selects a native backend.
 Program loading and linking happen before the simulated run.
 
 Each world owns a monotonic nanosecond tick, a separate wall-clock epoch,
-timers, virtual file contents and stdout, explicitly provided arguments and
-environment, and deterministic resource budgets. The Rust harness can
-inspect those inputs; there are no language clock, timer, argument or
-environment primitives yet. Choices use the versioned numerical key with
+timers, virtual file contents and streams, explicitly provided arguments
+and environment, and deterministic resource budgets. The language can
+read the supplied process inputs when their models and grants are present.
+The world scheduler's clock and timers are still driven by the Rust harness.
+Choices use the versioned numerical key with
 separate scheduler, fault, application and diagnostics labels and
 explicit indices. A world can opt into `RandomSystemV1` for Rust calls to
 `world.system_seed`; each granted, dispatched request spends an event and
@@ -542,8 +545,9 @@ Only requests admitted past preflight, grants and budgets count. Skipped
 calls, harness reads, and diagnostics do not count. Each rule fires once;
 invalid or duplicate rules leave the existing script intact.
 
-Read and rename can fail with `NotFound` or `Unavailable`; write and stdout
-can fail with `Unavailable`. A scripted failure skips the provider entirely,
+Read and rename can fail with `NotFound` or `Unavailable`; write can fail
+with `Unavailable`; stdout and stderr can fail with `Unavailable` or
+`BrokenPipe`. A scripted failure skips the provider entirely,
 so a failed write commits zero bytes and a failed rename changes no keys.
 `Denied` continues to come from grants. System seed requests are recorded
 but cannot be faulted by the I/O script.
@@ -628,8 +632,10 @@ can eventually opt into a named simulated world. Pure tests use the scalar
 and vector graph without host providers. Explicitly granted integration
 tests are discovered separately under `tests/integration/` and run with
 `tessera test --integration PATH --grants FILE.toml`. The grant file must
-contain `[grants]` with exact read and write allowlists and optional stdout
-permission; `[files]` can seed virtual file contents. Each case gets a fresh
+contain `[grants]` with exact read, write and environment allowlists and
+optional `stdout`, `stderr` and `args` permissions. Top-level `args`,
+`[env]`, and `[files]` can seed virtual arguments, environment values and
+file contents. Each case gets a fresh
 in-memory provider, with no OS access. Launcher grants and reachable package
 restrictions are enforced by the ordered scalar interpreter. This suite
 supports scalar named tests and table rows; integration properties,

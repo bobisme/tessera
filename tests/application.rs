@@ -125,7 +125,7 @@ fn capture_initializer_runs_once_and_keeps_its_definition() {
     let helper = dir.path().join("capture.tes");
     fs::write(
         &helper,
-        "use std.io (print)
+        "use std.io (printOrFail as print)
 pub make(message, divisor) ←
   _ ← print(message)
   k ← quotient(12, divisor)

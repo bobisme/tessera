@@ -73,7 +73,7 @@ macro_rules! entry {
     }
 }
 
-macro_rules! time_entry {
+macro_rules! scoped_entry {
     ($name:literal, [$($arg:literal),*], $ty:literal, $fail:expr, $law:literal, $effects:expr, $simulation:literal) => {
         Primitive {
             effects: $effects,
@@ -83,8 +83,8 @@ macro_rules! time_entry {
     }
 }
 
-// Separate entries for overloads with different arities. The bracketed
-// index expression of einsum is static syntax, not an operand.
+// Separate entries for overloads with different arities or execution targets.
+// The bracketed index expression of einsum is static syntax, not an operand.
 #[rustfmt::skip]
 pub static PRIMITIVES: &[Primitive] = &[
     entry!("true", [], &[], "() → Bool", "scalar", NA, "no inputs", &[], "Boolean true.", CPU, None),
@@ -120,6 +120,8 @@ pub static PRIMITIVES: &[Primitive] = &[
     entry!("index", ["value","offset"], &[], "String[Int] → Rune; Bytes[Int] → Byte; (Seq T)[Int] → T", "one element", NA, "fails", &["bounds"], "Read a zero-based rune, byte, sequence element or leading-axis array element.", CPU, None),
     entry!("slice", ["start","end","value"], &[], "(Int, Int, T) → T for String, Bytes or Seq", "end minus start", NA, "0..0 succeeds", &["bounds"], "Use half-open rune, byte or sequence offsets.", CPU, None),
     entry!("stack", ["xs"], &[], "Seq T → Array scalar", "sequence length followed by element shape", ORDER, "requires known element shape", &["precondition"], "Build a dense array after checking that all element shapes match.", CPU, None),
+    entry!("map", ["function","xs"], &[], "(T → T | Array T, Vec T n) → Array T", "leading extent n followed by result axes", ORDER, "no calls on an empty vector", &["bounds","resource_limit"], "Call a pure numeric function once per element, then stack its results. Use the interpreted overload for sequences and effectful callbacks.", CPU, None),
+    entry!("mapRows", ["function","xs"], &[], "(Vec T n → T | Array T, Matrix T m n) → Array T", "leading extent m followed by result axes", ORDER, "no calls on a matrix with no rows", &["bounds","resource_limit"], "Call a pure numeric function once per row, then stack its results.", CPU, None),
     entry!("filter", ["mask","xs"], &[], "(Seq Bool | Vec Bool _, Seq T | Vec T _) → Seq T | Vec T _", "fresh length", ORDER, "[] for an empty mask and input", &["precondition"], "Keep elements at true mask positions. The mask and input must have the same length.", CPU, None),
     entry!("fold", ["step","seed","xs"], &[], "((S, T) → S, S, Seq T | Array T) → S", "seed shape", ORDER, "returns seed", &["precondition"], "Apply a state transition in order to each sequence element or leading-axis cell. Stop at the first failure.", CPU, None),
     entry!("scan", ["step","seed","xs"], &[], "((S, T) → S, S, Seq T | Array T) → Seq S", "one state per input item", ORDER, "[]", &["precondition"], "Collect the successive states of a fold, excluding the seed.", CPU, None),
@@ -193,24 +195,38 @@ pub static PRIMITIVES: &[Primitive] = &[
     entry!("Err", ["error"], &[], "E → Result T E", "one payload", NA, "not applicable", &[], "Construct a recoverable error.", CPU, None),
     entry!("discard", ["result"], &[], "Result T E → Unit", "scalar", NA, "not applicable", &[], "Explicitly consume a result of either variant.", CPU, None),
     entry!("mapErr", ["mapper", "result"], &[], "((E → F), Result T E) → Result T F", "one payload", NA, "not applicable", &[], "Evaluate the mapper only for Err and wrap its value as the new error.", CPU, None),
-    entry!("map", ["mapper", "items"], &[], "((T → U), Seq T | Vec T _) → Seq U", "same length as input", ORDER, "[]", &[], "Invoke the mapper in logical order, stopping on the first checked failure.", &["interpreter"], None),
+    Primitive {
+        simulation: "depends on callback",
+        ..entry!("map", ["mapper", "items"], &[], "((T → U), Seq T | Vec T _) → Seq U", "same length as input", ORDER, "[]", &[], "Invoke the mapper in logical order, preserving its effects and stopping on the first checked failure.", &["interpreter"], None)
+    },
     entry!("tryFold", ["step", "seed", "items"], &[], "((S × T → Result S E), S, Seq T) → Result S E", "one result", ORDER, "Ok(seed)", &[], "Update state in order and stop at the first Err or checked failure.", CPU, None),
-    time_entry!("nanoseconds", ["value"], "Int → Duration", &[], "Construct signed nanoseconds.", &[], "pure"),
-    time_entry!("milliseconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1ms = 1,000,000ns.", &[], "pure"),
-    time_entry!("seconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1s = 1,000ms.", &[], "pure"),
-    time_entry!("asNanoseconds", ["value"], "Duration → Int", &[], "Return the exact signed count.", &[], "pure"),
-    time_entry!("addDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration addition.", &[], "pure"),
-    time_entry!("subtractDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration subtraction.", &[], "pure"),
-    time_entry!("after", ["start","delay"], "Instant × Duration → Instant", &["arithmetic"], "Offset in the same monotonic domain.", &[], "pure"),
-    time_entry!("since", ["later","earlier"], "Instant × Instant → Duration", &["precondition","arithmetic"], "Signed difference; reject different clock domains.", &[], "pure"),
-    time_entry!("reached", ["now","deadline"], "Instant × Instant → Bool", &["precondition"], "True at or after the deadline in the same clock domain.", &[], "pure"),
-    time_entry!("fromUnixNanoseconds", ["value"], "Int → Timestamp", &[], "Construct a timestamp relative to the Unix epoch.", &[], "pure"),
-    time_entry!("unixNanoseconds", ["value"], "Timestamp → Int", &[], "Return the signed count relative to the Unix epoch.", &[], "pure"),
-    time_entry!("formatTimestamp", ["value","zone","rules"], "Timestamp × String × String → String", &["precondition"], "Format with an explicit zone and the pinned fixed-offset-v1 rules.", &[], "pure"),
-    time_entry!("monotonicNow", [], "() → Instant", &["missing_provider","host_operation","host_abort","arithmetic"], "Read a monotonic clock in its own domain.", &["time.monotonic"], "virtual clock"),
-    time_entry!("wallNow", [], "() → Timestamp", &["missing_provider","host_operation","arithmetic"], "Read signed Unix nanoseconds from the bound wall clock.", &["time.wall"], "virtual clock"),
-    time_entry!("sleep", ["delay"], "Duration → Unit", &["missing_provider","host_operation","precondition","arithmetic"], "Require a nonnegative duration and the timer grant.", &["time.timer"], "virtual clock"),
-    time_entry!("sleepUntil", ["deadline"], "Instant → Unit", &["missing_provider","host_operation","precondition","host_abort","arithmetic"], "Wait until a deadline in the provider's monotonic domain.", &["time.timer"], "virtual clock"),
+    scoped_entry!("nanoseconds", ["value"], "Int → Duration", &[], "Construct signed nanoseconds.", &[], "pure"),
+    scoped_entry!("milliseconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1ms = 1,000,000ns.", &[], "pure"),
+    scoped_entry!("seconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1s = 1,000ms.", &[], "pure"),
+    scoped_entry!("asNanoseconds", ["value"], "Duration → Int", &[], "Return the exact signed count.", &[], "pure"),
+    scoped_entry!("addDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration addition.", &[], "pure"),
+    scoped_entry!("subtractDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration subtraction.", &[], "pure"),
+    scoped_entry!("after", ["start","delay"], "Instant × Duration → Instant", &["arithmetic"], "Offset in the same monotonic domain.", &[], "pure"),
+    scoped_entry!("since", ["later","earlier"], "Instant × Instant → Duration", &["precondition","arithmetic"], "Signed difference; reject different clock domains.", &[], "pure"),
+    scoped_entry!("reached", ["now","deadline"], "Instant × Instant → Bool", &["precondition"], "True at or after the deadline in the same clock domain.", &[], "pure"),
+    scoped_entry!("fromUnixNanoseconds", ["value"], "Int → Timestamp", &[], "Construct a timestamp relative to the Unix epoch.", &[], "pure"),
+    scoped_entry!("unixNanoseconds", ["value"], "Timestamp → Int", &[], "Return the signed count relative to the Unix epoch.", &[], "pure"),
+    scoped_entry!("formatTimestamp", ["value","zone","rules"], "Timestamp × String × String → String", &["precondition"], "Format with an explicit zone and the pinned fixed-offset-v1 rules.", &[], "pure"),
+    scoped_entry!("monotonicNow", [], "() → Instant", &["missing_provider","host_operation","host_abort","arithmetic"], "Read a monotonic clock in its own domain.", &["time.monotonic"], "virtual clock"),
+    scoped_entry!("wallNow", [], "() → Timestamp", &["missing_provider","host_operation","arithmetic"], "Read signed Unix nanoseconds from the bound wall clock.", &["time.wall"], "virtual clock"),
+    scoped_entry!("sleep", ["delay"], "Duration → Unit", &["missing_provider","host_operation","precondition","arithmetic"], "Require a nonnegative duration and the timer grant.", &["time.timer"], "virtual clock"),
+    scoped_entry!("sleepUntil", ["deadline"], "Instant → Unit", &["missing_provider","host_operation","precondition","host_abort","arithmetic"], "Wait until a deadline in the provider's monotonic domain.", &["time.timer"], "virtual clock"),
+    scoped_entry!("fromText", ["text"], "String → Path", &[], "Encode text in the platform's native path representation.", &[], "pure"),
+    scoped_entry!("fromNative", ["value"], "NativeString → Path", &[], "Retain the original native name.", &[], "pure"),
+    scoped_entry!("join", ["base","child"], "Path × Path → Result Path IOError", &[], "Reject a rooted child or platform prefix.", &[], "pure"),
+    scoped_entry!("display", ["path"], "Path → String", &[], "Display a path, replacing invalid text.", &[], "pure"),
+    scoped_entry!("decode", ["value"], "NativeString → Result String IOError", &[], "Decode native text without replacement.", &[], "pure"),
+    scoped_entry!("args", [], "() → Result (Seq NativeString) IOError", &["missing_provider","host_abort"], "Return application arguments without the executable.", &["cli.args"], "ArgumentsV1"),
+    scoped_entry!("get", ["name"], "String → Result (Option NativeString) IOError", &["missing_provider","host_abort"], "Distinguish an absent authorized name from denial.", &["env.get"], "EnvironmentV1"),
+    scoped_entry!("print", ["text"], "String → Result Unit IOError", &["missing_provider","host_abort"], "Write and flush a line to stdout.", &["io.stdout"], "StdoutV1"),
+    scoped_entry!("printError", ["text"], "String → Result Unit IOError", &["missing_provider","host_abort"], "Write and flush a line to stderr.", &["io.stderr"], "StderrV1"),
+    scoped_entry!("tryPrint", ["text"], "String → Result Unit IOError", &["missing_provider","host_abort"], "Write and flush a line to stdout.", &["io.stdout"], "StdoutV1"),
+    scoped_entry!("printOrFail", ["text"], "String → Unit", &["missing_provider","host_operation","host_abort"], "Write and flush a line to stdout; stop on error.", &["io.stdout"], "StdoutV1"),
 ];
 
 pub fn find(name: &str) -> impl Iterator<Item = &'static Primitive> + '_ {

@@ -1,5 +1,11 @@
-## Write a line to standard output. Requires a console provider.
-pub print(text) ← ?
+## Write a line to standard output and return any modeled failure.
+pub print(text) : String → Result Unit IOError ← ?
 
-## Write a line, returning a modeled I/O error as a value.
-pub tryPrint(text) ← ?
+## Write a line to standard error and return any modeled failure.
+pub printError(text) : String → Result Unit IOError ← ?
+
+## Compatibility spelling of print.
+pub tryPrint(text) : String → Result Unit IOError ← ?
+
+## Write to standard output, stopping execution on failure.
+pub printOrFail(text) : String → Unit ← ?

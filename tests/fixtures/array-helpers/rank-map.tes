@@ -1,0 +1,3 @@
+use std.stats (mean)
+
+pub main(x) : Matrix Real m n → Vec Real m ← x → mapRows(mean)

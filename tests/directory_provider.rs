@@ -96,6 +96,24 @@ mod linux {
     }
 
     #[test]
+    fn native_names_and_invalid_file_text_are_distinct() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let fixture = tempfile::tempdir().unwrap();
+        let Some(mut provider) = provider(fixture.path()) else {
+            return;
+        };
+        let native = OsStr::from_bytes(b"file\xff");
+        fs::write(fixture.path().join(native), b"text").unwrap();
+        fs::write(fixture.path().join("file�"), b"\xff").unwrap();
+        assert_eq!(provider.read_native_text(native).unwrap(), "text");
+        assert!(matches!(
+            provider.read_text("file�"),
+            Err(ProviderError::Modeled(IoError::InvalidText))
+        ));
+        assert_denied(provider.read_native_text(OsStr::from_bytes(b"../file\xff")));
+    }
+
+    #[test]
     fn ordered_text_access_stays_on_the_authorized_handle() {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().join("root");

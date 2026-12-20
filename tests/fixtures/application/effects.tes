@@ -1,4 +1,4 @@
-use std.io (print)
+use std.io (printOrFail as print)
 
 notice() ← print("once")
 capture(message, ignored) ← message

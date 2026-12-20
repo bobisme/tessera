@@ -160,6 +160,7 @@ struct Parser<'a> {
     layout_budget: usize,
     options: HashMap<&'a str, Option<usize>>,
     arrays: Option<usize>,
+    array_int: bool,
     array_ops: Vec<ArrayOp>,
     reshape_owners: HashMap<usize, &'a str>,
     array_signatures: BTreeMap<&'a str, (usize, &'a SourceSpan)>,
@@ -248,6 +249,7 @@ pub(crate) fn lower_integer(
 pub(crate) fn lower_arrays<'a>(
     source: &'a str,
     arity: usize,
+    integer: bool,
     signatures: BTreeMap<&'a str, (usize, &'a SourceSpan)>,
 ) -> Result<ArrayLowering<'a>, crate::ExecutionFailure> {
     let (mut parser, header) = tokens(source, true, Some(arity), None)?;
@@ -255,6 +257,7 @@ pub(crate) fn lower_arrays<'a>(
         return Err("contracts are not supported for composite programs".into());
     }
     parser.array_signatures = signatures;
+    parser.array_int = integer;
     if let Err(message) = parser.program() {
         return Err(parser.array_failure.unwrap_or_else(|| message.into()));
     }
@@ -460,6 +463,7 @@ fn tokens(
         layout_budget: 65_536,
         options: HashMap::new(),
         arrays,
+        array_int: false,
         array_ops: vec![],
         reshape_owners: HashMap::new(),
         array_signatures: BTreeMap::new(),
@@ -828,6 +832,12 @@ impl<'a> Parser<'a> {
         }
         if name == "take" {
             return Some(2);
+        }
+        if self.arrays.is_some() && matches!(name, "map" | "mapRows") {
+            return Some(2);
+        }
+        if self.arrays.is_some() && matches!(name, "abs" | "sign" | "sqrt" | "exp") {
+            return Some(1);
         }
         primitive(name).map(|_| 1)
     }
@@ -1800,10 +1810,20 @@ impl<'a> Parser<'a> {
             && (matches!(name, "-" | "−") || name.starts_with(|c: char| c.is_ascii_digit()))
         {
             let negative = self.eat("-") || self.eat("−");
-            let x = source::real(self.current().0, negative)
-                .map_err(|e| format!("line {line}: {e}"))?;
+            let word = self.current().0;
+            let op = if self.array_int {
+                let spelling = if negative {
+                    format!("-{word}")
+                } else {
+                    word.to_owned()
+                };
+                source::signed_int(&spelling).map(ArrayOp::IntLiteral)
+            } else {
+                source::real(word, negative).map(ArrayOp::Literal)
+            }
+            .map_err(|e| format!("line {line}: {e}"))?;
             self.pos += 1;
-            self.array(Operand::Slot(0), ArrayOp::Literal(x), line)?
+            self.array(Operand::Slot(0), op, line)?
         } else if name == "∑" {
             let (input, transform, reduction) =
                 crate::indexed::parser::embedded(&self.tokens, &mut self.pos)
@@ -2490,6 +2510,18 @@ impl<'a> Parser<'a> {
         if self.defs.contains_key(name) {
             return self.expand(name, args, site);
         }
+        if self.arrays.is_some() && matches!(name, "map" | "mapRows") {
+            return self.map_array(name, args, site, start);
+        }
+        if self.arrays.is_some() {
+            match name {
+                "abs" => return self.push_at(args[0].0, Op::Abs, site),
+                "sign" => return self.push_at(args[0].0, Op::Sign, site),
+                "sqrt" => return self.array(args[0].0, ArrayOp::Unary("sqrt"), site.line),
+                "exp" => return self.array(args[0].0, ArrayOp::Unary("exp"), site.line),
+                _ => {}
+            }
+        }
         if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
             // Application has already evaluated explicit arguments in order
             // and placed the flowing operand last. Zero-argument operations
@@ -2544,6 +2576,56 @@ impl<'a> Parser<'a> {
             primitive(name).expect("resolved primitive"),
             site,
         )
+    }
+
+    fn map_array(
+        &mut self,
+        name: &str,
+        args: Vec<Actual>,
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        let [(function, callback), (source, _)] = args.try_into().ok().unwrap();
+        let Operand::Function(id) = function else {
+            return Err(format!(
+                "line {}: {name} needs a unary function",
+                callback.line
+            ));
+        };
+        let Application {
+            callee,
+            mut actuals,
+            ..
+        } = self.functions[id].clone();
+        if self.callee_arity(callee) != actuals.len() + 1 {
+            return Err(format!(
+                "line {}: {name} needs a unary function",
+                callback.line
+            ));
+        }
+        let split = self.array_ops.len();
+        self.array_ops.push(ArrayOp::MapInput {
+            rows: name == "mapRows",
+            end: 0,
+        });
+        let input = self.push_at(source, Op::Stage(Stage::Array(split)), site.clone())?;
+        actuals.push((input, callback.clone()));
+        let restriction = self.functions[id].restriction;
+        // No cached body from inside a map is visible to the enclosing graph.
+        let body = self.lazy_block(|parser| {
+            parser.invoke_callee(callee, actuals, callback, start, restriction)
+        })?;
+        self.array_ops[split] = ArrayOp::MapInput {
+            rows: name == "mapRows",
+            end: body.steps.end,
+        };
+        let op = ArrayOp::Map {
+            input: input.slot(site.line)?,
+            result: body.result,
+        };
+        let index = self.array_ops.len();
+        self.array_ops.push(op);
+        self.push_at(source, Op::Stage(Stage::Array(index)), site)
     }
 
     fn expand(

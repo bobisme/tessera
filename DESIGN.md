@@ -391,18 +391,18 @@ closures and higher-order calls. An explicit effect declaration, if present,
 should bound what the implementation may do.
 
 ```tessera
-use std.fs (readText)
+use std.fs (tryReadText)
 use std.io (print)
 use std.text (words)
 
 type CountError ← Read(IOError) | Write(IOError)
 
-main() ←
-  text ← (readText("alice.txt") → mapErr(Read))?
-  text → words → frequencies → print → mapErr(Write)
+main() : () → Result Unit CountError ←
+  text ← (tryReadText("alice.txt") → mapErr(Read))?
+  text → words → frequencies → serializeSorted → print → mapErr(Write)
 ```
 
-For this proposed program the interface would report `fs.read` and
+The interface reports `fs.read` and
 `io.stdout`. When the path comes from input, report that the path is
 dynamic. A static report describes possible effects. The runtime must
 enforce actual permissions at the point of use.

@@ -4,8 +4,7 @@ use std::fmt;
 // Exact quotients are opaque factors when a later operation forms another
 // product. Their own guard has already run by the time that product is used.
 fn factors(axis: &str) -> impl Iterator<Item = &str> {
-    let separator = if axis.contains('/') { '\0' } else { '*' };
-    axis.split(separator)
+    crate::products::split(axis, '*')
 }
 
 struct Product<'a> {

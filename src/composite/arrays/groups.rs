@@ -319,6 +319,15 @@ impl<'p> GroupedProgram<'p> {
                 "grouped grad requires a forward-only program".into(),
             ));
         }
+        if plan
+            .steps
+            .iter()
+            .any(|step| matches!(step.op, MapInput { .. }))
+        {
+            return Err(invalid(
+                "grad is not supported in programs using map or mapRows".into(),
+            ));
+        }
         let mut selected = vec![false; plan.inputs.len()];
         for &path in paths {
             let node = project_layout(&self.layout, path)
