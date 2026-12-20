@@ -675,7 +675,7 @@ impl EffectProvider for WorldProvider<'_> {
             Capability::Environment => ProviderVersion::EnvironmentV1,
             Capability::RandomSystem => ProviderVersion::RandomSystemV1,
             Capability::WallClock => ProviderVersion::VirtualWallV1,
-            Capability::MonotonicClock | Capability::Timer => return false,
+            Capability::ReadFile | Capability::MonotonicClock | Capability::Timer => return false,
         };
         self.0.providers.contains(&version)
     }

@@ -64,9 +64,15 @@ fn pending_transfer_or_inspection_vetoes_overwrite() {
         tensor: Tensor::new(vec![2], vec![-1i64, -2]).unwrap(),
         lease: budget.acquire(Domain::Host, &[2], 8).unwrap(),
     };
-    let pending = value.lease.clone();
+    // A queued transfer retains the backing allocation and the lease until
+    // its completion callback, even if the initiating view disappears.
+    let pending = value.clone();
     assert!(!value.try_overwrite("abs", &budget, false).unwrap());
-    drop(pending);
+    let complete = move || {
+        assert_eq!(pending.tensor.as_slice(), Some(&[-1, -2][..]));
+        drop(pending);
+    };
+    complete();
     let inspected = value.tensor.clone();
     assert!(!value.try_overwrite("abs", &budget, false).unwrap());
     assert_eq!(inspected.as_slice(), Some(&[-1, -2][..]));
@@ -74,6 +80,27 @@ fn pending_transfer_or_inspection_vetoes_overwrite() {
     assert!(value.try_overwrite("abs", &budget, false).unwrap());
     assert_eq!(value.tensor.as_slice(), Some(&[1, 2][..]));
     assert_eq!(budget.report().reuse.shared_or_pending, 2);
+}
+
+#[test]
+fn a_delayed_transfer_keeps_the_original_backing_charge_alive() {
+    let budget = Budget::new(16);
+    let view = Slot {
+        tensor: Tensor::new(vec![2], vec![4i64, 9]).unwrap(),
+        lease: budget.acquire(Domain::Host, &[2], 8).unwrap(),
+    };
+    let complete = {
+        let source = view.clone();
+        move || {
+            assert_eq!(source.tensor.as_slice(), Some(&[4, 9][..]));
+            drop(source);
+        }
+    };
+    drop(view);
+    assert_eq!(budget.report().host.live, 16);
+    assert!(budget.acquire(Domain::Host, &[1], 8).is_err());
+    complete();
+    assert_eq!(budget.report().host.live, 0);
 }
 
 #[test]

@@ -1614,6 +1614,25 @@ respectively, and return `Result Unit IOError`. Closed readers produce
 compatibility spelling of `print`. Use `printOrFail` when the operation
 should stop execution on failure.
 
+Use `fs.withFile` for a sequence of reads from one cursor:
+
+```tessera
+use std.fs as fs
+main(path) : String → Result Bytes IOError ←
+  fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(80, file))
+```
+
+Each `readUpTo` returns at most the requested number of bytes and advances
+the cursor. The callback may borrow the file in local helpers; it cannot
+place the loan in a tuple, record, or `Result`, serialize it, or return
+a closure that captures it. The virtual and directory providers use the
+same exact-key read grants for scoped file operations as for `readText`.
+On callback exit, each file scope joins pending work and then releases its
+cursor. Nested scopes finish from the innermost out. If cleanup fails
+after a body failure, `run --json` keeps the primary failure and reports
+the additional failures in the ordered `cleanup` array. A release error
+after an otherwise successful callback becomes the result error.
+
 ### Bind an OS directory in a Rust host
 
 Construct `DirectoryProvider::new(root)` with a `std::fs::File` handle

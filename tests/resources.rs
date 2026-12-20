@@ -1,0 +1,466 @@
+use std::{cell::RefCell, ffi::OsStr, fs, path::PathBuf, rc::Rc};
+use tessera::{
+    ExecutionFailure, FailureClass,
+    modules::{
+        Capability, EffectBindings, EffectGrants, EffectProvider, IoError, Project, ProviderError,
+        ScopedFile, VirtualProvider,
+    },
+};
+
+const HEADER: &str = include_str!("fixtures/resources/header.tes");
+const NESTED: &str = include_str!("fixtures/resources/nested.tes");
+const SINGLE: &str = "\
+use std.fs as fs
+main(path) : String → Result Bytes IOError ←
+  fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(2, file))
+";
+
+fn fixture(source: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    fs::write(&entry, source).unwrap();
+    (dir, entry)
+}
+
+#[test]
+fn with_file_lends_one_cursor_to_a_lexical_callback_and_respects_read_grants() {
+    let (_dir, entry) = fixture(HEADER);
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let read = EffectGrants::default().read("header");
+    let mut provider = VirtualProvider::default().with_file("header", "abc");
+    let mut bindings = EffectBindings::new(&mut provider, &read, &read, &read);
+    let raw = r#"["header"]"#;
+    assert_eq!(
+        plan.run(raw, false, &mut bindings).unwrap().0,
+        "⟨result: Ok(([97, 98], [99]))⟩"
+    );
+    assert_eq!(
+        plan.reference(raw, false, &mut bindings).unwrap().0,
+        "⟨result: Ok(([97, 98], [99]))⟩"
+    );
+    let deny = EffectGrants::default();
+    let mut bindings = EffectBindings::new(&mut provider, &read, &read, &deny);
+    let failure = plan.run_entry(raw, false, &mut bindings).unwrap_err();
+    assert_eq!(failure.class, FailureClass::HostOperation);
+    assert!(failure.message.contains("Denied"), "{failure}");
+}
+
+#[test]
+fn file_loans_cannot_move_into_values_or_escape_as_data() {
+    for body in [
+        "file",
+        "Ok(file)",
+        "Ok((file, file))",
+        "Ok(⟨stream: () ↦ fs.readUpTo(1, file)⟩)",
+        "Ok(serializeSorted(file))",
+        "Ok(map(_item ↦ file, [1, 2]))",
+        "Ok(map(_item ↦ () ↦ fs.readUpTo(1, file), [1, 2]))",
+        "Ok(map(_item ↦ serializeSorted(file), [1, 2]))",
+        "Ok(iterate(_state ↦ file, 2, 0))",
+        "tryFold((_state, _item) ↦ Ok(file), 0, [1, 2])",
+    ] {
+        let source = format!(
+            "use std.fs as fs\nmain(path) : String → Result Bytes IOError ←
+  fs.withFile(path, ReadOnly, file ↦ {body})"
+        );
+        let (_dir, entry) = fixture(&source);
+        let linked = Project::load(entry).unwrap().link().unwrap();
+        let error = linked.ordered_plan().err().expect(body);
+        assert!(error.contains("scoped file borrow"), "{body}: {error}");
+    }
+}
+
+#[test]
+fn repeated_callbacks_can_borrow_a_live_cursor_without_owning_it() {
+    let (_dir, entry) = fixture(
+        "\
+use std.fs as fs
+main(path) : String → Result (Seq (Result Bytes IOError)) IOError ←
+  fs.withFile(path, ReadOnly, file ↦ reads(file))
+
+reads(file) ← Ok(map(count ↦ fs.readUpTo(count, file), [1, 1, 1]))
+",
+    );
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grant = EffectGrants::default().read("header");
+    let mut provider = VirtualProvider::default().with_file("header", "ab");
+    let mut bindings = EffectBindings::new(&mut provider, &grant, &grant, &grant);
+    assert_eq!(
+        plan.run(r#"["header"]"#, false, &mut bindings).unwrap().0,
+        "⟨result: Ok([Ok([97]), Ok([98]), Ok([])])⟩"
+    );
+}
+
+#[test]
+fn parallel_callbacks_reject_file_effects_and_even_unused_cursor_captures() {
+    let direct = r#"use std.fs as fs
+main(paths) : Seq String → Seq (Result Bytes IOError) ←
+  parMap(path ↦ fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(1, file)), paths)
+"#;
+    for (source, expected) in [
+        (
+            direct,
+            "parMap callback must be pure; it can perform fs.read",
+        ),
+        (
+            r#"use std.fs as fs
+main(path) : String → Result (Seq Int) IOError ←
+  fs.withFile(path, ReadOnly, file ↦ Ok(parMap(keep(file), [1, 2])))
+keep(ignored, item) ← item
+"#,
+            "parMap callback cannot capture a scoped file borrow",
+        ),
+        (
+            r#"use std.fs as fs
+main(path) : String → Result (Seq (Result Bytes IOError)) IOError ←
+  fs.withFile(path, ReadOnly, file ↦ Ok(parMap(n ↦ fs.readUpTo(n, file), [1, 2])))
+"#,
+            "parMap callback cannot capture a scoped file borrow",
+        ),
+    ] {
+        let (_dir, entry) = fixture(source);
+        let linked = Project::load(entry).unwrap().link().unwrap();
+        let error = linked
+            .ordered_plan()
+            .err()
+            .expect("parallel loan was accepted");
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn scoped_reads_do_not_fall_back_to_a_text_only_provider() {
+    struct TextOnly;
+    impl EffectProvider for TextOnly {
+        fn supports(&self, capability: Capability) -> bool {
+            capability == Capability::ReadText
+        }
+
+        fn read_text(&mut self, _path: &str) -> Result<String, ProviderError> {
+            panic!("text fallback dispatched")
+        }
+    }
+
+    let (_dir, entry) = fixture(SINGLE);
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grant = EffectGrants::default().read("outer");
+    let mut provider = TextOnly;
+    let mut bindings = EffectBindings::new(&mut provider, &grant, &grant, &grant);
+    let failure = plan
+        .run("invalid launcher input", false, &mut bindings)
+        .unwrap_err();
+    assert_eq!(failure.class, FailureClass::MissingProvider);
+    assert_eq!(failure.operation.as_deref(), Some("fs.readFile"));
+}
+
+#[cfg(unix)]
+#[test]
+fn scoped_files_preserve_native_paths_and_exact_grants() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let (_dir, entry) = fixture(
+        r#"use std.cli (args)
+use std.fs as fs
+use std.path (fromNative)
+main() : () → Result Bytes IOError ←
+  argv ← args()?
+  fs.withFile(fromNative(argv[0]), ReadOnly, file ↦ fs.readUpTo(2, file))
+"#,
+    );
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let native = OsString::from_vec(b"f\xff".to_vec());
+    let allowed = EffectGrants::default().args().read_native(&native);
+    let displayed = EffectGrants::default().args().read("f�");
+    let mut provider = VirtualProvider::default()
+        .with_args(vec![native.clone()])
+        .with_native_file(native.clone(), "ab")
+        .with_file("f�", "xy");
+    for (delegated, expected) in [
+        (&allowed, "⟨result: Ok([97, 98])⟩"),
+        (&displayed, "⟨result: Err(Denied)⟩"),
+    ] {
+        let mut bindings = EffectBindings::new(&mut provider, &allowed, &allowed, delegated);
+        assert_eq!(plan.run("", false, &mut bindings).unwrap().0, expected);
+    }
+}
+
+#[derive(Default)]
+struct Script {
+    fail_open: Option<&'static str>,
+    fail_read: Option<&'static str>,
+    fail_join: bool,
+    fail_release: bool,
+    cancel_after_read: Option<&'static str>,
+}
+
+#[derive(Default)]
+struct State {
+    events: Vec<String>,
+    cancelled: bool,
+    script: Script,
+}
+
+struct ScriptedProvider(Rc<RefCell<State>>);
+
+impl EffectProvider for ScriptedProvider {
+    fn supports(&self, capability: Capability) -> bool {
+        capability == Capability::ReadFile
+    }
+
+    fn before_step(&mut self) -> Result<(), ExecutionFailure> {
+        if self.0.borrow().cancelled {
+            Err(ExecutionFailure::new(
+                FailureClass::HostAbort,
+                "cancel",
+                "cooperative cancellation",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
+        let path = path.to_str().expect("script uses only text paths");
+        let mut state = self.0.borrow_mut();
+        state.events.push(format!("{path}:open"));
+        if state.script.fail_open == Some(path) {
+            return Err(IoError::NotFound.into());
+        }
+        Ok(Box::new(ScriptedFile {
+            state: self.0.clone(),
+            path: path.into(),
+            pending: None,
+        }))
+    }
+}
+
+struct ScriptedFile {
+    state: Rc<RefCell<State>>,
+    path: String,
+    pending: Option<Box<dyn FnOnce()>>,
+}
+
+impl ScopedFile for ScriptedFile {
+    fn read_up_to(&mut self, limit: u64) -> Result<Vec<u8>, ProviderError> {
+        let mut state = self.state.borrow_mut();
+        state.events.push(format!("{}:read", self.path));
+        if state.script.fail_read == Some(&self.path) {
+            return Err(IoError::Unavailable.into());
+        }
+        let buffer = Rc::new(if limit == 0 { vec![] } else { vec![7] });
+        let source = buffer.clone();
+        // A delayed completion retains its own backing owner after the
+        // initiating read returns. Running it records the quiescence point.
+        let provider_state = self.state.clone();
+        let path = self.path.clone();
+        self.pending = Some(Box::new(move || {
+            assert_eq!(Rc::strong_count(&source), 1);
+            provider_state
+                .borrow_mut()
+                .events
+                .push(format!("{path}:complete"));
+        }));
+        state.cancelled = state.script.cancel_after_read == Some(&self.path);
+        Ok(buffer.as_ref().clone())
+    }
+
+    fn join_pending(&mut self) -> Result<(), ProviderError> {
+        if let Some(complete) = self.pending.take() {
+            complete();
+        }
+        let mut state = self.state.borrow_mut();
+        state.events.push(format!("{}:join", self.path));
+        if state.script.fail_join {
+            Err(IoError::Unavailable.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn release(self: Box<Self>) -> Result<(), ProviderError> {
+        assert!(self.pending.is_none(), "release before pending work joined");
+        let mut state = self.state.borrow_mut();
+        state.events.push(format!("{}:release", self.path));
+        if state.script.fail_release {
+            Err(IoError::Denied.into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn run_script(
+    source: &str,
+    script: Script,
+) -> (Result<String, ExecutionFailure>, Vec<String>, PathBuf) {
+    let (_dir, entry) = fixture(source);
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().read("outer").read("inner");
+    let state = Rc::new(RefCell::new(State {
+        script,
+        ..State::default()
+    }));
+    let mut provider = ScriptedProvider(state.clone());
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    let outcome = plan
+        .run_entry(r#"["outer"]"#, false, &mut bindings)
+        .map(|(output, _)| output);
+    let events = std::mem::take(&mut state.borrow_mut().events);
+    (outcome, events, entry)
+}
+
+#[test]
+fn scope_joins_before_releasing_on_normal_return_and_reports_a_primary_release_error() {
+    for fail_release in [false, true] {
+        let script = Script {
+            fail_release,
+            ..Script::default()
+        };
+        let (outcome, events, entry) = run_script(SINGLE, script);
+        assert_eq!(
+            events,
+            [
+                "outer:open",
+                "outer:read",
+                "outer:complete",
+                "outer:join",
+                "outer:release"
+            ]
+        );
+        if fail_release {
+            let failure = outcome.unwrap_err();
+            assert_eq!(failure.class, FailureClass::HostOperation);
+            assert_eq!(failure.operation.as_deref(), Some("withFile.release"));
+            assert!(failure.cleanup().is_empty());
+            assert_eq!(failure.declaration.unwrap().file, Some(entry));
+        } else {
+            assert_eq!(outcome.unwrap(), "⟨result: Ok([7])⟩");
+        }
+    }
+}
+
+#[test]
+fn a_normally_returned_error_keeps_its_location_even_if_release_fails() {
+    for fail_release in [false, true] {
+        let script = Script {
+            fail_read: Some("outer"),
+            fail_release,
+            ..Script::default()
+        };
+        let (outcome, events, _) = run_script(SINGLE, script);
+        assert_eq!(
+            events,
+            ["outer:open", "outer:read", "outer:join", "outer:release"]
+        );
+        let error = outcome.unwrap_err();
+        assert_eq!(error.class, FailureClass::HostOperation);
+        assert_eq!(error.operation.as_deref(), Some("readUpTo"));
+        assert_eq!(error.declaration.as_ref().unwrap().line, 3);
+        assert_eq!(error.cleanup().len(), usize::from(fail_release));
+    }
+}
+
+#[test]
+fn nested_exit_preserves_the_primary_failure_and_joins_then_releases_in_reverse_order() {
+    for (script, class, operation, line, inner_events) in [
+        (
+            Script {
+                fail_open: Some("inner"),
+                ..Script::default()
+            },
+            FailureClass::HostOperation,
+            "withFile.acquire",
+            7,
+            &["inner:open"][..],
+        ),
+        (
+            Script {
+                fail_read: Some("inner"),
+                ..Script::default()
+            },
+            FailureClass::HostOperation,
+            "readUpTo",
+            10,
+            &["inner:open", "inner:read", "inner:join", "inner:release"],
+        ),
+        (
+            Script::default(),
+            FailureClass::Arithmetic,
+            "quotient",
+            11,
+            &[
+                "inner:open",
+                "inner:read",
+                "inner:complete",
+                "inner:join",
+                "inner:release",
+            ],
+        ),
+        (
+            Script {
+                cancel_after_read: Some("inner"),
+                ..Script::default()
+            },
+            FailureClass::HostAbort,
+            "cancel",
+            10,
+            &[
+                "inner:open",
+                "inner:read",
+                "inner:complete",
+                "inner:join",
+                "inner:release",
+            ],
+        ),
+    ] {
+        let (outcome, events, entry) = run_script(
+            NESTED,
+            Script {
+                fail_join: true,
+                fail_release: true,
+                ..script
+            },
+        );
+        let failure = outcome.unwrap_err();
+        assert_eq!(failure.class, class, "{failure:?}");
+        assert_eq!(failure.operation.as_deref(), Some(operation), "{failure:?}");
+        let origin = failure.declaration.as_ref().unwrap();
+        assert_eq!(origin.file.as_ref(), Some(&entry));
+        assert_eq!(origin.line, line, "{failure:?}");
+        let mut expected = vec!["outer:open", "outer:read"];
+        expected.extend_from_slice(inner_events);
+        expected.extend(["outer:complete", "outer:join", "outer:release"]);
+        assert_eq!(events, expected);
+        let cleanup = failure
+            .cleanup()
+            .iter()
+            .map(|secondary| {
+                (
+                    secondary.operation.as_deref().unwrap(),
+                    secondary.declaration.as_ref().unwrap().line,
+                )
+            })
+            .collect::<Vec<_>>();
+        let outer = [("withFile.join", 3), ("withFile.release", 3)];
+        let expected = if inner_events.len() == 1 {
+            outer.to_vec()
+        } else {
+            [("withFile.join", 7), ("withFile.release", 7)]
+                .into_iter()
+                .chain(outer)
+                .collect()
+        };
+        assert_eq!(cleanup, expected, "{failure:?}");
+        assert_eq!(
+            serde_json::to_value(&failure).unwrap()["cleanup"]
+                .as_array()
+                .unwrap()
+                .len(),
+            expected.len()
+        );
+    }
+}

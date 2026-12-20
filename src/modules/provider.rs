@@ -17,6 +17,7 @@ pub use crate::composite::scalars::IoError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capability {
     ReadText,
+    ReadFile,
     WriteText,
     Rename,
     Stdout,
@@ -34,6 +35,7 @@ impl Capability {
     pub const fn name(self) -> &'static str {
         match self {
             Self::ReadText => "fs.read",
+            Self::ReadFile => "fs.readFile",
             Self::WriteText => "fs.write",
             Self::Rename => "fs.rename",
             Self::Stdout => "io.stdout",
@@ -59,6 +61,22 @@ impl From<IoError> for ProviderError {
     fn from(error: IoError) -> Self {
         Self::Modeled(error)
     }
+}
+
+/// One owned, sequential read handle. Tessera lends access to the callback
+/// and takes ownership back for release, even if callback execution fails.
+pub trait ScopedFile {
+    fn read_up_to(&mut self, limit: u64) -> Result<Vec<u8>, ProviderError>;
+
+    /// Stop accepting work and wait for any outstanding work on this handle.
+    /// Once this returns, all work must be quiescent, even on error.
+    /// Local implementations performing synchronous reads have nothing to join.
+    fn join_pending(&mut self) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
+    /// Release a quiescent handle. Called once, including after a failed join.
+    fn release(self: Box<Self>) -> Result<(), ProviderError>;
 }
 
 /// Trusted implementations advertise which operations they support. Support
@@ -88,6 +106,11 @@ pub trait EffectProvider {
 
     fn read_text(&mut self, _path: &str) -> Result<String, ProviderError> {
         Err(missing(Capability::ReadText).into())
+    }
+
+    /// Open a new independent cursor for the authorized provider key.
+    fn open_read(&mut self, _path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
+        Err(missing(Capability::ReadFile).into())
     }
 
     /// Ordered dispatch calls this in both observed and ordinary execution.
@@ -450,6 +473,33 @@ impl<'a> EffectBindings<'a> {
         result
     }
 
+    pub(crate) fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
+        self.dispatch(
+            Capability::ReadFile,
+            |grants| grants.reads.contains(path),
+            |provider, attempts| match attempts {
+                Some(attempts) => attempts.io(|| provider.open_read(path), false),
+                None => provider.open_read(path),
+            },
+        )
+    }
+
+    pub(crate) fn file_operation<T>(
+        &mut self,
+        invoke: impl FnOnce() -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError> {
+        // The handle already carries the capability authorized at open.
+        // In particular, cleanup must not run through a fresh grant check.
+        self.dispatch(
+            Capability::ReadFile,
+            |_| true,
+            |_, attempts| match attempts {
+                Some(attempts) => attempts.io(invoke, false),
+                None => invoke(),
+            },
+        )
+    }
+
     pub(crate) fn write_text(&mut self, path: &OsStr, text: &str) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::WriteText,
@@ -750,7 +800,10 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
                 self.clock.is_some()
             }
-            Capability::ReadText | Capability::WriteText | Capability::Rename => false,
+            Capability::ReadText
+            | Capability::ReadFile
+            | Capability::WriteText
+            | Capability::Rename => false,
         }
     }
 
@@ -911,6 +964,7 @@ impl EffectProvider for VirtualProvider {
                 self.clock.is_some()
             }
             Capability::ReadText
+            | Capability::ReadFile
             | Capability::WriteText
             | Capability::Rename
             | Capability::Stdout
@@ -936,6 +990,11 @@ impl EffectProvider for VirtualProvider {
             .get(path)
             .cloned()
             .ok_or(IoError::NotFound.into())
+    }
+
+    fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
+        let text = self.files.get(path).ok_or(IoError::NotFound)?;
+        Ok(Box::new(std::io::Cursor::new(text.clone())))
     }
 
     fn write_text(&mut self, path: &str, text: &str) -> Result<(), ProviderError> {
@@ -994,9 +1053,26 @@ impl EffectProvider for VirtualProvider {
     }
 }
 
+impl ScopedFile for std::io::Cursor<String> {
+    fn read_up_to(&mut self, limit: u64) -> Result<Vec<u8>, ProviderError> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        self.take(limit)
+            .read_to_end(&mut bytes)
+            .map_err(|_| IoError::Unavailable)?;
+        Ok(bytes)
+    }
+
+    fn release(self: Box<Self>) -> Result<(), ProviderError> {
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum HostOp {
     ReadText,
+    WithFile,
+    ReadUpTo,
     WriteText,
     Rename,
     Print,
@@ -1016,6 +1092,8 @@ impl HostOp {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::ReadText => "readText",
+            Self::WithFile => "withFile",
+            Self::ReadUpTo => "readUpTo",
             Self::WriteText => "writeText",
             Self::Rename => "rename",
             Self::Print => "print",
@@ -1035,6 +1113,7 @@ impl HostOp {
     pub(crate) fn capability(self) -> Option<Capability> {
         Some(match self {
             Self::ReadText | Self::TryReadText => Capability::ReadText,
+            Self::WithFile | Self::ReadUpTo => Capability::ReadFile,
             Self::WriteText | Self::TryWriteText => Capability::WriteText,
             Self::Rename | Self::TryRename => Capability::Rename,
             Self::Print | Self::TryPrint | Self::PrintOrFail => Capability::Stdout,
@@ -1062,6 +1141,7 @@ impl HostOp {
     pub(crate) fn effect(self) -> Option<&'static str> {
         self.capability().map(|capability| match capability {
             Capability::Rename => Capability::WriteText.name(),
+            Capability::ReadFile => Capability::ReadText.name(),
             capability => capability.name(),
         })
     }
@@ -1069,6 +1149,8 @@ impl HostOp {
     pub(crate) fn arity(self) -> usize {
         match self {
             Self::SystemSeed => 0,
+            Self::WithFile => 3,
+            Self::ReadUpTo => 2,
             Self::WriteText | Self::TryWriteText | Self::Rename | Self::TryRename => 2,
             Self::ReadText
             | Self::TryReadText

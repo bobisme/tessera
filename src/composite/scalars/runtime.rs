@@ -1,4 +1,5 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
+use super::IoDiagnostic;
 use super::random::{KeyValue, RandomError};
 use super::table_storage::{Key, Table};
 use super::time_values::{Duration, Instant, Timestamp};
@@ -34,6 +35,20 @@ impl IoError {
 impl fmt::Display for IoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{self:?}")
+    }
+}
+
+/// Preserve operation provenance without making it observable by equality or
+/// serialization of the Tessera error value.
+#[derive(Clone, Debug)]
+pub(crate) struct IoFailure {
+    pub error: IoError,
+    pub diagnostic: Option<Arc<IoDiagnostic>>,
+}
+
+impl PartialEq for IoFailure {
+    fn eq(&self, other: &Self) -> bool {
+        self.error == other.error
     }
 }
 
@@ -253,7 +268,7 @@ pub(crate) enum Scalar {
     Option(Option<Arc<Scalar>>),
     Result(Result<Arc<Scalar>, Arc<Scalar>>),
     Utf8Error(usize),
-    IoError(IoError),
+    IoError(IoFailure),
     RandomKey(KeyValue),
     RandomSeedError(RandomError),
     EntropyError(EntropyError),
@@ -410,7 +425,7 @@ impl fmt::Display for Scalar {
             Self::Result(Ok(value)) => write!(f, "Ok({value})"),
             Self::Result(Err(error)) => write!(f, "Err({error})"),
             Self::Utf8Error(offset) => write!(f, "Utf8Error(byteOffset: {offset})"),
-            Self::IoError(error) => error.fmt(f),
+            Self::IoError(failure) => failure.error.fmt(f),
             Self::RandomKey(key) => key.fmt(f),
             Self::RandomSeedError(error) => write!(f, "{error:?}"),
             Self::EntropyError(error) => write!(f, "{error:?}"),

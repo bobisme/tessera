@@ -1,6 +1,12 @@
 ## Read a file as UTF-8. Requires a filesystem provider.
 pub readText(path) ← ?
 
+## Open one file for a callback, with an immutable ReadOnly mode.
+pub withFile(path, mode, callback) ← ?
+
+## Read at most count bytes from the cursor lent by withFile.
+pub readUpTo(count, file) ← ?
+
 ## Write UTF-8 text to a file. Requires a filesystem provider.
 pub writeText(path, text) ← ?
 

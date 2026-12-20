@@ -63,6 +63,8 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
 pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
     match (file.strip_prefix(root()).ok()?.to_str()?, name) {
         ("fs.tes", "readText") => Some(HostOp::ReadText),
+        ("fs.tes", "withFile") => Some(HostOp::WithFile),
+        ("fs.tes", "readUpTo") => Some(HostOp::ReadUpTo),
         ("fs.tes", "writeText") => Some(HostOp::WriteText),
         ("fs.tes", "rename") => Some(HostOp::Rename),
         ("io.tes", "print") => Some(HostOp::Print),
@@ -125,6 +127,7 @@ pub const PRELUDE: &[&str] = &[
     "Option",
     "Path",
     "Real",
+    "ReadOnly",
     "Result",
     "Rune",
     "Secret",

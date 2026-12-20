@@ -366,6 +366,28 @@ copyHeader(path) ←
   withFile(path, ReadOnly, file ↦ readUpTo(80, file))
 ```
 
+In edition 1, import these operations from `std.fs`:
+
+```tessera
+use std.fs as fs
+copyHeader(path) : String → Result Bytes IOError ←
+  fs.withFile(path, ReadOnly, file ↦ fs.readUpTo(80, file))
+```
+
+`ReadOnly` is the supported mode. The callback receives a scoped loan,
+and `readUpTo` advances its cursor by the number of bytes returned.
+Zero bytes and end of file return empty `Bytes`; a negative count is a
+checked precondition failure. The callback returns `Result T IOError`.
+The loan may be used for repeated reads or passed to statically resolved
+helpers in the scope. It cannot be moved into a value, stored in an
+aggregate, or embedded in an escaping closure. A borrowed stream would
+likewise be ineligible as a callback result; there is no stream-producing
+operation on the file loan yet. The interpreter requires a scoped-file
+provider and the existing exact-key read grants. Both the virtual and
+directory providers support scoped reads.
+`withFile` accepts either a text key or an exact native `Path`. A `parMap`
+callback cannot open or read a file or capture an existing file loan.
+
 Acquire once. On normal return, `Err`, propagation, checked failure or
 cooperative cancellation, stop new operations, cancel or join outstanding
 work, release in reverse acquisition order exactly once. A failed acquire
@@ -380,6 +402,15 @@ do not guarantee cleanup.
 | `Ok(x)` | fails | release error |
 | error or checked failure | fails | original class and location remain primary, ordered cleanup failures attached |
 | nested acquire fails | outer release fails | acquisition primary, outer release secondary |
+
+Providers that start pending operations quiesce them in `ScopedFile::join_pending`,
+even when joining returns an error. `release` still runs. The interpreter
+unwinds on cooperative cancellation reported at a provider step boundary
+without passing cleanup through that cancellation check. `ExecutionFailure::cleanup()`
+and the JSON `cleanup` array report secondary failures in encounter order.
+Returning a modeled I/O error from `withFile` preserves its operation and
+source span if it reaches the launcher; the Tessera `Err` payload remains
+the modeled `IOError`.
 
 `write` reports committed byte count; `writeAll` loops on progress,
 reports short failure and rejects zero progress. Closing, flushing to the

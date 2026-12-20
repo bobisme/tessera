@@ -1,0 +1,8 @@
+use std.fs as fs
+main(path) : String → Result (Bytes, Bytes) IOError ←
+  fs.withFile(path, ReadOnly, file ↦ readHeader(file))
+
+readHeader(file) ←
+  first ← fs.readUpTo(2, file)?
+  rest ← file → fs.readUpTo(80)?
+  Ok((first, rest))

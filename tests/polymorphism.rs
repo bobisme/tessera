@@ -168,6 +168,14 @@ fn effectful_definitions_and_computed_functions_stay_monomorphic() {
     let entry = dir.path().join("main.tes");
     for (source, expected) in [
         (
+            "use std.fs as fs
+notice(x) ←
+  _ ← discard(fs.withFile(\"header\", ReadOnly, file ↦ fs.readUpTo(1, file)))
+  x
+main() : () → (Int, String) ← (notice(1), notice(\"two\"))",
+            "effectful definition is monomorphic",
+        ),
+        (
             "use std.io (printOrFail as print)
 notice(x) ←
   _ ← print(\"hello\")

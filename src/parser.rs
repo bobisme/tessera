@@ -13,6 +13,7 @@ use crate::source::{self, Kind, identifier};
 use std::collections::{BTreeMap, HashMap};
 
 mod matching;
+mod resources;
 mod testing;
 pub(crate) use testing::{TestHelper, lower_test};
 
@@ -22,6 +23,8 @@ enum Operand {
     Product(usize),
     Function(usize),
     TakeCount(usize),
+    ReadOnly,
+    FileLoan(usize),
 }
 
 impl Operand {
@@ -33,6 +36,8 @@ impl Operand {
                 "line {line}: expected data, got a function with missing arguments"
             )),
             Self::TakeCount(_) => unreachable!("take count is consumed by its primitive"),
+            Self::ReadOnly => Err(format!("line {line}: ReadOnly is a withFile mode")),
+            Self::FileLoan(_) => Err(resources::borrow_escape(line)),
         }
     }
 }
@@ -105,6 +110,7 @@ struct Application<'a> {
     site: SourceSpan,
     static_code: usize,
     restriction: Option<Restriction>,
+    borrows_file: bool,
 }
 
 struct LambdaCode<'a> {
@@ -120,6 +126,7 @@ struct Lambda<'a> {
     names: HashMap<&'a str, Operand>,
     options: HashMap<&'a str, Option<usize>>,
     captured_code: Vec<(usize, usize)>,
+    borrows_file: bool,
 }
 
 #[derive(Clone)]
@@ -521,6 +528,8 @@ impl<'a> Parser<'a> {
 
     fn function(&mut self, callee: Callee<'a>, actuals: Vec<Actual>, site: SourceSpan) -> Operand {
         let static_code = self.specialization(callee, &actuals);
+        let borrows_file = actuals.iter().any(|arg| self.borrows_file(arg.0))
+            || matches!(callee, Callee::Lambda(index) if self.lambdas[index].borrows_file);
         let result = Operand::Function(self.functions.len());
         self.functions.push(Application {
             callee,
@@ -528,6 +537,7 @@ impl<'a> Parser<'a> {
             site,
             static_code,
             restriction: None,
+            borrows_file,
         });
         result
     }
@@ -715,6 +725,7 @@ impl<'a> Parser<'a> {
             .filter_map(|&name| self.names.get(name).map(|&value| (name, value)))
             .collect::<BTreeMap<_, _>>();
         let captured_code = self.static_operands(names.values().copied());
+        let borrows_file = names.values().any(|&value| self.borrows_file(value));
         let options = lambda
             .free
             .iter()
@@ -726,6 +737,7 @@ impl<'a> Parser<'a> {
             names: names.into_iter().collect(),
             options,
             captured_code,
+            borrows_file,
         });
         Ok(self.function(Callee::Lambda(index), vec![], site))
     }
@@ -793,7 +805,7 @@ impl<'a> Parser<'a> {
     }
 
     fn scalar(&mut self, src: Operand, op: ScalarOp, span: SourceSpan) -> Result<Operand, String> {
-        if matches!(op, ScalarOp::Host(host, _) if host.effect().is_some()) {
+        if op.effect().is_some() {
             self.scalar_effects += 1;
         }
         let i = self.scalar_ops.len();
@@ -879,13 +891,14 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             Operand::TakeCount(count)
         } else {
+            let enclosing_depth = self.argument_depth;
             self.argument_depth += 1;
             let result = if parenthesized {
                 self.pipeline()
             } else {
                 self.atom()
             };
-            self.argument_depth -= 1;
+            self.argument_depth = enclosing_depth;
             result?
         };
         Ok((value, self.expression_span(start)))
@@ -1229,6 +1242,12 @@ impl<'a> Parser<'a> {
         } else {
             Some(self.actual(name, 0, true)?.0)
         };
+        if name == "parMap" && callable.is_some_and(|callback| self.borrows_file(callback)) {
+            return Err(format!(
+                "line {}: parMap callback cannot capture a scoped file borrow",
+                callback_site.line
+            ));
+        }
         let seed = if name == "tryFold" {
             self.expect(",")?;
             let seed = self.pipeline()?;
@@ -1657,7 +1676,11 @@ impl<'a> Parser<'a> {
                     items.iter().copied().map(Operand::Slot).collect(),
                 ))
             }
-            Operand::Slot(_) | Operand::Function(_) | Operand::TakeCount(_) => None,
+            Operand::Slot(_)
+            | Operand::Function(_)
+            | Operand::TakeCount(_)
+            | Operand::ReadOnly
+            | Operand::FileLoan(_) => None,
         }
     }
 
@@ -1864,7 +1887,7 @@ impl<'a> Parser<'a> {
             )?
         } else if self.eat("⟨") {
             let fields = self.record(Self::pipeline)?;
-            self.product(fields)
+            self.resource_safe_product(fields, line)?
         } else if self.eat("(") {
             if self.eat(")") {
                 if self.scalars.is_some() {
@@ -1892,7 +1915,7 @@ impl<'a> Parser<'a> {
                             .collect::<Result<_, _>>()?;
                         self.test_node(crate::testing::Node::Tuple(slots), self.token_span(start))?
                     } else {
-                        self.product(Product::Tuple(values))
+                        self.resource_safe_product(Product::Tuple(values), line)?
                     }
                 } else {
                     self.expect(")")?;
@@ -2027,7 +2050,10 @@ impl<'a> Parser<'a> {
                 self.expect(",")?;
                 let second = self.pipeline()?;
                 self.expect(")")?;
-                self.product(Product::Record(vec![("first", first), ("second", second)]))
+                self.resource_safe_product(
+                    Product::Record(vec![("first", first), ("second", second)]),
+                    line,
+                )?
             } else if self.composite
                 && self.scalars.is_none()
                 && name == "getOr"
@@ -2048,6 +2074,9 @@ impl<'a> Parser<'a> {
                     return Err(format!("line {line}: incompatible Option fallback"));
                 }
                 Operand::Slot(opt.unwrap_or(fallback))
+            } else if name == "ReadOnly" && self.scalars.is_some() && !self.defs.contains_key(name)
+            {
+                Operand::ReadOnly
             } else if self.test.is_some() && self.test_callable(name) {
                 self.test_atom_call(name, self.token_span(start))?
             } else if self.is_constructor(name) {
@@ -2527,6 +2556,9 @@ impl<'a> Parser<'a> {
             }
         }
         if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
+            if matches!(op, HostOp::WithFile | HostOp::ReadUpTo) {
+                return self.scoped_file_call(op, args, site, start);
+            }
             // Application has already evaluated explicit arguments in order
             // and placed the flowing operand last. Zero-argument operations
             // use the graph's root slot without consuming it as an argument.
@@ -2968,6 +3000,9 @@ impl<'a> Parser<'a> {
         value: Operand,
         line: usize,
     ) -> Result<(), String> {
+        if matches!(value, Operand::FileLoan(_)) {
+            return Err(resources::borrow_escape(line));
+        }
         match pattern {
             Pattern::Bind("_") => {
                 self.record_scalar_binding("_", value, line);
@@ -2990,9 +3025,11 @@ impl<'a> Parser<'a> {
                         name: name.into(),
                         slot: match value {
                             Operand::Slot(slot) => Some(slot),
-                            Operand::Product(_) | Operand::Function(_) | Operand::TakeCount(_) => {
-                                None
-                            }
+                            Operand::Product(_)
+                            | Operand::Function(_)
+                            | Operand::TakeCount(_)
+                            | Operand::ReadOnly
+                            | Operand::FileLoan(_) => None,
                         },
                     });
                 }
@@ -3179,6 +3216,8 @@ impl<'a> Parser<'a> {
         self.expand_layout(value, 0, &|parser, value| match value {
             Operand::Slot(slot) => Ok(Layout::Leaf(slot)),
             Operand::Function(index) => Err(parser.function_as_data(index)),
+            Operand::ReadOnly => Err("ReadOnly is a withFile mode".into()),
+            Operand::FileLoan(_) => Err(resources::borrow_escape(parser.current().1)),
             _ => unreachable!("non-data operand used as a result"),
         })
     }
@@ -3187,7 +3226,9 @@ impl<'a> Parser<'a> {
         self.expand_layout(value, 0, &|_, value| match value {
             Operand::Slot(slot) => Ok(Layout::Leaf(slot)),
             // Calls may pass static functions, which have no runtime slots.
-            Operand::Function(_) => Ok(Layout::Tuple(vec![])),
+            Operand::Function(_) | Operand::ReadOnly | Operand::FileLoan(_) => {
+                Ok(Layout::Tuple(vec![]))
+            }
             _ => unreachable!("take count is consumed by its primitive"),
         })
     }
@@ -3201,6 +3242,8 @@ impl<'a> Parser<'a> {
                     Member::Function(parser.callee_arity(function.callee) - function.actuals.len())
                 }
                 Operand::TakeCount(_) => Member::TakeCount,
+                Operand::ReadOnly => Member::ReadOnly,
+                Operand::FileLoan(_) => Member::FileLoan,
                 Operand::Product(_) => unreachable!("products expand recursively"),
             }))
         })
@@ -3208,6 +3251,9 @@ impl<'a> Parser<'a> {
 
     fn function_as_data(&self, index: usize) -> String {
         let function = &self.functions[index];
+        if function.borrows_file {
+            return resources::borrow_escape(function.site.line);
+        }
         let name = Self::callee_name(function.callee);
         let arity = self.callee_arity(function.callee);
         if self.implicit.is_some() && arity == function.actuals.len() + 1 {

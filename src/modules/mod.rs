@@ -28,6 +28,7 @@ pub use link::OrderedPlan;
 mod directory_provider;
 mod provider;
 pub use directory_provider::DirectoryProvider;
+pub use provider::ScopedFile;
 pub use provider::{
     Capability, EffectBindings, EffectGrants, EffectProvider, IoError, OsSeedProvider,
     ProviderError, StreamProvider, VirtualProvider,

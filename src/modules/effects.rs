@@ -633,6 +633,10 @@ impl Project {
                     let cause = analysis.cause(&definition.name, None);
                     analysis.behavior.effects.insert(effect, cause);
                 }
+                if matches!(op, super::HostOp::WithFile) {
+                    let cause = analysis.cause(&definition.name, None);
+                    analysis.behavior.callbacks.insert((2, 1), cause);
+                }
             }
             let mut locals = definition
                 .parameters

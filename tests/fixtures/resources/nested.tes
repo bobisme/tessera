@@ -1,0 +1,12 @@
+use std.fs as fs
+main(path) : String → Result Bytes IOError ←
+  fs.withFile(path, ReadOnly, outer ↦ readBoth(outer))
+
+readBoth(outer) ←
+  _ ← fs.readUpTo(1, outer)?
+  fs.withFile("inner", ReadOnly, inner ↦ readInner(inner))
+
+readInner(inner) ←
+  bytes ← fs.readUpTo(2, inner)?
+  count ← quotient(length(bytes), 0)
+  fs.readUpTo(count, inner)

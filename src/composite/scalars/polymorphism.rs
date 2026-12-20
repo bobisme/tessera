@@ -9,6 +9,8 @@ pub(crate) enum Member {
     Data(usize),
     Function(usize),
     TakeCount,
+    ReadOnly,
+    FileLoan,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,6 +39,8 @@ enum Type {
     Data(Kind),
     Function(usize),
     TakeCount,
+    ReadOnly,
+    FileLoan,
 }
 
 impl Type {
@@ -45,6 +49,8 @@ impl Type {
             Self::Data(kind) => kind.to_string(),
             Self::Function(arity) => format!("function with {arity} arguments"),
             Self::TakeCount => "take count".into(),
+            Self::ReadOnly => "ReadOnly".into(),
+            Self::FileLoan => "scoped file borrow".into(),
         }
     }
 
@@ -72,6 +78,8 @@ fn typed(layout: &Layout<Member>, slots: &[Kind]) -> Layout<Type> {
     match layout {
         Layout::Leaf(Member::Function(arity)) => Layout::Leaf(Type::Function(*arity)),
         Layout::Leaf(Member::TakeCount) => Layout::Leaf(Type::TakeCount),
+        Layout::Leaf(Member::ReadOnly) => Layout::Leaf(Type::ReadOnly),
+        Layout::Leaf(Member::FileLoan) => Layout::Leaf(Type::FileLoan),
         Layout::Leaf(Member::Data(_)) => unreachable!("data slot has a type"),
         Layout::Tuple(items) => {
             Layout::Tuple(items.iter().map(|item| typed(item, slots)).collect())

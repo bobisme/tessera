@@ -426,6 +426,7 @@ impl Linked {
         &self,
         mut failure: ExecutionFailure,
     ) -> ExecutionFailure {
+        failure.map_cleanup(|cleanup| self.remap_execution_failure(cleanup));
         failure.message = self.diagnostic(failure.message);
         let remap = |mut span: SourceSpan| {
             if span.file.is_some() {

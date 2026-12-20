@@ -42,13 +42,13 @@ impl super::EffectProvider for DirectoryProvider {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::DirectoryProvider;
-    use crate::modules::{Capability, EffectProvider, IoError, ProviderError};
+    use crate::modules::{Capability, EffectProvider, IoError, ProviderError, ScopedFile};
     use rustix::fs::{ResolveFlags, fstat, renameat};
     use std::{
         ffi::{CStr, CString, OsStr},
         fs::File,
         io::{self, Read, Write},
-        os::fd::{AsRawFd, FromRawFd},
+        os::fd::{AsRawFd, FromRawFd, IntoRawFd},
         os::unix::ffi::OsStrExt,
     };
 
@@ -153,7 +153,10 @@ mod linux {
         fn supports(&self, capability: Capability) -> bool {
             matches!(
                 capability,
-                Capability::ReadText | Capability::WriteText | Capability::Rename
+                Capability::ReadText
+                    | Capability::ReadFile
+                    | Capability::WriteText
+                    | Capability::Rename
             )
         }
 
@@ -166,6 +169,10 @@ mod linux {
             let mut text = String::new();
             file.read_to_string(&mut text).map_err(modeled)?;
             Ok(text)
+        }
+
+        fn open_read(&mut self, name: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
+            Ok(Box::new(self.open(name, libc::O_RDONLY)?))
         }
 
         fn write_text(&mut self, name: &str, text: &str) -> Result<(), ProviderError> {
@@ -199,6 +206,24 @@ mod linux {
             renameat(&self.root, path(source)?, &self.root, path(destination)?)
                 .map_err(|error| modeled(error.into()))?;
             Ok(())
+        }
+    }
+
+    impl ScopedFile for File {
+        fn read_up_to(&mut self, limit: u64) -> Result<Vec<u8>, ProviderError> {
+            let mut bytes = Vec::new();
+            self.take(limit).read_to_end(&mut bytes).map_err(modeled)?;
+            Ok(bytes)
+        }
+
+        fn release(self: Box<Self>) -> Result<(), ProviderError> {
+            // SAFETY: ownership of this descriptor is transferred here.
+            // Linux releases the descriptor even on close errors; do not retry.
+            if unsafe { libc::close(self.into_raw_fd()) } == 0 {
+                Ok(())
+            } else {
+                Err(modeled(io::Error::last_os_error()).into())
+            }
         }
     }
 }

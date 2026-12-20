@@ -36,13 +36,13 @@ pub struct FailureCounts {
     pub permitted: usize,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ExecutionFailure {
     pub class: FailureClass,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
+    pub target: Option<Box<str>>,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counts: Option<Box<FailureCounts>>,
@@ -52,7 +52,13 @@ pub struct ExecutionFailure {
     pub call: Option<Box<SourceSpan>>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub related: Box<[SourceSpan]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<Box<CleanupFailures>>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct CleanupFailures(Vec<ExecutionFailure>);
 
 impl ExecutionFailure {
     pub fn new(
@@ -82,6 +88,27 @@ impl ExecutionFailure {
             ..Self::new(FailureClass::UnsupportedTarget, operation, message)
         }
     }
+
+    /// Errors encountered while stopping or releasing work after the primary failure.
+    pub fn cleanup(&self) -> &[ExecutionFailure] {
+        self.cleanup.as_deref().map_or(&[], |failures| &failures.0)
+    }
+
+    pub(crate) fn push_cleanup(&mut self, failure: Self) {
+        self.cleanup
+            .get_or_insert_with(|| Box::new(CleanupFailures(Vec::new())))
+            .0
+            .push(failure);
+    }
+
+    pub(crate) fn map_cleanup(&mut self, map: impl FnMut(Self) -> Self) {
+        if let Some(failures) = self.cleanup.as_deref_mut() {
+            failures.0 = std::mem::take(&mut failures.0)
+                .into_iter()
+                .map(map)
+                .collect();
+        }
+    }
 }
 
 impl From<String> for ExecutionFailure {
@@ -95,6 +122,7 @@ impl From<String> for ExecutionFailure {
             declaration: None,
             call: None,
             related: Box::default(),
+            cleanup: None,
         }
     }
 }
@@ -107,7 +135,18 @@ impl From<&str> for ExecutionFailure {
 
 impl fmt::Display for ExecutionFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        f.write_str(&self.message)?;
+        for failure in self.cleanup() {
+            write!(
+                f,
+                "\n  cleanup ({}): {failure}",
+                failure
+                    .operation
+                    .as_deref()
+                    .unwrap_or(failure.class.as_str())
+            )?;
+        }
+        Ok(())
     }
 }
 

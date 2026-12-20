@@ -1,7 +1,7 @@
 //! Type-check scalar slots lowered by the pipeline parser.
 use super::{Graph, Op, parser, stages::Stage, types};
 use crate::modules::variants::{Constructor, LinkedTypes};
-use crate::modules::{Capability, EffectBindings, HostOp, ProviderError, time_values};
+use crate::modules::{Capability, EffectBindings, HostOp, ProviderError, ScopedFile, time_values};
 use crate::observe::{
     Progress,
     coverage::{BranchKind, ScalarEvent, StepShape},
@@ -26,6 +26,7 @@ mod process;
 mod random;
 pub(crate) use random::RandomOp;
 mod repetition;
+mod resources;
 mod runtime;
 mod sums;
 pub(crate) use sums::Sum;
@@ -36,9 +37,12 @@ mod time;
 pub(crate) use repetition::{Repeat, Repetition};
 use runtime::Binary;
 pub use runtime::IoError;
+use runtime::IoFailure;
 pub(crate) use runtime::Unary;
 pub(crate) use runtime::{Kind, Scalar};
 pub(crate) use text::TextOp;
+
+type IoDiagnostic = ExecutionFailure;
 
 impl Kind {
     fn rust(&self) -> String {
@@ -522,6 +526,13 @@ pub(crate) enum ScalarOp {
     Text(TextOp, [Option<usize>; 2]),
     Interpolate(Vec<Interpolation>),
     Host(HostOp, [Option<usize>; 2]),
+    WithFile {
+        scope: usize,
+        body: Block,
+    },
+    ReadUpTo {
+        scope: usize,
+    },
     ArrayCall(std::sync::Arc<super::arrays::ArrayCall>, Vec<usize>),
     Sum(Sum),
     Boundary(Block),
@@ -563,6 +574,14 @@ pub(crate) enum ScalarOp {
 }
 
 impl ScalarOp {
+    pub(crate) fn effect(&self) -> Option<&'static str> {
+        match self {
+            Self::Host(host, _) => host.effect(),
+            Self::WithFile { .. } | Self::ReadUpTo { .. } => Some(Capability::ReadText.name()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn product(layout: Layout<usize>) -> Self {
         fn collect(layout: &Layout<usize>, ids: &mut Vec<usize>) {
             match layout {
@@ -658,6 +677,7 @@ impl ScalarOp {
             Self::Boundary(block)
             | Self::MapErr { mapper: block, .. }
             | Self::Map { body: block, .. }
+            | Self::WithFile { body: block, .. }
             | Self::TryFold { body: block, .. } => std::slice::from_ref(block),
             Self::Repeat(repeat) => std::slice::from_ref(&repeat.body),
             _ => &[],
@@ -675,6 +695,7 @@ impl ScalarOp {
             Self::Sum(Sum::GetOr(fallback)) => extra[0] = Some(*fallback),
             Self::MapErr { mapper, .. } => extra[0] = Some(mapper.result),
             Self::Map { body, .. } => extra[0] = Some(body.result),
+            Self::WithFile { body, .. } => extra[0] = Some(body.result),
             Self::TryFold { seed, body, .. } => extra = [Some(*seed), Some(body.result)],
             Self::Repeat(repeat) => extra = [repeat.seed, Some(repeat.body.result)],
             _ => {}
@@ -829,6 +850,10 @@ impl ScalarOp {
             Self::Host(HostOp::Time(op), args) => op.kind(
                 std::iter::once(&slots[src]).chain(args.into_iter().flatten().map(|i| &slots[i])),
             )?,
+            Self::WithFile { ref body, .. } => {
+                resources::with_file_kind(&slots[src], &slots[body.result])?
+            }
+            Self::ReadUpTo { .. } => resources::read_kind(&slots[src])?,
             Self::Host(HostOp::Process(op), args) => {
                 op.kind([&slots[src], &slots[args[0].unwrap_or(0)]])?
             }
@@ -963,6 +988,8 @@ impl ScalarOp {
             Self::Text(op, _) => op.name(),
             Self::Interpolate(_) => "interpolation",
             Self::Host(op, _) => op.name(),
+            Self::WithFile { .. } => "withFile",
+            Self::ReadUpTo { .. } => "readUpTo",
             Self::ArrayCall(..) => "array_call",
             Self::Sum(op) => op.name(),
             Self::Boundary(_) => "result boundary",
@@ -1020,6 +1047,7 @@ struct Evaluation<'inputs, 'provider, 'grants> {
     warnings: Vec<String>,
     output: Option<String>,
     provider: Option<&'provider mut EffectBindings<'grants>>,
+    files: BTreeMap<usize, Box<dyn ScopedFile>>,
     reference: bool,
     worker: bool,
 }
@@ -1066,7 +1094,11 @@ fn host_value<T>(
         Ok(value) if op.returns_result() => Ok(Scalar::ok(bare(value))),
         Ok(value) => Ok(bare(value)),
         Err(ProviderError::Modeled(error)) if op.returns_result() => {
-            Ok(Scalar::Result(Err(Scalar::IoError(error).into())))
+            Ok(Scalar::Result(Err(Scalar::IoError(IoFailure {
+                error,
+                diagnostic: None,
+            })
+            .into())))
         }
         Err(ProviderError::Modeled(error)) => Err(ExecutionFailure::new(
             FailureClass::HostOperation,
@@ -1273,6 +1305,7 @@ fn collection_contexts(
                 }
             }
             ScalarOp::Boundary(block) => set(block.result, hint),
+            ScalarOp::WithFile { body, .. } => set(body.result, hint),
             ScalarOp::MapErr { mapper, .. } => {
                 if let Some(Kind::Result(_, error)) = hint {
                     set(mapper.result, Some(error.as_ref().clone()));
@@ -1335,6 +1368,7 @@ impl Plan {
             .iter()
             .find_map(|step| match step.op {
                 ScalarOp::Host(op, _) => Some(op.name()),
+                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(step.op.name()),
                 _ => None,
             })
             .unwrap_or("a reachable standard-library operation")
@@ -1518,13 +1552,9 @@ impl Plan {
                 parallel: true,
                 ..
             } = op
-                && let Some(effect) =
-                    previous[body.steps.clone()]
-                        .iter()
-                        .find_map(|step| match step.op {
-                            ScalarOp::Host(host, _) => host.effect(),
-                            _ => None,
-                        })
+                && let Some(effect) = previous[body.steps.clone()]
+                    .iter()
+                    .find_map(|step| step.op.effect())
             {
                 return Err(format!(
                     "line {line}: parMap callback must be pure; it can perform {effect}"
@@ -1846,6 +1876,15 @@ impl Plan {
                             write!(text, " [{effect}]").unwrap();
                         }
                     }
+                    ScalarOp::WithFile { scope, body } => write!(
+                        text,
+                        " = withFile %{} (ReadOnly, scope {scope}, body %{}) [fs.read]",
+                        step.src, body.result
+                    )
+                    .unwrap(),
+                    ScalarOp::ReadUpTo { scope } => {
+                        write!(text, " = readUpTo %{} (scope {scope}) [fs.read]", step.src).unwrap()
+                    }
                     ScalarOp::ArrayCall(call, args) => {
                         write!(text, " = array call {}", call.name()).unwrap();
                         for arg in args {
@@ -1990,6 +2029,16 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
         let step = &self.steps[i];
+        if run.worker
+            && let Some(effect) = step.op.effect()
+        {
+            return Err(ExecutionFailure::new(
+                FailureClass::Diagnostic,
+                "parMap",
+                format!("parMap worker cannot perform {effect}"),
+            )
+            .into());
+        }
         if let Some(provider) = run.provider.as_deref_mut() {
             provider.before_step().map_err(|mut failure| {
                 failure.declaration = step.origin.clone().map(Box::new);
@@ -2153,16 +2202,27 @@ impl Plan {
                             HostOp::Time(_) | HostOp::Crypto(_) | HostOp::Process(_) => {
                                 unreachable!("specialized intrinsics dispatched above")
                             }
+                            HostOp::WithFile | HostOp::ReadUpTo => {
+                                unreachable!("lowered scoped file operation")
+                            }
                         }
                     }
                 };
-                Ok(value.map_err(|mut failure| {
+                let mut scalar = value.map_err(|mut failure| {
                     failure.operation.get_or_insert_with(|| op.name().into());
                     failure.declaration = step.origin.clone().map(Box::new);
                     failure.call = step.call.clone().map(Box::new);
                     failure
-                })?)
+                })?;
+                if !run.files.is_empty() {
+                    resources::locate_modeled(&mut scalar, step, op.name());
+                }
+                Ok(scalar)
             }
+            ScalarOp::WithFile { scope, body } => {
+                return self.eval_file_scope::<RECORD>(step, *scope, body, run, record);
+            }
+            ScalarOp::ReadUpTo { scope } => return resources::eval_read(step, *scope, run),
             ScalarOp::Sum(op) => return op.eval(&values[step.src], values),
             ScalarOp::Boundary(block) => return self.eval_boundary::<RECORD>(block, run, record),
             ScalarOp::MapErrInput
@@ -2327,9 +2387,12 @@ impl Plan {
 
     pub(crate) fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         for step in &self.steps {
-            if let ScalarOp::Host(op, _) = step.op
-                && let Some(capability) = op.capability()
-            {
+            let capability = match step.op {
+                ScalarOp::Host(op, _) => op.capability(),
+                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(Capability::ReadFile),
+                _ => None,
+            };
+            if let Some(capability) = capability {
                 bindings.preflight(capability).map_err(|mut failure| {
                     failure.declaration = step.origin.clone().map(Box::new);
                     failure.call = step.call.clone().map(Box::new);
@@ -2438,6 +2501,7 @@ impl Plan {
             warnings: self.lints.clone(),
             output: inspect.then(String::new),
             provider,
+            files: BTreeMap::new(),
             reference,
             worker: false,
         };
@@ -2474,6 +2538,13 @@ impl Plan {
             && let Layout::Leaf(id) = self.result_layout
             && let Scalar::Result(Err(error)) = &run.values[id]
         {
+            if let Scalar::IoError(IoFailure {
+                diagnostic: Some(failure),
+                ..
+            }) = error.as_ref()
+            {
+                return Err(failure.as_ref().clone());
+            }
             let class = if matches!(
                 error.as_ref(),
                 Scalar::IoError(_) | Scalar::RandomSeedError(_) | Scalar::EntropyError(_)
@@ -2625,6 +2696,7 @@ impl Plan {
                 | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::Map { .. }
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
+                | ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. }
                 | ScalarOp::LoopInput { .. } | ScalarOp::Transition { .. } => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], lazy } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
@@ -2725,8 +2797,9 @@ impl Plan {
             }
         }
         code.push_str(
-            "mod random {\n\
-                 // Standalone numeric kernels cannot construct interpreter-only values.\n\
+            "// Standalone numeric kernels cannot construct interpreter-only values.\n\
+             type IoDiagnostic = std::convert::Infallible;\n\
+             mod random {\n\
                  pub type KeyValue = std::convert::Infallible;\n\
                  pub type RandomError = std::convert::Infallible;\n\
              }\n\

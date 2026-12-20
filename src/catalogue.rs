@@ -87,6 +87,8 @@ macro_rules! scoped_entry {
 // The bracketed index expression of einsum is static syntax, not an operand.
 #[rustfmt::skip]
 pub static PRIMITIVES: &[Primitive] = &[
+    scoped_entry!("withFile", ["path", "mode", "callback"], "(String or Path, ReadOnly, scoped File ↦ Result T IOError) → Result T IOError", &[], "Acquire one cursor and lend it only during the callback.", &["fs.read"], "requires a scoped filesystem provider"),
+    scoped_entry!("readUpTo", ["count", "file"], "(Int, scoped File) → Result Bytes IOError", &["precondition"], "Read at most count bytes, advancing the cursor by the bytes returned.", &["fs.read"], "requires a scoped filesystem provider"),
     entry!("true", [], &[], "() → Bool", "scalar", NA, "no inputs", &[], "Boolean true.", CPU, None),
     entry!("false", [], &[], "() → Bool", "scalar", NA, "no inputs", &[], "Boolean false.", CPU, None),
     entry!("not", ["value"], &[], "Bool → Bool", "scalar", NA, "requires an argument", &[], "Boolean negation; no truthiness.", CPU, None),
