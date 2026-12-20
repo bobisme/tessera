@@ -1,0 +1,1028 @@
+//! Recoverable source syntax for tools. Parsing records syntax and byte spans;
+//! it does not resolve names, interpret contracts or lower executable graphs.
+
+use crate::source::{self, Kind, Problem, Token};
+use std::ops::Range;
+
+pub type NodeId = usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+    File,
+    Definition,
+    Parameters,
+    Signature,
+    /// An import, type, test or property declaration, with its tokens intact.
+    Declaration,
+    Effects,
+    Spec,
+    Clause,
+    Suite,
+    Binding,
+    Hole,
+    Name,
+    Number,
+    Text,
+    Rune,
+    Wildcard,
+    Group,
+    List,
+    Record,
+    Field,
+    Access,
+    Index,
+    Call,
+    Square,
+    Propagate,
+    Apply,
+    Negate,
+    Multiply,
+    Add,
+    Compare,
+    And,
+    Or,
+    Pipeline,
+    Lambda,
+    GlyphPipeline,
+    GlyphStage,
+    TypeApply,
+    TypeProduct,
+    TypeFunction,
+    TypeRange,
+    TypeIndex,
+    Token,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub kind: NodeKind,
+    /// Half-open UTF-8 byte range in the original source.
+    pub span: Range<usize>,
+    /// Child IDs in source order, including punctuation and operators.
+    pub children: Vec<NodeId>,
+}
+
+#[derive(Debug)]
+pub struct Tree<'a> {
+    pub source: &'a str,
+    pub root: NodeId,
+    pub nodes: Vec<Node>,
+    /// Comments and documentation, in source order and with original spans.
+    pub trivia: Vec<Token>,
+    /// Pairs of documented declaration IDs and indexes into `trivia`.
+    pub documentation: Vec<(NodeId, usize)>,
+    /// Scanner and parser diagnostics, sorted by byte offset.
+    pub problems: Vec<Problem>,
+}
+
+impl Tree<'_> {
+    pub fn text(&self, id: NodeId) -> &str {
+        &self.source[self.nodes[id].span.clone()]
+    }
+
+    /// Compare the structure and exact leaf text of two error-free trees.
+    pub fn equivalent(&self, other: &Tree<'_>) -> bool {
+        self.problems.is_empty()
+            && other.problems.is_empty()
+            && self.nodes.len() == other.nodes.len()
+            && self
+                .nodes
+                .iter()
+                .zip(&other.nodes)
+                .enumerate()
+                .all(|(id, (a, b))| {
+                    a.kind == b.kind
+                        && a.children == b.children
+                        && (a.kind == NodeKind::File
+                            || !a.children.is_empty()
+                            || self.text(id) == other.text(id))
+                })
+    }
+}
+
+/// Parse a snapshot, keeping any declarations that follow malformed ones.
+pub fn parse(text: &str) -> Tree<'_> {
+    let scan = source::scan(text);
+    let (trivia, tokens): (Vec<_>, Vec<_>) = scan
+        .tokens
+        .into_iter()
+        .partition(|t| matches!(t.kind, Kind::Doc | Kind::Comment));
+    let mut parser = Parser {
+        tree: Tree {
+            source: text,
+            root: 0,
+            nodes: vec![],
+            trivia,
+            documentation: vec![],
+            problems: scan.problems,
+        },
+        line_starts: std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .collect(),
+        tokens: compound_symbols(text, tokens),
+        pos: 0,
+        end: 0,
+    };
+    parser.file();
+    parser.attach_docs();
+    parser.tree.problems.sort_by_key(|p| p.at);
+    parser.tree
+}
+
+// Some scanner versions split ASCII operators. Combine only contiguous symbol
+// tokens so this also works with a scanner that already emits whole operators.
+fn compound_symbols(text: &str, tokens: Vec<Token>) -> Vec<Token> {
+    let mut tokens = tokens.into_iter().peekable();
+    let mut out = Vec::new();
+    while let Some(mut token) = tokens.next() {
+        if &text[token.span.clone()] == "⊕⧻" {
+            // This glyph stage permits spaces between its parts.
+            let middle = token.span.start + '⊕'.len_utf8();
+            let mut first = token.clone();
+            first.span.end = middle;
+            token.column += middle - token.span.start;
+            token.span.start = middle;
+            out.push(first);
+        }
+        if let Some(next) = tokens.peek()
+            && token.kind == Kind::Symbol
+            && next.kind == Kind::Symbol
+            && token.span.end == next.span.start
+            && matches!(
+                &text[token.span.start..next.span.end],
+                "<=" | ">=" | "==" | "!=" | "&&" | "||"
+            )
+        {
+            token.span.end = tokens.next().unwrap().span.end;
+        }
+        out.push(token);
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+struct Line {
+    start: usize,
+    end: usize,
+    indent: usize,
+}
+
+struct Parser<'a> {
+    tree: Tree<'a>,
+    line_starts: Vec<usize>,
+    tokens: Vec<Token>,
+    pos: usize,
+    end: usize,
+}
+
+type Parsed = Result<NodeId, Problem>;
+
+fn closer(open: &str) -> Option<&'static str> {
+    match open {
+        "(" => Some(")"),
+        "[" => Some("]"),
+        "⟨" => Some("⟩"),
+        "{" => Some("}"),
+        _ => None,
+    }
+}
+
+fn is_closer(text: &str) -> bool {
+    matches!(text, ")" | "]" | "⟩" | "}")
+}
+
+impl Parser<'_> {
+    fn word(&self, index: usize) -> &str {
+        &self.tree.source[self.tokens[index].span.clone()]
+    }
+
+    fn first(&self, line: Line) -> &str {
+        self.word(line.start)
+    }
+
+    fn peek(&self) -> &str {
+        self.peek_at(0)
+    }
+
+    fn peek_at(&self, ahead: usize) -> &str {
+        let index = self.pos + ahead;
+        if index < self.end {
+            self.word(index)
+        } else {
+            ""
+        }
+    }
+
+    fn range(&mut self, start: usize, end: usize) {
+        self.pos = start;
+        self.end = end;
+    }
+
+    fn span(&self, start: usize, end: usize) -> Range<usize> {
+        self.tokens[start].span.start..self.tokens[end - 1].span.end
+    }
+
+    fn push(&mut self, kind: NodeKind, span: Range<usize>, children: Vec<NodeId>) -> NodeId {
+        let id = self.tree.nodes.len();
+        self.tree.nodes.push(Node {
+            kind,
+            span,
+            children,
+        });
+        id
+    }
+
+    fn branch(&mut self, kind: NodeKind, children: Vec<NodeId>) -> NodeId {
+        let first = &self.tree.nodes[children[0]].span;
+        let last = &self.tree.nodes[*children.last().unwrap()].span;
+        self.push(kind, first.start..last.end, children)
+    }
+
+    fn take(&mut self, kind: NodeKind) -> NodeId {
+        let span = self.tokens[self.pos].span.clone();
+        self.pos += 1;
+        self.push(kind, span, vec![])
+    }
+
+    fn leaf(&mut self) -> NodeId {
+        self.take(NodeKind::Token)
+    }
+
+    fn rest(&mut self) -> Vec<NodeId> {
+        (self.pos..self.end).map(|_| self.leaf()).collect()
+    }
+
+    fn at(&self, at: usize, message: impl Into<String>) -> Problem {
+        let line = self.line_starts.partition_point(|&start| start <= at) - 1;
+        Problem {
+            at,
+            line,
+            column: at - self.line_starts[line],
+            message: message.into(),
+        }
+    }
+
+    fn error(&self, message: impl Into<String>) -> Problem {
+        let at = if self.pos < self.end {
+            self.tokens[self.pos].span.start
+        } else if self.pos > 0 {
+            self.tokens[self.pos - 1].span.end
+        } else {
+            0
+        };
+        self.at(at, message)
+    }
+
+    fn report(&mut self, index: usize, message: impl Into<String>) {
+        let problem = self.at(self.tokens[index].span.start, message);
+        self.tree.problems.push(problem);
+    }
+
+    fn expect(&mut self, word: &str) -> Parsed {
+        if self.peek() == word {
+            Ok(self.leaf())
+        } else {
+            Err(self.error(format!("expected '{word}'")))
+        }
+    }
+
+    fn name(&mut self) -> Parsed {
+        if self.pos < self.end && self.tokens[self.pos].kind == Kind::Name && self.peek() != "_" {
+            Ok(self.take(NodeKind::Name))
+        } else {
+            Err(self.error("expected a name"))
+        }
+    }
+
+    fn recover(&mut self, problem: Problem, start: usize, end: usize) -> NodeId {
+        self.tree.problems.push(problem);
+        self.push(NodeKind::Error, self.span(start, end), vec![])
+    }
+
+    fn token_end_line(&self, index: usize) -> usize {
+        self.line_starts
+            .partition_point(|&at| at < self.tokens[index].span.end)
+            - 1
+    }
+
+    // A new declaration at the margin is a synchronization point even if the
+    // preceding declaration left a delimiter open.
+    fn starts_declaration(&self, index: usize) -> bool {
+        match self.word(index) {
+            "pub" | "use" | "type" | "test" | "property" => return true,
+            _ if self.tokens[index].kind != Kind::Name => return false,
+            _ => {}
+        }
+        let line = self.tokens[index].line;
+        let mut depth = 0usize;
+        let mut header_only = true;
+        for i in index + 1..self.tokens.len() {
+            if self.tokens[i].line != line {
+                return header_only
+                    && depth == 0
+                    && self.tokens[i].column > 0
+                    && matches!(self.word(i), ":" | "effects" | "spec" | "←");
+            }
+            let word = self.word(i);
+            if closer(word).is_some() {
+                depth += 1;
+            } else if is_closer(word) {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            } else if depth == 0 {
+                if word == "←" {
+                    return true;
+                }
+                header_only = false;
+            }
+        }
+        false
+    }
+
+    fn lines(&mut self) -> Vec<Line> {
+        let mut lines = Vec::new();
+        let mut open = Vec::new();
+        let mut start = 0;
+        for i in 0..self.tokens.len() {
+            let token = &self.tokens[i];
+            if i == 0 || token.line > self.token_end_line(i - 1) {
+                let prefix = self.line_starts[token.line]..token.span.start;
+                if let Some(tab) = self.tree.source[prefix.clone()]
+                    .bytes()
+                    .take_while(|b| matches!(b, b' ' | b'\t'))
+                    .position(|b| b == b'\t')
+                {
+                    self.tree
+                        .problems
+                        .push(self.at(prefix.start + tab, "tabs are not allowed in indentation"));
+                }
+                if i > 0 && (open.is_empty() || token.column == 0 && self.starts_declaration(i)) {
+                    lines.push(Line {
+                        start,
+                        end: i,
+                        indent: self.tokens[start].column,
+                    });
+                    start = i;
+                    open.clear();
+                }
+            }
+            let word = self.word(i);
+            if let Some(close) = closer(word) {
+                open.push(close);
+            } else if is_closer(word) {
+                if let Some(index) = open.iter().rposition(|&close| close == word) {
+                    open.truncate(index);
+                } else {
+                    open.pop();
+                }
+            }
+        }
+        if start < self.tokens.len() {
+            lines.push(Line {
+                start,
+                end: self.tokens.len(),
+                indent: self.tokens[start].column,
+            });
+        }
+        lines
+    }
+
+    fn file(&mut self) {
+        let lines = self.lines();
+        let mut items = Vec::new();
+        let mut index = 0;
+        while index < lines.len() {
+            let first = lines[index];
+            let end = index
+                + 1
+                + lines[index + 1..]
+                    .iter()
+                    .take_while(|line| line.indent > 0 || self.first(**line) == "←")
+                    .count();
+            let item = &lines[index..end];
+            if first.indent != 0 {
+                self.report(first.start, "top-level declarations must start in column 1");
+            }
+            self.range(first.start, first.end);
+            let checkpoint = self.tree.nodes.len();
+            let result = self.definition(item);
+            items.push(result.unwrap_or_else(|problem| {
+                self.tree.nodes.truncate(checkpoint);
+                self.recover(problem, first.start, item.last().unwrap().end)
+            }));
+            index = end;
+        }
+        self.tree.root = self.push(NodeKind::File, 0..self.tree.source.len(), items);
+    }
+
+    fn attach_docs(&mut self) {
+        let items = &self.tree.nodes[self.tree.root].children;
+        let mut index = 0;
+        while let Some(first) = self.tree.trivia.get(index) {
+            let start = index;
+            index += 1;
+            if first.kind != Kind::Doc {
+                continue;
+            }
+            let code_index = self
+                .tokens
+                .partition_point(|t| t.span.start < first.span.start);
+            let next_code = self.tokens.get(code_index);
+            let mut last_line = first.line;
+            while let Some(next) = self.tree.trivia.get(index).filter(|next| {
+                next.line == last_line + 1
+                    && next_code.is_none_or(|code| next.span.start < code.span.start)
+            }) {
+                last_line = next.line;
+                index += 1;
+            }
+            let target = next_code
+                .filter(|t| t.line == last_line + 1 && t.column == 0)
+                .and_then(|t| {
+                    items
+                        .binary_search_by_key(&t.span.start, |&id| self.tree.nodes[id].span.start)
+                        .ok()
+                });
+            if let Some(target) = target {
+                self.tree.documentation.extend(
+                    (start..index)
+                        .filter(|&i| self.tree.trivia[i].kind == Kind::Doc)
+                        .map(|i| (items[target], i)),
+                );
+            } else {
+                self.tree.problems.push(self.at(
+                    first.span.start,
+                    "documentation must be followed by a declaration",
+                ));
+            }
+        }
+    }
+
+    fn definition(&mut self, lines: &[Line]) -> Parsed {
+        let mut children = Vec::new();
+        if self.peek() == "pub" {
+            children.push(self.leaf());
+        }
+        if matches!(self.peek(), "use" | "type" | "test" | "property") {
+            self.end = lines.last().unwrap().end;
+            children.extend(self.rest());
+            return Ok(self.branch(NodeKind::Declaration, children));
+        }
+        if matches!(self.peek(), "requires" | "ensures") {
+            return Err(self.error("contract clauses must be inside a 'spec' block"));
+        }
+        children.push(self.name()?);
+        if self.peek() == "(" {
+            let params = self.delimited(NodeKind::Parameters, |parser| parser.name())?;
+            children.push(params);
+        }
+        let mut row = 0;
+        if self.peek() == ":"
+            || self.peek().is_empty() && lines.get(1).is_some_and(|l| self.first(*l) == ":")
+        {
+            children.push(self.signature(lines, &mut row)?);
+        }
+        let mut base = (row > 0).then(|| lines[row].indent);
+        if self.peek().is_empty() {
+            row += 1;
+            while let Some(&line) = lines.get(row) {
+                let word = self.first(line);
+                let expected = *base.get_or_insert(if line.indent == 0 { 2 } else { line.indent });
+                let kind = match word {
+                    "effects" => Some(NodeKind::Effects),
+                    "spec" => Some(NodeKind::Spec),
+                    _ => None,
+                };
+                if line.indent != expected {
+                    let message = format!("expected '{word}' in column {}", expected + 1);
+                    self.report(line.start, message);
+                }
+                self.range(line.start, line.end);
+                if matches!(self.peek(), "requires" | "ensures") {
+                    return Err(self.error("contract clauses must be inside a 'spec' block"));
+                }
+                let Some(kind) = kind else { break };
+                if children.iter().any(|&id| {
+                    let previous = self.tree.nodes[id].kind;
+                    previous == kind || previous == NodeKind::Spec
+                }) {
+                    self.report(
+                        line.start,
+                        "expected optional 'effects', then optional 'spec', then '←'",
+                    );
+                }
+                children.push(self.header_block(lines, &mut row, kind));
+            }
+        }
+        let arrow = self.expect("←")?;
+        children.push(arrow);
+        let body = self.body(lines, row, true, self.tree.nodes[arrow].span.start)?;
+        children.push(body);
+        Ok(self.branch(NodeKind::Definition, children))
+    }
+
+    fn signature(&mut self, lines: &[Line], row: &mut usize) -> Parsed {
+        if self.peek().is_empty() {
+            *row += 1;
+            let line = lines[*row];
+            self.range(line.start, line.end);
+        }
+        let start = self.pos;
+        let indent = lines[*row].indent;
+        let mut end = self.end;
+        while let Some(&line) = lines.get(*row + 1) {
+            if !matches!(self.first(line), "×" | "→") {
+                break;
+            }
+            if line.indent != indent && indent != 0 {
+                self.report(
+                    line.start,
+                    format!("expected signature continuation in column {}", indent + 1),
+                );
+            }
+            *row += 1;
+            end = line.end;
+        }
+        self.range(start, end);
+        let colon = self.expect(":")?;
+        let ty = self.ty(0, 0)?;
+        if !matches!(self.peek(), "" | "←") {
+            return Err(self.error("unexpected token in signature"));
+        }
+        Ok(self.branch(NodeKind::Signature, vec![colon, ty]))
+    }
+
+    fn header_block(&mut self, lines: &[Line], row: &mut usize, kind: NodeKind) -> NodeId {
+        let header = lines[*row];
+        let keyword = self.leaf();
+        let mut children = vec![keyword];
+        if self.pos < self.end {
+            if kind == NodeKind::Spec {
+                self.report(self.pos, "'spec' takes an indented clause suite");
+            }
+            children.extend(self.rest());
+        }
+        *row += 1;
+        let mut indent = None;
+        while let Some(&line) = lines.get(*row) {
+            if line.indent <= header.indent || matches!(self.first(line), "←" | "spec" | "effects")
+            {
+                break;
+            }
+            let expected = *indent.get_or_insert(line.indent);
+            if line.indent != expected {
+                self.report(
+                    line.start,
+                    format!("expected clause in column {}", expected + 1),
+                );
+            }
+            if kind == NodeKind::Spec
+                && (!matches!(self.first(line), "requires" | "ensures")
+                    || line.end - line.start == 1)
+            {
+                self.report(
+                    line.start,
+                    "expected 'requires' or 'ensures' followed by a predicate",
+                );
+            }
+            self.range(line.start, line.end);
+            let tokens = self.rest();
+            children.push(self.branch(NodeKind::Clause, tokens));
+            *row += 1;
+        }
+        if children.len() == 1 {
+            self.report(header.start, "expected an indented clause suite");
+        }
+        self.branch(kind, children)
+    }
+
+    fn body(&mut self, lines: &[Line], row: usize, allow_hole: bool, arrow_at: usize) -> Parsed {
+        let base = lines[row].indent;
+        let rest = &lines[row + 1..];
+        if allow_hole && self.peek() == "?" && self.pos + 1 == self.end && rest.is_empty() {
+            let hole = self.take(NodeKind::Hole);
+            return Ok(self.branch(NodeKind::Suite, vec![hole]));
+        }
+        let mut statements = Vec::new();
+        if self.pos < self.end {
+            let mut index = 0;
+            statements.push(self.statement_expr(rest, &mut index, base));
+            for line in &rest[index..] {
+                self.report(line.start, "expected a leading '→' after an inline body");
+                statements.push(self.push(
+                    NodeKind::Error,
+                    self.span(line.start, line.end),
+                    vec![],
+                ));
+            }
+        } else if let Some(line) = rest.first().filter(|line| line.indent > base) {
+            if allow_hole
+                && rest.len() == 1
+                && self.first(*line) == "?"
+                && line.start + 1 == line.end
+            {
+                self.range(line.start, line.end);
+                statements.push(self.take(NodeKind::Hole));
+            } else {
+                let mut index = 0;
+                let suite = self.suite(rest, &mut index, line.indent, 0);
+                for line in &rest[index..] {
+                    let problem = self.at(
+                        self.tokens[line.start].span.start,
+                        format!("expected a body statement in column {}", rest[0].indent + 1),
+                    );
+                    let error = self.recover(problem, line.start, line.end);
+                    let end = self.tree.nodes[error].span.end;
+                    self.tree.nodes[suite].children.push(error);
+                    self.tree.nodes[suite].span.end = end;
+                }
+                return Ok(suite);
+            }
+        } else {
+            return Err(self.at(arrow_at, "missing body; use '← ?' for a hole"));
+        }
+        Ok(self.branch(NodeKind::Suite, statements))
+    }
+
+    fn suite(&mut self, lines: &[Line], index: &mut usize, indent: usize, depth: usize) -> NodeId {
+        let mut statements = Vec::new();
+        while let Some(&line) = lines.get(*index).filter(|l| l.indent >= indent) {
+            *index += 1;
+            self.range(line.start, line.end);
+            if line.indent != indent || depth >= MAX_DEPTH {
+                let problem = self.error(if depth >= MAX_DEPTH {
+                    "suite nesting is too deep".into()
+                } else {
+                    format!("expected a body statement in column {}", indent + 1)
+                });
+                statements.push(self.recover(problem, line.start, line.end));
+                continue;
+            }
+            let statement = match self.peek() {
+                "requires" | "ensures" => {
+                    let problem = self.error("contract clauses must be inside a 'spec' block");
+                    self.recover(problem, line.start, line.end)
+                }
+                _ if self.peek_at(1) == "←" && self.tokens[line.start].kind == Kind::Name => {
+                    let name = self.take(NodeKind::Name);
+                    let arrow = self.leaf();
+                    let value = if self.pos == self.end
+                        && let Some(next) = lines.get(*index).filter(|l| l.indent > indent)
+                    {
+                        self.suite(lines, index, next.indent, depth + 1)
+                    } else {
+                        self.statement_expr(lines, index, indent)
+                    };
+                    self.branch(NodeKind::Binding, vec![name, arrow, value])
+                }
+                _ => self.statement_expr(lines, index, indent),
+            };
+            statements.push(statement);
+        }
+        self.branch(NodeKind::Suite, statements)
+    }
+
+    fn statement_expr(&mut self, lines: &[Line], index: &mut usize, indent: usize) -> NodeId {
+        let start = self.pos;
+        let mut end = self.end;
+        let mut pipe_indent = None;
+        while let Some(&line) = lines.get(*index) {
+            if line.indent <= indent || self.first(line) != "→" {
+                break;
+            }
+            let expected = *pipe_indent.get_or_insert(line.indent);
+            if line.indent != expected {
+                self.report(
+                    line.start,
+                    format!("expected a leading '→' in column {}", expected + 1),
+                );
+            }
+            *index += 1;
+            end = line.end;
+        }
+        self.end = end;
+        let checkpoint = self.tree.nodes.len();
+        let result = self.expr(0, 0).and_then(|node| {
+            if self.pos == end {
+                Ok(node)
+            } else {
+                Err(self.error("unexpected token after expression"))
+            }
+        });
+        result.unwrap_or_else(|problem| {
+            self.tree.nodes.truncate(checkpoint);
+            // A local binding can have no tokens after the arrow.
+            if start == end {
+                let at = problem.at;
+                self.tree.problems.push(problem);
+                self.push(NodeKind::Error, at..at, vec![])
+            } else {
+                self.recover(problem, start, end)
+            }
+        })
+    }
+}
+
+const MAX_DEPTH: usize = 96;
+
+impl Parser<'_> {
+    fn check_depth(&self, depth: usize) -> Result<(), Problem> {
+        if depth >= MAX_DEPTH {
+            Err(self.error("syntax nesting is too deep"))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn delimited(
+        &mut self,
+        kind: NodeKind,
+        mut element: impl FnMut(&mut Self) -> Parsed,
+    ) -> Parsed {
+        let close = closer(self.peek()).unwrap();
+        let mut children = vec![self.leaf()];
+        while self.peek() != close {
+            children.push(element(self)?);
+            if self.peek() != "," {
+                break;
+            }
+            children.push(self.leaf());
+        }
+        children.push(self.expect(close)?);
+        Ok(self.branch(kind, children))
+    }
+
+    fn record(&mut self, typed: bool, depth: usize) -> Parsed {
+        let mut children = vec![self.expect("⟨")?];
+        while self.peek() != "⟩" {
+            let label = self.name()?;
+            let colon = self.expect(":")?;
+            let value = if typed {
+                self.ty(0, depth)?
+            } else {
+                self.expr(0, depth)?
+            };
+            children.push(self.branch(NodeKind::Field, vec![label, colon, value]));
+            if self.peek() == "∥" {
+                children.push(self.leaf());
+            } else if self.peek_at(1) != ":"
+                || self.tokens[self.pos].line == self.token_end_line(self.pos - 1)
+            {
+                break;
+            }
+        }
+        children.push(self.expect("⟩")?);
+        Ok(self.branch(NodeKind::Record, children))
+    }
+
+    fn ty(&mut self, minimum: u8, depth: usize) -> Parsed {
+        self.check_depth(depth)?;
+        let mut terms = vec![self.type_atom(depth)?];
+        while self.can_start_type() {
+            terms.push(self.type_atom(depth)?);
+        }
+        let mut lhs = if terms.len() == 1 {
+            terms[0]
+        } else {
+            self.branch(NodeKind::TypeApply, terms)
+        };
+        while let Some((power, kind)) = match self.peek() {
+            "→" => Some((1, NodeKind::TypeFunction)),
+            "×" => Some((2, NodeKind::TypeProduct)),
+            _ => None,
+        } {
+            if power < minimum {
+                break;
+            }
+            let operator = self.leaf();
+            let rhs = self.ty(if power == 1 { power } else { power + 1 }, depth + 1)?;
+            lhs = self.branch(kind, vec![lhs, operator, rhs]);
+        }
+        Ok(lhs)
+    }
+
+    fn can_start_type(&self) -> bool {
+        self.pos < self.end
+            && self.peek_at(1) != ":"
+            && (matches!(self.tokens[self.pos].kind, Kind::Name | Kind::Number)
+                || matches!(self.peek(), "(" | "[" | "⟨" | "-" | "_"))
+    }
+
+    fn type_atom(&mut self, depth: usize) -> Parsed {
+        match self.peek() {
+            "(" => self.delimited(NodeKind::Group, |p| p.ty(0, depth + 1)),
+            "⟨" => self.record(true, depth + 1),
+            "[" => self.delimited(NodeKind::List, |p| p.type_bound(depth + 1)),
+            "_" => Ok(self.take(NodeKind::Wildcard)),
+            "-" => {
+                let minus = self.leaf();
+                let value = self.number("expected a number after '-' in type")?;
+                Ok(self.branch(NodeKind::Negate, vec![minus, value]))
+            }
+            _ => {
+                let atom = match self.peek_kind() {
+                    Some(Kind::Name) => self.name()?,
+                    Some(Kind::Number) => self.take(NodeKind::Number),
+                    _ => return Err(self.error("expected a type or dimension")),
+                };
+                if self.peek() != "[" {
+                    return Ok(atom);
+                }
+                let shape = self.delimited(NodeKind::List, |p| p.type_bound(depth + 1))?;
+                Ok(self.branch(NodeKind::TypeIndex, vec![atom, shape]))
+            }
+        }
+    }
+
+    fn type_bound(&mut self, depth: usize) -> Parsed {
+        let lo = self.ty(0, depth)?;
+        if self.peek() != ".." {
+            return Ok(lo);
+        }
+        let dots = self.leaf();
+        let hi = self.ty(0, depth)?;
+        Ok(self.branch(NodeKind::TypeRange, vec![lo, dots, hi]))
+    }
+
+    fn peek_kind(&self) -> Option<Kind> {
+        (self.pos < self.end).then(|| self.tokens[self.pos].kind)
+    }
+
+    fn number(&mut self, message: &str) -> Parsed {
+        if self.peek_kind() == Some(Kind::Number) {
+            Ok(self.take(NodeKind::Number))
+        } else {
+            Err(self.error(message))
+        }
+    }
+
+    fn atom_leaf(&mut self) -> Parsed {
+        let kind = if self.peek() == "_" {
+            NodeKind::Wildcard
+        } else if matches!(self.peek(), "requires" | "ensures") {
+            return Err(self.error("contract clauses must be inside a 'spec' block"));
+        } else if self.peek() == "?" {
+            return Err(self.error("'?' is a whole body hole or postfix propagation"));
+        } else {
+            match self.peek_kind() {
+                Some(Kind::Name) => NodeKind::Name,
+                Some(Kind::Number) => NodeKind::Number,
+                Some(Kind::Text) => NodeKind::Text,
+                Some(Kind::Rune) => NodeKind::Rune,
+                _ => return Err(self.error("expected an expression")),
+            }
+        };
+        Ok(self.take(kind))
+    }
+
+    fn expr(&mut self, minimum: u8, depth: usize) -> Parsed {
+        self.check_depth(depth)?;
+        let mut lhs = if self.lambda_head() {
+            let parameters = if self.peek() == "(" {
+                self.delimited(NodeKind::Parameters, |p| p.name())?
+            } else {
+                self.name()?
+            };
+            let arrow = self.expect("↦")?;
+            let body = self.expr(0, depth + 1)?;
+            self.branch(NodeKind::Lambda, vec![parameters, arrow, body])
+        } else if self.peek() == "-" {
+            let minus = self.leaf();
+            let operand = self.expr(7, depth + 1)?;
+            self.branch(NodeKind::Negate, vec![minus, operand])
+        } else {
+            let callee = self.postfixed(depth)?;
+            if self.starts_argument() {
+                let argument = self.postfixed(depth)?;
+                self.branch(NodeKind::Apply, vec![callee, argument])
+            } else {
+                callee
+            }
+        };
+        while let Some((power, kind)) = infix(self.peek()) {
+            if power < minimum {
+                break;
+            }
+            let mut operands = vec![lhs, self.leaf(), self.expr(power + 1, depth + 1)?];
+            if kind == NodeKind::Compare {
+                while infix(self.peek()) == Some((power, kind)) {
+                    operands.push(self.leaf());
+                    operands.push(self.expr(power + 1, depth + 1)?);
+                }
+            }
+            lhs = self.branch(kind, operands);
+        }
+        Ok(lhs)
+    }
+
+    fn lambda_head(&self) -> bool {
+        if self.peek_at(1) == "↦" {
+            return self.tokens[self.pos].kind == Kind::Name;
+        }
+        if self.peek() != "(" {
+            return false;
+        }
+        let mut index = self.pos + 1;
+        while index < self.end && self.tokens[index].kind == Kind::Name {
+            index += 1;
+            if index < self.end && self.word(index) == "," {
+                index += 1;
+            } else {
+                break;
+            }
+        }
+        index + 1 < self.end && self.word(index) == ")" && self.word(index + 1) == "↦"
+    }
+
+    fn starts_argument(&self) -> bool {
+        self.pos < self.end
+            && self.peek_at(1) != ":"
+            && infix(self.peek()).is_none()
+            && (matches!(
+                self.tokens[self.pos].kind,
+                Kind::Name | Kind::Number | Kind::Text | Kind::Rune
+            ) || matches!(self.peek(), "⟨" | "_"))
+    }
+
+    fn postfixed(&mut self, depth: usize) -> Parsed {
+        let mut value = match self.peek() {
+            "(" => self.delimited(NodeKind::Group, |p| p.expr(0, depth + 1))?,
+            "[" => self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?,
+            "⟨" => {
+                let record = self.record(false, depth + 1)?;
+                if glyph(self.peek()) {
+                    self.glyphs(vec![record])?
+                } else {
+                    record
+                }
+            }
+            word if glyph(word) => self.glyphs(vec![])?,
+            _ => self.atom_leaf()?,
+        };
+        loop {
+            value = match self.peek() {
+                "." => {
+                    let dot = self.leaf();
+                    let field = self.name()?;
+                    self.branch(NodeKind::Access, vec![value, dot, field])
+                }
+                "[" => {
+                    let indices = self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?;
+                    self.branch(NodeKind::Index, vec![value, indices])
+                }
+                "(" => {
+                    let args = self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?;
+                    self.branch(NodeKind::Call, vec![value, args])
+                }
+                _ => break,
+            };
+        }
+        while let Some(kind) = match self.peek() {
+            "²" => Some(NodeKind::Square),
+            "?" => Some(NodeKind::Propagate),
+            _ => None,
+        } {
+            let operator = self.leaf();
+            value = self.branch(kind, vec![value, operator]);
+        }
+        Ok(value)
+    }
+
+    fn glyphs(&mut self, mut stages: Vec<NodeId>) -> Parsed {
+        while glyph(self.peek()) {
+            let operator = self.leaf();
+            let mut children = vec![operator];
+            match self.tree.text(operator) {
+                "↑" => children.push(self.number("expected a count after '↑'")?),
+                "⊕" => children.push(self.expect("⧻")?),
+                _ => {}
+            }
+            stages.push(self.branch(NodeKind::GlyphStage, children));
+        }
+        Ok(self.branch(NodeKind::GlyphPipeline, stages))
+    }
+}
+
+fn glyph(word: &str) -> bool {
+    matches!(word, "∏" | "↑" | "⍖" | "⍏" | "⊕")
+}
+
+fn infix(word: &str) -> Option<(u8, NodeKind)> {
+    Some(match word {
+        "→" => (1, NodeKind::Pipeline),
+        "∨" | "||" | "or" => (2, NodeKind::Or),
+        "∧" | "&&" | "and" => (3, NodeKind::And),
+        "=" | "==" | "≠" | "!=" | "<" | ">" | "≤" | ">=" | "≥" | "<=" | "∈" => {
+            (4, NodeKind::Compare)
+        }
+        "+" | "-" => (5, NodeKind::Add),
+        "×" | "*" | "@" | "÷" | "/" => (6, NodeKind::Multiply),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests;

@@ -19,6 +19,7 @@ mod parser;
 mod plan;
 mod quantile;
 pub mod source;
+pub mod syntax_tree;
 pub mod types;
 pub mod verification;
 use numeric::Binary;

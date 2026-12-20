@@ -416,7 +416,14 @@ fn verify(before: &str, after: &str) -> Result<(), String> {
             })
             .collect()
     };
-    if shape(before) != shape(after) {
+    let original = crate::syntax_tree::parse(before);
+    // Some executable legacy forms are outside the shared tree's grammar.
+    // Keep the line-level check for those forms as well.
+    let tree_changed = original.problems.is_empty() && {
+        let formatted = crate::syntax_tree::parse(after);
+        !original.equivalent(&formatted) || original.documentation != formatted.documentation
+    };
+    if shape(before) != shape(after) || tree_changed {
         return Err(
             "internal formatter error: output is not equivalent; file left unchanged".into(),
         );
@@ -469,6 +476,15 @@ mod tests {
         let want = "## Doc.\nrequires input nonempty  # why\nf(xs) ←\n  y ← xs → positive  # keep\n  # about the record\n  ⟨ a: y\n    b: sum y  # total\n  ⟩\n\ng ← f\n";
         assert_eq!(format(src).unwrap(), want);
         assert_eq!(format(want).unwrap(), want);
+    }
+
+    #[test]
+    fn verify_keeps_pipeline_continuations_deeper_than_their_expression() {
+        let input = "## Example.\npub f(xs)\n   ←\n        xs\n           → sum\n";
+        let once = format(input).unwrap();
+        assert_eq!(once, "## Example.\npub f(xs)\n  ←\n    xs\n      → sum\n");
+        assert_eq!(format(&once).unwrap(), once);
+        assert!(super::verify(input, &once.replace("      →", "    →")).is_err());
     }
 
     #[test]
