@@ -89,7 +89,7 @@ unbound literal can take its `F32` type from the other operand or the result
 annotation. `Int` mixed with `Real` converts to binary64 and warns when the
 implicitly converted integer's magnitude exceeds 2⁵³.
 
-For non-text scalar entries, `plan --rust` exports a standalone Rust kernel with
+For entries using only executable native scalar types, `plan --rust` exports a standalone Rust kernel with
 `kernel(&str)` and `kernel_with_warnings(&str)` taking the same textual
 arguments as the CLI.
 
@@ -127,6 +127,36 @@ array in argument order: use JSON strings for `String` or single-scalar
 `Seq Rune` or `Seq String`, and `null` for `Unit`. Numeric-only argument
 formats are unchanged. Text is not available in generated kernels.
 
+### Sequences and collection literals
+
+`Seq T` is an ordered, dynamically sized collection. The length is not
+part of its type. Use `length(xs)`, `xs[i]`, and `slice(start, end, xs)`
+to count, index, and slice it.
+
+| Literal | Type or requirement |
+| --- | --- |
+| `["a", "long"]` | `Seq String` |
+| `[[1, 2], [3, 4]]` | `Matrix Int 2 2`, stored as a dense rectangular array |
+| `[[1], [2, 3]]` | Requires an explicit context such as `Seq (Seq Int)`; otherwise ragged |
+| `[]` | Requires a collection type, such as `Seq Int`, `Vec Int 0`, or `Matrix Int 0 3` |
+
+`stack(xs)` or `xs → stack` packs a sequence of scalars or rows into a
+dense array. It checks that all rows have the same shape. For an empty
+sequence, supply the row shape in the input type (`Seq (Vec Int 3)`) or in
+the result type (`Matrix Int _ 3`). `Matrix Int 0 _` does not describe a
+complete empty matrix shape.
+
+`filter(mask, xs)` or `xs → filter(mask)` keeps elements whose corresponding
+Boolean mask element is true. Mask and input lengths must agree. Filtering
+a `Seq` returns a `Seq`; filtering a dense vector returns a dense vector with
+a fresh dynamic length. Each `_` extent is independent.
+
+These operations use the CPU interpreter. A signature with a collection
+input takes one JSON array of arguments: each sequence is a JSON array of
+elements, and dense inputs use nested JSON arrays in axis order. Collection
+types in this interpreter support literal extents and `_`. General ranked
+array kernels with symbolic dimensions use the [array backend](ARRAYS.md).
+
 ### Scalar control flow
 
 ```tessera
@@ -147,10 +177,11 @@ Equality uses like scalar kinds; ordering also supports like runes and strings.
 An exactly representable integer literal can take `Real` from the other
 comparison operand.
 
-These forms run in the scalar interpreter and in generated CPU kernels.
-Array masks and array- or product-valued arms are not supported by this
-lowering. `inspect` lists the operations that ran; `plan` labels the lazy
-and strict operations.
+These forms run in the CPU interpreter and, for native scalar types, in
+generated CPU kernels. The interpreter also accepts collection-valued arms
+of a common type; it requires a scalar mask and does not support
+product-valued arms. `inspect` lists the operations that ran; `plan` labels
+the lazy and strict operations.
 
 ## How inference works
 

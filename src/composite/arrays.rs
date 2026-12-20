@@ -5,6 +5,10 @@ use crate::{ExecutionFailure, FailureClass};
 use stages::Stage;
 include!("arrays/runtime.rs");
 
+pub(super) fn checked_volume(shape: &[usize]) -> Result<usize, String> {
+    volume(shape)
+}
+
 impl TensorFailure {
     fn execution(self, operation: &str) -> ExecutionFailure {
         match self {

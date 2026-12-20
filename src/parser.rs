@@ -461,6 +461,20 @@ impl<'a> Parser<'a> {
             )?
         } else if self.test.is_some() && self.test_literal_start(name) {
             self.test_literal()?
+        } else if self.scalars.is_some() && self.eat("[") {
+            let mut elements = Vec::new();
+            while !self.eat("]") {
+                elements.push(self.pipeline()?.slot(line)?);
+                if !self.eat(",") {
+                    self.expect("]")?;
+                    break;
+                }
+            }
+            self.scalar(
+                Operand::Slot(0),
+                ScalarOp::Collection(elements),
+                self.token_span(start),
+            )?
         } else if self.scalars.is_some() && name.starts_with(['"', '\'']) {
             self.pos += 1;
             let literal = ScalarOp::text_literal(name).map_err(|e| format!("line {line}: {e}"))?;

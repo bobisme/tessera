@@ -1,7 +1,7 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
 use std::{fmt, sync::Arc};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Int(Option<(i64, i64)>),
     Real,
@@ -11,8 +11,8 @@ pub(super) enum Kind {
     Rune,
     String,
     Bytes,
-    Runes,
-    Graphemes,
+    Seq(Arc<Kind>),
+    Dense(Arc<Kind>, Arc<[Option<usize>]>),
     Utf8Result,
 }
 
@@ -20,22 +20,22 @@ impl Kind {
     pub(super) const INT: Self = Self::Int(None);
     pub(super) const BYTE: Self = Self::Int(Some((0, 255)));
 
-    pub(super) fn integer(self) -> bool {
+    pub(super) fn integer(&self) -> bool {
         matches!(self, Self::Int(_))
     }
 
-    pub(super) fn numeric(self) -> bool {
+    pub(super) fn numeric(&self) -> bool {
         self.integer() || matches!(self, Self::Real | Self::F32)
     }
 
-    pub(super) fn text(self) -> bool {
+    pub(super) fn needs_interpreter(&self) -> bool {
         matches!(
             self,
             Self::Rune
                 | Self::String
                 | Self::Bytes
-                | Self::Runes
-                | Self::Graphemes
+                | Self::Seq(_)
+                | Self::Dense(..)
                 | Self::Utf8Result
         )
     }
@@ -43,9 +43,9 @@ impl Kind {
 
 impl fmt::Display for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::INT => f.write_str("Int"),
-            Self::BYTE => f.write_str("Byte"),
+        match self {
+            &Self::INT => f.write_str("Int"),
+            &Self::BYTE => f.write_str("Byte"),
             Self::Int(Some((lo, hi))) => write!(f, "Int[{lo}..{hi}]"),
             Self::Real => f.write_str("Real"),
             Self::F32 => f.write_str("F32"),
@@ -54,8 +54,22 @@ impl fmt::Display for Kind {
             Self::Rune => f.write_str("Rune"),
             Self::String => f.write_str("String"),
             Self::Bytes => f.write_str("Bytes"),
-            Self::Runes => f.write_str("Seq Rune"),
-            Self::Graphemes => f.write_str("Seq String"),
+            Self::Seq(el) => match el.as_ref() {
+                Self::Seq(_) | Self::Dense(..) | Self::Utf8Result => write!(f, "Seq ({el})"),
+                _ => write!(f, "Seq {el}"),
+            },
+            Self::Dense(el, shape) => {
+                let extent = |n: &Option<usize>| n.map_or_else(|| "_".into(), |n| n.to_string());
+                match shape.as_ref() {
+                    [n] => write!(f, "Vec {el} {}", extent(n)),
+                    [m, n] => write!(f, "Matrix {el} {} {}", extent(m), extent(n)),
+                    dims => write!(
+                        f,
+                        "Array {el} [{}]",
+                        dims.iter().map(extent).collect::<Vec<_>>().join(",")
+                    ),
+                }
+            }
             Self::Utf8Result => f.write_str("Result String Utf8Error"),
         }
     }
@@ -71,8 +85,11 @@ pub(crate) enum Scalar {
     Rune(char),
     String(Arc<str>),
     Bytes(Arc<[u8]>),
-    Runes(Arc<[char]>),
-    Graphemes(Arc<[Arc<str>]>),
+    Seq(Arc<[Scalar]>),
+    Dense {
+        shape: Arc<[usize]>,
+        cells: Arc<[Scalar]>,
+    },
     Utf8Result(Result<Arc<str>, usize>),
 }
 
@@ -96,11 +113,38 @@ impl fmt::Display for Scalar {
             Self::Rune(x) => write!(f, "{x:?}"),
             Self::String(x) => write!(f, "{x:?}"),
             Self::Bytes(x) => write!(f, "{x:?}"),
-            Self::Runes(x) => write!(f, "{x:?}"),
-            Self::Graphemes(x) => write!(f, "{x:?}"),
+            Self::Seq(xs) => write_list(f, xs.iter(), |f, v| v.fmt(f)),
+            Self::Dense { shape, cells } => write_dense(f, shape, &mut cells.iter()),
             Self::Utf8Result(Ok(x)) => write!(f, "Ok({x:?})"),
             Self::Utf8Result(Err(offset)) => write!(f, "Err(Utf8Error(byteOffset: {offset}))"),
         }
+    }
+}
+
+fn write_list<T>(
+    f: &mut fmt::Formatter<'_>,
+    items: impl IntoIterator<Item = T>,
+    mut write_item: impl FnMut(&mut fmt::Formatter<'_>, T) -> fmt::Result,
+) -> fmt::Result {
+    f.write_str("[")?;
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            f.write_str(", ")?;
+        }
+        write_item(f, item)?;
+    }
+    f.write_str("]")
+}
+
+fn write_dense<'a>(
+    f: &mut fmt::Formatter<'_>,
+    shape: &[usize],
+    cells: &mut impl Iterator<Item = &'a Scalar>,
+) -> fmt::Result {
+    if let Some((&n, tail)) = shape.split_first() {
+        write_list(f, 0..n, |f, _| write_dense(f, tail, cells))
+    } else {
+        fmt::Display::fmt(cells.next().expect("dense shape matches storage"), f)
     }
 }
 

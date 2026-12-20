@@ -1,3 +1,4 @@
+use super::collections;
 use super::runtime::{Kind, Scalar};
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
@@ -13,6 +14,8 @@ pub(crate) enum TextOp {
     Length,
     Index,
     Slice,
+    Stack,
+    Filter,
     IsOk,
     GetOr,
     ErrorOffset,
@@ -29,6 +32,8 @@ impl TextOp {
             "graphemes" => Self::Graphemes,
             "length" => Self::Length,
             "slice" => Self::Slice,
+            "stack" => Self::Stack,
+            "filter" => Self::Filter,
             "isOk" => Self::IsOk,
             "utf8Or" => Self::GetOr,
             "utf8ErrorOffset" => Self::ErrorOffset,
@@ -47,6 +52,8 @@ impl TextOp {
             Self::Length => "length",
             Self::Index => "index",
             Self::Slice => "slice",
+            Self::Stack => "stack",
+            Self::Filter => "filter",
             Self::IsOk => "isOk",
             Self::GetOr => "utf8Or",
             Self::ErrorOffset => "utf8ErrorOffset",
@@ -56,7 +63,7 @@ impl TextOp {
     pub(crate) fn arity(self) -> usize {
         match self {
             Self::Slice => 3,
-            Self::Index | Self::GetOr => 2,
+            Self::Index | Self::GetOr | Self::Filter => 2,
             _ => 1,
         }
     }
@@ -65,20 +72,27 @@ impl TextOp {
         matches!(self, Self::Index | Self::Slice)
     }
 
-    pub(super) fn kind(
+    pub(super) fn kind<'a>(
         self,
-        value: Kind,
-        extras: impl Iterator<Item = Kind>,
+        value: &Kind,
+        mut extras: impl Iterator<Item = &'a Kind>,
+        hint: Option<&Kind>,
     ) -> Result<Kind, String> {
         use Kind::*;
         let valid = match self {
-            Self::Index | Self::Slice => extras.into_iter().all(Kind::integer),
-            Self::GetOr => extras.into_iter().eq([String]),
+            Self::Index | Self::Slice => extras.all(Kind::integer),
+            Self::GetOr => extras.eq([&String]),
+            Self::Filter => match extras.next() {
+                Some(Seq(el)) => **el == Bool,
+                Some(Dense(el, shape)) => **el == Bool && shape.len() == 1,
+                _ => false,
+            },
             _ => true,
         };
         if !valid {
             return Err(match self {
                 Self::GetOr => "utf8Or expects a String fallback".into(),
+                Self::Filter => "filter expects a Seq Bool or Vec Bool mask".into(),
                 _ => format!("{} expects Int offsets", self.name()),
             });
         }
@@ -86,14 +100,19 @@ impl TextOp {
             (Self::Encode, String) => Bytes,
             (Self::Decode, Bytes) => Utf8Result,
             (Self::DecodeLossy, Bytes) => String,
-            (Self::ToRunes, String) => Runes,
-            (Self::FromRunes, Runes) => String,
-            (Self::Graphemes, String) => Graphemes,
-            (Self::Length, String | Bytes | Runes | Graphemes) => Kind::INT,
-            (Self::Index, String | Runes) => Rune,
+            (Self::ToRunes, String) => Kind::seq(Rune),
+            (Self::FromRunes, Seq(el)) if **el == Rune => String,
+            (Self::Graphemes, String) => Kind::seq(String),
+            (Self::Length, String | Bytes | Seq(_) | Dense(..)) => Kind::INT,
+            (Self::Index, String) => Rune,
             (Self::Index, Bytes) => Kind::BYTE,
-            (Self::Index, Graphemes) => String,
-            (Self::Slice, String | Bytes | Runes | Graphemes) => value,
+            (Self::Index, Seq(_) | Dense(..)) => value.element().expect("collection element"),
+            (Self::Slice, String | Bytes | Seq(_)) => value.clone(),
+            (Self::Stack, _) => return value.stack_kind(hint),
+            (Self::Filter, Seq(_)) => value.clone(),
+            (Self::Filter, Dense(el, shape)) if shape.len() == 1 => {
+                Dense(el.clone(), [None].into())
+            }
             (Self::IsOk, Utf8Result) => Bool,
             (Self::GetOr, Utf8Result) => String,
             (Self::ErrorOffset, Utf8Result) => Kind::INT,
@@ -105,6 +124,7 @@ impl TextOp {
         self,
         value: &Scalar,
         mut extra: impl Iterator<Item = Scalar>,
+        kind: &Kind,
     ) -> Result<Scalar, String> {
         use Scalar::*;
         let mut offset = || {
@@ -123,22 +143,44 @@ impl TextOp {
             (Self::DecodeLossy, Bytes(b)) => {
                 String(std::string::String::from_utf8_lossy(b).as_ref().into())
             }
-            (Self::ToRunes, String(s)) => Runes(s.chars().collect()),
-            (Self::FromRunes, Runes(rs)) => {
-                String(rs.iter().collect::<std::string::String>().into())
+            (Self::ToRunes, String(s)) => Seq(s.chars().map(Rune).collect()),
+            (Self::FromRunes, Seq(rs)) => {
+                let runes = rs.iter().map(|value| match value {
+                    Rune(ch) => *ch,
+                    _ => unreachable!("checked rune sequence"),
+                });
+                String(runes.collect::<std::string::String>().into())
             }
-            (Self::Graphemes, String(s)) => Graphemes(s.graphemes(true).map(Arc::from).collect()),
+            (Self::Graphemes, String(s)) => {
+                Seq(s.graphemes(true).map(|s| String(s.into())).collect())
+            }
             (Self::Length, String(s)) => Int(s.chars().count() as i64),
             (Self::Length, Bytes(b)) => Int(b.len() as i64),
-            (Self::Length, Runes(rs)) => Int(rs.len() as i64),
-            (Self::Length, Graphemes(gs)) => Int(gs.len() as i64),
+            (Self::Length, Seq(xs)) => Int(xs.len() as i64),
+            (Self::Length, Dense { shape, .. }) => Int(shape[0] as i64),
+            (Self::Stack, _) => collections::stack(value, kind)?,
+            (Self::Filter, _) => {
+                collections::filter(&extra.next().expect("checked filter mask"), value)?
+            }
             (Self::Index, _) => {
                 let index = offset()?;
                 match value {
                     String(s) => s.chars().nth(index).map(Rune),
                     Bytes(b) => b.get(index).map(|&byte| Int(i64::from(byte))),
-                    Runes(rs) => rs.get(index).copied().map(Rune),
-                    Graphemes(gs) => gs.get(index).cloned().map(String),
+                    Seq(xs) => xs.get(index).cloned(),
+                    Dense { shape, cells } if index < shape[0] => {
+                        if shape.len() == 1 {
+                            cells.get(index).cloned()
+                        } else {
+                            let stride = cells.len() / shape[0];
+                            let start = index * stride;
+                            Some(Dense {
+                                shape: shape[1..].into(),
+                                cells: cells[start..start + stride].into(),
+                            })
+                        }
+                    }
+                    Dense { .. } => None,
                     _ => unreachable!("checked index operand"),
                 }
                 .ok_or_else(|| format!("index {index} is out of bounds"))?
@@ -150,8 +192,7 @@ impl TextOp {
                 match value {
                     String(s) => rune_slice(s, start, end).map(|part| String(part.into())),
                     Bytes(b) => b.get(range).map(|part| Bytes(part.into())),
-                    Runes(rs) => rs.get(range).map(|part| Runes(part.into())),
-                    Graphemes(gs) => gs.get(range).map(|part| Graphemes(part.into())),
+                    Seq(xs) => xs.get(range).map(|part| Seq(part.into())),
                     _ => unreachable!("checked slice operand"),
                 }
                 .ok_or_else(|| format!("slice {start}..{end} is out of bounds"))?
@@ -184,7 +225,7 @@ fn rune_slice(text: &str, start: usize, end: usize) -> Option<&str> {
     Some(&text[first..last])
 }
 
-pub(super) fn input(kind: Kind, value: &serde_json::Value) -> Result<Scalar, String> {
+pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, String> {
     // A type error may involve arbitrary user text or an entire byte buffer.
     // The caller supplies the argument position; keep the payload out of errors.
     let expected = || format!("expected {kind}");
@@ -205,27 +246,25 @@ pub(super) fn input(kind: Kind, value: &serde_json::Value) -> Result<Scalar, Str
                 .collect::<Option<_>>()
                 .map(Scalar::Bytes)
         }),
-        Kind::Runes => value.as_array().and_then(|items| {
-            items
+        Kind::Seq(el) => {
+            let items = value.as_array().ok_or_else(expected)?;
+            return items
                 .iter()
-                .map(rune)
-                .collect::<Option<_>>()
-                .map(Scalar::Runes)
-        }),
-        Kind::Graphemes => value.as_array().and_then(|items| {
-            items
-                .iter()
-                .map(|item| item.as_str().map(Arc::from))
-                .collect::<Option<_>>()
-                .map(Scalar::Graphemes)
-        }),
+                .enumerate()
+                .map(|(i, item)| {
+                    input(el, item).map_err(|error| format!("element {}: {error}", i + 1))
+                })
+                .collect::<Result<_, _>>()
+                .map(Scalar::Seq);
+        }
+        Kind::Dense(el, shape) => return collections::dense_input(el, shape, value),
         Kind::Utf8Result => {
             return Err("UTF-8 decode results must be constructed by decodeUtf8".into());
         }
         Kind::Unit if value.is_null() => Some(Scalar::Unit),
         Kind::Unit => None,
         kind if value.is_number() || value.is_boolean() => {
-            return super::runtime::input(kind, &value.to_string()).map_err(|_| expected());
+            return super::runtime::input(kind.clone(), &value.to_string()).map_err(|_| expected());
         }
         _ => None,
     };
