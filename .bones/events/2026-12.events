@@ -3056,3 +3056,7 @@
 1797810689009373	tessera-dni	itc:AQ		item.move	bn-2ya	{"state":"doing"}	blake3:kN0lv4d4oDglN92lLhrNAA8MYPTca2JaH8g1vXtyhP0
 1797810689022716	tessera-dni	itc:AQ		item.assign	bn-2ya	{"action":"assign","agent":"tessera-dni"}	blake3:hMy-pqTHfGCXBU5JyksMsJXN2U8NjurlwVj22A0oRFk
 1797810901410558	tessera-dni	itc:AQ		item.move	bn-2ya	{"reason":"Recompute exact twin groups at each residual, verify coverage and prove representative sufficiency in Lean. 4098 internal readings in 20 states. 78 targeted release and two unit tests passed.","state":"done"}	blake3:bs5Sg5YTg5oydPOTN-05kVEGGtmdTC9Dufxms49NmH8
+1797810835531876	tessera-i5b	itc:AQ		item.create	bn-34jl	{"kind":"task","labels":["maintenance"],"title":"Retire merged maw workspaces and enforce merge cleanup"}	blake3:hnTQp0BnJcfz4rAYbySWDuPQQhG0_OI8xzStz57x-lU
+1797810842014796	tessera-i5b	itc:AQ		item.move	bn-34jl	{"state":"doing"}	blake3:wkLSR7wiyHzPQsprj7cGvM5xzfly4fi4usQ4RgjrMtk
+1797810842018963	tessera-i5b	itc:AQ		item.assign	bn-34jl	{"action":"assign","agent":"tessera-i5b"}	blake3:Ryt3EphWwAin9pX4Azp9IIWQ9Bk6Qbg_b7H_5oP6GW4
+1797810951215611	tessera-i5b	itc:AQ		item.move	bn-34jl	{"reason":"Retired 33 integrated implementation workspaces with pinned maw recovery snapshots. Preserved dni-order with unique untracked investigation data. Added merge cleanup rule to AGENTS.md.","state":"done"}	blake3:u62bNAN59ylmgEyDW7JeJ_Gz46rdGY5NZ8TKpdQQzZo
