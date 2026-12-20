@@ -287,6 +287,7 @@ impl<'p> GroupedProgram<'p> {
         })?;
         let ordered = ordered.into_iter().map(Option::unwrap).collect::<Vec<_>>();
         let mut env = Bindings::new();
+        let mut products = Vec::new();
         for (i, (tensor, input)) in ordered.iter().zip(&plan.inputs).enumerate() {
             let name = &plan.input_names[i];
             let invalid =
@@ -299,6 +300,10 @@ impl<'p> GroupedProgram<'p> {
                 )));
             }
             for (axis, &actual) in input.shape.iter().zip(&tensor.shape) {
+                if axis.contains('*') {
+                    products.push((name.as_str(), axis.as_str(), actual));
+                    continue;
+                }
                 let expected = match axis.parse::<usize>() {
                     Ok(n) => n,
                     Err(_) => *env.entry(axis.clone()).or_insert(actual),
@@ -309,6 +314,48 @@ impl<'p> GroupedProgram<'p> {
                     )));
                 }
             }
+        }
+        while !products.is_empty() {
+            let count = products.len();
+            let mut pending = Vec::new();
+            for (name, axis, actual) in products {
+                let failure = |error| plan.input_failure("input_shape", error);
+                let mut known = Vec::new();
+                let mut missing = Vec::new();
+                for factor in axis.split('*') {
+                    if let Some(value) = factor.parse().ok().or_else(|| env.get(factor).copied()) {
+                        known.push(value);
+                    } else {
+                        missing.push(factor);
+                    }
+                }
+                let product = volume_checked(&known).map_err(failure)?;
+                match missing.as_slice() {
+                    [] if actual == product => (),
+                    [] => {
+                        return Err(failure(TensorFailure::precondition(format!(
+                            "{name}: extent {axis} is {actual}, expected {product}"
+                        ))));
+                    }
+                    &[factor] if product != 0 => {
+                        if !actual.is_multiple_of(product) {
+                            return Err(failure(TensorFailure::precondition(format!(
+                                "{name}: extent {axis} is {actual}, not divisible by {product}"
+                            ))));
+                        }
+                        env.insert(factor.into(), actual / product);
+                    }
+                    _ => pending.push((name, axis, actual)),
+                }
+            }
+            if pending.len() == count {
+                let (name, axis, _) = pending[0];
+                return Err(plan.input_failure(
+                    "input_shape",
+                    TensorFailure::precondition(format!("{name}: ambiguous extent {axis}")),
+                ));
+            }
+            products = pending;
         }
         plan.execute_bound(&env, fast, trace, &mut (), |i| {
             let tensor = ordered[i];

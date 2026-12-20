@@ -41,11 +41,81 @@ struct Definition<'a> {
 
 type Actual = (Operand, SourceSpan);
 
+#[derive(Clone, Copy)]
+enum Callee<'a> {
+    Named(&'a str),
+    Lambda(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Expansion<'a> {
+    Named(&'a str),
+    Lambda { code: usize, owner: &'a str },
+}
+
+impl<'a> Expansion<'a> {
+    fn owner(self) -> &'a str {
+        match self {
+            Self::Named(name) | Self::Lambda { owner: name, .. } => name,
+        }
+    }
+}
+
+const MAX_EXPANSIONS: usize = 4096;
+const MAX_EXPANSION_DEPTH: usize = 64;
+const MAX_EXPANDED_NODES: usize = 65_536;
+
+#[derive(PartialEq, Eq, Hash)]
+enum StaticCode<'a> {
+    Callable {
+        code: Expansion<'a>,
+        bound: usize,
+        actuals: Vec<(usize, usize)>,
+        captures: Vec<(usize, usize)>,
+    },
+    Product(Vec<(usize, usize)>),
+    Take(usize),
+}
+
+struct ExpansionFrame<'a> {
+    code: Expansion<'a>,
+    specialization: Option<usize>,
+    site: SourceSpan,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct CodeOrigin {
+    pub declaration: (usize, usize),
+    pub specialization: usize,
+}
+
+pub(crate) struct ArrayExpansion {
+    pub code: CodeOrigin,
+    pub site: SourceSpan,
+    pub body: std::ops::Range<usize>,
+}
+
 #[derive(Clone)]
 struct Application<'a> {
-    name: &'a str,
+    callee: Callee<'a>,
     actuals: Vec<Actual>,
     site: SourceSpan,
+    static_code: usize,
+}
+
+struct LambdaCode<'a> {
+    parameters: Vec<(&'a str, SourceSpan)>,
+    free: Vec<&'a str>,
+    body: std::ops::Range<usize>,
+}
+
+#[derive(Clone)]
+struct Lambda<'a> {
+    code: usize,
+    owner: &'a str,
+    names: HashMap<&'a str, Operand>,
+    options: HashMap<&'a str, Option<usize>>,
+    captured_code: Vec<(usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -69,8 +139,13 @@ struct Parser<'a> {
     graph: Graph,
     defs: HashMap<&'a str, Definition<'a>>,
     functions: Vec<Application<'a>>,
+    lambda_code: HashMap<usize, LambdaCode<'a>>,
+    lambdas: Vec<Lambda<'a>>,
     argument_depth: usize,
-    active: Vec<&'a str>,
+    active: Vec<ExpansionFrame<'a>>,
+    static_codes: HashMap<StaticCode<'a>, usize>,
+    product_codes: HashMap<usize, usize>,
+    expansions: usize,
     calls: HashMap<(usize, &'a str, Operand), (Operand, Option<usize>)>,
     scope: usize,
     scope_parents: Vec<usize>,
@@ -86,7 +161,7 @@ struct Parser<'a> {
     array_signatures: BTreeMap<&'a str, (usize, &'a SourceSpan)>,
     array_events: Vec<(usize, ArrayCallEvent<'a>)>,
     array_parameters: HashMap<&'a str, Vec<&'a str>>,
-    array_expansions: usize,
+    array_expansions: Vec<ArrayExpansion>,
     array_failure: Option<crate::ExecutionFailure>,
     scalars: Option<usize>,
     scalar_ops: Vec<ScalarOp>,
@@ -142,6 +217,7 @@ pub(crate) struct ArrayLowering<'a> {
     pub calls: Vec<(usize, ArrayCallEvent<'a>)>,
     pub parameters: HashMap<&'a str, Vec<&'a str>>,
     pub reshape_owners: HashMap<usize, &'a str>,
+    pub expansions: Vec<ArrayExpansion>,
 }
 
 pub(crate) fn lower(
@@ -179,6 +255,7 @@ pub(crate) fn lower_arrays<'a>(
         calls: parser.array_events,
         parameters: parser.array_parameters,
         reshape_owners: parser.reshape_owners,
+        expansions: parser.array_expansions,
     })
 }
 
@@ -270,6 +347,8 @@ fn tokens(
     let mut remaining = scanned.as_slice();
     let mut tokens = Vec::with_capacity(scanned.len());
     let mut token_columns = Vec::with_capacity(scanned.len());
+    let has_lambda = scanned.iter().any(|t| &source[t.span.clone()] == "↦");
+    let mut token_offsets = Vec::new();
     let mut header = Vec::new();
     for (i, line) in source.lines().enumerate() {
         let (row, tail) = remaining.split_at(remaining.partition_point(|t| t.line == i));
@@ -289,12 +368,53 @@ fn tokens(
                 .first()
                 .is_some_and(|t| t.column == 0 && matches!(t.kind, Kind::Name | Kind::Wildcard))
         {
+            if has_lambda {
+                token_offsets.push(row[0].span.start..row[0].span.start);
+            }
             tokens.push(("", i));
             token_columns.push(0..0);
         }
         tokens.extend(row.iter().map(|t| (text(t), i + 1)));
         token_columns.extend(row.iter().map(|t| t.column..t.column + t.span.len()));
+        if has_lambda {
+            token_offsets.extend(row.iter().map(|t| t.span.clone()));
+        }
     }
+    let lambda_code = if has_lambda {
+        let tree = crate::syntax_tree::parse(source);
+        let index = |offset| token_offsets.partition_point(|span| span.end <= offset);
+        let span = |pos: usize| SourceSpan {
+            file: None,
+            line: tokens[pos].1,
+            start: token_columns[pos].start,
+            end: token_columns[pos].end,
+        };
+        tree.lambdas()
+            .map(|(head, parameters, body)| {
+                let parameters = parameters
+                    .map(|parameter| {
+                        let pos = index(tree.nodes[parameter].span.start);
+                        (tokens[pos].0, span(pos))
+                    })
+                    .collect::<Vec<_>>();
+                let free = tree.free_names(body, parameters.iter().map(|p| p.0).collect());
+                let start = index(tree.nodes[body].span.start);
+                // End at the first token after the body, including a synthetic
+                // definition separator at the following token's byte offset.
+                let end = token_offsets.partition_point(|s| s.start < tree.nodes[body].span.end);
+                (
+                    index(head),
+                    LambdaCode {
+                        parameters,
+                        free,
+                        body: start..end,
+                    },
+                )
+            })
+            .collect()
+    } else {
+        HashMap::new()
+    };
     tokens.push(("", source.lines().count().max(1)));
     token_columns.push(0..0);
     let parser = Parser {
@@ -307,8 +427,13 @@ fn tokens(
         graph: Graph::default(),
         defs: HashMap::new(),
         functions: vec![],
+        lambda_code,
+        lambdas: vec![],
         argument_depth: 0,
         active: Vec::new(),
+        static_codes: HashMap::new(),
+        product_codes: HashMap::new(),
+        expansions: 0,
         calls: HashMap::new(),
         scope: 0,
         scope_parents: vec![0],
@@ -324,7 +449,7 @@ fn tokens(
         array_signatures: BTreeMap::new(),
         array_events: vec![],
         array_parameters: HashMap::new(),
-        array_expansions: 0,
+        array_expansions: vec![],
         array_failure: None,
         scalars,
         scalar_ops: vec![],
@@ -340,6 +465,248 @@ fn tokens(
 }
 
 impl<'a> Parser<'a> {
+    fn intern_code(&mut self, code: StaticCode<'a>) -> usize {
+        let next = self.static_codes.len();
+        *self.static_codes.entry(code).or_insert(next)
+    }
+
+    fn static_operands(&self, operands: impl IntoIterator<Item = Operand>) -> Vec<(usize, usize)> {
+        operands
+            .into_iter()
+            .enumerate()
+            .filter_map(|(position, value)| match value {
+                Operand::Function(id) => Some((position, self.functions[id].static_code)),
+                Operand::Product(id) => self.product_codes.get(&id).map(|&id| (position, id)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn callee_code(&self, callee: Callee<'a>) -> Expansion<'a> {
+        match callee {
+            Callee::Named(name) => Expansion::Named(name),
+            Callee::Lambda(index) => {
+                let lambda = &self.lambdas[index];
+                Expansion::Lambda {
+                    code: lambda.code,
+                    owner: lambda.owner,
+                }
+            }
+        }
+    }
+
+    fn function(&mut self, callee: Callee<'a>, actuals: Vec<Actual>, site: SourceSpan) -> Operand {
+        let static_code = self.specialization(callee, &actuals);
+        let result = Operand::Function(self.functions.len());
+        self.functions.push(Application {
+            callee,
+            actuals,
+            site,
+            static_code,
+        });
+        result
+    }
+
+    fn specialization(&mut self, callee: Callee<'a>, actuals: &[Actual]) -> usize {
+        let mut operands = self.static_operands(actuals.iter().map(|a| a.0));
+        if let Some((Operand::TakeCount(count), _)) = actuals.first() {
+            let count = self.intern_code(StaticCode::Take(*count));
+            operands.insert(0, (0, count));
+        }
+        let captures = match callee {
+            Callee::Lambda(index) => self.lambdas[index].captured_code.clone(),
+            Callee::Named(_) => vec![],
+        };
+        self.intern_code(StaticCode::Callable {
+            code: self.callee_code(callee),
+            bound: actuals.len(),
+            actuals: operands,
+            captures,
+        })
+    }
+
+    fn enter_expansion(
+        &mut self,
+        code: Expansion<'a>,
+        specialization: usize,
+        site: &SourceSpan,
+    ) -> Result<(), String> {
+        let line = site.line;
+        let prefix = format!("line {line}, byte {}:", site.start + 1);
+        if self.active.iter().any(|frame| {
+            frame.code == code && frame.specialization.is_none_or(|id| id == specialization)
+        }) {
+            let label = |code| match code {
+                Expansion::Named(name) => name,
+                Expansion::Lambda { .. } => "lambda",
+            };
+            let chain = self
+                .active
+                .iter()
+                .map(|frame| label(frame.code))
+                .chain([label(code)])
+                .collect::<Vec<_>>()
+                .join(" → ");
+            let sites = self
+                .active
+                .iter()
+                .map(|frame| &frame.site)
+                .chain([site])
+                .map(|site| format!("{}:{}", site.line, site.start + 1))
+                .collect::<Vec<_>>()
+                .join(" → ");
+            return Err(format!(
+                "{prefix} recursive expansion: {chain}; call sites {sites}"
+            ));
+        }
+        if self.active.len() >= MAX_EXPANSION_DEPTH {
+            return Err(format!(
+                "{prefix} specialization exceeds {MAX_EXPANSION_DEPTH} nested calls"
+            ));
+        }
+        if self.expansions >= MAX_EXPANSIONS {
+            return Err(format!(
+                "{prefix} specialization exceeds {MAX_EXPANSIONS} expanded calls"
+            ));
+        }
+        if let Some(left) = &mut self.integration_calls_left {
+            *left = left
+                .checked_sub(1)
+                .ok_or_else(|| format!("line {line}: integration test exceeds its call budget"))?;
+        }
+        self.expansions += 1;
+        self.active.push(ExpansionFrame {
+            code,
+            specialization: Some(specialization),
+            site: site.clone(),
+        });
+        Ok(())
+    }
+
+    fn record_array_expansion(&mut self, before: usize, declaration: SourceSpan) {
+        if self.arrays.is_some() && before < self.graph.nodes.len() {
+            let frame = self.active.last().unwrap();
+            self.array_expansions.push(ArrayExpansion {
+                code: CodeOrigin {
+                    declaration: (declaration.line, declaration.start),
+                    specialization: frame.specialization.unwrap(),
+                },
+                site: frame.site.clone(),
+                body: before..self.graph.nodes.len(),
+            });
+        }
+    }
+
+    fn callee_name(callee: Callee<'a>) -> &'a str {
+        match callee {
+            Callee::Named(name) => name,
+            Callee::Lambda(_) => "lambda",
+        }
+    }
+
+    fn callee_arity(&self, callee: Callee<'a>) -> usize {
+        match callee {
+            Callee::Named(name) => self.arity(name).expect("resolved callee"),
+            Callee::Lambda(index) => self.lambda_code[&self.lambdas[index].code].parameters.len(),
+        }
+    }
+
+    fn closure(&mut self) -> Result<Operand, String> {
+        let code = self.pos;
+        let lambda = &self.lambda_code[&code];
+        let mut seen = std::collections::HashSet::new();
+        for (name, span) in &lambda.parameters {
+            if !seen.insert(name) {
+                return Err(format!(
+                    "line {}: duplicate lambda parameter {name}",
+                    span.line
+                ));
+            }
+        }
+        let site = self.token_span(code);
+        self.pos = lambda.body.end;
+        let index = self.lambdas.len();
+        let names = lambda
+            .free
+            .iter()
+            .filter_map(|&name| self.names.get(name).map(|&value| (name, value)))
+            .collect::<BTreeMap<_, _>>();
+        let captured_code = self.static_operands(names.values().copied());
+        let options = lambda
+            .free
+            .iter()
+            .filter_map(|&name| self.options.get(name).map(|&value| (name, value)))
+            .collect();
+        self.lambdas.push(Lambda {
+            code,
+            owner: self.active.last().map_or("", |frame| frame.code.owner()),
+            names: names.into_iter().collect(),
+            options,
+            captured_code,
+        });
+        Ok(self.function(Callee::Lambda(index), vec![], site))
+    }
+
+    fn invoke_lambda(
+        &mut self,
+        index: usize,
+        args: Vec<Actual>,
+        site: SourceSpan,
+    ) -> Result<Operand, String> {
+        let mut lambda = self.lambdas[index].clone();
+        let callee = Callee::Lambda(index);
+        let specialization = self.specialization(callee, &args);
+        self.enter_expansion(self.callee_code(callee), specialization, &site)?;
+        let before = self.graph.nodes.len();
+        let code = &self.lambda_code[&lambda.code];
+        let body = code.body.clone();
+        for ((param, declaration), (arg, _)) in code.parameters.iter().zip(args) {
+            lambda.names.insert(param, arg);
+            lambda.options.remove(param);
+            if let Operand::Slot(slot) = arg {
+                self.graph
+                    .names
+                    .push(((*param).into(), declaration.line, slot));
+            }
+        }
+        let saved = (
+            self.pos,
+            self.implicit.take(),
+            std::mem::take(&mut self.argument_depth),
+            std::mem::replace(&mut self.limit, body.end),
+        );
+        let names = std::mem::replace(&mut self.names, lambda.names);
+        let options = std::mem::replace(&mut self.options, lambda.options);
+        let outer_propagation = std::mem::take(&mut self.scalar_propagates);
+        let previous_call = self.graph.call_span.replace(site.clone());
+        let parent = self.graph.observation_origins.as_mut().and_then(|origins| {
+            let parent = origins.parent;
+            if !origins.bindings_only {
+                origins.parent = Some(origins.call(site.clone(), None));
+            }
+            parent
+        });
+        self.pos = body.start;
+        let result = self.pipeline()?;
+        if self.pos != body.end {
+            return Err(format!(
+                "line {}: unexpected token in lambda body",
+                self.current().1
+            ));
+        }
+        let result = self.finish_scalar_boundary(before, result, &site, outer_propagation)?;
+        self.record_array_expansion(before, self.token_span(lambda.code));
+        self.active.pop();
+        if let Some(origins) = &mut self.graph.observation_origins {
+            origins.parent = parent;
+        }
+        self.graph.call_span = previous_call;
+        (self.pos, self.implicit, self.argument_depth, self.limit) = saved;
+        self.names = names;
+        self.options = options;
+        Ok(result)
+    }
+
     fn scalar(&mut self, src: Operand, op: ScalarOp, span: SourceSpan) -> Result<Operand, String> {
         let i = self.scalar_ops.len();
         self.scalar_ops.push(op);
@@ -423,12 +790,13 @@ impl<'a> Parser<'a> {
 
     fn application(
         &mut self,
-        name: &'a str,
+        callee: Callee<'a>,
         mut actuals: Vec<Actual>,
         flowing: Option<Actual>,
         start: usize,
     ) -> Result<Operand, String> {
-        let arity = self.arity(name).expect("resolved callee");
+        let name = Self::callee_name(callee);
+        let arity = self.callee_arity(callee);
         let reserve = usize::from(flowing.is_some());
         let explicit = self.on_callee_line() && self.eat("(");
         if explicit {
@@ -469,17 +837,24 @@ impl<'a> Parser<'a> {
         }
         let site = self.expression_span(start);
         if actuals.len() == arity && (arity != 0 || explicit) {
-            self.invoke(name, actuals, site, start)
+            self.invoke_callee(callee, actuals, site, start)
         } else if explicit && actuals.is_empty() {
             Err(self.missing_arguments(name, arity, 0, site.line))
         } else {
-            let result = Operand::Function(self.functions.len());
-            self.functions.push(Application {
-                name,
-                actuals,
-                site,
-            });
-            Ok(result)
+            Ok(self.function(callee, actuals, site))
+        }
+    }
+
+    fn invoke_callee(
+        &mut self,
+        callee: Callee<'a>,
+        actuals: Vec<Actual>,
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        match callee {
+            Callee::Named(name) => self.invoke(name, actuals, site, start),
+            Callee::Lambda(index) => self.invoke_lambda(index, actuals, site),
         }
     }
 
@@ -691,8 +1066,8 @@ impl<'a> Parser<'a> {
     ) -> Result<Operand, String> {
         self.expect("(")?;
         let callback_start = self.pos;
-        // The first argument is a named callable or a lambda. Locate its end
-        // before lowering the remaining arguments in the enclosing scope.
+        // Locate the end of the named callback or lambda before lowering
+        // the remaining arguments in the enclosing scope.
         let mut depth = 0;
         let end = self
             .tokens
@@ -736,7 +1111,7 @@ impl<'a> Parser<'a> {
             } else {
                 arguments.push(p.scalar(input, ScalarOp::MapErrInput, span.clone())?);
             }
-            p.invoke_sum_callback(&arguments, &span)
+            p.invoke_sum_callback(&arguments, end)
         })?;
         if self.pos != end {
             return Err(format!(
@@ -760,75 +1135,51 @@ impl<'a> Parser<'a> {
         self.scalar(input, op, span)
     }
 
-    fn invoke_sum_callback(
-        &mut self,
-        args: &[Operand],
-        span: &SourceSpan,
-    ) -> Result<Operand, String> {
-        let mut params = vec![];
-        if self.eat("(") {
-            params.push(self.name()?);
-            while self.eat(",") {
-                params.push(self.name()?);
+    fn invoke_sum_callback(&mut self, args: &[Operand], end: usize) -> Result<Operand, String> {
+        let start = self.pos;
+        let site = self.token_span(start);
+        let name = self.current().0;
+        let callable = if end == start + 1 && identifier(name) {
+            self.pos = end;
+            match self.names.get(name).copied() {
+                Some(value) => value,
+                None if self.is_constructor(name) && args.len() == 1 => {
+                    return self.constructor_call(name, Some(args[0]), site);
+                }
+                None if self.arity(name).is_some() => {
+                    self.function(Callee::Named(name), vec![], site.clone())
+                }
+                None => return Err(format!("line {}: unknown callback {name}", site.line)),
             }
-            self.expect(")")?;
-            self.expect("↦")?;
+        } else if self.lambda_code.contains_key(&start) {
+            self.closure()?
         } else {
-            let start = self.pos;
-            let name = self.name()?;
-            if self.eat("↦") {
-                params.push(name);
-            } else {
-                let site = self.token_span(start);
-                if let [arg] = args
-                    && !self.names.contains_key(name)
-                    && self.is_constructor(name)
-                {
-                    return self.constructor_call(name, Some(*arg), site);
-                }
-                let (name, mut actuals) = match self.names.get(name) {
-                    Some(&Operand::Function(index)) => {
-                        let function = self.functions[index].clone();
-                        (function.name, function.actuals)
-                    }
-                    Some(_) => return Err(format!("line {}: {name} is not a function", site.line)),
-                    None => (name, vec![]),
-                };
-                if self.arity(name) != Some(actuals.len() + args.len()) {
-                    return Err(format!(
-                        "line {}: expected a callback accepting {} arguments, got {name}",
-                        site.line,
-                        args.len()
-                    ));
-                }
-                actuals.extend(args.iter().map(|&arg| (arg, site.clone())));
-                let result = self.invoke(name, actuals, site.clone(), start)?;
-                return self.scalar_value(result, &site);
-            }
-        }
-        if params.len() != args.len() {
             return Err(format!(
-                "line {}: callback expects {} parameters",
-                span.line,
+                "line {}: expected a named callback or lambda",
+                site.line
+            ));
+        };
+        let Operand::Function(index) = callable else {
+            return Err(format!(
+                "line {}: expected a function as callback",
+                site.line
+            ));
+        };
+        let Application {
+            callee,
+            mut actuals,
+            ..
+        } = self.functions[index].clone();
+        if self.callee_arity(callee) != actuals.len() + args.len() {
+            return Err(format!(
+                "line {}: expected a callback accepting {} arguments",
+                site.line,
                 args.len()
             ));
         }
-        let saved = (self.names.clone(), self.implicit.take());
-        for (i, (&name, &arg)) in params.iter().zip(args).enumerate() {
-            if params[..i].contains(&name) {
-                return Err(format!(
-                    "line {}: duplicate lambda parameter {name}",
-                    span.line
-                ));
-            }
-            self.names.insert(name, arg);
-        }
-        let outer = std::mem::take(&mut self.scalar_propagates);
-        let start = self.graph.nodes.len();
-        let result = self.pipeline()?;
-        let result = self.finish_scalar_boundary(start, result, span, outer)?;
-        (self.names, self.implicit) = saved;
-        self.scalar_value(result, span)
+        actuals.extend(args.iter().map(|&arg| (arg, site.clone())));
+        let result = self.invoke_callee(callee, actuals, site.clone(), start)?;
+        self.scalar_value(result, &site)
     }
 
     fn finish_scalar_boundary(
@@ -884,9 +1235,11 @@ impl<'a> Parser<'a> {
         let a = a.slot(line)?;
         let i = self.array_ops.len();
         if matches!(op, ArrayOp::Reshape(_)) {
-            self.reshape_owners.insert(i, *self.active.last().unwrap());
+            self.reshape_owners
+                .insert(i, self.active.last().unwrap().code.owner());
         }
         self.array_ops.push(op);
+        self.check_expansion_nodes(line)?;
         self.graph
             .push(a, Op::Stage(Stage::Array(i)), line)
             .map(Operand::Slot)
@@ -968,6 +1321,7 @@ impl<'a> Parser<'a> {
     }
 
     fn push_at(&mut self, input: Operand, op: Op, span: SourceSpan) -> Result<Operand, String> {
+        self.check_expansion_nodes(span.line)?;
         if (self.test.is_some() || self.integration_calls_left.is_some())
             && self.graph.nodes.len() >= crate::testing::MAX_NODES
         {
@@ -983,6 +1337,15 @@ impl<'a> Parser<'a> {
             self.graph.nodes[id - 1].helper_depth = self.active.len().saturating_sub(1);
         }
         Ok(Operand::Slot(id))
+    }
+
+    fn check_expansion_nodes(&self, line: usize) -> Result<(), String> {
+        if self.active.len() > 1 && self.graph.nodes.len() >= MAX_EXPANDED_NODES {
+            return Err(format!(
+                "line {line}: specialization exceeds {MAX_EXPANDED_NODES} graph nodes"
+            ));
+        }
+        Ok(())
     }
 
     fn eat(&mut self, token: &str) -> bool {
@@ -1012,9 +1375,17 @@ impl<'a> Parser<'a> {
     }
 
     fn product(&mut self, product: Product<'a, Operand>) -> Operand {
-        let id = Operand::Product(self.products.len());
+        let id = self.products.len();
+        let codes = match &product {
+            Product::Record(fields) => self.static_operands(fields.iter().map(|(_, value)| *value)),
+            Product::Tuple(values) => self.static_operands(values.iter().copied()),
+        };
+        if !codes.is_empty() {
+            let code = self.intern_code(StaticCode::Product(codes));
+            self.product_codes.insert(id, code);
+        }
         self.products.push(product);
-        id
+        Operand::Product(id)
     }
 
     fn product_parts(&self, value: Operand) -> Option<Product<'a, Operand>> {
@@ -1113,7 +1484,9 @@ impl<'a> Parser<'a> {
             self.mark_test_coverage(line, false);
         }
         let numeric = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
-        let mut id = if self.eat("match") {
+        let mut id = if self.lambda_code.contains_key(&start) {
+            return self.closure();
+        } else if self.eat("match") {
             self.match_expression(start)?
         } else if self.eat("if") {
             if self.scalars.is_none() {
@@ -1267,7 +1640,7 @@ impl<'a> Parser<'a> {
                         || self.starts_argument())
                 {
                     let function = self.functions[index].clone();
-                    self.application(function.name, function.actuals, None, start)?
+                    self.application(function.callee, function.actuals, None, start)?
                 } else {
                     id
                 }
@@ -1409,7 +1782,7 @@ impl<'a> Parser<'a> {
             } else if self.is_special_sum_call(name) {
                 self.sum_call(name, None, self.token_span(start))?
             } else if self.arity(name).is_some() {
-                self.application(name, vec![], None, start)?
+                self.application(Callee::Named(name), vec![], None, start)?
             } else {
                 return Err(format!("line {line}: unknown binding {name}"));
             }
@@ -1421,7 +1794,7 @@ impl<'a> Parser<'a> {
                 && self.current().0 == "("
             {
                 let function = self.functions[index].clone();
-                id = self.application(function.name, function.actuals, None, start)?;
+                id = self.application(function.callee, function.actuals, None, start)?;
                 continue;
             }
             if self.scalars.is_some() && self.eat("?") {
@@ -1571,6 +1944,15 @@ impl<'a> Parser<'a> {
             }
             let start = self.pos;
             let line = self.current().1;
+            if self.current().0 == "(" || self.lambda_code.contains_key(&start) {
+                let Operand::Function(index) = self.atom()? else {
+                    return Err(format!("line {line}: pipeline stage is not a function"));
+                };
+                let function = self.functions[index].clone();
+                let input = (id, self.flowing_span(input_start, start));
+                id = self.application(function.callee, function.actuals, Some(input), start)?;
+                continue;
+            }
             let op = match self.name()? {
                 name if self.names.contains_key(name) || self.defs.contains_key(name) => {
                     id = self.apply_stage(name, id, start, input_start)?;
@@ -1618,15 +2000,22 @@ impl<'a> Parser<'a> {
                             self.expect("[")?;
                             let mut dims = vec![];
                             loop {
-                                let dim = self.current().0;
-                                if dim == "_" || identifier(dim) {
-                                    dims.push(dim.to_string());
-                                } else if let Ok(n) = source::natural(dim) {
-                                    dims.push(n.to_string());
-                                } else {
-                                    return Err(format!("line {line}: expected dimension"));
+                                let mut factors = vec![];
+                                loop {
+                                    let dim = self.current().0;
+                                    if dim == "_" || identifier(dim) {
+                                        factors.push(dim.to_string());
+                                    } else if let Ok(n) = source::natural(dim) {
+                                        factors.push(n.to_string());
+                                    } else {
+                                        return Err(format!("line {line}: expected dimension"));
+                                    }
+                                    self.pos += 1;
+                                    if !self.eat("*") {
+                                        break;
+                                    }
                                 }
-                                self.pos += 1;
+                                dims.push(factors.join("*"));
                                 if self.eat("]") {
                                     break;
                                 }
@@ -1772,6 +2161,15 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    fn flowing_span(&self, input_start: usize, stage_start: usize) -> SourceSpan {
+        let mut span = self.token_span(input_start);
+        let end = self.token_span(stage_start - 2);
+        if span.line == end.line {
+            span.end = end.end;
+        }
+        span
+    }
+
     fn apply_stage(
         &mut self,
         name: &'a str,
@@ -1780,10 +2178,10 @@ impl<'a> Parser<'a> {
         input_start: usize,
     ) -> Result<Operand, String> {
         let stage = self.token_span(start);
-        let (name, actuals) = match self.names.get(name) {
+        let (callee, actuals) = match self.names.get(name) {
             Some(&Operand::Function(index)) => {
                 let function = self.functions[index].clone();
-                (function.name, function.actuals)
+                (function.callee, function.actuals)
             }
             Some(_) => return Err(format!("line {}: {name} is not a function", stage.line)),
             None if self.test.is_some()
@@ -1792,7 +2190,7 @@ impl<'a> Parser<'a> {
             {
                 return self.test_call(name, vec![input], stage);
             }
-            None if self.arity(name).is_some() => (name, vec![]),
+            None if self.arity(name).is_some() => (Callee::Named(name), vec![]),
             None if name == "sqrt" && self.arrays.is_none() => {
                 return Err(format!(
                     "line {}: sqrt requires an F32 or Real array entry signature",
@@ -1801,12 +2199,8 @@ impl<'a> Parser<'a> {
             }
             None => return Err(format!("line {}: unknown stage {name}", stage.line)),
         };
-        let mut span = self.token_span(input_start);
-        let end = self.token_span(start - 2);
-        if span.line == end.line {
-            span.end = end.end;
-        }
-        self.application(name, actuals, Some((input, span)), start)
+        let span = self.flowing_span(input_start, start);
+        self.application(callee, actuals, Some((input, span)), start)
     }
 
     fn invoke(
@@ -1873,38 +2267,10 @@ impl<'a> Parser<'a> {
         site: SourceSpan,
     ) -> Result<Operand, String> {
         let line = site.line;
-        if self.active.contains(&name) {
-            let chain = self
-                .active
-                .iter()
-                .copied()
-                .chain([name])
-                .collect::<Vec<_>>()
-                .join(" → ");
-            return Err(format!("line {line}: recursive call to {name} ({chain})"));
-        }
-        if self.arrays.is_some() && self.active.len() >= 64 {
-            return Err(format!(
-                "line {line}: array helper expansion exceeds 64 nested calls"
-            ));
-        }
-        if self.array_signatures.len() > 1 {
-            self.array_expansions += 1;
-            if self.array_expansions > 4096 {
-                return Err(format!(
-                    "line {line}: typed array program exceeds 4096 expanded helper calls"
-                ));
-            }
-        }
-        if let Some(left) = &mut self.integration_calls_left {
-            *left = left
-                .checked_sub(1)
-                .filter(|_| self.active.len() < 64)
-                .ok_or_else(|| format!("line {line}: integration test exceeds its call budget"))?;
-        }
         let def = &self.defs[name];
         let start = def.body;
         let params = def.parameters.clone();
+        let specialization = self.specialization(Callee::Named(name), &args);
         let values: Vec<_> = args.into_iter().map(|(arg, _)| arg).collect();
         let input = match values.as_slice() {
             &[value] => value,
@@ -1935,6 +2301,7 @@ impl<'a> Parser<'a> {
                 scope = self.scope_parents[scope];
             }
         }
+        self.enter_expansion(Expansion::Named(name), specialization, &site)?;
         let before = self.graph.nodes.len();
         let typed = self
             .linked_types
@@ -1957,7 +2324,6 @@ impl<'a> Parser<'a> {
         let body_start = self.graph.nodes.len();
         self.pos = start;
         self.limit = usize::MAX;
-        self.active.push(name);
         let mut expansion = None;
         if let Some(origins) = &mut self.graph.observation_origins {
             if origins.bindings_only {
@@ -1996,6 +2362,7 @@ impl<'a> Parser<'a> {
         if let Operand::Slot(result) = result {
             self.graph.names.push((name.into(), header, result));
         }
+        self.record_array_expansion(before, self.token_span(start - 1));
         self.active.pop();
         (self.pos, self.names, self.implicit, self.limit) = saved;
         self.options = options;
@@ -2083,7 +2450,11 @@ impl<'a> Parser<'a> {
             }
             self.pos = end + 1;
         };
-        self.active.push(entry);
+        self.active.push(ExpansionFrame {
+            code: Expansion::Named(entry),
+            specialization: None,
+            site: self.token_span(self.pos - 1),
+        });
         if let Some(origins) = &mut self.graph.observation_origins
             && origins.bindings_only
         {
@@ -2229,7 +2600,7 @@ impl<'a> Parser<'a> {
                     && origins.bindings_only
                 {
                     origins.bindings.push(crate::observe::values::Binding {
-                        owner: self.active.last().unwrap().to_string(),
+                        owner: self.active.last().unwrap().code.owner().to_string(),
                         name: name.into(),
                         slot: match value {
                             Operand::Slot(slot) => Some(slot),
@@ -2409,19 +2780,16 @@ impl<'a> Parser<'a> {
             Operand::Function(_) if metadata => Layout::Tuple(vec![]),
             Operand::Function(index) => {
                 let function = &self.functions[index];
-                let arity = self.arity(function.name).unwrap();
+                let name = Self::callee_name(function.callee);
+                let arity = self.callee_arity(function.callee);
                 if self.implicit.is_some() && arity == function.actuals.len() + 1 {
                     return Err(format!(
                         "line {}: ambiguous implicit input to {}; write explicit parameters",
-                        function.site.line, function.name
+                        function.site.line, name
                     ));
                 }
-                let message = self.missing_arguments(
-                    function.name,
-                    arity,
-                    function.actuals.len(),
-                    function.site.line,
-                );
+                let message =
+                    self.missing_arguments(name, arity, function.actuals.len(), function.site.line);
                 return Err(message);
             }
             Operand::Product(id) => {

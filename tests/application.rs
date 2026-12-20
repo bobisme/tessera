@@ -44,7 +44,23 @@ fn linked_applications_reach_the_interpreter_and_cpu_build() {
         include_str!("fixtures/array-helpers/projection.tes"),
     )
     .unwrap();
+    fs::write(
+        root.join("callbacks.tes"),
+        include_str!("fixtures/application/callbacks.tes"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("biases.tes"),
+        include_str!("fixtures/application/biases.tes"),
+    )
+    .unwrap();
     for (kernel, source, input, expected) in [
+        (
+            "closures",
+            include_str!("fixtures/application/closures.tes"),
+            "4",
+            "⟨result: 35⟩",
+        ),
         (
             "scalars",
             include_str!("fixtures/application/scalars.tes"),
@@ -100,6 +116,221 @@ fn linked_applications_reach_the_interpreter_and_cpu_build() {
             "{output:?}"
         );
     }
+}
+
+#[test]
+fn capture_initializer_runs_once_and_keeps_its_definition() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    let helper = dir.path().join("capture.tes");
+    fs::write(
+        &helper,
+        "use std.io (print)
+pub make(message, divisor) ←
+  _ ← print(message)
+  k ← quotient(12, divisor)
+  x ↦ x × k
+",
+    )
+    .unwrap();
+    fs::write(
+        &entry,
+        "use capture (make)
+main(divisor) : Int → Int ←
+  multiplier ← make(\"once\", divisor)
+  multiplier(2) + multiplier(3)
+",
+    )
+    .unwrap();
+    let linked = Project::load(&entry).unwrap().link().unwrap();
+    let program = linked.ordered_plan().unwrap().unwrap();
+    let mut world = VirtualProvider::default();
+    let grants = EffectGrants::default().stdout();
+    let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+    assert_eq!(
+        program.run("3", false, &mut bindings).unwrap().0,
+        "⟨result: 20⟩"
+    );
+    assert_eq!(world.stdout(), "once\n");
+    let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+    let failure = program.run("0", false, &mut bindings).unwrap_err();
+    let declaration = failure.declaration.unwrap();
+    assert_eq!(declaration.file.as_deref(), Some(helper.as_path()));
+    assert_eq!(declaration.line, 4);
+    let call = failure.call.unwrap();
+    assert_eq!(call.file.as_deref(), Some(entry.as_path()));
+    assert_eq!(call.line, 3);
+}
+
+#[test]
+fn functions_cannot_escape_as_runtime_data() {
+    let program = "main : Int → Int\nmain(x) ← ⟨escaped: y ↦ x + y⟩";
+    let error = Program::parse(program).err().unwrap();
+    assert!(error.contains("lambda expects 1 arguments"), "{error}");
+}
+
+#[test]
+fn scoped_borrow_cannot_be_used_to_return_a_closure() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    fs::write(
+        &entry,
+        "main(path) : String → Int ←
+  escaped ← withFile(path, file ↦ x ↦ readUpTo(x, file))
+  escaped(80)
+",
+    )
+    .unwrap();
+    let error = cli(dir.path(), &["run", "main.tes"], "\"input.txt\"");
+    assert!(!error.status.success(), "{error:?}");
+    let stderr = String::from_utf8_lossy(&error.stderr);
+    assert!(stderr.contains("withFile"), "{stderr}");
+}
+
+#[test]
+fn cpu_specializes_code_independently_of_captured_and_repeated_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = include_str!("fixtures/application/specializations.tes");
+    fs::write(root.join("main.tes"), source).unwrap();
+    let output = cli(root, &["plan", "main.tes"], "");
+    assert!(output.status.success(), "{output:?}");
+    let plan = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        plan.matches("CPU code specialization 1 at").count(),
+        2,
+        "{plan}"
+    );
+    assert_eq!(
+        plan.matches("CPU code specialization 2 at").count(),
+        2,
+        "{plan}"
+    );
+    assert_eq!(
+        plan.matches("CPU forward shares call 1").count(),
+        1,
+        "{plan}"
+    );
+    let rust = Project::load(root.join("main.tes"))
+        .unwrap()
+        .link()
+        .unwrap()
+        .composite_program()
+        .unwrap()
+        .rust()
+        .unwrap();
+    assert_eq!(rust.matches("fn helper_").count(), 2);
+    assert_eq!(rust.matches("=helper_").count(), 4);
+
+    let output = cli(root, &["build", "main.tes", "-o", "kernel"], "");
+    assert!(output.status.success(), "{output:?}");
+    let input = "2 3 5";
+    let baseline = cli(root, &["run", "main.tes"], input);
+    let native = run(&mut Command::new(root.join("kernel")), input);
+    assert!(
+        baseline.status.success() && native.status.success(),
+        "{baseline:?} {native:?}"
+    );
+    assert_eq!(native.stdout, baseline.stdout);
+    let result = String::from_utf8(native.stdout).unwrap();
+    assert!(
+        result.contains(
+            "⟨first: [[10]], second: [[15]], same: [[4]], different: [[6]], reused: [[4]]⟩"
+        ),
+        "{result}"
+    );
+
+    // The first execution of the same machine code succeeds; the second
+    // fails and must use the second invocation's original byte range.
+    let input = "1 9223372036854775807 2";
+    let baseline = cli(root, &["run", "main.tes", "--json"], input);
+    let mut native = Command::new(root.join("kernel"));
+    native.arg("--json");
+    let native = run(&mut native, input);
+    assert!(
+        !baseline.status.success() && !native.status.success(),
+        "{baseline:?} {native:?}"
+    );
+    let failure = |result: std::process::Output| -> serde_json::Value {
+        serde_json::from_slice(&result.stderr).unwrap_or_else(|_| panic!("{result:?}"))
+    };
+    let baseline = failure(baseline);
+    let native = failure(native);
+    for field in ["class", "operation", "declaration", "call"] {
+        assert_eq!(native[field], baseline[field], "{native}");
+    }
+    assert_eq!(native["operation"], "multiply", "{native}");
+    assert_eq!(native["call"]["line"], 7, "{native}");
+    assert_eq!(
+        native["call"]["start"],
+        source.lines().nth(6).unwrap().find("second(x)").unwrap(),
+        "{native}"
+    );
+}
+
+#[test]
+fn callback_expansion_uses_static_callable_identity_and_reports_the_cycle() {
+    let source = "main : Int → Int
+apply(g, x) ← g(x)
+increment(x) ← x + 1
+nested(x) ← apply(increment, x)
+main(x) ← apply(nested, x)";
+    let program = Program::parse(source).unwrap();
+    assert_eq!(program.run_scalars("7", false).unwrap().0, "⟨result: 8⟩");
+    let recursive = "main : Int → Int
+main(x) ← (g ↦ g(g))(g ↦ g(g))";
+    let error = Program::parse(recursive).err().unwrap();
+    assert!(
+        error.contains("recursive expansion: main → lambda → lambda → lambda"),
+        "{error}"
+    );
+    assert!(error.contains("call sites"), "{error}");
+}
+
+#[test]
+fn expansion_budget_fails_at_the_same_call_on_repeated_attempts() {
+    let mut source = String::from("main : Int → Int\nstep0(x) ← x + 1\n");
+    for i in 1..=12 {
+        use std::fmt::Write;
+        let previous = i - 1;
+        writeln!(source, "step{i}(x) ← step{previous}(step{previous}(x))").unwrap();
+    }
+    source.push_str("main(x) ← step12(x)\n");
+    let rejected = || Program::parse(&source).err().unwrap();
+    let first = rejected();
+    assert!(
+        first.contains("specialization exceeds 4096 expanded calls"),
+        "{first}"
+    );
+    assert_eq!(first, rejected());
+}
+
+#[test]
+fn distinct_static_shapes_exhaust_the_cpu_specialization_budget() {
+    use std::fmt::Write;
+    let source = |count| {
+        let mut source = String::from(
+            "main : Matrix F32 m n → Matrix F32 m n
+twice(x) ← x + x
+main(x) ←
+",
+        );
+        for shape in 1..=count {
+            writeln!(source, "  _ ← twice(x → reshape [{shape}])").unwrap();
+        }
+        source.push_str("  x\n");
+        source
+    };
+    assert!(Program::parse(&source(512)).is_ok());
+    let source = source(513);
+    let rejected = || Program::parse_with_failure(&source).err().unwrap();
+    let failure = rejected();
+    assert_eq!(failure.operation.as_deref(), Some("specialization"));
+    assert_eq!(failure.class, tessera::FailureClass::ResourceLimit);
+    let counts = failure.counts.as_deref().unwrap();
+    assert_eq!((counts.observed, counts.permitted), (513, 512));
+    assert_eq!(failure.call.as_deref().unwrap().line, 516);
+    assert_eq!(failure, rejected());
 }
 
 #[test]

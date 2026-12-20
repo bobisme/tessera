@@ -65,7 +65,7 @@ impl<'a> Parser<'a> {
             blocks: vec![],
             owner: self
                 .linked_types
-                .and_then(|linked| linked.owners.get(*self.active.last().unwrap()))
+                .and_then(|linked| linked.owners.get(self.active.last().unwrap().code.owner()))
                 .cloned(),
         };
         let arm_indent = self.token_columns[self.pos].start;

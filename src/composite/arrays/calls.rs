@@ -129,10 +129,13 @@ impl Signature {
         }
         let result = crate::products::parse_type(result)?.try_map(&mut |ty| {
             let output = shape(ty, true)?;
-            for dim in &output.shape {
+            for dim in output.shape.iter().flat_map(|axis| axis.split('*')) {
                 if dim != "_"
                     && dim.parse::<usize>().is_err()
-                    && !inputs.iter().any(|input| input.shape.contains(dim))
+                    && !inputs
+                        .iter()
+                        .flat_map(|input| &input.shape)
+                        .any(|axis| axis.split('*').any(|factor| factor == dim))
                 {
                     return Err(format!("unbound output dimension '{dim}'"));
                 }
@@ -147,8 +150,13 @@ impl Signature {
     }
 
     pub fn check_parameters(&self, names: &[&str]) -> Result<(), String> {
-        for dim in self.inputs.iter().flat_map(|arg| &arg.shape) {
-            if names.contains(&dim.as_str()) {
+        for dim in self
+            .inputs
+            .iter()
+            .flat_map(|arg| &arg.shape)
+            .flat_map(|axis| axis.split('*'))
+        {
+            if names.contains(&dim) {
                 return Err(format!(
                     "line {}: dimension '{dim}' collides with a parameter",
                     self.site.line
@@ -156,6 +164,16 @@ impl Signature {
             }
         }
         Ok(())
+    }
+
+    pub fn check_helper_products(&self) -> Result<(), String> {
+        let check = |input: &Input| input.shape.iter().all(|axis| !axis.contains('*'));
+        if self.inputs.iter().all(check) && self.result.matches(&self.result, &mut |a, _| check(a))
+        {
+            Ok(())
+        } else {
+            Err("product extents in helper signatures are unsupported".into())
+        }
     }
 }
 
@@ -494,6 +512,9 @@ impl<'a> Frame<'a> {
             .iter_mut()
             .filter(|axis| *axis != "_" && axis.parse::<usize>().is_err())
         {
+            if axis.contains('*') {
+                return Err("product extents in helper reshape are unsupported".into());
+            }
             let binding = self
                 .dims
                 .get(axis)

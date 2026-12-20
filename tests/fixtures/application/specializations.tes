@@ -1,0 +1,7 @@
+scaleBy(k) ← x ↦ x × k
+matProduct(w, x) : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1 ← x @ w
+
+main(a, b, x) : Matrix Int 1 1 × Matrix Int 1 1 × Matrix Int 1 1 → ⟨first: Matrix Int 1 1 ∥ second: Matrix Int 1 1 ∥ same: Matrix Int 1 1 ∥ different: Matrix Int 1 1 ∥ reused: Matrix Int 1 1⟩ ←
+  first ← scaleBy(a)
+  second ← scaleBy(b)
+  ⟨first: first(x) ∥ second: second(x) ∥ same: matProduct(a, a) ∥ different: matProduct(a, b) ∥ reused: matProduct(a, a)⟩

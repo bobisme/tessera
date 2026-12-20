@@ -471,3 +471,149 @@ f(x) ←
         ),
     );
 }
+
+
+#[test]
+fn specialized_closures_capture_logical_strided_and_compacted_values() {
+    let source =
+        "f : Matrix Int 3 4 → ⟨strided: Vec Int 4 ∥ compacted: Vec Int 4 ∥ offset: Vec Int 4⟩
+pack(view) ← () ↦ ⟨flat: view → flatten ∥ copied: view → compact → flatten⟩
+f(x) ←
+  first ← x → sliceAxis 0 0 2 → sliceAxis 1 1 3 → transpose
+  offset ← x → sliceAxis 0 1 3 → sliceAxis 1 1 3 → transpose
+  a ← pack(first)
+  b ← pack(first → compact)
+  c ← pack(offset)
+  ⟨strided: a().flat ∥ compacted: b().copied ∥ offset: c().flat⟩";
+    let plan = Program::parse(source).unwrap();
+    let input = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let expected = "⟨strided: [1, 5, 2, 6], compacted: [1, 5, 2, 6], offset: [5, 9, 6, 10]⟩";
+    assert_eq!(plan.run_dims(&input, "").unwrap(), expected);
+    assert_eq!(plan.reference_dims(&input, "").unwrap(), expected);
+
+    for mode in [NativePlan::Auto, NativePlan::Materialized] {
+        let rust = plan.rust_array_observed(mode).unwrap();
+        assert_eq!(
+            rust.matches("fn helper_").count(),
+            usize::from(mode == NativePlan::Auto)
+        );
+        compile_generated(
+            &rust,
+            &format!(
+                r#"
+                let mut recorder = ArrayRecorder::for_public_metadata(32).unwrap();
+                assert_eq!(kernel_dims_observed(&{input:?}, "", &mut recorder).unwrap(), {expected:?});
+                let copies = recorder.records().iter().filter(|r| r.path == ArrayPath::Materialized).count();
+                assert!(copies >= 4, "{{copies}}");
+                "#
+            ),
+        );
+    }
+}
+
+
+#[test]
+fn observed_specializations_record_each_call_and_its_actual_path() {
+    let source = "main : Matrix Int 1 1 × Matrix Int 1 1 × Matrix Int 1 1 → ⟨a: Matrix Int 1 1 ∥ b: Matrix Int 1 1 ∥ again: Matrix Int 1 1⟩
+project : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1
+project(w,x) ← x @ w
+main(a,b,x) ← ⟨a: project(a,x) ∥ b: project(b,x) ∥ again: project(a,x)⟩";
+    let plan = Program::parse(source).unwrap();
+    let rust = plan.rust_array_observed(NativePlan::Auto).unwrap();
+    assert_eq!(rust.matches("fn helper_").count(), 1);
+    compile_generated(
+        &rust,
+        r#"
+        let mut recorder = ArrayRecorder::for_public_metadata(16).unwrap();
+        let value = kernel_dims_observed(&[2, 3, 5], "", &mut recorder).unwrap();
+        assert_eq!(value, "⟨a: [[10]], b: [[15]], again: [[10]]⟩");
+        let steps = &recorder.records()[4..];
+        assert_eq!(steps.len(), 3);
+        assert_eq!((steps[0].site, steps[0].path), (ArraySite::Step(3), ArrayPath::ColumnProduct));
+        assert_eq!((steps[1].site, steps[1].path), (ArraySite::Step(4), ArrayPath::ColumnProduct));
+        assert_eq!((steps[2].site, steps[2].path), (ArraySite::Step(5), ArrayPath::Reused { from: 3 }));
+
+        let input = [2, i64::MAX, 5];
+        let failure = kernel_dims_observed(&input, "", &mut recorder).unwrap_err();
+        assert_eq!(failure.json(), kernel_dims_checked(&input, "").unwrap_err().json());
+        let steps = &recorder.records()[4..];
+        assert_eq!(steps.len(), 2);
+        assert!(steps[0].succeeded);
+        assert_eq!(steps[1].site, ArraySite::Step(4));
+        assert_eq!(steps[1].path, ArrayPath::CheckedProduct);
+        assert_eq!(steps[1].fallback, Some(ArrayFallback::ArithmeticBound));
+        assert_eq!(steps[1].failure_class, Some(FailureClass::Arithmetic));
+        "#,
+    );
+}
+
+
+#[test]
+fn recorded_reshape_checks_logical_slice_length_before_and_after_compact() {
+    let plan = Program::parse(
+        "f : Matrix Int b*c 3 × Vec Int b → ⟨view: Matrix Int b _ ∥ packed: Matrix Int b _⟩
+f(x,witness) ←
+  window ← x → sliceAxis 1 1 3
+  view ← window → reshape [b,_]
+  packed ← window → compact → reshape [b,_]
+  ⟨view: view ∥ packed: packed⟩",
+    )
+    .unwrap();
+    let input = (1..=20).collect::<Vec<i64>>();
+    let dims = "b=2";
+    let empty_dims = "b=0,c=3";
+    let expected = "⟨view: [[2, 3, 5, 6, 8, 9], [11, 12, 14, 15, 17, 18]], packed: [[2, 3, 5, 6, 8, 9], [11, 12, 14, 15, 17, 18]]⟩";
+    let paths = [
+        ArrayPath::Direct,
+        ArrayPath::Direct,
+        ArrayPath::Direct,
+        ArrayPath::View,
+        ArrayPath::Direct,
+        ArrayPath::Materialized,
+        ArrayPath::Direct,
+    ];
+    let mut recorder = recorder(16);
+    for mode in [Mode::Optimized, Mode::Reference] {
+        assert_eq!(
+            plan.run_array_observed(ArrayInput::Int(&input), dims, mode, &mut recorder)
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            recorder
+                .records()
+                .iter()
+                .map(|r| r.path)
+                .collect::<Vec<_>>(),
+            paths
+        );
+        let failure = plan
+            .run_array_observed(ArrayInput::Int(&[]), empty_dims, mode, &mut recorder)
+            .unwrap_err();
+        assert_eq!(failure.class, FailureClass::Bounds);
+        assert_eq!(failure.operation.as_deref(), Some("reshape"));
+        assert!(failure.to_string().contains("zero divisor"));
+        assert_eq!(recorder.records().len(), 5);
+        assert_eq!(
+            recorder.records()[4].failure_class,
+            Some(FailureClass::Bounds)
+        );
+    }
+    compile_generated(
+        &plan.rust_array_observed(NativePlan::Auto).unwrap(),
+        &format!(
+            r#"
+            let mut recorder = ArrayRecorder::for_public_metadata(16).unwrap();
+            assert_eq!(kernel_dims_observed(&{input:?}, {dims:?}, &mut recorder).unwrap(), {expected:?});
+            assert_eq!(kernel_dims_checked(&{input:?}, {dims:?}).unwrap(), {expected:?});
+            let paths = recorder.records().iter().map(|r| r.path).collect::<Vec<_>>();
+            assert_eq!(paths, [{expected_paths}]);
+            let failure = kernel_dims_observed(&[], {empty_dims:?}, &mut recorder).unwrap_err();
+            assert_eq!(failure.json(), kernel_dims_checked(&[], {empty_dims:?}).unwrap_err().json());
+            assert!(failure.json().contains("zero divisor"));
+            assert_eq!(recorder.records().len(), 5);
+            "#,
+            expected_paths = paths.map(|path| format!("ArrayPath::{path:?}")).join(",")
+        ),
+    );
+}

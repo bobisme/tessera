@@ -103,12 +103,25 @@ fn volume(d: &[usize]) -> ResultOf<usize> {
 }
 
 fn resolve(axes: &[&str], env: &Bindings) -> TensorResult<Vec<usize>> {
-    axes.iter()
-        .map(|s| {
-            s.parse()
-                .ok()
-                .or_else(|| env.get(*s).copied())
-                .ok_or_else(|| TensorFailure::precondition(format!("unbound dimension {s}")))
+    axes
+        .iter()
+        .map(|axis| {
+            if let Some(value) = env.get(*axis) {
+                return Ok(*value);
+            }
+            let extent = |factor: &str| {
+                factor
+                    .parse()
+                    .ok()
+                    .or_else(|| env.get(factor).copied())
+                    .ok_or_else(|| TensorFailure::precondition(format!("unbound dimension {factor}")))
+            };
+            if axis.contains('*') {
+                let factors = axis.split('*').map(extent).collect::<TensorResult<Vec<_>>>()?;
+                volume_checked(&factors)
+            } else {
+                extent(axis)
+            }
         })
         .collect()
 }
@@ -129,7 +142,12 @@ fn bind_checked(
             let (k, v) = pair
                 .split_once('=')
                 .ok_or_else(|| TensorFailure::precondition("expected --dims m=2,n=3"))?;
-            if k.parse::<usize>().is_ok() || !inputs.iter().any(|d| d.contains(&k)) {
+            if k.parse::<usize>().is_ok()
+                || !inputs
+                    .iter()
+                    .flat_map(|shape| shape.iter())
+                    .any(|axis| axis.split('*').any(|factor| factor == k))
+            {
                 return Err(TensorFailure::precondition(format!(
                     "unknown dimension {k}"
                 )));
@@ -151,18 +169,22 @@ fn bind_checked(
     for shape in inputs {
         let mut variable = false;
         let mut known = vec![];
-        for &s in *shape {
-            if let Some(k) = s.parse().ok().or_else(|| env.get(s).copied()) {
-                known.push(k)
-            } else {
-                if variable || missing.is_some_and(|m| m != s) {
-                    return Err(TensorFailure::precondition(
-                        "ambiguous shape: supply --dims name=value,...",
-                    ));
+        for axis in *shape {
+            let mut factors = vec![];
+            for s in axis.split('*') {
+                if let Some(k) = s.parse().ok().or_else(|| env.get(s).copied()) {
+                    factors.push(k)
+                } else {
+                    if variable || missing.is_some_and(|m| m != s) {
+                        return Err(TensorFailure::precondition(
+                            "ambiguous shape: supply --dims name=value,...",
+                        ));
+                    }
+                    missing = Some(s);
+                    variable = true;
                 }
-                missing = Some(s);
-                variable = true;
             }
+            known.push(volume_checked(&factors)?);
         }
         let n = volume_checked(&known)?;
         if variable { coeff += n } else { fixed += n }
@@ -666,8 +688,15 @@ impl<T: Element> Tensor<T> {
         )?;
         if let Some(i) = axes.iter().position(|&s| s == "_") {
             let divisor = volume_checked(&d)?;
-            if divisor == 0 || !self.len().is_multiple_of(divisor) {
-                return Err(TensorFailure::bounds("cannot infer reshape dimension"));
+            if divisor == 0 {
+                return Err(TensorFailure::bounds(
+                    "ambiguous reshape with zero divisor: cannot infer reshape dimension",
+                ));
+            }
+            if !self.len().is_multiple_of(divisor) {
+                return Err(TensorFailure::bounds(
+                    "cannot infer reshape dimension: requires exact divisibility",
+                ));
             }
             d[i] = self.len() / divisor;
         }
@@ -700,18 +729,19 @@ impl<T: Element> Tensor<T> {
     fn unary_checked(&self, op: &str) -> Result<Self, TensorFailure> {
         self.unary_into(op, Vec::with_capacity(self.len()))
     }
-    fn unary_into(&self, op: &str, mut data: Vec<T>) -> Result<Self, TensorFailure> {
-        let vals = self.values().map(|v| match op {
+    fn unary_element(v: T, op: &str) -> TensorResult<T> {
+        match op {
             "exp" => finite(v.real().exp()).map(T::from_real),
             "sqrt" => v.root(),
             "abs" => v.checked_abs(),
             "sign" => Some(v.signum()),
             _ => unreachable!(),
-        });
-        for v in vals {
-            data.push(v.ok_or_else(|| {
-                TensorFailure::Arithmetic(format!("{op} overflow or invalid argument"))
-            })?);
+        }.ok_or_else(|| TensorFailure::Arithmetic(format!("{op} overflow or invalid argument")))
+    }
+
+    fn unary_into(&self, op: &str, mut data: Vec<T>) -> Result<Self, TensorFailure> {
+        for v in self.values() {
+            data.push(Self::unary_element(v, op)?);
         }
         Self::new(self.shape.clone(), data)
     }

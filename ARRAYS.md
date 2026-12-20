@@ -121,7 +121,58 @@ or at its endpoint. An empty slice keeps its rank. Both `sliceAxis` and
 `compact` support CPU execution, inspection, standalone Rust builds and
 reverse differentiation of floating-point arrays.
 
+An entry signature or reshape can write a product of dimensions with `*`:
+
+```tessera
+unpack : Matrix Int batch*context 2 → Array Int [batch,context,2]
+unpack(x) ← x → reshape [batch,_,2]
+```
+
+`--dims batch=3` lets input length infer `context` if the count is exactly
+divisible by six. With both factors omitted, or with one omitted in a
+zero product, supply more dimensions explicitly. Repeated missing factors
+such as `n*n` also require a binding; the solver only handles one linear
+unknown in the total input length. Explicit bindings must match the count.
+
+The reshape above can infer `context` by canceling `batch` and `2`.
+`plan` shows the inferred equality and the runtime nonzero-divisor guard.
+If cancellation cannot determine the extent, a checked exact-division
+guard remains. A zero numerator divided by a positive extent gives zero;
+a zero divisor never infers an extent. For an empty input with an explicit
+zero axis use `reshape [batch,context,2]` with both factors bound. Product
+extents still obey the array element limit, even for empty arrays. Typed
+helper signatures and helper-local reshape syntax currently use plain
+axes; an extent passed into a helper can already be the result of a product.
+The grouped CPU interface binds plain axes from leaf shapes, then checks
+product extents or infers a single missing factor from an exact quotient.
+Other product equations can use that binding; an unresolved product is
+rejected as ambiguous. Reshape uses the logical element count when its
+input is a slice, with or without `compact`.
+
 ## Real arrays and contractions
+
+[`batched-symbolic.tes`](examples/batched-symbolic.tes) is the shape-polymorphic
+version of the two-block F32 training graph. It accepts flat token, label,
+and position vectors of length `batch*context`, followed by the 39 parameter
+tensors. Supply each vector in sequence-major order, with position IDs
+starting at zero for each sequence. The position embedding table has
+`context` rows. Each head reshapes its projections to `[batch,context,32]`
+before transposing the keys and masking the future; it then packs its
+result back into the same flat token order. The returned gradients are for
+the sum of all token losses.
+
+```sh
+cargo run -q -- plan examples/batched-symbolic.tes
+cargo run -q -- build examples/batched-symbolic.tes -o target/batched-symbolic
+target/batched-symbolic --dims batch=2,context=3,v=5,d=3,f=7 < input.txt
+```
+
+Use the signature's parameter order for `input.txt`. Reuse the same
+executable for another batch or context length with a matching input and
+position table. With `context`, `v`, `d`, and `f` bound, the executable
+can also infer `batch` from the input length. The CPU comparison lives
+in `cargo test --test batched_symbolic`; it runs the same source at several
+shapes and compares against independent rank-two sequence runs.
 
 The [scores example](examples/scores.tes) takes a batch of queries and keys.
 Each query has `d` features. The result contains one dot product for each

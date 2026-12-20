@@ -1,0 +1,13 @@
+use callbacks as c
+
+scaleBy(k) ← x ↦ x × k
+nest(k) ←
+  fromOuter ← x ↦ x + k
+  k ↦ fromOuter(k) + k
+
+main(k) : Int → Int ←
+  scale ← scaleBy(k)
+  offset ← nest(2)
+  x ← 3
+  (timesThree, oneMore) ← c.pairOf(x)
+  c.apply(scale, x) + offset(4) + ((x, y) ↦ x - y)(2, x) + (x → (k ↦ k + 1)) + timesThree(2) + oneMore

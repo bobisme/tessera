@@ -746,13 +746,47 @@ Captured expressions are evaluated at binding time and reused. A pipeline still
 needs enough explicit or captured arguments to fill every parameter before the
 flowing input. `take` takes a nonnegative integer literal as its count.
 
+Write `x ↦ expression`, `(x, y) ↦ expression`, or `() ↦ expression` for
+a lexical lambda. A helper such as `scaleBy(k) ← x ↦ x × k` returns a
+function that can be called locally, passed as a callback (including to
+an imported helper), or used as a pipeline stage. For example:
+
+```tessera
+scaleBy(k) ← x ↦ x × k
+main(x) : Int → Int ←
+  twice ← scaleBy(2)
+  x → twice → (n ↦ n + 1)
+```
+
+Each lambda uses the immutable bindings visible where it was created.
+A parameter of the lambda can shadow an outer name; a caller's local
+bindings cannot change what the lambda captures. Captured data uses the
+original value slot, so an initializer runs once and failures in it
+retain their original source location.
+Inside a lambda, `result?` returns `Err` from that invocation. The caller
+can inspect that result or use its own `?` to return the error. A captured
+array view keeps its backing storage and logical layout; `compact` copies
+its logical elements into dense storage without changing the values.
+
 Use `f()` to invoke a nullary helper. A bare `f` can be passed or bound as a
 function without running its body. An entry with no inputs needs the scalar
 signature `() → ResultType` and an explicit `main()` declaration.
 Run and inspect accept these forms, and CPU build accepts them for graphs it can
 otherwise compile. Function values are resolved while lowering the graph; they
-aren't runtime inputs, outputs, or conditional results. Recursive helper calls
-are still unsupported.
+aren't runtime inputs, outputs, or conditional results. Scoped resource borrows
+such as `withFile` are not yet executable.
+
+`tessera plan` distinguishes **CPU code specialization** from **CPU forward
+sharing**. The optimized array build can emit one body for repeated small,
+straight-line helpers with matching resolved code and static shapes. Each
+call supplies its own data and source sites, including captured values.
+Forward sharing additionally requires identical ordered inputs and a
+previously completed eligible call; reverse mode keeps the original uses.
+Observed CPU builds record each executed step's selected array path, even
+when several calls use the same emitted body.
+Recursive expansion reports a call chain. A program that exhausts the
+call, depth, graph-node, or CPU array specialization limit receives a
+diagnostic before execution.
 
 ## Comments and documentation
 

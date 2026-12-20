@@ -53,6 +53,28 @@ fn all_grants() -> EffectGrants {
 }
 
 #[test]
+fn clock_sample_captured_by_a_lambda_survives_timer_advance() {
+    let (_dir, entry) = fixture(
+        "\
+use std as s
+main() : () → ⟨before: Int ∥ after: Int⟩ ←
+  start ← s.time.monotonicNow()
+  elapsed ← () ↦ s.time.asNanoseconds(s.time.since(s.time.monotonicNow(), start))
+  before ← elapsed()
+  _ ← s.time.sleepUntil(s.time.after(start, s.time.seconds(1)))
+  ⟨before: before ∥ after: elapsed()⟩
+",
+    );
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let mut provider = VirtualProvider::default().with_clock(clock(42));
+    let grants = EffectGrants::default().monotonic_clock().timer();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    let (result, _) = plan.run("", false, &mut bindings).unwrap();
+    assert_eq!(result, "⟨before: 0, after: 1000000000⟩");
+}
+
+#[test]
 fn system_seed_and_time_grants_compose_without_provider_fallback() {
     let (_dir, entry) = fixture(RANDOM_CLOCK);
     let output = successful(cli(

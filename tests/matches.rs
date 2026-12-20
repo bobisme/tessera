@@ -90,6 +90,22 @@ main(value) : Result (Option Bool) Int → Int ← match value
 }
 
 #[test]
+fn a_closure_in_a_match_arm_captures_that_arms_binding() {
+    let source = "\
+type Choice ← Left(Int) | Right
+step(x) ← x + 1
+main(x) : Int → Int ←
+  match if x = 0 then Right else Left(x)
+    Left(x) →
+      add ← y ↦ step(x + y)
+      add(2)
+    Right → 7
+";
+    assert_eq!(cli(source, "10", "run").unwrap().trim(), "⟨result: 13⟩");
+    assert_eq!(cli(source, "0", "run").unwrap().trim(), "⟨result: 7⟩");
+}
+
+#[test]
 fn pattern_matrix_finds_nested_witnesses_and_combined_subsumption() {
     let prefix = "\
 type Choice ← Left(⟨flag: Bool ∥ code: Int[0..3]⟩) | Right

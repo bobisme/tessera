@@ -81,9 +81,95 @@ pub struct Tree<'a> {
     pub problems: Vec<Problem>,
 }
 
-impl Tree<'_> {
+impl<'a> Tree<'a> {
     pub fn text(&self, id: NodeId) -> &str {
         &self.source[self.nodes[id].span.clone()]
+    }
+
+    pub(crate) fn lambdas(
+        &self,
+    ) -> impl Iterator<Item = (usize, impl Iterator<Item = NodeId> + '_, NodeId)> + '_ {
+        self.nodes.iter().filter_map(|node| {
+            if node.kind != NodeKind::Lambda {
+                return None;
+            }
+            let head = node.children[0];
+            let parameters = &self.nodes[head];
+            let children = if parameters.kind == NodeKind::Name {
+                &node.children[..1]
+            } else {
+                &parameters.children
+            };
+            let parameters = children
+                .iter()
+                .copied()
+                .filter(|&id| self.nodes[id].kind == NodeKind::Name);
+            Some((node.span.start, parameters, node.children[2]))
+        })
+    }
+
+    /// Name uses with no parameter declaration inside this expression. The
+    /// execution scope resolves these to actual bindings, primitives or globals.
+    pub(crate) fn free_names(&self, id: NodeId, mut bound: Vec<&'a str>) -> Vec<&'a str> {
+        fn collect<'a>(
+            tree: &Tree<'a>,
+            id: NodeId,
+            bound: &mut Vec<&'a str>,
+            uses: &mut Vec<&'a str>,
+        ) {
+            let node = &tree.nodes[id];
+            let text = |id: NodeId| &tree.source[tree.nodes[id].span.clone()];
+            match node.kind {
+                NodeKind::Name => {
+                    let name = text(id);
+                    if !bound.contains(&name) {
+                        uses.push(name);
+                    }
+                }
+                NodeKind::Text => {
+                    let literal = text(id);
+                    for range in source::interpolations(literal) {
+                        let path = literal[range].trim_start();
+                        let name = &path[..source::name_len(path)];
+                        if !name.is_empty() && !bound.contains(&name) {
+                            uses.push(name);
+                        }
+                    }
+                }
+                NodeKind::Lambda => {
+                    let before = bound.len();
+                    let head = node.children[0];
+                    let parameters = &tree.nodes[head];
+                    if parameters.kind == NodeKind::Name {
+                        bound.push(text(head));
+                    } else {
+                        bound.extend(
+                            parameters
+                                .children
+                                .iter()
+                                .copied()
+                                .filter(|&id| tree.nodes[id].kind == NodeKind::Name)
+                                .map(text),
+                        );
+                    }
+                    collect(tree, node.children[2], bound, uses);
+                    bound.truncate(before);
+                }
+                NodeKind::Access => collect(tree, node.children[0], bound, uses),
+                NodeKind::Field => collect(tree, node.children[2], bound, uses),
+                _ => {
+                    for &child in &node.children {
+                        collect(tree, child, bound, uses);
+                    }
+                }
+            }
+        }
+
+        let mut uses = vec![];
+        collect(self, id, &mut bound, &mut uses);
+        uses.sort_unstable();
+        uses.dedup();
+        uses
     }
 
     /// Compare the structure and exact leaf text of two error-free trees.

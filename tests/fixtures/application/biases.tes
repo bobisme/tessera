@@ -1,0 +1,1 @@
+pub plusOne(x) ← x + 1

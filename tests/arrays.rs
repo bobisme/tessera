@@ -16,6 +16,95 @@ const ZERO: &str = "f : Matrix Int 3 0 → Vec Int 3\nf(x) ← x → sumAxis 1";
 const FLAT: &str = "f : Matrix Int m 3 → Vec Int _\nf(x) ← x → transpose → flatten";
 const WINDOW: &str =
     "f : Matrix Int 3 4 → Matrix Int 2 3\nf(x) ← x → sliceAxis 1 1 3 → transpose → compact";
+const UNPACK: &str = "f : Matrix Int b*c 2 → Array Int [b,c,2]\nf(x) ← x → reshape [b,_,2]";
+const EXACT: &str =
+    "f : Matrix Int n 2 × Vec Int b → Array Int [b,_,2]\nf(x,witness) ← x → reshape [b,_,2]";
+
+#[test]
+fn checked_product_and_exact_quotient_match_concrete_reshapes() {
+    let unpack = Program::parse(UNPACK).unwrap();
+    let exact = Program::parse(EXACT).unwrap();
+    for b in 0..5 {
+        for c in 0..7 {
+            let concrete = Program::parse(&format!(
+                "f : Matrix Int {} 2 → Array Int [{b},{c},2]\nf(x) ← x → reshape [{b},{c},2]",
+                b * c
+            ))
+            .unwrap();
+            let data = (1..=(b * c * 2)).collect::<Vec<i64>>();
+            let expected = concrete.reference_dims(&data, "").unwrap();
+            let dims = format!("b={b},c={c}");
+            let result = unpack.run_dims(&data, &dims);
+            assert_eq!(result, unpack.reference_dims(&data, &dims));
+            if b == 0 {
+                assert!(result.unwrap_err().contains("zero divisor"));
+                assert!(unpack.run_dims(&data, &format!("b={b}")).is_err());
+            } else {
+                assert_eq!(result.unwrap(), expected);
+                assert_eq!(unpack.run_dims(&data, &format!("b={b}")).unwrap(), expected);
+            }
+        }
+        for n in 0..12 {
+            let data = (1..=(n * 2 + b)).collect::<Vec<i64>>();
+            let dims = format!("b={b},n={n}");
+            let result = exact.run_dims(&data, &dims);
+            assert_eq!(result, exact.reference_dims(&data, &dims));
+            if b != 0 && n % b == 0 {
+                let c = n / b;
+                let concrete = Program::parse(&format!(
+                    "f : Matrix Int {n} 2 → Array Int [{b},{c},2]\nf(x) ← x → reshape [{b},{c},2]"
+                ))
+                .unwrap();
+                assert_eq!(
+                    result.unwrap(),
+                    concrete
+                        .reference_dims(&data[..(n * 2) as usize], "")
+                        .unwrap()
+                );
+            } else {
+                assert!(result.is_err(), "{dims}");
+            }
+        }
+    }
+    for (dims, message) in [
+        ("", "ambiguous shape"),
+        ("b=2,c=2", "expected 8 elements"),
+        ("b=3", "cannot satisfy dimension c"),
+        ("b=0,c=16777217", "element limit"),
+        ("b=1,b=2", "duplicate dimension"),
+        ("b*c=2", "unknown dimension"),
+    ] {
+        assert!(
+            unpack
+                .run_dims(&[1, 2, 3, 4], dims)
+                .unwrap_err()
+                .contains(message),
+            "{dims}"
+        );
+    }
+    assert!(
+        Program::parse("f : Vec Int n*n → Int\nf(x) ← sum x")
+            .unwrap()
+            .run_dims(&[1, 2, 3, 4], "")
+            .unwrap_err()
+            .contains("ambiguous shape")
+    );
+    let pack =
+        Program::parse("f : Array Int [b,c,2] → Matrix Int c*b 2\nf(x) ← x → reshape [b*c,2]")
+            .unwrap();
+    assert_eq!(pack.run_dims(&[], "b=0,c=3").unwrap(), "⟨result: []⟩");
+    assert!(
+        pack.run_dims(&[], &format!("b={},c=2", usize::MAX))
+            .is_err()
+    );
+    assert!(
+        unpack
+            .explain()
+            .contains("reshape axis 1 = c; guard: 2*b ≠ 0")
+    );
+    assert!(exact.explain().contains("2*n divisible by 2*b"));
+    assert!(pack.explain().contains("reshape 2*b*c = 2*b*c"));
+}
 
 #[test]
 #[ignore = "requires Lean 4.36.0"]
@@ -299,6 +388,10 @@ fn standalone() {
         (ZERO, "", 0),
         (FLAT, "", 6),
         (WINDOW, "", 12),
+        (UNPACK, "b=2", 12),
+        (UNPACK, "b=0,c=3", 0),
+        (UNPACK, "b=2,c=16777217", 0),
+        (EXACT, "b=2", 14),
     ]
     .iter()
     .enumerate()

@@ -427,6 +427,17 @@ Case and line breaks are preserved. Omit `--tf32` for F32 training.
 Resume with the same precision. Generation recomputes the batch with the
 prompt in the first window and padding in the other three.
 
+For other batch and context sizes, use the standalone
+[symbolic batch graph](ARRAYS.md#real-arrays-and-contractions). Build it
+with `--target cuda-tree` and supply the matching input tensors and
+`--dims` directly. The `batched.py` driver above supplies the fixed
+four-by-64 layout. To compare the symbolic CUDA executable against CPU
+on a CUDA-capable machine, run:
+
+```sh
+cargo test --offline --test batched_symbolic standalone_cuda_tree_matches_cpu -- --ignored
+```
+
 ### Execution choices
 
 - With adjacent rank-three `causalSoftmax(scores) @ values`, one block

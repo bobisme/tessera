@@ -859,6 +859,11 @@ impl Project {
                 resolved.bind(&site, public, binding)?;
             }
         }
+        let lambdas = if production.contains('↦') {
+            crate::names::LambdaScopes::new(&crate::syntax_tree::parse(&production))
+        } else {
+            crate::names::LambdaScopes::default()
+        };
         for def in &resolved.module.definitions {
             let calls = self.predicate_calls(&resolved, def)?;
             let refs = def
@@ -902,7 +907,7 @@ impl Project {
                     }
                 }
             }
-            for path in crate::names::body_references(def) {
+            for path in crate::names::body_references(def, &lambdas) {
                 if let Some(mut reference) = self.value_reference(&resolved, &path)? {
                     let target = &reference.target;
                     if (if target.module == resolved.module.file {

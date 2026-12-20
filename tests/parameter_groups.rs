@@ -61,6 +61,86 @@ fn named_blocks_bind_axes_and_execute_in_flat_argument_order() {
 }
 
 #[test]
+fn product_extents_and_sliced_reshape_match_flat_grouped_gradients() {
+    let source = "f : Matrix F32 b*c 3 × Vec F32 c → F32
+f(x,witness) ←
+  window ← x → reshape [b,_,3] → sliceAxis 2 1 3 → swapAxes 1 2
+  flat ← window → reshape [b*c,2]
+  sum (flat²)";
+    let data = (1..=18).map(|i| i as f32).collect::<Vec<_>>();
+    let witness = [0.; 3];
+    let flat_data = [&data[..], &witness].concat();
+    let grouped_input = |rows, count| {
+        record(vec![
+            field("batch", tensor(&[count], &vec![0.; count])),
+            field("weights", tensor(&[rows, 3], &data[..rows * 3])),
+        ])
+    };
+    let schema = InputGroup::Record(vec![
+        field("weights", input("x")),
+        field("batch", input("witness")),
+    ]);
+    let objective = "⟨loss: F32 ∥ dx: Matrix F32 b*c 3⟩";
+    let packed = source.replace("window → reshape", "window → compact → reshape");
+    let expected = "⟨loss: 1518, dx: [[0, 4, 6], [0, 10, 12], [0, 16, 18], [0, 22, 24], [0, 28, 30], [0, 34, 36]]⟩";
+    for source in [source, &packed] {
+        let forward = Program::parse(source).unwrap();
+        let grouped = forward.group_inputs(&schema).unwrap();
+        let gradients = grouped.gradients("result", &[&["weights"]]).unwrap();
+        let result = gradients.run_f32(&grouped_input(6, 3)).unwrap();
+        assert_eq!(result.loss, 1518.);
+        let explicit = Program::parse(
+            &source
+                .replace("→ F32\n", &format!("→ {objective}\n"))
+                .replace(
+                    "  sum (flat²)",
+                    "  loss ← sum (flat²)\n  ⟨loss: loss ∥ dx: grad(loss,x)⟩",
+                ),
+        )
+        .unwrap();
+        assert_eq!(explicit.run_f32(&flat_data, "c=3").unwrap(), expected);
+        assert!(
+            explicit
+                .inspect_f32(&flat_data, "c=3")
+                .unwrap()
+                .ends_with(expected)
+        );
+        assert_eq!(
+            result.gradients,
+            record(vec![field(
+                "weights",
+                tensor(
+                    &[6, 3],
+                    &data
+                        .iter()
+                        .enumerate()
+                        .map(|(i, x)| if i % 3 == 0 { 0. } else { x * 2. })
+                        .collect::<Vec<_>>(),
+                ),
+            )])
+        );
+        assert_eq!(
+            grouped.run_f32(&grouped_input(6, 3)).unwrap(),
+            format!("⟨result: {}⟩", result.loss)
+        );
+        assert!(
+            grouped
+                .run_f32(&grouped_input(5, 3))
+                .unwrap_err()
+                .to_string()
+                .contains("not divisible by 3")
+        );
+        assert!(
+            grouped
+                .run_f32(&grouped_input(0, 0))
+                .unwrap_err()
+                .to_string()
+                .contains("ambiguous extent")
+        );
+    }
+}
+
+#[test]
 fn rejects_invalid_schema_and_values() {
     let program = Program::parse(TWO_BLOCKS).unwrap();
     for (schema, expected) in [

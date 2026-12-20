@@ -83,6 +83,72 @@ fn propagation_is_scoped_and_keeps_checked_failure_separate() {
 }
 
 #[test]
+fn lexical_lambda_and_caller_propagate_to_their_own_boundaries() {
+    let plan = Program::parse(
+        "f : Result Int String × Result Int String → Result (Bool, Int) String
+make(r) ← () ↦ Ok(quotient(10, r?))
+f(inner, outer) ←
+  work ← make(inner)
+  done ← work()
+  value ← outer?
+  Ok((isOk(done), value))",
+    )
+    .unwrap();
+    for (raw, expected) in [
+        (r#"[{"err":"inner"},{"ok":7}]"#, "⟨result: Ok((false, 7))⟩"),
+        (r#"[{"ok":2},{"ok":7}]"#, "⟨result: Ok((true, 7))⟩"),
+        (
+            r#"[{"err":"inner"},{"err":"outer"}]"#,
+            "⟨result: Err(\"outer\")⟩",
+        ),
+    ] {
+        assert_eq!(plan.run_scalars(raw, false).unwrap().0, expected);
+    }
+    let failure = plan
+        .run_scalars(r#"[{"ok":0},{"err":"outer"}]"#, false)
+        .unwrap_err();
+    assert_eq!(failure.class, FailureClass::Arithmetic);
+    assert_eq!(failure.declaration.unwrap().line, 2);
+    assert_eq!(failure.call.unwrap().line, 5);
+
+    let plan = Program::parse(
+        "f : Result Int String × Result Int String → Result Int String
+f(first, second) ←
+  value ← first?
+  identity ← x ↦ x
+  Ok(identity(value) + second?)",
+    )
+    .unwrap();
+    assert_eq!(
+        plan.run_scalars(r#"[{"err":"first"},{"err":"second"}]"#, false)
+            .unwrap()
+            .0,
+        "⟨result: Err(\"first\")⟩"
+    );
+}
+
+#[test]
+fn a_captured_lambda_is_an_ordinary_result_callback() {
+    let plan = Program::parse(
+        "f : Result Int String × Result Int String → Result Int (Result Int String)
+f(value, captured) ←
+  mapper ← e ↦ Ok(captured?)
+  value → mapErr(mapper)",
+    )
+    .unwrap();
+    for (raw, expected) in [
+        (r#"[{"ok":4},{"err":"unused"}]"#, "⟨result: Ok(4)⟩"),
+        (
+            r#"[{"err":"source"},{"err":"captured"}]"#,
+            "⟨result: Err(Err(\"captured\"))⟩",
+        ),
+        (r#"[{"err":"source"},{"ok":3}]"#, "⟨result: Err(Ok(3))⟩"),
+    ] {
+        assert_eq!(plan.run_scalars(raw, false).unwrap().0, expected);
+    }
+}
+
+#[test]
 fn map_err_runs_only_on_error_and_lambdas_own_their_returns() {
     let plan = Program::parse(
         "f : Result Int Int × Result Int String → Result Int (Result Int String)\n\

@@ -157,9 +157,10 @@ fn observed_session_driver_fixture() {
     assert!(
         Command::new("cc")
             .args(["-shared", "-fPIC", "-std=c11"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(
-                "tests/fixtures/device-observation/driver.c",
-            ))
+            .arg(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/device-observation/driver.c",)
+            )
             .arg("-o")
             .arg(dir.path().join("libcuda.so.1"))
             .status()

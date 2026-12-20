@@ -22,12 +22,24 @@ pub struct Usage {
 
 #[derive(Clone, Copy, Default, Debug, Serialize)]
 pub struct Report {
+    pub reuse: ReuseReport,
     pub total: Usage,
     pub host: Usage,
     pub device: Usage,
     pub workspace: Usage,
     pub staging: Usage,
     pub reservation: Usage,
+}
+
+/// Decisions for same-layout unary CPU operations. Counts accumulate
+/// over all runs sharing the budget, including failed runs.
+#[derive(Clone, Copy, Default, Debug, Serialize)]
+pub struct ReuseReport {
+    pub reused: usize,
+    pub disabled: usize,
+    pub retained: usize,
+    pub shared_or_pending: usize,
+    pub incompatible_layout: usize,
 }
 
 impl Report {
@@ -56,6 +68,7 @@ impl Report {
 #[derive(Clone, Debug)]
 pub struct Budget {
     limit: usize,
+    pub(crate) reuse: bool,
     report: Rc<Cell<Report>>,
 }
 
@@ -79,6 +92,10 @@ impl Drop for Charge {
 pub struct Lease(Rc<Charge>);
 
 impl Lease {
+    pub(crate) fn exclusive(&self) -> bool {
+        Rc::strong_count(&self.0) == 1
+    }
+
     /// Transfer an existing reservation to its final domain exactly once.
     pub fn commit(&self, domain: Domain) -> Result<(), ExecutionFailure> {
         if self.0.domain.get() != Domain::Reservation || domain == Domain::Reservation {
@@ -120,8 +137,22 @@ impl Budget {
     pub fn new(limit: usize) -> Self {
         Self {
             limit,
+            reuse: false,
             report: Rc::default(),
         }
+    }
+
+    /// Allow private, last-use host arrays to be overwritten. Disabled by
+    /// default so existing callers retain their allocation failure points.
+    pub fn with_reuse(mut self) -> Self {
+        self.reuse = true;
+        self
+    }
+
+    pub(crate) fn decision(&self, record: impl FnOnce(&mut ReuseReport)) {
+        let mut report = self.report();
+        record(&mut report.reuse);
+        self.report.set(report);
     }
 
     pub fn report(&self) -> Report {

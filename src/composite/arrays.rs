@@ -102,9 +102,46 @@ struct Step {
     origin: Option<crate::SourceSpan>,
     call: Option<crate::SourceSpan>,
     reshape_axes: Vec<(String, calls::Extent)>,
+    reshape_fact: Option<products::ReshapeFact>,
     shared_forward: Option<usize>,
 }
 impl Step {
+    // Shared by the inline emitter and small reusable CPU helpers.
+    fn native_expr(
+        &self,
+        mut slot: impl FnMut(usize) -> String,
+        fast: bool,
+        path: &str,
+    ) -> Option<String> {
+        let method = match &self.op {
+            Grad(_) | Argument(_) | Reshape(_) | Transpose => return None,
+            Literal(x) => return Some(format!("Tensor::new(vec![],vec![{x:?}f64 as Scalar])")),
+            Embedding(i) => format!("embedding(&{})", slot(*i)),
+            CrossEntropy(i) => format!("row_loss(Some(&{}))", slot(*i)),
+            Causal => "row_loss(None)".into(),
+            Normalize(axis, layer) => format!("normalize_path({axis},{layer},{path})"),
+            Attention(k, v) => format!("attention_path(&{},&{},{fast},{path})", slot(*k), slot(*v)),
+            Contract(labels, out, b) => format!(
+                "contract_path({},&{labels:?},{out:?},{fast},{path})",
+                b.map_or("None".into(), |id| format!("Some(&{})", slot(id)))
+            ),
+            Swap(a, b) => format!("swap_path({a},{b},{fast},{path})"),
+            Slice(axis, start, end) => format!("slice_path({axis},{start},{end},{path})"),
+            Compact => format!("compact_path({path})"),
+            Reduce(k) => format!("reduce_path({k},{fast},{path})"),
+            Matmul(b) => format!("matmul_path(&{},{fast},{path})", slot(*b)),
+            Binary(op, b) => format!("binary_checked(&{},{op:?})", slot(*b)),
+            Unary(op) => format!("unary_checked({op:?})"),
+            Sum => format!("sum_checked_path({path})"),
+            Length => "length()".into(),
+            Flatten => {
+                let input = slot(self.src);
+                return Some(format!("{input}.reshape(vec![{input}.len()])"));
+            }
+        };
+        Some(format!("{}.{method}", slot(self.src)))
+    }
+
     fn reshape_shape<T: Element>(
         &self,
         x: &Tensor<T>,
@@ -208,11 +245,13 @@ pub(super) struct Plan {
     signature: Option<crate::SourceSpan>,
     guards: BTreeMap<usize, Vec<calls::Guard>>,
     calls: Vec<calls::Invocation>,
+    specializations: specializations::Plan,
 }
 pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(line, _, sig)| {
         let lhs = sig.split('→').next().unwrap();
         lhs.contains('×')
+            || lhs.split_whitespace().next() == Some("Vec") && lhs.contains('*')
             || matches!(lhs.split_whitespace().nth(1), Some("Real" | "F32" | "F64"))
             || source
                 .split_once("einsum")
@@ -254,14 +293,17 @@ pub(crate) fn array_inputs(input: &str) -> bool {
     })
 }
 fn axis(s: &str) -> Result<String, String> {
-    if let Ok(n) = crate::source::natural(s) {
-        volume(&[n])?;
-        return Ok(n.to_string());
-    }
-    if crate::source::identifier(s) {
-        return Ok(s.to_owned());
-    }
-    Err(format!("invalid extent '{s}'"))
+    let factors = s
+        .split('*')
+        .map(|part| axis_factor(part.trim()))
+        .collect::<Result<Vec<_>, _>>()?;
+    volume(
+        &factors
+            .iter()
+            .filter_map(|s| s.parse().ok())
+            .collect::<Vec<_>>(),
+    )?;
+    Ok(products::product(factors.iter().map(String::as_str)))
 }
 fn shape(s: &str, output: bool) -> Result<Input, String> {
     if output && matches!(s.trim(), "Int" | "Real" | "F32" | "F64") {
@@ -287,8 +329,12 @@ fn shape(s: &str, output: bool) -> Result<Input, String> {
     } else {
         Some(types::interval(el).ok_or("expected integer element type")?)
     };
+    let compact;
     let dims: Vec<_> = match kind {
-        "Vec" | "Matrix" => d.split_whitespace().collect(),
+        "Vec" | "Matrix" => {
+            compact = d.split('*').map(str::trim).collect::<Vec<_>>().join("*");
+            compact.split_whitespace().collect()
+        }
         "Array" => d
             .trim()
             .strip_prefix('[')
@@ -513,7 +559,7 @@ fn infer(
             d.clear();
         }
         Flatten => {
-            d = vec![fixed_volume(a)?.map_or_else(|| a.join("*"), |n| n.to_string())];
+            d = vec![products::product(a.iter().map(String::as_str))];
         }
         Reshape(new) => {
             for k in new.iter_mut() {
@@ -521,8 +567,14 @@ fn infer(
                     continue;
                 }
                 *k = axis(k)?;
-                if k.parse::<usize>().is_err() && !inputs.iter().any(|v| v.shape.contains(k)) {
-                    return Err(format!("unknown reshape dimension {k}"));
+                for factor in k.split('*').filter(|s| s.parse::<usize>().is_err()) {
+                    if !inputs
+                        .iter()
+                        .flat_map(|v| &v.shape)
+                        .any(|axis| axis.split('*').any(|s| s == factor))
+                    {
+                        return Err(format!("unknown reshape dimension {factor}"));
+                    }
                 }
             }
             validate(new)?;
@@ -531,31 +583,20 @@ fn infer(
                 return Err("reshape allows only one inferred axis".into());
             }
             if holes == 1 {
-                if new.iter().any(|k| k == "0") {
-                    return Err("ambiguous reshape with zero and _".into());
-                }
-                let source = fixed_volume(a)?;
-                let known = fixed_volume(new.iter().filter(|k| *k != "_"))?;
                 let pos = new.iter().position(|s| s == "_").unwrap();
-                if let (Some(total), Some(width)) = (source, known) {
-                    if !total.is_multiple_of(width) {
-                        return Err("reshape requires exact divisibility".into());
-                    }
-                    new[pos] = (total / width).to_string();
-                } else {
-                    d.clone_from(new);
-                    let divisors = new
-                        .iter()
-                        .filter(|s| *s != "_")
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    d[pos] = if divisors.is_empty() {
-                        a.join("*")
-                    } else {
-                        format!("({})/({})", a.join("*"), divisors.join("*"))
-                    };
-                    return Ok(d);
+                let divisor = new.iter().filter(|s| *s != "_").map(String::as_str);
+                let quotient = products::quotient(a, divisor)?;
+                d.clone_from(new);
+                d[pos] = quotient;
+                // A symbolic divisor must still be checked at runtime even
+                // when cancellation determines the resulting extent.
+                if fixed_volume(a)?.is_some()
+                    && fixed_volume(new.iter().filter(|s| *s != "_"))?.is_some()
+                {
+                    new.clone_from(&d);
                 }
+                validate(&d)?;
+                return Ok(d);
             }
             if let (Some(m), Some(n)) = (fixed_volume(a)?, fixed_volume(new.iter())?)
                 && m != n
@@ -1831,4 +1872,19 @@ impl Program {
             .ok_or("--dims requires an array signature")?
             .eval(xs, dims, false, true)
     }
+}
+
+mod specializations;
+
+mod products;
+
+fn axis_factor(s: &str) -> Result<String, String> {
+    if let Ok(n) = crate::source::natural(s) {
+        volume(&[n])?;
+        return Ok(n.to_string());
+    }
+    if s != "_" && crate::source::identifier(s) {
+        return Ok(s.to_owned());
+    }
+    Err(format!("invalid extent '{s}'"))
 }

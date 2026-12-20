@@ -184,6 +184,28 @@ fn interpolation_formats_public_fields_and_escaped_braces() {
 }
 
 #[test]
+fn interpolation_of_a_lexical_capture_preserves_classification() {
+    let source = "f : ⟨name: String ∥ count: Int⟩ → String
+f(record) ←
+  render ← () ↦ f\"{record.name}: {record.count}\"
+  render()";
+    let program = Program::parse(source).unwrap();
+    assert_eq!(
+        program
+            .run_scalars(r#"[{"name":"item","count":3}]"#, false)
+            .unwrap()
+            .0,
+        r#"⟨result: "item: 3"⟩"#
+    );
+    let classified = source.replace("name: String", "name: Secret String");
+    let error = describe(&classified).unwrap_err();
+    assert!(
+        error.contains("interpolation cannot disclose Secret"),
+        "{error}"
+    );
+}
+
+#[test]
 fn provider_can_return_public_data_but_inspection_and_coverage_cannot_observe_secret_slots() {
     let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/secret-data/entry.tes");
     let project = Project::load(&entry).unwrap();

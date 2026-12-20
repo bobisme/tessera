@@ -8,6 +8,31 @@ struct Slot<T> {
     lease: Lease,
 }
 
+impl<T: Element> Slot<T> {
+    fn try_overwrite(&mut self, op: &str, budget: &Budget, retained: bool) -> TensorResult<bool> {
+        if !budget.reuse {
+            budget.decision(|r| r.disabled += 1);
+        } else if retained {
+            budget.decision(|r| r.retained += 1);
+        } else if !self.lease.exclusive() {
+            budget.decision(|r| r.shared_or_pending += 1);
+        } else if self.tensor.as_slice().is_none() || self.tensor.len() != self.tensor.data.len() {
+            budget.decision(|r| r.incompatible_layout += 1);
+        } else if let Some(data) = std::sync::Arc::get_mut(&mut self.tensor.0.data) {
+            // Only the private input copy or a fresh intermediate can reach
+            // here. An error drops the entire unobservable partial result.
+            for item in data {
+                *item = Tensor::unary_element(*item, op)?;
+            }
+            budget.decision(|r| r.reused += 1);
+            return Ok(true);
+        } else {
+            budget.decision(|r| r.shared_or_pending += 1);
+        }
+        Ok(false)
+    }
+}
+
 impl Budget {
     fn buffer<T>(&self, shape: &[usize]) -> Result<(Vec<T>, Lease), ExecutionFailure> {
         self.buffer_with(shape, Vec::try_reserve_exact)
@@ -30,6 +55,25 @@ impl Budget {
         })?;
         Ok((data, lease))
     }
+}
+
+#[test]
+fn pending_transfer_or_inspection_vetoes_overwrite() {
+    let budget = Budget::new(16).with_reuse();
+    let mut value = Slot {
+        tensor: Tensor::new(vec![2], vec![-1i64, -2]).unwrap(),
+        lease: budget.acquire(Domain::Host, &[2], 8).unwrap(),
+    };
+    let pending = value.lease.clone();
+    assert!(!value.try_overwrite("abs", &budget, false).unwrap());
+    drop(pending);
+    let inspected = value.tensor.clone();
+    assert!(!value.try_overwrite("abs", &budget, false).unwrap());
+    assert_eq!(inspected.as_slice(), Some(&[-1, -2][..]));
+    drop(inspected);
+    assert!(value.try_overwrite("abs", &budget, false).unwrap());
+    assert_eq!(value.tensor.as_slice(), Some(&[1, 2][..]));
+    assert_eq!(budget.report().reuse.shared_or_pending, 2);
 }
 
 #[test]
@@ -146,20 +190,51 @@ impl Plan {
                 lease,
             })
         };
-        let mut slots = vec![input(0)?];
+        let mut last = vec![0; self.steps.len() + 1];
+        for (index, step) in self.steps.iter().enumerate() {
+            last[step.src] = index;
+            if let Binary(_, rhs) = step.op {
+                last[rhs] = index;
+            }
+            if let Some(shared) = step.shared_forward {
+                last[shared] = index;
+            }
+        }
+        for &(_, slot) in &self.outputs {
+            last[slot] = self.steps.len();
+        }
+        let first = input(0)?;
+        // Dimension guards can still refer to a moved slot's extents.
+        let mut shapes = vec![first.tensor.shape.clone()];
+        let mut slots = vec![Some(first)];
         for (index, step) in self.execution_boundaries() {
-            let extent = |slot: usize, axis: usize| slots[slot].tensor.shape[axis];
+            let extent = |slot: usize, axis: usize| shapes[slot][axis];
             self.check_guards(index, &extent)?;
             let Some(step) = step else { break };
             if let Some(slot) = step.shared_forward {
+                shapes.push(shapes[slot].clone());
                 slots.push(slots[slot].clone());
                 continue;
             }
             if let Argument(i) = step.op {
-                slots.push(input(i)?);
+                let value = input(i)?;
+                shapes.push(value.tensor.shape.clone());
+                slots.push(Some(value));
                 continue;
             }
-            let src = &slots[step.src];
+            if let Unary(op) = step.op
+                && slots[step.src]
+                    .as_mut()
+                    .unwrap()
+                    .try_overwrite(op, budget, last[step.src] != index)
+                    .map_err(|e| step.failure(e))?
+            {
+                let moved = slots[step.src].take();
+                shapes.push(shapes[step.src].clone());
+                slots.push(moved);
+                continue;
+            }
+            let src = slots[step.src].as_ref().unwrap();
             let x = &src.tensor;
             let failure = |error: TensorFailure| error.execution(step.operation());
             let next = (|| -> Result<Slot<T>, ExecutionFailure> {
@@ -177,7 +252,7 @@ impl Plan {
                             _ => unreachable!(),
                         };
                         let (shape, views) = x
-                            .broadcast_views(&slots[*b].tensor)
+                            .broadcast_views(&slots[*b].as_ref().unwrap().tensor)
                             .map_err(|e| e.execution(operation))?;
                         let (data, lease) = budget.buffer(&shape)?;
                         (
@@ -243,12 +318,13 @@ impl Plan {
                 e.message = format!("line {}: {e}", step.line);
                 e
             })?;
-            slots.push(next);
+            shapes.push(next.tensor.shape.clone());
+            slots.push(Some(next));
         }
         Ok(crate::products::render_outputs(
             &self.outputs,
             self.structured.then_some(&self.result_layout),
-            |i| slots[*i].tensor.to_string(),
+            |i| slots[*i].as_ref().unwrap().tensor.to_string(),
         ))
     }
 }

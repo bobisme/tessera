@@ -12,8 +12,8 @@
 //!   (`: Vec Real n`) and its local bindings belong to it. Its `spec` clauses
 //!   see the parameters and shape variables. A local shadows a global from the
 //!   line after its binding onward.
-//! - `∑i,j` index variables and `x ↦ …` lambda parameters live until the end
-//!   of their line or the bracket or field that contains them.
+//! - `∑i,j` index variables are local to their expression. Lambda parameters
+//!   are visible only inside their lambda body.
 //! - A `match` arm's pattern bindings live in that arm only.
 //! - `property` blocks declare their `for xs : T, …` generators.
 //!
@@ -363,8 +363,8 @@ pub fn symbols(source: &str) -> Vec<Symbol> {
 
 /// Names a reader could write at a zero-based line and byte column: every
 /// global, plus the parameters, shape variables and earlier bindings of the
-/// enclosing declaration and the lambda, index and arm names already open on
-/// the cursor's line. A later binding of a name replaces an earlier one.
+/// enclosing declaration, parameters of enclosing lambdas, and index and arm
+/// names already open on the cursor's line. A later binding replaces an earlier one.
 pub fn visible(source: &str, line: usize, col: usize) -> Vec<Symbol> {
     let lines: Vec<&str> = source.lines().collect();
     let top = |l: &str| l.starts_with(|c: char| !c.is_whitespace() && c != '#');
@@ -377,7 +377,8 @@ pub fn visible(source: &str, line: usize, col: usize) -> Vec<Symbol> {
         .unwrap_or(lines.len());
     let before = |s: &Span| s.line < line || (s.line == line && s.end <= col);
     let mut out: Vec<Symbol> = vec![];
-    for s in symbols(source) {
+    let (symbols, _, lambdas) = analyze(source, None);
+    for s in symbols {
         let d = s.declaration;
         let inside = (start..end).contains(&d.line);
         let open = match s.kind {
@@ -385,10 +386,20 @@ pub fn visible(source: &str, line: usize, col: usize) -> Vec<Symbol> {
             Kind::Shape => inside,
             Kind::Index => d.line == line && before(&d),
             Kind::Parameter => {
+                if let Some(scope) = lambdas.parameters.get(&d) {
+                    let cursor = (line, col);
+                    if cursor < scope.start || cursor >= scope.end {
+                        continue;
+                    }
+                }
                 let generator = lines
                     .get(d.line)
                     .is_some_and(|l| l.trim_start().starts_with("for "));
-                inside && (d.line == start || generator || (d.line == line && before(&d)))
+                inside
+                    && (lambdas.parameters.contains_key(&d)
+                        || d.line == start
+                        || generator
+                        || (d.line == line && before(&d)))
             }
             Kind::Binding => inside && d.line < line,
         };
@@ -448,10 +459,11 @@ fn warn_scope(
 fn analyze(
     source: &str,
     mut warnings: Option<&mut Vec<(Span, String)>>,
-) -> (Vec<Symbol>, HashSet<String>) {
+) -> (Vec<Symbol>, HashSet<String>, LambdaScopes) {
     let scanned = source::scan(source);
     let toks = lex_tokens(source, 0, 0, &scanned.tokens);
     let tree = syntax_tree::parse_scanned(source, scanned);
+    let lambdas = LambdaScopes::new(&tree);
     let blocks = blocks(&toks, &tree);
     let mut symbols: Vec<Symbol> = vec![];
     let mut globals: HashMap<&str, usize> = HashMap::new();
@@ -574,6 +586,7 @@ fn analyze(
                     &globals,
                     &mut symbols,
                     warnings.as_deref_mut(),
+                    &lambdas,
                     |l, k| {
                         free.insert(lines[l][k].text.to_owned());
                     },
@@ -582,7 +595,59 @@ fn analyze(
             Block::Import | Block::Other => {}
         }
     }
-    (symbols, free)
+    (symbols, free, lambdas)
+}
+
+#[derive(Default)]
+pub(crate) struct LambdaScopes {
+    parameters: HashMap<Span, LambdaScope>,
+}
+
+#[derive(Clone, Copy)]
+struct LambdaScope {
+    first_parameter: Span,
+    start: (usize, usize),
+    end: (usize, usize),
+}
+
+impl LambdaScopes {
+    pub(crate) fn new(tree: &Tree<'_>) -> Self {
+        let mut scopes = Self::default();
+        if !tree.source.contains('↦') {
+            return scopes;
+        }
+        let lines: Vec<_> = std::iter::once(0)
+            .chain(tree.source.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let position = |offset| {
+            let line = lines.partition_point(|&at| at <= offset) - 1;
+            (line, offset - lines[line])
+        };
+        for (_, parameters, body) in tree.lambdas() {
+            let body = &tree.nodes[body].span;
+            let (body_start, end) = (position(body.start), position(body.end));
+            let mut scope = None;
+            for param in parameters {
+                let token = &tree.nodes[param].span;
+                let (line, start) = position(token.start);
+                let param = Span {
+                    line,
+                    start,
+                    end: start + token.len(),
+                };
+                let scope = *scope.get_or_insert(param);
+                scopes.parameters.insert(
+                    param,
+                    LambdaScope {
+                        first_parameter: scope,
+                        start: body_start,
+                        end,
+                    },
+                );
+            }
+        }
+        scopes
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -620,6 +685,7 @@ fn resolve_in<'a>(
     globals: &HashMap<&'a str, usize>,
     symbols: &mut Vec<Symbol>,
     warnings: Option<&mut Vec<(Span, String)>>,
+    lambdas: &LambdaScopes,
     mut free: impl FnMut(usize, usize),
 ) {
     let first_local = symbols.len();
@@ -702,6 +768,7 @@ fn resolve_in<'a>(
     let mut matches: Vec<(usize, Option<usize>)> = vec![];
     // Arms in scope: (pattern start, pattern bindings).
     let mut arms: Vec<(Span, HashMap<&str, usize>)> = vec![];
+    let mut lambda_parameters = Vec::new();
     for (l, line) in lines.iter().enumerate().skip(body.0) {
         let from = if l == body.0 { body.1 } else { 0 };
         let Some(first) = line.get(from) else {
@@ -776,6 +843,16 @@ fn resolve_in<'a>(
         let mut lambda = None;
         for k in from..line.len() {
             let t = &line[k];
+            let at = (t.span.line, t.span.start);
+            lambda_parameters.retain(|&(_, _, end)| at < end);
+            if let Some(scope) = lambdas.parameters.get(&t.span) {
+                let s = declare(symbols, t, Kind::Parameter, false);
+                lambda_parameters.push((s, scope.start, scope.end));
+                if warnings.is_some() {
+                    nested_scopes.insert(t.span, scope.first_parameter);
+                }
+                continue;
+            }
             let prev = k.checked_sub(1).map(|p| &line[p]);
             let next = line.get(k + 1).map(|n| n.text);
             match t.text {
@@ -886,6 +963,11 @@ fn resolve_in<'a>(
                 .find(|&&(s, _)| symbols[s].name == t.text)
                 .map(|&(s, _)| s)
                 .or_else(|| {
+                    lambda_parameters.iter().rev().find_map(|&(s, begin, _)| {
+                        (begin <= at && symbols[s].name == t.text).then_some(s)
+                    })
+                })
+                .or_else(|| {
                     (!inside_index)
                         .then(|| {
                             arms.iter()
@@ -939,6 +1021,7 @@ fn closes_before_lambda(line: &[Token], open: usize) -> bool {
 /// file positions; only free base names are candidates for module lookup.
 pub(crate) fn body_references(
     def: &crate::modules::Definition,
+    lambdas: &LambdaScopes,
 ) -> Vec<Vec<crate::modules::Fragment>> {
     use crate::modules::Fragment;
     let mut locals = vec![];
@@ -991,13 +1074,20 @@ pub(crate) fn body_references(
         Mode::Body(def.inline_body_indent()),
         &params,
         &mut locals,
+        lambdas,
     )
 }
 
 pub(crate) fn test_references(
     body: &[crate::modules::Fragment],
 ) -> Vec<Vec<crate::modules::Fragment>> {
-    free_references(body, Mode::Block, &HashMap::new(), &mut vec![])
+    free_references(
+        body,
+        Mode::Block,
+        &HashMap::new(),
+        &mut vec![],
+        &LambdaScopes::default(),
+    )
 }
 
 fn free_references(
@@ -1005,6 +1095,7 @@ fn free_references(
     mode: Mode,
     params: &HashMap<&str, usize>,
     locals: &mut Vec<Symbol>,
+    lambdas: &LambdaScopes,
 ) -> Vec<Vec<crate::modules::Fragment>> {
     use crate::modules::Fragment;
     // `resolve_in` treats line zero as the declaration and the rest as bindings.
@@ -1031,7 +1122,7 @@ fn free_references(
         lines.extend(tokens);
     }
     let mut refs = vec![];
-    resolve_in(&lines, mode, params, locals, None, |l, mut k| {
+    resolve_in(&lines, mode, params, locals, None, lambdas, |l, mut k| {
         let line = &lines[l];
         if failure_classes.contains(&line[k].span) {
             return;
@@ -1155,7 +1246,7 @@ pub fn rename_with(
     options: Options,
 ) -> Result<(Symbol, String), String> {
     source::validate(new)?;
-    let (all, free) = analyze(source, None);
+    let (all, free, _) = analyze(source, None);
     let symbol = all
         .iter()
         .find(|s| s.occurrences().iter().any(|sp| sp.contains(line, col)))
@@ -1480,6 +1571,37 @@ mod tests {
         assert_eq!(kinds("v)", 0).0, Kind::Parameter);
         let v = symbol(SHAPES, "v ×", 0);
         assert_eq!(v.references.len(), 1);
+    }
+
+    #[test]
+    fn lambda_scopes_close_at_sibling_arguments_and_cross_continuations() {
+        let source = "offset(x) ← x + 1
+f(x) ←
+  (offset ↦ offset + x, offset(x))
+  x ↦ x
+    → offset
+";
+        let local = symbol(source, "offset ↦", 0);
+        let global = symbol(source, "offset(x)", 1);
+        let inner = symbol(source, "x ↦", 0);
+        assert_eq!(local.references.len(), 1);
+        assert_eq!(global.kind, Kind::Definition);
+        assert_eq!(global.references.len(), 2);
+        assert_eq!(inner.references.len(), 1);
+        let sibling = source.lines().nth(2).unwrap().rfind("offset").unwrap();
+        assert_eq!(
+            visible(source, 2, sibling)
+                .iter()
+                .find(|s| s.name == "offset")
+                .unwrap()
+                .kind,
+            Kind::Definition
+        );
+        assert!(
+            visible(source, 4, 6)
+                .iter()
+                .any(|s| s.declaration == inner.declaration)
+        );
     }
 
     #[test]

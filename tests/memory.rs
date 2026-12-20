@@ -35,6 +35,65 @@ fn aliases_and_delayed_release_charge_each_owner_once() {
 }
 
 #[test]
+fn last_use_reuses_private_payload_but_retained_states_keep_their_values() {
+    let data = [-3.; 1024];
+    for (result, body, peak, reused, retained) in [
+        ("Vec F32 n", "b", 4096, 2, 0),
+        ("⟨a: Vec F32 n ∥ b: Vec F32 n⟩", "⟨a: a ∥ b: b⟩", 8192, 1, 1),
+    ] {
+        let graph = Program::parse(&format!(
+            "f : Vec F32 n → {result}\nf(x) ←\n  a ← x → abs\n  b ← a → sign\n  {body}"
+        ))
+        .unwrap();
+        let off = Budget::new(12288);
+        let on = Budget::new(peak).with_reuse();
+        let baseline = graph.run_f32_budgeted(&data, "", &off).unwrap();
+        assert_eq!(graph.run_f32_budgeted(&data, "", &on).unwrap(), baseline);
+        assert_eq!(off.report().host.peak, 12288);
+        assert_eq!(off.report().reuse.disabled, 2);
+        assert_eq!(on.report().host.peak, peak);
+        assert_eq!(on.report().reuse.reused, reused);
+        assert_eq!(on.report().reuse.retained, retained);
+        assert_eq!(on.report().host.live, 0);
+    }
+    assert_eq!(data, [-3.; 1024]);
+}
+
+#[test]
+fn live_prefix_and_partially_failed_updates_preserve_originals() {
+    let graph = Program::parse(
+        "f : Vec Int n → ⟨prefix: Vec Int 2 ∥ y: Vec Int n⟩
+f(x) ←
+  prefix ← x → sliceAxis 0 0 2
+  y ← x → abs
+  ⟨prefix: prefix ∥ y: y⟩",
+    )
+    .unwrap();
+    let data = [-1, -2, -3];
+    let budget = Budget::new(48).with_reuse();
+    assert_eq!(
+        graph.run_int_budgeted(&data, "", &budget).unwrap(),
+        graph.run_dims(&data, "").unwrap()
+    );
+    assert_eq!(budget.report().reuse.shared_or_pending, 1);
+    assert_eq!(budget.report().host.peak, 48);
+
+    let graph = Program::parse("f : Matrix Int 1 n → Matrix Int 1 n\nf(x) ← x → abs").unwrap();
+    let before = [-3, i64::MIN];
+    let failed = Budget::new(16).with_reuse();
+    let error = graph.run_int_budgeted(&before, "", &failed).unwrap_err();
+    assert_eq!(error.class, FailureClass::Arithmetic);
+    assert_eq!(
+        error,
+        graph
+            .run_int_budgeted(&before, "", &Budget::new(32))
+            .unwrap_err()
+    );
+    assert_eq!(before, [-3, i64::MIN]);
+    assert_eq!(failed.report().total.live, 0);
+}
+
+#[test]
 fn second_f32_owner_is_refused_before_allocation() {
     let graph = Program::parse("f : Vec F32 n → Vec F32 n\nf(x) ← x → abs").unwrap();
     let xs = [-1.; 1024];

@@ -274,7 +274,11 @@ impl<'a> Parser<'a> {
         } else {
             // Bound prefix-call recursion before parsing the operand.
             self.test_charge(site.line)?;
-            self.active.push("");
+            self.active.push(ExpansionFrame {
+                code: Expansion::Named(""),
+                specialization: None,
+                site: site.clone(),
+            });
             let argument = self.atom()?;
             self.active.pop();
             vec![argument]
@@ -335,11 +339,19 @@ impl<'a> Parser<'a> {
                 "line {line}: contracted or typed function requires one Int vector"
             ));
         }
-        if self.active.contains(&name) {
+        if self
+            .active
+            .iter()
+            .any(|frame| frame.code == Expansion::Named(name))
+        {
             return Err(format!("line {line}: recursive call to {name}"));
         }
         let saved = (self.pos, std::mem::take(&mut self.names), self.implicit);
-        self.active.push(name);
+        self.active.push(ExpansionFrame {
+            code: Expansion::Named(name),
+            specialization: None,
+            site: site.clone(),
+        });
         self.pos = body;
         self.implicit = implicit.then_some(input);
         self.names

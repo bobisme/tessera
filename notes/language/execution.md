@@ -265,6 +265,22 @@ payload budget for the two-buffer example before allocating the second.
 `[2⁶²,4]` must fail checked element arithmetic. Distinguish budget denial
 from host allocation failure. Inspection should explain why reuse failed.
 
+`Budget::new(bytes).with_reuse()` lets the budgeted CPU interpreter
+overwrite a private, full, contiguous host buffer at its last unary use.
+Plain `Budget::new` keeps the allocation-by-allocation reference behavior.
+`budget.report().reuse` counts successful overwrites, disabled decisions,
+later reads (including returned fields), shared or pending owners and
+incompatible layouts. Both the payload and its accounting lease must be
+exclusive. A checked error discards the private buffer, including any
+already updated elements. This permission never extends to caller slices
+or live optimizer state. Compare `host.peak` with a fresh budget per run.
+
+For example, for 1,024 F32 values, `a ← x → abs` followed by
+`b ← a → sign` peaks at 4,096 payload bytes when returning `b`, or
+8,192 when returning both `a` and `b`. With reuse disabled both executions
+peak at 12,288. The `memory` integration tests check these byte counts
+and the values of the retained fields.
+
 The CPU host interface `Program::group_inputs` binds an `InputGroup`
 record to a checked array entry. Declare each input exactly once by its
 entry parameter name. For example, `first.weight → w1` and
