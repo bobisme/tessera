@@ -46,6 +46,8 @@ pub(super) struct Resolution {
     next: Lock,
     // Checkout boundaries follow nested local edges, including diamonds.
     checkouts: BTreeMap<PathBuf, (PathBuf, String, bool)>,
+    // Match edges through a parent revision change by their old checkout root.
+    predecessors: BTreeMap<PathBuf, String>,
     updated: bool,
 }
 
@@ -76,8 +78,18 @@ impl Resolution {
                 git: BTreeMap::new(),
             },
             checkouts: BTreeMap::new(),
+            predecessors: BTreeMap::new(),
             updated: false,
         })
+    }
+
+    fn previous_identity(&self, path: &Path) -> String {
+        if let Some((base, _, _)) = self.checkouts.get(path)
+            && let Some(id) = self.predecessors.get(base)
+        {
+            return format!("{id}/{}", path.strip_prefix(base).unwrap().display());
+        }
+        self.identity(path)
     }
 
     fn identity(&self, path: &Path) -> String {
@@ -157,11 +169,12 @@ impl Resolution {
         let update = parent == self.root
             && self.options.as_ref().and_then(|o| o.update.as_deref()) == Some(alias);
         self.updated |= update;
-        let previous = self
+        let old_key = format!("{}:{alias}", self.previous_identity(parent));
+        let old_pin = self
             .old
             .as_ref()
-            .and_then(|l| l.git.get(&key))
-            .filter(|p| p.url == url && p.selector == selector && !update);
+            .and_then(|l| l.git.get(&key).or_else(|| l.git.get(&old_key)));
+        let previous = old_pin.filter(|p| p.url == url && p.selector == selector && !update);
         if previous.is_none() && self.options.as_ref().is_none_or(|o| o.locked) {
             return Err(
                 "missing or stale tessera.lock; run tessera fetch (no fetch attempted)".into(),
@@ -244,6 +257,11 @@ impl Resolution {
             ));
         }
         let path = path.canonicalize().map_err(io)?;
+        if let Some(old) = old_pin.filter(|p| p.url == url && valid_commit(&p.commit)) {
+            self.predecessors
+                .entry(path.clone())
+                .or_insert_with(|| format!("git:{source}:{}", old.commit));
+        }
         self.checkouts.insert(
             path.clone(),
             (path.clone(), format!("git:{source}:{}", pin.commit), local),
@@ -252,12 +270,12 @@ impl Resolution {
         Ok(path)
     }
 
-    pub fn finish(mut self, packages: &BTreeMap<PathBuf, Package>) -> Result<(), String> {
+    pub fn finish(mut self, packages: &BTreeMap<PathBuf, Package>) -> Result<Vec<String>, String> {
         if self.options.as_ref().is_some_and(|o| o.update.is_some()) && !self.updated {
             return Err("update expects a direct Git dependency alias".into());
         }
         if self.next.git.is_empty() && self.old.is_none() {
-            return Ok(());
+            return Ok(vec![]);
         }
         for (path, p) in packages {
             self.next.packages.insert(
@@ -275,18 +293,43 @@ impl Resolution {
             );
         }
         if self.old.as_ref() == Some(&self.next) {
-            return Ok(());
+            return Ok(vec![]);
         }
         if self.options.as_ref().is_none_or(|o| o.locked) {
             return Err("stale tessera.lock; run tessera fetch".into());
         }
+        let mut changes = vec![];
+        let mut remaining = self.old.as_ref().map(|l| l.git.clone()).unwrap_or_default();
+        for (path, p) in packages {
+            for alias in p.dependencies.keys() {
+                let key = format!("{}:{alias}", self.identity(path));
+                let Some(pin) = self.next.git.get(&key) else {
+                    continue;
+                };
+                let old = remaining.remove(&key).or_else(|| {
+                    remaining.remove(&format!("{}:{alias}", self.previous_identity(path)))
+                });
+                let label = format!("{}:{alias}", p.name);
+                match old {
+                    None => changes.push(format!("added {label} {}", pin.commit)),
+                    Some(old) if old != *pin => {
+                        changes.push(format!("updated {label} {} -> {}", old.commit, pin.commit))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (key, pin) in remaining {
+            changes.push(format!("removed {key} {}", pin.commit));
+        }
+        changes.sort();
         let mut temp = tempfile::NamedTempFile::new_in(&self.root).map_err(io)?;
         serde_json::to_writer_pretty(&mut temp, &self.next).map_err(|e| e.to_string())?;
         writeln!(temp).map_err(io)?;
         temp.as_file().sync_all().map_err(io)?;
         temp.persist(self.root.join("tessera.lock"))
             .map_err(|e| e.to_string())?;
-        Ok(())
+        Ok(changes)
     }
 }
 

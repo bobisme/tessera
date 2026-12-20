@@ -15,6 +15,8 @@ const MANIFEST: &str = "tessera.toml";
 
 #[derive(Debug, Serialize)]
 pub struct Workspace {
+    #[serde(skip)]
+    pub lock_changes: Vec<String>,
     pub entry: PathBuf,
     pub root: PathBuf,
     pub packages: BTreeMap<PathBuf, Package>,
@@ -154,6 +156,7 @@ impl Workspace {
                 dependencies: BTreeMap::new(),
             };
             return Ok(Self {
+                lock_changes: vec![],
                 entry: path.clone(),
                 root: dir.to_owned(),
                 packages: BTreeMap::from([(dir.to_owned(), package)]),
@@ -173,8 +176,9 @@ impl Workspace {
         } else {
             source_file(root, &package.source, &path)?.ok_or("missing source file")?
         };
-        resolution.finish(&packages)?;
+        let lock_changes = resolution.finish(&packages)?;
         Ok(Self {
+            lock_changes,
             entry,
             root: root.to_owned(),
             packages,

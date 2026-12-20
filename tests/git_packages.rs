@@ -133,6 +133,67 @@ fn locked_fetch_update_and_cache_miss() {
 }
 
 #[test]
+fn update_reports_added_and_removed_edges_without_advancing_a_shared_leaf() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    let leaf = dir.path().join("leaf");
+    let edge = |name: &str, path: &Path| format!("{name}={{git='file://{}'}}", path.display());
+    package(
+        &app,
+        "app",
+        &format!("{}\n{}", edge("a", &a), edge("b", &b)),
+        "main ← sum",
+    );
+    package(&leaf, "leaf", "", "pub calc ← sum");
+    for parent in [&a, &b] {
+        package(
+            parent,
+            "wrapper",
+            &edge("common", &leaf),
+            "pub use common (calc)",
+        );
+    }
+    for repo in [&a, &b, &leaf] {
+        git(repo, &["init", "-b", "main"]);
+        commit(repo);
+    }
+    let first = git(&leaf, &["rev-parse", "HEAD"]);
+    cli(&app, &["fetch"]).unwrap();
+    fs::write(leaf.join("src/lib.tes"), "pub calc ← length").unwrap();
+    let second = commit(&leaf);
+    package(
+        &a,
+        "wrapper",
+        &format!("{}\n{}", edge("common", &leaf), edge("extra", &leaf)),
+        "pub use common (calc)",
+    );
+    commit(&a);
+    let report = cli(&app, &["update", "a"]).unwrap();
+    assert!(report.contains(&format!("added wrapper:extra {second}")));
+    let lock: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(app.join("tessera.lock")).unwrap()).unwrap();
+    let shared: Vec<_> = lock["git"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| k.ends_with(":common"))
+        .collect();
+    assert_eq!(shared.len(), 2);
+    assert!(shared.iter().all(|(_, v)| v["commit"] == first));
+    package(
+        &a,
+        "wrapper",
+        &edge("common", &leaf),
+        "pub use common (calc)",
+    );
+    commit(&a);
+    let report = cli(&app, &["update", "a"]).unwrap();
+    assert!(report.contains(&format!(":extra {second}")) && report.contains("removed "));
+}
+
+#[test]
 fn transitive_commits_and_cycles() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -148,14 +209,28 @@ fn transitive_commits_and_cycles() {
     }
     cli(&app, &["fetch"]).unwrap();
     let lock = || fs::read_to_string(app.join("tessera.lock")).unwrap();
-    let old = lock();
+    let initial = lock();
     for repo in [&a, &b] {
-        assert!(old.contains(&git(repo, &["rev-parse", "HEAD"])));
+        assert!(initial.contains(&git(repo, &["rev-parse", "HEAD"])));
     }
     assert!(cli(&app, &["modules", "."]).unwrap().lines().count() == 3);
     package(&b, "second", &edge(&a), "pub calc ← sum");
-    commit(&b);
+    let cyclic = commit(&b);
     fs::write(a.join("src/lib.tes"), "pub use dep (calc)\n").unwrap();
+    let moved = commit(&a);
+    let report = cli(&app, &["update", "dep"]).unwrap();
+    assert!(report.contains("updated app:dep") && report.contains(&moved));
+    assert!(!report.contains("updated first:dep"));
+    let old = lock();
+    assert!(!old.contains(&cyclic));
+    cli(&app, &["fetch", "--locked", "--offline"]).unwrap();
+    // A changed selector explicitly opts into the new, cyclic leaf.
+    package(
+        &a,
+        "first",
+        &format!("dep={{git='file://{}',branch='main'}}", b.display()),
+        "pub use dep (calc)",
+    );
     commit(&a);
     assert!(
         cli(&app, &["update", "dep"])

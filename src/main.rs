@@ -623,9 +623,14 @@ fn execute() -> Result<String, String> {
                 },
             )?;
             return Ok(workspace
-                .packages
-                .iter()
-                .map(|(root, p)| format!("{} {}", p.name, root.display()))
+                .lock_changes
+                .into_iter()
+                .chain(
+                    workspace
+                        .packages
+                        .iter()
+                        .map(|(root, p)| format!("{} {}", p.name, root.display())),
+                )
                 .collect::<Vec<_>>()
                 .join("\n"));
         }
