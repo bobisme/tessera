@@ -1,4 +1,101 @@
-use tessera::indexed::GapLaw;
+use tessera::indexed::{GapLaw, GapShape};
+
+#[test]
+fn all_small_signed_tariffs_recover_their_actual_changes() {
+    // Include redundant bands, opposing changes, and a long unobserved gap.
+    for mut code in 0..3usize.pow(6) {
+        let mut expected = vec![];
+        let mut previous = 0;
+        let bands = [0, 6, 7, 8, 9, 32].map(|start| {
+            let rate = (code % 3) as i64 - 1;
+            code /= 3;
+            if rate != previous {
+                expected.push((start, i128::from(rate - previous)));
+            }
+            previous = rate;
+            (start, rate)
+        });
+        let r = GapLaw::refine(
+            80,
+            |xs| Ok(charge(xs, &bands)),
+            |law| law.challenge_bands(&bands),
+        )
+        .unwrap();
+        assert_eq!(r.conjecture.unwrap().hinges(), expected, "{bands:?}");
+    }
+}
+
+fn charge(xs: &[i64], bands: &[(i64, i64)]) -> i64 {
+    let mut total = 0;
+    for (i, &x) in xs.iter().enumerate() {
+        for &y in &xs[..i] {
+            for (k, &(start, rate)) in bands.iter().enumerate() {
+                let d = (x - y).abs();
+                let end = bands.get(k + 1).map_or(d, |b| b.0.min(d));
+                total += (end - start).max(0) * rate;
+            }
+        }
+    }
+    total
+}
+
+#[test]
+fn refine_hidden_changes_without_a_horizon() {
+    for (bands, shape) in [
+        (&[(0, 1), (9000, 5)][..], GapShape::Convex),
+        (&[(0, 4), (64, 1)], GapShape::Concave),
+        (&[(0, 2), (85, 4), (86, 0), (87, 2)], GapShape::Mixed),
+        (&[(0, -2)], GapShape::Linear),
+        (&[(0, 3), (51, -1), (65, 5), (999, 0)], GapShape::Mixed),
+    ] {
+        let run = |budget| {
+            let mut seen = std::collections::HashSet::new();
+            let r = GapLaw::refine(
+                budget,
+                |xs| {
+                    assert!(seen.insert(xs.to_vec()));
+                    Ok(charge(xs, bands))
+                },
+                |law| law.challenge_bands(bands),
+            )
+            .unwrap();
+            assert_eq!(r.observations, seen.len());
+            r
+        };
+        let r = run(128);
+        assert_eq!(r.challenges.is_empty(), shape == GapShape::Linear);
+        let law = r.conjecture.unwrap();
+        assert_eq!(law.shape(), shape);
+        for d in 0..=10000 {
+            let xs = [0, d, 3, 3, -5];
+            assert_eq!(law.predict(&xs), Some(charge(&xs, bands).into()));
+        }
+        for budget in 0..r.observations {
+            let r = run(budget);
+            assert_eq!(r.observations, budget);
+            assert!(r.conjecture.is_none());
+        }
+    }
+}
+
+#[test]
+fn challenge_is_fallible_and_cannot_supply_answers() {
+    for gap in [-1, 0, 5, 100] {
+        assert!(GapLaw::refine(32, |_| Ok(0), |_| Ok(Some(gap))).is_err());
+    }
+    assert_eq!(
+        GapLaw::refine(32, |_| Ok(0), |_| Err("checker unavailable".into())).unwrap_err(),
+        "checker unavailable"
+    );
+    let r = GapLaw::refine(32, |x| Ok(i64::from(x.len() > 2)), |_| panic!()).unwrap();
+    assert!(r.conjecture.is_none() && r.witness.is_some());
+    let blind = GapLaw::refine(32, |_| Ok(0), |_| Ok(None))
+        .unwrap()
+        .conjecture
+        .unwrap();
+    assert!(blind.challenge_bands(&[(i64::MAX, 1)]).is_err());
+    assert_eq!(blind.challenge_bands(&[(9000, 5)]).unwrap(), Some(16384));
+}
 
 fn tariff(x: &[i64]) -> i128 {
     let mut score = 0;
@@ -69,11 +166,22 @@ fn prove_tariff_and_reject_a_hidden_change() {
         .unwrap()
         .conjecture
         .unwrap();
+    let bump = &[(0, 2), (85, 4), (86, 0), (87, 2)];
+    let mixed = GapLaw::refine(
+        128,
+        |xs| Ok(charge(xs, bump)),
+        |law| law.challenge_bands(bump),
+    )
+    .unwrap()
+    .conjecture
+    .unwrap();
     for (law, bands, expected) in [
         (&law, &[(0, 1), (3, 4), (17, 7)][..], true),
         (&law, &[(0, 1), (3, 4), (17, 8)], false),
         (&zero, &[], true),
         (&zero, &[(100, 1)], false),
+        (&mixed, bump, true),
+        (&mixed, &[(0, 2)], false),
     ] {
         let path = dir.path().join("Tariff.lean");
         std::fs::write(&path, law.lean_bands(bands).unwrap()).unwrap();

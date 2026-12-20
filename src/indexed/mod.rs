@@ -3,7 +3,7 @@ mod finite;
 pub use finite::{DomainPlan, Representation, WindowCosts, WindowStrategy};
 mod gaps;
 mod incremental;
-pub use gaps::{GapLaw, GapSearch};
+pub use gaps::{GapLaw, GapRefinement, GapSearch, GapShape};
 mod laws;
 pub use laws::{
     Conjecture, Experiment, ExperimentResult, Factor, FactorFamily, FactorFit, FactorIndex,

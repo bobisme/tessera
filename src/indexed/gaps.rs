@@ -1,10 +1,12 @@
-//! Observation-only discovery of convex costs on unordered integer gaps.
+//! Discovery of costs on unordered integer gaps.
 //! Independent of the indexed polynomial parser and its checked execution.
 use std::collections::BTreeMap;
+mod refine;
+pub use refine::{GapRefinement, GapShape};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GapLaw {
-    // (threshold, positive increase in discrete slope)
+    // (threshold, signed change in discrete slope)
     hinges: Vec<(i64, i128)>,
 }
 
@@ -134,13 +136,18 @@ impl GapLaw {
         &self.hinges
     }
 
+    fn validate_bands(bands: &[(i64, i64)]) -> Result<(), String> {
+        if bands.iter().any(|&(t, _)| t < 0) || bands.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err("expected strictly increasing nonnegative starts".into());
+        }
+        Ok(())
+    }
+
     /// Export a standalone Lean obligation against an independent tariff:
     /// each (start, rate) sets the absolute rate until the next start.
     /// A failed proof rejects the fit. No sampled answers enter the proof.
     pub fn lean_bands(&self, bands: &[(i64, i64)]) -> Result<String, String> {
-        if bands.iter().any(|&(t, _)| t < 0) || bands.windows(2).any(|w| w[0].0 >= w[1].0) {
-            return Err("expected strictly increasing nonnegative starts".into());
-        }
+        Self::validate_bands(bands)?;
         let sum = |parts: Vec<String>| {
             if parts.is_empty() {
                 "0".into()
@@ -161,12 +168,12 @@ impl GapLaw {
         let target = sum(self
             .hinges
             .iter()
-            .map(|(t, w)| format!("{w} * max (d - {t}) 0"))
+            .map(|(t, w)| format!("({w}) * max (d - {t}) 0"))
             .collect());
         let result = sum(self
             .hinges
             .iter()
-            .map(|(t, w)| format!("{w} * sweep ys {t} (cuts.left {t})"))
+            .map(|(t, w)| format!("({w}) * sweep ys {t} (cuts.left {t})"))
             .collect());
         let parameter = if bands.is_empty() { "_" } else { "d" };
         let (arguments, proof) = if self.hinges.is_empty() {
