@@ -88,7 +88,8 @@ impl Step {
                 return crate::catalogue::find("einsum")
                     .find(|p| p.arity == 1 + usize::from(rhs.is_some()));
             }
-            Binary(op, _) | Unary(op) => op,
+            Binary(op, _) => return crate::catalogue::find(op).find(|p| p.arity == 2),
+            Unary(op) => op,
             Sum => "sum",
             Length => "length",
         };
@@ -1013,6 +1014,9 @@ pub struct RealOutput {
 }
 impl Program {
     pub fn primitive_plan(&self) -> serde_json::Value {
+        if let Some(plan) = &self.scalars {
+            return self.graph.slot_catalogue(|i, _| plan.primitive(i));
+        }
         match &self.arrays {
             None => self.graph.primitive_plan(),
             Some(plan) => self.graph.slot_catalogue(|i, _| plan.steps[i].primitive()),

@@ -314,6 +314,13 @@ impl Plan {
 impl Program {
     /// Report the first ineligible operation before generating any target code.
     fn check_primitive_target(&self, target: &str) -> Result<(), crate::ExecutionFailure> {
+        if self.scalar_inputs() {
+            return Err(crate::ExecutionFailure::unsupported_target(
+                "build",
+                target,
+                "scalar entries require --target cpu",
+            ));
+        }
         for (i, node) in self.graph.nodes.iter().enumerate() {
             let primitive = match &self.arrays {
                 Some(plan) => plan.steps[i].primitive(),

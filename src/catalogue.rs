@@ -68,6 +68,16 @@ macro_rules! entry {
 // index expression of einsum is static syntax, not an operand.
 #[rustfmt::skip]
 pub static PRIMITIVES: &[Primitive] = &[
+    entry!("true", [], &[], "() → Bool", "scalar", NA, "no inputs", &[], "Boolean true.", CPU, None),
+    entry!("false", [], &[], "() → Bool", "scalar", NA, "no inputs", &[], "Boolean false.", CPU, None),
+    entry!("not", ["value"], &[], "Bool → Bool", "scalar", NA, "requires an argument", &[], "Boolean negation; no truthiness.", CPU, None),
+    entry!("negate", ["value"], &["-","−"], "numeric → numeric", "scalar", NA, "requires an argument", &["arithmetic"], "Signed minimum overflows.", CPU, None),
+    entry!("equality", ["left","right"], &["=","≠"], "(T, T) → Bool", "scalar", NA, "requires two arguments", &[], "Compare like scalar kinds; ≠ inverts the result.", CPU, None),
+    entry!("quotient", ["numerator","denominator"], &[], "(Int, Int) → Int", "scalar", NA, "requires two arguments", &["arithmetic"], "Truncate toward zero. Zero divisor and signed minimum divided by -1 fail.", CPU, None),
+    entry!("toByte", ["value"], &[], "numeric → Byte", "scalar", NA, "requires an argument", &["arithmetic"], "Require an integer in 0..255.", CPU, None),
+    entry!("toInt", ["value"], &[], "numeric → Int", "scalar", NA, "requires an argument", &["arithmetic"], "Require an integral result within the specified or signed 64-bit range.", CPU, None),
+    entry!("toReal", ["value"], &[], "numeric → Real", "scalar", NA, "requires an argument", &[], "Convert to finite binary64 with rounding.", CPU, None),
+    entry!("toF32", ["value"], &[], "numeric → F32", "scalar", NA, "requires an argument", &["arithmetic"], "Round to binary32; reject nonfinite results.", CPU, None),
     entry!("frequencies", ["xs"], &["⊕⧻"], "Int[] → Counts", "one pair per distinct key", FIRST, "no pairs", &[], "Counts sum to the input length.", CPU, Some(|| Op::Frequencies)),
     entry!("keysByCount", ["direction","counts"], &["⍏","⍖"], "(asc | desc, Counts) → Int[]", "one key per pair", FIRST, "[]", &[], "Stable by count; ⍏ asc, ⍖ desc.", CPU, None),
     entry!("take", ["k","xs"], &["↑"], "(Nat, Int[]) → Int[]", "k", ORDER, "[] for k=0; otherwise fails", &["bounds"], "Requires k ≤ length(xs).", CPU, None),

@@ -1120,6 +1120,9 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         let linked = program_source(path, only.as_deref(), requested, json_failure)?;
         let program =
             tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+        if program.scalar_inputs() {
+            return Err("--dims requires an array signature".into());
+        }
         if program.real_inputs() {
             return real_input(
                 &program,
@@ -1240,6 +1243,25 @@ fn execute_source(
             ("plan", Some("--ptx")) => Ok(mixed.ptx(false)?),
             ("plan", Some("--ptx-tree")) => Ok(mixed.ptx(true)?),
             ("plan", Some("--lean")) => Ok(tessera::composite::Program::algebra(&[mixed])?),
+            (cmd @ ("run" | "inspect"), _) if mixed.scalar_inputs() => {
+                let file = arg.unwrap_or("-");
+                let raw = if file == "-" {
+                    io::read_to_string(io::stdin())
+                } else {
+                    fs::read_to_string(file)
+                }
+                .map_err(|e| format!("input {file}: {e}"))?;
+                let (output, warnings) = mixed
+                    .run_scalars(&raw, cmd == "inspect")
+                    .map_err(|e| linked.execution_failure(e))?;
+                for warning in warnings {
+                    eprintln!(
+                        "{}",
+                        linked.diagnostic(warning.replacen(":", ": warning:", 1))
+                    );
+                }
+                Ok(output)
+            }
             (cmd @ ("run" | "inspect"), _) if mixed.real_inputs() => {
                 real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect")
                     .map_err(|failure| linked.execution_failure(failure))

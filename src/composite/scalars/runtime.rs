@@ -1,0 +1,234 @@
+//! Scalar operations shared by the evaluator and standalone Rust kernels.
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Int(Option<(i64, i64)>),
+    Real,
+    F32,
+    Bool,
+    Unit,
+}
+
+impl Kind {
+    pub(super) const INT: Self = Self::Int(None);
+    pub(super) const BYTE: Self = Self::Int(Some((0, 255)));
+
+    pub(super) fn integer(self) -> bool {
+        matches!(self, Self::Int(_))
+    }
+
+    pub(super) fn numeric(self) -> bool {
+        self.integer() || matches!(self, Self::Real | Self::F32)
+    }
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::INT => f.write_str("Int"),
+            Self::BYTE => f.write_str("Byte"),
+            Self::Int(Some((lo, hi))) => write!(f, "Int[{lo}..{hi}]"),
+            Self::Real => f.write_str("Real"),
+            Self::F32 => f.write_str("F32"),
+            Self::Bool => f.write_str("Bool"),
+            Self::Unit => f.write_str("Unit"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Scalar {
+    Int(i64),
+    Real(f64),
+    F32(f32),
+    Bool(bool),
+    Unit,
+}
+
+impl fmt::Display for Scalar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Int(x) => x.fmt(f),
+            Self::Real(x) => x.fmt(f),
+            Self::F32(x) => x.fmt(f),
+            Self::Bool(x) => x.fmt(f),
+            Self::Unit => f.write_str("()"),
+        }
+    }
+}
+
+fn finite_real(x: f64) -> Result<Scalar, String> {
+    if x.is_finite() {
+        Ok(Scalar::Real(x))
+    } else {
+        Err("non-finite Real value".into())
+    }
+}
+
+fn finite_f32(x: f32) -> Result<Scalar, String> {
+    if x.is_finite() {
+        Ok(Scalar::F32(x))
+    } else {
+        Err("non-finite F32 value".into())
+    }
+}
+
+pub(super) fn input(kind: Kind, word: &str) -> Result<Scalar, String> {
+    let expected = || format!("expected {kind}, got '{word}'");
+    match kind {
+        Kind::Int(range) => {
+            let value = word.parse::<i64>().map_err(|_| expected())?;
+            if let Some((lo, hi)) = range
+                && !(lo..=hi).contains(&value)
+            {
+                return Err(expected());
+            }
+            Ok(Scalar::Int(value))
+        }
+        Kind::Real => finite_real(word.parse().map_err(|_| expected())?),
+        Kind::F32 => finite_f32(word.parse().map_err(|_| expected())?),
+        Kind::Bool => word
+            .parse::<bool>()
+            .map(Scalar::Bool)
+            .map_err(|_| expected()),
+        Kind::Unit if word == "()" => Ok(Scalar::Unit),
+        Kind::Unit => Err(expected()),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Unary {
+    Neg,
+    Not,
+    ToInt,
+    ToByte,
+    ToRange(i64, i64),
+    ToReal,
+    ToF32,
+}
+
+impl Unary {
+    pub(super) fn apply(self, value: Scalar) -> Result<Scalar, String> {
+        use Scalar::*;
+        match (self, value) {
+            (Self::Neg, Int(x)) => x.checked_neg().map(Int).ok_or_else(overflow),
+            (Self::Neg, Real(x)) => Ok(Real(-x)),
+            (Self::Neg, F32(x)) => Ok(F32(-x)),
+            (Self::Not, Bool(x)) => Ok(Bool(!x)),
+            (Self::ToInt, Int(x)) => Ok(Int(x)),
+            (Self::ToInt, Real(x)) => float_to_int(x).map(Int),
+            (Self::ToInt, F32(x)) => float_to_int(f64::from(x)).map(Int),
+            (Self::ToByte, _) => Self::ToRange(0, 255).apply(value),
+            (Self::ToRange(lo, hi), _) => {
+                let Int(x) = Self::ToInt.apply(value)? else {
+                    unreachable!()
+                };
+                if (lo..=hi).contains(&x) {
+                    Ok(Int(x))
+                } else if (lo, hi) == (0, 255) {
+                    Err("value outside Byte range 0..255".into())
+                } else {
+                    Err(format!("value outside Int range {lo}..{hi}"))
+                }
+            }
+            (Self::ToReal, Int(x)) => Ok(Real(x as f64)),
+            (Self::ToReal, Real(x)) => Ok(Real(x)),
+            (Self::ToReal, F32(x)) => Ok(Real(f64::from(x))),
+            (Self::ToF32, Int(x)) => Ok(F32(x as f32)),
+            (Self::ToF32, Real(x)) => finite_f32(x as f32),
+            (Self::ToF32, F32(x)) => Ok(F32(x)),
+            _ => unreachable!("checked scalar operand"),
+        }
+    }
+}
+
+fn float_to_int(x: f64) -> Result<i64, String> {
+    // i64::MAX rounds up to 2^63 as f64. Use an exclusive upper bound.
+    let bound = -(i64::MIN as f64);
+    if !(-bound..bound).contains(&x) || x.trunc() != x {
+        return Err("expected an integral value in Int range".into());
+    }
+    Ok(x as i64)
+}
+
+fn overflow() -> String {
+    "integer overflow".into()
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Binary {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Quotient,
+    Equal,
+    Unequal,
+}
+
+impl Binary {
+    pub(super) fn apply(
+        self,
+        left: Scalar,
+        right: Scalar,
+        result: Kind,
+        mut warning: impl FnMut(i64),
+    ) -> Result<Scalar, String> {
+        use Scalar::*;
+        match self {
+            Self::Equal => return Ok(Bool(left == right)),
+            Self::Unequal => return Ok(Bool(left != right)),
+            _ => {}
+        }
+        let zero = || "division by zero".into();
+        match (result, left, right) {
+            (Kind::INT, Int(x), Int(y)) => match self {
+                Self::Add => x.checked_add(y),
+                Self::Sub => x.checked_sub(y),
+                Self::Mul => x.checked_mul(y),
+                Self::Quotient if y == 0 => return Err(zero()),
+                Self::Quotient => x.checked_div(y),
+                _ => unreachable!("integer result"),
+            }
+            .map(Int)
+            .ok_or_else(overflow),
+            (Kind::F32, F32(x), F32(y)) => finite_f32(match self {
+                Self::Add => x + y,
+                Self::Sub => x - y,
+                Self::Mul => x * y,
+                Self::Div if y == 0.0 => return Err(zero()),
+                Self::Div => x / y,
+                _ => unreachable!("F32 result"),
+            }),
+            (Kind::Real, _, _) => {
+                let mut real = |v| match v {
+                    Real(x) => x,
+                    Int(x) => {
+                        if x.unsigned_abs() > 1_u64 << 53 {
+                            warning(x);
+                        }
+                        x as f64
+                    }
+                    _ => unreachable!("Real arithmetic operands"),
+                };
+                let (x, y) = (real(left), real(right));
+                finite_real(match self {
+                    Self::Add => x + y,
+                    Self::Sub => x - y,
+                    Self::Mul => x * y,
+                    Self::Div if y == 0.0 => return Err(zero()),
+                    Self::Div => x / y,
+                    _ => unreachable!("Real result"),
+                })
+            }
+            _ => unreachable!("checked scalar operands"),
+        }
+    }
+}
+
+pub(super) fn warn(line: usize, value: i64) -> String {
+    format!(
+        "line {line}: Int {value} may lose precision when converted implicitly to Real (magnitude above 2^53)"
+    )
+}

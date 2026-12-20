@@ -22,6 +22,10 @@ fn documented_examples() {
         "⟨rows: [10, 26], power: 204⟩"
     );
     assert_eq!(
+        snippets.next().unwrap().run(&[255]).unwrap(),
+        "⟨result: 256⟩"
+    );
+    assert_eq!(
         snippets.next().unwrap().run(&[1, 2, 3]).unwrap(),
         "⟨fourth: [1, 16, 81], meanSquared: 4⟩"
     );

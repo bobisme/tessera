@@ -381,6 +381,14 @@ impl Project {
         let entry = start.module.clone();
         let vector = main.vector_signature()?.is_some();
         let array_signature = !main.signature.is_empty() && !vector;
+        let scalar_signature = crate::composite::scalars::signature(
+            main.signature
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .trim_start_matches(':'),
+        );
         for target in reachable.iter() {
             let def = self
                 .definition(target)
@@ -402,7 +410,9 @@ impl Project {
                     loc()
                 ));
             }
-            if def.parameters.as_ref().is_some_and(Vec::is_empty) {
+            if def.parameters.as_ref().is_some_and(Vec::is_empty)
+                && !(scalar_signature && target == &start)
+            {
                 return Err(format!(
                     "{}: nullary execution is unsupported; main() takes no implicit input",
                     loc()

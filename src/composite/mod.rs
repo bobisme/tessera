@@ -17,6 +17,7 @@ pub use specialize::NativePlan;
 mod prefix;
 mod queries;
 mod recurrence;
+pub(crate) mod scalars;
 mod schedule;
 pub(crate) mod stages;
 mod stream;
@@ -32,14 +33,25 @@ pub struct Program {
     schedule: Schedule,
     input: types::Input,
     arrays: Option<arrays::Plan>,
+    scalars: Option<scalars::Plan>,
+}
+
+fn scalar_arguments(xs: &[i64]) -> String {
+    xs.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Program {
     /// Exact-integer identities only. Each field quantifies over the vector
     /// at its own source slot, independently of upstream transformations.
     pub fn algebra(programs: &[Self]) -> Result<String, String> {
-        if programs.iter().any(|p| p.arrays.is_some()) {
-            return Err("array graph certification is not supported".into());
+        if programs
+            .iter()
+            .any(|p| p.arrays.is_some() || p.scalars.is_some())
+        {
+            return Err("array and scalar graph certification is not supported".into());
         }
         let fields =
             indexed::Program::combine(programs.iter().flat_map(|p| &p.graph.nodes).filter_map(
@@ -84,9 +96,14 @@ impl Program {
             "-- Integer identities only. No certificate for the composite graph or executable.\n{lean}"
         ))
     }
-    /// Slot types of an array program, in slot order.
-    pub(crate) fn array_labels(&self) -> Option<(Vec<String>, &Graph)> {
-        Some((self.arrays.as_ref()?.labels(), &self.graph))
+    /// Slot types of an array or scalar program, in slot order.
+    pub(crate) fn typed_labels(&self) -> Option<(Vec<String>, &Graph)> {
+        let labels = if let Some(p) = &self.scalars {
+            p.labels()
+        } else {
+            self.arrays.as_ref()?.labels()
+        };
+        Some((labels, &self.graph))
     }
     pub fn uses_extensions(source: &str) -> bool {
         let source = &crate::modules::production_source(source);
@@ -120,6 +137,19 @@ impl Program {
         trials: usize,
     ) -> Result<Self, String> {
         let source = &crate::source::strip(&crate::modules::production_source(source))?;
+        if scalars::recognized(source) {
+            let (graph, scalars) = scalars::Plan::parse(source)?;
+            return Ok(Self {
+                circuit: None,
+                regions: None,
+                recurrences: None,
+                schedule: Schedule::new(&graph),
+                graph,
+                input: types::Input::default(),
+                arrays: None,
+                scalars: Some(scalars),
+            });
+        }
         if arrays::recognized(source) {
             let (graph, arrays) = arrays::Plan::parse(source)?;
             let schedule = Schedule::new(&graph);
@@ -131,6 +161,7 @@ impl Program {
                 schedule,
                 input: types::Input::default(),
                 arrays: Some(arrays),
+                scalars: None,
             });
         }
         let (graph, input) = types::parse(source)?;
@@ -143,9 +174,13 @@ impl Program {
             schedule,
             input,
             arrays: None,
+            scalars: None,
         })
     }
     pub fn reference(&self, xs: &[i64]) -> Result<String, String> {
+        if self.scalars.is_some() {
+            return self.run(xs);
+        }
         if let Some(p) = &self.arrays {
             return p.eval(xs, "", false, false);
         }
@@ -155,6 +190,9 @@ impl Program {
             .map(|slots| self.render(&slots))
     }
     pub fn inspect(&self, xs: &[i64]) -> Result<String, String> {
+        if self.scalars.is_some() {
+            return self.run_with_failure(xs, true).map_err(|e| e.to_string());
+        }
         if let Some(p) = &self.arrays {
             return p.eval(xs, "", false, true);
         }
@@ -174,11 +212,33 @@ impl Program {
         self.evaluate(xs, None)
     }
 
+    pub fn scalar_inputs(&self) -> bool {
+        self.scalars.is_some()
+    }
+
+    /// Run a scalar entry on whitespace-delimited arguments and return its
+    /// output and numeric precision warnings.
+    pub fn run_scalars(
+        &self,
+        raw: &str,
+        inspect: bool,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.scalars
+            .as_ref()
+            .ok_or("expected scalar signature")?
+            .run(raw, inspect)
+    }
+
     pub fn run_with_failure(
         &self,
         xs: &[i64],
         inspect: bool,
     ) -> Result<String, crate::ExecutionFailure> {
+        if let Some(p) = &self.scalars {
+            return p
+                .run(&scalar_arguments(xs), inspect)
+                .map(|(output, _)| output);
+        }
         if !inspect {
             return self.evaluate_checked(xs, None);
         }
@@ -198,6 +258,9 @@ impl Program {
         })
     }
     pub fn explain(&self) -> String {
+        if let Some(p) = &self.scalars {
+            return p.describe();
+        }
         if let Some(p) = &self.arrays {
             return p.describe(true);
         }
@@ -274,6 +337,11 @@ impl Program {
         xs: &[i64],
         cache: Option<&Cache>,
     ) -> Result<String, crate::ExecutionFailure> {
+        if let Some(p) = &self.scalars {
+            return p
+                .run(&scalar_arguments(xs), false)
+                .map(|(output, _)| output);
+        }
         if self.arrays.is_some() {
             return self.run_dims_with_failure(xs, "", false);
         }

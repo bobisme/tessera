@@ -10,7 +10,7 @@ pub(crate) struct Input {
     pub range: Option<(i64, i64)>,
 }
 pub(crate) fn interval(el: &str) -> Option<(i64, i64)> {
-    if el == "UInt8" {
+    if matches!(el, "Byte" | "UInt8") {
         return Some((0, 255));
     }
     let (lo, hi) = el
@@ -466,35 +466,36 @@ pub(crate) fn domain(g: &Graph, input: Input) -> Option<(usize, i128, i128, Stri
 pub fn bindings(source: &str) -> Result<Vec<(String, usize, String)>, String> {
     let program;
     let parsed;
-    let (labels, g): (Vec<String>, &Graph) = if composite::arrays::recognized(source) {
-        program = composite::Program::parse(source)?;
-        program.array_labels().ok_or("missing array plan")?
-    } else {
-        let (g, input) = if composite::Program::uses_extensions(source) {
-            parse(source)?
+    let (labels, g): (Vec<String>, &Graph) =
+        if composite::arrays::recognized(source) || composite::scalars::recognized(source) {
+            program = composite::Program::parse(source)?;
+            program.typed_labels().ok_or("missing typed plan")?
         } else {
-            (crate::parse(source)?, Input::default())
+            let (g, input) = if composite::Program::uses_extensions(source) {
+                parse(source)?
+            } else {
+                (crate::parse(source)?, Input::default())
+            };
+            let report = infer(&g, input)?;
+            let labels = report
+                .slots
+                .iter()
+                .map(|s| {
+                    // Element bounds use the language's own Int[lo..hi], leaving
+                    // out a side that is the full i64 range.
+                    let label = s.label();
+                    let bounds = match s.range {
+                        None | Some((i64::MIN, i64::MAX)) => return label,
+                        Some((i64::MIN, h)) => format!("Int[..{h}]"),
+                        Some((l, i64::MAX)) => format!("Int[{l}..]"),
+                        Some((l, h)) => format!("Int[{l}..{h}]"),
+                    };
+                    label.replacen("Int", &bounds, 1)
+                })
+                .collect();
+            parsed = g;
+            (labels, &parsed)
         };
-        let report = infer(&g, input)?;
-        let labels = report
-            .slots
-            .iter()
-            .map(|s| {
-                // Element bounds use the language's own Int[lo..hi], leaving
-                // out a side that is the full i64 range.
-                let label = s.label();
-                let bounds = match s.range {
-                    None | Some((i64::MIN, i64::MAX)) => return label,
-                    Some((i64::MIN, h)) => format!("Int[..{h}]"),
-                    Some((l, i64::MAX)) => format!("Int[{l}..]"),
-                    Some((l, h)) => format!("Int[{l}..{h}]"),
-                };
-                label.replacen("Int", &bounds, 1)
-            })
-            .collect();
-        parsed = g;
-        (labels, &parsed)
-    };
     // Lengths such as `positive(%0)` refer to slots; name them where the
     // source does.
     let named = |label: &str| {
@@ -576,7 +577,7 @@ fn slot(g: &Graph, id: usize, depth: usize) -> String {
 /// with the one-based source line of the operation it guards. Slots are
 /// spelled by source names or expressions, as in `division by length xs`.
 pub fn failure_sites(source: &str) -> Result<Vec<(usize, String)>, String> {
-    if composite::arrays::recognized(source) {
+    if composite::arrays::recognized(source) || composite::scalars::recognized(source) {
         return Ok(vec![]);
     }
     let (g, input) = if composite::Program::uses_extensions(source) {
@@ -606,6 +607,9 @@ pub fn failure_sites(source: &str) -> Result<Vec<(usize, String)>, String> {
 }
 
 pub fn describe(source: &str) -> Result<String, String> {
+    if composite::scalars::recognized(source) {
+        return Ok(composite::Program::parse(source)?.explain());
+    }
     if composite::arrays::recognized(source) {
         return composite::Program::parse(source)?.array_types();
     }

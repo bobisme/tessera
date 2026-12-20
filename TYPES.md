@@ -50,15 +50,47 @@ queries and generated `kernel`. Each range counts as a fresh input.
 | Position | Syntax |
 | --- | --- |
 | Input | `Vec I n` or `Vec I 8`, where `I` is an integer type |
-| Integer | `Int`, `UInt8`, `Int[-12..12]` (inclusive, no spaces) |
+| Integer | `Int`, `Byte` (also `UInt8`), `Int[-12..12]` (inclusive, no spaces) |
 | Output | An integer type, `Real`, `Counts`, `Vec T D`, or an ordered record |
 | Output vector | `T` is an integer type or `Real`. `D` is a fixed length, `n` for the symbolic input length, an inferred length expression or `_` for any length |
 | Record | `⟨name: type ∥ other: type⟩`, in output order |
 
-Integers use checked i64 arithmetic. `UInt8` abbreviates `Int[0..255]`.
+Integers use checked i64 arithmetic. `Byte` and `UInt8` abbreviate `Int[0..255]`.
 These refinements restrict the accepted values; storage remains i64.
 Real operations produce finite f64 values. `Counts` is the ordered
 frequency table. Scalar expressions still appear as `⟨result: …⟩` at runtime.
+
+### Scalar entries
+
+An entry can declare scalar arguments separated by `×`, or `()` for no
+arguments. Scalar types are `Bool`, `Unit`, the integer types above, `Real`
+(also `F64`), and `F32`. `run`, `inspect`, and a CPU executable built with
+`build` read one whitespace-separated value per argument, in signature
+order. Supply `true` or `false` for `Bool` and `()` for a `Unit` argument.
+`not` requires `Bool`; `=` and `≠` compare values of the same kind.
+
+```tessera
+inc : Byte → Int
+inc(x) ← x + 1
+```
+
+Input `255` produces `256`: arithmetic widens integer refinements to `Int`.
+Use `toByte(x)` or `toInt[lo..hi](x)` to narrow with a range check.
+`toInt(x)` also accepts a floating-point value when it is integral and fits
+in `Int`. `toReal(x)` and `toF32(x)` explicitly convert numeric values to
+floating point, rounding to the target precision and rejecting overflow.
+
+`/` and `÷` on integers return `Real`. `quotient(a,b)` returns the integer
+quotient rounded toward zero. Division by zero, signed integer overflow
+and non-finite floating results fail. Arithmetic on `F32` stays in `F32`;
+mixing it with a typed `Int` or `Real` requires an explicit conversion. An
+unbound literal can take its `F32` type from the other operand or the result
+annotation. `Int` mixed with `Real` converts to binary64 and warns when the
+implicitly converted integer's magnitude exceeds 2⁵³.
+
+For scalar entries, `plan --rust` exports a standalone Rust kernel with
+`kernel(&str)` and `kernel_with_warnings(&str)` taking the same textual
+arguments as the CLI.
 
 ## How inference works
 

@@ -1,3 +1,4 @@
+use super::composite::scalars::{ScalarOp, Unary};
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 #[cfg(test)]
@@ -23,6 +24,8 @@ struct Parser<'a> {
     function: Option<(&'a str, &'a str)>,
     arrays: Option<usize>,
     array_ops: Vec<ArrayOp>,
+    scalars: Option<usize>,
+    scalar_ops: Vec<ScalarOp>,
 }
 
 pub(crate) struct Call<'a> {
@@ -45,7 +48,7 @@ pub(crate) fn lower(
     composite: bool,
     calls: Option<&mut Vec<ModuleCall>>,
 ) -> Result<Graph, String> {
-    Ok(lower_with_calls(source, composite, None, calls)?.0)
+    Ok(lower_with_calls(source, composite, None, None, calls)?.graph)
 }
 
 pub(crate) fn lower_graph(
@@ -53,15 +56,22 @@ pub(crate) fn lower_graph(
     composite: bool,
     arrays: Option<usize>,
 ) -> Result<(Graph, Vec<ArrayOp>), String> {
-    lower_with_calls(source, composite, arrays, None)
+    let parser = lower_with_calls(source, composite, arrays, None, None)?;
+    Ok((parser.graph, parser.array_ops))
 }
 
-fn lower_with_calls(
-    source: &str,
+pub(crate) fn lower_scalars(source: &str, arity: usize) -> Result<(Graph, Vec<ScalarOp>), String> {
+    let parser = lower_with_calls(source, true, None, Some(arity), None)?;
+    Ok((parser.graph, parser.scalar_ops))
+}
+
+fn lower_with_calls<'a>(
+    source: &'a str,
     composite: bool,
     arrays: Option<usize>,
+    scalars: Option<usize>,
     calls: Option<&mut Vec<ModuleCall>>,
-) -> Result<(Graph, Vec<ArrayOp>), String> {
+) -> Result<Parser<'a>, String> {
     let scanned = source::runtime_tokens(source)?;
     let mut remaining = scanned.as_slice();
     let mut tokens = Vec::with_capacity(scanned.len());
@@ -114,10 +124,12 @@ fn lower_with_calls(
         function: None,
         arrays,
         array_ops: vec![],
+        scalars,
+        scalar_ops: vec![],
     }
     .program()?;
-    let mut graph = parser.graph;
-    graph.set_source_spans(source);
+    let mut parser = parser;
+    parser.graph.set_source_spans(source);
     if let Some(calls) = calls {
         calls.extend(parser.sites.iter().map(|site| ModuleCall {
             name: site.name.to_string(),
@@ -136,16 +148,24 @@ fn lower_with_calls(
                 .or_insert_with(Vec::new)
                 .push((line, clause));
         } else {
-            graph.add_clause(line, text)?;
+            parser.graph.add_clause(line, text)?;
         }
     }
     if !scoped.is_empty() {
-        graph.check_helpers(scoped, parser.sites)?;
+        parser
+            .graph
+            .check_helpers(scoped, std::mem::take(&mut parser.sites))?;
     }
-    Ok((graph, parser.array_ops))
+    Ok(parser)
 }
 
 impl<'a> Parser<'a> {
+    fn scalar(&mut self, src: usize, op: ScalarOp, span: SourceSpan) -> Result<usize, String> {
+        let i = self.scalar_ops.len();
+        self.scalar_ops.push(op);
+        self.push_at(src, Op::Stage(Stage::Array(i)), span)
+    }
+
     fn array(&mut self, a: usize, op: ArrayOp, line: usize) -> Result<usize, String> {
         let i = self.array_ops.len();
         self.array_ops.push(op);
@@ -158,6 +178,27 @@ impl<'a> Parser<'a> {
             source::natural(n).map_err(|_| format!("line {line}: expected zero-based axis"))?;
         self.pos += 1;
         Ok(axis)
+    }
+
+    fn int_bound(&mut self) -> Result<i64, String> {
+        let negative = self.eat("-") || self.eat("−");
+        let (word, line) = self.current();
+        let bound = source::signed_int(&format!("{}{word}", if negative { "-" } else { "" }))
+            .map_err(|e| format!("line {line}: expected Int bound: {e}"))?;
+        self.pos += 1;
+        Ok(bound)
+    }
+
+    fn range_conversion(&mut self) -> Result<Unary, String> {
+        let line = self.current().1;
+        let lo = self.int_bound()?;
+        self.expect("..")?;
+        let hi = self.int_bound()?;
+        self.expect("]")?;
+        if lo > hi {
+            return Err(format!("line {line}: expected Int[lo..hi] with lo ≤ hi"));
+        }
+        Ok(Unary::ToRange(lo, hi))
     }
     fn current(&self) -> (&'a str, usize) {
         self.tokens[self.pos]
@@ -206,7 +247,23 @@ impl<'a> Parser<'a> {
     fn atom(&mut self) -> Result<usize, String> {
         let start = self.pos;
         let (name, line) = self.current();
-        let mut id = if self.arrays.is_some()
+        let numeric = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
+        let mut id = if self.scalars.is_some()
+            && (numeric(name)
+                || (matches!(name, "-" | "−")
+                    && self.tokens.get(start + 1).is_some_and(|t| numeric(t.0))
+                    && self.tokens.get(start + 2).is_none_or(|t| t.0 != "²")))
+        {
+            let negative = self.eat("-") || self.eat("−");
+            let word = self.current().0;
+            self.pos += 1;
+            let literal =
+                ScalarOp::literal(word, negative).map_err(|e| format!("line {line}: {e}"))?;
+            self.scalar(0, literal, self.token_span(start))?
+        } else if self.scalars.is_some() && matches!(name, "true" | "false") {
+            self.pos += 1;
+            self.scalar(0, ScalarOp::boolean(name == "true"), self.token_span(start))?
+        } else if self.arrays.is_some()
             && (matches!(name, "-" | "−") || name.starts_with(|c: char| c.is_ascii_digit()))
         {
             let negative = self.eat("-") || self.eat("−");
@@ -248,13 +305,30 @@ impl<'a> Parser<'a> {
                 self.token_span(start),
             )?
         } else if self.eat("(") {
-            let id = self.pipeline()?;
-            self.expect(")")?;
-            id
+            if self.scalars.is_some() && self.eat(")") {
+                self.scalar(0, ScalarOp::unit(), self.token_span(start))?
+            } else {
+                let id = self.pipeline()?;
+                self.expect(")")?;
+                id
+            }
         } else {
             self.name()?;
             if let Some(&id) = self.names.get(name) {
                 id
+            } else if self.scalars.is_some() && name == "toInt" && self.eat("[") {
+                let op = self.range_conversion()?;
+                self.expect("(")?;
+                let input = self.pipeline()?;
+                self.expect(")")?;
+                self.scalar(input, ScalarOp::Unary(op), self.token_span(start))?
+            } else if self.scalars.is_some() && name == "quotient" {
+                self.expect("(")?;
+                let left = self.pipeline()?;
+                self.expect(",")?;
+                let right = self.pipeline()?;
+                self.expect(")")?;
+                self.scalar(left, ScalarOp::quotient(right), self.token_span(start))?
             } else if self.arrays.is_some() && name == "grad" && self.eat("(") {
                 let loss = self.pipeline()?;
                 self.expect(",")?;
@@ -323,7 +397,11 @@ impl<'a> Parser<'a> {
                 *self.products[name]
                     .get(key)
                     .ok_or_else(|| format!("line {line}: {name} has no field {key}"))?
-            } else if self.composite && name == "getOr" && !self.defs.contains_key(name) {
+            } else if self.composite
+                && self.scalars.is_none()
+                && name == "getOr"
+                && !self.defs.contains_key(name)
+            {
                 self.expect("(")?;
                 let var = self.name()?;
                 let opt = *self
@@ -340,6 +418,7 @@ impl<'a> Parser<'a> {
                 }
                 opt.unwrap_or(fallback)
             } else if primitive(name).is_some()
+                || (self.scalars.is_some() && Unary::named(name).is_some())
                 || self.defs.contains_key(name)
                 || self.function.is_some_and(|(param, _)| name == param)
             {
@@ -372,7 +451,21 @@ impl<'a> Parser<'a> {
     }
 
     fn arithmetic(&mut self, min: u8) -> Result<usize, String> {
-        let mut id = self.atom()?;
+        let start = self.pos;
+        let unary_minus = self.scalars.is_some()
+            && matches!(self.current().0, "-" | "−")
+            && (!self
+                .tokens
+                .get(start + 1)
+                .is_some_and(|t| t.0.starts_with(|c: char| c.is_ascii_digit()))
+                || self.tokens.get(start + 2).is_some_and(|t| t.0 == "²"));
+        let mut id = if unary_minus {
+            self.pos += 1;
+            let arg = self.arithmetic(3)?;
+            self.scalar(arg, ScalarOp::Unary(Unary::Neg), self.token_span(start))?
+        } else {
+            self.atom()?
+        };
         loop {
             let (token, line) = self.current();
             if self.arrays.is_some() && token == "@" && min <= 2 {
@@ -405,10 +498,22 @@ impl<'a> Parser<'a> {
 
     fn pipeline(&mut self) -> Result<usize, String> {
         let mut id = self.arithmetic(1)?;
+        if self.scalars.is_some() && matches!(self.current().0, "=" | "≠") {
+            let equal = self.current().0 == "=";
+            let span = self.token_span(self.pos);
+            self.pos += 1;
+            let rhs = self.arithmetic(1)?;
+            id = self.scalar(id, ScalarOp::equality(rhs, equal), span)?;
+        }
         while self.eat("→") {
             let start = self.pos;
             let line = self.current().1;
             let op = match self.name()? {
+                "toInt" if self.scalars.is_some() && self.eat("[") => {
+                    let op = self.range_conversion()?;
+                    id = self.scalar(id, ScalarOp::Unary(op), self.token_span(start))?;
+                    continue;
+                }
                 name @ ("exp" | "sqrt" | "softmax" | "layerNorm") if self.arrays.is_some() => {
                     let op = match name {
                         "exp" => ArrayOp::Unary("exp"),
@@ -588,6 +693,11 @@ impl<'a> Parser<'a> {
     fn call(&mut self, name: &'a str, arg: usize, site: SourceSpan) -> Result<usize, String> {
         let line = site.line;
         let name = self.resolve(name);
+        if self.scalars.is_some()
+            && let Some(op) = Unary::named(name)
+        {
+            return self.scalar(arg, ScalarOp::Unary(op), site);
+        }
         if let Some(op) = primitive(name) {
             return self.push_at(arg, op, site);
         }
@@ -673,7 +783,9 @@ impl<'a> Parser<'a> {
             let line = self.current().1;
             let name = self.name()?;
             let mut params = vec![];
-            let param = if self.eat("(") {
+            let has_parens = self.eat("(");
+            let nullary = has_parens && self.scalars.is_some() && self.eat(")");
+            let param = if has_parens && !nullary {
                 let mut p = self.name()?;
                 while self.composite && self.eat(",") {
                     params.push(p);
@@ -681,7 +793,13 @@ impl<'a> Parser<'a> {
                     if params.contains(&value) {
                         return Err(format!("line {line}: duplicate parameter {value}"));
                     }
-                    if params.len() >= if self.arrays.is_some() { 64 } else { 8 } {
+                    if params.len()
+                        >= if self.arrays.or(self.scalars).is_some() {
+                            64
+                        } else {
+                            8
+                        }
+                    {
                         return Err(format!("line {line}: too many parameters"));
                     }
                     p = value;
@@ -708,6 +826,9 @@ impl<'a> Parser<'a> {
             if end + 1 == self.tokens.len() {
                 break (name, param, params, line);
             }
+            if nullary {
+                return Err(format!("line {line}: nullary helpers are unsupported"));
+            }
             if params.len() > 1 {
                 return Err(format!(
                     "line {line}: helper expects at most two parameters"
@@ -719,9 +840,14 @@ impl<'a> Parser<'a> {
             self.pos = end + 1;
         };
         self.active.push(entry);
-        if let Some(arity) = self.arrays {
+        if let Some(arity) = self.arrays.or(self.scalars) {
             if arity != usize::from(param.is_some()) + params.len() {
-                return Err(format!("array signature requires {arity} arguments"));
+                let kind = if self.scalars.is_some() {
+                    "scalar"
+                } else {
+                    "array"
+                };
+                return Err(format!("{kind} signature requires {arity} arguments"));
             }
             if !params.is_empty() {
                 let line = self.current().1;
@@ -729,7 +855,11 @@ impl<'a> Parser<'a> {
                 for (i, p) in params.into_iter().enumerate() {
                     self.names.insert(p, slot);
                     self.graph.names.push((p.into(), header, slot));
-                    slot = self.array(0, ArrayOp::Argument(i + 1), line)?;
+                    slot = if self.scalars.is_some() {
+                        self.scalar(0, ScalarOp::Argument(i + 1), self.token_span(self.pos))?
+                    } else {
+                        self.array(0, ArrayOp::Argument(i + 1), line)?
+                    };
                 }
                 if let Some(p) = param {
                     self.graph.names.push((p.into(), header, slot));
@@ -771,6 +901,8 @@ impl<'a> Parser<'a> {
     fn bind(&mut self, param: Option<&'a str>, arg: usize) -> Result<(), String> {
         self.implicit = if let Some(p) = param {
             self.names.insert(p, arg);
+            None
+        } else if self.scalars == Some(0) && self.active.len() == 1 {
             None
         } else {
             Some(arg)

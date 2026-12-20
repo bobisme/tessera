@@ -17,6 +17,9 @@ impl Program {
     }
 
     pub fn train(batch: &[(&Program, &[i64])]) -> Result<Vec<NativePlan>, String> {
+        if batch.iter().any(|(p, _)| p.scalar_inputs()) {
+            return Err("training does not support scalar signatures".into());
+        }
         if batch.iter().any(|(p, _)| p.real_inputs()) {
             return Err("training requires integer inputs".into());
         }
