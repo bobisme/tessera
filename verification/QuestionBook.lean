@@ -306,6 +306,98 @@ theorem delayed_refute {S : Type} {step : S → S → S → Prop} {base : S → 
   · omega
   · exact (all _ _ pivot).elim l h
 
+-- With at least two intact adjacent layers, a cut between them
+-- supplies w single flips. Answer to retain the larger intact side.
+theorem intact_layers {S : Type} {step : S → S → S → Prop}
+    {base span : S → Nat} {w : Nat}
+    (cut : ∀ s, 2 ≤ span s → w ≤ base s)
+    (live : ∀ s, 2 ≤ span s → ∃ a b, step s a b)
+    (split : ∀ s a b, step s a b → span s / 2 ≤ max (span a) (span b))
+    (r : Nat) (s : S) (large : 2^(r+1) ≤ span s) :
+    Delayed step base r s (w+r) := by
+  induction r generalizing s with
+  | zero => exact cut s (by simpa using large)
+  | succ r ih =>
+    rw [Nat.pow_succ] at large
+    have pos : 1 ≤ 2^(r+1) := Nat.one_le_pow _ _ (by decide)
+    rw [Delayed]
+    refine Or.inr ⟨live s (by omega), ?_⟩
+    intro a b h
+    have := split s a b h
+    rw [show w + (r+1) - 1 = w+r by omega]
+    by_cases ha : 2^(r+1) ≤ span a
+    · exact Or.inl (ih a ha)
+    · exact Or.inr (ih b (by omega))
+
+-- If no residual cut can supply more than w flips, fewer rounds
+-- cannot give the same bound.
+theorem delayed_limit {S : Type} {step : S → S → S → Prop}
+    {base : S → Nat} {w : Nat} (cap : ∀ s, base s ≤ w)
+    {r s k} (h : Delayed step base r s k) : k ≤ w + r := by
+  induction r generalizing s k with
+  | zero => exact Nat.le_trans h (cap s)
+  | succ r ih =>
+    rw [Delayed] at h
+    rcases h with small | ⟨⟨a,b,e⟩,all⟩
+    · have := cap s; omega
+    · rcases all a b e with l | u
+      · have := ih l; omega
+      · have := ih u; omega
+
+-- After the representative cut, all layers except its neighbors
+-- are fixed by a representative strictly above or below them.
+theorem outside_cut (bit : Nat → Nat → Bool) (width : Nat → Nat) (n cut : Nat)
+    (hc : cut ≤ n) (pos : ∀ i, i < n → 0 < width i)
+    (ordered : ∀ i j a b, i < j → j < n → a < width i → b < width j →
+      bit i a = true → bit j b = true)
+    (reps : ∀ i, i < n → (bit i 0 = true ↔ cut ≤ i))
+    (i a : Nat) (hi : i < n) (ha : a < width i) :
+    (i+1 < cut → bit i a = false) ∧ (cut < i → bit i a = true) := by
+  constructor
+  · intro h
+    cases e : bit i a with
+    | false => rfl
+    | true =>
+      have := (reps (i+1) (by omega)).mp
+        (ordered i (i+1) a 0 (by omega) (by omega) ha (pos _ (by omega)) e)
+      omega
+  · intro h
+    exact ordered cut i 0 a h hi (pos cut (by omega)) ha ((reps cut (by omega)).mpr (by omega))
+
+-- The representative search has n+1 possible cuts. Its fuel plus
+-- the two adjacent widths minus their representatives matches the
+-- intact-layer lower bound. A missing edge layer costs zero.
+theorem alternating_budget (n r w a b cut : Nat) (upper : n < 2^(r+2))
+    (hc : cut ≤ n) (widths : (a-1) + (b-1) ≤ w-2) (two : 2 ≤ w) :
+    locate (fun m => (m+1)/2) (r+2) (n+1) cut = cut ∧
+    (r+2) + (a-1) + (b-1) ≤ w+r := by
+  constructor
+  · exact locate_exact (half_checked (n+1)) _ _ _ (by omega) (by omega) (by omega)
+  · omega
+
+theorem alternating_lower {S : Type} {step : S → S → S → Prop} {done : S → Prop}
+    {base span : S → Nat} {w : Nat}
+    (terminal : ∀ s a b, step s a b → ¬done s)
+    (sound : ∀ s d, Solves done step s d → base s ≤ d)
+    (cut : ∀ s, 2 ≤ span s → w ≤ base s)
+    (cap : ∀ s, base s ≤ w)
+    (live : ∀ s, 2 ≤ span s → ∃ a b, step s a b)
+    (split : ∀ s a b, step s a b → span s / 2 ≤ max (span a) (span b))
+    (r : Nat) (s : S) (large : 2^(r+1) ≤ span s) :
+    (∀ d, Solves done step s d → w+r ≤ d) ∧
+    (∀ q, Delayed step base q s (w+r) → r ≤ q) := by
+  constructor
+  · intro d tree
+    exact delayed_sound terminal sound (intact_layers cut live split r s large) tree
+  · intro q proof
+    have := delayed_limit cap proof
+    omega
+
+#print axioms alternating_budget
+#print axioms alternating_lower
+#print axioms intact_layers
+#print axioms delayed_limit
+#print axioms outside_cut
 #print axioms delayed_sound
 #print axioms delayed_refute
 #print axioms conditional_lower

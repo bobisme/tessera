@@ -3,8 +3,8 @@ use super::{Choice, Optima};
 use std::collections::{BTreeMap, BTreeSet};
 mod book;
 pub use book::{
-    Boundary, CutChallenge, CutFormula, LayerInterview, QuestionBook, QuestionTree, Replay,
-    Separator,
+    AlternatingInterview, Boundary, CutChallenge, CutFormula, LayerInterview, QuestionBook,
+    QuestionTree, Replay, Separator,
 };
 
 #[derive(Debug, Clone)]

@@ -60,3 +60,72 @@ commitment given a valid base bound, and the rule for refuting a shorter
 proof. Rust handles order extraction, symmetry, and the dynamic program.
 [Tests](../../tests/bounds_interview.rs) compare every reported round and
 replay all schedules for the 247 connected layer layouts of size 2 through 8.
+
+## A closed form for alternating widths
+
+When the layer widths repeat `a, b, a, b, …` (including `a = b`), the
+complete order admits a direct strategy beyond the 64-component table.
+For `n ≥ 2` layers, let `w = a + b` and `r = floor(log₂ n) − 1`.
+
+* The optimal worst case is **`w + r` questions**.
+* The minimum delay before committing to a single-flip witness is **`r` rounds**.
+
+Run `cargo run --release --example alternating_questions`. The
+[example](../../examples/alternating_questions.rs) compares the strategy with
+the table at 7, 8 and 9 layers. At 4,096 layers of alternating widths 2
+and 5 it replays 18 questions on 14,336 readings. The counts refer to
+questions, not elapsed time.
+
+### Why the bounds meet
+
+Choose one representative per layer and normalize each value relative to
+its own low endpoint. The representatives form a sorted bit sequence.
+Binary search finds the number of leading zeroes in at most `r + 2`
+questions because there are `n + 1 ≤ 2^(r+2)` possible cuts.
+Every layer before the last zero representative must be entirely low;
+every layer after the first one representative must be entirely high.
+The two layers beside the cut have at most `w − 2` other readings. At an
+endpoint only one layer needs checking. If any remaining member of the
+lower layer is high, skip the upper layer. This gives the upper bound.
+
+For the lower bound, maintain a contiguous interval of untouched layers.
+If a question falls inside the interval, answer low to preserve the
+strictly higher side or high to preserve the strictly lower side, choosing
+the larger side. For a question outside, preserve the whole interval.
+Starting with at least `2^(r+1)` layers leaves at least two untouched
+adjacent layers after `r` answers. Put the cut between them. Each of
+their `w` readings can flip individually while preserving every past
+answer. Identifying this schedule takes at least `r + w` questions.
+
+Conversely, remaining unknowns always occupy an interval of layers with
+possibly reduced endpoint widths: an answer removes a prefix or suffix
+and one reading. Thus no remaining single schedule can supply more than
+`w` flips. A proof with `q` adaptive rounds can force at most `q + w`
+questions, so `r` rounds are necessary in this proof system.
+
+### Using the shortcut
+
+```rust
+if let Some(plan) = book.alternating(&set, block)? {
+    plan.verify(&set, block)?;
+    let mut answers = Vec::new();
+    while let Some((index, values)) = plan.next(&answers)? {
+        answers.push(ask_user(index, values)?);
+    }
+}
+```
+
+The [recognizer](../../src/bounds/conflict/weighted/optima/interview/book/alternating.rs)
+groups movable binary components by removing all current minima at once.
+Each newly exposed component must have a direct comparison from every
+member of the preceding layer. Duplicate edges count once, and longer
+links cannot replace missing adjacent comparisons. Varying edit questions,
+missing comparisons and nonalternating widths return `None`. The caller
+can still use the existing planners. `verify` reruns recognition and
+compares representatives and low endpoints.
+
+Lean checks representative localization, the budget arithmetic and the
+abstract interval argument (`outside_cut`, `alternating_budget`,
+`alternating_lower`). The latter assumes the span, cut and base-bound
+properties described above. Graph recognition, those properties for the
+Rust representation, and replay remain outside the Lean proof.

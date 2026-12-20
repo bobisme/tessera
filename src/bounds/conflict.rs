@@ -6,8 +6,9 @@ mod repair;
 pub use repair::Repair;
 mod weighted;
 pub use weighted::{
-    Allowance, Boundary, Choice, CutChallenge, CutFormula, DecisionBlock, Interview,
-    LayerInterview, Optima, QuestionBook, QuestionTree, Replay, Separator, WeightedRepair,
+    Allowance, AlternatingInterview, Boundary, Choice, CutChallenge, CutFormula, DecisionBlock,
+    Interview, LayerInterview, Optima, QuestionBook, QuestionTree, Replay, Separator,
+    WeightedRepair,
 };
 
 /// Zero-based indices in the original rules or output array.

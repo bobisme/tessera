@@ -2,7 +2,9 @@
 //! question count is evidence about the target.
 use super::{Choice, DecisionBlock, Interview, Optima, components};
 use std::collections::BTreeSet;
+mod alternating;
 mod branching;
+pub use alternating::AlternatingInterview;
 pub use branching::{Boundary, CutChallenge, CutFormula, LayerInterview, QuestionTree, Separator};
 use branching::{Mode, Order};
 

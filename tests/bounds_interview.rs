@@ -601,6 +601,28 @@ fn delayed_bounds_match_explicit_schedules() {
                 .unwrap();
             let plan = book.layered(&set, 0, 1000).unwrap().unwrap();
             plan.verify(&set, 0).unwrap();
+            let mut widths = vec![0; level(n - 1) as usize + 1];
+            for i in 0..n {
+                widths[level(i) as usize] += 1;
+            }
+            let fast = book.alternating(&set, 0).unwrap();
+            assert_eq!(fast.is_some(), widths.windows(3).all(|w| w[0] == w[2]));
+            if let Some(fast) = fast {
+                fast.verify(&set, 0).unwrap();
+                assert_eq!((fast.rounds(), fast.depth()), (plan.rounds(), plan.depth()));
+                let mut paths = std::collections::BTreeSet::new();
+                let mut worst = 0;
+                for x in &rows {
+                    let mut answers = vec![];
+                    while let Some((i, v)) = fast.next(&answers).unwrap() {
+                        assert_eq!(v, [-4, -3]);
+                        answers.push(v[(x >> i) & 1]);
+                    }
+                    worst = worst.max(answers.len());
+                    assert!(paths.insert(answers));
+                }
+                assert_eq!(worst, fast.depth());
+            }
             let mut cache = BTreeMap::new();
             for (r, &d) in plan.bounds_by_round().iter().enumerate() {
                 assert_eq!(d, oracle(&rows, n, r, &mut cache));
@@ -623,6 +645,107 @@ fn delayed_bounds_match_explicit_schedules() {
             if n <= 6 {
                 assert_eq!(depth(&rows, n, &mut BTreeMap::new()), plan.depth());
             }
+        }
+    }
+}
+
+#[test]
+fn alternating_large_orders_and_offset_windows() {
+    for count in [7usize, 8, 9, 31, 32, 33, 4096] {
+        let mut first = 0;
+        let mut end = 0;
+        let mut rules = vec![];
+        for k in 0..count {
+            let next = end + if k % 2 == 0 { 2 } else { 5 };
+            for j in end..next {
+                rules.push(Difference {
+                    from: Input(0),
+                    to: Output(j),
+                    min: j as i64,
+                    max: j as i64 + 1,
+                });
+                for i in first..end {
+                    let offset = (j - i) as i64;
+                    rules.push(Difference {
+                        from: Output(i),
+                        to: Output(j),
+                        min: offset,
+                        max: offset + 1,
+                    });
+                }
+            }
+            (first, end) = (end, next);
+        }
+        let p = BoundsPlan::compile(1, end, &rules).unwrap();
+        let set = p
+            .weighted_repair(&[-1], &[])
+            .unwrap()
+            .optima(&p, &[-1], &[])
+            .unwrap()
+            .unwrap();
+        let book = QuestionBook::default();
+        let plan = book.alternating(&set, 0).unwrap().unwrap();
+        assert_eq!(plan.layer_count(), count);
+        if end <= 64 {
+            let exact = book.layered(&set, 0, 100_000).unwrap().unwrap();
+            assert_eq!(
+                (exact.depth(), exact.rounds()),
+                (plan.depth(), plan.rounds())
+            );
+        } else {
+            assert!(book.layered(&set, 0, 100_000).unwrap().is_none());
+        }
+        let mut answers = vec![];
+        while let Some((i, v)) = plan.next(&answers).unwrap() {
+            assert_eq!(v, [i as i64 - 1, i as i64]);
+            answers.push(v[usize::from(i >= 2)]);
+        }
+        assert_eq!(answers.len(), plan.depth());
+        if count == 4096 {
+            assert_eq!((plan.depth(), plan.rounds()), (18, 11));
+        }
+    }
+}
+
+#[test]
+fn alternating_rejects_missing_edges_even_with_duplicates() {
+    let book = QuestionBook::default();
+    let mut edges = vec![
+        (0, 2),
+        (0, 2),
+        (1, 2),
+        (1, 3),
+        (0, 4),
+        (1, 5),
+        (2, 4),
+        (2, 5),
+        (3, 4),
+        (3, 5),
+    ];
+    for complete in [false, true] {
+        if complete {
+            edges.push((0, 3));
+        }
+        let p = binary(6, &edges);
+        let set = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        let fast = book.alternating(&set, 0).unwrap();
+        assert_eq!(fast.is_some(), complete);
+        if let Some(plan) = fast {
+            assert_eq!(plan.depth(), 4);
+            assert!(plan.next(&[2]).is_err());
+            assert!(plan.next(&[0; 5]).is_err());
+            let shifted = p
+                .weighted_repair(&[1], &[])
+                .unwrap()
+                .optima(&p, &[1], &[])
+                .unwrap()
+                .unwrap();
+            assert!(plan.verify(&shifted, 0).is_err());
         }
     }
 }
