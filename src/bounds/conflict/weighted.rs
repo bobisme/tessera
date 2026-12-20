@@ -5,6 +5,8 @@ use super::{
 };
 use crate::bounds::BoundsProgram;
 use std::fmt::Write;
+mod optima;
+pub use optima::{Choice, Optima};
 
 /// Only explicitly listed sides may change. Prices are positive and
 /// linear in the number of integer units relaxed.
@@ -76,6 +78,35 @@ impl Network {
         Ok(Self { full, edges, hard })
     }
 
+    fn residual(
+        &self,
+        policy: &[Allowance],
+        flow: &[u128],
+        mut visit: impl FnMut(Edge, usize, bool, Option<u128>),
+    ) {
+        for (id, &edge) in self.edges.iter().enumerate() {
+            let cap = id
+                .checked_sub(self.hard)
+                .map(|j| u128::from(policy[j].unit_cost));
+            if cap.is_none_or(|c| flow[id] < c) {
+                visit(edge, id, true, cap.map(|c| c - flow[id]));
+            }
+            if flow[id] > 0 {
+                visit(
+                    Edge {
+                        from: edge.to,
+                        to: edge.from,
+                        weight: -edge.weight,
+                        source: edge.source,
+                    },
+                    id,
+                    false,
+                    Some(flow[id]),
+                );
+            }
+        }
+    }
+
     fn optimize(&self, p: &Problem<'_>, policy: &[Allowance]) -> Result<WeightedRepair, String> {
         let mut flow = vec![0u128; self.edges.len()];
         // Rule out an unbounded dual before cancellation: a negative
@@ -90,26 +121,10 @@ impl Network {
         loop {
             residual.clear();
             origins.clear();
-            for (id, &edge) in self.edges.iter().enumerate() {
-                let capacity = if id < self.hard {
-                    None
-                } else {
-                    Some(u128::from(policy[id - self.hard].unit_cost))
-                };
-                if capacity.is_none_or(|c| flow[id] < c) {
-                    residual.push(edge);
-                    origins.push((id, true, capacity.map(|c| c - flow[id])));
-                }
-                if flow[id] > 0 {
-                    residual.push(Edge {
-                        from: edge.to,
-                        to: edge.from,
-                        weight: -edge.weight,
-                        source: edge.source,
-                    });
-                    origins.push((id, false, Some(flow[id])));
-                }
-            }
+            self.residual(policy, &flow, |edge, id, forward, capacity| {
+                residual.push(edge);
+                origins.push((id, forward, capacity));
+            });
             match relax(p.outputs + 1, &residual)? {
                 Relaxation::Cycle(ids) => {
                     // Cancel a whole bottleneck at once. Reverse arcs can

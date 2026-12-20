@@ -13,6 +13,8 @@ The [example](../../examples/weighted_repair.rs) assigns a price per minute and 
 
 The schedule `[4, 8]` costs **16**. Raising the first deadline's price from 4 to 8 makes `[2, 6]` optimal at cost 18. At price 5, all three schedules `[2, 6]`, `[3, 7]` and `[4, 8]` tie.
 
+See [exploring all equally cheap repairs](optima.md) to distinguish necessary changes from choices.
+
 ```sh
 set -o pipefail
 cargo run -q --example weighted_repair | mise x lean@4.36.0 -- lean -DwarningAsError=true --stdin

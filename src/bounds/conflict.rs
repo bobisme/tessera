@@ -5,7 +5,7 @@ use std::fmt::Write;
 mod repair;
 pub use repair::Repair;
 mod weighted;
-pub use weighted::{Allowance, WeightedRepair};
+pub use weighted::{Allowance, Choice, Optima, WeightedRepair};
 
 /// Zero-based indices in the original rules or output array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
