@@ -12,10 +12,19 @@ relay(h, v) ← v → apply(h)";
 
 #[test]
 fn documented_examples() {
-    let mut snippets = include_str!("../TYPES.md")
+    let mut blocks = include_str!("../TYPES.md")
         .split("```tessera\n")
         .skip(1)
-        .map(|s| Program::parse(s.split("```").next().unwrap()).unwrap());
+        .map(|s| s.split("```").next().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    fs::write(&path, blocks.next().unwrap()).unwrap();
+    let linked = tessera::modules::Project::interface(&path)
+        .unwrap()
+        .link()
+        .unwrap();
+    assert!(linked.source.contains("Vec Int 256"));
+    let mut snippets = blocks.map(|s| Program::parse(s).unwrap());
     let report = snippets.next().unwrap();
     assert_eq!(
         report.run(&[1, 2, 3, 4, 5, 6, 7, 8]).unwrap(),

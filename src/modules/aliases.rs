@@ -66,6 +66,8 @@ impl Project {
             return Err("structural type alias nesting is too deep".into());
         }
         let resolved = &self.files[file];
+        let evaluated = self.expand_extents(file, part)?;
+        let part = evaluated.as_ref().unwrap_or(part);
         let mut expanded = String::new();
         let mut cursor = 0;
         for path in type_paths(part) {

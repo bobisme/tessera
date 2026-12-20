@@ -15,6 +15,29 @@ of integers and computes a real mean. Tessera reports `n > 0`, a checked
 integer reduction and a finite division. An empty input still fails at
 runtime. The type describes a **successful** result.
 
+## Required constant extents
+
+In a module signature, `extent(...)` computes a fixed integer dimension
+before lowering. For example:
+
+```tessera
+twice(x) : Int → Int ← x × 2
+pub main(xs) : Vec Int extent(iterate(2, 64, twice)) → Int ← length xs
+```
+
+This requires 256 elements, as does `extent(4 × 64)`. Use `exactDiv(12, 3)`
+for an exact quotient. `/` and `÷` return real numbers and cannot supply an
+extent. The evaluator accepts closed checked `Int` arithmetic, immutable
+bindings and pure integer helpers without contracts. `iterate(count, initial,
+step)` requires a positive count and a unary helper. It has no host providers.
+Unknown dimensions remain unknown even in `0 × n`.
+
+Each expression has a 65,536 step and cumulative expression-byte limit and
+48 levels of nesting. `Project::required_extent` accepts a smaller step
+budget and an explicit 32- or 64-bit target width. Its cache key includes
+the evaluator version, target, limits and source snapshots of called
+definitions. The CLI uses its native pointer width.
+
 ## Specify a boundary
 
 Put an optional signature for the final function on the first nonblank line.

@@ -3,6 +3,7 @@
 pub mod api_diff;
 mod completions;
 pub use completions::{CompletionAnalysis, CompletionStatus, CompletionWitness, HoleChoice};
+pub mod constants;
 mod contracts;
 pub use contracts::{ContractBinding, ContractReference};
 pub mod doc_tests;

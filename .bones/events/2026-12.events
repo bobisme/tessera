@@ -2389,3 +2389,6 @@
 1797791674943707	tessera-dni	itc:AQ		item.move	bn-1gb	{"state":"doing"}	blake3:GNKR22cInJWztNm1l0GzTssy87cBRNHX5olHjvevFig
 1797791674956685	tessera-dni	itc:AQ		item.assign	bn-1gb	{"action":"assign","agent":"tessera-dni"}	blake3:383Zg2npX24PguPbhegqGvGQypi4jDTASbmMuC2HNso
 1797792004097097	tessera-dni	itc:AQ		item.move	bn-1gb	{"reason":"Learned p >= s after a fourth counterexample, Lean checked transfer and rejected a false fit. Checked witnesses and pivot bounds on 1024 five-bit graphs; 63 targeted release tests passed.","state":"done"}	blake3:ErxZF6P4L40ApnWfPabQYDqVqFcstIG7tbAoxhTJurE
+1797791772961294	tessera-i5b	itc:AQ		item.move	bn-3hw7	{"state":"doing"}	blake3:7-tjECi6tPShcLDAvPubWfGma_NOY5KMAhe3ZcUPZCY
+1797791772965435	tessera-i5b	itc:AQ		item.assign	bn-3hw7	{"action":"assign","agent":"tessera-i5b"}	blake3:dOtEtG3dQMIjmnnY4RVl_1C30cGZLinjJZTPJ7__-fk
+1797792175059393	tessera-i5b	itc:AQ		item.move	bn-3hw7	{"reason":"Checked extent arithmetic, target widths, call chains, purity, fuel and cache identities; verified the module example through the linker, offline suite and strict Clippy.","state":"done"}	blake3:rSEzUOuy9y91uevh6wKDS6tcigV2XXhO9qETRd4KOaQ
