@@ -1,0 +1,12 @@
+ok: matching stdout, stderr and status 0; sealed private trace 3763 bytes; existing FIFO refused with original application outcome; truncated trace requires salvage and has unknown loss
+error: matching stdout, stderr and status 1; sealed private trace 3285 bytes; existing FIFO refused with original application outcome; truncated trace requires salvage and has unknown loss
+baseline/cli linked libraries: linux-vdso.so.1, libc.so.6, /lib64/ld-linux-x86-64.so.2, libm.so.6, libgcc_s.so.1
+baseline/off linked libraries: linux-vdso.so.1, libc.so.6, /lib64/ld-linux-x86-64.so.2, libm.so.6, libgcc_s.so.1
+baseline/off: no collector, dictionary or encoder symbols
+baseline/native linked libraries: linux-vdso.so.1, libgcc_s.so.1, libc.so.6, /lib64/ld-linux-x86-64.so.2
+baseline/native: no collector, dictionary or encoder symbols
+current/cli linked libraries: linux-vdso.so.1, libc.so.6, /lib64/ld-linux-x86-64.so.2, libm.so.6, libgcc_s.so.1
+current/off linked libraries: linux-vdso.so.1, libc.so.6, /lib64/ld-linux-x86-64.so.2, libm.so.6, libgcc_s.so.1
+current/off: no collector, dictionary or encoder symbols
+current/native linked libraries: linux-vdso.so.1, libgcc_s.so.1, libc.so.6, /lib64/ld-linux-x86-64.so.2
+current/native: no collector, dictionary or encoder symbols

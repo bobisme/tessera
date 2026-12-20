@@ -1,0 +1,38 @@
+2132771 execve("<repo>/target/observe-pairs/baseline/cli", ["/home/bob/src/tessera/.maw/works"..., "run", "/home/bob/src/tessera/.maw/works"..., "-"], 0x7ffee34410f8 /* 107 vars */) = 0
+2132771 newfstatat(AT_FDCWD, "/etc/ld.so.cache", {st_mode=S_IFREG|0644, st_size=192931, ...}, 0) = 0
+2132771 openat(AT_FDCWD, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3
+2132771 access("/etc/ld.so.preload", R_OK) = -1 ENOENT (No such file or directory)
+2132771 newfstatat(AT_FDCWD, "/etc/ld.so.cache", {st_mode=S_IFREG|0644, st_size=192931, ...}, 0) = 0
+2132771 openat(AT_FDCWD, "/usr/lib/libc.so.6", O_RDONLY|O_CLOEXEC) = 3
+2132771 newfstatat(AT_FDCWD, "/etc/ld.so.cache", {st_mode=S_IFREG|0644, st_size=192931, ...}, 0) = 0
+2132771 openat(AT_FDCWD, "/usr/lib/libm.so.6", O_RDONLY|O_CLOEXEC) = 3
+2132771 newfstatat(AT_FDCWD, "/etc/ld.so.cache", {st_mode=S_IFREG|0644, st_size=192931, ...}, 0) = 0
+2132771 openat(AT_FDCWD, "/usr/lib/libgcc_s.so.1", O_RDONLY|O_CLOEXEC) = 3
+2132771 getrandom(0x7fff19c1dc99, 0x10, 0x1) = 0x10
+2132771 getrandom(0x7f4f3a4201c0, 0x8, 0x1) = 0x8
+2132771 openat(AT_FDCWD, "/proc/self/maps", O_RDONLY|O_CLOEXEC) = 3
+2132771 statx(AT_FDCWD, "<fixture-directory>/private-fixture.tes", AT_STATX_SYNC_AS_STAT, STATX_ALL, {stx_mask=STATX_ALL|STATX_MNT_ID, stx_attributes=0, stx_mode=S_IFREG|0644, stx_size=174, ...}) = 0
+2132771 openat(AT_FDCWD, "<fixture-directory>/private-fixture.tes", O_RDONLY|O_CLOEXEC) = 3
+2132771 statx(3, "", AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH, STATX_ALL, {stx_mask=STATX_ALL|STATX_MNT_ID, stx_attributes=0, stx_mode=S_IFREG|0644, stx_size=174, ...}) = 0
+2132771 readlink("/home", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 readlink("/home/bob", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 readlink("/home/bob/src", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 readlink("/home/bob/src/tessera", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 readlink("/home/bob/src/tessera/.maw", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 readlink("/home/bob/src/tessera/.maw/workspaces", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 readlink("<repo>", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 readlink("<repo>/target", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 readlink("<fixture-directory>", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 readlink("<fixture-directory>/private-fixture.tes", 0x7fff19c1be40, 1023) = -1 EINVAL (Invalid argument)
+2132771 statx(AT_FDCWD, "<fixture-directory>/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 statx(AT_FDCWD, "<repo>/target/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 statx(AT_FDCWD, "<repo>/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 statx(AT_FDCWD, "/home/bob/src/tessera/.maw/workspaces/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 statx(AT_FDCWD, "/home/bob/src/tessera/.maw/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 statx(AT_FDCWD, "/home/bob/src/tessera/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 statx(AT_FDCWD, "/home/bob/src/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 statx(AT_FDCWD, "/home/bob/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 statx(AT_FDCWD, "/home/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 statx(AT_FDCWD, "/tessera.toml", AT_STATX_SYNC_AS_STAT|AT_SYMLINK_NOFOLLOW, STATX_ALL, 0x7fff19c1bfe0) = -1 ENOENT (No such file or directory)
+2132771 getrandom(0x7f4f3a447f60, 0x20, 0) = 0x20
+2132771 write(1, "\342\237\250most: 6, least: 6\342\237\251\n", 24) = 24

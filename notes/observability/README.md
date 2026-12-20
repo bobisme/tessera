@@ -151,7 +151,8 @@ queries and performance measurements are separate milestones.
    events and trailer. `tessera trace check FILE [--salvage]` validates it.
    No automatic history.
 4. Compare enabled and disabled runs using the [measurement plan](collection.md).
-   Publish raw evidence before considering broader instrumentation.
+   See the [paired CPU results and reproduction commands](../../performance/observation/README.md)
+   for the tested modes, regressions and remaining measurement limits.
 
 ### Acceptance fixtures
 

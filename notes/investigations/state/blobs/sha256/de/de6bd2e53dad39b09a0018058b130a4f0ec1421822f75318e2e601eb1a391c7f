@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b-sub-bwx","case_id":"case-33l","command_id":"batch-561039d66dcc283a37670c6ec74db4fc.source-5","extract_text":true,"paths":["cli/startup-intervals.tsv"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"CLI wall time and peak RSS intervals","verification_limits":[]}}

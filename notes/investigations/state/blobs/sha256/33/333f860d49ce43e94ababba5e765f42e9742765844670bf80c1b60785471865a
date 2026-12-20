@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b-sub-bwx","case_id":"case-33l","command_id":"batch-561039d66dcc283a37670c6ec74db4fc.source-2","extract_text":true,"paths":["cpu18/intervals.tsv"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"CPU 18 paired intervals","verification_limits":[]}}
