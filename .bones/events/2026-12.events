@@ -2120,3 +2120,7 @@
 1797727907257070	tessera-i5b	itc:AQ		item.assign	bn-uxl5	{"action":"assign","agent":"tessera-i5b"}	blake3:YsO1Qi_Xqt_W8bvUMNoiVovZqXDTpqyoA7ZDbXbNTG8
 1797727978679277	tessera-i5b	itc:AQ		item.move	bn-uxl5	{"reason":"Statistics package documents and re-exports ordered; consumer checks and uses it in selection. Covered CLI examples, private helper boundaries, module inventory, and native CPU build from another working directory.","state":"done"}	blake3:v6YgshooWlRMahVnwobMUmeIh5c5FhLnPPQb2AxLgcY
 1797727978687028	tessera-i5b	itc:AQ		item.move	bn-mop6	{"reason":"auto-completed: all children of bn-mop6 are done","state":"done"}	blake3:OkfERIUgvaVEGbljhrxmBN9wgK12nXuNb8t3ge6ipV8
+1797728037848579	tessera-dni	itc:AQ		item.create	bn-2yhz	{"kind":"task","title":"Learn adaptive family probes from verified traces and compare with fixed questions at equal budgets"}	blake3:HI5bhqrcCG9cZcPnFzJNUqRw22otYalTmxkXGfkBYdM
+1797728050312497	tessera-dni	itc:AQ		item.move	bn-2yhz	{"state":"doing"}	blake3:J04ydrgn_PZmcgHglZ0wKBeZSXu1H-taMzbZq0q1gjE
+1797728050325632	tessera-dni	itc:AQ		item.assign	bn-2yhz	{"action":"assign","agent":"tessera-dni"}	blake3:Nzo5g34LInYErSLqRki5n9SSjV4WYaSPuom-fvZ8Y0w
+1797728502616030	tessera-dni	itc:AQ		item.move	bn-2yhz	{"reason":"Shared interpolation raised 11-query success from 16 to 24 of 32 on both draws, recovering all earlier losses. No adaptive gain on the draws; constructed ambiguity resolved in three probes vs four. All 64 Lean runs passed.","state":"done"}	blake3:FkCvTeyoMFCj022zN7L8-peAjBATSFE3mUSuwo9e2DQ

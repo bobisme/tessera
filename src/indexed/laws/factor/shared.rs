@@ -1,5 +1,30 @@
 use super::*;
 
+#[test]
+fn adaptive_validation_breaks_a_deliberate_three_input_collision() {
+    // 60 S0 S6 - 232 S1 S5 - 171 S2 S4 + 283 S3² vanishes on
+    // [0,1] and both fixed validation arrays. The middle coefficient
+    // doubles when converting the difference to a symmetric kernel.
+    let a = Factor(vec![1, 0, 0, 0, 0, 0, 1]);
+    let b = Factor(vec![61, -232, -171, 566, -171, -232, 61]);
+    let index = FactorIndex::shared(&[&b, &a], 6).unwrap();
+    let oracle = |xs: &[i64]| Ok(xs.len() as i64 * xs.iter().map(|x| x.pow(6)).sum::<i64>());
+    let fixed = index.fixed(3, oracle).unwrap();
+    assert_eq!(fixed.observations, 3);
+    assert!(fixed.fit.is_none());
+    let mut trace = vec![];
+    let active = index
+        .adaptive(3, |xs| {
+            trace.push(xs.to_owned());
+            oracle(xs)
+        })
+        .unwrap();
+    assert_eq!(trace.len(), 3);
+    assert_eq!(trace[0], [0, 1]);
+    assert!(!CHECKS[..2].contains(&trace[1].as_slice()));
+    assert_eq!(active.fit.unwrap().factor(), &a);
+    assert_eq!(index.fixed(4, oracle).unwrap().fit.unwrap().factor(), &a);
+}
 const CHECKS: &[&[i64]] = &[
     &[1, -3, 2],
     &[2, 2, -1, 0],

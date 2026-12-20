@@ -1,5 +1,7 @@
 # Choosing which family to try first
 
+Follow-up: [shared interpolation grids](../shared/README.md) recover the eight lost cases by making the same questions useful to competing families.
+
 At 11 observations, learning from earlier source matches raised the fresh score from **8/32 to 16/32**. It also lost all eight cases the original order solved. At 16 observations both orders solved 24/32; at 24 they solved all 32. Use the [router](../../src/indexed/laws/factor/router.rs) explicitly when that tradeoff suits the workload.
 
 ```rust
