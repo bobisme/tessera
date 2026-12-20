@@ -1,5 +1,6 @@
 //! File interfaces and package discovery. Expressions and contract predicates
 //! stay in source form until the appropriate typed frontend is selected.
+pub mod api_diff;
 mod contracts;
 pub use contracts::{ContractBinding, ContractReference};
 mod edit;

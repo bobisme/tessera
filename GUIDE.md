@@ -853,6 +853,31 @@ source bytes before using the recorded range. Markdown pages use package-relativ
 locations and are limited to 8 MiB. For text values, CPU code generation is
 unavailable even though the interpreter can run the program.
 
+### Review API changes
+
+```sh
+tessera api-diff old-library new-library
+tessera api-diff old-library new-library --consumer application
+```
+
+Pass two module files or packages. The JSON report compares public paths,
+expanded and inferred signatures, ordered record fields, precision, contracts,
+effects, checked failures, implementation status and code generation targets.
+It also flags changes to selected explicit numeric operations in reachable
+bodies. It ignores version labels, comments and whitespace.
+
+`--consumer` loads the application's production modules against the old
+library. The same old files must be reachable. Review candidate import and
+reference sites by one-based line and UTF-8 byte column. Adding an export
+can collide with an existing binding under `(*)`, even if the old wildcard
+imported no names. Multiple public aliases may point to the same call sites.
+
+`evidence_required` flags new promises and removed assumptions, including
+clause replacements. The comparison is structural: it does not decide logical
+implication, compare arbitrary bodies, check exhaustive matches or compare
+serialized formats. An empty `changes` array gives no behavioral guarantee.
+Exit status records whether the review ran successfully.
+
 ## Inspect possible effects
 
 `tessera effects PATH [--json]` lists effects of definitions in the entry

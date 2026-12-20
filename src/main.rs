@@ -1018,6 +1018,22 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     {
         return Err("--edition requires a standalone source command".into());
     }
+    if args.first().is_some_and(|s| s == "api-diff") {
+        use tessera::modules::{Project, api_diff};
+        let (old, new, consumer) = match &args[1..] {
+            [old, new] => (old, new, None),
+            [old, new, flag, path] if flag == "--consumer" => {
+                (old, new, Some(Project::load_package(path)?))
+            }
+            _ => return Err("usage: tessera api-diff OLD NEW [--consumer PATH]".into()),
+        };
+        let review = api_diff::compare(
+            &Project::interface(old)?,
+            &Project::interface(new)?,
+            consumer.as_ref(),
+        )?;
+        return Ok(serde_json::to_string_pretty(&review).map_err(|e| e.to_string())?);
+    }
     if args.first().is_some_and(|s| s == "case") {
         return Ok(case_cli::run(&args[1..])?);
     }
@@ -1196,6 +1212,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     let help = format!(
         "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n       tessera events check FILE"
     );
+    let help = format!("{help}\n       tessera api-diff OLD NEW [--consumer PATH]");
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(

@@ -84,7 +84,7 @@ pub enum TargetSupport {
 }
 
 impl TargetSupport {
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Eligible => "eligible",
             Self::Unsupported => "unsupported",

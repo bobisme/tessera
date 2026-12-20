@@ -37,6 +37,9 @@ pub struct Resolved {
     pub(crate) snapshot: blake3::Hash,
     #[serde(skip)]
     pub(crate) package_root: PathBuf,
+    /// Retain wildcard origins even when the selected module exports nothing.
+    #[serde(skip)]
+    pub(super) wildcards: Vec<(PathBuf, Fragment)>,
     #[serde(skip)]
     pub confusables: Vec<(crate::names::Span, String)>,
     pub contracts: BTreeMap<String, Vec<super::ContractReference>>,
@@ -216,6 +219,11 @@ impl Resolved {
 struct ImportedBinding {
     target: Target,
     upstream: Vec<AliasHop>,
+}
+
+struct SelectionResult {
+    module: PathBuf,
+    entries: Vec<(Fragment, ImportedBinding)>,
 }
 
 impl ImportedBinding {
@@ -659,6 +667,7 @@ impl Project {
         let mut resolved = Resolved {
             snapshot: blake3::hash(text.as_bytes()),
             package_root: root.to_owned(),
+            wildcards: vec![],
             confusables: crate::names::confusables(&production),
             contracts: BTreeMap::new(),
             module,
@@ -689,7 +698,12 @@ impl Project {
                 .import(root, file, import, external_test, stack)
                 .map_err(|e| format!("{}: {e}", location(file, &import.path[0])))?;
             let public = import.public;
-            for (site, binding) in entries {
+            if matches!(import.selection, Selection::All) {
+                resolved
+                    .wildcards
+                    .push((entries.module, import.path.last().unwrap().clone()));
+            }
+            for (site, binding) in entries.entries {
                 if root != stdlib::root() && PRELUDE.contains(&site.text.as_str()) {
                     return Err(format!(
                         "{}: import '{}' from {} conflicts with an edition {} prelude name; use 'as' to rename",
@@ -783,7 +797,7 @@ impl Project {
         import: &Import,
         external_test: bool,
         stack: &mut Vec<PathBuf>,
-    ) -> Result<Vec<(Fragment, ImportedBinding)>, String> {
+    ) -> Result<SelectionResult, String> {
         let path = &import.path;
         let first = &path[0].text;
         if first == "std" {
@@ -874,7 +888,7 @@ impl Project {
         root: &Path,
         import: &Import,
         stack: &mut Vec<PathBuf>,
-    ) -> Result<Vec<(Fragment, ImportedBinding)>, String> {
+    ) -> Result<SelectionResult, String> {
         let mut current = self.workspace.packages[root]
             .library
             .clone()
@@ -903,20 +917,20 @@ impl Project {
         import: &Import,
         file: PathBuf,
         upstream: Vec<AliasHop>,
-    ) -> Result<Vec<(Fragment, ImportedBinding)>, String> {
+    ) -> Result<SelectionResult, String> {
         let last = import.path.last().unwrap();
         let source = &self.files[&file];
-        match &import.selection {
-            Selection::Namespace(alias) => Ok(vec![(
+        let entries = match &import.selection {
+            Selection::Namespace(alias) => vec![(
                 alias.as_ref().unwrap_or(last).clone(),
                 ImportedBinding {
                     target: Target {
-                        module: file,
+                        module: file.clone(),
                         definition: None,
                     },
                     upstream,
                 },
-            )]),
+            )],
             Selection::Names(names) => names
                 .iter()
                 .map(|item| {
@@ -931,8 +945,8 @@ impl Project {
                         ),
                     ))
                 })
-                .collect(),
-            Selection::All => Ok(source
+                .collect::<Result<Vec<_>, String>>()?,
+            Selection::All => source
                 .bindings
                 .iter()
                 .filter(|(_, b)| b.public)
@@ -941,8 +955,12 @@ impl Project {
                     site.text.clone_from(name);
                     (site, ImportedBinding::selected(&file, name, b, &upstream))
                 })
-                .collect()),
-        }
+                .collect(),
+        };
+        Ok(SelectionResult {
+            module: file,
+            entries,
+        })
     }
 }
 
