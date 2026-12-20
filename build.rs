@@ -22,7 +22,15 @@ fn include(hash: &mut blake3::Hasher, path: &Path) {
 
 fn main() {
     let mut hash = blake3::Hasher::new();
-    for path in ["build.rs", "Cargo.toml", "Cargo.lock", "src", "stdlib"] {
+    for path in [
+        "build.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "src",
+        "stdlib",
+        "verification/StableTop.lean",
+        "verification/Worker.lean",
+    ] {
         println!("cargo:rerun-if-changed={path}");
         include(&mut hash, Path::new(path));
     }
@@ -33,6 +41,7 @@ fn main() {
     assert!(rustc.status.success(), "could not identify rustc");
     hash.update(&rustc.stdout);
     for key in ["TARGET", "PROFILE", "CARGO_ENCODED_RUSTFLAGS"] {
+        println!("cargo:rerun-if-env-changed={key}");
         hash.update(key.as_bytes());
         hash.update(env::var(key).unwrap_or_default().as_bytes());
     }

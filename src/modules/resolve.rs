@@ -410,7 +410,14 @@ impl Project {
         path: &Path,
         overlays: BTreeMap<PathBuf, String>,
     ) -> Result<NativeSuite, String> {
-        let workspace = Workspace::discover_for_tests(path)?;
+        Self::tests_in_workspace(Workspace::discover_for_tests(path)?, overlays, false)
+    }
+
+    pub(super) fn tests_in_workspace(
+        workspace: Workspace,
+        overlays: BTreeMap<PathBuf, String>,
+        keep_sources: bool,
+    ) -> Result<NativeSuite, String> {
         let root = workspace.root.clone();
         let package = &workspace.packages[&root];
         let mut modules = BTreeMap::new();
@@ -440,7 +447,7 @@ impl Project {
             workspace,
             files: BTreeMap::new(),
             overlays,
-            loaded_sources: None,
+            loaded_sources: keep_sources.then(BTreeMap::new),
         };
         let mut selected = BTreeMap::new();
         let mut seen = BTreeSet::new();

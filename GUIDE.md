@@ -952,6 +952,37 @@ implication, compare arbitrary bodies, check exhaustive matches or compare
 serialized formats. An empty `changes` array gives no behavioral guarantee.
 Exit status records whether the review ran successfully.
 
+### Preview an edition migration
+
+```sh
+tessera migrate my-package --to 1 > edition.patch
+tessera migrate my-package --to 1 --verify edition.patch
+git -C my-package apply --check "$PWD/edition.patch"
+```
+
+Select a package directory, its `tessera.toml`, or a standalone `.tes` file
+using module syntax.
+Edition `1` is the only supported target. The preview makes an implicit
+package edition explicit and formats the package's `.tes` sources and local
+test modules. Standalone files have no manifest to update. Dependencies
+retain their own editions and are resolved from local paths or the existing
+Git lock and cache.
+
+The candidate is resolved in memory. Tessera compares expanded public
+interfaces, runs documentation examples on the selected public interface
+and runs native tests. It uses the same type and graph checks as `tessera check`.
+If there are supported proof obligations, it requires Lean 4.36.0 and checks
+them without using the disk cache. A structural interface change, ambiguous
+edit, failed check, or stale input prevents the command from emitting a patch.
+The validation summary goes to stderr. This covers the cases and proof sites
+Tessera can check; it does not establish equivalence for every input or backend.
+
+The patch paths are relative to the package root or the standalone file's
+directory. Review the hunks, and use `--verify` immediately before applying
+from that directory. `--verify` checks the exact patch, including its inputs
+and Tessera toolchain identity, and reruns validation. The command never
+applies the patch. A preview with no changes has a header but no hunks to apply.
+
 ### Test public documentation examples
 
 `tessera test --doc [PATH] [--json]` runs `tes` fences in `##` documentation

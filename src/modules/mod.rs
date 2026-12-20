@@ -12,6 +12,7 @@ mod effects;
 mod git;
 pub mod interface;
 mod link;
+pub mod migration;
 mod native;
 pub mod reference;
 mod test_link;

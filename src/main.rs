@@ -1,5 +1,6 @@
 use std::{env, fs, io, process::ExitCode};
 mod case_cli;
+mod migration_cli;
 mod native_tests;
 mod random_cli;
 mod service;
@@ -58,6 +59,15 @@ fn check_sources(
         Project::load_edition(file, requested)?
     };
     report_warnings(&project);
+    check_project(&project, require_entry, check, |note| println!("{note}"))
+}
+
+fn check_project(
+    project: &tessera::modules::Project,
+    require_entry: bool,
+    mut check: impl FnMut(&str, tessera::Graph, bool, blake3::Hash, &'static str),
+    mut note: impl FnMut(&str),
+) -> Result<(), String> {
     let mut incomplete = vec![];
     let mut checked_entry = false;
     for (source, resolved) in project.check_order() {
@@ -86,7 +96,9 @@ fn check_sources(
                     .product_input()?
                 && !def.is_hole()
             {
-                println!("{label}: structural parameter types checked at call sites");
+                note(&format!(
+                    "{label}: structural parameter types checked at call sites"
+                ));
                 continue;
             }
             if def.is_hole() {
@@ -96,7 +108,9 @@ fn check_sources(
                         .and_then(|header| tessera::specification(&header))
                     {
                         Ok(verdict) => {
-                            println!("{label}: specification {verdict:?}; implementation missing")
+                            note(&format!(
+                                "{label}: specification {verdict:?}; implementation missing"
+                            ));
                         }
                         Err(e) => incomplete.push(format!("{label}: unchecked specification: {e}")),
                     }
@@ -135,7 +149,9 @@ fn check_sources(
                         "{label}: sample or comparison checking is unsupported for composite graphs"
                     ));
                 }
-                println!("{label}: type checked; no proof for composite graph");
+                note(&format!(
+                    "{label}: type checked; no proof for composite graph"
+                ));
                 continue;
             }
             let graph = tessera::parse(&linked.source)
@@ -155,7 +171,8 @@ fn check_sources(
     }
     if require_entry && !checked_entry {
         return Err(format!(
-            "{path}: no checkable entry for requested operation"
+            "{}: no checkable entry for requested operation",
+            project.workspace.entry.display()
         ));
     }
     Ok(())
@@ -1300,7 +1317,10 @@ fn execute(
     let help = format!(
         "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n         --dictionary-source includes fingerprints; use only with public sources\n       tessera events check FILE"
     );
-    let help = format!("{help}\n       tessera api-diff OLD NEW [--consumer PATH]");
+    let help = format!(
+        "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       {}",
+        migration_cli::USAGE
+    );
     let help = format!(
         "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan HOST_EFFECTS.tes [--explain]"
     );
@@ -1717,6 +1737,7 @@ fn main() -> ExitCode {
             check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)
         }
         Some("test") => native_tests::run(&args[1..]),
+        Some("migrate") => migration_cli::run(&args[1..]).map(|()| ExitCode::SUCCESS),
         _ => match execute(args, json_failure, &mut trace_issue) {
             Ok(text) => {
                 if !text.is_empty() {

@@ -8,7 +8,7 @@ use std::{
 
 const CONSUMER: &str = "<doc-example>";
 const ENVIRONMENT: &str = "native-pure/no-host/v1";
-const TOOLCHAIN: &str = env!("TESSERA_DOC_TOOLCHAIN");
+pub(super) const TOOLCHAIN: &str = env!("TESSERA_DOC_TOOLCHAIN");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -203,6 +203,10 @@ impl Project {
     /// Execute documentation on the selected interface, once per defining
     /// source location, including public namespace members and re-exports.
     pub fn test_docs(mut self) -> Report {
+        self.run_doc_tests()
+    }
+
+    pub(super) fn run_doc_tests(&mut self) -> Report {
         // Doc consumers can resolve additional embedded modules. Their bytes
         // are already in the toolchain identity; the preview sees only the
         // interface's source closure.

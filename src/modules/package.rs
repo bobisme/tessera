@@ -11,9 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MANIFEST: &str = "tessera.toml";
+pub(super) const MANIFEST: &str = "tessera.toml";
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Workspace {
     #[serde(skip)]
     pub lock_changes: Vec<String>,
@@ -24,14 +24,14 @@ pub struct Workspace {
     pub(crate) observation_git: BTreeMap<PathBuf, GitIdentity>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct GitIdentity {
     pub(crate) origin: Option<String>,
     pub(crate) commit: String,
     pub(crate) subtree: PathBuf,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Package {
     pub name: String,
     pub version: Option<String>,
@@ -220,6 +220,10 @@ impl Workspace {
 
     pub(super) fn discover_for_tests(input: &Path) -> Result<Self, String> {
         Self::resolve(input, None, true, false)
+    }
+
+    pub(super) fn discover_for_migration(input: &Path) -> Result<Self, String> {
+        Self::resolve(input, None, true, true)
     }
 
     pub fn fetch(input: impl AsRef<Path>, options: Fetch) -> Result<Self, String> {
