@@ -14,3 +14,4 @@ Tessera is an experimental **array programming language for AI agents**. Write a
 
 - Use bones (`bn --help`) to track all tasks, goals, and bugs.
 - Do all work in maw (`maw --help`) workspaces.
+- Use `investigation --workspace ./notes/investigations/` for root-cause analysis, performance measurements, competing explanations, and other investigations requiring multiple pieces of evidence; run `investigation docs agents` for the workflow, and verify findings with `report check` before sharing.
