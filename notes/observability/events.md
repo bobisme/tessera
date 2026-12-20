@@ -95,6 +95,12 @@ The Rust API is `tessera::observe::events::{encode, decode, Run}`.
 Use `Header::check_dictionary` with the original plan dictionary before
 joining to source sites. The CLI checks the embedded inventory only.
 The reader accepts up to 16 MiB, 100,000 events and 250,000 links.
+`MetadataCapture` produces authorized integer-graph records with an
+`untimed` clock domain (v1.1). Ticks must be zero; queries leave duration and
+clock totals absent. `encode` is a wire codec and assumes its inputs and
+destination are already authorized. `events check` reports structural
+evidence and returns generic errors for malformed files; it does not grant
+access to an artifact.
 
 Each frame starts with a canonical unsigned LEB128 length including its
 one-byte tag. Tags 1 and 3 carry UTF-8 JSON `Header` and `Trailer` objects;

@@ -1,8 +1,10 @@
 //! Static descriptions of the checked integer interpreter. Selected work is
 //! a dispatch decision, not evidence that the work was attempted.
 pub mod events;
+mod policy;
 mod source;
 
+pub use policy::{CapturePolicy, Classification, Grant};
 pub use source::{
     Definition, Dependency, Location, Match, MatchKind, Newlines, Package, Rename, Role, Site,
     Snapshot, Sources,
@@ -185,9 +187,43 @@ impl Dictionary {
         mode: Mode,
         policy: Policy,
     ) -> Result<Self, String> {
+        // This convenience entry point is for a trusted local caller explicitly
+        // requesting an inventory. Hosted callers supply independent grants.
+        let grant = match policy {
+            Policy::Metadata => Grant::Metadata,
+            Policy::LocalSource => Grant::Source,
+        };
+        Self::inspect_path_with_capture(
+            path,
+            only,
+            edition,
+            mode,
+            CapturePolicy::new(grant, grant, grant, grant),
+            Classification::Public,
+            match policy {
+                Policy::Metadata => Classification::Unknown,
+                Policy::LocalSource => Classification::Public,
+            },
+        )
+    }
+
+    /// `metadata` classifies the static graph inventory; `source` classifies
+    /// the entire loaded source closure and derived fingerprints. The caller
+    /// must establish these classifications and authorize source loading
+    /// independently before using this interface.
+    pub fn inspect_path_with_capture(
+        path: &Path,
+        only: Option<&str>,
+        edition: Option<&str>,
+        mode: Mode,
+        policy: CapturePolicy,
+        metadata: Classification,
+        source: Classification,
+    ) -> Result<Self, String> {
+        policy.check_metadata(metadata)?;
+        let source_granted = policy.allows_source(source);
         // Do not fall back to diagnostics that may contain paths or source.
         let unavailable = |_| "dictionary unavailable for this source or entry".to_string();
-        let source_granted = policy == Policy::LocalSource;
         let package_path = path.is_dir() || path.ends_with("tessera.toml");
         if !package_path && only.is_none() {
             let exact = std::fs::read_to_string(path)
@@ -392,12 +428,16 @@ impl Dictionary {
             dictionary.plan_id = Some(plan);
         } else {
             // No stable fingerprints of a withheld source (even its graph).
-            let mut opaque = [0_u8; 32];
-            getrandom::fill(&mut opaque).map_err(|_| "dictionary identity unavailable")?;
-            dictionary.id = blake3::Hash::from_bytes(opaque).to_hex().to_string();
+            dictionary.id = opaque_id().map_err(|_| "dictionary identity unavailable")?;
         }
         Ok(dictionary)
     }
+}
+
+fn opaque_id() -> Result<String, &'static str> {
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| "observation identity unavailable")?;
+    Ok(blake3::Hash::from_bytes(bytes).to_hex().to_string())
 }
 
 impl Graph {

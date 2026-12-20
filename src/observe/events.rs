@@ -2,7 +2,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod capture;
 mod wire;
+pub use capture::{MetadataCapture, OperationOutcome};
 pub use wire::{MAX_BYTES, decode, encode};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,6 +36,8 @@ pub struct Clock {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Domain {
+    /// The fixed-width tick field is zero; no clock was sampled.
+    Untimed,
     Monotonic,
     Device,
     Virtual,
@@ -41,6 +45,18 @@ pub enum Domain {
 }
 
 impl Header {
+    fn check_tick(&self, event: &Event) -> Result<(), &'static str> {
+        if event.tick != 0
+            && self
+                .clocks
+                .get(&event.clock)
+                .is_some_and(|c| c.kind == Domain::Untimed)
+        {
+            return Err("untimed event has a tick");
+        }
+        Ok(())
+    }
+
     /// Check a separately supplied build dictionary before joining source evidence.
     pub fn check_dictionary(&self, dictionary: &super::Dictionary) -> Result<(), &'static str> {
         self.check()?;
@@ -83,6 +99,7 @@ impl Header {
             || self.clocks.values().any(|c| {
                 c.unit.is_empty()
                     || (c.kind == Domain::Virtual && c.epoch.as_ref().is_none_or(String::is_empty))
+                    || (c.kind == Domain::Untimed && (c.unit != "none" || c.epoch.is_some()))
             })
             || self.work.contains_key(&0)
             || self.work.values().flatten().any(|&id| id == 0)
@@ -299,6 +316,7 @@ impl Run {
             {
                 return Err("event outside header inventory");
             }
+            h.check_tick(e)?;
             if invocations
                 .insert(e.invocation, e.work)
                 .is_some_and(|work| work != e.work)
@@ -385,6 +403,9 @@ impl Run {
                     }
                     if prior.clock != e.clock || h.clocks[&e.clock].kind == Domain::Wall {
                         issues.insert("incomparable clock domains");
+                        continue;
+                    }
+                    if h.clocks[&e.clock].kind == Domain::Untimed {
                         continue;
                     }
                     let duration = e.tick.checked_sub(prior.tick).ok_or("negative duration")?;

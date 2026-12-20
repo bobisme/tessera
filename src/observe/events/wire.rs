@@ -42,6 +42,8 @@ fn frame(out: &mut Vec<u8>, tag: u8, body: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Low-level codec for already authorized data. It does not grant access to
+/// an existing recording or authorize arbitrary metadata and labels.
 pub fn encode(
     header: &Header,
     events: &[Event],
@@ -59,6 +61,7 @@ pub fn encode(
         return Err("too many events");
     }
     for e in events {
+        header.check_tick(e)?;
         remaining = remaining
             .checked_sub(e.links.len())
             .ok_or("too many links")?;
@@ -181,7 +184,12 @@ pub fn decode(mut bytes: &[u8]) -> Result<Run, &'static str> {
                 if events.len() >= MAX_EVENTS {
                     return Err("too many events");
                 }
-                events.push(event(body, &mut remaining, &mut unknown_required)?);
+                let event = event(body, &mut remaining, &mut unknown_required)?;
+                header
+                    .as_ref()
+                    .ok_or("header must come first")?
+                    .check_tick(&event)?;
+                events.push(event);
             }
             3 => trailer = Some(serde_json::from_slice(body).map_err(|_| "invalid event trailer")?),
             _ => unknown_required |= tag & 1 != 0,

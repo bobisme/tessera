@@ -1,6 +1,8 @@
 use std::{fs, path::Path, process::Command};
 use tessera::observe::{
-    ContractKind, Dictionary, Location, MatchKind, Mode, Policy, Rename, WorkKind,
+    CapturePolicy, Classification, ContractKind, Dictionary, Grant, Location, MatchKind, Mode,
+    Policy, Rename, WorkKind,
+    events::{self, Application, MetadataCapture, OperationOutcome},
 };
 
 fn local(path: &Path, text: &str) -> Dictionary {
@@ -159,6 +161,221 @@ fn contracts_have_their_own_work_and_local_source_is_explicit() {
     assert!(metadata.plan_id.is_none());
     assert_ne!(cli("--dictionary").id, metadata.id);
     assert_eq!(cli("--dictionary-source"), local);
+}
+
+#[test]
+fn capture_intersects_grants_before_loading_or_fingerprinting_source() {
+    use Classification::{Public, Secret, Unknown};
+    use Grant::{Deny, Metadata, Source};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private_observation_input.tes");
+    let inspect = |policy, metadata, source| {
+        Dictionary::inspect_path_with_capture(
+            &path,
+            None,
+            None,
+            Mode::Optimized,
+            policy,
+            metadata,
+            source,
+        )
+    };
+    for policy in [
+        CapturePolicy::default(),
+        CapturePolicy::new(Deny, Source, Source, Source),
+        CapturePolicy::new(Source, Deny, Source, Source),
+        CapturePolicy::new(Source, Source, Deny, Source),
+        CapturePolicy::new(Source, Source, Source, Deny),
+    ] {
+        assert_eq!(
+            inspect(policy, Public, Public).unwrap_err(),
+            "observation withheld by policy"
+        );
+    }
+    let authorized = CapturePolicy::new(Source, Source, Source, Source);
+    assert_eq!(
+        inspect(authorized, Unknown, Public).unwrap_err(),
+        "observation withheld by policy"
+    );
+
+    let text = "# password_echo_sentinel\nf(xs) ← xs → take 987654321\n";
+    fs::write(&path, text).unwrap();
+    for (policy, source) in [
+        (authorized, Public.derived_with(Unknown)),
+        (authorized, Public.derived_with(Secret)),
+        (CapturePolicy::new(Metadata, Source, Source, Source), Public),
+        (CapturePolicy::new(Source, Metadata, Source, Source), Public),
+        (CapturePolicy::new(Source, Source, Metadata, Source), Public),
+        (CapturePolicy::new(Source, Source, Source, Metadata), Public),
+    ] {
+        let dictionary = inspect(policy, Public, source).unwrap();
+        assert_eq!(dictionary.policy, Policy::Metadata);
+        assert!(dictionary.sources.is_none());
+        assert!(dictionary.plan_id.is_none());
+        assert!(dictionary.recipe_id.is_none());
+        assert_ne!(dictionary.id, inspect(policy, Public, source).unwrap().id);
+        let json = serde_json::to_string(&dictionary).unwrap();
+        for secret in [
+            "private_observation_input",
+            "password_echo_sentinel",
+            "987654321",
+        ] {
+            assert!(!json.contains(secret));
+        }
+    }
+    assert!(
+        inspect(authorized, Public, Public)
+            .unwrap()
+            .sources
+            .is_some()
+    );
+
+    // Parser errors must not return an arbitrary fragment of source.
+    fs::write(&path, "f(xs) ← password_echo_sentinel xs\n").unwrap();
+    for flag in ["--dictionary", "--dictionary-source"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["plan", path.to_str().unwrap(), flag])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("dictionary unavailable"));
+        assert!(!stderr.contains("password_echo_sentinel"));
+        assert!(!stderr.contains("private_observation_input"));
+    }
+}
+
+#[test]
+fn metadata_capture_keeps_input_and_echoed_password_out_of_evidence() {
+    use Classification::{Public, Secret, Sensitive, Unknown};
+    use Grant::Metadata;
+
+    const INPUT: i64 = 713_456_789_038_282_111;
+    const PASSWORD: &str = "echoed-password-wz3p8z";
+    let path = tempfile::tempdir().unwrap();
+    let input_path = path.path().join("private-input-path-xt09");
+    fs::write(&input_path, INPUT.to_string()).unwrap();
+    let input = fs::read_to_string(&input_path).unwrap().parse().unwrap();
+    let graph = tessera::parse("f(xs) ← xs → sort → take 987654321\n").unwrap();
+    let run = || graph.run(vec![input; 113], false).unwrap_err();
+
+    // Simulate a trusted host adding credentials to its separate application
+    // diagnostic. The integer interpreter has no request or retry provider.
+    let url = format!("https://operator:{PASSWORD}@example.invalid");
+    let derived_label = format!("retry {url}");
+    let application_error = format!("{}: cannot open {} via {url}", run(), input_path.display());
+    assert!(application_error.contains(PASSWORD));
+    assert!(application_error.contains("987654321"));
+    assert!(application_error.contains("got 113"));
+
+    let grant = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+    let admit = |policy, classification| {
+        MetadataCapture::new(&graph, Mode::Reference, policy, classification)
+    };
+    for (policy, classification) in [
+        (CapturePolicy::default(), Public),
+        (grant, Public.derived_with(Secret).derived_with(Public)),
+        (grant, Public.derived_with(Sensitive)),
+        (grant, Unknown.derived_with(Public)),
+    ] {
+        let Err(error) = admit(policy, classification) else {
+            panic!("protected region admitted");
+        };
+        assert_eq!(error, "observation withheld by policy");
+    }
+
+    // This producer publishes only an independently authorized generic
+    // outcome. It has no parameter for the application diagnostic or label.
+    let mut capture = admit(grant, Public).unwrap();
+    assert_eq!(
+        run(),
+        application_error.split(": cannot open").next().unwrap()
+    );
+    let header = capture.header().clone();
+    header.check_dictionary(capture.dictionary()).unwrap();
+    let dictionary = serde_json::to_vec(capture.dictionary()).unwrap();
+    let selected: Vec<u32> = capture
+        .dictionary()
+        .work
+        .iter()
+        .filter(|work| work.selected)
+        .map(|work| u32::try_from(work.id).unwrap())
+        .collect();
+    let buffer = [
+        capture
+            .completed(selected[0], OperationOutcome::Ok)
+            .unwrap(),
+        capture
+            .completed(selected[1], OperationOutcome::Failed)
+            .unwrap(),
+    ];
+    assert!(
+        capture
+            .completed(selected[0], OperationOutcome::Ok)
+            .is_err()
+    );
+    let trailer = capture.finish(Application::Failed, Default::default());
+    assert_eq!(trailer.sequences[&1].value, 2);
+    let wire = events::encode(&header, &buffer, Some(&trailer)).unwrap();
+    let loaded = events::decode(&wire).unwrap();
+    let report = loaded.validate().unwrap();
+    assert!(report.complete);
+    assert_eq!(report.attempts.value, 2);
+    assert!(matches!(report.application, Some(Application::Failed)));
+    assert!(report.clocks.is_empty());
+    assert!(buffer.iter().all(|event| event.tick == 0));
+
+    let artifact = path.path().join("trace.events");
+    fs::write(&artifact, &wire).unwrap();
+    let query = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["events", "check"])
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(query.status.success());
+    assert!(query.stderr.is_empty());
+    let exported_report = serde_json::to_vec(&report).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&query.stdout).unwrap(),
+        serde_json::from_slice::<serde_json::Value>(&exported_report).unwrap()
+    );
+    let input_text = INPUT.to_string();
+    let password_digest = blake3::hash(PASSWORD.as_bytes()).to_hex().to_string();
+    let label_digest = blake3::hash(derived_label.as_bytes()).to_hex().to_string();
+    for bytes in [
+        dictionary,
+        serde_json::to_vec(&buffer).unwrap(),
+        fs::read(&artifact).unwrap(),
+        query.stdout,
+        exported_report,
+    ] {
+        for sentinel in [
+            input_text.as_str(),
+            "private-input-path-xt09",
+            "987654321",
+            "got 113",
+            PASSWORD,
+            &url,
+            &derived_label,
+            &password_digest,
+            &label_digest,
+        ] {
+            assert!(
+                !bytes
+                    .windows(sentinel.len())
+                    .any(|part| part == sentinel.as_bytes())
+            );
+        }
+    }
+
+    let mut tampered = buffer;
+    tampered[0].tick = INPUT as u64;
+    assert_eq!(
+        events::encode(&header, &tampered, Some(&trailer)).unwrap_err(),
+        "untimed event has a tick"
+    );
 }
 
 #[test]

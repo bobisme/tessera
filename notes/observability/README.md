@@ -76,6 +76,27 @@ rename candidates are for navigation; ambiguous or line-only sites are
 unmatched across builds. Generated equation report locations are omitted
 where the original expression is unknown. No runtime evidence is collected.
 
+### Authorize observation before capture
+
+Hosted callers use `CapturePolicy::new(application, host, requester, sink)`
+and `Dictionary::inspect_path_with_capture`. Supply observation grants from
+each authority and classify the static inventory separately from the full
+source closure. A denied inventory is rejected before source loading. Without
+source authorization, only the opaque inventory is built; source origins and
+fingerprints are never computed. The CLI flags are explicit local requests;
+`--dictionary-source` asserts that the whole loaded source closure is public.
+
+`events::MetadataCapture` is the policy-bound producer for the integer graph.
+It requires authorization for operation presence, outcomes, counts and run
+termination before building the dictionary and header. Include data that
+controls those fields in their classification. A sensitive or unknown region
+is withheld as a whole. The producer takes selected work IDs and typed
+outcomes; its event records carry neither elapsed time nor caller-provided
+strings. Application I/O permissions and diagnostics are separate.
+
+This API produces records for a caller to buffer or encode. There is no
+automatic Graph recorder, query index, or external exporter in this slice.
+
 ## Proposed first milestone
 
 1. Give the single-file integer graph interpreter a build-local dictionary

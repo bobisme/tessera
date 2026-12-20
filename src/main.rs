@@ -1210,7 +1210,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         "{help}\n       standalone sources: --edition 1 (packages select edition in tessera.toml)"
     );
     let help = format!(
-        "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n       tessera events check FILE"
+        "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n         --dictionary-source includes fingerprints; use only with public sources\n       tessera events check FILE"
     );
     let help = format!("{help}\n       tessera api-diff OLD NEW [--consumer PATH]");
     let usage = help.as_str();

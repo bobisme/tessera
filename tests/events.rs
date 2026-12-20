@@ -178,6 +178,23 @@ fn documented_run_distinguishes_consumers_attempts_and_completion() {
 }
 
 #[test]
+fn untimed_spans_close_without_creating_zero_duration_measurements() {
+    let mut run = fixture();
+    run.header.minor = 1;
+    let clock = run.header.clocks.get_mut(&1).unwrap();
+    clock.kind = Domain::Untimed;
+    clock.unit = "none".into();
+    for event in run.events.iter_mut().filter(|event| event.clock == 1) {
+        event.tick = 0;
+    }
+    let report = decode(&bytes(&run)).unwrap().validate().unwrap();
+    assert!(report.complete);
+    assert!(report.unfinished.is_empty());
+    assert_eq!(report.spans.len(), 2);
+    assert_eq!(report.clocks.keys().copied().collect::<Vec<_>>(), [2]);
+}
+
+#[test]
 fn truncation_keeps_only_complete_frames_and_marks_loss() {
     let run = fixture();
     let wire = bytes(&run);
