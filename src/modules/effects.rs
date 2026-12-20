@@ -330,6 +330,18 @@ impl Analysis<'_> {
                 let left = self.expression(children[0], locals, None);
                 self.expression(children[2], locals, Some(left))
             }
+            If => {
+                self.expression(children[1], locals, None);
+                let yes = self.expression(children[3], locals, piped.clone());
+                let no = self.expression(children[5], locals, piped);
+                if !matches!((yes, no), (Value::Data, Value::Data)) {
+                    // A conditional callable is outside scalar execution.
+                    // Keep the conservative dependencies previously inferred
+                    // for this syntax until callable joins are modeled.
+                    self.conservative(node.span.clone(), locals);
+                }
+                Value::Data
+            }
             Lambda => {
                 let value = Value::Lambda(id, locals.clone(), vec![]);
                 if let Some(input) = piped {
@@ -399,9 +411,8 @@ impl Analysis<'_> {
         }
     }
 
-    /// The shared tree still recovers some legacy and control-flow syntax as
-    /// an error node. Include all resolved dependencies of those regions,
-    /// including references in either arm; never silently drop their effects.
+    /// Include all resolved dependencies of recovered syntax; never silently
+    /// drop effects because a region could not be parsed.
     fn conservative(&mut self, span: std::ops::Range<usize>, locals: &BTreeMap<String, Value>) {
         let references = self
             .sites

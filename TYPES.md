@@ -92,6 +92,31 @@ For scalar entries, `plan --rust` exports a standalone Rust kernel with
 `kernel(&str)` and `kernel_with_warnings(&str)` taking the same textual
 arguments as the CLI.
 
+### Scalar control flow
+
+```tessera
+reciprocalOrZero : Real → Real
+reciprocalOrZero(x) ← if x = 0 then 0.0 else 1.0 ÷ x
+```
+
+`if` requires a scalar `Bool`. Both arms must have a common scalar type,
+and only the selected arm runs. On zero, the example returns zero.
+`where(x = 0, 0.0, 1.0 ÷ x)` instead fails on zero: it evaluates its mask
+and both values left to right before choosing a result.
+
+`and` (`∧`, `&&`) evaluates its right operand only when the left is true;
+`or` (`∨`, `||`) only when the left is false. Both operands must be scalar
+`Bool`. Comparisons bind tighter than `and`, which binds tighter than `or`.
+`a < b ≤ c` evaluates `b` once and skips `c` if `a < b` is false.
+Equality uses like scalar kinds; ordering uses like numeric kinds.
+An exactly representable integer literal can take `Real` from the other
+comparison operand.
+
+These forms run in the scalar interpreter and in generated CPU kernels.
+Array masks and array- or product-valued arms are not supported by this
+lowering. `inspect` lists the operations that ran; `plan` labels the lazy
+and strict operations.
+
 ## How inference works
 
 The [refinement pass](src/types.rs) follows the graph in source order. Each

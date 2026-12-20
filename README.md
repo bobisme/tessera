@@ -68,6 +68,7 @@ These features run in the current toolchain. Support varies by program kind: int
 - Ordered, named results: `⟨mean: μ ∥ variance: v⟩`.
 - Local records and field access such as `stats.rows`.
 - Pairs with `pair(a, b)`, `.first` and `.second`.
+- [Scalar control flow](TYPES.md#scalar-control-flow): lazy `if`, short-circuit Boolean operators and comparison chains, and strict `where`.
 - Static optional values with `some`, `none` and `getOr`. The fallback is evaluated even when a value is present.
 - Line comments with `#` and documentation comments with `##`, visible on editor hover.
 

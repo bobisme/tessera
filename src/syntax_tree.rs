@@ -42,6 +42,7 @@ pub enum NodeKind {
     Compare,
     And,
     Or,
+    If,
     Pipeline,
     Lambda,
     GlyphPipeline,
@@ -632,7 +633,10 @@ impl Parser<'_> {
             let mut index = 0;
             statements.push(self.statement_expr(rest, &mut index, base));
             for line in &rest[index..] {
-                self.report(line.start, "expected a leading '→' after an inline body");
+                self.report(
+                    line.start,
+                    "expected an indented continuation after an inline body",
+                );
                 statements.push(self.push(
                     NodeKind::Error,
                     self.span(line.start, line.end),
@@ -723,15 +727,18 @@ impl Parser<'_> {
         let mut end = self.end;
         let mut pipe_indent = None;
         while let Some(&line) = lines.get(*index) {
-            if line.indent <= indent || self.first(line) != "→" {
+            let first = self.first(line);
+            if line.indent <= indent || !matches!(first, "→" | "then" | "else") {
                 break;
             }
-            let expected = *pipe_indent.get_or_insert(line.indent);
-            if line.indent != expected {
-                self.report(
-                    line.start,
-                    format!("expected a leading '→' in column {}", expected + 1),
-                );
+            if first == "→" {
+                let expected = *pipe_indent.get_or_insert(line.indent);
+                if line.indent != expected {
+                    self.report(
+                        line.start,
+                        format!("expected a leading '→' in column {}", expected + 1),
+                    );
+                }
             }
             *index += 1;
             end = line.end;
@@ -999,6 +1006,7 @@ impl Parser<'_> {
     fn starts_argument(&self) -> bool {
         self.pos < self.end
             && self.peek_at(1) != ":"
+            && !matches!(self.peek(), "then" | "else")
             && infix(self.peek()).is_none()
             && (matches!(
                 self.tokens[self.pos].kind,
@@ -1008,6 +1016,19 @@ impl Parser<'_> {
 
     fn postfixed(&mut self, depth: usize) -> Parsed {
         let mut value = match self.peek() {
+            "if" => {
+                let keyword = self.leaf();
+                let condition = self.expr(0, depth + 1)?;
+                let then = self.expect("then")?;
+                let yes = self.expr(0, depth + 1)?;
+                let otherwise = self.expect("else")?;
+                let no = self.expr(0, depth + 1)?;
+                self.branch(
+                    NodeKind::If,
+                    vec![keyword, condition, then, yes, otherwise, no],
+                )
+            }
+            "then" | "else" => return Err(self.error("expected an expression")),
             "(" => self.parenthesized(|p| p.expr(0, depth + 1))?,
             "[" => self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?,
             "⟨" => {

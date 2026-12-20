@@ -1,4 +1,4 @@
-use super::composite::scalars::{ScalarOp, Unary};
+use super::composite::scalars::{Block, ScalarOp, Unary};
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 #[cfg(test)]
@@ -44,7 +44,9 @@ struct Parser<'a> {
     graph: Graph,
     defs: HashMap<&'a str, (usize, Option<&'a str>)>,
     active: Vec<&'a str>,
-    calls: HashMap<(&'a str, Operand), Operand>,
+    calls: HashMap<(usize, &'a str, Operand), Operand>,
+    scope: usize,
+    scope_parents: Vec<usize>,
     sites: Vec<Call<'a>>,
     implicit: Option<Operand>,
     composite: bool,
@@ -149,7 +151,7 @@ fn tokens(
     composite: bool,
     arrays: Option<usize>,
 ) -> Result<(Parser<'_>, Headers<'_>), String> {
-    let scanned = source::runtime_tokens(source)?;
+    let scanned = crate::syntax_tree::compound_symbols(source, source::runtime_tokens(source)?);
     let mut remaining = scanned.as_slice();
     let mut tokens = Vec::with_capacity(scanned.len());
     let mut token_columns = Vec::with_capacity(scanned.len());
@@ -189,6 +191,8 @@ fn tokens(
         defs: HashMap::new(),
         active: Vec::new(),
         calls: HashMap::new(),
+        scope: 0,
+        scope_parents: vec![0],
         sites: vec![],
         implicit: None,
         composite,
@@ -211,6 +215,24 @@ impl<'a> Parser<'a> {
         let i = self.scalar_ops.len();
         self.scalar_ops.push(op);
         self.push_at(src, Op::Stage(Stage::Array(i)), span)
+    }
+
+    fn lazy_block(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<Operand, String>,
+    ) -> Result<Block, String> {
+        let line = self.current().1;
+        let start = self.graph.nodes.len();
+        // A cached helper result from a sibling block may never have run.
+        let parent = self.scope;
+        self.scope = self.scope_parents.len();
+        self.scope_parents.push(parent);
+        let result = parse(self);
+        self.scope = parent;
+        Ok(Block {
+            steps: start..self.graph.nodes.len(),
+            result: result?.slot(line)?,
+        })
     }
 
     fn array(&mut self, a: Operand, op: ArrayOp, line: usize) -> Result<Operand, String> {
@@ -353,7 +375,26 @@ impl<'a> Parser<'a> {
         let start = self.pos;
         let (name, line) = self.current();
         let numeric = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
-        let mut id = if self.test.is_some() && self.test_literal_start(name) {
+        let mut id = if self.eat("if") {
+            if self.scalars.is_none() {
+                return Err(format!(
+                    "line {line}: if needs a scalar entry signature and a scalar Bool condition"
+                ));
+            }
+            let condition = self.pipeline()?;
+            self.expect("then")?;
+            let yes = self.lazy_block(Self::pipeline)?;
+            self.expect("else")?;
+            let no = self.lazy_block(Self::pipeline)?;
+            self.scalar(
+                condition,
+                ScalarOp::Select {
+                    arms: [yes, no],
+                    lazy: true,
+                },
+                self.token_span(start),
+            )?
+        } else if self.test.is_some() && self.test_literal_start(name) {
             self.test_literal()?
         } else if self.scalars.is_some()
             && (numeric(name)
@@ -457,6 +498,31 @@ impl<'a> Parser<'a> {
             self.name()?;
             if let Some(&id) = self.names.get(name) {
                 id
+            } else if name == "where" && !self.defs.contains_key(name) {
+                if self.scalars.is_none() {
+                    return Err(format!(
+                        "line {line}: where currently needs a scalar entry signature"
+                    ));
+                }
+                self.expect("(")?;
+                let condition = self.pipeline()?;
+                self.expect(",")?;
+                let yes = self.pipeline()?.slot(line)?;
+                self.expect(",")?;
+                let no = self.pipeline()?.slot(line)?;
+                self.expect(")")?;
+                let end = self.graph.nodes.len();
+                self.scalar(
+                    condition,
+                    ScalarOp::Select {
+                        arms: [yes, no].map(|result| Block {
+                            steps: end..end,
+                            result,
+                        }),
+                        lazy: false,
+                    },
+                    self.token_span(start),
+                )?
             } else if self.scalars.is_some() && name == "toInt" && self.eat("[") {
                 let op = self.range_conversion()?;
                 self.expect("(")?;
@@ -660,15 +726,63 @@ impl<'a> Parser<'a> {
         Ok(id)
     }
 
-    fn pipeline(&mut self) -> Result<Operand, String> {
-        let mut id = self.arithmetic(1)?;
-        if self.scalars.is_some() && matches!(self.current().0, "=" | "≠") {
-            let equal = self.current().0 == "=";
+    fn comparison_link(&mut self, lhs: Operand) -> Result<(Operand, Operand), String> {
+        let token = self.current().0;
+        let span = self.token_span(self.pos);
+        self.pos += 1;
+        let rhs = self.arithmetic(1)?;
+        let compare = ScalarOp::comparison(token, rhs.slot(span.line)?).unwrap();
+        Ok((self.scalar(lhs, compare, span)?, rhs))
+    }
+
+    fn comparisons(&mut self) -> Result<Operand, String> {
+        let lhs = self.arithmetic(1)?;
+        let comparison = |token| ScalarOp::comparison(token, 0).is_some();
+        if !comparison(self.current().0) {
+            return Ok(lhs);
+        }
+        let span = self.token_span(self.pos);
+        let (first, mut previous) = self.comparison_link(lhs)?;
+        let mut links = vec![];
+        while comparison(self.current().0) {
+            links.push(self.lazy_block(|parser| {
+                let (test, rhs) = parser.comparison_link(previous)?;
+                previous = rhs;
+                Ok(test)
+            })?);
+        }
+        if links.is_empty() {
+            Ok(first)
+        } else {
+            self.scalar(first, ScalarOp::Chain(links), span)
+        }
+    }
+
+    fn logic(&mut self, min: u8) -> Result<Operand, String> {
+        let mut lhs = self.comparisons()?;
+        loop {
+            let (and, prec) = match self.current().0 {
+                "or" | "∨" | "||" => (false, 1),
+                "and" | "∧" | "&&" => (true, 2),
+                _ => break,
+            };
+            if prec < min {
+                break;
+            }
             let span = self.token_span(self.pos);
             self.pos += 1;
-            let rhs = self.arithmetic(1)?;
-            id = self.scalar(id, ScalarOp::equality(rhs.slot(span.line)?, equal), span)?;
+            let rhs = self.lazy_block(|parser| parser.logic(prec + 1))?;
+            lhs = self.scalar(lhs, ScalarOp::Logical { rhs, and }, span)?;
         }
+        Ok(lhs)
+    }
+
+    fn pipeline(&mut self) -> Result<Operand, String> {
+        let mut id = if self.scalars.is_some() {
+            self.logic(1)?
+        } else {
+            self.arithmetic(1)?
+        };
         while self.eat("→") {
             let start = self.pos;
             let line = self.current().1;
@@ -897,10 +1011,17 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        if function.is_none()
-            && let Some(&id) = self.calls.get(&(name, arg))
-        {
-            return Ok(id);
+        if function.is_none() {
+            let mut scope = self.scope;
+            loop {
+                if let Some(&id) = self.calls.get(&(scope, name, arg)) {
+                    return Ok(id);
+                }
+                if scope == 0 {
+                    break;
+                }
+                scope = self.scope_parents[scope];
+            }
         }
         let &(start, param) = self
             .defs
@@ -928,7 +1049,7 @@ impl<'a> Parser<'a> {
         (self.pos, self.names, self.implicit) = saved;
         (self.options, self.function) = scope;
         if function.is_none() {
-            self.calls.insert((name, arg), result);
+            self.calls.insert((self.scope, name, arg), result);
         }
         let input = self.layout(arg)?;
         let output = self.layout(result)?;

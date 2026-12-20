@@ -295,3 +295,152 @@ main(x, r, s) : Int × Real × F32 → ⟨bounded: Int[-8..8] ∥ real: Real ∥
         }
     }
 }
+
+#[test]
+fn optimized_cpu_preserves_lazy_if_and_strict_where() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../examples/reciprocal-or-zero.tes");
+    let formatted = tessera::format::format(source).unwrap();
+    assert!(
+        tessera::syntax_tree::parse(source).equivalent(&tessera::syntax_tree::parse(&formatted))
+    );
+    let (file, executable) = build(dir.path(), source);
+    let trace = run(tessera().arg("inspect").arg(&file), "0");
+    assert!(trace.status.success(), "{}", text(&trace.stderr));
+    assert!(!text(&trace.stdout).contains("= 1"));
+    let plan = tessera().arg("plan").arg(&file).output().unwrap();
+    assert!(plan.status.success(), "{}", text(&plan.stderr));
+    assert!(text(&plan.stdout).contains("(lazy)"));
+    for (input, expected) in [("0", "0"), ("-0", "0"), ("2", "0.5"), ("-2", "-0.5")] {
+        for out in [
+            run(tessera().arg("run").arg(&file), input),
+            run(&mut Command::new(&executable), input),
+        ] {
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            assert_eq!(text(&out.stdout), format!("⟨result: {expected}⟩"));
+        }
+    }
+
+    for (source, input, message) in [
+        (
+            "f : Real → Real\nf(x) ← where(x = 0.0, 0.0, 1.0 ÷ x)",
+            "0",
+            "division by zero",
+        ),
+        (
+            "f : Bool → Int\nf(flag) ← where(flag, quotient(1, 0), toInt(1.5))",
+            "false",
+            "division by zero",
+        ),
+        (
+            "f : Real → Real\nf(x) ← if x > 0.0 then 0.0 else 1.0 ÷ x",
+            "0",
+            "division by zero",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, executable) = build(dir.path(), source);
+        let failure = Program::parse(source)
+            .unwrap()
+            .run_scalars(input, false)
+            .unwrap_err();
+        assert_eq!(failure.class, FailureClass::Arithmetic);
+        assert!(failure.to_string().contains(message));
+        assert_eq!(failure.declaration.unwrap().line, 2);
+        for out in [
+            run(tessera().arg("run").arg(&file), input),
+            run(&mut Command::new(&executable), input),
+        ] {
+            assert!(!out.status.success());
+            assert!(text(&out.stderr).contains(message), "{}", text(&out.stderr));
+        }
+    }
+}
+
+#[test]
+fn boolean_precedence_comparison_chains_and_branch_local_helper_calls() {
+    let source = "
+f : Int × Bool → ⟨logic: Bool ∥ chain: Bool ∥ once: Bool ∥ shared: Int⟩
+inc(x) ← x + 1
+f(n, b) ←
+  ⟨logic: b or false and quotient(n, 0) = 1
+    ∥ chain: 1 < n <= 9007199254740993 != quotient(n, n)
+    ∥ once: 0.0 < n + 0.0 ≤ 1.0e17 ≠ 0.0
+    ∥ shared: if b then 2 × inc(n) else (if n < 0 then 0 else inc(n))⟩";
+    let dir = tempfile::tempdir().unwrap();
+    let (file, executable) = build(dir.path(), source);
+    for (input, logic, chain, once, shared, warning_count) in [
+        ("0 false", false, false, false, 1, 0),
+        ("2 true", true, true, true, 6, 0),
+        ("2 false", false, true, true, 3, 0),
+        (
+            "9007199254740993 true",
+            true,
+            true,
+            true,
+            18014398509481988_i64,
+            1,
+        ),
+        (
+            "9007199254740994 false",
+            false,
+            false,
+            true,
+            9007199254740995,
+            1,
+        ),
+    ] {
+        for out in [
+            run(tessera().arg("run").arg(&file), input),
+            run(&mut Command::new(&executable), input),
+        ] {
+            assert!(out.status.success(), "{input}: {}", text(&out.stderr));
+            assert_eq!(
+                text(&out.stdout),
+                format!("⟨logic: {logic}, chain: {chain}, once: {once}, shared: {shared}⟩")
+            );
+            assert_eq!(
+                text(&out.stderr).matches("above 2^53").count(),
+                warning_count
+            );
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (file, executable) = build(
+        dir.path(),
+        "f : Int → Bool\nf(n) ← (n < 0 && false) ∨ (0 < n < quotient(n, 0))",
+    );
+    for cmd in [
+        tessera().arg("run").arg(&file),
+        &mut Command::new(executable),
+    ] {
+        let skipped = run(cmd, "0");
+        assert!(skipped.status.success());
+        assert_eq!(text(&skipped.stdout), "⟨result: false⟩");
+        let reached = run(cmd, "1");
+        assert!(!reached.status.success());
+        assert!(text(&reached.stderr).contains("division by zero"));
+    }
+}
+
+#[test]
+fn control_flow_checks_unselected_operands_and_arms() {
+    for (signature, expression, message) in [
+        ("Int → Int", "if x then 1 else 2", "if needs scalar Bool"),
+        ("Int → Bool", "true or x", "or needs scalar Bool"),
+        ("Int → Bool", "false and x", "and needs scalar Bool"),
+        ("Int → Int", "where(x, 1, 2)", "where needs scalar Bool"),
+        ("Int → Int", "if true then 1 else false", "common arm type"),
+        (
+            "Int → Int",
+            "if true then 1 else toByte(false)",
+            "needs a number",
+        ),
+        ("Int → Bool", "1 < 0 < false", "ordering needs numbers"),
+        ("Vec Int n → Int", "if x then 1 else 2", "scalar Bool"),
+    ] {
+        let source = format!("f : {signature}\nf(x) ← {expression}");
+        let error = Program::parse(&source).err().unwrap();
+        assert!(error.contains(message), "{source}: {error}");
+    }
+}

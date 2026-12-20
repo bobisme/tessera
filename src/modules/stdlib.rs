@@ -136,5 +136,6 @@ pub const PRELUDE: &[&str] = &[
     "toReal",
     "transpose",
     "true",
+    "where",
     "windowSum",
 ];

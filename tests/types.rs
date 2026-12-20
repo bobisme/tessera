@@ -25,6 +25,8 @@ fn documented_examples() {
         snippets.next().unwrap().run(&[255]).unwrap(),
         "⟨result: 256⟩"
     );
+    let reciprocal = snippets.next().unwrap();
+    assert_eq!(reciprocal.run_scalars("0", false).unwrap().0, "⟨result: 0⟩");
     assert_eq!(
         snippets.next().unwrap().run(&[1, 2, 3]).unwrap(),
         "⟨fourth: [1, 16, 81], meanSquared: 4⟩"

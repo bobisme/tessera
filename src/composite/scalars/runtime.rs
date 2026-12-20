@@ -46,6 +46,15 @@ pub(crate) enum Scalar {
     Unit,
 }
 
+impl Scalar {
+    pub(super) fn boolean(self) -> bool {
+        let Self::Bool(value) = self else {
+            unreachable!("checked scalar Bool")
+        };
+        value
+    }
+}
+
 impl fmt::Display for Scalar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -165,6 +174,10 @@ pub(crate) enum Binary {
     Quotient,
     Equal,
     Unequal,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
 }
 
 impl Binary {
@@ -179,6 +192,22 @@ impl Binary {
         match self {
             Self::Equal => return Ok(Bool(left == right)),
             Self::Unequal => return Ok(Bool(left != right)),
+            Self::Less | Self::LessEqual | Self::Greater | Self::GreaterEqual => {
+                let order = match (left, right) {
+                    (Int(x), Int(y)) => Some(x.cmp(&y)),
+                    (Real(x), Real(y)) => x.partial_cmp(&y),
+                    (F32(x), F32(y)) => x.partial_cmp(&y),
+                    _ => unreachable!("checked scalar comparison"),
+                }
+                .expect("finite scalar operands");
+                return Ok(Bool(match self {
+                    Self::Less => order.is_lt(),
+                    Self::LessEqual => order.is_le(),
+                    Self::Greater => order.is_gt(),
+                    Self::GreaterEqual => order.is_ge(),
+                    _ => unreachable!(),
+                }));
+            }
             _ => {}
         }
         let zero = || "division by zero".into();

@@ -69,7 +69,10 @@ fn effects_follow_resolved_imports_branches_and_callbacks() {
          pub shadow(w, path) ← w(path)\n\
          pub pureCall(path) ← shadow(x ↦ x, path)\n\
          pub numeric(x) ← quotient(x, 2)\n\
-         pub diagonal(x) ← einsum[ii→i](x)\n",
+          pub diagonal(x) ← einsum[ii→i](x)\n\
+          pub shortCircuit(path) ← true or emit(path)\n\
+          pub chain(path) ← 2 < 1 < emit(path)\n\
+          pub branchFailure(x) ← if true then 0 else quotient(x, 0)\n",
     )
     .unwrap();
     let exports = cli(root, &["exports", "app.tes", "--json"]).unwrap();
@@ -98,6 +101,13 @@ fn effects_follow_resolved_imports_branches_and_callbacks() {
     );
     assert_eq!(lookup("diagonal")["inferred"], serde_json::json!([]));
     assert_eq!(lookup("diagonal")["unresolved_callback"], false);
+    for name in ["shortCircuit", "chain"] {
+        assert_eq!(lookup(name)["inferred"], serde_json::json!(["io.stdout"]));
+    }
+    assert_eq!(
+        lookup("branchFailure")["checked_failures"],
+        serde_json::json!(["arithmetic"])
+    );
     let effects = cli(root, &["effects", "app.tes"]).unwrap();
     assert!(effects.contains("Inferred effects: {fs.read, io.stdout}"));
     assert!(effects.contains("Declared effects: none"));
