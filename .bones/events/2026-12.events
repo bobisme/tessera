@@ -2074,3 +2074,7 @@
 1797725676231907	tessera-dni	itc:AQ		item.move	bn-1lh8	{"state":"doing"}	blake3:UU-32aaHi-0K1wdIZm2449qnEbVVKpPyYokJr0Hkb3c
 1797725676238987	tessera-dni	itc:AQ		item.assign	bn-1lh8	{"action":"assign","agent":"tessera-dni"}	blake3:_pr9XHyGNUFio3Y6dAAvaznJZoXIib1diHDfiqCCjew
 1797725961806875	tessera-dni	itc:AQ		item.move	bn-1lh8	{"reason":"Unlabelled pooled laws matched hand groups on 12/24; adding two relevant mixed laws solved 18/24 at 16, equal-size control 12/24. Fallback 24/24 at 24, with higher miss time. All 42 Lean checks passed.","state":"done"}	blake3:nYacFlEmQR1ahPip_D8npYOH8VEIP0_qOmXGZwE7lAs
+1797726276823084	tessera-dni	itc:AQ		item.create	bn-qvz1	{"kind":"task","title":"Precompute family interpolation and reject incompatible observations early; measure against exhaustive factor search"}	blake3:yHdxpJJ4yyIMNMYnR0AEw5otJi5xOzRtDso8haFAfvo
+1797726286439456	tessera-dni	itc:AQ		item.move	bn-qvz1	{"state":"doing"}	blake3:04jPGxBC_OcBCPaAh5X4FT5hXjMM53luXVkU3vhMzYM
+1797726286446246	tessera-dni	itc:AQ		item.assign	bn-qvz1	{"action":"assign","agent":"tessera-dni"}	blake3:g7vptTurFQP6O4fkMFCwBSOHc4ECD_zi2heNGVIt-vA
+1797726667902521	tessera-dni	itc:AQ		item.move	bn-qvz1	{"reason":"Reusable sparse systems preserve query order and reject nonintegral fits during back substitution. 144 replay decisions matched, 84 Lean proof files passed. New draw median prepared/rebuilt ratio 0.219 for families, 0.273 for unit; setup still matters.","state":"done"}	blake3:NEemPdviCUA3bNk_u7ierIzRoY6RClgnsTp5DX_0rac
