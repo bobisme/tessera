@@ -2649,3 +2649,6 @@
 1797796770750038	tessera-i5b	itc:AQ		item.move	bn-3k6n	{"reason":"Reviewed exact quotients, zero and non-divisible cases, product propagation into grouped calls and runtime guards. Offline suite passed after advance.","state":"done"}	blake3:kUpWbEI7mPEsChm5sX78ZfWJg1VfzSe0hRSCYdDwkZU
 1797796781143467	tessera-i5b	itc:AQ		item.move	bn-pm64	{"reason":"Checked per-sequence comparison, 39 gradients, causal boundaries, invalid input and standalone execution. 900 tests passed, 85 ignored after advance; separate CUDA comparisons passed.","state":"done"}	blake3:Ckj5VJWZoE0X8I43Bqzi3cYEjYKBUnBkC_upVpLAM2U
 1797796781149401	tessera-i5b	itc:AQ		item.move	bn-1grt	{"reason":"auto-completed: all children of bn-1grt are done","state":"done"}	blake3:ZKDMr4mXnxXtt4xG_rHuALqPpB-KnTMuoGXwtoa7dJE
+1797796863210470	tessera-i5b	itc:AQ		item.create	bn-1k7	{"kind":"bug","title":"Restore specialization and product steps dropped during merge of bn-39a4 and bn-pm64"}	blake3:STa1DIzBFMz89g6wCQHug8Ije40a9retNx8A5i9Uo1g
+1797796874101587	tessera-i5b	itc:AQ		item.move	bn-1k7	{"state":"doing"}	blake3:qtUGt2PzOHjbyddhU3HBSA-AlxyaZ8SG5eMgBhfunG8
+1797796874115133	tessera-i5b	itc:AQ		item.assign	bn-1k7	{"action":"assign","agent":"tessera-i5b"}	blake3:9H3mvq7RKuyteLKYrxwWlf4wnsG1YAx-QOfD1htNrbI

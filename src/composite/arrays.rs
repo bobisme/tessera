@@ -30,6 +30,8 @@ mod budget;
 mod calls;
 mod gpu;
 mod groups;
+mod products;
+mod specializations;
 pub use groups::{
     ArrayRecord, GradientSlot, GroupGradient, GroupedGradient, GroupedProgram, InputGroup,
     TensorLeaf,
@@ -291,6 +293,16 @@ pub(crate) fn array_inputs(input: &str) -> bool {
             Some("Vec" | "Matrix" | "Array")
         )
     })
+}
+fn axis_factor(s: &str) -> Result<String, String> {
+    if let Ok(n) = crate::source::natural(s) {
+        volume(&[n])?;
+        return Ok(n.to_string());
+    }
+    if s != "_" && crate::source::identifier(s) {
+        return Ok(s.to_owned());
+    }
+    Err(format!("invalid extent '{s}'"))
 }
 fn axis(s: &str) -> Result<String, String> {
     let factors = s
@@ -638,6 +650,8 @@ impl Plan {
             }
             let decl = calls::Signature::parse(ty, SourceSpan::line(i + 1, text))
                 .map_err(|e| format!("line {}: {e}", i + 1))?;
+            decl.check_helper_products()
+                .map_err(|e| format!("line {}: {e}", i + 1))?;
             if signatures.insert(helper, decl).is_some() {
                 return Err(format!("line {}: duplicate signature for {helper}", i + 1).into());
             }
@@ -668,6 +682,7 @@ impl Plan {
             calls,
             parameters,
             reshape_owners,
+            expansions,
         } = parser::lower_arrays(
             &padded,
             inputs.len(),
@@ -811,6 +826,11 @@ impl Plan {
                     axis.clone_from(known);
                 }
             }
+            let reshape_fact = if let Reshape(axes) = &op {
+                Some(products::ReshapeFact::new(&slots[node.source], axes, &d))
+            } else {
+                None
+            };
             steps.push(Step {
                 src: node.source,
                 op,
@@ -821,6 +841,7 @@ impl Plan {
                     .or_else(|| graph.span(node.line)),
                 call: node.call_span.clone(),
                 reshape_axes,
+                reshape_fact,
                 shared_forward: None,
             });
             let rule = steps.last().unwrap().rule();
@@ -871,6 +892,7 @@ impl Plan {
         }
         guards.retain(|_, checks| !checks.is_empty());
         let input_names = parameters[name].iter().map(ToString::to_string).collect();
+        let specializations = specializations::Plan::new(expansions, &steps, &slots, &guards)?;
         Ok((
             graph,
             Self {
@@ -884,6 +906,7 @@ impl Plan {
                 signature: Some(entry_site),
                 guards,
                 calls: invocations,
+                specializations,
             },
         ))
     }
@@ -967,7 +990,6 @@ impl Plan {
                     " (guarded AVX-512 4×16 tiles, row updates or checked dot products)"
                 }
                 Reduce(_) if plan => " (ordered axis sum)",
-                Reshape(_) => " (check element count)",
                 _ => "",
             };
             let op = match &s.op {
@@ -1023,6 +1045,9 @@ impl Plan {
             if plan && let Some(slot) = s.shared_forward {
                 write!(text, " (CPU forward reuses %{slot})").unwrap();
             }
+            if plan && let Some(fact) = &s.reshape_fact {
+                write!(text, "\n    {fact}").unwrap();
+            }
         }
         for (index, checks) in &self.guards {
             for check in checks {
@@ -1042,6 +1067,7 @@ impl Plan {
             for (index, call) in self.calls.iter().enumerate() {
                 call.describe(&mut text, index, linked);
             }
+            self.specializations.describe(&mut text);
         }
         text
     }
@@ -1437,13 +1463,16 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
         if self.steps.iter().any(|s| matches!(s.op, Grad(_))) {
             code.push_str(include_str!("arrays/reverse.rs"));
         }
+        let precision = self.precision();
+        if fast {
+            self.specializations.rust(&mut code, observed, precision);
+        }
         let dims = self
             .inputs
             .iter()
             .map(|i| format!("&{:?}", i.shape))
             .collect::<Vec<_>>()
             .join(",");
-        let precision = self.precision();
         let measured = |site, initial, expr: String| {
             if observed {
                 format!(
@@ -1485,7 +1514,11 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
         let mut generated = std::collections::BTreeSet::new();
         let step_site = |s: &Step| sites.site(s.operation(), s.origin.clone(), s.call.clone());
         let path = if observed { "path" } else { "&mut ()" };
+        let mut emitted_to = 0;
         for (i, step) in self.execution_boundaries() {
+            if i < emitted_to {
+                continue;
+            }
             if let Some(checks) = self.guards.get(&i) {
                 for (guard, check) in checks.iter().enumerate() {
                     let work = measured(
@@ -1498,6 +1531,17 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             }
             let Some(s) = step else { break };
             let slot = i + 1;
+            if fast && let Some(call) = self.specializations.at(i) {
+                call.rust(
+                    &mut code,
+                    self.steps[call.body.clone()]
+                        .iter()
+                        .map(|step| (step_site(step), step.line)),
+                    observed,
+                );
+                emitted_to = call.body.end;
+                continue;
+            }
             if fast && let Some(from) = s.shared_forward {
                 let work = measured(
                     ArraySite::Step(slot),
@@ -1546,40 +1590,14 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
                     continue;
                 }
                 Argument(_) => continue,
-                Embedding(i) => format!("embedding(&v{i})"),
-                CrossEntropy(i) => format!("row_loss(Some(&v{i}))"),
-                Causal => "row_loss(None)".into(),
-                Literal(x) => {
-                    let literal = at_step(typed(format!(
-                        "Tensor::new(vec![],vec![{x:?}f64 as Scalar])"
-                    )));
-                    writeln!(code, "let v{slot}={literal}?;").unwrap();
-                    continue;
-                }
-                Normalize(axis, layer) => format!("normalize_path({axis},{layer},{path})"),
-                Attention(k, v) => format!("attention_path(&v{k},&v{v},{fast},{path})"),
-                Contract(labels, out, b) => format!(
-                    "contract_path({},&{labels:?},{out:?},{fast},{path})",
-                    b.map_or("None".into(), |i| format!("Some(&v{i})"))
-                ),
-                Swap(a, b) => format!("swap_path({a},{b},{fast},{path})"),
-                Slice(axis, start, end) => format!("slice_path({axis},{start},{end},{path})"),
-                Compact => format!("compact_path({path})"),
-                Reduce(k) => format!("reduce_path({k},{fast},{path})"),
-                Matmul(b) => format!("matmul_path(&v{b},{fast},{path})"),
-                Binary(op, b) => format!("binary_checked(&v{b},{op:?})"),
-                Unary(op) => format!("unary_checked({op:?})"),
-                Sum => format!("sum_checked_path({path})"),
-                Length => "length()".into(),
-                Flatten => format!("reshape(vec![{x}.len()])"),
                 Reshape(d) if !s.reshape_axes.is_empty() => {
                     calls::rust_bindings(&s.reshape_axes, &mut code);
-                    format!("reshape_named(&{d:?},&local)")
+                    format!("{x}.reshape_named(&{d:?},&local)")
                 }
-                Reshape(d) => format!("reshape_named(&{d:?},&env)"),
-                Transpose => unreachable!(),
+                Reshape(d) => format!("{x}.reshape_named(&{d:?},&env)"),
+                _ => s.native_expr(|id| format!("v{id}"), fast, path).unwrap(),
             };
-            let work = at_step(typed(format!("{x}.{expr}")));
+            let work = at_step(typed(expr));
             writeln!(code, "let v{slot}={work}?;").unwrap();
         }
         let result = crate::products::render_outputs(
@@ -1872,19 +1890,4 @@ impl Program {
             .ok_or("--dims requires an array signature")?
             .eval(xs, dims, false, true)
     }
-}
-
-mod specializations;
-
-mod products;
-
-fn axis_factor(s: &str) -> Result<String, String> {
-    if let Ok(n) = crate::source::natural(s) {
-        volume(&[n])?;
-        return Ok(n.to_string());
-    }
-    if s != "_" && crate::source::identifier(s) {
-        return Ok(s.to_owned());
-    }
-    Err(format!("invalid extent '{s}'"))
 }

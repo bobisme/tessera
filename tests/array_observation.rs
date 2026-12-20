@@ -11,6 +11,44 @@ use tessera::{
     },
 };
 
+#[test]
+fn specialized_closures_capture_logical_strided_and_compacted_values() {
+    let source =
+        "f : Matrix Int 3 4 → ⟨strided: Vec Int 4 ∥ compacted: Vec Int 4 ∥ offset: Vec Int 4⟩
+pack(view) ← () ↦ ⟨flat: view → flatten ∥ copied: view → compact → flatten⟩
+f(x) ←
+  first ← x → sliceAxis 0 0 2 → sliceAxis 1 1 3 → transpose
+  offset ← x → sliceAxis 0 1 3 → sliceAxis 1 1 3 → transpose
+  a ← pack(first)
+  b ← pack(first → compact)
+  c ← pack(offset)
+  ⟨strided: a().flat ∥ compacted: b().copied ∥ offset: c().flat⟩";
+    let plan = Program::parse(source).unwrap();
+    let input = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let expected = "⟨strided: [1, 5, 2, 6], compacted: [1, 5, 2, 6], offset: [5, 9, 6, 10]⟩";
+    assert_eq!(plan.run_dims(&input, "").unwrap(), expected);
+    assert_eq!(plan.reference_dims(&input, "").unwrap(), expected);
+
+    for mode in [NativePlan::Auto, NativePlan::Materialized] {
+        let rust = plan.rust_array_observed(mode).unwrap();
+        assert_eq!(
+            rust.matches("fn helper_").count(),
+            usize::from(mode == NativePlan::Auto)
+        );
+        compile_generated(
+            &rust,
+            &format!(
+                r#"
+                let mut recorder = ArrayRecorder::for_public_metadata(32).unwrap();
+                assert_eq!(kernel_dims_observed(&{input:?}, "", &mut recorder).unwrap(), {expected:?});
+                let copies = recorder.records().iter().filter(|r| r.path == ArrayPath::Materialized).count();
+                assert!(copies >= 4, "{{copies}}");
+                "#
+            ),
+        );
+    }
+}
+
 const MATMUL: &str = include_str!("../examples/matmul.tes");
 const ATTENTION: &str = include_str!("../examples/attention.tes");
 const GUARD: &str = "f : Matrix F32 m 2 → Matrix F32 m 2
@@ -472,46 +510,6 @@ f(x) ←
     );
 }
 
-
-#[test]
-fn specialized_closures_capture_logical_strided_and_compacted_values() {
-    let source =
-        "f : Matrix Int 3 4 → ⟨strided: Vec Int 4 ∥ compacted: Vec Int 4 ∥ offset: Vec Int 4⟩
-pack(view) ← () ↦ ⟨flat: view → flatten ∥ copied: view → compact → flatten⟩
-f(x) ←
-  first ← x → sliceAxis 0 0 2 → sliceAxis 1 1 3 → transpose
-  offset ← x → sliceAxis 0 1 3 → sliceAxis 1 1 3 → transpose
-  a ← pack(first)
-  b ← pack(first → compact)
-  c ← pack(offset)
-  ⟨strided: a().flat ∥ compacted: b().copied ∥ offset: c().flat⟩";
-    let plan = Program::parse(source).unwrap();
-    let input = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-    let expected = "⟨strided: [1, 5, 2, 6], compacted: [1, 5, 2, 6], offset: [5, 9, 6, 10]⟩";
-    assert_eq!(plan.run_dims(&input, "").unwrap(), expected);
-    assert_eq!(plan.reference_dims(&input, "").unwrap(), expected);
-
-    for mode in [NativePlan::Auto, NativePlan::Materialized] {
-        let rust = plan.rust_array_observed(mode).unwrap();
-        assert_eq!(
-            rust.matches("fn helper_").count(),
-            usize::from(mode == NativePlan::Auto)
-        );
-        compile_generated(
-            &rust,
-            &format!(
-                r#"
-                let mut recorder = ArrayRecorder::for_public_metadata(32).unwrap();
-                assert_eq!(kernel_dims_observed(&{input:?}, "", &mut recorder).unwrap(), {expected:?});
-                let copies = recorder.records().iter().filter(|r| r.path == ArrayPath::Materialized).count();
-                assert!(copies >= 4, "{{copies}}");
-                "#
-            ),
-        );
-    }
-}
-
-
 #[test]
 fn observed_specializations_record_each_call_and_its_actual_path() {
     let source = "main : Matrix Int 1 1 × Matrix Int 1 1 × Matrix Int 1 1 → ⟨a: Matrix Int 1 1 ∥ b: Matrix Int 1 1 ∥ again: Matrix Int 1 1⟩
@@ -546,7 +544,6 @@ main(a,b,x) ← ⟨a: project(a,x) ∥ b: project(b,x) ∥ again: project(a,x)�
         "#,
     );
 }
-
 
 #[test]
 fn recorded_reshape_checks_logical_slice_length_before_and_after_compact() {
