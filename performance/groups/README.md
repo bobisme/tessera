@@ -1,5 +1,7 @@
 # Finding overlapping families of laws
 
+Follow-up: [preparing the interpolation systems](../prepared/README.md) reduces the cost of testing multiple factors and measures when setup pays off.
+
 `LawBook::factor_families()` finds shared factors in a mixed library. In a controlled test it recovered both [previously hand-grouped factors](../factors/README.md). Adding two verified examples from a third family let it solve six more problems within 16 observations. Adding two other examples left the score unchanged.
 
 ## What changed
