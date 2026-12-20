@@ -52,6 +52,7 @@ pub struct Linked {
     pub source: String,
     origins: Vec<LinkedOrigin>,
     standalone: Option<PathBuf>,
+    pub(crate) entry_name: Option<String>,
 }
 
 impl Linked {
@@ -61,6 +62,7 @@ impl Linked {
             source,
             origins: vec![],
             standalone: Some(file.into()),
+            entry_name: None,
         }
     }
     pub(super) fn push(&mut self, file: &std::path::Path, fragment: &Fragment, text: &str) {
@@ -114,6 +116,21 @@ impl Linked {
         }
         let origin = &self.origins.get(line.checked_sub(1)?)?.fragment;
         Some((origin.file.as_deref()?, origin.line))
+    }
+
+    pub(crate) fn observation_span(&self, span: &SourceSpan) -> Option<SourceSpan> {
+        if let Some(file) = &self.standalone {
+            let mut span = span.clone();
+            span.file = Some(file.clone());
+            return Some(span);
+        }
+        let origin = self.origins.get(span.line.checked_sub(1)?)?;
+        origin.rewritten_body.as_ref()?;
+        Some(origin.original_span(span.clone()))
+    }
+
+    pub(crate) fn observation_fragment(&self, line: usize) -> Option<&SourceSpan> {
+        Some(&self.origins.get(line.checked_sub(1)?)?.fragment)
     }
 
     pub fn diagnostic(&self, message: String) -> String {
@@ -516,6 +533,7 @@ impl Project {
             prefix.push('_');
         }
         reachable.remove(&start);
+        let entry_name = start.definition.clone();
         let order: Vec<_> = reachable.into_iter().chain([start]).collect();
         let ids: BTreeMap<_, _> = order
             .iter()
@@ -541,6 +559,7 @@ impl Project {
             standalone: None,
             source: String::new(),
             origins: vec![],
+            entry_name,
         };
         if array_signature {
             let signature = if let Some(sig) = main.integer_vector()? {

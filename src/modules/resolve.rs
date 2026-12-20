@@ -26,7 +26,7 @@ pub struct Binding {
 #[derive(Debug, Serialize)]
 pub struct Resolved {
     #[serde(skip)]
-    pub(super) package_root: PathBuf,
+    pub(crate) package_root: PathBuf,
     #[serde(skip)]
     pub confusables: Vec<(crate::names::Span, String)>,
     pub contracts: BTreeMap<String, Vec<super::ContractReference>>,
@@ -79,6 +79,8 @@ pub struct Reference {
 pub struct Project {
     #[serde(skip)]
     overlays: BTreeMap<PathBuf, String>,
+    #[serde(skip)]
+    pub(crate) loaded_sources: Option<BTreeMap<PathBuf, String>>,
     pub workspace: Workspace,
     pub files: BTreeMap<PathBuf, Resolved>,
 }
@@ -230,11 +232,22 @@ impl Project {
     }
 
     pub fn load_edition(path: impl AsRef<Path>, requested: Option<&str>) -> Result<Self, String> {
-        let path = path.as_ref();
+        Self::load_with_sources(path.as_ref(), requested, false)
+    }
+
+    pub(crate) fn load_with_sources(
+        path: &Path,
+        requested: Option<&str>,
+        keep_sources: bool,
+    ) -> Result<Self, String> {
         let edition = requested
             .map(|s| super::source_edition(path, Some(s)))
             .transpose()?;
-        let mut workspace = Workspace::discover(path)?;
+        let mut workspace = if keep_sources {
+            Workspace::discover_observed(path)?
+        } else {
+            Workspace::discover(path)?
+        };
         if let Some(edition) = edition {
             let package = workspace.packages.get_mut(&workspace.root).unwrap();
             if package.version.is_some() {
@@ -242,7 +255,7 @@ impl Project {
             }
             package.edition = edition.into();
         }
-        Self::from_workspace(workspace)
+        Self::resolve_entry(workspace, BTreeMap::new(), keep_sources)
     }
 
     /// For a package path, prefer the library even when an executable exists.
@@ -266,8 +279,17 @@ impl Project {
         workspace: Workspace,
         overlays: BTreeMap<PathBuf, String>,
     ) -> Result<Self, String> {
+        Self::resolve_entry(workspace, overlays, false)
+    }
+
+    fn resolve_entry(
+        workspace: Workspace,
+        overlays: BTreeMap<PathBuf, String>,
+        keep_sources: bool,
+    ) -> Result<Self, String> {
         let mut project = Self {
             overlays,
+            loaded_sources: keep_sources.then(BTreeMap::new),
             workspace,
             files: BTreeMap::new(),
         };
@@ -308,6 +330,7 @@ impl Project {
             workspace,
             files: BTreeMap::new(),
             overlays,
+            loaded_sources: None,
         };
         for file in modules.into_values() {
             project.visit(&root, &file, false, &mut vec![])?;
@@ -356,6 +379,7 @@ impl Project {
             workspace,
             files: BTreeMap::new(),
             overlays,
+            loaded_sources: None,
         };
         let mut selected = BTreeMap::new();
         let mut seen = BTreeSet::new();
@@ -508,18 +532,18 @@ impl Project {
             }
         };
         let edition = &self.workspace.packages[root].edition;
-        let text = super::production_source(&text);
-        let module = super::syntax::parse_code(file, &text, edition)
+        let production = super::production_source(&text);
+        let module = super::syntax::parse_code(file, &production, edition)
             .map_err(|e| format!("{e} (edition {edition})"))?;
         let mut resolved = Resolved {
             package_root: root.to_owned(),
-            confusables: crate::names::confusables(&text),
+            confusables: crate::names::confusables(&production),
             contracts: BTreeMap::new(),
             module,
             bindings: BTreeMap::new(),
             references: BTreeMap::new(),
             effects: BTreeMap::new(),
-            warnings: prelude_warnings(&text),
+            warnings: prelude_warnings(&production),
         };
         for index in 0..resolved.module.definitions.len() {
             let def = &resolved.module.definitions[index];
@@ -612,7 +636,11 @@ impl Project {
             }
             resolved.references.insert(def.name.text.clone(), refs);
         }
-        resolved.effects = self.infer_effects(&resolved, &text, resolved.dependency_order()?)?;
+        resolved.effects =
+            self.infer_effects(&resolved, &production, resolved.dependency_order()?)?;
+        if let Some(sources) = &mut self.loaded_sources {
+            sources.insert(file.to_owned(), text);
+        }
         self.files.insert(file.to_owned(), resolved);
         stack.pop();
         Ok(())

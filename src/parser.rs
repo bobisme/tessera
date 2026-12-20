@@ -44,7 +44,7 @@ struct Parser<'a> {
     graph: Graph,
     defs: HashMap<&'a str, (usize, Option<&'a str>)>,
     active: Vec<&'a str>,
-    calls: HashMap<(usize, &'a str, Operand), Operand>,
+    calls: HashMap<(usize, &'a str, Operand), (Operand, Option<usize>)>,
     scope: usize,
     scope_parents: Vec<usize>,
     sites: Vec<Call<'a>>,
@@ -83,7 +83,15 @@ pub(crate) fn lower(
     composite: bool,
     calls: Option<&mut Vec<ModuleCall>>,
 ) -> Result<Graph, String> {
-    Ok(lower_with_calls(source, composite, None, None, calls)?.graph)
+    Ok(lower_with_calls(source, composite, None, None, calls, false)?.graph)
+}
+
+pub(crate) fn lower_integer(
+    source: &str,
+    calls: Option<&mut Vec<ModuleCall>>,
+    observe: bool,
+) -> Result<Graph, String> {
+    Ok(lower_with_calls(source, false, None, None, calls, observe)?.graph)
 }
 
 pub(crate) fn lower_graph(
@@ -91,12 +99,12 @@ pub(crate) fn lower_graph(
     composite: bool,
     arrays: Option<usize>,
 ) -> Result<(Graph, Vec<ArrayOp>), String> {
-    let parser = lower_with_calls(source, composite, arrays, None, None)?;
+    let parser = lower_with_calls(source, composite, arrays, None, None, false)?;
     Ok((parser.graph, parser.array_ops))
 }
 
 pub(crate) fn lower_scalars(source: &str, arity: usize) -> Result<(Graph, Vec<ScalarOp>), String> {
-    let parser = lower_with_calls(source, true, None, Some(arity), None)?;
+    let parser = lower_with_calls(source, true, None, Some(arity), None, false)?;
     Ok((parser.graph, parser.scalar_ops))
 }
 
@@ -106,9 +114,11 @@ fn lower_with_calls<'a>(
     arrays: Option<usize>,
     scalars: Option<usize>,
     calls: Option<&mut Vec<ModuleCall>>,
+    observe: bool,
 ) -> Result<Parser<'a>, String> {
     let (mut parser, header) = tokens(source, composite, arrays)?;
     parser.scalars = scalars;
+    parser.graph.observation_origins = observe.then(crate::observe::Origins::default);
     if composite && !header.is_empty() {
         return Err("contracts are not supported for composite programs".into());
     }
@@ -286,6 +296,18 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn observed_span(&self, start: usize, fallback: SourceSpan) -> SourceSpan {
+        if self.graph.observation_origins.is_some() && start < self.pos {
+            let mut span = self.token_span(start);
+            let end = self.token_span(self.pos - 1);
+            if span.line == end.line {
+                span.end = end.end;
+                return span;
+            }
+        }
+        fallback
+    }
+
     fn push_at(&mut self, input: Operand, op: Op, span: SourceSpan) -> Result<Operand, String> {
         if self.test.is_some() && self.graph.nodes.len() >= crate::testing::MAX_NODES {
             return Err(format!(
@@ -455,7 +477,7 @@ impl<'a> Parser<'a> {
             self.push_at(
                 Operand::Slot(src),
                 Op::Indexed(Box::new(reduction)),
-                self.token_span(start),
+                self.observed_span(start, self.token_span(start)),
             )?
         } else if self.eat("⟨") {
             let fields = self.record(Self::pipeline)?;
@@ -651,7 +673,7 @@ impl<'a> Parser<'a> {
                 } else {
                     self.atom()?
                 };
-                self.call(name, arg, self.token_span(start))?
+                self.call(name, arg, self.observed_span(start, self.token_span(start)))?
             } else {
                 return Err(format!("line {line}: unknown binding {name}"));
             }
@@ -675,7 +697,11 @@ impl<'a> Parser<'a> {
         while self.current().0 == "²" {
             let span = self.token_span(self.pos);
             self.pos += 1;
-            id = self.push_at(id, Op::Binary(Binary::Mul, id.slot(span.line)?), span)?;
+            id = self.push_at(
+                id,
+                Op::Binary(Binary::Mul, id.slot(span.line)?),
+                self.observed_span(start, span),
+            )?;
         }
         Ok(id)
     }
@@ -720,7 +746,7 @@ impl<'a> Parser<'a> {
             id = if self.arrays.is_some() && matches!(op, Binary::Div) {
                 self.array(id, ArrayOp::Binary("/", rhs), line)?
             } else {
-                self.push_at(id, Op::Binary(op, rhs), span)?
+                self.push_at(id, Op::Binary(op, rhs), self.observed_span(start, span))?
             };
         }
         Ok(id)
@@ -884,7 +910,7 @@ impl<'a> Parser<'a> {
                     continue;
                 }
             };
-            id = self.push_at(id, op, self.token_span(start))?;
+            id = self.push_at(id, op, self.observed_span(start, self.token_span(start)))?;
         }
         Ok(id)
     }
@@ -1014,7 +1040,10 @@ impl<'a> Parser<'a> {
         if function.is_none() {
             let mut scope = self.scope;
             loop {
-                if let Some(&id) = self.calls.get(&(scope, name, arg)) {
+                if let Some(&(id, expansion)) = self.calls.get(&(scope, name, arg)) {
+                    if let Some(origins) = &mut self.graph.observation_origins {
+                        origins.call(site, expansion);
+                    }
                     return Ok(id);
                 }
                 if scope == 0 {
@@ -1033,6 +1062,11 @@ impl<'a> Parser<'a> {
         self.function = function;
         self.pos = start;
         self.active.push(name);
+        let mut expansion = None;
+        if let Some(origins) = &mut self.graph.observation_origins {
+            expansion = Some(origins.call(site.clone(), None));
+            origins.parent = expansion;
+        }
         let previous_call = self.graph.call_span.replace(site);
         let header = self.tokens[start - 1].1;
         if let (Some(p), Operand::Slot(arg)) = (param, arg) {
@@ -1040,6 +1074,9 @@ impl<'a> Parser<'a> {
         }
         self.bind(param, arg)?;
         let result = self.pipeline()?;
+        if let Some(origins) = &mut self.graph.observation_origins {
+            origins.parent = origins.calls[expansion.unwrap()].parent;
+        }
         self.graph.call_span = previous_call;
         self.end()?;
         if let Operand::Slot(result) = result {
@@ -1049,7 +1086,8 @@ impl<'a> Parser<'a> {
         (self.pos, self.names, self.implicit) = saved;
         (self.options, self.function) = scope;
         if function.is_none() {
-            self.calls.insert((self.scope, name, arg), result);
+            self.calls
+                .insert((self.scope, name, arg), (result, expansion));
         }
         let input = self.layout(arg)?;
         let output = self.layout(result)?;

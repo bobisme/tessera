@@ -1234,6 +1234,8 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     let help = format!(
         "{help}\n       standalone sources: --edition 1 (packages select edition in tessera.toml)"
     );
+    let help =
+        format!("{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)");
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(
@@ -1244,6 +1246,26 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         return Err(usage.into());
     }
     let path = &args[1];
+    if args[0] == "plan"
+        && let Some(flag @ ("--dictionary" | "--dictionary-source")) =
+            args.get(2).map(String::as_str)
+    {
+        use tessera::observe::{Dictionary, Mode, Policy};
+        let policy = if flag == "--dictionary-source" {
+            Policy::LocalSource
+        } else {
+            Policy::Metadata
+        };
+        let dictionary = Dictionary::inspect_path(
+            std::path::Path::new(path),
+            only.as_deref(),
+            requested,
+            Mode::Optimized,
+            policy,
+        )?;
+        return serde_json::to_string_pretty(&dictionary)
+            .map_err(|_| "could not format dictionary".into());
+    }
     let linked = program_source(path, only.as_deref(), requested, json_failure)?;
     execute_source(&args, usage, &linked)
 }

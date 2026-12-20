@@ -1,6 +1,6 @@
 # Observability design review
 
-`bn-55uc` · `bn-2i4o` · Design only. [Modules and unified source](../../DESIGN.md#tools-and-sequencing)
+`bn-55uc` · `bn-2i4o` · Design and integer dictionary prototype. [Modules and unified source](../../DESIGN.md#tools-and-sequencing)
 remain the first implementation milestone.
 
 Implementation goals: `bn-7ysd` for CPU recording and measurements,
@@ -46,6 +46,35 @@ exposes display strings. Keep both interfaces unchanged. The separate
 [array executor](../../src/composite/arrays.rs) and generated kernels have
 different dispatch and materialization behavior; they need separate designs
 for probe placement.
+
+### Inspect the integer execution dictionary
+
+```sh
+cargo run -q -- plan examples/day1.tes --dictionary
+cargo run -q -- plan examples/day1.tes --dictionary-source
+```
+
+The first command emits a versioned JSON inventory of slots, operations,
+contracts and physical alternatives without reading any application input.
+`selected` is the interpreter's dispatch choice, not an attempt or a
+completion. Slot `%0` is the input and has no producer. A selected prefix
+producer and its strict `take` still have separate work IDs.
+
+`--dictionary-source` authorizes fingerprints of the loaded sources and the
+resolved plan, including static literals. Use it only for shareable source.
+This adds package edges and snapshot identities, UTF-8 byte ranges for
+attributed single-line expressions and tokens, and inline call edges.
+Cached calls point to the original expansion and do not add physical work.
+The package identity uses the loaded module closure and any pinned Git
+revision; it does not scan unrelated files in local package trees. Source
+names, source text and host paths are absent in both modes. The default
+mode gives each inventory an opaque ID without fingerprinting the source.
+
+Site comparisons are available through `Dictionary::match_sites`. Exact
+matches require the same dictionary. Structural matches and explicit
+rename candidates are for navigation; ambiguous or line-only sites are
+unmatched across builds. Generated equation report locations are omitted
+where the original expression is unknown. No runtime evidence is collected.
 
 ## Proposed first milestone
 

@@ -1,6 +1,7 @@
 //! Only explicit fetch/update operations invoke Git. Read regular blobs from
 //! the object database, bypassing checkout filters, hooks and submodules.
 use super::Package;
+use super::package::GitIdentity;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -56,6 +57,23 @@ fn io(e: std::io::Error) -> String {
 }
 
 impl Resolution {
+    pub(super) fn observation_git(&self) -> BTreeMap<PathBuf, GitIdentity> {
+        self.checkouts
+            .iter()
+            .map(|(root, (base, id, local))| {
+                let (origin, commit) = id.rsplit_once(':').expect("git checkout identity");
+                let identity = GitIdentity {
+                    // A file:// fixture contains a host path. Its logical
+                    // package route and exact revision identify it instead.
+                    origin: (!local).then(|| origin.to_owned()),
+                    commit: commit.to_owned(),
+                    subtree: root.strip_prefix(base).unwrap().to_owned(),
+                };
+                (root.clone(), identity)
+            })
+            .collect()
+    }
+
     pub fn new(root: &Path, options: Option<Fetch>) -> Result<Self, String> {
         let file = root.join("tessera.lock");
         let old = if file.try_exists().map_err(io)? {

@@ -20,6 +20,15 @@ pub struct Workspace {
     pub entry: PathBuf,
     pub root: PathBuf,
     pub packages: BTreeMap<PathBuf, Package>,
+    #[serde(skip)]
+    pub(crate) observation_git: BTreeMap<PathBuf, GitIdentity>,
+}
+
+#[derive(Debug)]
+pub(crate) struct GitIdentity {
+    pub(crate) origin: Option<String>,
+    pub(crate) commit: String,
+    pub(crate) subtree: PathBuf,
 }
 
 #[derive(Debug, Serialize)]
@@ -189,6 +198,7 @@ impl Workspace {
             entry,
             root: root.clone(),
             packages: BTreeMap::from([(root, package)]),
+            observation_git: BTreeMap::new(),
         }
     }
 
@@ -201,18 +211,27 @@ impl Workspace {
         Ok(owning.is_some())
     }
     pub fn discover(input: impl AsRef<Path>) -> Result<Self, String> {
-        Self::resolve(input.as_ref(), None, false)
+        Self::resolve(input.as_ref(), None, false, false)
+    }
+
+    pub(super) fn discover_observed(input: &Path) -> Result<Self, String> {
+        Self::resolve(input, None, false, true)
     }
 
     pub(super) fn discover_for_tests(input: &Path) -> Result<Self, String> {
-        Self::resolve(input, None, true)
+        Self::resolve(input, None, true, false)
     }
 
     pub fn fetch(input: impl AsRef<Path>, options: Fetch) -> Result<Self, String> {
-        Self::resolve(input.as_ref(), Some(options), false)
+        Self::resolve(input.as_ref(), Some(options), false, false)
     }
 
-    fn resolve(input: &Path, options: Option<Fetch>, tests: bool) -> Result<Self, String> {
+    fn resolve(
+        input: &Path,
+        options: Option<Fetch>,
+        tests: bool,
+        observe: bool,
+    ) -> Result<Self, String> {
         let path = canonical(input)?;
         let dir = if path.is_dir() {
             path.as_path()
@@ -248,12 +267,18 @@ impl Workspace {
         } else {
             source_file(root, &package.source, &path)?.ok_or("missing source file")?
         };
+        let observation_git = if observe {
+            resolution.observation_git()
+        } else {
+            BTreeMap::new()
+        };
         let lock_changes = resolution.finish(&packages)?;
         Ok(Self {
             lock_changes,
             entry,
             root: root.to_owned(),
             packages,
+            observation_git,
         })
     }
 }

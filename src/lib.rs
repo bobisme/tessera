@@ -23,6 +23,7 @@ pub mod format;
 pub mod modules;
 pub mod names;
 mod numeric;
+pub mod observe;
 mod parser;
 mod plan;
 mod products;
@@ -39,6 +40,14 @@ pub fn parse(source: &str) -> Result<Graph, String> {
 }
 
 fn parse_calls(source: &str, calls: Option<&mut Vec<parser::ModuleCall>>) -> Result<Graph, String> {
+    parse_graph(source, calls, false)
+}
+
+fn parse_graph(
+    source: &str,
+    calls: Option<&mut Vec<parser::ModuleCall>>,
+    observe: bool,
+) -> Result<Graph, String> {
     let source = &source::strip(&modules::production_source(source))?;
     // General indexed programs still belong to the composite frontend.
     if source.contains('∑')
@@ -51,7 +60,7 @@ fn parse_calls(source: &str, calls: Option<&mut Vec<parser::ModuleCall>>) -> Res
         return Err("indexed operations require a composite plan or scalar report".into());
     }
     if let Some(normalized) = inference::spec::equations(source)? {
-        let mut graph = parser::lower(&normalized, false, calls)?;
+        let mut graph = parser::lower_integer(&normalized, calls, observe)?;
         graph.report_goals()?;
         // Keep diagnostics and re-emitted candidates in the author's notation.
         for (clause, (i, line)) in graph.contracts.iter_mut().zip(
@@ -62,9 +71,14 @@ fn parse_calls(source: &str, calls: Option<&mut Vec<parser::ModuleCall>>) -> Res
         ) {
             clause.text = format!("line {}: {}", i + 1, line.trim());
         }
+        // Equation reports are generated programs. Their synthetic spans do
+        // not identify locations in the authored snapshot.
+        if let Some(origins) = &mut graph.observation_origins {
+            origins.synthetic = true;
+        }
         Ok(graph)
     } else {
-        parser::lower(source, false, calls)
+        parser::lower_integer(source, calls, observe)
     }
 }
 
@@ -337,6 +351,7 @@ pub struct Graph {
     names: Vec<(String, usize, usize)>,
     source_spans: Vec<SourceSpan>,
     call_span: Option<SourceSpan>,
+    observation_origins: Option<observe::Origins>,
 }
 
 pub struct TraceRow {
@@ -513,6 +528,9 @@ impl Graph {
             operation_span,
             call_span: self.call_span.clone(),
         });
+        if let Some(origins) = &mut self.observation_origins {
+            origins.slots.push(origins.parent);
+        }
         Ok(self.nodes.len())
     }
 
@@ -551,13 +569,7 @@ impl Graph {
         input: Vec<i64>,
         optimize: bool,
     ) -> Result<Vec<Value>, ExecutionFailure> {
-        let choices = optimize.then(|| {
-            let mut slots = vec![None; self.nodes.len()];
-            for site in self.obligations() {
-                slots[site.producer - 1] = Some(site.claim);
-            }
-            slots
-        });
+        let choices = optimize.then(|| self.prefix_choices());
         let mut values = vec![Value::Vector(input)];
         for (i, node) in self.nodes.iter().enumerate() {
             if let Some(choice) = choices.as_ref().and_then(|all| all[i]) {
@@ -568,6 +580,14 @@ impl Graph {
             values.push(value);
         }
         Ok(values)
+    }
+
+    fn prefix_choices(&self) -> Vec<Option<verification::Claim>> {
+        let mut slots = vec![None; self.nodes.len()];
+        for site in self.obligations() {
+            slots[site.producer - 1] = Some(site.claim);
+        }
+        slots
     }
 
     fn execute_node(
@@ -584,7 +604,7 @@ impl Graph {
                 };
                 Op::select_rank(*rank, xs, true)
             }
-            Op::Indexed(p) if optimize && p.is_distance() => {
+            Op::Indexed(_) if optimize && node.optimized_work().is_some() => {
                 let Value::Vector(xs) = &values[node.source] else {
                     unreachable!("typed indexed input")
                 };
@@ -628,6 +648,14 @@ impl Graph {
 }
 
 impl Node {
+    fn optimized_work(&self) -> Option<observe::WorkKind> {
+        match &self.op {
+            Op::SelectRank(_) => Some(observe::WorkKind::PartitionRank),
+            Op::Indexed(p) if p.is_distance() => Some(observe::WorkKind::LinearDistance),
+            _ => None,
+        }
+    }
+
     fn pipeline(&self) -> String {
         let src = self.source;
         let stage = match self.op {
