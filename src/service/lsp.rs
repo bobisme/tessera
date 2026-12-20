@@ -247,7 +247,7 @@ fn binding_type(doc: &Document, symbol: &tessera::names::Symbol) -> Option<Strin
 }
 
 /// A lens on each native test declaration and table row in a module file.
-fn test_lenses(uri: &str, source: &str) -> Vec<Value> {
+fn test_lenses(uri: &str, source: &str, version: i64) -> Vec<Value> {
     use tessera::modules::{TestDeclarationId, TestRowId};
     let path = modules::path(uri).unwrap_or_else(|| uri.into());
     let edition = modules::path(uri)
@@ -256,7 +256,8 @@ fn test_lenses(uri: &str, source: &str) -> Vec<Value> {
     let Ok(module) = tessera::modules::parse_edition(&path, source, edition) else {
         return vec![];
     };
-    let lens = |line: usize, title: String, case: Value| {
+    let lens = |line: usize, title: String, mut case: Value| {
+        case["version"] = json!(version);
         let at = json!({"line":line,"character":0});
         json!({"range":{"start":at,"end":at},
             "command":{"title":title,"command":"tessera.showTest","arguments":[case]}})
@@ -655,6 +656,61 @@ impl Server {
             json!({"documentChanges":[{"textDocument":{"uri":uri,"version":doc.version},
             "edits":[replacement(&doc.source, &edited)]}]}),
         )
+    }
+
+    fn run_test_lens(&self, case: &Value) -> Result<Value> {
+        let uri = text(case, "uri")?;
+        let doc = self.document(uri)?;
+        if case["version"].as_i64() != Some(doc.version) {
+            return Err(Error::new(
+                -32801,
+                "test changed; refresh code lenses".into(),
+            ));
+        }
+        let file = modules::path(uri)
+            .ok_or_else(|| Error::params("save the test file once before running tests"))?;
+        let mut overlays = std::collections::BTreeMap::new();
+        let mut invalid = vec![];
+        for (name, buffer) in &self.docs {
+            let Some(path) = modules::path(name) else {
+                continue;
+            };
+            if !buffer.synced
+                || overlays
+                    .insert(path.clone(), buffer.source.clone())
+                    .is_some()
+            {
+                invalid.push(path);
+            }
+        }
+        let mut suite = tessera::modules::Project::tests_from_overlays(&file, overlays)
+            .map_err(|e| Error::new(-32001, e))?;
+        if invalid.iter().any(|p| suite.project.files.contains_key(p)) {
+            return Err(Error::new(
+                -32801,
+                "conflicting or unsynchronized test buffers".into(),
+            ));
+        }
+        suite.cases.retain(|c| {
+            c.file == file
+                && json!(c.id.declaration) == case["declaration"]
+                && (case.get("row").is_none() || json!(c.id.row) == case["row"])
+        });
+        if suite.cases.is_empty() {
+            return Err(Error::params("unknown test or row"));
+        }
+        let report = suite.run();
+        let rows: Vec<_> = suite
+            .cases
+            .iter()
+            .zip(&report.cases)
+            .map(|(c, r)| json!({"line":c.site.line, "result":r}))
+            .collect();
+        let message = format!(
+            "{} passed; {} failed; {} unsupported",
+            report.passed, report.failed, report.unsupported
+        );
+        Ok(json!({"case":case, "message":message, "rows":rows}))
     }
 
     fn document(&self, uri: &str) -> Result<&Document> {
@@ -1120,14 +1176,13 @@ impl Server {
             "textDocument/codeLens" if !notification => {
                 let uri = text(item, "uri")?;
                 let doc = self.document(uri)?;
-                Ok(json!(test_lenses(uri, &doc.source)))
+                Ok(json!(test_lenses(uri, &doc.source, doc.version)))
             }
             "workspace/executeCommand" if !notification => {
                 if text(&p, "command")? != "tessera.showTest" {
                     return Err(Error::params("unknown command"));
                 }
-                Ok(json!({"case":p["arguments"][0],
-                    "message":"Run unit and table tests from the CLI with tessera test [PATH]"}))
+                self.run_test_lens(&p["arguments"][0])
             }
             "codeAction/resolve" if !notification => {
                 let mut action = p;

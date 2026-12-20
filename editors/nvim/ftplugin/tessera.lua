@@ -88,21 +88,45 @@ vim.api.nvim_buf_create_user_command(0, "TesseraDetermine", function(command)
   end, buf)
 end, { nargs = "?", range = true, desc = "Check determination of a contract result selection" })
 
--- Native test lenses: refresh on open and after edits; show the case on run.
+local results = vim.api.nvim_create_namespace("tessera.test")
 vim.lsp.commands["tessera.showTest"] = function(command, ctx)
   local client = vim.lsp.get_client_by_id(ctx.client_id)
   if not client then
     return
   end
+  local buf = ctx.bufnr
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
   client:request("workspace/executeCommand", command, function(err, reply)
+    if not vim.api.nvim_buf_is_loaded(buf) or tick ~= vim.api.nvim_buf_get_changedtick(buf) then
+      return
+    end
     if err then
       vim.notify(err.message, vim.log.levels.ERROR)
     else
-      vim.notify(reply.message .. "\n" .. vim.inspect(reply.case), vim.log.levels.INFO)
+      for _, row in ipairs(reply.rows) do
+        local result = row.result
+        local label = string.upper(result.status)
+        if type(result.detail) == "string" then
+          label = label .. ": " .. result.detail:gsub("[\r\n]+", " ")
+        end
+        local colors = { passed = "DiagnosticOk", failed = "DiagnosticError", unsupported = "DiagnosticWarn" }
+        vim.api.nvim_buf_clear_namespace(buf, results, row.line, row.line + 1)
+        vim.api.nvim_buf_set_extmark(buf, results, row.line, 0, {
+          virt_text = { { label, colors[result.status] } },
+        })
+      end
+      vim.notify(reply.message, vim.log.levels.INFO)
     end
   end, ctx.bufnr)
 end
 local lens_buf = vim.api.nvim_get_current_buf()
+vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
+  group = vim.api.nvim_create_augroup("TesseraResults" .. lens_buf, { clear = true }),
+  buffer = lens_buf,
+  callback = function()
+    vim.api.nvim_buf_clear_namespace(lens_buf, results, 0, -1)
+  end,
+})
 if vim.lsp.codelens.enable then
   -- Neovim 0.12+ refreshes enabled lenses itself.
   vim.lsp.codelens.enable(true, { bufnr = lens_buf })

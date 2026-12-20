@@ -318,7 +318,15 @@ impl Project {
     /// Discover the selected package, including modules outside its entry closure.
     /// A standalone file selects just that file's suite.
     pub fn discover_tests(path: impl AsRef<Path>) -> Result<NativeSuite, String> {
-        let workspace = Workspace::discover_for_tests(path.as_ref())?;
+        Self::tests_from_overlays(path.as_ref(), BTreeMap::new())
+    }
+
+    /// Use canonical editor buffers for both declarations and imported helpers.
+    pub fn tests_from_overlays(
+        path: &Path,
+        overlays: BTreeMap<PathBuf, String>,
+    ) -> Result<NativeSuite, String> {
+        let workspace = Workspace::discover_for_tests(path)?;
         let root = workspace.root.clone();
         let package = &workspace.packages[&root];
         let mut modules = BTreeMap::new();
@@ -347,7 +355,7 @@ impl Project {
         let mut project = Self {
             workspace,
             files: BTreeMap::new(),
-            overlays: BTreeMap::new(),
+            overlays,
         };
         let mut selected = BTreeMap::new();
         let mut seen = BTreeSet::new();
@@ -359,8 +367,12 @@ impl Project {
                         file.display()
                     ));
                 }
-                let text =
-                    fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                let text = match project.overlays.remove(&file) {
+                    Some(text) => text,
+                    None => {
+                        fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?
+                    }
+                };
                 let (production, tests) = native::declarations(&file, &text)?;
                 let module = format!("{prefix}/{}", name.display());
                 project

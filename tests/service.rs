@@ -1556,7 +1556,14 @@ fn editor_shows_native_tests_as_code_lenses() {
         json!(["tessera.showTest"])
     );
     c.notify("initialized", json!({}));
-    let uri = "file:///tests.tes";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("tests.tes");
+    std::fs::write(&file, "").unwrap();
+    let uri = format!("file://{}", file.display());
+    let source = source.replace(
+        "expectFailure(Precondition, () ↦ mean([]))",
+        "assert mean([1]) = 1",
+    );
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
@@ -1593,6 +1600,69 @@ fn editor_shows_native_tests_as_code_lenses() {
         shown["case"]["row"],
         json!({"kind":"ordinal","value":1}),
         "{shown}"
+    );
+    assert_eq!(shown["rows"][0]["result"]["status"], "passed", "{shown}");
+    assert_eq!(shown["rows"].as_array().unwrap().len(), 1);
+    for (i, status) in [(0, "passed"), (4, "unsupported")] {
+        let result = c.call("workspace/executeCommand", lenses[i]["command"].clone());
+        assert_eq!(result["rows"][0]["result"]["status"], status, "{result}");
+    }
+    let mut stale = lenses[2]["command"].clone();
+    stale["arguments"][0]["version"] = json!(0);
+    assert_eq!(
+        c.rpc("workspace/executeCommand", stale)["error"]["code"],
+        -32801
+    );
+    c.finish();
+}
+
+#[test]
+fn external_test_lens_runs_open_library_and_table_buffers() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("tessera.toml"),
+        "[package]\nname = 'stats'\nversion = '1.0.0'\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("tests")).unwrap();
+    let lib = root.join("src/lib.tes");
+    let table = root.join("tests/demo.tes");
+    fs::write(&lib, "pub total(xs) ← length xs\n").unwrap();
+    fs::write(&table, "").unwrap();
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    for (file, source) in [
+        (&lib, "pub total(xs) ← sum xs\n"),
+        (
+            &table,
+            "use package (total)\ntest total\n  [3] ⇒ 3\n  \"pair\": [3,4] ⇒ 2\n",
+        ),
+    ] {
+        c.notify("textDocument/didOpen",json!({"textDocument":{"uri":format!("file://{}",file.display()),"version":1,"text":source}}));
+        c.read();
+    }
+    let lenses = c.call(
+        "textDocument/codeLens",
+        json!({"textDocument":{"uri":format!("file://{}",table.display())}}),
+    );
+    let table = c.call("workspace/executeCommand", lenses[0]["command"].clone());
+    assert_eq!(
+        table["message"], "1 passed; 1 failed; 0 unsupported",
+        "{table}"
+    );
+    let row = c.call("workspace/executeCommand", lenses[2]["command"].clone());
+    assert_eq!(row["rows"], json!([table["rows"][1]]));
+    assert_eq!(row["rows"][0]["line"], 3);
+    assert!(
+        row["rows"][0]["result"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("actual 7, expected 2"),
+        "{row}"
     );
     c.finish();
 }
