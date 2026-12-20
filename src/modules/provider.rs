@@ -1,5 +1,6 @@
 //! Explicit host dispatch for the ordered scalar interpreter.
 use super::{Duration, Instant, Timestamp, VirtualClock, time::SystemClock};
+use crate::crypto::{EntropyError, OsEntropyProvider, SecretBytes, SigningKey};
 use crate::observe::effects::{Attempts, EffectTrace, Outcome};
 use crate::random::{Key, RandomError, VirtualSeedProvider};
 use crate::{ExecutionFailure, FailureClass};
@@ -19,6 +20,7 @@ pub enum Capability {
     Rename,
     Stdout,
     RandomSystem,
+    CryptoEntropy,
     MonotonicClock,
     WallClock,
     Timer,
@@ -32,6 +34,7 @@ impl Capability {
             Self::Rename => "fs.rename",
             Self::Stdout => "io.stdout",
             Self::RandomSystem => "random.system",
+            Self::CryptoEntropy => "crypto.entropy",
             Self::MonotonicClock => "time.monotonic",
             Self::WallClock => "time.wall",
             Self::Timer => "time.timer",
@@ -57,6 +60,12 @@ pub trait EffectProvider {
     /// A side-effect-free declaration, stable for a run. A provider that
     /// supports `Timer` implements both relative and absolute waits.
     fn supports(&self, capability: Capability) -> bool;
+
+    /// Secure dispatch accepts only the fixed OS provider, including from
+    /// embedders that implement other effects themselves.
+    fn os_entropy(&self) -> Option<&OsEntropyProvider> {
+        None
+    }
 
     /// Meter an instruction before evaluation, including pure instructions.
     /// Launcher providers leave this unmetered.
@@ -184,6 +193,7 @@ pub struct EffectGrants {
     writes: BTreeSet<String>,
     stdout: bool,
     random_system: bool,
+    crypto_entropy: bool,
     monotonic_clock: bool,
     wall_clock: bool,
     timer: bool,
@@ -207,6 +217,11 @@ impl EffectGrants {
 
     pub fn random_system(mut self) -> Self {
         self.random_system = true;
+        self
+    }
+
+    pub fn crypto_entropy(mut self) -> Self {
+        self.crypto_entropy = true;
         self
     }
 
@@ -276,7 +291,12 @@ impl<'a> EffectBindings<'a> {
     }
 
     pub(crate) fn preflight(&self, capability: Capability) -> Result<(), ExecutionFailure> {
-        if self.provider.supports(capability) {
+        let supported = if capability == Capability::CryptoEntropy {
+            self.provider.os_entropy().is_some()
+        } else {
+            self.provider.supports(capability)
+        };
+        if supported {
             Ok(())
         } else {
             Err(missing(capability))
@@ -394,6 +414,35 @@ impl<'a> EffectBindings<'a> {
         result.map(|seed| seed.map(Key::new))
     }
 
+    /// Request opaque OS entropy. This call does not record replay material.
+    pub fn secure_bytes(
+        &self,
+        count: i64,
+    ) -> Result<Result<SecretBytes, EntropyError>, ExecutionFailure> {
+        self.entropy_call(|provider| provider.secure_bytes(count))
+    }
+
+    /// Generate an opaque Ed25519 signing key from OS entropy.
+    pub fn generate_signing_key(
+        &self,
+    ) -> Result<Result<SigningKey, EntropyError>, ExecutionFailure> {
+        self.entropy_call(OsEntropyProvider::generate_signing_key)
+    }
+
+    fn entropy_call<T>(
+        &self,
+        invoke: impl FnOnce(&OsEntropyProvider) -> Result<T, EntropyError>,
+    ) -> Result<Result<T, EntropyError>, ExecutionFailure> {
+        let provider = self
+            .provider
+            .os_entropy()
+            .ok_or_else(|| missing(Capability::CryptoEntropy))?;
+        if !self.allows(|grants| grants.crypto_entropy) {
+            return Ok(Err(EntropyError::Denied));
+        }
+        Ok(invoke(provider))
+    }
+
     fn clock_call<T>(
         &mut self,
         capability: Capability,
@@ -441,6 +490,16 @@ impl<'a> EffectBindings<'a> {
 /// `RandomError::Unavailable`; there is no alternate source.
 pub struct OsSeedProvider;
 
+impl EffectProvider for OsEntropyProvider {
+    fn supports(&self, capability: Capability) -> bool {
+        capability == Capability::CryptoEntropy
+    }
+
+    fn os_entropy(&self) -> Option<&OsEntropyProvider> {
+        Some(self)
+    }
+}
+
 impl EffectProvider for OsSeedProvider {
     fn supports(&self, capability: Capability) -> bool {
         capability == Capability::RandomSystem
@@ -471,12 +530,13 @@ fn missing(capability: Capability) -> ExecutionFailure {
     failure
 }
 
-/// The launcher supplies the writer and can independently bind system time
-/// and the numerical seed provider.
+/// The launcher supplies the writer and can independently bind system time,
+/// numerical seed and secure entropy providers.
 pub struct StreamProvider<W> {
     stdout: Option<W>,
     clock: Option<SystemClock>,
     seeds: Option<OsSeedProvider>,
+    entropy: Option<OsEntropyProvider>,
 }
 
 impl<W: Write> StreamProvider<W> {
@@ -485,11 +545,17 @@ impl<W: Write> StreamProvider<W> {
             stdout,
             clock: None,
             seeds: None,
+            entropy: None,
         }
     }
 
     pub fn with_os_seeds(mut self) -> Self {
         self.seeds = Some(OsSeedProvider);
+        self
+    }
+
+    pub fn with_os_entropy(mut self) -> Self {
+        self.entropy = Some(OsEntropyProvider);
         self
     }
 
@@ -504,11 +570,16 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
         match capability {
             Capability::Stdout => self.stdout.is_some(),
             Capability::RandomSystem => self.seeds.is_some(),
+            Capability::CryptoEntropy => self.entropy.is_some(),
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
                 self.clock.is_some()
             }
             Capability::ReadText | Capability::WriteText | Capability::Rename => false,
         }
+    }
+
+    fn os_entropy(&self) -> Option<&OsEntropyProvider> {
+        self.entropy.as_ref()
     }
 
     fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
@@ -608,6 +679,7 @@ impl EffectProvider for VirtualProvider {
     fn supports(&self, capability: Capability) -> bool {
         match capability {
             Capability::RandomSystem => self.seeds.is_some(),
+            Capability::CryptoEntropy => false,
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
                 self.clock.is_some()
             }
@@ -677,6 +749,7 @@ pub(crate) enum HostOp {
     TryRename,
     TryPrint,
     SystemSeed,
+    Crypto(CryptoOp),
     Time(TimeOp),
 }
 
@@ -692,6 +765,7 @@ impl HostOp {
             Self::TryRename => "tryRename",
             Self::TryPrint => "tryPrint",
             Self::SystemSeed => "systemSeed",
+            Self::Crypto(op) => op.name(),
             Self::Time(op) => op.name(),
         }
     }
@@ -703,6 +777,7 @@ impl HostOp {
             Self::Rename | Self::TryRename => Capability::Rename,
             Self::Print | Self::TryPrint => Capability::Stdout,
             Self::SystemSeed => Capability::RandomSystem,
+            Self::Crypto(op) => return op.capability(),
             Self::Time(op) => return op.capability(),
         })
     }
@@ -730,17 +805,18 @@ impl HostOp {
             Self::SystemSeed => 0,
             Self::WriteText | Self::TryWriteText | Self::Rename | Self::TryRename => 2,
             Self::ReadText | Self::TryReadText | Self::Print | Self::TryPrint => 1,
+            Self::Crypto(op) => op.arity(),
             Self::Time(op) => op.arity(),
         }
     }
 }
 
-macro_rules! time_ops {
-    ($($variant:ident, $name:literal, $arity:literal, $cap:expr;)*) => {
+macro_rules! host_ops {
+    ($ops:ident { $($variant:ident, $name:literal, $arity:literal, $cap:expr;)* }) => {
         #[derive(Clone, Copy, Debug)]
-        pub(crate) enum TimeOp { $($variant),* }
+        pub(crate) enum $ops { $($variant),* }
 
-        impl TimeOp {
+        impl $ops {
             pub(super) fn named(name: &str) -> Option<Self> {
                 match name {
                     $($name => Some(Self::$variant),)*
@@ -763,7 +839,16 @@ macro_rules! time_ops {
     };
 }
 
-time_ops! {
+host_ops! { CryptoOp {
+    SecureBytes, "secureBytes", 1, Some(Capability::CryptoEntropy);
+    GenerateSigningKey, "generateSigningKey", 0, Some(Capability::CryptoEntropy);
+    EntropyStatus, "entropyStatus", 1, None;
+    PublicKey, "publicKey", 1, None;
+    Sign, "signMessage", 2, None;
+    Verify, "verify", 3, None;
+} }
+
+host_ops! { TimeOp {
     Nanoseconds, "nanoseconds", 1, None;
     Milliseconds, "milliseconds", 1, None;
     Seconds, "seconds", 1, None;
@@ -780,4 +865,4 @@ time_ops! {
     WallNow, "wallNow", 0, Some(Capability::WallClock);
     Sleep, "sleep", 1, Some(Capability::Timer);
     SleepUntil, "sleepUntil", 1, Some(Capability::Timer);
-}
+} }

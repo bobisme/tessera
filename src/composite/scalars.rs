@@ -14,6 +14,7 @@ use std::fmt::Write;
 use std::ops::Range;
 
 mod collections;
+mod crypto;
 mod folding;
 pub use folding::FoldBudget;
 mod keys;
@@ -69,6 +70,8 @@ impl Kind {
             "Instant" => Self::Instant,
             "Timestamp" => Self::Timestamp,
             "RandomSeedError" => Self::RandomSeedError,
+            "CryptoEntropyError" => Self::EntropyError,
+            "Ed25519SigningKey" => Self::SigningKey,
             "Utf8Error" => Self::Utf8Error,
             "IOError" => Self::IoError,
             ty => {
@@ -213,7 +216,11 @@ pub(crate) fn validate_type(text: &str, names: &BTreeMap<String, Nominal>) -> Re
 }
 
 pub(crate) fn mentions_secret(signature: &str) -> bool {
-    type_names(signature).any(|name| name == "Secret")
+    type_names(signature).any(is_secret_type_name)
+}
+
+pub(crate) fn is_secret_type_name(name: &str) -> bool {
+    matches!(name, "Secret" | "Ed25519SigningKey")
 }
 
 pub(crate) fn type_names(text: &str) -> impl Iterator<Item = &str> {
@@ -430,6 +437,11 @@ pub(crate) enum ScalarOp {
         input: usize,
         mapper: Block,
     },
+    Map {
+        item: usize,
+        body: Block,
+    },
+    MapItem,
     FoldItem,
     FoldState,
     TryFold {
@@ -529,6 +541,7 @@ impl ScalarOp {
             Self::Match(branch) => &branch.blocks,
             Self::Boundary(block)
             | Self::MapErr { mapper: block, .. }
+            | Self::Map { body: block, .. }
             | Self::TryFold { body: block, .. } => std::slice::from_ref(block),
             _ => &[],
         }
@@ -544,6 +557,7 @@ impl ScalarOp {
             Self::Logical { rhs, .. } => extra[0] = Some(rhs.result),
             Self::Sum(Sum::GetOr(fallback)) => extra[0] = Some(*fallback),
             Self::MapErr { mapper, .. } => extra[0] = Some(mapper.result),
+            Self::Map { body, .. } => extra[0] = Some(body.result),
             Self::TryFold { seed, body, .. } => extra = [Some(*seed), Some(body.result)],
             _ => {}
         }
@@ -600,6 +614,8 @@ impl ScalarOp {
                 | Scalar::Tuple(_)
                 | Scalar::Option(_)
                 | Scalar::Result(_)
+                | Scalar::SecretBytes(_)
+                | Scalar::SigningKey(_)
                 | Scalar::Variant(..),
                 _,
             ) => {
@@ -609,6 +625,7 @@ impl ScalarOp {
             Self::Constant(Scalar::IoError(_), _) => Kind::IoError,
             Self::Constant(Scalar::RandomKey(_), _) => Kind::RandomKey,
             Self::Constant(Scalar::RandomSeedError(_), _) => Kind::RandomSeedError,
+            Self::Constant(Scalar::EntropyError(_), _) => Kind::EntropyError,
             Self::Constant(Scalar::Duration(_), _) => Kind::Duration,
             Self::Constant(Scalar::Instant(_), _) => Kind::Instant,
             Self::Constant(Scalar::Timestamp(_), _) => Kind::Timestamp,
@@ -682,6 +699,10 @@ impl ScalarOp {
             Self::Host(HostOp::SystemSeed, _) => {
                 Kind::result(Kind::RandomKey, Kind::RandomSeedError)
             }
+            Self::Host(HostOp::Crypto(op), args) => {
+                let [second, third] = args.map(|id| id.map(|i| &slots[i]));
+                op.kind(&slots[src], second, third)?
+            }
             Self::Host(HostOp::Time(op), args) => op.kind(
                 std::iter::once(&slots[src]).chain(args.into_iter().flatten().map(|i| &slots[i])),
             )?,
@@ -714,12 +735,18 @@ impl ScalarOp {
                 };
                 Kind::result(ok.as_ref().clone(), slots[mapper.result].clone())
             }
-            Self::FoldItem => {
-                slots[src].require_public("tryFold")?;
+            Self::MapItem | Self::FoldItem => {
+                let operation = if matches!(self, Self::MapItem) {
+                    "map"
+                } else {
+                    "tryFold"
+                };
+                slots[src].require_public(operation)?;
                 slots[src].linear_element().cloned().ok_or_else(|| {
-                    format!("tryFold expects a sequence or vector, got {}", slots[src])
+                    format!("{operation} expects a sequence or vector, got {}", slots[src])
                 })?
             }
+            Self::Map { ref body, .. } => Kind::seq(slots[body.result].clone()),
             Self::TryFold { seed, ref body, .. } => {
                 let state = &slots[seed];
                 slots[body.result].require_public("tryFold")?;
@@ -777,8 +804,11 @@ impl ScalarOp {
             Self::Host(op, _) => op.name(),
             Self::Sum(op) => op.name(),
             Self::Boundary(_) => "result boundary",
-            Self::MapErrInput | Self::FoldItem | Self::FoldState => "callback argument",
+            Self::MapErrInput | Self::MapItem | Self::FoldItem | Self::FoldState => {
+                "callback argument"
+            }
             Self::MapErr { .. } => "mapErr",
+            Self::Map { .. } => "map",
             Self::TryFold { .. } => "tryFold",
             Self::Select { lazy: true, .. } => "if",
             Self::Select { lazy: false, .. } => "where",
@@ -880,6 +910,7 @@ pub(crate) fn recognized(source: &str) -> bool {
                             | "sortBy"
                             | "distinct"
                             | "tryFold"
+                            | "map"
                             | "mapErr"
                             | "discard"
                             | "Some"
@@ -1013,6 +1044,11 @@ fn collection_contexts(
             ScalarOp::MapErr { mapper, .. } => {
                 if let Some(Kind::Result(_, error)) = hint {
                     set(mapper.result, Some(error.as_ref().clone()));
+                }
+            }
+            ScalarOp::Map { body, .. } => {
+                if let Some(Kind::Seq(element)) = hint {
+                    set(body.result, Some(element.as_ref().clone()));
                 }
             }
             ScalarOp::TryFold { seed, body, .. } => {
@@ -1536,6 +1572,10 @@ impl Plan {
                         write!(text, " = mapErr %{}, %{} (on Err)", step.src, mapper.result)
                             .unwrap()
                     }
+                    ScalarOp::Map { body, .. } => {
+                        write!(text, " = map %{}, %{} (ordered)", step.src, body.result)
+                            .unwrap()
+                    }
                     ScalarOp::TryFold { seed, body, .. } => write!(
                         text,
                         " = tryFold %{}, %{seed}, %{} (ordered)",
@@ -1723,42 +1763,53 @@ impl Plan {
                     Scalar::String(text) => text.as_ref(),
                     _ => unreachable!("checked provider argument"),
                 };
-                let value = if let HostOp::Time(time) = op {
-                    let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
-                    host_value(
-                        *op,
-                        time.apply(
-                            [&values[step.src], second, third],
-                            run.provider.as_deref_mut(),
-                        ),
-                        |value| value,
-                    )
-                } else {
-                    let provider = run.provider.as_deref_mut().expect("explicit provider");
-                    match op {
-                        HostOp::SystemSeed => provider.system_seed().map(|outcome| match outcome {
-                            Ok(key) => Scalar::ok(Scalar::RandomKey(key.into())),
-                            Err(error) => {
-                                Scalar::Result(Err(Scalar::RandomSeedError(error).into()))
+                let value = match op {
+                    HostOp::Time(time) => {
+                        let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
+                        host_value(
+                            *op,
+                            time.apply(
+                                [&values[step.src], second, third],
+                                run.provider.as_deref_mut(),
+                            ),
+                            |value| value,
+                        )
+                    }
+                    HostOp::Crypto(crypto) => {
+                        let [second, third] = args.map(|id| id.map(|i| &values[i]));
+                        crypto.apply(&values[step.src], second, third, run.provider.as_deref())
+                    }
+                    op => {
+                        let provider = run.provider.as_deref_mut().expect("explicit provider");
+                        match op {
+                            HostOp::SystemSeed => {
+                                provider.system_seed().map(|outcome| match outcome {
+                                    Ok(key) => Scalar::ok(Scalar::RandomKey(key.into())),
+                                    Err(error) => {
+                                        Scalar::Result(Err(Scalar::RandomSeedError(error).into()))
+                                    }
+                                })
                             }
-                        }),
-                        HostOp::ReadText | HostOp::TryReadText => {
-                            host_value(*op, provider.read_text(text(step.src)), Scalar::String)
+                            HostOp::ReadText | HostOp::TryReadText => {
+                                host_value(*op, provider.read_text(text(step.src)), Scalar::String)
+                            }
+                            HostOp::Print | HostOp::TryPrint => {
+                                host_value(*op, provider.print(text(step.src)), |()| Scalar::Unit)
+                            }
+                            HostOp::WriteText | HostOp::TryWriteText => host_value(
+                                *op,
+                                provider.write_text(text(step.src), text(args[0].unwrap())),
+                                |()| Scalar::Unit,
+                            ),
+                            HostOp::Rename | HostOp::TryRename => host_value(
+                                *op,
+                                provider.rename(text(step.src), text(args[0].unwrap())),
+                                |()| Scalar::Unit,
+                            ),
+                            HostOp::Time(_) | HostOp::Crypto(_) => {
+                                unreachable!("specialized intrinsics dispatched above")
+                            }
                         }
-                        HostOp::Print | HostOp::TryPrint => {
-                            host_value(*op, provider.print(text(step.src)), |()| Scalar::Unit)
-                        }
-                        HostOp::WriteText | HostOp::TryWriteText => host_value(
-                            *op,
-                            provider.write_text(text(step.src), text(args[0].unwrap())),
-                            |()| Scalar::Unit,
-                        ),
-                        HostOp::Rename | HostOp::TryRename => host_value(
-                            *op,
-                            provider.rename(text(step.src), text(args[0].unwrap())),
-                            |()| Scalar::Unit,
-                        ),
-                        HostOp::Time(_) => unreachable!("time intrinsics dispatched above"),
                     }
                 };
                 Ok(value.map_err(|mut failure| {
@@ -1770,11 +1821,14 @@ impl Plan {
             }
             ScalarOp::Sum(op) => return op.eval(&values[step.src], values),
             ScalarOp::Boundary(block) => return self.eval_boundary::<RECORD>(block, run, record),
-            ScalarOp::MapErrInput | ScalarOp::FoldState | ScalarOp::FoldItem => {
+            ScalarOp::MapErrInput | ScalarOp::MapItem | ScalarOp::FoldState | ScalarOp::FoldItem => {
                 Ok(values[i + 1].clone())
             }
             ScalarOp::MapErr { input, mapper } => {
                 return self.eval_map_err::<RECORD>(step.src, *input, mapper, run, record);
+            }
+            ScalarOp::Map { item, body } => {
+                return self.eval_map::<RECORD>(step.src, *item, body, run, record);
             }
             ScalarOp::TryFold { .. } => {
                 return self.eval_try_fold::<RECORD>(i, run, record);
@@ -2050,7 +2104,7 @@ impl Plan {
         {
             let class = if matches!(
                 error.as_ref(),
-                Scalar::IoError(_) | Scalar::RandomSeedError(_)
+                Scalar::IoError(_) | Scalar::RandomSeedError(_) | Scalar::EntropyError(_)
             ) {
                 FailureClass::HostOperation
             } else {
@@ -2151,7 +2205,8 @@ impl Plan {
                 ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Interpolate(_) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_)
                 | ScalarOp::Construct(..) | ScalarOp::Ascribe(_) | ScalarOp::Match(..)
                 | ScalarOp::MatchProject(..) | ScalarOp::Sum(_) | ScalarOp::Boundary(_)
-                | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::FoldItem | ScalarOp::FoldState
+                | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::Map { .. }
+                | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState
                 | ScalarOp::TryFold { .. } => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], .. } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
@@ -2210,6 +2265,11 @@ impl Plan {
                  // Standalone numeric kernels cannot construct interpreter-only values.\n\
                  pub type KeyValue = std::convert::Infallible;\n\
                  pub type RandomError = std::convert::Infallible;\n\
+             }\n\
+             mod crypto {\n\
+                 pub type EntropyError = std::convert::Infallible;\n\
+                 pub type SecretBytes = std::convert::Infallible;\n\
+                 pub type SigningKey = std::convert::Infallible;\n\
              }\n",
         );
         let site = sites.site("input", self.signature.clone(), None);

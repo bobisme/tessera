@@ -321,15 +321,4 @@ fn effect_bound_and_non_numerical_arguments_are_rejected() {
             .ordered_plan()
             .is_err()
     );
-
-    // The numerical key cannot be passed to a secure provider: edition 1
-    // neither resolves the secure namespace nor accepts its grant.
-    fs::write(
-        &source,
-        "use std.random (key)\nuse std.crypto (secureBytes)\nmain(x) : Bool → Bytes ← secureBytes(key(1))\n",
-    )
-    .unwrap();
-    let error = Project::load(&source).err().unwrap();
-    assert!(error.contains("crypto"), "{error}");
-    assert!(toml::from_str::<EffectGrants>("crypto_entropy = true").is_err());
 }

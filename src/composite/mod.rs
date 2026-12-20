@@ -7,8 +7,8 @@ mod circuit;
 pub use circuit::CircuitLibrary;
 
 pub use arrays::{
-    ArrayRecord, GradientSlot, GroupGradient, GroupedGradient, GroupedProgram, InputGroup,
-    TensorLeaf,
+    AdamWCheckpoint, AdamWOptions, ArrayRecord, GradientSlot, GroupGradient, GroupedAdamW,
+    GroupedGradient, GroupedProgram, InputGroup, ParameterTie, TensorLeaf,
 };
 #[cfg(test)]
 #[path = "../../performance/discovery/trial.rs"]

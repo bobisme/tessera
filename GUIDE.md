@@ -1394,6 +1394,23 @@ effects of callees and branches. Checked failures such as arithmetic
 overflow are reported separately and can occur in pure definitions.
 Contract predicates must be pure.
 
+Creating a callback evaluates its captured arguments once. The callback's
+body contributes effects only where it is invoked. For example, given a
+`loadIf(enabled, path)` that can read a file, `loadIf(false)` creates a
+callback without reading; `map(loadIf(false), paths)` has possible
+effect `fs.read`, even though it never reads on that run. An empty
+`effects` bound rejects the invocation. Generic helpers that invoke a
+callback report callback variables until a caller supplies a known
+function.
+
+In the scalar interpreter, `map(callback, items)` (or
+`items → map(callback)`) accepts a sequence or vector and returns a `Seq`
+in input order. It invokes the callback once per element and stops at the
+first checked failure. `tessera plan PATH --explain` shows the ordered
+callback region and its possible host operations. An empty input still
+evaluates the callback expression, but invokes no callback. Mapping runs
+on the interpreter, with no automatic parallel lifting.
+
 ```tessera
 use std.fs (readText)
 
@@ -1509,6 +1526,25 @@ and pass `--random-system` to `tessera run` or `inspect`. This opts into
 `random_system = true`. The operation returns `Result Key RandomError`.
 Rust applications and simulation worlds can use the
 [typed seed provider and separate stream roots](notes/language/systems.md#system-seeds-and-simulation-streams-v1).
+
+### Bind secure entropy
+
+Use `tessera run PATH INPUT --crypto-entropy` with
+[`std.crypto`](notes/language/systems.md#secure-provider-v1). A package
+with a `[grants]` table also needs `crypto_entropy = true`. The
+[signing fixture](tests/fixtures/std-crypto.tes) generates an opaque Ed25519
+key, signs a message, and verifies the detached signature:
+
+```sh
+printf '["example"]\n' | tessera run tests/fixtures/std-crypto.tes - --crypto-entropy
+# ⟨result: Ok(true)⟩
+```
+
+Use `entropyStatus(secureBytes(n))` to handle the typed outcome of a secure
+bytes request without disclosing the bytes. `publicKey` and `signMessage`
+return public data or propagate the generation error. Execution that holds
+secrets cannot be inspected or recorded, and simulation cannot bind
+production entropy.
 
 ### Simulate an entry from Rust
 

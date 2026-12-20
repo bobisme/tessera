@@ -471,3 +471,44 @@ host read to retain its owner until that use finishes. Use `compact`
 to retain only a small slice's data, then drop the remaining views into
 the original allocation. This API does not import raw foreign pointers
 or provide a device buffer or C handle.
+
+## Grouped AdamW from Rust
+
+Bind a source entry with `Program::group_inputs` and an `InputGroup`
+schema that maps each named entry input to one record leaf. For distinct
+entry arguments that represent one logical weight, use
+`Program::group_inputs_with_ties` and pass a `ParameterTie` containing
+their record paths. Every member must have the same shape and bitwise
+logical values, including the sign of zero. Separate parameters can
+start with identical values or share an immutable `ArrayView` owner
+without becoming tied.
+
+```rust
+use tessera::composite::AdamWOptions;
+
+let request = group.gradients("result", &[&["weights"]])?;
+let mut optimizer = request.adamw_f32(initial, AdamWOptions::<f32>::default())?;
+let loss_before_update = optimizer.step(batch)?;
+let checkpoint = optimizer.checkpoint();
+optimizer.restore(&checkpoint)?;
+```
+
+The initial record contains all inputs. Each `step` takes only the
+unselected leaves, retaining their nesting and omitting empty branches;
+pass `ArrayRecord::Record(vec![])` when there are no batch leaves. A tie
+contributes one gradient, weight and pair of moments at the earliest
+schema path, even if the request names a later member. The order is
+available in `request.optimizer_slots()`. Use `adamw_real` for `Real`
+(`f64`) programs or `adamw_f32_views` / `adamw_real_views` to initialize
+from checked owning views supplied in entry argument order. The gradient
+request also accepts views in that order via `run_f32_views` or
+`run_real_views`. `apply_gradients` takes a gradient record in the same
+pruned layout returned by the request.
+
+`step` and `apply_gradients` commit weights, moments and step together.
+A checked failure leaves their previous values intact. A weight view
+cloned before the update retains its immutable payload. Use Serde to save
+the versioned checkpoint; restore requires the same checked program,
+group layout, ties, gradient selection, precision, hyperparameters and
+selected weight shapes. The checkpoint does not contain the batch or
+other caller state.

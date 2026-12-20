@@ -151,6 +151,11 @@ chain. A sequential `map` may call effectful functions; parallel lifting
 requires purity. Contracts and compile-time expressions require purity.
 An unresolved callback cannot be assumed pure for optimization. Do not
 common-subexpression eliminate reads or reorder them around failures.
+The scalar interpreter implements ordered `map` on strict sequences and
+vectors. Callback construction runs before iteration; invocation bodies
+are separate regions in the plan and preflight checks their possible host
+operations. The `Stream a e` producer interface described above remains
+proposed.
 
 The current provider-backed scalar interpreter lowers strict steps and
 inlined calls into success-dependent chains. Lazy regions get independent
@@ -307,14 +312,24 @@ token IDs or labels are rejected if selected.
 
 A parameter used twice, including through a local alias, accumulates
 both contributions to one logical leaf. Two distinct parameters with
-equal contents or shared physical storage remain distinct. This interface
-expresses a shared weight using one entry parameter read by multiple
-operations. Mapping one input under multiple record paths is rejected;
-sharing an optimizer slot across declared leaves requires an explicit tie.
-An AdamW step commits weights, moments and step together after validation.
-Retain originals or stage replacements until commit. The CPU decoder
-regression compares grouped and explicit gradients through a flat AdamW
-test oracle, including snapshot restore and an injected numerical failure.
+equal contents or shared physical storage remain distinct. Mapping one
+input under multiple record paths is rejected. Use
+`Program::group_inputs_with_ties` to declare distinct entry inputs as one
+parameter. Their supplied shapes and logical values must agree exactly.
+The earliest declared member represents the tie; selecting any member
+returns that one canonical gradient, with every contribution accumulated
+in the shared reverse sweep at the original precision.
+
+The CPU `GroupedAdamW` owns one weight and two moments per selected
+canonical leaf. It evaluates the grouped objective with caller-supplied
+batch leaves and stages all replacements before committing weights,
+moments and step together. Previously retained immutable views still read
+the old values. Checkpoints preserve the bits of both floating
+precisions, validate compatibility before restore, and leave batch
+ownership with the caller. The CPU decoder regression compares the
+grouped state against an independent flat AdamW oracle, including resume
+and a numerical failure in the last slot. See
+[grouped AdamW from Rust](../../ARRAYS.md#grouped-adamw-from-rust).
 
 ## Resources and durability
 

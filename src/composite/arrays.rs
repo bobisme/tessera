@@ -33,8 +33,8 @@ mod groups;
 mod products;
 mod specializations;
 pub use groups::{
-    ArrayRecord, GradientSlot, GroupGradient, GroupedGradient, GroupedProgram, InputGroup,
-    TensorLeaf,
+    AdamWCheckpoint, AdamWOptions, ArrayRecord, GradientSlot, GroupGradient, GroupedAdamW,
+    GroupedGradient, GroupedProgram, InputGroup, ParameterTie, TensorLeaf,
 };
 type Shape = Vec<String>;
 
@@ -237,6 +237,7 @@ impl Step {
     }
 }
 pub(super) struct Plan {
+    source_id: blake3::Hash,
     inputs: Vec<Input>,
     input_names: Vec<String>,
     steps: Vec<Step>,
@@ -896,6 +897,7 @@ impl Plan {
         Ok((
             graph,
             Self {
+                source_id: blake3::hash(source.as_bytes()),
                 inputs: signatures.remove(name).unwrap().inputs,
                 input_names,
                 steps,
@@ -1341,7 +1343,7 @@ impl Plan {
         fast: bool,
         trace: Option<&mut String>,
         site: Option<&Step>,
-    ) -> Result<Adjoints, ExecutionFailure> {
+    ) -> Result<Adjoints<'static>, ExecutionFailure> {
         reverse(
             &slots.iter().collect::<Vec<_>>(),
             targets,
@@ -1349,16 +1351,18 @@ impl Plan {
             fast,
             trace,
         )
-        .map_err(|error| {
-            let origin = error
-                .backward_slot()
-                .map(|slot| &self.steps[slot - 1])
-                .or(site);
-            match origin {
-                Some(origin) => origin.failure(error),
-                None => self.input_failure("grad", error),
-            }
-        })
+        .map_err(|error| self.backward_failure(error, site))
+    }
+
+    fn backward_failure(&self, error: TensorFailure, site: Option<&Step>) -> ExecutionFailure {
+        let origin = error
+            .backward_slot()
+            .map(|slot| &self.steps[slot - 1])
+            .or(site);
+        match origin {
+            Some(origin) => origin.failure(error),
+            None => self.input_failure("grad", error),
+        }
     }
 
     // A helper can return directly from a bound slot. The last boundary

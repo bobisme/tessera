@@ -144,6 +144,26 @@ impl Plan {
         Ok(Scalar::Result(Err(mapped.into())))
     }
 
+    pub(super) fn eval_map<const RECORD: bool>(
+        &self,
+        src: usize,
+        item: usize,
+        body: &Block,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, Exit> {
+        let items = match &run.values[src] {
+            Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items.clone(),
+            _ => unreachable!("checked map input"),
+        };
+        let mut output = Vec::with_capacity(items.len());
+        for value in items.iter() {
+            run.values[item] = value.clone();
+            output.push(self.eval_boundary::<RECORD>(body, run, record)?);
+        }
+        Ok(Scalar::Seq(output.into()))
+    }
+
     pub(super) fn eval_try_fold<const RECORD: bool>(
         &self,
         index: usize,

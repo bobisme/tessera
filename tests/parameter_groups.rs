@@ -1,4 +1,7 @@
-use tessera::composite::{ArrayRecord, InputGroup, Program, TensorLeaf};
+use tessera::array_view::ArrayView;
+use tessera::composite::{
+    AdamWOptions, ArrayRecord, GroupedAdamW, InputGroup, ParameterTie, Program, TensorLeaf,
+};
 
 fn field<T>(name: &str, value: T) -> (String, T) {
     (name.into(), value)
@@ -260,6 +263,232 @@ fn grouped_backward_preserves_checked_failure() {
     assert_eq!(error.message, expected.message);
 }
 
+#[test]
+fn ties_are_explicit_canonical_and_share_one_optimizer_slot() {
+    let program = Program::parse(
+        "f : Vec Real n × Vec Real n × Vec Real n → Real
+f(a,b,c) ←
+  alias ← a
+  sum (a + alias + b + c)",
+    )
+    .unwrap();
+    let schema = InputGroup::Record(vec![
+        field("independent", input("c")),
+        field(
+            "primary",
+            InputGroup::Record(vec![field("weight", input("b"))]),
+        ),
+        field("alias", input("a")),
+    ]);
+    let a: &[&str] = &["alias"];
+    let b: &[&str] = &["primary", "weight"];
+    let c: &[&str] = &["independent"];
+    let group = program
+        .group_inputs_with_ties(&schema, &[ParameterTie { paths: &[a, b] }])
+        .unwrap();
+    // Two distinct logical weights start as the same strided view of one owner.
+    let x = 1.000_000_000_000_001_f64;
+    let backing = std::sync::Arc::new(vec![9., x, 8., 2.]);
+    let weight = ArrayView::from_owner(backing, 1, vec![2], vec![2]).unwrap();
+    let inputs = [weight.clone(), weight.clone(), weight.clone()];
+    let request = group.gradients("result", &[a, c, b]).unwrap();
+    assert_eq!(
+        request
+            .optimizer_slots()
+            .iter()
+            .map(|slot| slot.input)
+            .collect::<Vec<_>>(),
+        [2, 1],
+    );
+    let result = request.run_real_views(&inputs).unwrap();
+    assert_eq!(
+        result.gradients,
+        record(vec![
+            field("independent", tensor(&[2], &[1., 1.])),
+            field(
+                "primary",
+                record(vec![field("weight", tensor(&[2], &[3., 3.]))])
+            ),
+        ]),
+    );
+    let alias_only = group
+        .gradients("result", &[a])
+        .unwrap()
+        .run_real_views(&inputs)
+        .unwrap();
+    assert_eq!(
+        alias_only.gradients.project(b),
+        Some(&tensor(&[2], &[3., 3.]))
+    );
+    let independent = program
+        .group_inputs(&schema)
+        .unwrap()
+        .gradients("result", &[a, b, c])
+        .unwrap()
+        .run_real_views(&inputs)
+        .unwrap();
+    assert_eq!(
+        independent.gradients.project(a),
+        Some(&tensor(&[2], &[2., 2.]))
+    );
+    assert_eq!(
+        independent.gradients.project(b),
+        Some(&tensor(&[2], &[1., 1.]))
+    );
+
+    let options = AdamWOptions::<f64>::default();
+    let mut optimizer = request.adamw_real_views(&inputs, options).unwrap();
+    let old = optimizer.weight_views().cloned().collect::<Vec<_>>();
+    assert!(old[0].shares_storage(&old[1]));
+    let mut restored = request.adamw_real_views(&inputs, options).unwrap();
+    let batch = record(vec![]);
+    assert_eq!(optimizer.step(&batch).unwrap(), result.loss);
+    assert_eq!(optimizer.step_count(), 1);
+    let moments = optimizer.moments().collect::<Vec<_>>();
+    assert_eq!(moments[0].0, &[1. - options.beta1; 2]);
+    assert_eq!(moments[1].0, &[(1. - options.beta1) * 3.; 2]);
+    assert_eq!(old[0].iter().copied().collect::<Vec<_>>(), [x, 2.]);
+    assert!(
+        optimizer
+            .weight_views()
+            .all(|new| !new.shares_storage(&old[0]))
+    );
+    {
+        let mut distinct = optimizer.weight_views();
+        assert!(
+            !distinct
+                .next()
+                .unwrap()
+                .shares_storage(distinct.next().unwrap())
+        );
+    }
+    let checkpoint = serde_json::to_vec(&optimizer.checkpoint()).unwrap();
+    restored
+        .restore(&serde_json::from_slice(&checkpoint).unwrap())
+        .unwrap();
+    assert_eq!(
+        optimizer.step(&batch).unwrap(),
+        restored.step(&batch).unwrap()
+    );
+    assert_eq!(optimizer.checkpoint(), restored.checkpoint());
+    let untied = program.group_inputs(&schema).unwrap();
+    let mut other = untied
+        .gradients("result", &[&[]])
+        .unwrap()
+        .adamw_real_views(&inputs, options)
+        .unwrap();
+    assert!(other.restore(&optimizer.checkpoint()).is_err());
+}
+
+#[test]
+fn rejects_invalid_ties_without_inferring_ties_from_values() {
+    let program =
+        Program::parse("f : Vec F32 n × Vec F32 m → F32\nf(a,b) ← sum a + sum b").unwrap();
+    let schema = InputGroup::Record(vec![field("a", input("a")), field("b", input("b"))]);
+    let a: &[&str] = &["a"];
+    let b: &[&str] = &["b"];
+    for paths in [&[a][..], &[a, a], &[a, &["missing"]], &[a, &[]]] {
+        assert!(
+            program
+                .group_inputs_with_ties(&schema, &[ParameterTie { paths }])
+                .is_err()
+        );
+    }
+    let ties = [ParameterTie { paths: &[a, b] }];
+    let static_shape =
+        Program::parse("f : Vec F32 1 × Vec F32 2 → F32\nf(a,b) ← sum a + sum b").unwrap();
+    assert!(static_shape.group_inputs_with_ties(&schema, &ties).is_err());
+    let group = program.group_inputs_with_ties(&schema, &ties).unwrap();
+    for value in [tensor(&[2], &[0., 1.]), tensor(&[1], &[-0.])] {
+        let error = group
+            .run_f32(&record(vec![
+                field("a", tensor(&[1], &[0.])),
+                field("b", value),
+            ]))
+            .unwrap_err();
+        assert!(error.to_string().contains("tied inputs"));
+    }
+}
+
+#[test]
+fn tied_f32_contributions_follow_reverse_order_at_input_precision() {
+    let program = Program::parse(
+        "f : Vec F32 1 × Vec F32 1 × Vec F32 1 × Vec F32 1 → F32
+f(a,b,pos,neg) ←
+  x ← sum (a * pos)
+  y ← sum (a * neg)
+  z ← sum b
+  x + y + z",
+    )
+    .unwrap();
+    let schema = InputGroup::Record(
+        ["a", "b", "pos", "neg"]
+            .map(|name| field(name, input(name)))
+            .into(),
+    );
+    let value = record(vec![
+        field("a", tensor(&[1], &[0.])),
+        field("b", tensor(&[1], &[0.])),
+        field("pos", tensor(&[1], &[33_554_432.])),
+        field("neg", tensor(&[1], &[-33_554_432.])),
+    ]);
+    let group = program
+        .group_inputs_with_ties(
+            &schema,
+            &[ParameterTie {
+                paths: &[&["a"], &["b"]],
+            }],
+        )
+        .unwrap();
+    let result = group
+        .gradients("result", &[&["a"]])
+        .unwrap()
+        .run_f32(&value)
+        .unwrap();
+    // Reverse visits +1, -2^25, +2^25. Reducing each input separately,
+    // or summing those contributions in f64, would incorrectly return 1.
+    assert_eq!(
+        result.gradients,
+        record(vec![field("a", tensor(&[1], &[0.]))])
+    );
+}
+
+#[test]
+fn failed_adamw_step_with_finite_gradient_does_not_publish_earlier_slots() {
+    let program = Program::parse(
+        "f : Vec F32 1 × Vec F32 1 × Vec F32 1 → F32
+f(a,b,scale) ← sum (a + b * scale)",
+    )
+    .unwrap();
+    let schema = InputGroup::Record(vec![
+        field("a", input("a")),
+        field("b", input("b")),
+        field("scale", input("scale")),
+    ]);
+    let initial = record(vec![
+        field("a", tensor(&[1], &[0.])),
+        field("b", tensor(&[1], &[0.])),
+        field("scale", tensor(&[1], &[1.])),
+    ]);
+    let group = program.group_inputs(&schema).unwrap();
+    let request = group.gradients("result", &[&["a"], &["b"]]).unwrap();
+    let mut optimizer = request
+        .adamw_f32(&initial, AdamWOptions::<f32>::default())
+        .unwrap();
+    let original = optimizer.checkpoint();
+    let batch = |scale| record(vec![field("scale", tensor(&[1], &[scale]))]);
+    let error = optimizer.step(&batch(f32::MAX)).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("non-finite AdamW update at b element 0"),
+        "{error}"
+    );
+    assert_eq!(optimizer.checkpoint(), original);
+    assert_eq!(optimizer.step(&batch(1.)).unwrap(), 0.);
+    assert_eq!(optimizer.step_count(), 1);
+}
+
 const DECODER: &str = include_str!("../examples/decoder.tes");
 const WEIGHTS: [(&str, &str, &[usize]); 13] = [
     ("emb", "de", &[3, 2]),
@@ -346,7 +575,7 @@ fn json_values(tensor: &serde_json::Value, output: &mut Vec<f32>) {
 
 // A flat CPU AdamW oracle for adapter parity. Stage the entire update so
 // failure can be injected after earlier elements have already been visited.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone)]
 struct FlatState {
     weights: Vec<f32>,
     first: Vec<f32>,
@@ -359,11 +588,13 @@ impl FlatState {
         assert_eq!(self.weights.len(), gradient.len());
         let mut next = self.clone();
         next.step += 1;
-        let first_correction = 1. - 0.9_f32.powi(next.step);
-        let second_correction = 1. - 0.999_f32.powi(next.step);
+        let beta1 = 0.9_f32;
+        let beta2 = 0.999_f32;
+        let first_correction = 1. - beta1.powi(next.step);
+        let second_correction = 1. - beta2.powi(next.step);
         for (i, &g) in gradient.iter().enumerate() {
-            next.first[i] = 0.9 * self.first[i] + 0.1 * g;
-            next.second[i] = 0.999 * self.second[i] + 0.001 * g * g;
+            next.first[i] = beta1 * self.first[i] + (1. - beta1) * g;
+            next.second[i] = beta2 * self.second[i] + (1. - beta2) * g * g;
             let update = (next.first[i] / first_correction)
                 / ((next.second[i] / second_correction).sqrt() + 1e-8);
             next.weights[i] -= 0.01 * (update + 0.01 * self.weights[i]);
@@ -379,6 +610,29 @@ impl FlatState {
     }
 }
 
+fn compare_state(flat: &FlatState, grouped: &GroupedAdamW<'_, '_, f32>) {
+    assert_eq!(flat.step, grouped.step_count());
+    assert_eq!(
+        flat.weights,
+        grouped
+            .weight_views()
+            .flat_map(|v| v.iter().copied())
+            .collect::<Vec<_>>()
+    );
+    let (first, second): (Vec<_>, Vec<_>) = grouped.moments().unzip();
+    assert_eq!(flat.first, first.concat());
+    assert_eq!(flat.second, second.concat());
+}
+
+fn replace_last_gradient(value: &mut ArrayRecord<f32>, replacement: f32) {
+    match value {
+        ArrayRecord::Record(fields) => {
+            replace_last_gradient(&mut fields.last_mut().unwrap().1, replacement)
+        }
+        ArrayRecord::Tensor(leaf) => *leaf.values.last_mut().unwrap() = replacement,
+    }
+}
+
 #[test]
 fn decoder_gradients_match_explicit_record_through_checkpoint_and_rollback() {
     let explicit = Program::parse(DECODER).unwrap();
@@ -388,6 +642,13 @@ fn decoder_gradients_match_explicit_record_through_checkpoint_and_rollback() {
     let program = Program::parse(&format!("{signature}→ F32\n{forward}  loss")).unwrap();
     let grouped = program.group_inputs(&decoder_schema()).unwrap();
     let request = grouped.gradients("result", &[&["weights"]]).unwrap();
+    let tied_ids = [ParameterTie {
+        paths: &[&["batch", "tokens"], &["batch", "labels"]],
+    }];
+    let Err(error) = program.group_inputs_with_ties(&decoder_schema(), &tied_ids) else {
+        panic!("tied discrete ID inputs");
+    };
+    assert!(error.to_string().contains("discrete ID"));
     for id in ["tokens", "labels"] {
         let Err(error) = grouped.gradients("result", &[&["batch", id]]) else {
             panic!("accepted a discrete ID input");
@@ -406,19 +667,27 @@ fn decoder_gradients_match_explicit_record_through_checkpoint_and_rollback() {
         second: vec![0.; count],
         step: 0,
     };
-    let mut nested = flat.clone();
-    let gradients = |flat: &FlatState, nested: &FlatState| {
+    let initial = decoder_record(&flat.weights);
+    let options = AdamWOptions {
+        learning_rate: 0.01,
+        ..AdamWOptions::<f32>::default()
+    };
+    let mut nested = request.adamw_f32(&initial, options).unwrap();
+    let batch = record(vec![field(
+        "batch",
+        initial.project(&["batch"]).unwrap().clone(),
+    )]);
+    let gradients = |flat: &FlatState| {
         let mut input = vec![0., 1., 1., 2.];
         input.extend_from_slice(&flat.weights);
         let expected = explicit
             .run_array_json(&serde_json::json!(input), "t=2,v=3,d=2,f=3", false)
             .unwrap();
         let expected = expected["fields"].as_array().unwrap();
-        let actual = request.run_f32(&decoder_record(&nested.weights)).unwrap();
+        let actual = request.run_f32(&decoder_record(&flat.weights)).unwrap();
         let slots = request.optimizer_slots();
         assert_eq!(slots.len(), expected.len());
         let mut flat_gradient = Vec::new();
-        let mut grouped_gradient = Vec::new();
         for (i, (slot, output)) in slots.iter().zip(expected).enumerate() {
             let (name, explicit_name, shape) = WEIGHTS[i];
             assert_eq!(slot.input, i + 2);
@@ -432,29 +701,59 @@ fn decoder_gradients_match_explicit_record_through_checkpoint_and_rollback() {
             let start = flat_gradient.len();
             json_values(&output[1], &mut flat_gradient);
             assert_eq!(tensor.values, flat_gradient[start..]);
-            grouped_gradient.extend_from_slice(&tensor.values);
         }
-        (flat_gradient, grouped_gradient)
+        (flat_gradient, actual)
     };
 
-    let (flat_grad, grouped_grad) = gradients(&flat, &nested);
+    let (flat_grad, grouped) = gradients(&flat);
     assert!(flat_grad.iter().any(|g| *g != 0.));
     flat.update(&flat_grad).unwrap();
-    nested.update(&grouped_grad).unwrap();
-    assert_eq!(flat, nested);
-    let checkpoint = serde_json::to_vec(&nested).unwrap();
-    let mut restored: FlatState = serde_json::from_slice(&checkpoint).unwrap();
-    let (mut flat_grad, mut restored_grad) = gradients(&flat, &restored);
+    assert_eq!(nested.step(&batch).unwrap(), grouped.loss);
+    compare_state(&flat, &nested);
+    let checkpoint = nested.checkpoint();
+    let encoded = serde_json::to_vec(&checkpoint).unwrap();
+    let mut restored = request.adamw_f32(&initial, options).unwrap();
+    restored
+        .restore(&serde_json::from_slice(&encoded).unwrap())
+        .unwrap();
+    compare_state(&flat, &restored);
+
+    let (mut flat_grad, mut grouped) = gradients(&flat);
     let last = flat_grad.len() - 1;
     flat_grad[last] = f32::MAX;
-    restored_grad[last] = f32::MAX;
+    replace_last_gradient(&mut grouped.gradients, f32::MAX);
     assert_eq!(flat.update(&flat_grad), Err(last));
-    assert_eq!(restored.update(&restored_grad), Err(last));
-    assert_eq!(serde_json::to_vec(&flat).unwrap(), checkpoint);
-    assert_eq!(serde_json::to_vec(&restored).unwrap(), checkpoint);
-    let (flat_grad, restored_grad) = gradients(&flat, &restored);
+    let error = restored.apply_gradients(&grouped.gradients).unwrap_err();
+    assert!(
+        error.to_string().contains("weights.out element 5"),
+        "{error}"
+    );
+    compare_state(&flat, &restored);
+    assert_eq!(restored.checkpoint(), checkpoint);
+    assert_eq!(nested.checkpoint(), checkpoint);
+
+    let mut corrupted: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    corrupted["slots"][12]["second"][5] = serde_json::json!(f32::NAN.to_bits());
+    assert!(
+        restored
+            .restore(&serde_json::from_value(corrupted).unwrap())
+            .is_err()
+    );
+    assert_eq!(restored.checkpoint(), checkpoint);
+    let bad_batch = record(vec![field(
+        "batch",
+        record(vec![
+            field("tokens", tensor(&[2], &[0., 3.])),
+            field("labels", tensor(&[2], &[1., 2.])),
+        ]),
+    )]);
+    assert!(restored.step(&bad_batch).is_err());
+    assert_eq!(restored.checkpoint(), checkpoint);
+    let (flat_grad, grouped) = gradients(&flat);
     flat.update(&flat_grad).unwrap();
-    restored.update(&restored_grad).unwrap();
-    assert_eq!(flat, restored);
-    assert_eq!(flat.step, 2);
+    assert_eq!(restored.step(&batch).unwrap(), grouped.loss);
+    assert_eq!(nested.step(&batch).unwrap(), grouped.loss);
+    assert_eq!(restored.checkpoint(), nested.checkpoint());
+    compare_state(&flat, &restored);
+    assert_eq!(restored.step_count(), 2);
 }

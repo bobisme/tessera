@@ -1420,7 +1420,7 @@ fn execute(
         restricted::USAGE
     );
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--random-system] [--clock-monotonic] [--clock-wall] [--timer] [--json]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json]"
     );
     let help = [
         help.as_str(),
@@ -1527,6 +1527,7 @@ fn program_source(
 struct LaunchGrants {
     stdout: bool,
     random_system: bool,
+    crypto_entropy: bool,
     monotonic: bool,
     wall: bool,
     timer: bool,
@@ -1540,6 +1541,7 @@ impl LaunchGrants {
                 let enabled = match flag.as_str() {
                     "--stdout" => &mut grants.stdout,
                     "--random-system" => &mut grants.random_system,
+                    "--crypto-entropy" => &mut grants.crypto_entropy,
                     "--clock-monotonic" => &mut grants.monotonic,
                     "--clock-wall" => &mut grants.wall,
                     "--timer" => &mut grants.timer,
@@ -1559,6 +1561,7 @@ impl LaunchGrants {
         for (requested, flag) in [
             (self.stdout, "--stdout"),
             (self.random_system, "--random-system"),
+            (self.crypto_entropy, "--crypto-entropy"),
             (self.monotonic, "--clock-monotonic"),
             (self.wall, "--clock-wall"),
             (self.timer, "--timer"),
@@ -1591,6 +1594,10 @@ fn launch_ordered(
     if requested.random_system {
         provider = provider.with_os_seeds();
         grants = grants.random_system();
+    }
+    if requested.crypto_entropy {
+        provider = provider.with_os_entropy();
+        grants = grants.crypto_entropy();
     }
     if requested.system_clock() {
         provider = provider.with_system_clock();

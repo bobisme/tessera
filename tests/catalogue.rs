@@ -30,11 +30,13 @@ fn catalogue_has_unique_overloads_and_matches_cli() {
         assert!(!p.signature.is_empty() && !p.shape.is_empty());
     }
     for name in tessera::modules::PRELUDE {
-        if name.starts_with(char::is_lowercase) && *name != "map" {
+        if name.starts_with(char::is_lowercase) {
             assert!(find(name).next().is_some(), "{name}");
         }
     }
-    assert!(query(Some("map")).is_err());
+    let map = query(Some("map")).unwrap();
+    assert_eq!(cli(&["primitives", "map", "--json"]), map);
+    assert_eq!(map["primitives"][0]["targets"], json!(["interpreter"]));
     assert_eq!(find("einsum").map(|p| p.arity).collect::<Vec<_>>(), [1, 2]);
 }
 

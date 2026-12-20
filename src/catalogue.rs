@@ -188,6 +188,7 @@ pub static PRIMITIVES: &[Primitive] = &[
     entry!("Err", ["error"], &[], "E → Result T E", "one payload", NA, "not applicable", &[], "Construct a recoverable error.", CPU, None),
     entry!("discard", ["result"], &[], "Result T E → Unit", "scalar", NA, "not applicable", &[], "Explicitly consume a result of either variant.", CPU, None),
     entry!("mapErr", ["mapper", "result"], &[], "((E → F), Result T E) → Result T F", "one payload", NA, "not applicable", &[], "Evaluate the mapper only for Err and wrap its value as the new error.", CPU, None),
+    entry!("map", ["mapper", "items"], &[], "((T → U), Seq T | Vec T _) → Seq U", "same length as input", ORDER, "[]", &[], "Invoke the mapper in logical order, stopping on the first checked failure.", &["interpreter"], None),
     entry!("tryFold", ["step", "seed", "items"], &[], "((S × T → Result S E), S, Seq T) → Result S E", "one result", ORDER, "Ok(seed)", &[], "Update state in order and stop at the first Err or checked failure.", CPU, None),
     time_entry!("nanoseconds", ["value"], "Int → Duration", &[], "Construct signed nanoseconds.", &[], "pure"),
     time_entry!("milliseconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1ms = 1,000,000ns.", &[], "pure"),

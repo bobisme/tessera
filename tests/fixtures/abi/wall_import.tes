@@ -1,0 +1,10 @@
+use std.time as clock
+
+main()
+  : () → ⟨first: Int ∥ second: Int⟩
+  effects
+    time.wall
+  ←
+    first ← clock.unixNanoseconds(clock.wallNow())
+    second ← clock.unixNanoseconds(clock.wallNow())
+    ⟨first: first ∥ second: second⟩

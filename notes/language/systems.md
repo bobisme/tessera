@@ -44,10 +44,10 @@ OS entropy. Prefer opaque keys and high-level operations; expose
 `secureBytes(n)` as `Result (Secret Bytes) EntropyError` with a separate
 `crypto.entropy` effect. No user-supplied numerical generator, fallback
 seed or partially initialized result. On provider failure return an error.
-Provider identity and supported versions belong in the deployment manifest.
-Keep test providers in test-only builds with distinct, non-exportable test
-handles. A production operation cannot accept those handles. An exact replay
-requiring production secret material is unavailable.
+The toolchain's `Cargo.toml` and `Cargo.lock` pin the deployed providers.
+Only the production OS-backed provider can create runtime handles; fixed
+RFC vector keys exist only in Rust unit tests. Exact replay requiring
+production secret material is unavailable.
 
 Secrets cannot be formatted, compared by ordinary equality, hashed into
 logs, inspected or serialized by generic codecs. Propagate restrictions
@@ -64,6 +64,49 @@ Secret type is classified as a whole. Selecting an independent public field
 can still supply a public result; a derived size of a classified sequence
 retains its classification. JSON admission, result display, inspection and
 coverage do not provide alternative ways to access classified values.
+
+### Secure provider v1
+
+Edition 1 ships `std.crypto` in the ordered CPU interpreter:
+
+| Import | Signature |
+|---|---|
+| `secureBytes(n)` | `Int → Result (Secret Bytes) EntropyError` |
+| `entropyStatus(request)` | `Result (Secret Bytes) EntropyError → Result Unit EntropyError` |
+| `generateSigningKey()` | `() → Result SigningKey EntropyError` |
+| `publicKey(key)` | `Result SigningKey EntropyError → Result Bytes EntropyError` |
+| `signMessage(key, message)` | `(Result SigningKey EntropyError, Bytes) → Result Bytes EntropyError` |
+| `verify(key, message, signature)` | `(Bytes, Bytes, Bytes) → Bool` |
+
+`secureBytes` and `generateSigningKey` require `crypto.entropy`. With
+`tessera run PATH INPUT --crypto-entropy`, the launcher binds the OS
+provider; package `[grants]` tables must also give `crypto_entropy = true`.
+Rust launchers can bind `crypto::OsEntropyProvider` or call
+`StreamProvider::with_os_entropy()` and grant `EffectGrants::crypto_entropy()`
+at the operator, package and delegated levels. Without a binding, preflight
+reports `missing_provider`. Without all grants, the request returns
+`Err(Denied)` before allocation or OS dispatch. `secureBytes` accepts
+lengths from zero through 1,048,576 inclusive and returns `InvalidLength`
+outside those bounds. Allocation or OS failure returns `Unavailable`; a
+failed fill discards its buffer without returning any bytes.
+
+The toolchain pins `getrandom` 0.4.4 for OS entropy, `ed25519-dalek` 2.2.0
+with zeroization for Ed25519, and `zeroize` 1.9.0 for owned entropy buffers
+and the temporary seed. The interpreter shares ownership of handles and
+disposes of the provider value on the final release. This does not promise
+erasure of all compiler, process or operating system copies. Neither
+handle can be imported, exported, compared or serialized. `entropyStatus`
+reports only a request's outcome. `publicKey` and `signMessage` accept the
+same opaque generation result and propagate its error or return public
+32-byte keys and 64-byte signatures, respectively. `verify` uses the
+provider's strict verifier and returns `false` for malformed inputs or
+verification failure. Provider conformance is tested with
+[RFC 8032, §7.1](https://www.rfc-editor.org/rfc/rfc8032#section-7.1).
+
+The numerical seed capability cannot authorize secure entropy, and
+simulation does not bind a secure provider. Inspect, coverage and replay
+recording refuse execution that can hold either secret type. Effect traces
+do not record secure entropy calls.
 
 ### System seeds and simulation streams v1
 
@@ -214,8 +257,7 @@ Rust API for full-width indices, or the CLI for shaped draws. No native
 kernels are available for the Tessera-language module.
 
 `Key` and `RandomError` refer to numerical sampling only. `random.system`
-does not grant any secure entropy capability; there is no `std.crypto`
-binding in this edition.
+does not grant [secure entropy](#secure-provider-v1).
 
 #### Reproducible window offsets
 

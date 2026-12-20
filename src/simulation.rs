@@ -9,9 +9,10 @@ use std::{
 
 use crate::{
     ExecutionFailure, FailureClass,
+    abi::providers::WallImport,
     modules::{
         Capability, EffectBindings, EffectGrants, EffectProvider, IoError, Linked, OrderedPlan,
-        ProviderError, VirtualProvider,
+        ProviderError, Timestamp, VirtualProvider,
     },
     observe::effects::{Attempts, Clock, EffectTrace, Kind},
     random::{Distribution, Key, RandomError, SimulationStreams},
@@ -29,6 +30,7 @@ pub enum ProviderVersion {
     TextFilesV1,
     StdoutV1,
     RandomSystemV1,
+    VirtualWallV1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +67,8 @@ impl From<ExecutionFailure> for Stop {
 
 pub struct Config {
     pub providers: BTreeSet<ProviderVersion>,
+    /// Reviewed import declaration; a simulation never loads its library.
+    pub wall_import: Option<WallImport>,
     pub seed: u64,
     /// Initial wall time in signed nanoseconds from the harness's epoch.
     pub epoch: i64,
@@ -79,6 +83,7 @@ impl Config {
     pub fn new(seed: u64, budgets: Budgets) -> Self {
         Self {
             providers: BTreeSet::new(),
+            wall_import: None,
             seed,
             epoch: 0,
             args: Vec::new(),
@@ -121,6 +126,7 @@ pub enum Operation {
     Rename { source: String, destination: String },
     Stdout,
     SystemSeed,
+    WallNow,
 }
 
 /// Override one admitted I/O request with an expected operation error.
@@ -187,6 +193,7 @@ impl Violation {
 /// may advance; the interpreter currently executes a synchronous entry.
 pub struct World {
     providers: BTreeSet<ProviderVersion>,
+    wall_import: Option<WallImport>,
     virtual_provider: VirtualProvider,
     args: Vec<String>,
     environment: BTreeMap<String, String>,
@@ -232,7 +239,7 @@ impl World {
         }
     }
 
-    fn build(config: Config, trace: Option<EffectTrace>) -> Self {
+    fn build(mut config: Config, trace: Option<EffectTrace>) -> Self {
         let streams = SimulationStreams::new(&Key::new(config.seed));
         let mut virtual_provider = config
             .files
@@ -243,8 +250,18 @@ impl World {
         if config.providers.contains(&ProviderVersion::RandomSystemV1) {
             virtual_provider = virtual_provider.with_seed_provider(streams.seed_provider());
         }
+        if config
+            .wall_import
+            .as_ref()
+            .is_some_and(WallImport::has_virtual_wall)
+        {
+            config.providers.insert(ProviderVersion::VirtualWallV1);
+        } else {
+            config.providers.remove(&ProviderVersion::VirtualWallV1);
+        }
         Self {
             providers: config.providers,
+            wall_import: config.wall_import,
             virtual_provider,
             args: config.args,
             environment: config.environment,
@@ -363,6 +380,11 @@ impl World {
 
     pub fn providers(&self) -> &BTreeSet<ProviderVersion> {
         &self.providers
+    }
+
+    /// Bind the caller's replay context to the admitted wall provider and model.
+    pub fn wall_replay_key(&self, context: blake3::Hash) -> Option<blake3::Hash> {
+        self.wall_import.as_ref()?.replay_key(context)
     }
 
     pub fn args(&self) -> &[String] {
@@ -625,9 +647,12 @@ impl EffectProvider for WorldProvider<'_> {
             Capability::ReadText | Capability::WriteText | Capability::Rename => {
                 ProviderVersion::TextFilesV1
             }
+            // Simulation never delegates secure entropy to the host.
+            Capability::CryptoEntropy => return false,
             Capability::Stdout => ProviderVersion::StdoutV1,
             Capability::RandomSystem => ProviderVersion::RandomSystemV1,
-            Capability::MonotonicClock | Capability::WallClock | Capability::Timer => return false,
+            Capability::WallClock => ProviderVersion::VirtualWallV1,
+            Capability::MonotonicClock | Capability::Timer => return false,
         };
         self.0.providers.contains(&version)
     }
@@ -638,6 +663,26 @@ impl EffectProvider for WorldProvider<'_> {
 
     fn requires_source_steps(&self) -> bool {
         true
+    }
+
+    fn wall_now(&mut self) -> Result<Timestamp, ProviderError> {
+        let Self(world, task) = self;
+        world.charge_events(1).map_err(interpreter_stop)?;
+        let timestamp = i64::try_from(world.wall_now())
+            .map(Timestamp::from_unix_nanos)
+            .map_err(|_| {
+                ExecutionFailure::new(
+                    FailureClass::Arithmetic,
+                    "wallNow",
+                    "virtual wall timestamp is outside signed nanoseconds",
+                )
+            });
+        let outcome = match &timestamp {
+            Ok(_) => OperationOutcome::Ok,
+            Err(failure) => OperationOutcome::Aborted(failure.class),
+        };
+        world.record_operation(*task, Operation::WallNow, outcome, None)?;
+        Ok(timestamp?)
     }
 
     // All calls into this private provider go through EffectBindings.

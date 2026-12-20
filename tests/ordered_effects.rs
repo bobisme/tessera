@@ -1,7 +1,10 @@
 use std::{fs, process::Command};
 use tessera::{
     ExecutionFailure, FailureClass,
-    modules::{Capability, EffectBindings, EffectGrants, EffectProvider, Project, ProviderError},
+    modules::{
+        Capability, EffectBindings, EffectGrants, EffectProvider, OrderedPlan, Project,
+        ProviderError, StreamProvider, Target,
+    },
     observe::{
         CapturePolicy, Classification, Grant::Metadata, Mode, coverage::OrderedScalarCoverage,
     },
@@ -28,7 +31,7 @@ impl EffectProvider for World {
     fn read_text(&mut self, path: &str) -> Result<String, ProviderError> {
         self.events.push(Event::Read(path.into()));
         self.reads += 1;
-        if path == "denied" {
+        if matches!(path, "denied" | "abort") {
             return Err(ExecutionFailure::new(
                 FailureClass::HostAbort,
                 "readText",
@@ -59,10 +62,163 @@ fn fixture(source: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         include_str!("fixtures/ordered-effects/worker.tes"),
     )
     .unwrap();
+    fs::write(
+        dir.path().join("callbacks.tes"),
+        include_str!("fixtures/ordered-effects/callbacks.tes"),
+    )
+    .unwrap();
     (dir, entry)
 }
 
 const APP: &str = include_str!("fixtures/ordered-effects/app.tes");
+const MAP: &str = include_str!("fixtures/ordered-effects/map.tes");
+
+#[test]
+fn specialized_map_keeps_capture_and_invocation_effects_in_order() {
+    use Event::{Print, Read};
+    let (_dir, entry) = fixture(MAP);
+    let project = Project::load(&entry).unwrap();
+    let effect = |module, name: &str| {
+        project
+            .effects(&Target {
+                module,
+                definition: Some(name.into()),
+            })
+            .unwrap()
+    };
+    let worker = entry.with_file_name("callbacks.tes");
+    assert!(effect(worker.clone(), "loader").inferred.is_empty());
+    assert_eq!(effect(worker, "loadIf").inferred, ["fs.read"].into());
+    assert_eq!(
+        effect(entry, "main").inferred,
+        ["fs.read", "io.stdout"].into()
+    );
+
+    let linked = project.link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let explanation = plan.explain();
+    assert!(explanation.contains("(ordered)"), "{explanation}");
+    assert!(explanation.contains("selects region"), "{explanation}");
+    assert_eq!(explanation.matches("[fs.read]").count(), 1, "{explanation}");
+
+    let grants = EffectGrants::default().read("path").read("abort").stdout();
+    let capture = || Print("capture".into());
+    let inputs = || Print("inputs".into());
+    let after = || Print("after".into());
+    for (input, output, events) in [
+        (
+            r#"[false, ["denied"]]"#,
+            r#"⟨result: [Ok("")]⟩"#,
+            vec![capture(), inputs(), after()],
+        ),
+        (
+            r#"[true, ["denied"]]"#,
+            "⟨result: [Err(Denied)]⟩",
+            vec![capture(), inputs(), after()],
+        ),
+        (r#"[true, []]"#, "⟨result: []⟩", vec![capture(), inputs(), after()]),
+        (
+            r#"[true, ["path", "path"]]"#,
+            r#"⟨result: [Ok("version 1"), Ok("version 2")]⟩"#,
+            vec![
+                capture(),
+                inputs(),
+                Read("path".into()),
+                Read("path".into()),
+                after(),
+            ],
+        ),
+    ] {
+        for run in [OrderedPlan::run, OrderedPlan::reference] {
+            let mut world = World::default();
+            let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+            assert_eq!(run(&plan, input, false, &mut bindings).unwrap().0, output);
+            assert_eq!(world.events, events);
+        }
+    }
+    let mut no_files = StreamProvider::new(Some(Vec::<u8>::new()));
+    let bindings = EffectBindings::new(&mut no_files, &grants, &grants, &grants);
+    let failure = plan.preflight(&bindings).unwrap_err();
+    assert_eq!(failure.class, FailureClass::MissingProvider);
+    assert_eq!(failure.operation.as_deref(), Some("fs.read"));
+
+    for run in [OrderedPlan::run, OrderedPlan::reference] {
+        let mut world = World::default();
+        let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+        let failure = run(
+            &plan,
+            r#"[true, ["path", "abort", "path"]]"#,
+            false,
+            &mut bindings,
+        )
+        .unwrap_err();
+        assert_eq!(failure.class, FailureClass::HostAbort);
+        assert_eq!(
+            world.events,
+            [capture(), inputs(), Read("path".into()), Read("abort".into())]
+        );
+    }
+}
+
+#[test]
+fn pure_bound_rejects_invoking_a_partial_or_returned_callback() {
+    for argument in ["loadIf(false)", "loader(false)", "partial(false)"] {
+        let source = format!(
+            "use callbacks (loadIf, loader, partial)
+main(paths)
+  : Seq String → Seq (Result String IOError)
+  effects
+  ← paths → map({argument})\n"
+        );
+        let (_dir, entry) = fixture(&source);
+        let error = Project::load(entry).unwrap_err();
+        for part in ["effects bound", "fs.read", "callbacks.tes", "tryReadText"] {
+            assert!(error.contains(part), "missing {part}: {error}");
+        }
+    }
+    let (_dir, entry) = fixture(
+        "main(paths)
+  : Seq String → Seq String
+  effects
+  ← map(path ↦ path, paths)
+",
+    );
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let plan = linked.scalar_plan().unwrap();
+    let mut provider = StreamProvider::<Vec<u8>>::new(None);
+    let grants = EffectGrants::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    assert_eq!(
+        plan.run(r#"[["path"]]"#, false, &mut bindings).unwrap().0,
+        r#"⟨result: ["path"]⟩"#
+    );
+}
+
+#[test]
+fn map_stops_before_later_effects_on_checked_failure() {
+    let (_dir, entry) = fixture(
+        "use std.io (print)
+step(n) ←
+  _ ← print(\"step\")
+  quotient(8, n)
+main(ns) : Seq Int → Seq Int ←
+  result ← ns → map(step)
+  _ ← print(\"after\")
+  result
+",
+    );
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().stdout();
+    for run in [OrderedPlan::run, OrderedPlan::reference] {
+        let mut world = World::default();
+        let mut bindings = EffectBindings::new(&mut world, &grants, &grants, &grants);
+        let failure = run(&plan, "[[2,0,4]]", false, &mut bindings).unwrap_err();
+        assert_eq!(failure.class, FailureClass::Arithmetic);
+        assert_eq!(failure.operation.as_deref(), Some("quotient"));
+        assert_eq!(world.events, [0; 2].map(|_| Event::Print("step".into())));
+    }
+}
 
 fn grants() -> EffectGrants {
     EffectGrants::default()

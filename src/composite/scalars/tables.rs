@@ -314,6 +314,8 @@ fn sorted_json(value: &Scalar) -> Value {
         Variant(..) => unreachable!("nominal values have no sorted JSON representation"),
         RandomKey(key) => json!(key.0.as_ref()),
         RandomSeedError(error) => json!(error),
+        EntropyError(error) => json!(error),
+        SecretBytes(_) | SigningKey(_) => unreachable!("Secret values have no JSON representation"),
         Duration(value) => json!(value.as_nanos()),
         Timestamp(value) => json!(value.unix_nanos()),
         Instant(_) => unreachable!("instants do not have a JSON representation"),
@@ -338,7 +340,7 @@ fn sorted_json(value: &Scalar) -> Value {
 
 fn json_compatible(kind: &Kind) -> bool {
     match kind {
-        Kind::Instant | Kind::Nominal(_) => false,
+        Kind::Instant | Kind::Nominal(_) | Kind::Secret(_) | Kind::SigningKey => false,
         Kind::Map(key, value) | Kind::Result(key, value) => {
             json_compatible(key) && json_compatible(value)
         }

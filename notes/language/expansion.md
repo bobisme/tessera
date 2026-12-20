@@ -69,8 +69,10 @@ descriptor size, feature flags, element kind, byte order and target word
 size before accepting data. Reject unknown required features. Exact offsets,
 calling conventions and header generation require a platform prototype.
 
-The [C ABI v1 prototype](ffi.md) implements the generated header and
-descriptor, scalar, text and status validation on x86-64 GNU/Linux.
+The [C ABI v1 prototype](ffi.md) implements the generated header,
+descriptor, scalar, text and status validation, a synchronous embedded
+matrix entry with caller-owned and Tessera-owned output, and an explicitly
+admitted wall-clock provider on x86-64 GNU/Linux.
 
 | Boundary | Contract |
 |---|---|
@@ -92,7 +94,7 @@ one release in both directions.
 
 Native imports declare effects, lifetime, threading, numerical guarantees
 and simulation support in a reviewed manifest. A foreign wall-clock
-function requires `clock.wall` and a virtual implementation for DST.
+function requires `time.wall` and a virtual implementation for DST.
 Reject an unmodeled call before simulation. Treat unknown bindings as
 unsupported in restricted runs. A declaration alone cannot enforce purity;
 require a trusted implementation before sharing, differentiating or

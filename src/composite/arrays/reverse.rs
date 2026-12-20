@@ -34,15 +34,23 @@ impl Rule<'_> {
     }
 }
 
-struct Adjoints {
+struct Adjoints<'a> {
+    // Tied input edges accumulate directly into one buffer, preserving the
+    // reverse traversal's addition order and rounding.
+    input_roots: &'a [usize],
     single: bool,
     active: Vec<bool>,
     data: Vec<Option<Vec<f64>>>,
     fast: bool,
 }
-impl Adjoints {
+impl Adjoints<'_> {
+    fn root(&self, id: usize) -> usize {
+        self.input_roots.get(id).copied().unwrap_or(id)
+    }
+
     fn add(&mut self, id: usize, i: usize, x: f64) -> TensorResult<()> {
         if self.active[id] {
+            let id = self.root(id);
             let slot = &mut self.data[id].as_mut().unwrap()[i];
             let sum = if self.single {
                 (*slot as f32 + x as f32) as f64
@@ -54,7 +62,7 @@ impl Adjoints {
         Ok(())
     }
     fn get<T: Element>(&self, id: usize, x: &Tensor<T>) -> TensorResult<Tensor<T>> {
-        let data = match &self.data[id] {
+        let data = match &self.data[self.root(id)] {
             Some(v) => v.iter().copied().map(T::from_real).collect(),
             None => vec![T::default(); x.len()],
         };
@@ -66,8 +74,19 @@ fn reverse<T: Element>(
     targets: &[usize],
     rules: &[(usize, usize, Rule<'_>)],
     fast: bool,
+    trace: Option<&mut String>,
+) -> TensorResult<Adjoints<'static>> {
+    reverse_with_ties(slots, targets, rules, fast, trace, &[])
+}
+
+fn reverse_with_ties<'a, T: Element>(
+    slots: &[&Tensor<T>],
+    targets: &[usize],
+    rules: &[(usize, usize, Rule<'_>)],
+    fast: bool,
     mut trace: Option<&mut String>,
-) -> TensorResult<Adjoints> {
+    input_roots: &'a [usize],
+) -> TensorResult<Adjoints<'a>> {
     let loss = rules.len();
     let mut active = vec![false; slots.len()];
     for &id in targets {
@@ -77,12 +96,14 @@ fn reverse<T: Element>(
         active[i + 1] |= op.sources(src).into_iter().flatten().any(|j| active[j]);
     }
     let mut adj = Adjoints {
+        input_roots,
         single: T::NAME == "F32",
         active,
         fast,
         data: vec![None; slots.len()],
     };
-    adj.data[loss] = Some(vec![1.]);
+    let loss_root = adj.root(loss);
+    adj.data[loss_root] = Some(vec![1.]);
     for (i, &(src, line, op)) in rules.iter().enumerate().rev() {
         let dst = i + 1;
         if !adj.active[dst] || matches!(op, Rule::Input) {
@@ -99,6 +120,7 @@ fn reverse<T: Element>(
         }
         for j in op.sources(src).into_iter().flatten() {
             if adj.active[j] {
+                let j = adj.root(j);
                 adj.data[j].get_or_insert_with(|| vec![0.; slots[j].len()]);
             }
         }
@@ -133,7 +155,7 @@ fn broadcast_index(mut i: usize, out: &[usize], arg: &[usize]) -> usize {
     }
     pos
 }
-impl Adjoints {
+impl Adjoints<'_> {
     fn pull<T: Element>(
         &mut self,
         slots: &[&Tensor<T>],

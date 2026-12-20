@@ -1,6 +1,8 @@
 use super::*;
 use std::ffi::c_void;
 
+mod arrays;
+
 // Inspect only the v1 prefix. A larger request can append fields without
 // making this reader depend on those fields or need to construct a slice.
 unsafe fn negotiate(descriptor: *const c_void, accessible_size: usize, feature: u64) -> u32 {

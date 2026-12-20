@@ -13,7 +13,9 @@ path = "performance/observation/effects.rs"
 
 [dependencies]
 blake3 = "1.8.9"
-getrandom = "0.4"
+getrandom = "=0.4.4"
+ed25519-dalek = { version = "=2.2.0", features = ["zeroize"] }
+zeroize = "=1.9.0"
 rustix = { version = "1", features = ["process", "event", "fs"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }

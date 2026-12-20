@@ -1,5 +1,8 @@
 #include "tessera_abi.h"
 #include <assert.h>
+#include <float.h>
+#include <math.h>
+#include <string.h>
 
 /* Freeze the v1 layout in addition to comparing against the generated layout. */
 _Static_assert(sizeof(TesseraAbiDescriptor) == 24, "v1 descriptor");
@@ -8,6 +11,7 @@ _Static_assert(sizeof(TesseraAbiDiagnostic) == 200, "v1 diagnostic");
 _Static_assert(sizeof(TesseraAbiOrigin) == 224, "v1 origin");
 _Static_assert(sizeof(TesseraAbiStatus) == 856, "v1 status");
 _Static_assert(offsetof(TesseraAbiStatus, call) == 632, "v1 call origin");
+_Static_assert(sizeof(TesseraAbiArray) == 152, "v1 array");
 
 static const TesseraAbiDescriptor request = TESSERA_ABI_DESCRIPTOR_INIT(TESSERA_FEATURES);
 
@@ -144,11 +148,105 @@ static void statuses(void)
     assert(tessera_abi_validate_status(&request, sizeof(request), &status) == TESSERA_BAD_STATUS);
 }
 
+static void arrays(void)
+{
+    float values[] = {1, -2, 3, 4, 5, 6};
+    const float expected[] = {2, -4, 6, 8, 10, 12};
+    const float sentinel[] = {-1, -1, -1, -1, -1, -1};
+    float output[6];
+    TesseraAbiArray input = {values, sizeof(values), TESSERA_KIND_F32, 2, {2, 3}, {3, 1}};
+    TesseraAbiArray bad = input;
+    TesseraAbiDescriptor no_arrays = TESSERA_ABI_DESCRIPTOR_INIT(TESSERA_FEATURE_STATUS);
+    assert(tessera_abi_validate_array(&no_arrays, sizeof(no_arrays), NULL) == TESSERA_BAD_FEATURES);
+    assert(tessera_abi_validate_array(&request, sizeof(request), NULL) == TESSERA_BAD_POINTER);
+    assert(tessera_abi_validate_array(&request, sizeof(request), &input) == TESSERA_ABI_OK);
+    bad.byte_len = 20;
+    assert(tessera_abi_validate_array(&request, sizeof(request), &bad) == TESSERA_BAD_SIZE);
+    memcpy(output, sentinel, sizeof(output));
+    TesseraAbiStatus status = tessera_abi_double_into(&request, sizeof(request), &bad,
+                                                    output, sizeof(output));
+    assert(status.tag == TESSERA_STATUS_ABI_ERROR && status.code == TESSERA_BAD_SIZE);
+    assert(tessera_abi_validate_status(&request, sizeof(request), &status) == TESSERA_ABI_OK);
+
+    bad = input;
+    bad.rank = TESSERA_ARRAY_RANK_MAX + 1;
+    assert(tessera_abi_validate_array(&request, sizeof(request), &bad) == TESSERA_BAD_LAYOUT);
+    bad = input;
+    bad.strides[0] = 1;
+    bad.strides[1] = 2;
+    assert(tessera_abi_validate_array(&request, sizeof(request), &bad) == TESSERA_BAD_LAYOUT);
+    bad.strides[1] = SIZE_MAX;
+    assert(tessera_abi_validate_array(&request, sizeof(request), &bad) == TESSERA_BAD_SIZE);
+    bad = input;
+    bad.shape[0] = SIZE_MAX;
+    assert(tessera_abi_validate_array(&request, sizeof(request), &bad) == TESSERA_BAD_SIZE);
+    bad = input;
+    bad.data = (const uint8_t *)values + 1;
+    assert(tessera_abi_validate_array(&request, sizeof(request), &bad) == TESSERA_BAD_POINTER);
+
+    status = tessera_abi_double_into(&request, sizeof(request), &input, values, sizeof(values));
+    assert(status.tag == TESSERA_STATUS_ABI_ERROR && status.code == TESSERA_OVERLAP);
+    status = tessera_abi_double_into(&request, sizeof(request), &input, &input, sizeof(input));
+    assert(status.tag == TESSERA_STATUS_ABI_ERROR && status.code == TESSERA_OVERLAP);
+    status = tessera_abi_double_into(&request, sizeof(request), &input, output, 20);
+    assert(status.tag == TESSERA_STATUS_ABI_ERROR && status.code == TESSERA_BAD_SIZE);
+    status = tessera_abi_double_into(&request, sizeof(request), &input,
+                                     (uint8_t *)output + 1, sizeof(output));
+    assert(status.tag == TESSERA_STATUS_ABI_ERROR && status.code == TESSERA_BAD_POINTER);
+    assert(memcmp(output, sentinel, sizeof(output)) == 0);
+    status = tessera_abi_double_into(&request, sizeof(request), &input, output, sizeof(output));
+    assert(status.tag == TESSERA_STATUS_OK);
+    assert(memcmp(output, expected, sizeof(output)) == 0);
+
+    uint64_t handle = 0;
+    status = tessera_abi_double_owned(&request, sizeof(request), &input, &handle);
+    assert(status.tag == TESSERA_STATUS_OK && handle != 0);
+    values[0] = 99; /* the owned result does not borrow input after return */
+    memcpy(output, sentinel, sizeof(output));
+    status = tessera_abi_owned_copy(&request, sizeof(request), handle, output, 20);
+    assert(status.tag == TESSERA_STATUS_ABI_ERROR && status.code == TESSERA_BAD_SIZE);
+    assert(memcmp(output, sentinel, sizeof(output)) == 0);
+    status = tessera_abi_owned_copy(&request, sizeof(request), handle, output, sizeof(output));
+    assert(status.tag == TESSERA_STATUS_OK);
+    assert(memcmp(output, expected, sizeof(output)) == 0);
+    status = tessera_abi_owned_release(&request, sizeof(request), handle);
+    assert(status.tag == TESSERA_STATUS_OK);
+    status = tessera_abi_owned_release(&request, sizeof(request), handle);
+    assert(status.tag == TESSERA_STATUS_ABI_ERROR && status.code == TESSERA_BAD_HANDLE);
+    status = tessera_abi_owned_copy(&request, sizeof(request), handle, output, sizeof(output));
+    assert(status.tag == TESSERA_STATUS_ABI_ERROR && status.code == TESSERA_BAD_HANDLE);
+
+    memcpy(output, sentinel, sizeof(output));
+    values[5] = FLT_MAX;
+    status = tessera_abi_double_into(&request, sizeof(request), &input, output, sizeof(output));
+    assert(status.tag == TESSERA_STATUS_CHECKED_FAILURE && status.code == TESSERA_FAILURE_ARITHMETIC);
+    assert(tessera_abi_validate_status(&request, sizeof(request), &status) == TESSERA_ABI_OK);
+    assert(memcmp(output, sentinel, sizeof(output)) == 0);
+    values[5] = INFINITY;
+    const uint64_t previous_handle = handle;
+    status = tessera_abi_double_owned(&request, sizeof(request), &input, &handle);
+    assert(status.tag == TESSERA_STATUS_ABI_ERROR && status.code == TESSERA_NONFINITE);
+    assert(handle == previous_handle);
+
+    TesseraAbiArray empty = {NULL, 0, TESSERA_KIND_F32, 2, {2, 0}, {0, 1}};
+    assert(tessera_abi_validate_array(&request, sizeof(request), &empty) == TESSERA_ABI_OK);
+    status = tessera_abi_double_into(&request, sizeof(request), &empty, NULL, 0);
+    assert(status.tag == TESSERA_STATUS_OK);
+    uint64_t empty_handle = 0;
+    status = tessera_abi_double_owned(&request, sizeof(request), &empty, &empty_handle);
+    assert(status.tag == TESSERA_STATUS_OK && empty_handle != 0 && empty_handle != handle);
+    status = tessera_abi_owned_copy(&request, sizeof(request), empty_handle, NULL, 0);
+    assert(status.tag == TESSERA_STATUS_OK);
+    status = tessera_abi_owned_release(&request, sizeof(request), empty_handle);
+    assert(status.tag == TESSERA_STATUS_OK);
+}
+
 int main(void)
 {
     negotiation();
     scalars();
     utf8();
     statuses();
+    arrays();
     return 0;
 }

@@ -6,12 +6,13 @@ use super::{
 use crate::{
     catalogue,
     source::{self, Kind},
-    syntax_tree::{self, NodeId, NodeKind, Tree},
+    syntax_tree::{self, Node, NodeId, NodeKind},
 };
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -26,6 +27,8 @@ pub struct EffectSummary {
     behavior: Behavior,
     #[serde(skip)]
     arity: Option<usize>,
+    #[serde(skip)]
+    result: Value,
 }
 
 impl fmt::Display for EffectSummary {
@@ -102,41 +105,83 @@ struct Behavior {
     unknown: Option<Arc<Cause>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Default)]
 enum Value {
+    #[default]
     Data,
     Definition(Target, Vec<Value>),
     Primitive(String, Vec<Value>),
     Parameter(usize),
-    Lambda(NodeId, BTreeMap<String, Value>, Vec<Value>),
+    Lambda(Arc<EffectSource>, NodeId, BTreeMap<String, Value>, Vec<Value>),
+}
+
+impl Value {
+    fn specialize(self, args: &[Value]) -> Self {
+        let substitute = |values: Vec<Self>| {
+            values
+                .into_iter()
+                .map(|value| value.specialize(args))
+                .collect()
+        };
+        match self {
+            Self::Parameter(index) => args.get(index).cloned().unwrap_or_default(),
+            Self::Definition(target, captured) => Self::Definition(target, substitute(captured)),
+            Self::Primitive(name, captured) => Self::Primitive(name, substitute(captured)),
+            Self::Lambda(source, node, locals, captured) => Self::Lambda(
+                source,
+                node,
+                locals
+                    .into_iter()
+                    .map(|(name, value)| (name, value.specialize(args)))
+                    .collect(),
+                substitute(captured),
+            ),
+            Self::Data => Self::Data,
+        }
+    }
+}
+
+// Returned closures retain the syntax and resolved references of their
+// definition, even when instantiated from a different module.
+#[derive(Debug)]
+struct EffectSource {
+    module: PathBuf,
+    text: Box<str>,
+    nodes: Vec<Node>,
+    starts: Vec<usize>,
+    sites: BTreeMap<usize, (Target, Fragment)>,
+}
+
+impl EffectSource {
+    fn text(&self, id: NodeId) -> &str {
+        &self.text[self.nodes[id].span.clone()]
+    }
 }
 
 struct Analysis<'a> {
     file: &'a Resolved,
     project: &'a Project,
     local: &'a BTreeMap<String, EffectSummary>,
-    tree: &'a Tree<'a>,
-    starts: &'a [usize],
-    sites: BTreeMap<usize, &'a Reference>,
+    syntax: Arc<EffectSource>,
     behavior: Behavior,
-    active_lambdas: BTreeSet<NodeId>,
+    active_lambdas: BTreeSet<(PathBuf, NodeId)>,
 }
 
 impl Analysis<'_> {
     fn fragment(&self, id: NodeId) -> Fragment {
-        let span = &self.tree.nodes[id].span;
-        let line = self.starts.partition_point(|p| *p <= span.start) - 1;
+        let span = &self.syntax.nodes[id].span;
+        let line = self.syntax.starts.partition_point(|p| *p <= span.start) - 1;
         Fragment {
             line,
-            start: span.start - self.starts[line],
-            end: span.end - self.starts[line],
-            text: self.tree.text(id).into(),
+            start: span.start - self.syntax.starts[line],
+            end: span.end - self.syntax.starts[line],
+            text: self.syntax.text(id).into(),
         }
     }
 
     fn cause(&self, at: &Fragment, next: Option<Arc<Cause>>) -> Arc<Cause> {
         Arc::new(Cause {
-            site: format!("{} at {}", at.text, location(&self.file.module.file, at)),
+            site: format!("{} at {}", at.text, location(&self.syntax.module, at)),
             next,
         })
     }
@@ -207,34 +252,24 @@ impl Analysis<'_> {
                     Value::Definition(target, captured)
                 } else {
                     self.include(&target, &captured, at);
-                    Value::Data
+                    self.summary(&target).result.clone().specialize(&captured)
                 }
             }
             Value::Primitive(name, mut captured) => {
                 captured.extend(args);
-                if name == "map" {
-                    if captured.len() < 2 {
-                        return Value::Primitive(name, captured);
-                    }
-                    self.apply(captured.remove(0), vec![Value::Data], at, None);
+                if let Some(arity) = catalogue::find(&name).map(|p| p.arity).min()
+                    && captured.len() < arity
+                {
+                    return Value::Primitive(name, captured);
                 }
-                if matches!(name.as_str(), "mapErr" | "tryFold") {
-                    let callback_args = if name == "mapErr" { 1 } else { 2 };
-                    if captured.len() < callback_args + 1 {
-                        return Value::Primitive(name, captured);
-                    }
+                if matches!(name.as_str(), "map" | "mapErr" | "tryFold") {
+                    let callback_args = if name == "tryFold" { 2 } else { 1 };
                     self.apply(
                         captured.remove(0),
                         vec![Value::Data; callback_args],
                         at,
                         None,
                     );
-                    return Value::Data;
-                }
-                if let Some(arity) = catalogue::find(&name).map(|p| p.arity).min()
-                    && captured.len() < arity
-                {
-                    return Value::Primitive(name, captured);
                 }
                 self.primitive(&name, at);
                 Value::Data
@@ -247,25 +282,30 @@ impl Analysis<'_> {
                     .or_insert(cause);
                 Value::Data
             }
-            Value::Lambda(id, mut locals, mut captured) => {
-                let children = &self.tree.nodes[id].children;
-                let parameters = if self.tree.nodes[children[0]].kind == NodeKind::Name {
+            Value::Lambda(source, id, mut locals, mut captured) => {
+                let previous = std::mem::replace(&mut self.syntax, source.clone());
+                let children = &source.nodes[id].children;
+                let parameters = if source.nodes[children[0]].kind == NodeKind::Name {
                     vec![children[0]]
                 } else {
                     self.expressions(children[0]).collect()
                 };
                 captured.extend(args);
                 if captured.len() < parameters.len() {
-                    return Value::Lambda(id, locals, captured);
+                    self.syntax = previous;
+                    return Value::Lambda(source, id, locals, captured);
                 }
-                if !self.active_lambdas.insert(id) {
+                let key = (source.module.clone(), id);
+                if self.active_lambdas.len() >= 64 || !self.active_lambdas.insert(key.clone()) {
+                    self.syntax = previous;
                     return self.apply(Value::Data, captured, at, through);
                 }
                 for (p, value) in parameters.into_iter().zip(captured) {
-                    locals.insert(self.tree.text(p).into(), value);
+                    locals.insert(source.text(p).into(), value);
                 }
                 let result = self.expression(children[2], &mut locals, None);
-                self.active_lambdas.remove(&id);
+                self.active_lambdas.remove(&key);
+                self.syntax = previous;
                 result
             }
             Value::Data => {
@@ -278,11 +318,11 @@ impl Analysis<'_> {
     }
 
     fn expressions(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        self.tree.nodes[id]
+        self.syntax.nodes[id]
             .children
             .iter()
             .copied()
-            .filter(|&child| self.tree.nodes[child].kind != NodeKind::Token)
+            .filter(|&child| self.syntax.nodes[child].kind != NodeKind::Token)
     }
 
     fn expression(
@@ -292,25 +332,25 @@ impl Analysis<'_> {
         piped: Option<Value>,
     ) -> Value {
         use NodeKind::*;
-        let node = &self.tree.nodes[id];
+        let syntax = self.syntax.clone();
+        let node = &syntax.nodes[id];
         let children = &node.children;
         let at = self.fragment(id);
         match node.kind {
             Name | Access => {
-                let value = if let Some(reference) = self.sites.get(&node.span.start)
-                    && reference.site.end == at.end
+                let value = if let Some((target, site)) = syntax.sites.get(&node.span.start)
+                    && site.end == at.end
                 {
-                    let target = reference.target.clone();
-                    if self.summary(&target).arity.is_none() {
-                        self.include(&target, &[], &at);
-                        Value::Data
+                    if self.summary(target).arity.is_none() {
+                        self.include(target, &[], &at);
+                        self.summary(target).result.clone()
                     } else {
-                        Value::Definition(target, vec![])
+                        Value::Definition(target.clone(), vec![])
                     }
                 } else if node.kind == Name {
                     locals.get(&at.text).cloned().unwrap_or_else(|| {
                         if crate::names::builtin(&at.text)
-                            || stdlib::private_primitive(&self.file.module.file, &at.text)
+                            || stdlib::private_primitive(&syntax.module, &at.text)
                         {
                             Value::Primitive(at.text.clone(), vec![])
                         } else {
@@ -360,22 +400,22 @@ impl Analysis<'_> {
             Match => {
                 self.expression(children[1], locals, None);
                 for &arm in &children[2..] {
-                    let arm = &self.tree.nodes[arm];
+                    let arm = &syntax.nodes[arm];
                     if arm.kind != MatchArm {
                         self.conservative(arm.span.clone(), locals);
                         continue;
                     }
                     let mut scope = locals.clone();
-                    let pattern = &self.tree.nodes[arm.children[0]];
+                    let pattern = &syntax.nodes[arm.children[0]];
                     for (i, &token) in pattern.children.iter().enumerate() {
-                        let name = self.tree.text(token);
+                        let name = syntax.text(token);
                         let prev = i
                             .checked_sub(1)
-                            .map(|i| self.tree.text(pattern.children[i]));
+                            .map(|i| syntax.text(pattern.children[i]));
                         let next = pattern
                             .children
                             .get(i + 1)
-                            .map(|&token| self.tree.text(token));
+                            .map(|&token| syntax.text(token));
                         if crate::source::identifier(name)
                             && !name.starts_with(char::is_uppercase)
                             && !crate::names::keywords().any(|word| word == name)
@@ -393,7 +433,7 @@ impl Analysis<'_> {
                 Value::Data
             }
             Lambda => {
-                let value = Value::Lambda(id, locals.clone(), vec![]);
+                let value = Value::Lambda(syntax, id, locals.clone(), vec![]);
                 if let Some(input) = piped {
                     self.apply(value, vec![input], &at, None)
                 } else {
@@ -402,7 +442,7 @@ impl Analysis<'_> {
             }
             Binding => {
                 let value = self.expression(children[2], locals, None);
-                locals.insert(self.tree.text(children[0]).into(), value);
+                locals.insert(syntax.text(children[0]).into(), value);
                 Value::Data
             }
             Group => {
@@ -411,10 +451,10 @@ impl Analysis<'_> {
             }
             Index => {
                 let base = children[0];
-                let name = self.tree.text(base);
+                let name = syntax.text(base);
                 if matches!(name, "einsum" | "reshape")
                     && !locals.contains_key(name)
-                    && !self.sites.contains_key(&self.tree.nodes[base].span.start)
+                    && !syntax.sites.contains_key(&syntax.nodes[base].span.start)
                 {
                     let captured = if name == "reshape" {
                         vec![Value::Data]
@@ -450,8 +490,8 @@ impl Analysis<'_> {
                     self.primitive("negate", &at);
                 }
                 for &child in children {
-                    if self.tree.nodes[child].kind == Token {
-                        self.primitive(self.tree.text(child), &self.fragment(child));
+                    if syntax.nodes[child].kind == Token {
+                        self.primitive(syntax.text(child), &self.fragment(child));
                     } else {
                         self.expression(child, locals, None);
                     }
@@ -464,28 +504,24 @@ impl Analysis<'_> {
     /// Include all resolved dependencies of recovered syntax; never silently
     /// drop effects because a region could not be parsed.
     fn conservative(&mut self, span: std::ops::Range<usize>, locals: &BTreeMap<String, Value>) {
-        let references = self
-            .sites
-            .range(span.clone())
-            .map(|(_, r)| *r)
-            .collect::<Vec<_>>();
-        for r in references {
-            self.include(&r.target, &[], &r.site);
+        let syntax = self.syntax.clone();
+        for (_, (target, site)) in syntax.sites.range(span.clone()) {
+            self.include(target, &[], site);
         }
-        let text = &self.tree.source[span.clone()];
+        let text = &syntax.text[span.clone()];
         let tokens = source::scan(text).tokens;
         for (i, token) in tokens.iter().enumerate() {
             let word = &text[token.span.clone()];
-            if self.sites.contains_key(&(span.start + token.span.start)) {
+            if syntax.sites.contains_key(&(span.start + token.span.start)) {
                 continue;
             }
             let absolute = span.start + token.span.start;
-            let line = self.starts.partition_point(|p| *p <= absolute) - 1;
+            let line = syntax.starts.partition_point(|p| *p <= absolute) - 1;
             let at = Fragment {
                 text: word.into(),
                 line,
-                start: absolute - self.starts[line],
-                end: span.start + token.span.end - self.starts[line],
+                start: absolute - syntax.starts[line],
+                end: span.start + token.span.end - syntax.starts[line],
             };
             if let Some(local) = locals.get(word) {
                 let previous = i.checked_sub(1).map(|i| &text[tokens[i].span.clone()]);
@@ -541,7 +577,7 @@ impl Project {
                     .children
                     .iter()
                     .find(|&&child| tree.nodes[child].kind == NodeKind::Suite)?;
-                Some((tree.text(*name), *suite))
+                Some((&source[tree.nodes[*name].span.clone()], *suite))
             })
             .collect::<BTreeMap<_, _>>();
         let definitions = file
@@ -550,6 +586,25 @@ impl Project {
             .iter()
             .map(|def| (def.name.text.as_str(), def))
             .collect::<BTreeMap<_, _>>();
+        let syntax = Arc::new(EffectSource {
+            module: file.module.file.clone(),
+            text: source.into(),
+            nodes: tree.nodes,
+            sites: file
+                .references
+                .values()
+                .flatten()
+                .map(|reference| {
+                    let site = &reference.site;
+                    (
+                        starts[site.line] + site.start,
+                        (reference.target.clone(), site.clone()),
+                    )
+                })
+                .collect(),
+            starts,
+        });
+        let starts = &syntax.starts;
         let mut summaries = BTreeMap::new();
         for name in order {
             let definition = definitions[name];
@@ -557,12 +612,7 @@ impl Project {
                 file,
                 project: self,
                 local: &summaries,
-                tree: &tree,
-                starts: &starts,
-                sites: file.references[name]
-                    .iter()
-                    .map(|r| (starts[r.site.line] + r.site.start, r))
-                    .collect(),
+                syntax: syntax.clone(),
                 behavior: Behavior::default(),
                 active_lambdas: BTreeSet::new(),
             };
@@ -580,16 +630,19 @@ impl Project {
                 .enumerate()
                 .map(|(index, p)| (p.text.clone(), Value::Parameter(index)))
                 .collect();
-            if let Some(&suite) = suites.get(name) {
-                analysis.expression(suite, &mut locals, None);
-            } else if let (Some(first), Some(last)) =
-                (definition.body.first(), definition.body.last())
-            {
-                analysis.conservative(
-                    starts[first.line] + first.start..starts[last.line] + last.end,
-                    &locals,
-                );
-            }
+            let result = if let Some(&suite) = suites.get(name) {
+                analysis.expression(suite, &mut locals, None)
+            } else {
+                if let (Some(first), Some(last)) =
+                    (definition.body.first(), definition.body.last())
+                {
+                    analysis.conservative(
+                        starts[first.line] + first.start..starts[last.line] + last.end,
+                        &locals,
+                    );
+                }
+                Value::Data
+            };
             let behavior = analysis.behavior;
             let declared = definition.effects.as_ref().map(|names| {
                 names
@@ -637,6 +690,7 @@ impl Project {
                         .collect(),
                     unresolved_callback: behavior.unknown.is_some(),
                     behavior,
+                    result,
                     arity: self
                         .constructor(
                             file,

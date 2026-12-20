@@ -11,6 +11,7 @@ mod check;
 pub use check::{ComparisonFailure, FailureSearch};
 pub mod composite;
 mod contract;
+pub mod crypto;
 mod failure;
 pub use failure::{ExecutionFailure, FailureClass, FailureCounts, SourceSpan};
 pub mod indexed;

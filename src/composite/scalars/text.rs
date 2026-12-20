@@ -408,7 +408,7 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
                 _ => Err(expected()),
             };
         }
-        Kind::Utf8Error | Kind::IoError | Kind::RandomSeedError => {
+        Kind::Utf8Error | Kind::IoError | Kind::RandomSeedError | Kind::EntropyError => {
             return Err(format!(
                 "{kind} must be constructed inside a Tessera program"
             ));
@@ -417,7 +417,7 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
             .ok()
             .map(Into::into)
             .map(Scalar::RandomKey),
-        Kind::Nominal(_) => {
+        Kind::Nominal(_) | Kind::SigningKey => {
             return Err(format!(
                 "{kind} must be constructed inside a Tessera program"
             ));

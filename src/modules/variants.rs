@@ -318,7 +318,7 @@ impl Project {
             for part in def.type_parts() {
                 let payload = self.expand_part(&target.module, part, 0, names)?;
                 for dependency in scalars::type_names(&payload) {
-                    if dependency == "Secret" {
+                    if scalars::is_secret_type_name(dependency) {
                         work.push(name.as_str());
                     } else if let Some(&id) = ids.get(dependency) {
                         parents.entry(id).or_default().push(name);

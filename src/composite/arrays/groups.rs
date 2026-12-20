@@ -2,12 +2,22 @@
 use super::*;
 use crate::products::Layout;
 
+mod adamw;
+pub use adamw::{AdamWCheckpoint, AdamWOptions, GroupedAdamW};
+
 /// A scheme for grouping the named inputs of an array entry. Record fields
 /// are declared in vector order; each entry input must occur exactly once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputGroup {
     Record(Vec<(String, Self)>),
     Input(String),
+}
+
+/// Distinct input paths that describe one logical floating parameter.
+/// The earliest leaf in schema order represents the tie in gradients and
+/// optimizer state, regardless of the order in which these paths are listed.
+pub struct ParameterTie<'a> {
+    pub paths: &'a [&'a [&'a str]],
 }
 
 /// A row-major tensor, with explicit extents even for empty axes.
@@ -49,6 +59,9 @@ impl<T> ArrayRecord<T> {
 pub struct GroupedProgram<'a> {
     plan: &'a Plan,
     layout: Layout<usize>,
+    leaves: Vec<GradientSlot>,
+    roots: Vec<usize>,
+    discrete: Vec<bool>,
 }
 
 /// One logical optimizer slot, in group declaration order. The zero-based
@@ -67,11 +80,13 @@ pub struct GroupGradient<T> {
 }
 
 /// A checked gradient request that can be reused with new input values.
+#[derive(Clone)]
 pub struct GroupedGradient<'a, 'p> {
     group: &'a GroupedProgram<'p>,
     loss: usize,
     layout: Layout<usize>,
     slots: Vec<GradientSlot>,
+    targets: Vec<usize>,
 }
 
 impl Program {
@@ -80,6 +95,16 @@ impl Program {
     pub fn group_inputs(
         &self,
         schema: &InputGroup,
+    ) -> Result<GroupedProgram<'_>, ExecutionFailure> {
+        self.group_inputs_with_ties(schema, &[])
+    }
+
+    /// Bind a root record and declare ties between disjoint sets of inputs.
+    /// Each tied input still occupies its own entry argument and record path.
+    pub fn group_inputs_with_ties(
+        &self,
+        schema: &InputGroup,
+        ties: &[ParameterTie<'_>],
     ) -> Result<GroupedProgram<'_>, ExecutionFailure> {
         let plan = self.arrays.as_ref().ok_or("expected array signature")?;
         let invalid =
@@ -95,8 +120,91 @@ impl Program {
                 plan.input_names[i]
             )));
         }
-        Ok(GroupedProgram { plan, layout })
+        let mut leaves = Vec::new();
+        enumerate_leaves(&layout, &mut Vec::new(), &mut leaves);
+        let discrete = discrete_inputs(plan);
+        let mut roots = (0..plan.inputs.len()).collect::<Vec<_>>();
+        let mut tied = vec![false; plan.inputs.len()];
+        for tie in ties {
+            if tie.paths.len() < 2 || !plan.inputs[0].real {
+                return Err(invalid(
+                    "a tie requires at least two floating input leaves".into(),
+                ));
+            }
+            let mut members = vec![false; plan.inputs.len()];
+            for &path in tie.paths {
+                let Some(Layout::Leaf(i)) = project_layout(&layout, path) else {
+                    return Err(invalid(format!("no such tie leaf {}", path.join("."))));
+                };
+                if discrete[*i] {
+                    return Err(invalid(format!(
+                        "{} is a discrete ID input and cannot be tied",
+                        plan.input_names[*i]
+                    )));
+                }
+                if std::mem::replace(&mut tied[*i], true) {
+                    return Err(invalid(format!("overlapping tie at {}", path.join("."))));
+                }
+                members[*i] = true;
+            }
+            let root = leaves
+                .iter()
+                .find(|leaf| members[leaf.input])
+                .unwrap()
+                .input;
+            let mut fixed = vec![None; plan.inputs[root].shape.len()];
+            for leaf in leaves.iter().filter(|leaf| members[leaf.input]) {
+                let shape = &plan.inputs[leaf.input].shape;
+                let compatible = shape.len() == fixed.len()
+                    && shape.iter().zip(&mut fixed).all(|(axis, extent)| {
+                        axis.parse::<usize>()
+                            .map_or(true, |n| *extent.get_or_insert(n) == n)
+                    });
+                if !compatible {
+                    return Err(invalid(format!(
+                        "incompatible shapes in tie at {}",
+                        leaf.path.join(".")
+                    )));
+                }
+                roots[leaf.input] = root;
+            }
+        }
+        Ok(GroupedProgram {
+            plan,
+            layout,
+            leaves,
+            roots,
+            discrete,
+        })
     }
+}
+
+fn discrete_inputs(plan: &Plan) -> Vec<bool> {
+    let mut used_as_id = vec![false; plan.slots.len()];
+    for step in &plan.steps {
+        if let Embedding(ids) | CrossEntropy(ids) = step.op {
+            used_as_id[ids] = true;
+        }
+    }
+    for (i, step) in plan.steps.iter().enumerate().rev() {
+        if used_as_id[i + 1] {
+            for source in step.rule().sources(step.src).into_iter().flatten() {
+                used_as_id[source] = true;
+            }
+        }
+    }
+    used_as_id.truncate(plan.inputs.len());
+    used_as_id
+}
+
+fn project_layout<'a>(layout: &'a Layout<usize>, path: &[&str]) -> Option<&'a Layout<usize>> {
+    path.iter().try_fold(layout, |node, name| match node {
+        Layout::Record(fields) => fields
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, child)| child),
+        _ => None,
+    })
 }
 
 fn bind_layout(
@@ -211,38 +319,11 @@ impl<'p> GroupedProgram<'p> {
                 "grouped grad requires a forward-only program".into(),
             ));
         }
-        let mut used_as_id = vec![false; plan.slots.len()];
-        for step in &plan.steps {
-            if let Embedding(ids) | CrossEntropy(ids) = step.op {
-                used_as_id[ids] = true;
-            }
-        }
-        for (i, step) in plan.steps.iter().enumerate().rev() {
-            if used_as_id[i + 1] {
-                for source in step.rule().sources(step.src).into_iter().flatten() {
-                    used_as_id[source] = true;
-                }
-            }
-        }
         let mut selected = vec![false; plan.inputs.len()];
         for &path in paths {
-            let node = path
-                .iter()
-                .try_fold(&self.layout, |node, name| match node {
-                    Layout::Record(fields) => fields
-                        .iter()
-                        .find(|(key, _)| key == name)
-                        .map(|(_, child)| child),
-                    _ => None,
-                })
+            let node = project_layout(&self.layout, path)
                 .ok_or_else(|| invalid(format!("no such gradient path {}", path.join("."))))?;
             node.try_map(&mut |&i| {
-                if used_as_id[i] {
-                    return Err(invalid(format!(
-                        "{} is a discrete ID input and cannot be differentiated",
-                        plan.input_names[i]
-                    )));
-                }
                 if std::mem::replace(&mut selected[i], true) {
                     return Err(invalid(format!(
                         "overlapping gradient path {}",
@@ -252,19 +333,43 @@ impl<'p> GroupedProgram<'p> {
                 Ok(())
             })?;
         }
-        let mut slots = Vec::new();
-        let layout = selected_layout(&self.layout, &selected, &mut Vec::new(), &mut slots)
+        let mut canonical = vec![false; plan.inputs.len()];
+        for (i, &root) in self.roots.iter().enumerate() {
+            canonical[root] |= selected[i];
+        }
+        let targets = self
+            .roots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &root)| canonical[root].then_some(i))
+            .collect::<Vec<_>>();
+        for &i in &targets {
+            if self.discrete[i] {
+                return Err(invalid(format!(
+                    "{} is a discrete ID input and cannot be differentiated",
+                    plan.input_names[i]
+                )));
+            }
+        }
+        let slots = self
+            .leaves
+            .iter()
+            .filter(|leaf| canonical[leaf.input])
+            .cloned()
+            .collect();
+        let layout = prune_layout(&self.layout, &|i| canonical[i])
             .ok_or_else(|| invalid("select at least one gradient leaf".into()))?;
         Ok(GroupedGradient {
             group: self,
             loss,
             layout,
             slots,
+            targets,
         })
     }
 
     fn run<T: Element>(&self, value: &ArrayRecord<T>) -> Result<String, ExecutionFailure> {
-        let (slots, _) = self.execute(value, true, false)?;
+        let slots = self.execute(self.record_inputs(value)?)?;
         let p = self.plan;
         Ok(crate::products::render_outputs(
             &p.outputs,
@@ -273,19 +378,50 @@ impl<'p> GroupedProgram<'p> {
         ))
     }
 
-    fn execute<T: Element>(
+    fn record_inputs<T: Element>(
         &self,
         value: &ArrayRecord<T>,
-        fast: bool,
-        trace: bool,
-    ) -> Result<(Vec<Tensor<T>>, String), ExecutionFailure> {
+    ) -> Result<Vec<Tensor<T>>, ExecutionFailure> {
+        let mut ordered = vec![None; self.plan.inputs.len()];
+        self.collect_record(&self.layout, value, &mut ordered)?;
+        Ok(ordered.into_iter().map(Option::unwrap).collect())
+    }
+
+    fn collect_record<T: Element>(
+        &self,
+        layout: &Layout<usize>,
+        value: &ArrayRecord<T>,
+        ordered: &mut [Option<Tensor<T>>],
+    ) -> Result<(), ExecutionFailure> {
         let plan = self.plan;
-        plan.check_input_element::<T>()?;
-        let mut ordered = vec![None; plan.inputs.len()];
-        collect_inputs(&self.layout, value, &mut Vec::new(), &mut ordered).map_err(|message| {
+        let mut leaves = vec![None; ordered.len()];
+        collect_inputs(layout, value, &mut Vec::new(), &mut leaves).map_err(|message| {
             plan.input_failure("input_group", TensorFailure::precondition(message))
         })?;
-        let ordered = ordered.into_iter().map(Option::unwrap).collect::<Vec<_>>();
+        for (slot, leaf) in ordered.iter_mut().zip(leaves) {
+            if let Some(leaf) = leaf {
+                *slot = Some(
+                    Tensor::new(leaf.shape.clone(), leaf.values.clone())
+                        .map_err(|error| plan.input_failure("input", error))?,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn bind<T: Element>(&self, ordered: &mut [Tensor<T>]) -> Result<Bindings, ExecutionFailure> {
+        let plan = self.plan;
+        plan.check_input_element::<T>()?;
+        if ordered.len() != plan.inputs.len() {
+            return Err(plan.input_failure(
+                "input_group",
+                TensorFailure::precondition(format!(
+                    "expected {} input views, got {}",
+                    plan.inputs.len(),
+                    ordered.len()
+                )),
+            ));
+        }
         let mut env = Bindings::new();
         let mut products = Vec::new();
         for (i, (tensor, input)) in ordered.iter().zip(&plan.inputs).enumerate() {
@@ -357,41 +493,76 @@ impl<'p> GroupedProgram<'p> {
             }
             products = pending;
         }
-        plan.execute_bound(&env, fast, trace, &mut (), |i| {
-            let tensor = ordered[i];
-            T::validate(&tensor.values, plan.inputs[i].range)?;
-            Tensor::new(tensor.shape.clone(), tensor.values.clone())
-        })
+        for (i, &root) in self.roots.iter().enumerate() {
+            if i != root {
+                let (a, b) = (&ordered[i], &ordered[root]);
+                let same_view = a.shares_storage(b)
+                    && a.base_offset() == b.base_offset()
+                    && a.strides() == b.strides();
+                if a.shape != b.shape
+                    || (!same_view && !a.values().zip(b.values()).all(|(a, b)| a.same_value(b)))
+                {
+                    return Err(plan.input_failure(
+                        "input_group",
+                        TensorFailure::precondition(format!(
+                            "tied inputs {} and {} must have identical shapes and values",
+                            plan.input_names[root], plan.input_names[i]
+                        )),
+                    ));
+                }
+                ordered[i] = ordered[root].clone();
+            }
+        }
+        Ok(env)
+    }
+
+    fn execute<T: Element>(
+        &self,
+        mut ordered: Vec<Tensor<T>>,
+    ) -> Result<Vec<Tensor<T>>, ExecutionFailure> {
+        let env = self.bind(&mut ordered)?;
+        self.plan
+            .execute_bound(&env, true, false, &mut (), |i| {
+                let tensor = &ordered[i];
+                T::validate_values(tensor.values(), self.plan.inputs[i].range)?;
+                Ok(tensor.clone())
+            })
+            .map(|(slots, _)| slots)
     }
 }
 
-fn selected_layout(
-    node: &Layout<usize>,
-    selected: &[bool],
-    path: &mut Vec<String>,
-    slots: &mut Vec<GradientSlot>,
-) -> Option<Layout<usize>> {
+fn enumerate_leaves(node: &Layout<usize>, path: &mut Vec<String>, slots: &mut Vec<GradientSlot>) {
     match node {
-        Layout::Leaf(i) if selected[*i] => {
+        Layout::Leaf(i) => {
             slots.push(GradientSlot {
                 path: path.clone(),
                 input: *i,
             });
-            Some(Layout::Leaf(*i))
         }
+        Layout::Record(fields) => {
+            for (name, child) in fields {
+                path.push(name.clone());
+                enumerate_leaves(child, path, slots);
+                path.pop();
+            }
+        }
+        Layout::Tuple(_) => unreachable!("input groups have no tuples"),
+    }
+}
+
+fn prune_layout(node: &Layout<usize>, keep: &impl Fn(usize) -> bool) -> Option<Layout<usize>> {
+    match node {
+        Layout::Leaf(i) => keep(*i).then_some(Layout::Leaf(*i)),
         Layout::Record(fields) => {
             let fields = fields
                 .iter()
                 .filter_map(|(key, child)| {
-                    path.push(key.clone());
-                    let child = selected_layout(child, selected, path, slots);
-                    path.pop();
-                    child.map(|child| (key.clone(), child))
+                    prune_layout(child, keep).map(|child| (key.clone(), child))
                 })
                 .collect::<Vec<_>>();
             (!fields.is_empty()).then_some(Layout::Record(fields))
         }
-        _ => None,
+        Layout::Tuple(_) => unreachable!("input groups have no tuples"),
     }
 }
 
@@ -405,24 +576,47 @@ impl GroupedGradient<'_, '_> {
         &self,
         value: &ArrayRecord<f32>,
     ) -> Result<GroupGradient<f32>, ExecutionFailure> {
-        self.run(value)
+        self.run(self.group.record_inputs(value)?)
     }
 
     pub fn run_real(
         &self,
         value: &ArrayRecord<f64>,
     ) -> Result<GroupGradient<f64>, ExecutionFailure> {
-        self.run(value)
+        self.run(self.group.record_inputs(value)?)
+    }
+
+    /// Differentiate checked owning views supplied in entry argument order.
+    pub fn run_f32_views(
+        &self,
+        inputs: &[ArrayView<f32>],
+    ) -> Result<GroupGradient<f32>, ExecutionFailure> {
+        self.run(inputs.iter().cloned().map(Tensor).collect())
+    }
+
+    /// Differentiate checked owning views supplied in entry argument order.
+    pub fn run_real_views(
+        &self,
+        inputs: &[ArrayView<f64>],
+    ) -> Result<GroupGradient<f64>, ExecutionFailure> {
+        self.run(inputs.iter().cloned().map(Tensor).collect())
     }
 
     fn run<T: Element>(
         &self,
-        value: &ArrayRecord<T>,
+        inputs: Vec<Tensor<T>>,
     ) -> Result<GroupGradient<T>, ExecutionFailure> {
         let plan = self.group.plan;
-        let (slots, _) = self.group.execute(value, true, false)?;
-        let targets = self.slots.iter().map(|slot| slot.input).collect::<Vec<_>>();
-        let adj = plan.reverse_at(&slots, self.loss, &targets, true, None, None)?;
+        let slots = self.group.execute(inputs)?;
+        let adj = reverse_with_ties(
+            &slots.iter().collect::<Vec<_>>(),
+            &self.targets,
+            &plan.rules(self.loss),
+            true,
+            None,
+            &self.group.roots,
+        )
+        .map_err(|error| plan.backward_failure(error, None))?;
         Ok(GroupGradient {
             loss: slots[self.loss].values().next().expect("scalar objective"),
             gradients: gradient_record(&self.layout, &adj, &slots)
@@ -433,7 +627,7 @@ impl GroupedGradient<'_, '_> {
 
 fn gradient_record<T: Element>(
     layout: &Layout<usize>,
-    adj: &Adjoints,
+    adj: &Adjoints<'_>,
     slots: &[Tensor<T>],
 ) -> TensorResult<ArrayRecord<T>> {
     Ok(match layout {

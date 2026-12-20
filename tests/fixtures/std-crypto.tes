@@ -1,0 +1,11 @@
+use std.crypto (EntropyError, generateSigningKey, publicKey, signMessage, verify)
+
+main(text) : String → Result Bool EntropyError
+  effects
+    crypto.entropy
+  ←
+    key ← generateSigningKey()
+    message ← encodeUtf8(text)
+    encodedKey ← publicKey(key)?
+    signature ← signMessage(key, message)?
+    Ok(verify(encodedKey, message, signature) and not(verify(encodedKey, encodeUtf8("altered"), signature)))

@@ -200,10 +200,11 @@ impl Resolved {
                 location(&self.module.file, site)
             ));
         }
-        if site.text == "Secret" {
+        if crate::composite::scalars::is_secret_type_name(&site.text) {
             return Err(format!(
-                "{}: 'Secret' is reserved for classified types",
-                location(&self.module.file, site)
+                "{}: '{}' is reserved for classified types",
+                location(&self.module.file, site),
+                site.text,
             ));
         }
         if let Some(first) = self.bindings.get_mut(&site.text) {

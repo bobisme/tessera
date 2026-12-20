@@ -1,0 +1,1 @@
+double(x) : Matrix F32 m n → Matrix F32 m n ← x + x

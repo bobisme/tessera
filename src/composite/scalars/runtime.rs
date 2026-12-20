@@ -2,6 +2,7 @@
 use super::random::{KeyValue, RandomError};
 use super::table_storage::{Key, Table};
 use super::time_values::{Duration, Instant, Timestamp};
+use crate::crypto::{EntropyError, SecretBytes, SigningKey};
 use std::{cmp::Ordering, fmt, sync::Arc};
 
 /// Expected operation errors. No OS diagnostics or target data escape here.
@@ -69,6 +70,8 @@ pub(super) enum Kind {
     Nominal(Nominal),
     RandomKey,
     RandomSeedError,
+    EntropyError,
+    SigningKey,
     Secret(Arc<Kind>),
     Duration,
     Instant,
@@ -107,6 +110,8 @@ impl Kind {
                 | Self::Nominal(_)
                 | Self::RandomKey
                 | Self::RandomSeedError
+                | Self::EntropyError
+                | Self::SigningKey
                 | Self::Secret(_)
                 | Self::Duration
                 | Self::Instant
@@ -116,7 +121,7 @@ impl Kind {
 
     pub(super) fn is_secret(&self) -> bool {
         match self {
-            Self::Secret(_) => true,
+            Self::Secret(_) | Self::SigningKey => true,
             Self::Nominal(id) => id.secret,
             Self::Seq(element)
             | Self::Set(element)
@@ -187,6 +192,8 @@ impl fmt::Display for Kind {
             Self::Nominal(id) => id.fmt(f),
             Self::RandomKey => f.write_str("RandomKey"),
             Self::RandomSeedError => f.write_str("RandomSeedError"),
+            Self::EntropyError => f.write_str("CryptoEntropyError"),
+            Self::SigningKey => f.write_str("Ed25519SigningKey"),
             Self::Secret(inner) => write!(f, "Secret {}", inner.type_argument()),
             Self::Duration => f.write_str("Duration"),
             Self::Instant => f.write_str("Instant"),
@@ -220,12 +227,42 @@ pub(crate) enum Scalar {
     IoError(IoError),
     RandomKey(KeyValue),
     RandomSeedError(RandomError),
+    EntropyError(EntropyError),
+    SecretBytes(Opaque<SecretBytes>),
+    SigningKey(Opaque<SigningKey>),
     Duration(Duration),
     Instant(Instant),
     Timestamp(Timestamp),
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
+}
+
+// Interpreter bookkeeping uses pointer identity. Tessera has no equality
+// operation for either opaque type, and the Rust handles expose none.
+#[derive(Debug)]
+pub(crate) struct Opaque<T>(Arc<T>);
+
+impl<T> Opaque<T> {
+    pub(super) fn new(value: T) -> Self {
+        Self(Arc::new(value))
+    }
+
+    pub(super) fn get(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> Clone for Opaque<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> PartialEq for Opaque<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl Scalar {
@@ -308,6 +345,8 @@ impl fmt::Display for Scalar {
             Self::IoError(error) => error.fmt(f),
             Self::RandomKey(key) => key.fmt(f),
             Self::RandomSeedError(error) => write!(f, "{error:?}"),
+            Self::EntropyError(error) => write!(f, "{error:?}"),
+            Self::SecretBytes(_) | Self::SigningKey(_) => f.write_str("<opaque Secret>"),
             Self::Duration(duration) => write!(f, "Duration({}ns)", duration.as_nanos()),
             Self::Instant(_) => f.write_str("Instant"),
             Self::Timestamp(timestamp) => write!(f, "Timestamp({}ns)", timestamp.unix_nanos()),

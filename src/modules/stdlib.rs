@@ -1,6 +1,6 @@
 //! The toolchain owns these sources. Their URI-shaped identities cannot
 //! collide with the canonical, absolute paths of user packages.
-use super::{HostOp, Package, TimeOp};
+use super::{CryptoOp, HostOp, Package, TimeOp};
 use std::path::{Path, PathBuf};
 
 pub const EDITION: &str = "1";
@@ -32,6 +32,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "array/reductions.tes" => Some(include_str!("../../stdlib/1/array/reductions.tes")),
         "bytes.tes" => Some(include_str!("../../stdlib/1/bytes.tes")),
         "collections.tes" => Some(include_str!("../../stdlib/1/collections.tes")),
+        "crypto.tes" => Some(include_str!("../../stdlib/1/crypto.tes")),
         "linalg.tes" => Some(include_str!("../../stdlib/1/linalg.tes")),
         "math.tes" => Some(include_str!("../../stdlib/1/math.tes")),
         "math/numeric.tes" => Some(include_str!("../../stdlib/1/math/numeric.tes")),
@@ -67,6 +68,7 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         ("fs.tes", "tryRename") => Some(HostOp::TryRename),
         ("io.tes", "tryPrint") => Some(HostOp::TryPrint),
         ("random.tes", "systemSeed") => Some(HostOp::SystemSeed),
+        ("crypto.tes", name) => CryptoOp::named(name).map(HostOp::Crypto),
         ("time.tes", name) => TimeOp::named(name).map(HostOp::Time),
         _ => None,
     }

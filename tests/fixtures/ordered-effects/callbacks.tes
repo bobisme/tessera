@@ -1,0 +1,19 @@
+use std.fs (tryReadText)
+use std.io (print)
+
+pub loadIf(enabled, path)
+  effects
+    fs.read
+  ← if enabled then tryReadText(path) else ioTextOk("")
+
+pub loader(enabled)
+  effects
+  ← path ↦ loadIf(enabled, path)
+
+pub partial(enabled)
+  effects
+  ← loadIf(enabled)
+
+pub captureFlag(enabled) ←
+  _ ← print("capture")
+  enabled

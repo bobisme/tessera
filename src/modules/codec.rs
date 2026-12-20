@@ -174,7 +174,7 @@ impl Project {
         let resolved = &self.files[file];
         for path in type_paths(part) {
             let head = &path[0];
-            if head.text == "Secret" {
+            if crate::composite::scalars::is_secret_type_name(&head.text) {
                 return Err(format!(
                     "{}: public codec cannot expose Secret",
                     location(file, head)

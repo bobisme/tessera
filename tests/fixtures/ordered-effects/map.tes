@@ -1,0 +1,16 @@
+use callbacks (captureFlag, loader)
+use std.io (print)
+
+inputs(paths) ←
+  _ ← print("inputs")
+  paths
+
+main(enabled, paths)
+  : Bool × Seq String → Seq (Result String IOError)
+  effects
+    fs.read
+    io.stdout
+  ←
+    loaded ← map(loader(captureFlag(enabled)), inputs(paths))
+    _ ← print("after")
+    loaded

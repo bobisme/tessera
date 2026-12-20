@@ -1,6 +1,7 @@
 pub use self.array
 pub use self.bytes
 pub use self.collections
+pub use self.crypto
 pub use self.fs
 pub use self.io
 pub use self.linalg

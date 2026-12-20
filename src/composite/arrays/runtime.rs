@@ -235,7 +235,14 @@ trait Element: Copy + Default + fmt::Display {
     }
     const NAME: &'static str;
     fn from_length(n: usize) -> Self;
-    fn validate(xs: &[Self], range: Option<(i64, i64)>) -> TensorResult<()>;
+    fn validate(xs: &[Self], range: Option<(i64, i64)>) -> TensorResult<()> {
+        Self::validate_values(xs.iter().copied(), range)
+    }
+    fn validate_values(
+        xs: impl Iterator<Item = Self>,
+        range: Option<(i64, i64)>,
+    ) -> TensorResult<()>;
+    fn same_value(self, other: Self) -> bool;
     fn checked_add(self, b: Self) -> Option<Self>;
     fn checked_sub(self, b: Self) -> Option<Self>;
     fn checked_mul(self, b: Self) -> Option<Self>;
@@ -259,15 +266,21 @@ impl Element for i64 {
     fn from_length(n: usize) -> Self {
         n as i64
     }
-    fn validate(xs: &[Self], range: Option<(i64, i64)>) -> TensorResult<()> {
+    fn validate_values(
+        mut xs: impl Iterator<Item = Self>,
+        range: Option<(i64, i64)>,
+    ) -> TensorResult<()> {
         if let Some((l, h)) = range
-            && xs.iter().any(|x| !(l..=h).contains(x))
+            && xs.any(|x| !(l..=h).contains(&x))
         {
             return Err(TensorFailure::precondition(format!(
                 "input outside [{l}, {h}]"
             )));
         }
         Ok(())
+    }
+    fn same_value(self, other: Self) -> bool {
+        self == other
     }
     fn checked_add(self, b: Self) -> Option<Self> {
         self.checked_add(b)
@@ -378,12 +391,18 @@ impl Element for f32 {
     fn real(self) -> f64 {
         self as f64
     }
-    fn validate(xs: &[Self], _: Option<(i64, i64)>) -> TensorResult<()> {
-        if xs.iter().all(|x| x.is_finite()) {
+    fn validate_values(
+        mut xs: impl Iterator<Item = Self>,
+        _: Option<(i64, i64)>,
+    ) -> TensorResult<()> {
+        if xs.all(Self::is_finite) {
             Ok(())
         } else {
             Err(TensorFailure::precondition("non-finite F32 input"))
         }
+    }
+    fn same_value(self, other: Self) -> bool {
+        self.to_bits() == other.to_bits()
     }
     fn checked_add(self, b: Self) -> Option<Self> {
         finite32(self + b)
@@ -452,12 +471,18 @@ impl Element for f64 {
     fn from_length(n: usize) -> Self {
         n as f64
     }
-    fn validate(xs: &[Self], _: Option<(i64, i64)>) -> TensorResult<()> {
-        if xs.iter().all(|x| x.is_finite()) {
+    fn validate_values(
+        mut xs: impl Iterator<Item = Self>,
+        _: Option<(i64, i64)>,
+    ) -> TensorResult<()> {
+        if xs.all(Self::is_finite) {
             Ok(())
         } else {
             Err(TensorFailure::precondition("non-finite Real input"))
         }
+    }
+    fn same_value(self, other: Self) -> bool {
+        self.to_bits() == other.to_bits()
     }
     fn checked_add(self, b: Self) -> Option<Self> {
         finite(self + b)

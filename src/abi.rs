@@ -4,6 +4,8 @@ use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::fmt::Write;
 use std::mem::{align_of, offset_of, size_of};
 
+pub mod providers;
+
 const SUPPORTED: bool = cfg!(all(
     target_os = "linux",
     target_arch = "x86_64",
@@ -18,7 +20,7 @@ macro_rules! wire_schema {
         $(const $name:ident: $ty:ty = $value:expr;)*
         $(
             struct $record:ident => $c_name:ident {
-                $($field:ident: $field_type:ty => $c_type:ident $([$count:expr])?,)*
+                $($field:ident: $field_type:ty => $c_type:tt $([$count:expr])?,)*
             }
         )*
     ) => {
@@ -39,7 +41,7 @@ macro_rules! wire_schema {
                     writeln!(
                         header,
                         "    {} {}{};",
-                        stringify!($c_type),
+                        wire_schema!(@type $c_type),
                         stringify!($field),
                         wire_schema!(@array $($count)?)
                     ).unwrap();
@@ -61,6 +63,8 @@ macro_rules! wire_schema {
             )*
         }
     };
+    (@type $name:ident) => { stringify!($name) };
+    (@type $name:literal) => { $name };
     (@array $count:expr) => { format!("[{}]", $count) };
     (@array) => { "" };
 }
@@ -71,7 +75,8 @@ wire_schema! {
     const FEATURE_SCALAR: u64 = 1;
     const FEATURE_UTF8: u64 = 2;
     const FEATURE_STATUS: u64 = 4;
-    const FEATURES: u64 = FEATURE_SCALAR | FEATURE_UTF8 | FEATURE_STATUS;
+    const FEATURE_ARRAY: u64 = 8;
+    const FEATURES: u64 = FEATURE_SCALAR | FEATURE_UTF8 | FEATURE_STATUS | FEATURE_ARRAY;
 
     const ABI_OK: u32 = 0;
     const BAD_SIZE: u32 = 1;
@@ -85,6 +90,9 @@ wire_schema! {
     const BAD_POINTER: u32 = 9;
     const BAD_UTF8: u32 = 10;
     const BAD_STATUS: u32 = 11;
+    const BAD_LAYOUT: u32 = 12;
+    const OVERLAP: u32 = 13;
+    const BAD_HANDLE: u32 = 14;
 
     const KIND_I8: u32 = 1;
     const KIND_I16: u32 = 2;
@@ -116,6 +124,7 @@ wire_schema! {
     const FAILURE_MISSING_IMPLEMENTATION: u32 = 9;
     const FAILURE_DIAGNOSTIC: u32 = 10;
     const DIAGNOSTIC_BYTES: usize = 192;
+    const ARRAY_RANK_MAX: usize = 8;
 
     struct Descriptor => TesseraAbiDescriptor {
         major: u32 => uint32_t,
@@ -150,6 +159,14 @@ wire_schema! {
         declaration: Origin => TesseraAbiOrigin,
         call: Origin => TesseraAbiOrigin,
     }
+    struct Array => TesseraAbiArray {
+        data: *const std::ffi::c_void => "const void *",
+        byte_len: usize => size_t,
+        kind: u32 => uint32_t,
+        rank: u32 => uint32_t,
+        shape: [usize; ARRAY_RANK_MAX] => size_t[ARRAY_RANK_MAX],
+        strides: [usize; ARRAY_RANK_MAX] => size_t[ARRAY_RANK_MAX],
+    }
 }
 
 /// Generate the C11 header for this build's target.
@@ -178,6 +195,19 @@ pub fn header() -> Result<String, &'static str> {
          \x20   const uint8_t *data, size_t len);\n\
          uint32_t tessera_abi_validate_status(const void *descriptor, size_t accessible_size,\n\
          \x20   const TesseraAbiStatus *status);\n\
+         uint32_t tessera_abi_validate_array(const void *descriptor, size_t accessible_size,\n\
+         \x20   const TesseraAbiArray *input);\n\
+         TesseraAbiStatus tessera_abi_double_into(const void *descriptor, size_t accessible_size,\n\
+         \x20   const TesseraAbiArray *input, void *output, size_t output_capacity);\n\
+         TesseraAbiStatus tessera_abi_double_owned(const void *descriptor, size_t accessible_size,\n\
+         \x20   const TesseraAbiArray *input, uint64_t *handle);\n\
+         TesseraAbiStatus tessera_abi_owned_copy(const void *descriptor, size_t accessible_size,\n\
+         \x20   uint64_t handle, void *output, size_t output_capacity);\n\
+         TesseraAbiStatus tessera_abi_owned_release(const void *descriptor, size_t accessible_size,\n\
+         \x20   uint64_t handle);\n\
+         \n/* A reviewed wall-clock provider exports this symbol from its own library. */\n\
+         TesseraAbiStatus tessera_provider_wall_now_v1(const TesseraAbiDescriptor *request,\n\
+         \x20   size_t accessible_size, TesseraAbiScalar *output);\n\
          #endif\n",
     );
     Ok(header)
@@ -347,7 +377,7 @@ impl Status {
                     && self.declaration.line == 0
                     && self.call.line == 0
             }
-            STATUS_ABI_ERROR => (BAD_SIZE..=BAD_STATUS).contains(&self.code),
+            STATUS_ABI_ERROR => (BAD_SIZE..=BAD_HANDLE).contains(&self.code),
             STATUS_CHECKED_FAILURE => {
                 (FAILURE_UNSUPPORTED_TARGET..=FAILURE_DIAGNOSTIC).contains(&self.code)
             }

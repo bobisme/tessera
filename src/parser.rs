@@ -981,6 +981,15 @@ impl<'a> Parser<'a> {
             ));
         }
         args.extend(flowing);
+        self.construct(ctor, args, span)
+    }
+
+    fn construct(
+        &mut self,
+        ctor: crate::modules::variants::Constructor,
+        args: Vec<Operand>,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
         let args = self.ascribe_arguments(args, &ctor.payload, &span)?;
         let slots = args
             .into_iter()
@@ -1021,7 +1030,7 @@ impl<'a> Parser<'a> {
     fn is_special_sum_call(&self, name: &str) -> bool {
         self.scalars.is_some()
             && !self.defs.contains_key(name)
-            && matches!(name, "None" | "none" | "getOr" | "mapErr" | "tryFold")
+            && matches!(name, "None" | "none" | "getOr" | "map" | "mapErr" | "tryFold")
     }
 
     fn sum_call(
@@ -1039,7 +1048,7 @@ impl<'a> Parser<'a> {
             }
             return self.scalar(Operand::Slot(0), ScalarOp::Sum(Sum::None), span);
         }
-        if matches!(name, "mapErr" | "tryFold") {
+        if matches!(name, "map" | "mapErr" | "tryFold") {
             return self.sum_callback_call(name, flowing, span);
         }
         self.expect("(")?;
@@ -1066,26 +1075,17 @@ impl<'a> Parser<'a> {
     ) -> Result<Operand, String> {
         self.expect("(")?;
         let callback_start = self.pos;
-        // Locate the end of the named callback or lambda before lowering
-        // the remaining arguments in the enclosing scope.
-        let mut depth = 0;
-        let end = self
-            .tokens
-            .iter()
-            .enumerate()
-            .skip(callback_start)
-            .find_map(|(i, (word, _))| {
-                match *word {
-                    "," | ")" if depth == 0 => return Some(i),
-                    "(" | "[" | "⟨" => depth += 1,
-                    ")" | "]" | "⟩" => depth -= 1,
-                    "" => return Some(i),
-                    _ => {}
-                }
-                None
-            })
-            .ok_or_else(|| format!("line {}: expected callback", span.line))?;
-        self.pos = end;
+        let callback_site = self.token_span(callback_start);
+        let callback_name = self.current().0;
+        let constructor = !self.names.contains_key(callback_name)
+            && self.is_constructor(callback_name)
+            && matches!(self.tokens.get(self.pos + 1), Some(("," | ")", _)));
+        let callable = if constructor {
+            self.pos += 1;
+            None
+        } else {
+            Some(self.actual(name, 0, true)?.0)
+        };
         let seed = if name == "tryFold" {
             self.expect(",")?;
             let seed = self.pipeline()?;
@@ -1101,29 +1101,40 @@ impl<'a> Parser<'a> {
         };
         self.expect(")")?;
         let input = self.scalar_value(input, &span)?;
-        let resume = self.pos;
-        self.pos = callback_start;
         let mut arguments = vec![];
         let body = self.lazy_block(|p| {
             if let Some(seed) = seed {
                 arguments.push(p.scalar(seed, ScalarOp::FoldState, span.clone())?);
                 arguments.push(p.scalar(input, ScalarOp::FoldItem, span.clone())?);
             } else {
-                arguments.push(p.scalar(input, ScalarOp::MapErrInput, span.clone())?);
+                let item = if name == "map" {
+                    ScalarOp::MapItem
+                } else {
+                    ScalarOp::MapErrInput
+                };
+                arguments.push(p.scalar(input, item, span.clone())?);
             }
-            p.invoke_sum_callback(&arguments, end)
+            if let Some(callable) = callable {
+                p.invoke_sum_callback(callable, &arguments, callback_start, callback_site)
+            } else if let [argument] = arguments.as_slice() {
+                let ctor = p.linked_types.unwrap().constructors[callback_name].clone();
+                p.construct(ctor, vec![*argument], callback_site)
+            } else {
+                Err(format!(
+                    "line {}: expected a two-argument callback",
+                    callback_site.line
+                ))
+            }
         })?;
-        if self.pos != end {
-            return Err(format!(
-                "line {}: expected the end of the {name} callback",
-                span.line
-            ));
-        }
-        self.pos = resume;
         let op = if let Some(seed) = seed {
             ScalarOp::TryFold {
                 seed: seed.slot(span.line)?,
                 arguments: [arguments[0].slot(span.line)?, arguments[1].slot(span.line)?],
+                body,
+            }
+        } else if name == "map" {
+            ScalarOp::Map {
+                item: arguments[0].slot(span.line)?,
                 body,
             }
         } else {
@@ -1135,30 +1146,13 @@ impl<'a> Parser<'a> {
         self.scalar(input, op, span)
     }
 
-    fn invoke_sum_callback(&mut self, args: &[Operand], end: usize) -> Result<Operand, String> {
-        let start = self.pos;
-        let site = self.token_span(start);
-        let name = self.current().0;
-        let callable = if end == start + 1 && identifier(name) {
-            self.pos = end;
-            match self.names.get(name).copied() {
-                Some(value) => value,
-                None if self.is_constructor(name) && args.len() == 1 => {
-                    return self.constructor_call(name, Some(args[0]), site);
-                }
-                None if self.arity(name).is_some() => {
-                    self.function(Callee::Named(name), vec![], site.clone())
-                }
-                None => return Err(format!("line {}: unknown callback {name}", site.line)),
-            }
-        } else if self.lambda_code.contains_key(&start) {
-            self.closure()?
-        } else {
-            return Err(format!(
-                "line {}: expected a named callback or lambda",
-                site.line
-            ));
-        };
+    fn invoke_sum_callback(
+        &mut self,
+        callable: Operand,
+        args: &[Operand],
+        start: usize,
+        site: SourceSpan,
+    ) -> Result<Operand, String> {
         let Operand::Function(index) = callable else {
             return Err(format!(
                 "line {}: expected a function as callback",
