@@ -1,6 +1,13 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+pub fn has_main(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.strip_prefix("main")
+            .is_some_and(|suffix| suffix.trim_start().starts_with(['(', '←']))
+    })
+}
+
 /// Dispatch only on new declaration forms. A legacy `name : Type` above
 /// `name(x) ← ...` still goes through the existing typed frontend.
 pub fn has_interface(text: &str) -> bool {

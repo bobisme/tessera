@@ -2222,3 +2222,7 @@
 1797732081736007	tessera-jce	itc:AQ		item.move	bn-rtj1	{"state":"done"}	blake3:YIRzIhhQBcgaGGugZV9BbflxOUm4YAhekW98hvrHg4o
 1797732081757010	tessera-jce	itc:AQ		item.move	bn-3dtr	{"state":"doing"}	blake3:61be-ycnTZjypdaHX1Rgz1b-PP6WPOKqv-Bd_jlJ8xk
 1797732081761407	tessera-jce	itc:AQ		item.assign	bn-3dtr	{"action":"assign","agent":"tessera-jce"}	blake3:NXs0ywI04gb5C2irazgOdjduyTtbv-S1PcZH5M0KJrE
+1797730920109320	tessera-i5b/sub-nbd	itc:AQ		item.move	bn-3lx9	{"state":"doing"}	blake3:Ts2jgutm2k8fGfHi60Hbbk3hpyvcfGu4DFclgRzHpSA
+1797730920113900	tessera-i5b/sub-nbd	itc:AQ		item.assign	bn-3lx9	{"action":"assign","agent":"tessera-i5b/sub-nbd"}	blake3:XxLASbcBwee_pd0QkKZvIh4sGO-qReECMOOwE_tfvXs
+1797731826839548	tessera-i5b/sub-nbd	itc:AQ		item.comment	bn-3lx9	{"body":"Implemented public case schema v1 and generate/shrink/replay for standalone Int[] graphs, with source identity, strict privacy schema, typed failure sites and original/minimized artifacts. Validated in an isolated copy of this workspace with the pending bn-2etc library API: 104 tests passed, 3 ignored. Requires bn-2etc at integration; package/import and simulation replay are unsupported."}	blake3:AXVJQ4O7oViZog7vfM65fANv1_GFIhAGRLqT64AWOj4
+1797732387449560	tessera-i5b	itc:AQ		item.move	bn-3lx9	{"reason":"Validated public schema v1, fresh-process replay and shrinking with original declaration and call spans. Standalone integer vectors only. Clean offline suite and strict Clippy pass.","state":"done"}	blake3:6RJVmxXmvlUHJQrUSgjUTZBtJ88951lJMvM1Ar-Oz9w

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "classification": "public",
+  "source": {
+    "edition": "1",
+    "snapshot": "350aab49ca2203853f639e29ca28eaf6eb8eef3ba968f742d9666f79059a9de7"
+  },
+  "entry": "main",
+  "generator": {
+    "kind": "exhaustive_int_vector",
+    "version": 1
+  },
+  "bounds": {
+    "max_length": 4
+  },
+  "input": {
+    "type": "int_vector",
+    "values": [0]
+  },
+  "provenance": {
+    "kind": "original",
+    "draw": 1
+  },
+  "expected_failure": {
+    "class": "bounds",
+    "declaration": {
+      "line": 2,
+      "start": 20,
+      "end": 24
+    }
+  }
+}

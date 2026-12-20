@@ -1,9 +1,11 @@
 use std::{env, fs, io, process::ExitCode};
+mod case_cli;
 mod native_tests;
 mod service;
 mod terminal;
 mod worker;
 use terminal::Terminal;
+use tessera::modules::has_main;
 use tessera::verification::Session;
 
 const CHECK_USAGE: &str = "usage: tessera check (PROGRAM.tes ... | --batch) [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
@@ -1011,6 +1013,9 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     if args.first().is_some_and(|s| s == "test") {
         return Ok(native_tests::list(&args[1..])?);
     }
+    if args.first().is_some_and(|s| s == "case") {
+        return Ok(case_cli::run(&args[1..])?);
+    }
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
@@ -1141,13 +1146,6 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     let path = &args[1];
     let linked = program_source(path, only.as_deref(), requested, json_failure)?;
     execute_source(&args, usage, &linked)
-}
-
-fn has_main(text: &str) -> bool {
-    text.lines().any(|l| {
-        l.strip_prefix("main")
-            .is_some_and(|s| s.trim_start().starts_with(['(', '←']))
-    })
 }
 
 fn report_warnings(project: &tessera::modules::Project) {

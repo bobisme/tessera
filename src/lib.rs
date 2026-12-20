@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 pub mod bounds;
+pub mod cases;
 mod check;
 pub use check::{ComparisonFailure, FailureSearch};
 pub mod composite;

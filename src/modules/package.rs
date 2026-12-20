@@ -174,7 +174,7 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Workspace {
-    pub(super) fn standalone(entry: PathBuf, root: PathBuf) -> Self {
+    pub(crate) fn standalone(entry: PathBuf, root: PathBuf) -> Self {
         let package = Package {
             name: "standalone".into(),
             version: None,

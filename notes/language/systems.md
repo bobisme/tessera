@@ -278,6 +278,41 @@ constraints use bounded rejection with counts. Zero valid trials or
 exceeding the rejection budget is inconclusive. Persist generator version,
 seed, bounds and minimized inputs under the recording policy.
 
+The standalone integer-vector graph runner can generate, shrink and replay a
+public checked-failure case:
+
+```sh
+tessera case generate program.tes --public --draw 1 > original.json
+tessera case shrink program.tes original.json --public > minimized.json
+tessera case replay program.tes minimized.json --public
+```
+
+Without `--draw`, generation searches for the first admitted failure. Version
+1 enumerates lengths 0 through 4 with elements `0, 1, -1, 2, Int.min,
+Int.max`, in that order. The zero-based draw index counts all generated
+inputs before checking entry preconditions; this enumerator takes no seed.
+Shrinking tries single-element deletions and keeps only admitted inputs
+with the same checked failure. Its result is local to that deletion
+strategy. It keeps the original input and draw, and replay checks both inputs
+in a fresh invocation. `replay` exits successfully only when the expected
+failure reproduces.
+
+`--public` explicitly authorizes the source snapshot, generated inputs and
+case metadata for recording or replay. Only use it on public sources; numeric
+values alone do not establish whether data is public. Generation takes no
+user input values. The JSON contains typed integer vectors, a path-independent
+digest of the exact source bytes and edition, an entry selector, generator
+version and bounds, failure identity and original or minimized provenance.
+Replay compares the checked failure class and the available declaration and
+call positions in the lowered graph. Version 1 records arithmetic, bounds
+and output-contract failures with a declaration site.
+Keep 64-bit integer tokens exact when processing the JSON. Unknown fields,
+nonpublic classifications, unsupported versions and source or entry drift
+are rejected. The file does not embed source text, paths or raw diagnostics.
+Package sources, imports and simulation replay are unsupported. A case
+schema can name a versioned simulation model, but the pure graph runner
+rejects cases that require one.
+
 Use one case representation with separate strategies:
 
 * Generate from an executable `spec` without retyping its assertions.
