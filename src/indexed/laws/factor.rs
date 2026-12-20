@@ -6,7 +6,7 @@ pub use families::FactorFamily;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Factor(Vec<i64>);
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct FactorFit {
     pub law: Conjecture,
     factor: Factor,
@@ -14,10 +14,73 @@ pub struct FactorFit {
     quotient: Terms,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct FactorSearch {
     pub observations: usize,
     pub fit: Option<FactorFit>,
+}
+
+/// Reusable interpolation systems in caller-specified order. No oracle
+/// answers are retained between searches.
+pub struct FactorIndex<'a> {
+    degree: usize,
+    systems: Vec<(&'a Factor, Result<Option<System>, String>)>,
+}
+
+struct System {
+    queries: Vec<Vec<i64>>,
+    keys: Vec<(usize, usize)>,
+    rows: Vec<Equation>,
+}
+
+struct Equation {
+    pivot: i128,
+    // Observation weights followed by negated quotient contributions.
+    // Preserve the dense solver's accumulation order for checked sums.
+    weights: Vec<(usize, i128)>,
+}
+
+impl<'a> FactorIndex<'a> {
+    /// Prepare once per library and total degree. Defer arithmetic errors
+    /// until the affected system is actually reached with enough budget.
+    pub fn new(factors: &[&'a Factor], degree: usize) -> Result<Self, String> {
+        if degree > DEGREE || factors.iter().any(|f| f.0.len() - 1 > degree) {
+            return Err("invalid total degree".into());
+        }
+        Ok(Self {
+            degree,
+            systems: factors.iter().map(|&f| (f, f.prepare(degree))).collect(),
+        })
+    }
+
+    pub fn discover(
+        &self,
+        budget: usize,
+        read: impl FnMut(&[i64]) -> Result<i64, String>,
+    ) -> Result<FactorSearch, String> {
+        let mut obs = Observations {
+            read,
+            budget,
+            cache: BTreeMap::new(),
+        };
+        let mut fit = None;
+        for (factor, system) in &self.systems {
+            if budget < factor.required(self.degree) {
+                continue;
+            }
+            let Some(system) = system.as_ref().map_err(Clone::clone)? else {
+                continue;
+            };
+            fit = factor.solve(system, &mut obs)?;
+            if fit.is_some() {
+                break;
+            }
+        }
+        Ok(FactorSearch {
+            observations: obs.cache.len(),
+            fit,
+        })
+    }
 }
 
 fn primitive(row: &mut [i128]) -> Option<()> {
@@ -177,7 +240,13 @@ impl Factor {
         };
         let mut fit = None;
         for factor in factors {
-            fit = factor.fit(degree, &mut obs)?;
+            if budget < factor.required(degree) {
+                continue;
+            }
+            let Some(system) = factor.prepare(degree)? else {
+                continue;
+            };
+            fit = factor.solve(&system, &mut obs)?;
             if fit.is_some() {
                 break;
             }
@@ -188,19 +257,19 @@ impl Factor {
         })
     }
 
-    fn fit<F: FnMut(&[i64]) -> Result<i64, String>>(
-        &self,
-        degree: usize,
-        obs: &mut Observations<F>,
-    ) -> Result<Option<FactorFit>, String> {
+    fn required(&self, degree: usize) -> usize {
+        (0..=degree - (self.0.len() - 1))
+            .map(|n| n / 2 + 1)
+            .sum::<usize>()
+            + 2
+    }
+
+    fn prepare(&self, degree: usize) -> Result<Option<System>, String> {
         let d = self.0.len() - 1;
         let keys = (0..=degree - d)
             .flat_map(|n| (0..=n / 2).map(move |i| (i, n - i)))
             .collect::<Vec<_>>();
         let n = keys.len();
-        if obs.budget < n + 2 {
-            return Ok(None);
-        }
         let mut rows: Vec<Option<Vec<i128>>> = vec![None; n];
         let mut queries = vec![];
         let values = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5];
@@ -246,36 +315,62 @@ impl Factor {
         if queries.len() != n {
             return Ok(None);
         }
-        let mut rhs = vec![];
-        for xs in &queries {
+        let rows = rows
+            .into_iter()
+            .enumerate()
+            .map(|(k, row)| {
+                let row = row.unwrap();
+                let weights = row[n..]
+                    .iter()
+                    .copied()
+                    .chain(row[..n].iter().copied())
+                    .enumerate()
+                    .filter(|&(i, w)| w != 0 && i != n + k)
+                    .collect();
+                Equation {
+                    pivot: row[k],
+                    weights,
+                }
+            })
+            .collect();
+        Ok(Some(System {
+            queries,
+            keys,
+            rows,
+        }))
+    }
+
+    fn solve<F: FnMut(&[i64]) -> Result<i64, String>>(
+        &self,
+        system: &System,
+        obs: &mut Observations<F>,
+    ) -> Result<Option<FactorFit>, String> {
+        let n = system.keys.len();
+        // At most 36 symmetric monomials through degree ten.
+        let mut values = [0i128; 72];
+        for (i, xs) in system.queries.iter().enumerate() {
             if obs.cache.len() == obs.budget && !obs.cache.contains_key(xs) {
                 return Ok(None);
             }
-            rhs.push(2 * obs.get(xs)?);
+            values[i] = 2 * obs.get(xs)?;
         }
         let mut q = Terms::new();
         for k in (0..n).rev() {
-            let r = rows[k].as_ref().unwrap();
-            let dot = |s: i128, (a, b): (&i128, i128)| s.checked_add(a.checked_mul(b)?);
-            let v = r[n..]
+            let r = &system.rows[k];
+            let v = r
+                .weights
                 .iter()
-                .zip(rhs.iter().copied())
-                .chain(
-                    r[..n].iter().zip(
-                        keys.iter()
-                            .map(|key| -i128::from(*q.get(key).unwrap_or(&0))),
-                    ),
-                )
-                .try_fold(0, dot)
+                .try_fold(0i128, |s, &(i, w)| s.checked_add(w.checked_mul(values[i])?))
                 .ok_or("back substitution overflow")?;
-            if v.checked_rem(r[k]) != Some(0) {
+            if v.checked_rem(r.pivot) != Some(0) {
                 return Ok(None);
             }
-            let Ok(c) = i64::try_from(v / r[k]) else {
+            let Ok(c) = i64::try_from(v / r.pivot) else {
                 return Ok(None);
             };
             if c != 0 {
-                q.insert(keys[k], c);
+                values[n + k] = -i128::from(c);
+                q.insert(system.keys[k], c);
             }
         }
         let Some(law) = self.expand(&q) else {

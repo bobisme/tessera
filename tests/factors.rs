@@ -1,4 +1,57 @@
-use tessera::indexed::{Factor, LawBook, Program};
+use tessera::indexed::{Factor, FactorIndex, LawBook, Program};
+
+#[test]
+fn reused_systems_preserve_budget_errors_and_query_order() {
+    let a = LawBook::load(include_str!("../performance/factors/a.json"))
+        .unwrap()
+        .common_factor()
+        .unwrap();
+    let b = LawBook::load(include_str!("../performance/factors/b.json"))
+        .unwrap()
+        .common_factor()
+        .unwrap();
+    let unit = Factor::unit();
+    let factors = [&a, &b, &unit];
+    assert!(FactorIndex::new(&factors, 1).is_err());
+    assert!(FactorIndex::new(&factors, 11).is_err());
+    let index = FactorIndex::new(&factors, 6).unwrap();
+    for (case, source) in include_str!("../performance/groups/first.txt")
+        .lines()
+        .enumerate()
+    {
+        let p = Program::parse(source).unwrap();
+        for budget in [0, 10, 11, 12, 13, 16, 18, 24] {
+            for fail in [None, Some(case % 18)] {
+                let run = |prepared: bool| {
+                    let mut trace = vec![];
+                    let oracle = |xs: &[i64]| {
+                        trace.push(xs.to_vec());
+                        if Some(trace.len() - 1) == fail {
+                            return Err("oracle failure".into());
+                        }
+                        p.reference(xs).map(|v| v[0])
+                    };
+                    let r = if prepared {
+                        index.discover(budget, oracle)
+                    } else {
+                        Factor::discover_any(&factors, 6, budget, oracle)
+                    };
+                    (trace, r)
+                };
+                assert_eq!(run(false), run(true));
+            }
+        }
+    }
+    for degree in 0..=10 {
+        let index = FactorIndex::new(&[&unit], degree).unwrap();
+        let r = index
+            .discover(64, |xs| {
+                Ok(xs.iter().map(|x| x.pow(degree as u32)).sum::<i64>() * xs.len() as i64)
+            })
+            .unwrap();
+        assert!(r.fit.is_some(), "degree {degree}");
+    }
+}
 
 #[test]
 fn overlapping_families_ignore_order_and_proportional_duplicates() {
