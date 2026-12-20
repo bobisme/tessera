@@ -124,34 +124,19 @@ fn issue(source: &str, message: String, severity: u8) -> Value {
 }
 
 fn word_at(source: &str, at: usize) -> Option<&str> {
-    let part = |c: char| c != '²' && (c.is_alphanumeric() || c == '_');
-    let start = source[..at]
-        .char_indices()
-        .rev()
-        .take_while(|&(_, c)| part(c))
-        .last()
-        .map_or(at, |(i, _)| i);
-    let end = at
-        + source[at..]
-            .find(|c: char| !part(c))
-            .unwrap_or(source.len() - at);
-    (start < end).then(|| &source[start..end])
+    tessera::source::scan(source)
+        .tokens
+        .into_iter()
+        .find(|t| t.kind == tessera::source::Kind::Name && t.span.start <= at && at <= t.span.end)
+        .map(|t| &source[t.span])
 }
 
 // LSP positions count UTF-16 units within a line; names use byte columns.
 fn byte_column(source: &str, pos: &Value) -> Result<(usize, usize)> {
     let line = number(pos, "line")? as usize;
-    let mut units = number(pos, "character")?;
-    let text = source.lines().nth(line).unwrap_or("");
-    let mut col = 0;
-    for ch in text.chars() {
-        if units == 0 {
-            break;
-        }
-        units = units.saturating_sub(ch.len_utf16() as u64);
-        col += ch.len_utf8();
-    }
-    Ok((line, col))
+    let at = edits::offset(source, pos)?;
+    let start = source[..at].rfind('\n').map_or(0, |n| n + 1);
+    Ok((line, at - start))
 }
 
 fn range(source: &str, span: tessera::names::Span) -> Value {
@@ -159,6 +144,43 @@ fn range(source: &str, span: tessera::names::Span) -> Value {
     let units = |b: usize| text[..b.min(text.len())].encode_utf16().count();
     json!({"start":{"line":span.line,"character":units(span.start)},
         "end":{"line":span.line,"character":units(span.end)}})
+}
+
+fn lexical_diagnostic(source: &str, p: &tessera::source::Problem) -> Value {
+    let span = tessera::names::Span {
+        line: p.line,
+        start: p.column,
+        end: p.column + p.end - p.at,
+    };
+    json!({"range":range(source, span),"severity":1,"source":"tessera","message":p.message})
+}
+
+fn normalization_actions(doc: &Document, uri: &str, requested: &Value) -> Result<Vec<Value>> {
+    let selection = if requested.is_null() {
+        None
+    } else {
+        Some((
+            edits::offset(&doc.source, &requested["start"])?,
+            edits::offset(&doc.source, &requested["end"])?,
+        ))
+    };
+    let mut actions = vec![];
+    for problem in tessera::source::scan(&doc.source).problems {
+        if let Some(replacement) = &problem.replacement
+            && selection.is_none_or(|(start, end)| {
+                start < problem.end && (problem.at < end || start == end && problem.at == start)
+            })
+        {
+            let diagnostic = lexical_diagnostic(&doc.source, &problem);
+            actions.push(json!({
+                "title":format!("Replace identifier with '{replacement}'"),
+                "kind":"quickfix","diagnostics":[diagnostic],
+                "edit":{"documentChanges":[{"textDocument":{"uri":uri,"version":doc.version},
+                    "edits":[{"range":diagnostic["range"],"newText":replacement}]}]}
+            }));
+        }
+    }
+    Ok(actions)
 }
 
 // The inferred type of a declared name, when the parser recorded it.
@@ -203,15 +225,7 @@ impl Server {
         // Lexical problems point at the exact opener or character.
         let scanned = tessera::source::scan(&doc.source);
         for p in &scanned.problems {
-            let line = doc.source.lines().nth(p.line).unwrap_or("");
-            let start = line[..p.column.min(line.len())].encode_utf16().count();
-            let width = line[p.column.min(line.len())..]
-                .chars()
-                .next()
-                .map_or(0, char::len_utf16);
-            issues.push(json!({"range":{"start":{"line":p.line,"character":start},
-                "end":{"line":p.line,"character":start + width}},
-                "severity":1,"source":"tessera","message":p.message}));
+            issues.push(lexical_diagnostic(&doc.source, p));
         }
         if !scanned.problems.is_empty() {
             self.docs.insert(uri.into(), doc);
@@ -226,6 +240,10 @@ impl Server {
             };
             issues.push(json!({"range":range(&doc.source, span),
                 "severity":2,"source":"tessera","message":warning.message}));
+        }
+        for (span, message) in tessera::names::confusables(&doc.source) {
+            issues.push(json!({"range":range(&doc.source, span),"severity":2,
+                "source":"tessera","message":message}));
         }
         let code = match tessera::source::strip(&doc.source) {
             Ok(code) => code,
@@ -351,7 +369,7 @@ impl Server {
                 json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2,"save":true},
                 "positionEncoding":"utf-16","hoverProvider":true,"documentFormattingProvider":true,
                 "definitionProvider":true,"inlayHintProvider":true,"referencesProvider":true,"documentHighlightProvider":true,
-                 "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]},
+                 "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["quickfix","refactor.rewrite"]},
                  "experimental":{"tesseraStdSource":true}},
                  "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
@@ -444,7 +462,10 @@ impl Server {
                 let doc = self.document(uri)?;
                 let at = edits::offset(&doc.source, &p["position"])?;
                 // Documentation for the definition named under the cursor comes first.
-                let word = word_at(&doc.source, at);
+                let (line, col) = byte_column(&doc.source, &p["position"])?;
+                let symbol = tessera::names::at(&doc.source, line, col);
+                let word =
+                    word_at(&doc.source, at).or_else(|| symbol.as_ref().map(|s| s.name.as_str()));
                 let docs = tessera::source::split(&doc.source)
                     .map(|s| s.docs)
                     .unwrap_or_default();
@@ -452,13 +473,10 @@ impl Server {
                     .iter()
                     .find(|d| word == Some(d.name.as_str()))
                     .map_or(String::new(), |d| format!("{}\n\n", d.text));
-                let (line, col) = byte_column(&doc.source, &p["position"])?;
                 if let Some(answer) = self.import_at(uri, line, col, true) {
                     return Ok(answer);
                 }
-                if let Some(ty) =
-                    tessera::names::at(&doc.source, line, col).and_then(|s| binding_type(doc, &s))
-                {
+                if let Some(ty) = symbol.as_ref().and_then(|s| binding_type(doc, s)) {
                     note = format!("{} : {ty}\n\n{note}", word.unwrap_or(""));
                 }
                 if !doc.valid && doc.summary.is_none() && note.is_empty() {
@@ -592,13 +610,20 @@ impl Server {
             "textDocument/codeAction" if !notification => {
                 let uri = text(item, "uri")?;
                 let doc = self.document(uri)?;
-                if !doc.valid
-                    || p["context"]["only"].as_array().is_some_and(|kinds| {
-                        !kinds
-                            .iter()
-                            .any(|k| k == "refactor" || k == "refactor.rewrite")
-                    })
-                {
+                let only = p["context"]["only"].as_array();
+                if !doc.valid {
+                    let fixes = if only.is_none_or(|kinds| kinds.iter().any(|k| k == "quickfix")) {
+                        normalization_actions(doc, uri, &p["range"])?
+                    } else {
+                        vec![]
+                    };
+                    return Ok(json!(fixes));
+                }
+                if only.is_some_and(|kinds| {
+                    !kinds
+                        .iter()
+                        .any(|k| k == "refactor" || k == "refactor.rewrite")
+                }) {
                     return Ok(json!([]));
                 }
                 let graph = &self.engine.get(doc.last.unwrap())?.graph;

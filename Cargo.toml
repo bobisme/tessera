@@ -13,3 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# Tessera edition 1: Unicode 18.0.0 tables.
+unicode-ident = "=1.0.27"
+unicode-normalization = "=0.1.26"
+unicode-security = "=0.1.3"

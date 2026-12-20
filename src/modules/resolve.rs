@@ -26,6 +26,8 @@ pub struct Binding {
 pub struct Resolved {
     #[serde(skip)]
     pub(super) package_root: PathBuf,
+    #[serde(skip)]
+    pub confusables: Vec<(crate::names::Span, String)>,
     pub contracts: BTreeMap<String, Vec<super::ContractReference>>,
     pub module: Module,
     pub bindings: BTreeMap<String, Binding>,
@@ -296,6 +298,7 @@ impl Project {
         let module = parse(file, &text)?;
         let mut resolved = Resolved {
             package_root: root.to_owned(),
+            confusables: crate::names::confusables(&text),
             contracts: BTreeMap::new(),
             module,
             bindings: BTreeMap::new(),

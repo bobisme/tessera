@@ -79,6 +79,7 @@ pub(crate) fn parse_calls(
     source: &str,
     calls: Option<&mut Vec<parser::ModuleCall>>,
 ) -> Result<(Graph, Input), String> {
+    let source = &source::strip(source)?;
     let Some((line, name, ty)) = signature(source) else {
         return Ok((parser::lower(source, true, calls)?, Input::default()));
     };
@@ -86,7 +87,7 @@ pub(crate) fn parse_calls(
     let entry = body
         .lines()
         .rev()
-        .find(|s| s.starts_with(char::is_alphabetic) && s.contains('←'))
+        .find(|s| s.starts_with(source::name_start) && s.contains('←'))
         .and_then(|s| s.split(['(', '←']).next())
         .map(str::trim);
     if entry != Some(name) {

@@ -24,6 +24,7 @@ pub enum Specification {
 }
 
 pub fn specification(source: &str) -> Result<Specification, String> {
+    let source = &crate::source::strip(source)?;
     if crate::quantile::present(source) {
         return crate::quantile::classify(source);
     }
@@ -65,11 +66,7 @@ fn record_interface(source: &str, allow_single_field: bool) -> Result<Option<Gra
         if let (Some("ensures"), Some(name)) = (words.next(), words.next())
             && !g.outputs.iter().any(|(n, _)| n == name)
         {
-            if !name.starts_with(char::is_alphabetic)
-                || !name
-                    .chars()
-                    .all(|c| c == '_' || (c.is_alphanumeric() && c != '²'))
-            {
+            if !crate::source::identifier(name) {
                 return Err(format!("invalid output name: {name}"));
             }
             g.outputs.push((name.to_string(), 0));

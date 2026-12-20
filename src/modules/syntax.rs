@@ -81,11 +81,7 @@ impl Definition {
     }
 }
 
-pub(super) fn identifier(s: &str) -> bool {
-    s.starts_with(char::is_alphabetic)
-        && s.chars()
-            .all(|c| c != '²' && (c.is_alphanumeric() || c == '_'))
-}
+pub(super) use crate::source::identifier;
 
 /// A cursor into a single comment-free line. Advancing never changes the
 /// coordinates of later tokens, including on CRLF and non-ASCII input.
@@ -134,10 +130,7 @@ impl Line<'_> {
     }
 
     fn name(&mut self) -> Result<Fragment, String> {
-        let n = self
-            .rest
-            .find(|c: char| c == '²' || !(c.is_alphanumeric() || c == '_'))
-            .unwrap_or(self.rest.len());
+        let n = crate::source::name_len(self.rest);
         let text = &self.rest[..n];
         if !identifier(text)
             || matches!(text, "pub" | "use" | "as" | "spec" | "requires" | "ensures")

@@ -81,11 +81,10 @@ pub(crate) fn recognized(source: &str) -> bool {
                 .is_some_and(|(_, tail)| tail.trim_start().starts_with('['))
             || matches!(lhs.split_whitespace().next(), Some("Array" | "Matrix"))
             || source.split('→').skip(1).any(|s| {
+                let s = s.trim_start();
                 matches!(
-                    s.trim_start()
-                        .split(|c: char| !c.is_alphanumeric() && c != '_')
-                        .next(),
-                    Some("reshape" | "sumAxis" | "swapAxes" | "transpose" | "flatten")
+                    &s[..crate::source::name_len(s)],
+                    "reshape" | "sumAxis" | "swapAxes" | "transpose" | "flatten"
                 )
             })
     })
@@ -95,7 +94,7 @@ fn axis(s: &str) -> Result<String, String> {
         volume(&[n])?;
         return Ok(n.to_string());
     }
-    if s.starts_with(char::is_alphabetic) && s.chars().all(|c| c.is_alphanumeric() || c == '_') {
+    if crate::source::identifier(s) {
         return Ok(s.to_owned());
     }
     Err(format!("invalid extent '{s}'"))
@@ -418,7 +417,7 @@ impl Plan {
         if body
             .lines()
             .rev()
-            .find(|s| s.starts_with(char::is_alphabetic) && s.contains('←'))
+            .find(|s| s.starts_with(crate::source::name_start) && s.contains('←'))
             .and_then(|s| s.split(['(', '←']).next())
             .map(str::trim)
             != Some(name)

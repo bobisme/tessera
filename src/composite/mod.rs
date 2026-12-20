@@ -103,11 +103,8 @@ impl Program {
                 })
             })
             || source.split('→').skip(1).any(|tail| {
-                let word = tail
-                    .trim_start()
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .next()
-                    .unwrap_or("");
+                let tail = tail.trim_start();
+                let word = &tail[..crate::source::name_len(tail)];
                 stages::Stage::parse(word, 1).is_some() || matches!(word, "abs" | "sign")
             })
     }
@@ -121,6 +118,7 @@ impl Program {
         library: &mut CircuitLibrary,
         trials: usize,
     ) -> Result<Self, String> {
+        let source = &crate::source::strip(source)?;
         if arrays::recognized(source) {
             let (graph, arrays) = arrays::Plan::parse(source)?;
             let schedule = Schedule::new(&graph);

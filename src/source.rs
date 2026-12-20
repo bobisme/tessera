@@ -20,11 +20,14 @@
 //! [`strip`] removes comments and keeps every line in place, so line numbers
 //! in diagnostics and editor positions refer to the text the author wrote.
 
-use std::ops::Range;
+use std::{fmt, ops::Range};
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Name,
+    /// The reserved bare `_`, distinct from identifiers such as `_xs`.
+    Wildcard,
     Number,
     /// `"…"`, `f"…"` or a `"""` block.
     Text,
@@ -54,6 +57,22 @@ pub struct Problem {
     pub line: usize,
     pub column: usize,
     pub message: String,
+    /// Exclusive end byte offset on the problem's first line.
+    pub end: usize,
+    /// A spelling edit to apply at `at..end`, when available.
+    pub replacement: Option<String>,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "line {}:{}: {}",
+            self.line + 1,
+            self.column + 1,
+            self.message
+        )
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -65,17 +84,65 @@ pub struct Scan {
 /// Symbols made of more than one character, tried before single characters.
 const COMPOUND: &[&str] = &[".."];
 
-/// Invisible bidirectional controls are rejected outside literal content.
+/// Unicode Bidi_Control scalars must be escaped, even inside literals.
 fn bidi(c: char) -> bool {
-    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}')
+    matches!(c, '\u{061C}' | '\u{200E}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
-fn name_start(c: char) -> bool {
-    c.is_alphabetic() || c == '_'
+pub(crate) fn name_start(c: char) -> bool {
+    c == '_' || unicode_ident::is_xid_start(c)
 }
 
 fn name_part(c: char) -> bool {
-    c != '²' && (c.is_alphanumeric() || c == '_')
+    unicode_ident::is_xid_continue(c)
+}
+
+/// Length of the identifier-like prefix, before checking NFC or `_`.
+pub(crate) fn name_len(text: &str) -> usize {
+    if !text.starts_with(name_start) {
+        return 0;
+    }
+    text.find(|c| !name_part(c)).unwrap_or(text.len())
+}
+
+/// An edition 1 name, excluding the wildcard. Keywords are context-specific.
+pub fn identifier(text: &str) -> bool {
+    !text.is_empty() && text != "_" && name_len(text) == text.len() && is_nfc(text)
+}
+
+/// The legacy expression grammar also reads digit-led words (e.g. `1e`
+/// before an exponent sign). Keep those boundaries while sharing name rules.
+pub(crate) fn expression_token_len(text: &str, first: char) -> usize {
+    if first.is_ascii_digit() {
+        text.find(|c| !name_part(c)).unwrap_or(text.len())
+    } else {
+        name_len(text).max(first.len_utf8())
+    }
+}
+
+/// Byte ranges of brace-delimited expressions inside the token `f"…"`.
+pub(crate) fn interpolations(text: &str) -> impl Iterator<Item = Range<usize>> {
+    let mut at = 2;
+    std::iter::from_fn(move || {
+        let bytes = text.as_bytes();
+        while at < bytes.len() {
+            match bytes[at] {
+                b'\\' if bytes.get(at + 1..at + 3) == Some(b"u{") => {
+                    at += 3 + text[at + 3..].find('}')? + 1;
+                }
+                b'\\' => at += 2,
+                b'{' | b'}' if bytes.get(at + 1) == Some(&bytes[at]) => at += 2,
+                b'{' => {
+                    let open = at;
+                    let close = open + text[open..].find('}')?;
+                    at = close + 1;
+                    return Some(open + 1..close);
+                }
+                _ => at += 1,
+            }
+        }
+        None
+    })
 }
 
 struct Scanner<'a> {
@@ -104,14 +171,31 @@ impl Scanner<'_> {
     }
 
     fn problem(&mut self, at: usize, message: impl Into<String>) {
+        let end = at + self.text[at..].chars().next().map_or(0, char::len_utf8);
+        self.problem_with_replacement(at..end, message.into(), None);
+    }
+
+    fn problem_with_replacement(
+        &mut self,
+        span: Range<usize>,
+        message: String,
+        replacement: Option<String>,
+    ) {
         // Problems before the current line keep their own coordinates.
-        let line_start = self.text[..at].rfind('\n').map_or(0, |n| n + 1);
-        let line = self.text[..line_start].matches('\n').count();
+        let at = span.start;
+        let (line, line_start) = if at >= self.line_start {
+            (self.line, self.line_start)
+        } else {
+            let line_start = self.text[..at].rfind('\n').map_or(0, |n| n + 1);
+            (self.text[..line_start].matches('\n').count(), line_start)
+        };
         self.out.problems.push(Problem {
             at,
             line,
             column: at - line_start,
-            message: message.into(),
+            message,
+            end: span.end,
+            replacement,
         });
     }
 
@@ -126,6 +210,15 @@ impl Scanner<'_> {
 
     fn bump(&mut self) -> char {
         let c = self.peek().unwrap();
+        if bidi(c) {
+            self.problem(
+                self.at,
+                format!(
+                    "invisible bidirectional control U+{:04X}; use a Unicode escape in a literal",
+                    c as u32
+                ),
+            );
+        }
         self.at += c.len_utf8();
         if c == '\n' {
             self.line += 1;
@@ -135,9 +228,11 @@ impl Scanner<'_> {
     }
 
     fn line_end(&self) -> usize {
-        self.text[self.at..]
-            .find(['\n', '\r'])
-            .map_or(self.text.len(), |n| self.at + n)
+        let rest = self.rest();
+        let row = rest
+            .split_once('\n')
+            .map_or(rest, |(row, _)| row.strip_suffix('\r').unwrap_or(row));
+        self.at + row.len()
     }
 
     /// One escape after a backslash inside a quoted literal.
@@ -161,9 +256,7 @@ impl Scanner<'_> {
                                 .is_some()
                     });
                 if ok {
-                    for _ in 0..=close.unwrap() {
-                        self.bump();
-                    }
+                    self.at += close.unwrap() + 1;
                 } else {
                     self.problem(
                         at,
@@ -183,7 +276,26 @@ impl Scanner<'_> {
         let end = self.line_end();
         while self.at < end {
             match self.bump() {
-                '"' => return self.push(Kind::Text, start, line, column),
+                '"' => {
+                    let text = &self.text[start..self.at];
+                    if text.starts_with("f\"") {
+                        for inner in interpolations(text) {
+                            let base = start + inner.start;
+                            let expr = &text[inner];
+                            for problem in scan(expr).problems {
+                                // Raw bidi controls were already checked by bump.
+                                if !expr[problem.at..].starts_with(bidi) {
+                                    self.problem_with_replacement(
+                                        base + problem.at..base + problem.end,
+                                        problem.message,
+                                        problem.replacement,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    return self.push(Kind::Text, start, line, column);
+                }
                 '\\' if self.at < end => self.escape(),
                 _ => {}
             }
@@ -221,7 +333,10 @@ impl Scanner<'_> {
             consumed += l.len();
         }
         self.problem(start, "unterminated \"\"\" text block");
-        self.at = self.line_end();
+        let end = self.line_end();
+        while self.at < end {
+            self.bump();
+        }
         self.push(Kind::Text, start, line, column);
     }
 
@@ -304,7 +419,10 @@ impl Scanner<'_> {
                 }
                 '#' => {
                     let doc = column == 0 && self.rest().starts_with("##");
-                    self.at = self.line_end();
+                    let end = self.line_end();
+                    while self.at < end {
+                        self.bump();
+                    }
                     self.push(
                         if doc { Kind::Doc } else { Kind::Comment },
                         start,
@@ -328,16 +446,33 @@ impl Scanner<'_> {
                 }
                 c if c.is_ascii_digit() => self.number(start, line, column),
                 c if name_start(c) => {
-                    while self.peek().is_some_and(name_part) {
-                        self.bump();
+                    self.at += name_len(self.rest());
+                    let name = &self.text[start..self.at];
+                    if !is_nfc(name) {
+                        let replacement: String = name.nfc().collect();
+                        self.problem_with_replacement(
+                            start..self.at,
+                            format!("identifier is not in NFC; replace with '{replacement}'"),
+                            Some(replacement),
+                        );
                     }
-                    self.push(Kind::Name, start, line, column);
+                    let kind = if name == "_" {
+                        Kind::Wildcard
+                    } else {
+                        Kind::Name
+                    };
+                    self.push(kind, start, line, column);
                 }
                 c if bidi(c) => {
-                    self.problem(start, "invisible bidirectional control outside a literal");
                     self.bump();
                 }
                 _ => {
+                    if name_part(c) {
+                        self.problem(
+                            start,
+                            format!("U+{:04X} cannot start an identifier", c as u32),
+                        );
+                    }
                     match COMPOUND.iter().find(|s| self.rest().starts_with(**s)) {
                         Some(s) => self.at += s.len(),
                         None => {
@@ -362,6 +497,19 @@ pub fn scan(text: &str) -> Scan {
         out: Scan::default(),
     }
     .run()
+}
+
+/// Reject the first lexical error on non-recovering frontend entry points.
+pub(crate) fn validate(text: &str) -> Result<(), String> {
+    let scan = scan(text);
+    check(&scan)
+}
+
+pub(crate) fn check(scan: &Scan) -> Result<(), String> {
+    match scan.problems.first() {
+        Some(problem) => Err(problem.to_string()),
+        None => Ok(()),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -392,6 +540,7 @@ pub fn strip(source: &str) -> Result<String, String> {
 
 pub fn split(source: &str) -> Result<Source, String> {
     let scanned = scan(source);
+    check(&scanned)?;
     let mut code = String::with_capacity(source.len());
     let mut last = 0;
     for t in scanned
@@ -606,6 +755,94 @@ mod tests {
             ]
         );
         assert_eq!(kinds("'λ' '\\u{3bb}'")[1], (Kind::Rune, "'\\u{3bb}'"));
+    }
+
+    #[test]
+    fn edition_one_unicode_tokens() {
+        assert_eq!(unicode_ident::UNICODE_VERSION, (18, 0, 0));
+        assert_eq!(unicode_normalization::UNICODE_VERSION, (18, 0, 0));
+        assert_eq!(unicode_security::UNICODE_VERSION, (18, 0, 0));
+        assert_eq!(
+            kinds("℘ _ _xs q\u{301}²"),
+            [
+                (Kind::Name, "℘"),
+                (Kind::Wildcard, "_"),
+                (Kind::Name, "_xs"),
+                (Kind::Name, "q\u{301}"),
+                (Kind::Symbol, "²"),
+            ]
+        );
+        for name in ["_", "\u{301}q", "xs²", "cafe\u{301}"] {
+            assert!(!identifier(name), "{name:?}");
+        }
+        for name in ["℘", "_xs", "q\u{301}", "café"] {
+            assert!(identifier(name), "{name:?}");
+        }
+        assert!(
+            scan("\u{301}q").problems[0]
+                .message
+                .contains("cannot start an identifier")
+        );
+    }
+
+    #[test]
+    fn diagnoses_bidi_controls_and_only_normalizes_identifiers() {
+        for ch in ['\u{061C}', '\u{200F}', '\u{202E}', '\u{2069}'] {
+            for src in [
+                format!("x{ch} ← sum"),
+                format!("# {ch}"),
+                format!("\"{ch}\""),
+                format!("'{ch}'"),
+                format!("\"\"\"\n{ch}\n\"\"\""),
+            ] {
+                let s = scan(&src);
+                assert_eq!(s.problems.len(), 1, "{src:?}");
+                let p = &s.problems[0];
+                assert!(p.message.contains("bidirectional"), "{p:?}");
+                assert_eq!(&src[p.at..p.end], ch.to_string());
+            }
+            assert!(
+                scan(&format!("\"\\u{{{:x}}}\"", ch as u32))
+                    .problems
+                    .is_empty()
+            );
+        }
+        let src = "f\"\\u{61c} cafe\u{301} {{cafe\u{301}}} {cafe\u{301}.x}\"";
+        let s = scan(src);
+        assert_eq!(s.problems.len(), 1, "{s:?}");
+        let p = &s.problems[0];
+        assert_eq!(p.at, src.rfind("cafe").unwrap());
+        assert_eq!(&src[p.at..p.end], "cafe\u{301}");
+        assert_eq!(p.replacement.as_deref(), Some("café"));
+    }
+
+    #[test]
+    fn frontends_share_unicode_identifier_rules() {
+        let src = "_℘(q\u{301}) ← sum q\u{301}";
+        assert!(crate::parse(src).is_ok());
+        assert!(crate::parse(&crate::format::format(src).unwrap()).is_ok());
+        assert!(crate::modules::parse("test.tes", &format!("pub {src}")).is_ok());
+        assert!(crate::indexed::Program::parse("_℘(_x) ← ∑i _x[i]²").is_ok());
+        assert!(crate::parse("_(xs) ← sum xs").is_err());
+        assert!(crate::parse("f(_) ← sum _").is_err());
+        let original = "# sum\r\nf(q\u{301}) ←\n  sum q\u{301}\r\n";
+        let (_, renamed) = crate::names::rename(original, 1, 2, "_xs").unwrap();
+        assert_eq!(renamed, "# sum\r\nf(_xs) ←\n  sum _xs\r\n");
+
+        let decomposed = "f(cafe\u{301}) ← sum café";
+        for err in [
+            crate::parse(decomposed).err().unwrap(),
+            crate::format::format(decomposed).unwrap_err(),
+            crate::modules::parse("test.tes", decomposed).unwrap_err(),
+            crate::composite::Program::parse(decomposed).err().unwrap(),
+            crate::names::rename(src, 0, 0, "cafe\u{301}").unwrap_err(),
+            crate::specification("ensures cafe\u{301} sum input").unwrap_err(),
+            crate::synthesize("ensures cafe\u{301} sum input")
+                .err()
+                .unwrap(),
+        ] {
+            assert!(err.contains("replace with 'café'"), "{err}");
+        }
     }
 
     #[test]

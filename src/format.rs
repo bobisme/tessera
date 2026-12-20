@@ -45,10 +45,7 @@ fn tokenize(code: &str) -> Vec<(&str, bool)> {
         let Some(c) = trimmed.chars().next() else {
             break;
         };
-        let n = trimmed
-            .find(|ch: char| ch == '²' || !(ch.is_alphanumeric() || ch == '_'))
-            .unwrap_or(trimmed.len());
-        let (token, tail) = trimmed.split_at(if n == 0 { c.len_utf8() } else { n });
+        let (token, tail) = trimmed.split_at(crate::source::expression_token_len(trimmed, c));
         tokens.push((token, spaced));
         rest = tail;
     }
@@ -56,7 +53,7 @@ fn tokenize(code: &str) -> Vec<(&str, bool)> {
 }
 
 fn word(t: &str) -> bool {
-    t.starts_with(|c: char| c != '²' && (c.is_alphanumeric() || c == '_'))
+    t.starts_with(crate::source::name_start) || number(t)
 }
 
 fn number(t: &str) -> bool {
@@ -135,10 +132,12 @@ fn module_layout(source: &str, lines: &[Line<'_>]) -> Result<Option<Vec<usize>>,
 
 /// Format a whole file. Invalid module layouts are rejected before rewriting.
 pub fn format(source: &str) -> Result<String, String> {
+    let scanned = crate::source::scan(source);
+    crate::source::check(&scanned)?;
     // Until the layout engine handles literal tokens atomically, avoid
     // rewriting whitespace or comment markers inside literal contents.
     if source.contains(['"', '\''])
-        && crate::source::scan(source).tokens.iter().any(|t| {
+        && scanned.tokens.iter().any(|t| {
             matches!(
                 t.kind,
                 crate::source::Kind::Text | crate::source::Kind::Rune

@@ -257,6 +257,8 @@ impl Parser<'_> {
         let line = self.line_starts.partition_point(|&start| start <= at) - 1;
         Problem {
             at,
+            end: at,
+            replacement: None,
             line,
             column: at - self.line_starts[line],
             message: message.into(),

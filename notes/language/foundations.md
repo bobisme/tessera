@@ -10,16 +10,18 @@ Examples are design fixtures. See [current types](../../TYPES.md) and
 Read UTF-8 strictly. Preserve original bytes and line endings for ranges;
 treat LF and CRLF as line breaks. Columns in stored spans are byte offsets,
 half-open. Convert for the editor against the exact snapshot. Identifiers
-are case-sensitive Unicode XID names plus `_`, in NFC; reject a non-NFC
-identifier with the replacement spelling. Reserve bare `_` for a wildcard
-and peel off mathematical suffixes such as `²` before name lookup. Pin
-Unicode tables per edition. Reject invisible bidi controls outside escaped
-literal content. Warn about visually confusable declarations in one scope;
-never silently merge Greek and Latin letters.
+are case-sensitive: an `XID_Start` character or `_`, followed by zero or
+more `XID_Continue` characters, in NFC.
+Reject a non-NFC identifier with the replacement spelling. Reserve bare `_`
+for a wildcard and scan mathematical suffixes such as `²` separately from
+names. Edition 1 pins Unicode 18.0.0 for XID, NFC and the UTS #39
+confusable skeleton. Reject raw bidi controls, including in comments and
+literals; use a Unicode escape where a literal supports escapes. Warn about
+visually confusable declarations in one scope. Greek and Latin lookalikes
+retain distinct bindings.
 
-Use a stateful scanner shared by parser, formatter and editor. Today's
-[comment splitter](../../src/source.rs) looks for the first `#` on each
-line. That would destroy `"a#b"`. In code, `#` comments to end of line;
+The parser, formatter and editor share [source scanning](../../src/source.rs).
+In code, `#` comments to end of line;
 `##` at the start of a top-level line attaches to the next declaration.
 Ordinary comments may intervene; a blank line detaches and diagnoses.
 

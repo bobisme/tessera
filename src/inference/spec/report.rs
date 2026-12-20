@@ -120,11 +120,7 @@ pub(super) fn synthesize(header: &str) -> Result<Synthesis, String> {
         let ["ensures", name, word, "input"] = words.as_slice() else {
             return Err(format!("expected one scalar formula: {l}"));
         };
-        if !name.starts_with(char::is_alphabetic)
-            || !name
-                .chars()
-                .all(|c| c == '_' || (c.is_alphanumeric() && c != '²'))
-        {
+        if !crate::source::identifier(name) {
             return Err(format!("invalid report field: {name}"));
         }
         let i = fields.len();

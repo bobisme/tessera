@@ -59,12 +59,7 @@ pub(crate) fn normalize(source: &str) -> Result<Option<String>, String> {
         match words.as_slice() {
             [] | ["requires", "input", ..] => continue,
             ["ensures", name, rest @ ..] => {
-                if *name == "input"
-                    || !name.starts_with(char::is_alphabetic)
-                    || !name
-                        .chars()
-                        .all(|c| c == '_' || (c.is_alphanumeric() && c != '²'))
-                {
+                if *name == "input" || !crate::source::identifier(name) {
                     return Err(format!("invalid report field: {name}"));
                 }
                 let expr = expression(rest).map_err(|e| format!("line {} ({name}): {e}", i + 1))?;

@@ -18,6 +18,40 @@ fn cli(cwd: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 #[test]
+fn check_reports_identifier_warnings_and_rejects_invalid_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unicode.tes");
+    let check = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .current_dir(dir.path())
+            .args(["check", "unicode.tes", "--no-lean"])
+            .output()
+            .unwrap()
+    };
+    for prefix in ["", "pub "] {
+        let src = format!("{prefix}A(xs) ← xs\r\n{prefix}Α(xs) ← A xs\r\n");
+        fs::write(&path, src).unwrap();
+        let out = check();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{err}");
+        assert!(err.contains("'Α' is visually confusable with 'A'"), "{err}");
+    }
+    fs::write(&path, "## test\r\n𝑓(cafe\u{301}) ← café\r\n").unwrap();
+    let out = check();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success());
+    assert!(
+        err.contains("line 2:6:") && err.contains("replace with 'café'"),
+        "{err}"
+    );
+
+    fs::write(&path, b"f(x) \xff").unwrap();
+    let out = check();
+    assert!(!out.status.success());
+    assert!(String::from_utf8(out.stderr).unwrap().contains("UTF-8"));
+}
+
+#[test]
 fn packages_share_the_same_computation_as_one_file() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     for command in ["run", "inspect", "plan"] {

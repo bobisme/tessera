@@ -659,6 +659,21 @@ One scanner reads source for the parsers, the formatter and the editor. It follo
 
 [Neovim support](editors/nvim/README.md) highlights programs, contracts and comments.
 
+### Unicode identifiers
+
+Tessera reads UTF-8. Edition 1 names use Unicode 18.0.0 XID characters and
+must be in NFC; `_xs` is a name, bare `_` is a wildcard, and `xs²` uses the
+name `xs`. For a decomposed spelling such as `cafe` followed by a combining
+acute accent, the error gives the replacement `café`. The language server
+offers that spelling as a quick fix. Raw bidirectional controls are errors,
+including in comments; write `\u{…}` inside a quoted literal when you need
+one in the value.
+
+`tessera check` and the language server warn about lookalike declarations in
+the same scope. Latin `A` and Greek `Α` remain separate, case-sensitive
+names. Source diagnostic columns count UTF-8 bytes; editor ranges use
+UTF-16 positions in the original LF or CRLF buffer.
+
 ## Format source
 
 ```sh

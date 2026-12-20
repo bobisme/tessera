@@ -529,6 +529,118 @@ fn editor_reads_typed_composite_and_specification_documents() {
 }
 
 #[test]
+fn editor_offers_nfc_fixes_with_utf16_ranges_for_lf_and_crlf() {
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    for (uri, newline) in [("untitled:lf", "\n"), ("untitled:crlf", "\r\n")] {
+        let src = format!("## sum{newline}𝑓(cafe\u{301}) ← sum café{newline}");
+        let expected = json!({"start":{"line":1,"character":3},"end":{"line":1,"character":8}});
+        c.notify(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"version":7,"text":src}}),
+        );
+        let issues = c.read();
+        let diag = &issues["params"]["diagnostics"][0];
+        assert_eq!(diag["range"], expected, "{issues}");
+        assert_eq!(diag["severity"], 1);
+        assert!(
+            diag["message"]
+                .as_str()
+                .unwrap()
+                .contains("replace with 'café'")
+        );
+
+        let actions = c.call(
+            "textDocument/codeAction",
+            json!({
+                "textDocument":{"uri":uri},"range":expected,
+                "context":{"only":["quickfix"],"diagnostics":[diag]}
+            }),
+        );
+        assert_eq!(actions.as_array().unwrap().len(), 1, "{actions}");
+        assert_eq!(actions[0]["kind"], "quickfix");
+        let doc = &actions[0]["edit"]["documentChanges"][0];
+        assert_eq!(doc["textDocument"]["version"], 7);
+        let edit = &doc["edits"][0];
+        assert_eq!(edit["range"], expected);
+        assert_eq!(edit["newText"], "café");
+        c.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument":{"uri":uri,"version":8},
+                "contentChanges":[{"range":edit["range"],"text":edit["newText"]}]
+            }),
+        );
+        assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+        let use_pos = "𝑓(café) ← sum ".encode_utf16().count();
+        let location = c.call(
+            "textDocument/definition",
+            json!({
+                "textDocument":{"uri":uri},"position":{"line":1,"character":use_pos}
+            }),
+        );
+        assert_eq!(location["range"]["start"], expected["start"]);
+        assert_eq!(location["range"]["end"]["character"], 7);
+        c.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument":{"uri":uri,"version":9},
+                "contentChanges":[{"text":format!("# comment{newline}𝑓\u{61c}(x) ← x")}]
+            }),
+        );
+        let issues = c.read();
+        let diag = &issues["params"]["diagnostics"][0];
+        assert_eq!(
+            diag["range"],
+            json!({"start":{"line":1,"character":2},"end":{"line":1,"character":3}})
+        );
+        assert!(diag["message"].as_str().unwrap().contains("U+061C"));
+    }
+    c.finish();
+}
+
+#[test]
+fn editor_warns_of_confusables_without_merging_bindings() {
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let uri = "untitled:lookalikes";
+    let src = "A(xs) ← sum xs\nΑ(xs) ← length xs\nf(xs) ← ⟨sum: A xs ∥ count: Α xs⟩";
+    let graph = tessera::parse(src).unwrap();
+    assert_eq!(
+        graph.run(vec![10, 20], false).unwrap(),
+        "⟨sum: 30, count: 2⟩"
+    );
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":src}}),
+    );
+    let message = c.read();
+    let issues = message["params"]["diagnostics"].as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0]["severity"], 2);
+    assert_eq!(issues[0]["range"]["start"], json!({"line":1,"character":0}));
+    assert_eq!(issues[0]["range"]["end"], json!({"line":1,"character":1}));
+    assert!(
+        issues[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("'Α' is visually confusable with 'A'")
+    );
+
+    let separate = "a(p) ← sum p\nb(ρ) ← length ρ\nf(xs) ← a xs + b xs";
+    assert!(tessera::names::confusables(separate).is_empty());
+    assert_eq!(tessera::names::confusables("f(p, ρ) ← p + ρ").len(), 1);
+    assert_eq!(
+        tessera::names::confusables("f(xs) ← (p, ρ) ↦ p + ρ").len(),
+        1
+    );
+    assert!(tessera::names::confusables("f(p) ← (ρ) ↦ ρ").is_empty());
+    c.finish();
+}
+
+#[test]
 fn editor_resolves_unsaved_imports_and_clears_dependent_errors() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("two roots");

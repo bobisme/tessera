@@ -32,6 +32,7 @@ fn check_sources(
         if !tessera::modules::has_interface(&text) && !has_main(&text) {
             standalone_warnings(file, &text);
             let graph = tessera::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+            warn_confusables(file, &tessera::names::confusables(&text));
             check(path, graph, true, blake3::hash(text.as_bytes()));
             return Ok(());
         }
@@ -45,6 +46,7 @@ fn check_sources(
     let mut incomplete = vec![];
     let mut checked_entry = false;
     for (source, resolved) in project.check_order() {
+        warn_confusables(source, &resolved.confusables);
         let defs = &resolved.module.definitions;
         let entry = defs.iter().find(|d| d.name.text == "main").or_else(|| {
             if project.workspace.packages[&project.workspace.root]
@@ -124,6 +126,17 @@ fn check_sources(
         ));
     }
     Ok(())
+}
+
+fn warn_confusables(file: &std::path::Path, warnings: &[(tessera::names::Span, String)]) {
+    for (span, message) in warnings {
+        eprintln!(
+            "{}:{}:{}: warning: {message}",
+            file.display(),
+            span.line + 1,
+            span.start + 1
+        );
+    }
 }
 
 fn check(args: &[String]) -> Result<(), String> {

@@ -155,33 +155,23 @@ fn lex(text: &str, line: usize, column: usize) -> Vec<Vec<Token<'_>>> {
 }
 
 fn interpolations<'a>(s: &'a str, line: usize, at: usize, row: &mut Vec<Token<'a>>) {
-    let bytes = s.as_bytes();
-    let mut i = 2;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 2,
-            b'{' | b'}' if bytes.get(i + 1) == Some(&bytes[i]) => i += 2,
-            b'{' => {
-                let Some(close) = s[i..].find('}') else {
-                    return;
-                };
-                let group = |text, col| Token {
-                    text,
-                    kind: Lex::Symbol,
-                    span: Span {
-                        line,
-                        start: col,
-                        end: col,
-                    },
-                };
-                row.push(group("(", at + i));
-                let inner = &s[i + 1..i + close];
-                row.extend(lex(inner, line, at + i + 1).into_iter().flatten());
-                row.push(group(")", at + i + close));
-                i += close + 1;
-            }
-            _ => i += 1,
-        }
+    let group = |text, col| Token {
+        text,
+        kind: Lex::Symbol,
+        span: Span {
+            line,
+            start: col,
+            end: col,
+        },
+    };
+    for range in source::interpolations(s) {
+        row.push(group("(", at + range.start - 1));
+        row.extend(
+            lex(&s[range.clone()], line, at + range.start)
+                .into_iter()
+                .flatten(),
+        );
+        row.push(group(")", at + range.end));
     }
 }
 
@@ -190,7 +180,7 @@ fn name(t: &Token) -> bool {
 }
 
 fn lower(t: &Token) -> bool {
-    name(t) && !t.text.starts_with(char::is_uppercase) && t.text != "_"
+    name(t) && !t.text.starts_with(char::is_uppercase)
 }
 
 /// How a top-level line starts a block.
@@ -319,11 +309,49 @@ fn constructors<'a>(lines: &[Vec<Token<'a>>]) -> Vec<Token<'a>> {
 
 /// Every declared name in the file with its uses.
 pub fn symbols(source: &str) -> Vec<Symbol> {
-    analyze(source).0
+    analyze(source, None).0
+}
+
+/// Advisory diagnostics: confusable names keep distinct bindings.
+pub fn confusables(source: &str) -> Vec<(Span, String)> {
+    let mut warnings = vec![];
+    analyze(source, Some(&mut warnings));
+    warnings.sort_by_key(|(span, _)| *span);
+    warnings
+}
+
+fn warn_scope(
+    symbols: &[Symbol],
+    nested: &HashMap<Span, Span>,
+    warnings: &mut Vec<(Span, String)>,
+) {
+    let mut seen: HashMap<_, &str> = HashMap::new();
+    // Header shape variables can be recorded after later parameters.
+    let mut ordered: Vec<_> = symbols.iter().collect();
+    ordered.sort_by_key(|s| s.declaration);
+    for s in ordered {
+        let key = (
+            nested.get(&s.declaration),
+            unicode_security::skeleton(&s.name).collect::<String>(),
+        );
+        let first = *seen.entry(key).or_insert(&s.name);
+        if first != s.name {
+            warnings.push((
+                s.declaration,
+                format!(
+                    "'{}' is visually confusable with '{first}' in this scope",
+                    s.name
+                ),
+            ));
+        }
+    }
 }
 
 /// Symbols, and the names the file uses without declaring them.
-fn analyze(source: &str) -> (Vec<Symbol>, HashSet<String>) {
+fn analyze(
+    source: &str,
+    mut warnings: Option<&mut Vec<(Span, String)>>,
+) -> (Vec<Symbol>, HashSet<String>) {
     let toks = lex(source, 0, 0);
     let blocks = blocks(&toks);
     let mut symbols: Vec<Symbol> = vec![];
@@ -367,6 +395,9 @@ fn analyze(source: &str) -> (Vec<Symbol>, HashSet<String>) {
         }
     }
 
+    if let Some(warnings) = warnings.as_deref_mut() {
+        warn_scope(&symbols, &HashMap::new(), warnings);
+    }
     let mut free = HashSet::new();
     for &(block, start, end) in &blocks {
         let line = &toks[start];
@@ -393,6 +424,7 @@ fn analyze(source: &str) -> (Vec<Symbol>, HashSet<String>) {
                 }
             }
             Block::Type => {
+                let first_param = symbols.len();
                 let declared: HashSet<Span> = constructors(lines).iter().map(|t| t.span).collect();
                 let h = after_pub(line) + 1;
                 let mut params: HashMap<&str, usize> = HashMap::new();
@@ -401,6 +433,9 @@ fn analyze(source: &str) -> (Vec<Symbol>, HashSet<String>) {
                         let s = declare(&mut symbols, t, Kind::Shape, false);
                         params.insert(t.text, s);
                     }
+                }
+                if let Some(warnings) = warnings.as_deref_mut() {
+                    warn_scope(&symbols[first_param..], &HashMap::new(), warnings);
                 }
                 let mut past = false;
                 for l in lines {
@@ -423,9 +458,16 @@ fn analyze(source: &str) -> (Vec<Symbol>, HashSet<String>) {
                 } else {
                     Mode::Definition
                 };
-                resolve_in(lines, mode, &globals, &mut symbols, |l, k| {
-                    free.insert(lines[l][k].text.to_owned());
-                });
+                resolve_in(
+                    lines,
+                    mode,
+                    &globals,
+                    &mut symbols,
+                    warnings.as_deref_mut(),
+                    |l, k| {
+                        free.insert(lines[l][k].text.to_owned());
+                    },
+                );
             }
             Block::Import | Block::Other => {}
         }
@@ -450,7 +492,7 @@ fn resolve<'a>(
     symbols: &mut Vec<Symbol>,
     free: impl FnMut(usize, usize),
 ) {
-    resolve_in(lines, Mode::Body, globals, symbols, free);
+    resolve_in(lines, Mode::Body, globals, symbols, None, free);
 }
 
 /// Look up a header name, or declare it as a shape variable when `shapes`.
@@ -477,8 +519,11 @@ fn resolve_in<'a>(
     mode: Mode,
     globals: &HashMap<&'a str, usize>,
     symbols: &mut Vec<Symbol>,
+    warnings: Option<&mut Vec<(Span, String)>>,
     mut free: impl FnMut(usize, usize),
 ) {
+    let first_local = symbols.len();
+    let mut nested_scopes = HashMap::new();
     let mut locals: HashMap<&str, usize> = HashMap::new();
     let head: &[Token] = lines.first().map_or(&[], Vec::as_slice);
     // Where the body starts: (line, token).
@@ -555,8 +600,8 @@ fn resolve_in<'a>(
 
     // `match` subjects in scope: (indentation, indentation of its arms).
     let mut matches: Vec<(usize, Option<usize>)> = vec![];
-    // Arms in scope: (indentation, pattern bindings).
-    let mut arms: Vec<(usize, HashMap<&str, usize>)> = vec![];
+    // Arms in scope: (pattern start, pattern bindings).
+    let mut arms: Vec<(Span, HashMap<&str, usize>)> = vec![];
     for (l, line) in lines.iter().enumerate().skip(body.0) {
         let from = if l == body.0 { body.1 } else { 0 };
         let Some(first) = line.get(from) else {
@@ -568,7 +613,7 @@ fn resolve_in<'a>(
             while matches.last().is_some_and(|&(m, _)| indent <= m) {
                 matches.pop();
             }
-            while arms.last().is_some_and(|(a, _)| indent <= *a) {
+            while arms.last().is_some_and(|(a, _)| indent <= a.start) {
                 arms.pop();
             }
         }
@@ -591,7 +636,7 @@ fn resolve_in<'a>(
                 }
             }
             if pattern > 0 {
-                arms.push((indent, HashMap::new()));
+                arms.push((first.span, HashMap::new()));
             }
         }
         // A property's generators: `for xs : Vec Int n, k : Int`.
@@ -613,13 +658,13 @@ fn resolve_in<'a>(
 
         // Index variables and lambda parameters: (symbol, bracket depth).
         let mut index: Vec<(usize, usize)> = vec![];
-        let mut listing = false;
+        let mut listing = None;
         let mut pending = None;
         // Open brackets: (token, whether names inside are references,
         // whether it indexes the value before it).
         let mut brackets: Vec<(&str, bool, bool)> = vec![];
-        // Depth outside a `(a, b) ↦` parameter list being read.
-        let mut lambda: Option<usize> = None;
+        // Depth outside a `(a, b) ↦` parameter list and its opening span.
+        let mut lambda = None;
         for k in from..line.len() {
             let t = &line[k];
             let prev = k.checked_sub(1).map(|p| &line[p]);
@@ -633,14 +678,14 @@ fn resolve_in<'a>(
                     let indexes = t.text == "["
                         && prev.is_some_and(|p| name(p) || matches!(p.text, ")" | "]"));
                     if t.text == "(" && lambda.is_none() && closes_before_lambda(line, k) {
-                        lambda = Some(brackets.len());
+                        lambda = Some((brackets.len(), t.span));
                     }
                     brackets.push((t.text, !opaque, indexes));
                     continue;
                 }
                 ")" | "]" | "⟩" if t.kind == Lex::Symbol => {
                     brackets.pop();
-                    if lambda == Some(brackets.len()) {
+                    if lambda.is_some_and(|(depth, _)| depth == brackets.len()) {
                         lambda = None;
                     }
                     index.retain(|&(_, depth)| depth <= brackets.len());
@@ -651,34 +696,45 @@ fn resolve_in<'a>(
                     continue;
                 }
                 "∑" => {
-                    listing = true;
+                    listing = Some(t.span);
                     continue;
                 }
-                "," if listing => continue,
+                "," if listing.is_some() => continue,
                 _ => {}
             }
             if !name(t) {
-                listing = false;
+                listing = None;
                 continue;
             }
             let prev = prev.map(|p| p.text);
-            if listing && matches!(prev, Some("∑" | ",")) {
+            if let Some(scope) = listing
+                && matches!(prev, Some("∑" | ","))
+            {
                 let s = declare(symbols, t, Kind::Index, false);
                 index.push((s, brackets.len()));
+                if warnings.is_some() {
+                    nested_scopes.insert(t.span, scope);
+                }
                 continue;
             }
-            listing = false;
-            if let Some(depth) = lambda
+            listing = None;
+            if let Some((depth, scope)) = lambda
                 && brackets.len() == depth + 1
                 && matches!(prev, Some("(" | ","))
             {
                 let s = declare(symbols, t, Kind::Parameter, false);
                 index.push((s, depth));
+                if warnings.is_some() {
+                    nested_scopes.insert(t.span, scope);
+                }
                 continue;
             }
             if next == Some("↦") {
                 let s = declare(symbols, t, Kind::Parameter, false);
                 index.push((s, brackets.len()));
+                if warnings.is_some() {
+                    nested_scopes.insert(t.span, t.span);
+                }
                 continue;
             }
             if brackets.last().is_some_and(|&(_, names, _)| !names) {
@@ -689,14 +745,22 @@ fn resolve_in<'a>(
             }
             if k < pattern && lower(t) && !builtin(t.text) {
                 let s = declare(symbols, t, Kind::Binding, false);
-                if let Some((_, scope)) = arms.last_mut() {
+                if let Some((start, scope)) = arms.last_mut() {
                     scope.insert(t.text, s);
+                    if warnings.is_some() {
+                        nested_scopes.insert(t.span, *start);
+                    }
                 }
                 continue;
             }
             // `x ← …` at the start of a body line declares a binding.
             if k == from && l > 0 && next == Some("←") {
                 let s = declare(symbols, t, Kind::Binding, false);
+                if warnings.is_some()
+                    && let Some((start, _)) = arms.last()
+                {
+                    nested_scopes.insert(t.span, *start);
+                }
                 pending = Some((t.text, s));
                 continue;
             }
@@ -730,6 +794,9 @@ fn resolve_in<'a>(
         if line.iter().skip(from).any(|t| t.text == "match") {
             matches.push((indent, None));
         }
+    }
+    if let Some(warnings) = warnings {
+        warn_scope(&symbols[first_local..], &nested_scopes, warnings);
     }
 }
 
@@ -828,12 +895,6 @@ pub fn at(source: &str, line: usize, col: usize) -> Option<Symbol> {
         .find(|s| s.occurrences().iter().any(|sp| sp.contains(line, col)))
 }
 
-fn identifier(s: &str) -> bool {
-    s.starts_with(char::is_alphabetic)
-        && s.chars()
-            .all(|c| c == '_' || (c.is_alphanumeric() && c != '²'))
-}
-
 /// What a program means, independent of the names it uses.
 fn meaning(source: &str) -> Option<String> {
     let code = crate::source::strip(source).ok()?;
@@ -889,13 +950,14 @@ pub fn rename(
     col: usize,
     new: &str,
 ) -> Result<(Symbol, String), String> {
-    let (all, free) = analyze(source);
+    source::validate(new)?;
+    let (all, free) = analyze(source, None);
     let symbol = all
         .iter()
         .find(|s| s.occurrences().iter().any(|sp| sp.contains(line, col)))
         .cloned()
         .ok_or("no renameable name here")?;
-    if !identifier(new) {
+    if !source::identifier(new) {
         return Err(format!("'{new}' is not a name"));
     }
     if builtin(new) || new == "std" {
@@ -918,20 +980,15 @@ pub fn rename(
             "'{new}' already refers to a name from outside this file"
         ));
     }
-    let mut lines: Vec<String> = source.lines().map(str::to_owned).collect();
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(byte, _)| byte + 1))
+        .collect();
+    let mut out = source.to_owned();
     let mut changes = edits(source, &symbol, new);
     changes.sort_by_key(|c| std::cmp::Reverse(c.0));
     for (sp, text) in &changes {
-        lines[sp.line].replace_range(sp.start..sp.end, text);
-    }
-    let newline = if source.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut out = lines.join(newline);
-    if source.ends_with('\n') {
-        out.push_str(newline);
+        let base = starts[sp.line];
+        out.replace_range(base + sp.start..base + sp.end, text);
     }
     let changed = || {
         format!(

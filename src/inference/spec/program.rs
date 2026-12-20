@@ -77,6 +77,7 @@ impl Library {
             .collect()
     }
     pub fn add(&mut self, name: &str, source: &str) -> Result<(), String> {
+        crate::source::validate(name)?;
         if !crate::parser::helper_name(name)
             || self.stages.iter().any(|s| s.name == name)
             || self.templates.iter().any(|(n, _)| n == name)
@@ -88,6 +89,7 @@ impl Library {
         if self.stages.len() + self.templates.len() >= MAX_HELPERS {
             return Err("synthesis supports up to eight helpers".into());
         }
+        let source = &crate::source::strip(source)?;
         if source.contains("(k, xs)") {
             self.templates.push((name.into(), Template::read(source)?));
             return Ok(());
@@ -130,6 +132,7 @@ impl Library {
 
     /// Control: share identical nodes only, without changing any field path.
     pub fn local(&self, header: &str) -> Result<Synthesis, String> {
+        let header = &crate::source::strip(header)?;
         if super::report_header(header) {
             return self.search(header, true);
         }
@@ -142,6 +145,7 @@ impl Library {
     }
 
     fn search(&self, header: &str, guided: bool) -> Result<Synthesis, String> {
+        let header = &crate::source::strip(header)?;
         if crate::quantile::present(header) {
             if !self.stages.is_empty() || !self.templates.is_empty() || !guided {
                 return Err("rank properties require built-in search".into());

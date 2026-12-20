@@ -10,18 +10,13 @@ struct Parser<'a, 's> {
 
 impl Program {
     pub fn parse(source: &str) -> Result<Self, String> {
+        let source = &crate::source::strip(source)?;
         let mut tokens = vec![];
         for (line, mut rest) in source.lines().enumerate() {
             while !rest.trim_start().is_empty() {
                 rest = rest.trim_start();
-                let n = rest
-                    .find(|c: char| c == '²' || !(c.is_alphanumeric() || c == '_'))
-                    .unwrap_or(rest.len());
-                let (token, tail) = rest.split_at(if n == 0 {
-                    rest.chars().next().unwrap().len_utf8()
-                } else {
-                    n
-                });
+                let n = crate::source::expression_token_len(rest, rest.chars().next().unwrap());
+                let (token, tail) = rest.split_at(n);
                 tokens.push((token, line + 1));
                 rest = tail;
             }
@@ -94,7 +89,7 @@ impl<'a> Parser<'a, '_> {
     }
     fn ident(&mut self) -> Result<&'a str, String> {
         let s = self.peek();
-        if !s.starts_with(char::is_alphabetic) {
+        if !crate::source::identifier(s) {
             return Err(format!("expected name, got '{s}'"));
         }
         self.pos += 1;

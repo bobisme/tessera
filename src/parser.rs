@@ -2,6 +2,7 @@ use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op};
 #[cfg(test)]
 use crate::parse;
+use crate::source::{expression_token_len, identifier, name_start};
 use std::collections::HashMap;
 
 struct Parser<'a> {
@@ -70,15 +71,12 @@ fn lower_with_calls(
             header.push((i + 1, line));
             continue;
         }
-        if !tokens.is_empty() && line.starts_with(char::is_alphabetic) && line.contains('←') {
+        if !tokens.is_empty() && line.starts_with(name_start) && line.contains('←') {
             tokens.push(("", i));
         }
         let mut rest = line.trim_start();
         while let Some(c) = rest.chars().next() {
-            let len = rest
-                .find(|ch: char| ch == '²' || (!ch.is_alphanumeric() && ch != '_'))
-                .unwrap_or(rest.len());
-            let (token, tail) = rest.split_at(if len == 0 { c.len_utf8() } else { len });
+            let (token, tail) = rest.split_at(expression_token_len(rest, c));
             tokens.push((token, i + 1));
             rest = tail.trim_start();
         }
@@ -172,7 +170,7 @@ impl<'a> Parser<'a> {
 
     fn name(&mut self) -> Result<&'a str, String> {
         let (name, line) = self.current();
-        if !name.starts_with(char::is_alphabetic) {
+        if !identifier(name) {
             return Err(format!("line {line}: expected a name, found '{name}'"));
         }
         self.pos += 1;
@@ -428,7 +426,10 @@ impl<'a> Parser<'a> {
                             let mut dims = vec![];
                             loop {
                                 let dim = self.current().0;
-                                if dim != "_" && !dim.starts_with(char::is_alphanumeric) {
+                                if dim != "_"
+                                    && !identifier(dim)
+                                    && !dim.bytes().all(|b| b.is_ascii_digit())
+                                {
                                     return Err(format!("line {line}: expected dimension"));
                                 }
                                 dims.push(dim.to_string());
@@ -851,10 +852,7 @@ impl<'a> Parser<'a> {
 }
 
 pub(crate) fn helper_name(name: &str) -> bool {
-    name.starts_with(char::is_alphabetic)
-        && name
-            .chars()
-            .all(|c| c == '_' || (c.is_alphanumeric() && c != '²'))
+    identifier(name)
         && primitive(name).is_none()
         && !matches!(name, "f" | "xs" | "take" | "keysByCount")
 }

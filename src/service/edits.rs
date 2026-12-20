@@ -9,17 +9,16 @@ pub fn offset(source: &str, pos: &Value) -> Result<usize> {
     let mut start = 0;
     for _ in 0..line {
         let next = source[start..]
-            .find(['\r', '\n'])
+            .find('\n')
             .ok_or_else(|| Error::params("line outside document"))?;
-        start += next;
-        start += if source[start..].starts_with("\r\n") {
-            2
-        } else {
-            1
-        };
+        start += next + 1;
     }
-    for ch in source[start..].chars() {
-        if units == 0 || matches!(ch, '\n' | '\r') {
+    let tail = &source[start..];
+    let line = tail
+        .split_once('\n')
+        .map_or(tail, |(line, _)| line.strip_suffix('\r').unwrap_or(line));
+    for ch in line.chars() {
+        if units == 0 {
             break;
         }
         units = units
