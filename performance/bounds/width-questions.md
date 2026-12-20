@@ -88,3 +88,50 @@ replay are outside those proofs. [Tests](../../tests/bounds_interview.rs)
 check all 247 connected layered layouts through eight readings, compare
 larger instances with interval dynamic programming, and exercise a cut
 with cost 254.
+
+## Missing comparisons
+
+`book.anchored(&set, block)` accepts a larger family. In each layer,
+one reading must be comparable to **every** reading in both neighboring
+layers. Call this reading the anchor. The endpoints need only one side.
+`by_width` continues to require complete layers.
+
+Run `cargo run --release --example sparse_questions`. The
+[example](../../examples/sparse_questions.rs) uses widths `[3,3,3]`.
+
+| Adjacent comparisons | Structure | Optimal worst case |
+|---:|---|---:|
+| 18 | Complete | 6 |
+| 10 | One shared middle anchor | 6 |
+| 10 | Different middle representatives on each side | 7 |
+
+The second graph admits 40 schedules, up from 22 in the complete graph.
+The proof of optimality has two parts:
+
+1. Adding all missing forward comparisons yields a subset of the legal
+   schedules. Its optimal depth is a lower bound for the sparse problem.
+2. Search the anchors using the same ordered tree. All readings before
+   the last low anchor must be low; all readings after the first high
+   anchor must be high. This leaves the same two neighboring layers and
+   the same question budget. Ask the remaining lower readings first.
+   A high answer fixes only its actual upper neighbors. Ask every
+   remaining upper reading.
+
+These bounds agree for arbitrary widths. The recognizer checks distinct
+immediate neighbors, so duplicate edges and long links cannot supply a
+missing comparison. Longer links already follow through intermediate
+anchors. The stored strategy retains the adjacent edges for replay and
+target verification. At 128 layers of width 32 the example needs only
+8,001 of 130,048 possible adjacent comparisons for an exact 70-question
+interview.
+
+The third graph moves `3 → 7` and `3 → 8` to `5 → 7` and `5 → 8` (zero-based
+output indices). In `000 110 111`, each of outputs `1,2,3,4,5,7,8` can
+flip individually. This forces seven questions. The [test](../../tests/bounds_interview.rs)
+checks the flips and solves both graphs by explicit decision trees.
+`anchored` returns `None` here. A missing anchor is a reason to fall
+back; by itself it proves no increase in cost.
+
+Lean checks the subset argument (`completion_lower`), localization
+(`anchored_outside`) and the follow-up rule (`sparse_finish`). Rust
+recognition and the ordered-tree proof boundaries above still apply.

@@ -364,6 +364,58 @@ theorem outside_cut (bit : Nat → Nat → Bool) (width : Nat → Nat) (n cut : 
   · intro h
     exact ordered cut i 0 a h hi (pos cut (by omega)) ha ((reps cut (by omega)).mpr (by omega))
 
+-- Completing missing comparisons restricts the set of schedules.
+-- An interview correct for the sparse order must still distinguish
+-- every schedule of the complete order.
+theorem completion_lower {α : Type} (sparse full : α → α → Prop)
+    (sub : ∀ i j, sparse i j → full i j) (t : Interview α)
+    (identifies : ∀ x y, (∀ i j, sparse i j → x i = true → x j = true) →
+      (∀ i j, sparse i j → y i = true → y j = true) → agrees x t y → x = y)
+    (x y : α → Bool) (vx : ∀ i j, full i j → x i = true → x j = true)
+    (vy : ∀ i j, full i j → y i = true → y j = true)
+    (same : agrees x t y) : x = y :=
+  identifies x y (fun i j e => vx i j (sub i j e))
+    (fun i j e => vy i j (sub i j e)) same
+
+-- Only comparisons touching the chosen representative (index zero)
+-- are needed outside the two layers straddling the cut.
+theorem anchored_outside (bit : Nat → Nat → Bool) (width : Nat → Nat) (n cut : Nat)
+    (hc : cut ≤ n)
+    (up : ∀ i a, i+1 < n → a < width i → bit i a = true → bit (i+1) 0 = true)
+    (down : ∀ i a, i+1 < n → a < width (i+1) → bit i 0 = true → bit (i+1) a = true)
+    (reps : ∀ i, i < n → (bit i 0 = true ↔ cut ≤ i))
+    (i a : Nat) (hi : i < n) (ha : a < width i) :
+    (i+1 < cut → bit i a = false) ∧ (cut < i → bit i a = true) := by
+  constructor
+  · intro h
+    cases e : bit i a with
+    | false => rfl
+    | true =>
+      have := (reps (i+1) (by omega)).mp (up i a (by omega) ha e)
+      omega
+  · intro h
+    cases i with
+    | zero => omega
+    | succ j => exact down j a hi ha ((reps j (by omega)).mpr (by omega))
+
+-- Read the lower side first. An upper reading may be omitted exactly
+-- where an observed high predecessor already fixes it.
+theorem sparse_finish {α β : Type} (edge : α → β → Prop)
+    (a b : α → Bool) (x y : β → Bool)
+    (vx : ∀ i j, edge i j → a i = true → x j = true)
+    (vy : ∀ i j, edge i j → b i = true → y j = true)
+    (lower : ∀ i, a i = b i)
+    (asked : ∀ j, (¬∃ i, edge i j ∧ a i = true) → x j = y j) : x = y := by
+  funext j
+  by_cases h : ∃ i, edge i j ∧ a i = true
+  · obtain ⟨i,e,v⟩ := h
+    rw [vx i j e v, vy i j e ((lower i).symm.trans v)]
+  · exact asked j h
+
+#print axioms completion_lower
+#print axioms anchored_outside
+#print axioms sparse_finish
+
 -- The representative search has n+1 possible cuts. Its fuel plus
 -- the two adjacent widths minus their representatives matches the
 -- intact-layer lower bound. A missing edge layer costs zero.

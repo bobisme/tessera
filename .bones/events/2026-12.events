@@ -2837,3 +2837,7 @@
 1797803474614436	tessera-dni	itc:AQ		item.move	bn-3n4	{"state":"doing"}	blake3:uD17PA2lG01Wh9sdimpDi6RBD303Fuom-lEVKAK221U
 1797803474628074	tessera-dni	itc:AQ		item.assign	bn-3n4	{"action":"assign","agent":"tessera-dni"}	blake3:mgnEt6AWlIFM3Y8p8_wa7atI4cNafQGr-K81RqQxE6Y
 1797803800383554	tessera-dni	itc:AQ		item.move	bn-3n4	{"reason":"Compiled ordered minimax strategies for arbitrary complete layers. Lean checked charging and packing lemmas. All 247 small layouts, 32 interval optimizer comparisons and a 254-bit cost case passed; 71 targeted release tests plus mutation unit test.","state":"done"}	blake3:d23yDwnl7UZ9a_IDq1SjuqFhQT0BQiYnAX7SQz3awZ0
+1797804683673729	tessera-dni	itc:AQ		item.create	bn-1s1	{"kind":"task","title":"Certify optimal ordered interviews across incomplete layers using universal representatives and edge-aware replay"}	blake3:jwtlQIks8RSG-1RSRfw7UtyttuJ47NqiX0ArkYv-f34
+1797804692883180	tessera-dni	itc:AQ		item.move	bn-1s1	{"state":"doing"}	blake3:Sb5w_kI5G8qzTHUp8ju-1MJyIYQvz0AKivLocCvlBoM
+1797804692896537	tessera-dni	itc:AQ		item.assign	bn-1s1	{"action":"assign","agent":"tessera-dni"}	blake3:V9G1zqRyDWl267BKsLwyomi3U86ApJSewl_Iath8AFg
+1797804925249417	tessera-dni	itc:AQ		item.move	bn-1s1	{"reason":"Verified anchored replay for incomplete layers, including 4096 readings. Same-edge-count control raises depth from six to seven. Lean lemmas, 75 targeted release tests, Clippy and example passed.","state":"done"}	blake3:wMBGqTsoVbAIqxLB8ckKY4TbM6bnZ0hpXRjBZN6rYio

@@ -1,7 +1,7 @@
 //! Binary search on a representative chain. Only the two layers next
 //! to its cut can have unknown readings once the cut is located.
 use super::{Choice, Optima, Orders, QuestionBook};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlternatingInterview {
@@ -9,7 +9,10 @@ pub struct AlternatingInterview {
     layers: Layers,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Layers(pub(super) Vec<Vec<(usize, i64)>>);
+pub(super) struct Layers(pub(super) Vec<Vec<(usize, i64)>>, Option<Links>);
+// Only adjacent edges matter: a shared representative already connects
+// every pair separated by at least one intermediate layer.
+type Links = BTreeMap<usize, Vec<usize>>;
 
 impl QuestionBook {
     /// Complete layers with constant adjacent width sums, including chains.
@@ -27,6 +30,14 @@ impl QuestionBook {
 
 impl Layers {
     pub(super) fn extract(set: &Optima<'_>, block: usize) -> Result<Option<Self>, String> {
+        Self::recognize(set, block, false)
+    }
+
+    pub(super) fn recognize(
+        set: &Optima<'_>,
+        block: usize,
+        allow_missing: bool,
+    ) -> Result<Option<Self>, String> {
         let blocks = set.blocks();
         let info = &blocks.get(block).ok_or("unknown decision block")?.info;
         let mut o = Orders::new(set);
@@ -50,6 +61,8 @@ impl Layers {
             .collect();
         let mut layers: Vec<Vec<(usize, i64)>> = vec![];
         let mut seen = 0;
+        let mut level = vec![usize::MAX; o.incoming.len()];
+        let mut complete = true;
         // Count distinct immediate-layer parents. Parallel edges and
         // transitive links cannot compensate for a missing comparison.
         let mut last = vec![None; o.incoming.len()];
@@ -60,6 +73,7 @@ impl Layers {
             let k = layers.len();
             let mut layer = Vec::with_capacity(current.len());
             for &v in &current {
+                level[v] = k;
                 layer.push((
                     v - 1,
                     i64::try_from(o.minimum[v]).map_err(|_| "invalid endpoint")?,
@@ -78,7 +92,10 @@ impl Layers {
                     o.incoming[j] -= 1;
                     if o.incoming[j] == 0 {
                         if parents[j] != current.len() {
-                            return Ok(None);
+                            if !allow_missing {
+                                return Ok(None);
+                            }
+                            complete = false;
                         }
                         ready.push(j);
                     }
@@ -87,7 +104,40 @@ impl Layers {
             seen += current.len();
             layers.push(layer);
         }
-        Ok((seen == vertices.len() && layers.len() >= 2).then_some(Self(layers)))
+        if seen != vertices.len() || layers.len() < 2 {
+            return Ok(None);
+        }
+        if complete {
+            return Ok(Some(Self(layers, None)));
+        }
+        let mut links = Links::new();
+        for (k, layer) in layers.iter().enumerate() {
+            for &(i, _) in layer {
+                let mut next: Vec<_> = o.successors[i + 1]
+                    .iter()
+                    .copied()
+                    .filter(|&v| level[v] == k + 1)
+                    .map(|v| v - 1)
+                    .collect();
+                next.sort_unstable();
+                next.dedup();
+                links.insert(i, next);
+            }
+        }
+        // The same representative must work on both sides. Counts of
+        // parents are from the final topological wave touching each child.
+        for k in 0..layers.len() {
+            let before = if k == 0 { 0 } else { layers[k - 1].len() };
+            let after = layers.get(k + 1).map_or(0, Vec::len);
+            let Some(anchor) = layers[k]
+                .iter()
+                .position(|&(i, _)| parents[i + 1] == before && links[&i].len() == after)
+            else {
+                return Ok(None);
+            };
+            layers[k].swap(0, anchor);
+        }
+        Ok(Some(Self(layers, Some(links))))
     }
 }
 
@@ -141,18 +191,29 @@ impl Layers {
                 Some(false) => l = mid + 1,
             }
         }
-        // If any member of the last low-representative layer is high,
-        // every member of the next layer is already fixed high.
-        let mut forced = false;
-        for layer in &self.0[l.saturating_sub(1)..(l + 1).min(self.0.len())] {
-            if forced {
-                break;
-            }
-            for &(i, low) in &layer[1..] {
+        // A high answer forces just its actual neighbors. Only complete
+        // orders can skip the entire next layer unconditionally.
+        let mut forced = BTreeSet::new();
+        let mut all_high = false;
+        if l > 0 {
+            for &(i, low) in &self.0[l - 1][1..] {
                 let Some(high) = ask(low)? else {
                     return Ok(Some((i, [low, low + 1])));
                 };
-                forced |= high;
+                if high {
+                    if let Some(links) = &self.1 {
+                        forced.extend(links[&i].iter().copied());
+                    } else {
+                        all_high = true;
+                    }
+                }
+            }
+        }
+        if !all_high && let Some(upper) = self.0.get(l) {
+            for &(i, low) in &upper[1..] {
+                if !forced.contains(&i) && ask(low)?.is_none() {
+                    return Ok(Some((i, [low, low + 1])));
+                }
             }
         }
         if given.next().is_some() {

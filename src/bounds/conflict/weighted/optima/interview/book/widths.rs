@@ -44,7 +44,27 @@ impl QuestionBook {
         set: &Optima<'_>,
         block: usize,
     ) -> Result<Option<WidthInterview>, String> {
-        let Some(layers) = Layers::extract(set, block)? else {
+        self.compile_widths(set, block, false)
+    }
+
+    /// Also accept incomplete layers with a representative comparable
+    /// to every reading in both adjacent layers. Missing edges can change
+    /// the follow-ups but preserve the optimal worst-case depth.
+    pub fn anchored(
+        &self,
+        set: &Optima<'_>,
+        block: usize,
+    ) -> Result<Option<WidthInterview>, String> {
+        self.compile_widths(set, block, true)
+    }
+
+    fn compile_widths(
+        &self,
+        set: &Optima<'_>,
+        block: usize,
+        allow_missing: bool,
+    ) -> Result<Option<WidthInterview>, String> {
+        let Some(layers) = Layers::recognize(set, block, allow_missing)? else {
             return Ok(None);
         };
         let mut children = vec![[None; 2]; layers.0.len()];
@@ -115,7 +135,7 @@ impl WidthInterview {
     }
 
     pub fn verify(&self, set: &Optima<'_>, block: usize) -> Result<(), String> {
-        if Layers::extract(set, block)?.as_ref() != Some(&self.layers) {
+        if Layers::recognize(set, block, true)?.as_ref() != Some(&self.layers) {
             return Err("different layer block".into());
         }
         self.check()

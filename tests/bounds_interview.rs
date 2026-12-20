@@ -493,6 +493,20 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
         let mut total = 0;
         for block in 0..set.interview(0).unwrap().blocks.len() {
             let tree = books[0].recursive(&set, block, 1000).unwrap().unwrap();
+            if let Some(plan) = books[0].anchored(&set, block).unwrap() {
+                plan.verify(&set, block).unwrap();
+                assert_eq!(plan.depth(), tree.depth());
+                let mut paths = std::collections::BTreeSet::new();
+                for row in &rows {
+                    let mut answers = vec![];
+                    while let Some((i, v)) = plan.next(&answers).unwrap() {
+                        answers.push(v[(row >> i) & 1]);
+                        assert!(answers.len() <= plan.depth());
+                    }
+                    paths.insert(answers);
+                }
+                assert_eq!(paths.len() as u128, tree.schedules());
+            }
             let compact = QuestionBook::default()
                 .with_conditional_bounds()
                 .recursive(&set, block, 1000)
@@ -540,6 +554,170 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
     }
     assert!(hits.iter().all(|&n| n > 0));
     assert!(hits[2] >= hits[0] && hits[2] >= hits[1]);
+}
+
+#[test]
+fn moving_one_anchor_raises_the_optimum() {
+    let book = QuestionBook::default();
+    for center in [3, 5] {
+        let edges = [
+            (0, 3),
+            (0, 4),
+            (0, 5),
+            (1, 3),
+            (2, 3),
+            (3, 6),
+            (4, 6),
+            (5, 6),
+            (center, 7),
+            (center, 8),
+        ];
+        let p = binary(9, &edges);
+        let set = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        let rows: Vec<_> = (0usize..512)
+            .filter(|r| edges.iter().all(|&(i, j)| r >> i & 1 <= r >> j & 1))
+            .collect();
+        let exact = depth(&rows, 9, &mut BTreeMap::new());
+        let fast = book.anchored(&set, 0).unwrap();
+        if center == 3 {
+            let plan = fast.unwrap();
+            assert_eq!((rows.len(), exact, plan.depth()), (40, 6, 6));
+            let mut traces = std::collections::BTreeSet::new();
+            for row in rows {
+                let mut answers = vec![];
+                while let Some((i, v)) = plan.next(&answers).unwrap() {
+                    answers.push(v[(row >> i) & 1]);
+                }
+                assert!(answers.len() <= exact);
+                assert!(traces.insert(answers));
+            }
+        } else {
+            assert!(fast.is_none());
+            assert_eq!(exact, 7);
+            let witness = [0, 0, 0, 1, 1, 0, 1, 1, 1];
+            assert!(set.changes_for(&witness).is_some());
+            for i in [1, 2, 3, 4, 5, 7, 8] {
+                let mut neighbor = witness;
+                neighbor[i] ^= 1;
+                assert!(set.changes_for(&neighbor).is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn anchors_must_cover_both_sides() {
+    let book = QuestionBook::default();
+    // Every adjacent pair has representatives, but the middle layer
+    // needs different ones for the two interfaces.
+    let edges = [
+        (0, 2),
+        (0, 3),
+        (1, 2),
+        (2, 4),
+        (3, 4),
+        (3, 5),
+        (0, 2),
+        (0, 5),
+    ];
+    let p = binary(6, &edges);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    assert!(book.anchored(&set, 0).unwrap().is_none());
+    let mut valid = edges.to_vec();
+    valid.push((2, 5));
+    let p = binary(6, &valid);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let plan = book.anchored(&set, 0).unwrap().unwrap();
+    assert!(book.by_width(&set, 0).unwrap().is_none());
+    assert_eq!(plan.depth(), 4);
+}
+
+#[test]
+fn missing_comparisons_change_the_followups() {
+    let book = QuestionBook::default();
+    let edges = [(0, 3), (0, 4), (0, 5), (1, 3), (2, 3)];
+    let p = binary(6, &edges);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let plan = book.anchored(&set, 0).unwrap().unwrap();
+    let mut extra = edges.to_vec();
+    extra.push((1, 4));
+    let other = binary(6, &extra);
+    let changed = other
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&other, &[0], &[])
+        .unwrap()
+        .unwrap();
+    assert!(plan.verify(&changed, 0).is_err());
+    let revised = book.anchored(&changed, 0).unwrap().unwrap();
+    for (strategy, s, target) in [(&plan, &set, 6), (&revised, &changed, 5)] {
+        let y = [0, 1, 0, 1, 1, 0];
+        let mut answers = vec![];
+        let mut remaining = s.clone();
+        while let Some((i, v)) = strategy.next(&answers).unwrap() {
+            assert_eq!(v, [0, 1]);
+            for bit in v {
+                assert!(remaining.select(Choice::Output(i), bit.into()).is_ok());
+            }
+            answers.push(y[i]);
+            remaining = remaining.select(Choice::Output(i), y[i].into()).unwrap();
+        }
+        assert!(remaining.question().is_none());
+        assert_eq!(answers.len(), target);
+    }
+}
+
+#[test]
+fn sparse_anchors_beyond_word_size() {
+    let mut edges = vec![];
+    let width = 32;
+    let layers = 128;
+    for k in 1..layers {
+        let a = k * width - 1;
+        let b = a + width;
+        for j in 0..width {
+            edges.push((a - j, b));
+            edges.push((a, b - j));
+        }
+    }
+    let p = binary(width * layers, &edges);
+    let set = p
+        .weighted_repair(&[-1], &[])
+        .unwrap()
+        .optima(&p, &[-1], &[])
+        .unwrap()
+        .unwrap();
+    let book = QuestionBook::default();
+    let plan = book.anchored(&set, 0).unwrap().unwrap();
+    plan.verify(&set, 0).unwrap();
+    assert_eq!(plan.depth(), 70);
+    assert!(book.by_width(&set, 0).unwrap().is_none());
+    let mut answers = vec![];
+    while let Some((i, v)) = plan.next(&answers).unwrap() {
+        assert_eq!(v, [-1, 0]);
+        answers.push(v[usize::from(i >= width)]);
+    }
+    assert!(answers.len() <= plan.depth());
 }
 
 #[test]
