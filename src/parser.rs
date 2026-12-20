@@ -71,6 +71,7 @@ struct Parser<'a> {
     hosts: Option<&'a BTreeMap<String, HostOp>>,
     linked_types: Option<&'a LinkedTypes>,
     test: Option<testing::Lowering<'a>>,
+    integration_calls_left: Option<usize>,
 }
 
 pub(crate) struct Call<'a> {
@@ -149,6 +150,7 @@ pub(crate) fn lower_scalars(
     arity: usize,
     hosts: Option<&BTreeMap<String, HostOp>>,
     linked: &LinkedTypes,
+    integration: bool,
 ) -> Result<(Graph, Vec<ScalarOp>), String> {
     let (mut parser, header) = tokens(source, true, None, Some(arity))?;
     if !header.is_empty() {
@@ -156,6 +158,10 @@ pub(crate) fn lower_scalars(
     }
     parser.hosts = hosts;
     parser.linked_types = Some(linked);
+    if integration {
+        parser.check_test_token_budget()?;
+        parser.integration_calls_left = Some(crate::testing::MAX_NODES);
+    }
     parser.program()?;
     Ok((parser.graph, parser.scalar_ops))
 }
@@ -282,6 +288,7 @@ fn tokens(
         hosts: None,
         linked_types: None,
         test: None,
+        integration_calls_left: None,
     };
     Ok((parser, header))
 }
@@ -689,7 +696,9 @@ impl<'a> Parser<'a> {
     }
 
     fn push_at(&mut self, input: Operand, op: Op, span: SourceSpan) -> Result<Operand, String> {
-        if self.test.is_some() && self.graph.nodes.len() >= crate::testing::MAX_NODES {
+        if (self.test.is_some() || self.integration_calls_left.is_some())
+            && self.graph.nodes.len() >= crate::testing::MAX_NODES
+        {
             return Err(format!(
                 "line {}: test graph exceeds its node budget",
                 span.line
@@ -1529,6 +1538,12 @@ impl<'a> Parser<'a> {
                 ));
             }
         }
+        if let Some(left) = &mut self.integration_calls_left {
+            *left = left
+                .checked_sub(1)
+                .filter(|_| self.active.len() < 64)
+                .ok_or_else(|| format!("line {line}: integration test exceeds its call budget"))?;
+        }
         let function = if !multiple && let Some(&param) = self.functional.get(name) {
             self.expect("(")?;
             let actual = self.name()?;
@@ -1794,6 +1809,10 @@ impl<'a> Parser<'a> {
         } else if !params.is_empty() {
             return Err("entry must take one vector".into());
         }
+        if self.integration_calls_left.is_some() {
+            self.integration_body()?;
+            return self.end();
+        }
         let first = if self.current().0 == "⟨" {
             self.tokens.get(self.pos + 3).map_or("", |t| t.0)
         } else {
@@ -1993,6 +2012,29 @@ impl<'a> Parser<'a> {
         if !flat {
             self.graph.output_layout = Some(layout);
         }
+        Ok(())
+    }
+
+    fn integration_body(&mut self) -> Result<(), String> {
+        let mut last_assertion = None;
+        while !self.current().0.is_empty() {
+            let span = self.token_span(self.pos);
+            if self.eat("assert") {
+                let condition = self.pipeline()?;
+                let condition = self.scalar_value(condition, &span)?;
+                last_assertion =
+                    Some(self.scalar(condition, ScalarOp::Unary(Unary::Assert), span)?);
+            } else if self.binding_head() {
+                self.binding()?;
+            } else {
+                return Err(format!("line {}: expected a binding or assert", span.line));
+            }
+        }
+        let assertion =
+            last_assertion.ok_or("an integration test must contain an explicit assertion")?;
+        self.graph
+            .outputs
+            .push(("result".into(), assertion.slot(1)?));
         Ok(())
     }
 

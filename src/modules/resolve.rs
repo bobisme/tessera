@@ -115,6 +115,14 @@ pub struct NativeSuite {
     pub cases: Vec<TestCase>,
 }
 
+pub struct IntegrationSuite(pub(crate) NativeSuite);
+
+impl IntegrationSuite {
+    pub fn cases(&self) -> &[TestCase] {
+        &self.0.cases
+    }
+}
+
 pub(super) fn location(file: &Path, at: &Fragment) -> String {
     format!("{}:{}:{}", file.display(), at.line + 1, at.start + 1)
 }
@@ -396,7 +404,7 @@ impl Project {
         let root = workspace.root.clone();
         let src = &workspace.packages[&root].source;
         let mut modules = BTreeMap::new();
-        inventory(&root, src, src, &mut modules)?;
+        inventory(&root, src, src, &mut modules, None)?;
         let mut project = Self {
             workspace,
             files: BTreeMap::new(),
@@ -415,6 +423,16 @@ impl Project {
         Self::tests_from_overlays(path.as_ref(), BTreeMap::new())
     }
 
+    /// Discover only the selected package's external integration suite.
+    pub fn discover_integration_tests(path: impl AsRef<Path>) -> Result<IntegrationSuite, String> {
+        let workspace = Workspace::discover_for_tests(path.as_ref())?;
+        if workspace.packages[&workspace.root].version.is_none() {
+            return Err("integration tests require a package with tessera.toml".into());
+        }
+        Self::native_suite_in_workspace(workspace, BTreeMap::new(), false, true)
+            .map(IntegrationSuite)
+    }
+
     /// Use canonical editor buffers for both declarations and imported helpers.
     pub fn tests_from_overlays(
         path: &Path,
@@ -428,24 +446,54 @@ impl Project {
         overlays: BTreeMap<PathBuf, String>,
         keep_sources: bool,
     ) -> Result<NativeSuite, String> {
+        Self::native_suite_in_workspace(workspace, overlays, keep_sources, false)
+    }
+
+    fn native_suite_in_workspace(
+        workspace: Workspace,
+        overlays: BTreeMap<PathBuf, String>,
+        keep_sources: bool,
+        integration: bool,
+    ) -> Result<NativeSuite, String> {
         let root = workspace.root.clone();
         let package = &workspace.packages[&root];
         let mut modules = BTreeMap::new();
         let mut external = BTreeMap::new();
         if package.version.is_some() {
-            inventory(&root, &package.source, &package.source, &mut modules)?;
-            let tests = root.join("tests");
-            if tests.symlink_metadata().is_ok_and(|meta| meta.is_symlink()) {
-                return Err(format!(
-                    "{}: tests must be an ordinary directory",
-                    tests.display()
-                ));
+            if !integration {
+                inventory(&root, &package.source, &package.source, &mut modules, None)?;
             }
-            if tests
+            let tests = root.join("tests");
+            let integration_dir = tests.join("integration");
+            let external_dir = if integration {
+                &integration_dir
+            } else {
+                &tests
+            };
+            for dir in std::iter::once(&tests).chain(integration.then_some(&integration_dir)) {
+                if dir.symlink_metadata().is_ok_and(|meta| meta.is_symlink()) {
+                    return Err(format!(
+                        "{}: tests must be an ordinary directory",
+                        dir.display()
+                    ));
+                }
+            }
+            let contains_suites = external_dir
                 .try_exists()
-                .map_err(|e| format!("{}: {e}", tests.display()))?
-            {
-                inventory(&root, &tests, &tests, &mut external)?;
+                .map_err(|e| format!("{}: {e}", external_dir.display()))?;
+            let manifest = integration_dir.join("tessera.toml");
+            let nested_package = integration
+                && manifest
+                    .try_exists()
+                    .map_err(|e| format!("{}: {e}", manifest.display()))?;
+            if contains_suites && !nested_package {
+                inventory(
+                    &root,
+                    &tests,
+                    external_dir,
+                    &mut external,
+                    (!integration).then_some(integration_dir.as_path()),
+                )?;
             }
         } else {
             modules.insert(
@@ -1068,6 +1116,7 @@ fn inventory(
     src: &Path,
     dir: &Path,
     modules: &mut BTreeMap<PathBuf, PathBuf>,
+    excluded: Option<&Path>,
 ) -> Result<(), String> {
     let error = |e: std::io::Error| format!("{}: {e}", dir.display());
     let mut entries = fs::read_dir(dir)
@@ -1077,6 +1126,9 @@ fn inventory(
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
         let path = entry.path();
+        if excluded == Some(path.as_path()) {
+            continue;
+        }
         if path.is_dir() {
             if entry.file_type().map_err(error)?.is_symlink() {
                 return Err(format!(
@@ -1085,7 +1137,7 @@ fn inventory(
                 ));
             }
             if !path.join("tessera.toml").try_exists().map_err(error)? {
-                inventory(root, src, &path, modules)?;
+                inventory(root, src, &path, modules, excluded)?;
             }
         } else if path.extension().is_some_and(|s| s == "tes") {
             let key = logical_name(path.strip_prefix(src).unwrap())?;

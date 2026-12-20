@@ -384,6 +384,7 @@ pub(super) fn input(kind: Kind, word: &str) -> Result<Scalar, String> {
 pub(crate) enum Unary {
     Neg,
     Not,
+    Assert,
     ToInt,
     ToByte,
     ToRange(i64, i64),
@@ -399,6 +400,8 @@ impl Unary {
             (Self::Neg, Real(x)) => Ok(Real(-x)),
             (Self::Neg, F32(x)) => Ok(F32(-x)),
             (Self::Not, Bool(x)) => Ok(Bool(!x)),
+            (Self::Assert, Bool(true)) => Ok(Unit),
+            (Self::Assert, Bool(false)) => Err("assertion was false".into()),
             (Self::ToInt, Int(x)) => Ok(Int(x)),
             (Self::ToInt, Real(x)) => float_to_int(x).map(Int),
             (Self::ToInt, F32(x)) => float_to_int(f64::from(x)).map(Int),

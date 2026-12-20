@@ -68,7 +68,17 @@ accepts its own inferred extent. A helper can use its own input dimensions in
 `reshape`; `--dims` supplies entry axes only.
 
 `type` and `plan` show inferred dimensions and remaining guards.
-`exports --expanded` also shows them for public definitions. See
+`plan` also shows the resolved helper, ordered argument and result slots,
+invocation location, enclosing call, and any CPU forward reuse. Two
+eligible calls to the same definition with the same ordered slots and
+inferred shapes reuse the earlier forward values. Aliases of an import
+refer to the same definition; functions from different modules stay
+distinct. Arguments still evaluate in source order, and unused strict
+bindings can still fail. `inspect` runs each expansion as a reference.
+The CPU reverse pass retains separate contributions in the original
+order, including when a parameter appears in more than one argument.
+
+`exports --expanded` also shows dimensions and guards for public definitions. See
 [helper specialization and limits](TYPES.md#typed-array-helpers) for the
 supported call boundary.
 

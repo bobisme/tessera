@@ -1,0 +1,6 @@
+score : Matrix Real 2 2 → ⟨loss: Real ∥ gradient: Matrix Real 2 2⟩
+score(x) ←
+  left ← x × (x → transpose) + x
+  right ← x × (x → transpose) + x
+  loss ← sum (left + right)
+  ⟨loss: loss ∥ gradient: grad(loss,x)⟩

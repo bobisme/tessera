@@ -1,15 +1,27 @@
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 use tessera::{
-    modules::{Project, TestCaseId, TestDeclarationId, TestRowId, doc_tests::ResultKind},
-    testing::{MutationStatus, Status},
+    modules::{
+        EffectGrants, Project, TestCase, TestCaseId, TestDeclarationId, TestRowId,
+        doc_tests::ResultKind,
+    },
+    testing::{MutationStatus, Report, Status},
 };
 
-pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --mutate [PATH] [--json]\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]";
+pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --integration [PATH] [--json] (--list | --grants FILE)\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --mutate [PATH] [--json]\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IntegrationConfiguration {
+    grants: EffectGrants,
+    #[serde(default)]
+    files: BTreeMap<String, String>,
+}
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if args.iter().any(|arg| arg == "--coverage") {
@@ -26,6 +38,8 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut publish = None;
     let mut grant = None;
     let mut source_links = false;
+    let mut integration = false;
+    let mut integration_grants = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -57,14 +71,52 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                         .ok_or("expected a u64 property seed after --seed")?,
                 );
             }
-            "--integration" => {
-                return Err("this runtime has no granted integration test providers".into());
+            "--integration" if !integration => integration = true,
+            "--grants" if integration_grants.is_none() => {
+                integration_grants = Some(
+                    args.next()
+                        .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                        .ok_or("expected a TOML file after --grants")?,
+                );
             }
             value if !value.starts_with('-') && path.is_none() => path = Some(value),
             _ => return Err(format!("usage: {USAGE}")),
         }
     }
     let path = path.unwrap_or(".");
+    if integration {
+        if ci
+            || spec
+            || doc
+            || mutate
+            || prove
+            || required_proof.is_some()
+            || only.is_some()
+            || publish.is_some()
+            || grant.is_some()
+            || source_links
+            || seed.is_some()
+            || (list && integration_grants.is_some())
+        {
+            return Err(format!("usage: {USAGE}"));
+        }
+        if list {
+            return print_list(Project::discover_integration_tests(path)?.cases(), json);
+        }
+        let file = integration_grants.ok_or("integration test execution requires --grants FILE")?;
+        let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let config: IntegrationConfiguration = toml::from_str(&text).map_err(|e| {
+            format!(
+                "{file}: invalid integration provider configuration: {}",
+                e.message()
+            )
+        })?;
+        let suite = Project::discover_integration_tests(path)?;
+        return print_report(&suite.run(&config.grants, &config.files), json);
+    }
+    if integration_grants.is_some() {
+        return Err(format!("usage: {USAGE}"));
+    }
     if ci {
         if list
             || spec
@@ -126,24 +178,31 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     let suite = Project::discover_tests(path)?;
     if list {
-        if json {
-            let ids: Vec<_> = suite.cases.iter().map(|case| &case.id).collect();
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&ids).map_err(|e| e.to_string())?
-            );
-        } else {
-            for case in &suite.cases {
-                println!("{}", identity(&case.id));
-            }
-        }
-        return Ok(ExitCode::SUCCESS);
+        return print_list(&suite.cases, json);
     }
-    let report = suite.run_seeded(seed.unwrap_or(0));
+    print_report(&suite.run_seeded(seed.unwrap_or(0)), json)
+}
+
+fn print_list(cases: &[TestCase], json: bool) -> Result<ExitCode, String> {
+    if json {
+        let ids: Vec<_> = cases.iter().map(|case| &case.id).collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&ids).map_err(|e| e.to_string())?
+        );
+    } else {
+        for case in cases {
+            println!("{}", identity(&case.id));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_report(report: &Report, json: bool) -> Result<ExitCode, String> {
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            serde_json::to_string_pretty(report).map_err(|e| e.to_string())?
         );
     } else {
         for case in &report.cases {
@@ -163,15 +222,19 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             }
         }
         println!(
-            "unit: {} passed; {} failed; {} unsupported; {} inconclusive",
-            report.passed, report.failed, report.unsupported, report.inconclusive
+            "{}: {} passed; {} failed; {} unsupported; {} inconclusive",
+            report.suite, report.passed, report.failed, report.unsupported, report.inconclusive
         );
     }
-    Ok(if report.failed == 0 && report.inconclusive == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    let incomplete =
+        report.suite == "integration" && (report.unsupported != 0 || report.passed == 0);
+    Ok(
+        if !incomplete && report.failed == 0 && report.inconclusive == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
 fn run_mutations(path: &str, json: bool) -> Result<ExitCode, String> {

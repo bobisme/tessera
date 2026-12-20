@@ -92,6 +92,7 @@ struct Step {
     origin: Option<crate::SourceSpan>,
     call: Option<crate::SourceSpan>,
     reshape_axes: Vec<(String, calls::Extent)>,
+    shared_forward: Option<usize>,
 }
 impl Step {
     fn reshape_shape<T: Element>(
@@ -172,7 +173,7 @@ pub(super) struct Plan {
     structured: bool,
     signature: Option<crate::SourceSpan>,
     guards: BTreeMap<usize, Vec<calls::Guard>>,
-    call_bindings: Vec<Vec<String>>,
+    calls: Vec<calls::Invocation>,
 }
 pub(crate) fn recognized(source: &str) -> bool {
     types::signature(source).is_some_and(|(line, _, sig)| {
@@ -590,8 +591,11 @@ impl Plan {
         let mut differentiated = vec![false];
         let mut guards = BTreeMap::<usize, Vec<calls::Guard>>::new();
         let mut refined = BTreeMap::new();
-        let mut call_bindings = vec![];
+        let mut invocations: Vec<calls::Invocation> = vec![];
+        let mut completed = BTreeMap::new();
+        let mut guard_count = 0;
         let mut frames = vec![];
+        let mut active_calls = vec![];
         let mut events = calls.into_iter().peekable();
         for (index, node) in graph.nodes.iter().map(Some).chain([None]).enumerate() {
             while events.peek().is_some_and(|(at, _)| *at == index) {
@@ -600,25 +604,55 @@ impl Plan {
                     guards: guards.entry(index).or_default(),
                     refined: &mut refined,
                 };
+                let previous_guards = facts.guards.len();
                 match events.next().unwrap().1 {
                     ArrayCallEvent::Enter { name, site, args } => {
+                        let operands = args
+                            .iter()
+                            .map(|(slot, _)| (*slot, facts.slots[*slot].clone()))
+                            .collect();
                         let frame = calls::Frame::enter(
                             (name, &signatures[name]),
-                            site,
+                            site.clone(),
                             &frames,
                             args,
                             &parameters[name],
                             &inputs[0],
                             &mut facts,
                         )?;
-                        call_bindings.push(frame.bindings(facts.slots));
+                        let parent = active_calls.last().copied();
+                        active_calls.push(invocations.len());
+                        invocations.push(calls::Invocation {
+                            name: name.into(),
+                            declaration: signatures[name].site.clone(),
+                            site,
+                            parent,
+                            operands,
+                            bindings: frame.bindings(facts.slots),
+                            start: index,
+                            guard_count,
+                            result: None,
+                            shared: None,
+                        });
                         frames.push(frame);
                     }
-                    ArrayCallEvent::Return(result) => frames
-                        .pop()
-                        .unwrap()
-                        .finish(&result, &inputs[0], &mut facts)?,
+                    ArrayCallEvent::Return(result) => {
+                        frames
+                            .pop()
+                            .unwrap()
+                            .finish(&result, &inputs[0], &mut facts)?;
+                        let current = active_calls.pop().unwrap();
+                        calls::Invocation::finish(
+                            &mut invocations,
+                            current,
+                            result,
+                            &mut steps,
+                            &mut completed,
+                            guard_count + facts.guards.len() - previous_guards,
+                        );
+                    }
                 }
+                guard_count += facts.guards.len() - previous_guards;
             }
             let Some(node) = node else { break };
             let mut op = match node.op {
@@ -690,6 +724,7 @@ impl Plan {
                     .or_else(|| graph.span(node.line)),
                 call: node.call_span.clone(),
                 reshape_axes,
+                shared_forward: None,
             });
             let rule = steps.last().unwrap().rule();
             differentiated.push(
@@ -751,7 +786,7 @@ impl Plan {
                 structured,
                 signature: Some(entry_site),
                 guards,
-                call_bindings,
+                calls: invocations,
             },
         ))
     }
@@ -809,6 +844,14 @@ impl Plan {
     }
 
     pub fn describe(&self, plan: bool) -> String {
+        self.describe_linked(plan, None)
+    }
+
+    pub(super) fn describe_linked(
+        &self,
+        plan: bool,
+        linked: Option<&crate::modules::Linked>,
+    ) -> String {
         let real = self.inputs[0].real;
         let label = |d: &Shape| self.inputs[0].label_shape(d);
         let mut text = format!(
@@ -878,6 +921,9 @@ impl Plan {
                 label(&self.slots[i + 1])
             )
             .unwrap();
+            if plan && let Some(slot) = s.shared_forward {
+                write!(text, " (CPU forward reuses %{slot})").unwrap();
+            }
         }
         for (index, checks) in &self.guards {
             for check in checks {
@@ -893,13 +939,19 @@ impl Plan {
         for binding in self.inferred_call_bindings() {
             write!(text, "\n  {binding}").unwrap();
         }
+        if plan {
+            for (index, call) in self.calls.iter().enumerate() {
+                call.describe(&mut text, index, linked);
+            }
+        }
         text
     }
 
     fn inferred_call_bindings(&self) -> impl Iterator<Item = String> {
-        self.call_bindings
+        self.calls
             .iter()
             .enumerate()
+            .map(|(index, call)| (index, &call.bindings))
             .filter(|(_, dims)| !dims.is_empty())
             .map(|(index, dims)| format!("call {}: {}", index + 1, dims.join(", ")))
     }
@@ -974,6 +1026,10 @@ impl Plan {
             let extent = |slot: usize, axis: usize| slots[slot].shape[axis];
             self.check_guards(index, &extent)?;
             let Some(step) = step else { break };
+            if fast && let Some(slot) = step.shared_forward {
+                slots.push(slots[slot].clone());
+                continue;
+            }
             let x = &slots[step.src];
             let result = match &step.op {
                 Grad(loss) => {
@@ -1094,6 +1150,10 @@ impl Plan {
                 for check in checks {
                     check.rust(&mut code);
                 }
+            }
+            if fast && let Some(slot) = s.shared_forward {
+                writeln!(code, "let v{}=v{slot}.clone();", i + 1).unwrap();
+                continue;
             }
             let x = format!("v{}", s.src);
             let expr = match &s.op {

@@ -4,6 +4,7 @@ pub mod collection;
 pub mod coverage;
 pub mod events;
 pub mod export;
+pub mod output;
 pub mod query;
 
 #[derive(Clone, Copy)]

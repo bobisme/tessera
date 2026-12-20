@@ -826,13 +826,58 @@ and returns a nonzero exit status. Other generator shapes are unsupported.
 See [generation and replay](notes/language/systems.md#generation-and-evidence)
 for the bounds and how to save a counterexample with `--public`.
 The pure runner accepts unannotated numeric helpers and supported integer
-vector signatures. Typed scalar and ranked array entries, host grants and
-simulation are unavailable in this runner.
+vector signatures. Typed scalar and ranked array entries and simulation
+are unavailable in this runner.
 
 Ordinary checks, runs, and builds omit test declarations and never load
 external suites. Listing validates declaration structure and resolves module
 references. It does not type-check or execute assertions, compare values,
 or generate property inputs.
+
+### Run integration tests with provider grants
+
+Put provider-backed cases in a package's `tests/integration/` directory.
+These files are excluded from the default, CI, mutation, and coverage suites.
+They use the same public package and dependency imports as other external
+tests. Run them explicitly:
+
+```sh
+tessera test --integration --list PATH
+tessera test --integration PATH --grants FILE.toml --json
+```
+
+Execution requires an explicit grant file. Listing needs no grant file
+and does not execute cases. An example grant file:
+
+```toml
+[grants]
+reads = ["settings"]
+writes = ["output"]
+stdout = true
+
+[files]
+settings = "sample text"
+```
+
+Each named test and each table row gets fresh virtual files and an empty
+captured stdout stream. File names are exact keys, including `./` if
+present. Language code cannot read OS files or write to process stdout.
+`[files]` seeds the virtual filesystem and does not grant access, and
+omitted rights in `[grants]` deny access. The package and any reachable
+dependency `[grants]` tables can only narrow the launcher grants. A denied
+bare call fails the case; `tryReadText`, `tryWriteText`, `tryRename`, and
+`tryPrint` return `Err(Denied)` as a value, so a test can check that `isOk`
+returns `false`. Rename requires write permission on both keys.
+
+An integration run exits unsuccessfully if no case passes or if any case
+fails, is unsupported or is inconclusive.
+The integration runner uses the ordered scalar interpreter. Named cases
+use local bindings and `assert` with a `Bool` condition. A failed assertion
+stops that case before later operations; other cases continue. Helpers
+cannot have type signatures or contracts. The runner does not support
+integration properties, `std.test` intrinsics, nominal constructors,
+ranked array programs, OS providers, or named simulation worlds. See the
+[runnable fixture](tests/fixtures/native-integration/).
 
 ### Check whether tests catch a mutation
 

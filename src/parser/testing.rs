@@ -41,20 +41,7 @@ pub(crate) fn lower_test(
     if !header.is_empty() {
         return Err("unexpected test program header".into());
     }
-    if parser.tokens.len() > 4 * crate::testing::MAX_NODES {
-        return Err("test program exceeds its token budget".into());
-    }
-    let mut depth = 0usize;
-    for &(text, line) in &parser.tokens {
-        match text {
-            "(" | "[" | "⟨" => depth += 1,
-            ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        if depth > 64 {
-            return Err(format!("line {line}: test expression nesting exceeds 64"));
-        }
-    }
+    parser.check_test_token_budget()?;
     let mut functions = HashMap::new();
     loop {
         let name = parser.name()?;
@@ -171,6 +158,24 @@ impl<'a> Parser<'a> {
             .as_mut()
             .map(std::mem::take)
             .unwrap_or_default()
+    }
+
+    pub(super) fn check_test_token_budget(&self) -> Result<(), String> {
+        if self.tokens.len() > 4 * crate::testing::MAX_NODES {
+            return Err("test program exceeds its token budget".into());
+        }
+        let mut depth = 0usize;
+        for &(text, line) in &self.tokens {
+            match text {
+                "(" | "[" | "⟨" => depth += 1,
+                ")" | "]" | "⟩" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if depth > 64 {
+                return Err(format!("line {line}: test expression nesting exceeds 64"));
+            }
+        }
+        Ok(())
     }
 
     fn test_list<T>(

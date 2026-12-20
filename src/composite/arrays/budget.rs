@@ -2,6 +2,7 @@ use super::*;
 use crate::memory::{Budget, Domain, Lease};
 
 /// Keep the payload and its lease together. Views share both owners.
+#[derive(Clone)]
 struct Slot<T> {
     tensor: Tensor<T>,
     lease: Lease,
@@ -142,6 +143,10 @@ impl Plan {
             let extent = |slot: usize, axis: usize| slots[slot].tensor.shape[axis];
             self.check_guards(index, &extent)?;
             let Some(step) = step else { break };
+            if let Some(slot) = step.shared_forward {
+                slots.push(slots[slot].clone());
+                continue;
+            }
             let src = &slots[step.src];
             let x = &src.tensor;
             let next = (|| -> Result<Slot<T>, ExecutionFailure> {

@@ -1,0 +1,11 @@
+[package]
+name = "integration_fixture"
+version = "1.0.0"
+
+[dependencies]
+worker = { path = "worker" }
+
+[grants]
+reads = ["seed", "scratch", "host.txt", "read-only"]
+writes = ["seed", "scratch"]
+stdout = true

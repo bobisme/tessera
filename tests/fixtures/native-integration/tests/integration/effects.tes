@@ -1,0 +1,33 @@
+use package (get)
+use worker (store)
+use std.fs (writeText, readText, tryReadText, tryRename)
+use std.io (tryPrint)
+
+test "write and read through explicit virtual grants"
+  _ ← writeText("seed", "changed")
+  _ ← writeText("scratch", "case-local")
+  assert readText("seed") = "changed"
+  assert readText("scratch") = "case-local"
+  assert isOk(tryPrint("captured output"))
+
+test "each case starts with only its original fixtures"
+  assert readText("seed") = "original"
+  assert not(isOk(tryReadText("scratch")))
+  assert not(isOk(tryReadText("host.txt")))
+  assert not(isOk(tryReadText("./seed")))
+
+test "reachable dependency restrictions still deny writes"
+  assert not(isOk(store("seed")))
+  assert readText("seed") = "original"
+
+test "rename requires write grants on both keys"
+  assert not(isOk(tryRename("seed", "read-only")))
+  assert not(isOk(tryRename("read-only", "scratch")))
+  assert readText("read-only") = "leave unchanged"
+  assert not(isOk(tryReadText("scratch")))
+  assert isOk(tryRename("seed", "scratch"))
+  assert readText("scratch") = "original"
+  assert not(isOk(tryReadText("seed")))
+
+test get
+  "seed fixture": "seed" ⇒ ioTextOk("original")

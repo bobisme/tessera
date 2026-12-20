@@ -103,6 +103,24 @@ fields. A sensitive or unknown view is withheld as a whole; the caller can
 still run the graph through its ordinary API. Application I/O permissions
 and diagnostics are separate.
 
+For an ordered entry or a simulation, a trusted launcher can bind
+`observe::output::TraceOutput::bind(policy, classification, private_writer, byte_limit)`.
+The writer is the explicit destination grant. Keep it separate from all
+application streams and files. Classify the entire series, including which
+calls occur. If binding fails, run the application without observation.
+`output.run(|| plan.run_entry(...))` and `output.simulate(|| world.run(...))`
+execute the closure once. They buffer only entry outcomes as newline-delimited
+JSON, for example `{"version":1,"entry":"ok"}`. The other outcomes are
+`failed` and `inconclusive`. This summary cannot be replayed.
+
+Call `output.finish()` after execution. Only this step invokes the trusted
+writer. Check the returned drop count and sink status separately from the
+application result. A full buffer retains a prefix; discard a failed write
+because its final line may be partial. To share exported history with a
+program, supply a separate readable copy through a file provider and grant
+that exact key at each application authority. `std.fs.readText` remains an
+`fs.read` effect. No application can read the collector through its output grant.
+
 ```rust
 use tessera::observe::{CapturePolicy, Classification, Grant, Mode, events};
 

@@ -1542,7 +1542,7 @@ fn execute_source(
             .composite_program_with_failure()
             .map_err(|e| linked.execution_failure(e))?;
         return match (args[0].as_str(), arg) {
-            ("plan", None) => Ok(mixed.explain()),
+            ("plan", None) => Ok(mixed.explain_linked(Some(linked))),
             ("plan", Some("--explain")) if mixed.scalar_inputs() => Ok(mixed.explain()),
             ("plan", Some("--primitives")) => Ok(mixed.primitive_plan().to_string()),
             ("plan", Some("--rust")) => Ok(mixed.rust()?),

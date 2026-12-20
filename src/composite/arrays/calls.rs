@@ -1,6 +1,116 @@
 use super::*;
 use crate::{SourceSpan, products::Layout};
 
+// The linker assigns one name per resolved definition. Within one plan the
+// element kind is fixed; the ordered slots and their inferred axes identify
+// the remaining specialization.
+type Specialization = (String, Vec<(usize, Shape)>);
+
+pub(super) struct Invocation {
+    pub name: String,
+    pub declaration: SourceSpan,
+    pub site: SourceSpan,
+    pub parent: Option<usize>,
+    pub operands: Vec<(usize, Shape)>,
+    pub bindings: Vec<String>,
+    pub start: usize,
+    pub guard_count: usize,
+    pub result: Option<(usize, Layout<usize>)>,
+    pub shared: Option<usize>,
+}
+
+impl Invocation {
+    pub fn finish(
+        invocations: &mut [Self],
+        current: usize,
+        result: Layout<usize>,
+        steps: &mut [Step],
+        completed: &mut BTreeMap<Specialization, usize>,
+        guard_count: usize,
+    ) {
+        let call = &mut invocations[current];
+        call.result = Some((steps.len(), result));
+        // Arguments have already been evaluated and checked in source order.
+        // Reuse only a completed body with no runtime guards or reverse calls.
+        // Keep distinct graph slots/rules for the reverse pass: coalescing
+        // adjoints could change floating point rounding or the first failure.
+        if guard_count != call.guard_count
+            || steps[call.start..]
+                .iter()
+                .any(|step| matches!(step.op, Grad(_)))
+        {
+            return;
+        }
+        let key = (call.name.clone(), call.operands.clone());
+        match completed.entry(key) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(current);
+            }
+            std::collections::btree_map::Entry::Occupied(entry) => {
+                let original = *entry.get();
+                let start = call.start;
+                let previous = invocations[original].start;
+                let previous_end = invocations[original].result.as_ref().unwrap().0;
+                if previous_end - previous != steps.len() - start {
+                    return;
+                }
+                invocations[current].shared = Some(original);
+                for (offset, step) in steps[start..].iter_mut().enumerate() {
+                    step.shared_forward = Some(previous + offset + 1);
+                }
+            }
+        }
+    }
+
+    pub fn describe(
+        &self,
+        text: &mut String,
+        index: usize,
+        linked: Option<&crate::modules::Linked>,
+    ) {
+        let location = |site: &SourceSpan| {
+            let mapped = linked.and_then(|source| source.observation_span(site));
+            let site = mapped.as_ref().unwrap_or(site);
+            let file = site
+                .file
+                .as_ref()
+                .map_or_else(String::new, |p| format!("{}:", p.display()));
+            format!("{file}{} bytes {}..{}", site.line, site.start, site.end)
+        };
+        let definition = linked
+            .and_then(|source| source.definition_label(&self.name))
+            .map_or_else(
+                || format!("{} at line {}", self.name, self.declaration.line),
+                str::to_owned,
+            );
+        let inputs = self
+            .operands
+            .iter()
+            .map(|(slot, _)| format!("%{slot}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let result = self
+            .result
+            .as_ref()
+            .unwrap()
+            .1
+            .label(&|slot| format!("%{slot}"));
+        write!(
+            text,
+            "\n  call {}: {definition} ({inputs}) → {result}; invoked at {}",
+            index + 1,
+            location(&self.site)
+        )
+        .unwrap();
+        if let Some(parent) = self.parent {
+            write!(text, "; inside call {}", parent + 1).unwrap();
+        }
+        if let Some(shared) = self.shared {
+            write!(text, "; CPU forward shares call {}", shared + 1).unwrap();
+        }
+    }
+}
+
 pub(super) struct Signature {
     pub inputs: Vec<Input>,
     pub result: Layout<Input>,

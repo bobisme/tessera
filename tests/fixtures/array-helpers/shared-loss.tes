@@ -1,0 +1,8 @@
+score : Matrix Real 2 2 → ⟨loss: Real ∥ gradient: Matrix Real 2 2⟩
+mix : Matrix Real m n × Matrix Real m n → Matrix Real m n
+relay : Matrix Real n n × Matrix Real n n → Matrix Real n n
+mix(w,x) ← w × x + w
+relay(w,x) ← mix(w, x → transpose)
+score(x) ←
+  loss ← sum (relay(x,x) + relay(x,x))
+  ⟨loss: loss ∥ gradient: grad(loss,x)⟩

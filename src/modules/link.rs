@@ -58,8 +58,8 @@ pub struct Linked {
     standalone: Option<PathBuf>,
     pub(crate) entry_name: Option<String>,
     pub(crate) completion_sites: BTreeMap<usize, Target>,
-    hosts: BTreeMap<String, HostOp>,
-    package_grants: Vec<EffectGrants>,
+    pub(super) hosts: BTreeMap<String, HostOp>,
+    pub(super) package_grants: Vec<EffectGrants>,
     pub(crate) linked_types: Option<LinkedTypes>,
 }
 
@@ -156,6 +156,19 @@ impl OrderedPlan<'_> {
 }
 
 impl Linked {
+    pub(crate) fn run_integration(
+        &self,
+        plan: scalars::Plan,
+        bindings: &mut EffectBindings<'_>,
+    ) -> Result<(), ExecutionFailure> {
+        OrderedPlan {
+            linked: self,
+            scalar: plan,
+        }
+        .run("", false, bindings)
+        .map(|_| ())
+    }
+
     pub fn standalone(file: &std::path::Path, source: String) -> Self {
         Self {
             helpers: BTreeMap::new(),
@@ -304,6 +317,10 @@ impl Linked {
 
     pub(crate) fn observation_fragment(&self, line: usize) -> Option<&SourceSpan> {
         Some(&self.origins.get(line.checked_sub(1)?)?.fragment)
+    }
+
+    pub(crate) fn definition_label(&self, name: &str) -> Option<&str> {
+        self.helpers.get(name).map(String::as_str)
     }
 
     pub fn diagnostic(&self, message: String) -> String {
@@ -906,15 +923,8 @@ impl Project {
                 .iter()
                 .filter_map(|(target, id)| Some((id.clone(), host_op(target)?)))
                 .collect(),
-            package_grants: order
-                .iter()
-                .map(|target| &self.files[&target.module].package_root)
-                .chain([&self.workspace.root])
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .filter_map(|root| self.workspace.packages[root].grants.clone())
-                .collect(),
             linked_types,
+            package_grants: self.provider_restrictions(order.iter()),
         };
         if array_signature {
             let signature = if !nominal
@@ -1074,6 +1084,19 @@ impl Project {
             }
         }
         Ok(out)
+    }
+
+    pub(super) fn provider_restrictions<'a>(
+        &self,
+        targets: impl Iterator<Item = &'a Target>,
+    ) -> Vec<EffectGrants> {
+        targets
+            .map(|target| &self.files[&target.module].package_root)
+            .chain([&self.workspace.root])
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|root| self.workspace.packages[root].grants.clone())
+            .collect()
     }
 }
 

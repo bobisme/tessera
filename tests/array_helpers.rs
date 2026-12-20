@@ -23,6 +23,7 @@ fn local_calls_specialize_independently_and_share_operands() {
          f(a,b) ← ⟨a: project(a,a) ∥ b: b → project(b)⟩"
     );
     let plan = Program::parse(&source).unwrap();
+    assert!(!plan.explain().contains("CPU forward shares"));
     let input = [1., 2., 3., 4., 1., 0., 0., 0., 2., 0., 0., 0., 3.];
     assert_eq!(
         plan.run_f32(&input, "").unwrap(),
@@ -168,9 +169,16 @@ fn validates_rank_kind_arity_rigid_dimensions_and_lexical_scope() {
 }
 
 fn cli(root: &Path, args: &[&str], input: &str) -> std::process::Output {
-    let mut process = Command::new(env!("CARGO_BIN_EXE_tessera"))
-        .current_dir(root)
-        .args(args)
+    command(
+        Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .current_dir(root)
+            .args(args),
+        input,
+    )
+}
+
+fn command(process: &mut Command, input: &str) -> std::process::Output {
+    let mut process = process
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -183,6 +191,202 @@ fn cli(root: &Path, args: &[&str], input: &str) -> std::process::Output {
         .write_all(input.as_bytes())
         .unwrap();
     process.wait_with_output().unwrap()
+}
+
+#[test]
+fn nested_sharing_matches_inline_cpu_gradient_and_finite_differences() {
+    let source = include_str!("fixtures/array-helpers/shared-loss.tes");
+    let helper = Program::parse(source).unwrap();
+    let inline = Program::parse(include_str!("fixtures/array-helpers/inline-loss.tes")).unwrap();
+    let plan = helper.explain();
+    assert!(plan.contains("CPU forward shares call 1"), "{plan}");
+    assert!(plan.contains("inside call 3"), "{plan}");
+    assert_eq!(plan.matches("CPU forward reuses %").count(), 3, "{plan}");
+    let input = [1., 2., 3., 4.];
+    let expected = inline.real_outputs(&input, "").unwrap();
+    assert_eq!(helper.real_outputs(&input, "").unwrap(), expected);
+    assert_eq!(expected[1].values, [6., 14., 10., 18.]);
+    assert_eq!(
+        helper.inspect_real(&input, "").unwrap(),
+        inline.inspect_real(&input, "").unwrap()
+    );
+    for (i, &gradient) in expected[1].values.iter().enumerate() {
+        let delta = 1e-5;
+        let mut plus = input;
+        let mut minus = input;
+        plus[i] += delta;
+        minus[i] -= delta;
+        let high = helper.real_outputs(&plus, "").unwrap()[0].values[0];
+        let low = helper.real_outputs(&minus, "").unwrap()[0].values[0];
+        assert!(((high - low) / (2. * delta) - gradient).abs() < 1e-8);
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("score.tes"), source).unwrap();
+    let build = cli(root, &["build", "score.tes", "-o", "kernel"], "");
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = command(&mut Command::new(root.join("kernel")), "1 2 3 4");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        str::from_utf8(&output.stdout).unwrap().trim(),
+        inline.run_real(&input, "").unwrap()
+    );
+}
+
+#[test]
+fn budgeted_sharing_retains_one_backing_allocation_for_the_shared_copy() {
+    let plan = Program::parse(include_str!("fixtures/array-helpers/shared-view.tes")).unwrap();
+    // The input and the logical row-major copy each require 48 bytes.
+    let budget = tessera::memory::Budget::new(96);
+    assert_eq!(
+        plan.run_int_budgeted(&[1, 2, 3, 4, 5, 6], "", &budget)
+            .unwrap(),
+        "⟨a: [1, 4, 2, 5, 3, 6], b: [1, 4, 2, 5, 3, 6]⟩"
+    );
+    assert_eq!(budget.report().host.peak, 96);
+    assert_eq!(budget.report().host.live, 0);
+}
+
+#[test]
+fn sharing_uses_resolved_definitions_and_ordered_argument_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (file, op) in [("left.tes", "-"), ("right.tes", "+")] {
+        std::fs::write(
+            root.join(file),
+            format!("pub mix(a,b) : Vec Real n × Vec Real n → Vec Real n ← a {op} b\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join("app.tes"),
+        "use left as l
+use left (mix as again)
+use right as r
+pub main(x,y) : Vec Real 1 × Vec Real 1 → ⟨a: Vec Real 1 ∥ b: Vec Real 1 ∥ c: Vec Real 1 ∥ d: Vec Real 1⟩ ←
+  ⟨a: l.mix(x,y) ∥ b: again(x,y) ∥ c: r.mix(x,y) ∥ d: l.mix(y,x)⟩\n",
+    ).unwrap();
+    let output = cli(root, &["plan", "app.tes"], "");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let plan = str::from_utf8(&output.stdout).unwrap();
+    assert!(plan.contains("left.tes:1: mix (%0, %1)"), "{plan}");
+    assert!(plan.contains("right.tes:1: mix (%0, %1)"), "{plan}");
+    assert!(plan.contains("left.tes:1: mix (%1, %0)"), "{plan}");
+    assert!(plan.contains("app.tes:5 bytes"), "{plan}");
+    assert_eq!(
+        plan.matches("CPU forward shares call 1").count(),
+        1,
+        "{plan}"
+    );
+    let output = cli(root, &["run", "app.tes"], "3 1");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        str::from_utf8(&output.stdout).unwrap().trim(),
+        "⟨a: [2], b: [2], c: [4], d: [-2]⟩"
+    );
+}
+
+#[test]
+fn sharing_keeps_strict_unused_failures_and_reverse_failure_order() {
+    let source = "f : Vec Int 2 → Vec Int 2
+check : Vec Int n → Vec Int n
+check(x) ←
+  unused ← sum x
+  x
+f(x) ←
+  first ← check(x)
+  second ← check(x)
+  x → abs";
+    let helper = Program::parse(source).unwrap();
+    assert!(helper.explain().contains("CPU forward shares call 1"));
+    let input = [i64::MIN, -1];
+    for inspect in [false, true] {
+        let failure = helper.run_with_failure(&input, inspect).unwrap_err();
+        assert_eq!(failure.operation.as_deref(), Some("sum"));
+        assert_eq!(failure.declaration.unwrap().line, 4);
+        assert_eq!(failure.call.unwrap().line, 7);
+    }
+
+    let source = "f : Vec Real 1 → Vec Real 1
+root : Vec Real n → Vec Real n
+root(x) ← x → sqrt
+f(x) ← grad(sum (root(x) + root(x)),x)";
+    let helper = Program::parse(source).unwrap();
+    let inline =
+        Program::parse("f : Vec Real 1 → Vec Real 1\nf(x) ← grad(sum ((x → sqrt) + (x → sqrt)),x)")
+            .unwrap();
+    assert!(helper.explain().contains("CPU forward shares call 1"));
+    for failure in [
+        helper.run_real(&[0.], "").unwrap_err(),
+        helper.inspect_real(&[0.], "").unwrap_err(),
+        inline.run_real(&[0.], "").unwrap_err(),
+    ] {
+        assert!(
+            failure.contains("(%2): sqrt derivative undefined at zero"),
+            "{failure}"
+        );
+    }
+}
+
+#[test]
+fn guarded_and_reverse_call_bodies_are_not_reused() {
+    let helper = Program::parse(
+        "f : Matrix Real m 2 → Vec Real 6
+fixed : Vec Real 6 → Vec Real 6
+fixed(x) ← x²
+f(x) ←
+  flat ← x → flatten
+  first ← fixed(flat)
+  fixed(flat)",
+    )
+    .unwrap();
+    let plan = helper.explain();
+    assert!(plan.contains("check before"), "{plan}");
+    assert!(!plan.contains("CPU forward shares"), "{plan}");
+    let failure = helper.run_real(&[1., 2.], "").unwrap_err();
+    assert!(failure.contains("6 conflicts with 2"), "{failure}");
+
+    let helper = Program::parse(
+        "f : Vec Real n → Vec Real n
+derivative : Vec Real n → Vec Real n
+derivative(x) ← grad(sum (x²),x)
+f(x) ← derivative(x) + derivative(x)",
+    )
+    .unwrap();
+    assert!(!helper.explain().contains("CPU forward shares"));
+    assert_eq!(helper.run_real(&[1., 2.], "").unwrap(), "⟨result: [4, 8]⟩");
+}
+
+#[test]
+fn shared_forward_values_keep_reverse_rounding() {
+    let helper = Program::parse(
+        "f : Vec Real 1 → Vec Real 1
+scale : Vec Real n → Vec Real n
+scale(x) ← x × 0.1
+f(x) ← grad(sum (scale(x) × 5 + scale(x)),x)",
+    )
+    .unwrap();
+    assert!(helper.explain().contains("CPU forward shares call 1"));
+    // Merging the reverse slots would multiply 0.1 by the combined adjoint
+    // of 6, rounding differently from the two original contributions.
+    assert_eq!(helper.real_outputs(&[1.], "").unwrap()[0].values, [0.6]);
 }
 
 #[test]

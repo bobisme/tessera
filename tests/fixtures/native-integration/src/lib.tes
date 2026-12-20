@@ -1,0 +1,8 @@
+use std.fs (tryReadText)
+
+pub get(key) ← tryReadText(key)
+
+square(x) ← x × x
+
+test "pure only"
+  assert square(3) = 9

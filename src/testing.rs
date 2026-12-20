@@ -1,12 +1,16 @@
-//! Pure native suites. Compilation is separate from case execution.
+//! Native suites. Compilation is separate from case execution.
 use crate::{
     ExecutionFailure, FailureClass, Graph, Op, Ty, Value,
     contract::Clause,
-    modules::{NativeSuite, TestCaseId, TestDeclarationId},
+    modules::{
+        EffectBindings, EffectGrants, IntegrationSuite, NativeSuite, TestCaseId, TestDeclarationId,
+        VirtualProvider,
+    },
 };
 use serde::Serialize;
 use std::{
     cmp::Ordering,
+    collections::BTreeMap,
     ops::RangeInclusive,
     path::{Path, PathBuf},
 };
@@ -343,8 +347,72 @@ impl NativeSuite {
                 result
             })
             .collect();
-        Report {
-            suite: "unit",
+        Report::new("unit", cases)
+    }
+}
+
+impl IntegrationSuite {
+    /// Each case receives a separate virtual filesystem and captured stdout.
+    /// Fixture contents do not confer read or write authority.
+    pub fn run(&self, grants: &EffectGrants, files: &BTreeMap<String, String>) -> Report {
+        let compiled: Vec<_> = self
+            .cases()
+            .iter()
+            .map(|case| {
+                (!matches!(case.id.declaration, TestDeclarationId::Property(_)))
+                    .then(|| self.0.project.compile_integration(case))
+            })
+            .collect();
+        let root = &self.0.project.workspace.root;
+        let cases = self
+            .cases()
+            .iter()
+            .zip(compiled)
+            .map(|(case, compiled)| {
+                let mut result = CaseResult {
+                    id: case.id.clone(),
+                    status: Status::Passed,
+                    detail: None,
+                    failure: None,
+                    trials: None,
+                };
+                match compiled {
+                    None => {
+                        result.status = Status::Unsupported;
+                        result.detail = Some("integration properties are not supported".into());
+                    }
+                    Some(Err(detail)) => {
+                        result.status = Status::Failed;
+                        result.detail = Some(relative_message(&detail, root));
+                    }
+                    Some(Ok((linked, plan))) => {
+                        let mut provider = files
+                            .iter()
+                            .fold(VirtualProvider::default(), |provider, (key, text)| {
+                                provider.with_file(key, text)
+                            });
+                        // The launcher supplies a ceiling for all three roles;
+                        // the linked case also applies reachable package restrictions.
+                        let mut bindings =
+                            EffectBindings::new(&mut provider, grants, grants, grants);
+                        if let Err(mut failure) = linked.run_integration(plan, &mut bindings) {
+                            result.status = Status::Failed;
+                            make_failure_relative(&mut failure, root);
+                            result.failure = Some(failure);
+                        }
+                    }
+                }
+                result
+            })
+            .collect();
+        Report::new("integration", cases)
+    }
+}
+
+impl Report {
+    fn new(suite: &'static str, cases: Vec<CaseResult>) -> Self {
+        Self {
+            suite,
             passed: cases.iter().filter(|c| c.status == Status::Passed).count(),
             failed: cases.iter().filter(|c| c.status == Status::Failed).count(),
             unsupported: cases
@@ -374,6 +442,11 @@ fn report_failure(
     root: &Path,
 ) -> ExecutionFailure {
     let mut failure = linked.execution_failure(failure);
+    make_failure_relative(&mut failure, root);
+    failure
+}
+
+fn make_failure_relative(failure: &mut ExecutionFailure, root: &Path) {
     for span in [&mut failure.declaration, &mut failure.call]
         .into_iter()
         .flatten()
@@ -383,7 +456,6 @@ fn report_failure(
         }
     }
     failure.message = relative_message(&failure.message, root);
-    failure
 }
 
 struct RunFailure {

@@ -217,6 +217,7 @@ impl Unary {
         match self {
             Self::Neg => "negate",
             Self::Not => "not",
+            Self::Assert => "assert",
             Self::ToInt => "toInt",
             Self::ToRange(..) => "toInt",
             Self::ToByte => "toByte",
@@ -226,6 +227,9 @@ impl Unary {
     }
 
     fn kind(self, arg: Kind) -> Result<Kind, String> {
+        if matches!(self, Self::Assert) {
+            return arg.require_bool(self.name()).map(|()| Kind::Unit);
+        }
         if matches!(self, Self::Not) {
             return if arg == Kind::Bool {
                 Ok(Kind::Bool)
@@ -237,7 +241,7 @@ impl Unary {
             return Err(format!("{} needs a number, got {arg}", self.name()));
         }
         Ok(match self {
-            Self::Not => unreachable!(),
+            Self::Not | Self::Assert => unreachable!(),
             Self::Neg if arg.integer() => Kind::INT,
             Self::Neg => arg,
             Self::ToInt => Kind::INT,
@@ -802,6 +806,30 @@ impl Plan {
         budget: FoldBudget,
         linked: &LinkedTypes,
     ) -> Result<(Graph, Self), String> {
+        Self::parse_mode(source, hosts, budget, linked, false)
+    }
+
+    pub(crate) fn parse_integration(
+        source: &str,
+        hosts: &BTreeMap<String, HostOp>,
+    ) -> Result<Self, String> {
+        Self::parse_mode(
+            source,
+            Some(hosts),
+            FoldBudget::default(),
+            &LinkedTypes::default(),
+            true,
+        )
+        .map(|(_, plan)| plan)
+    }
+
+    fn parse_mode(
+        source: &str,
+        hosts: Option<&BTreeMap<String, HostOp>>,
+        budget: FoldBudget,
+        linked: &LinkedTypes,
+        integration: bool,
+    ) -> Result<(Graph, Self), String> {
         let parse = |ty: &str| Kind::parse_at(ty, 0, &linked.names);
         let (line, name, sig) = types::signature(source).ok_or("missing scalar signature")?;
         let (args, ret) = sig
@@ -840,6 +868,7 @@ impl Plan {
             inputs.len(),
             hosts,
             linked,
+            integration,
         )?;
         graph.set_source_spans(source);
         let mut uses = vec![0; graph.nodes.len() + 1];
@@ -1326,6 +1355,7 @@ impl Plan {
         }
         .map_err(|e| {
             let class = match step.op {
+                ScalarOp::Unary(Unary::Assert) => FailureClass::Diagnostic,
                 ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
                 ScalarOp::Text(TextOp::ErrorOffset, _) => FailureClass::Precondition,
                 ScalarOp::Collection(_)

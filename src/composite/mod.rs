@@ -296,11 +296,15 @@ impl Program {
         })
     }
     pub fn explain(&self) -> String {
+        self.explain_linked(None)
+    }
+
+    pub fn explain_linked(&self, linked: Option<&crate::modules::Linked>) -> String {
         if let Some(p) = &self.scalars {
             return p.describe();
         }
         if let Some(p) = &self.arrays {
-            return p.describe(true);
+            return p.describe_linked(true, linked);
         }
         let mut text = self.schedule.explain(&self.graph);
         if let Some(c) = &self.circuit {
