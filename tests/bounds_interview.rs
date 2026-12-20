@@ -596,6 +596,72 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
 }
 
 #[test]
+fn twins_keep_distinct_answers_and_offsets() {
+    let book = QuestionBook::default();
+    for k in [2, 4, 5000] {
+        // Complete layers of widths 1,k,1,1. The k twins can disagree.
+        let n = k + 3;
+        let mut rules: Vec<_> = (0..n)
+            .map(|i| Difference {
+                from: Input(0),
+                to: Output(i),
+                min: i as i64,
+                max: i as i64 + 1,
+            })
+            .collect();
+        for (i, j) in (1..=k)
+            .flat_map(|i| [(0, i), (i, k + 1)])
+            .chain([(k + 1, k + 2), (0, 1)])
+        {
+            let min = (j - i) as i64;
+            rules.push(Difference {
+                from: Output(i),
+                to: Output(j),
+                min,
+                max: min + 1,
+            });
+        }
+        let p = BoundsPlan::compile(1, n, &rules).unwrap();
+        let set = p
+            .weighted_repair(&[-8], &[])
+            .unwrap()
+            .optima(&p, &[-8], &[])
+            .unwrap()
+            .unwrap();
+        assert!(book.internal(&set, 0, 4).unwrap().is_none());
+        let plan = book.internal(&set, 0, 5).unwrap().unwrap();
+        plan.verify(&set, 0).unwrap();
+        assert_eq!(
+            plan.pivot_groups(),
+            vec![(1..=k).collect::<Vec<_>>(), vec![k + 1]]
+        );
+        assert_eq!((plan.states(), plan.depth()), (5, k + 1));
+        assert_eq!(
+            book.by_width(&set, 0).unwrap().unwrap().depth(),
+            plan.depth()
+        );
+        if k <= 4 {
+            let mut paths = std::collections::BTreeSet::new();
+            for mask in 0..1usize << k {
+                let mut answers = vec![];
+                while let Some((i, v)) = plan.next(&answers).unwrap() {
+                    assert_eq!(v, [i as i64 - 8, i as i64 - 7]);
+                    let bit = if i == 0 {
+                        0
+                    } else if i > k {
+                        1
+                    } else {
+                        mask >> (i - 1) & 1
+                    };
+                    answers.push(v[bit]);
+                }
+                assert!(paths.insert(answers));
+            }
+        }
+    }
+}
+
+#[test]
 fn internal_core_budget_and_matching_leaves() {
     let book = QuestionBook::default();
     for k in [1, 4, 5000] {
@@ -911,6 +977,21 @@ fn delayed_bounds_match_explicit_schedules() {
                 .unwrap()
                 .unwrap();
             let plan = book.layered(&set, 0, 1000).unwrap().unwrap();
+            let grouped = book.internal(&set, 0, 1000).unwrap().unwrap();
+            grouped.verify(&set, 0).unwrap();
+            assert_eq!(grouped.depth(), plan.depth());
+            assert_eq!(
+                grouped.pivot_groups().len(),
+                (level(n - 1) as usize).saturating_sub(1)
+            );
+            let mut seen = std::collections::BTreeSet::new();
+            for row in &rows {
+                let mut answers = vec![];
+                while let Some((i, v)) = grouped.next(&answers).unwrap() {
+                    answers.push(v[(row >> i) & 1]);
+                }
+                assert!(answers.len() <= grouped.depth() && seen.insert(answers));
+            }
             plan.verify(&set, 0).unwrap();
             let ordered = book.by_width(&set, 0).unwrap().unwrap();
             ordered.verify(&set, 0).unwrap();

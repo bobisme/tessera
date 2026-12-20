@@ -3052,3 +3052,7 @@
 1797809462842369	tessera-i5b	itc:AQ		item.link	bn-28h2	{"link_type":"blocks","target":"bn-3ryr"}	blake3:FGTsef9DVu0VBzSRGChAMwr2kpeITruvYL52Qc3s9o0
 1797809488839887	tessera-i5b	itc:AQ		item.update	bn-sim5	{"field":"title","value":"Measure and improve authoring for AI agents"}	blake3:qSTfVX8x_DDeqNrG0g5fr6Ebpuvtm4RGcR5DPYlqZEM
 1797809613426427	tessera-i5b	itc:AQ		item.move	bn-2tp	{"reason":"Updated design, language index and implementation inventory. Verified new relative links, parent assignments and 104 acyclic dependencies across 67 tasks in 9 goals. Distributed deployment explicitly deferred.","state":"done"}	blake3:wIDDtue6gWMbX5KHkb9CXzhEh5xt9CiMkODOdFIqEdo
+1797810677457707	tessera-dni	itc:AQ		item.create	bn-2ya	{"kind":"task","title":"Collapse interchangeable internal pivots and certify one split per twin class"}	blake3:LVzzBxdWhD8pL_DzbPfbiYua3MvDIzLXqs1swk6HRXw
+1797810689009373	tessera-dni	itc:AQ		item.move	bn-2ya	{"state":"doing"}	blake3:kN0lv4d4oDglN92lLhrNAA8MYPTca2JaH8g1vXtyhP0
+1797810689022716	tessera-dni	itc:AQ		item.assign	bn-2ya	{"action":"assign","agent":"tessera-dni"}	blake3:hMy-pqTHfGCXBU5JyksMsJXN2U8NjurlwVj22A0oRFk
+1797810901410558	tessera-dni	itc:AQ		item.move	bn-2ya	{"reason":"Recompute exact twin groups at each residual, verify coverage and prove representative sufficiency in Lean. 4098 internal readings in 20 states. 78 targeted release and two unit tests passed.","state":"done"}	blake3:bs5Sg5YTg5oydPOTN-05kVEGGtmdTC9Dufxms49NmH8

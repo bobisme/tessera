@@ -246,6 +246,70 @@ theorem ordered_internal_first {α : Type} [DecidableEq α] (edge : α → α �
   · obtain ⟨j,h⟩ := live
     exact ⟨fun _ => false,fun _ => true,j,fun _ _ _ v => v,fun _ _ _ _ => rfl,h,by simp⟩
 
+-- Swap two readings with identical incoming and outgoing edges. Their
+-- bits can differ, but either first question has the same branch costs.
+theorem twin_branch {α : Type} [DecidableEq α] (edge : α → α → Prop)
+    (a b : α) (incoming : ∀ i, edge i a ↔ edge i b)
+    (outgoing : ∀ j, edge a j ↔ edge b j) (v : Bool) (d : Nat)
+    (tree : Identifies (restrictBit (OrderedBits edge) a v) d) :
+    Identifies (restrictBit (OrderedBits edge) b v) d := by
+  let swap := fun i => if i = a then b else if i = b then a else i
+  have inv (i : α) : swap (swap i) = i := by
+    unfold swap
+    grind
+  have left (i j : α) : edge (swap i) j ↔ edge i j := by
+    unfold swap
+    split
+    · subst i; exact (outgoing j).symm
+    · split
+      · subst i; exact outgoing j
+      · rfl
+  have right (i j : α) : edge i (swap j) ↔ edge i j := by
+    unfold swap
+    split
+    · subst j; exact (incoming i).symm
+    · split
+      · subst j; exact incoming i
+      · rfl
+  apply simulate_bit tree (fun x i => x (swap i))
+  · intro x y _ _ h
+    funext i
+    simpa [inv] using congrFun h (swap i)
+  · intro x hx
+    constructor
+    · intro i j e
+      exact hx.1 _ _ ((left i (swap j)).mpr ((right i j).mpr e))
+    · simpa [swap] using hx.2
+  · exact fun i => ⟨swap i,id,fun _ _ => rfl⟩
+
+-- The residual induced order excludes all predecessors on low or
+-- all successors on high. No twin can remain an internal pivot.
+theorem twin_extreme {α : Type} (edge : α → α → Prop) (a b : α)
+    (incoming : ∀ i, edge i a ↔ edge i b)
+    (outgoing : ∀ j, edge a j ↔ edge b j) (keep : α → Prop)
+    (removed : (∀ i, edge i a → ¬keep i) ∨ (∀ j, edge a j → ¬keep j)) :
+    ¬Internal (fun i j => keep i ∧ keep j ∧ edge i j) b := by
+  rintro ⟨⟨i,hi,_,e⟩,⟨j,_,hj,f⟩⟩
+  rcases removed with low | high
+  · exact low i ((incoming i).mpr e) hi
+  · exact high j ((outgoing j).mpr f) hj
+
+-- A covering set of representatives suffices even when the original
+-- tree starts at an extreme or at an omitted member of a twin class.
+theorem representative_first {α : Type} [DecidableEq α]
+    (edge : α → α → Prop) (chosen : α → Prop)
+    (covers : ∀ i, Internal edge i → ∃ j, chosen j ∧
+      (∀ u, edge u i ↔ edge u j) ∧ (∀ u, edge i u ↔ edge j u))
+    {d : Nat} (t : Identifies (OrderedBits edge) d) (live : ∃ j, Internal edge j) :
+    ∃ j k, chosen j ∧ d = k+1 ∧
+      ∀ b, Identifies (restrictBit (OrderedBits edge) j b) k := by
+  obtain ⟨i,k,hi,hk,branches⟩ := ordered_internal_first edge t live
+  obtain ⟨j,hj,inc,out⟩ := covers i hi
+  exact ⟨j,k,hj,hk,fun b => twin_branch edge i j inc out b k (branches b)⟩
+
+#print axioms representative_first
+#print axioms twin_branch
+#print axioms twin_extreme
 #print axioms ordered_internal_first
 #print axioms internal_first
 

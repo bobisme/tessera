@@ -1,8 +1,43 @@
 //! Eliminate extreme first questions. Solve short residual orders by matching.
 use super::{Graph, MiddleInterview, Optima, QuestionBook};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Remaining = Vec<usize>;
+
+#[cfg(test)]
+#[test]
+fn coverage_requires_both_neighborhoods_and_can_change_after_an_answer() {
+    // 2,3 share a successor but differ on predecessor 1. Asking 5
+    // low removes 1, at which point they become twins. Vertex 6 still
+    // has a different successor despite equal in/out degrees.
+    let mut graph = Graph {
+        outputs: (0..9).map(|i| (i, 0)).collect(),
+        before: vec![vec![]; 9],
+        after: vec![vec![]; 9],
+    };
+    for (i, j) in [
+        (0, 2),
+        (0, 3),
+        (0, 6),
+        (1, 3),
+        (1, 5),
+        (2, 4),
+        (3, 4),
+        (4, 8),
+        (5, 7),
+        (6, 7),
+    ] {
+        graph.before[j].push(i);
+        graph.after[i].push(j);
+    }
+    assert_eq!(graph.representatives(), [2, 3, 4, 5, 6]);
+    assert!(graph.check_coverage(&[2, 4, 5, 6]).is_err());
+    let child = graph.restrict(&graph.residual(&graph.all(), 5, false));
+    assert_eq!(child.representatives(), [1, 3, 4]);
+    child.check_coverage(&[2, 3, 4]).unwrap();
+    assert!(child.check_coverage(&[1, 3]).is_err());
+    assert!(child.check_coverage(&[1, 2, 3, 4]).is_err());
+}
 
 #[cfg(test)]
 #[test]
@@ -108,13 +143,48 @@ impl Graph {
             .collect()
     }
 
+    // Exact equality of both adjacency lists makes a transposition an
+    // automorphism of this residual graph. Indices and low endpoints
+    // belong to replay, not to the normalized order.
+    fn signature(&self, i: usize) -> (&[usize], &[usize]) {
+        (&self.before[i], &self.after[i])
+    }
+
+    fn representatives(&self) -> Vec<usize> {
+        let mut seen = BTreeSet::new();
+        (0..self.outputs.len())
+            .filter(|&i| self.middle(i) && seen.insert(self.signature(i)))
+            .collect()
+    }
+
+    // Independent coverage check: every internal reading must have the
+    // same two neighborhoods as an explicitly evaluated pivot.
+    fn check_coverage(&self, reps: &[usize]) -> Result<(), String> {
+        let mut covered = BTreeSet::new();
+        for &i in reps {
+            if i >= self.outputs.len()
+                || !self.middle(i)
+                || !covered.insert((&self.before[i], &self.after[i]))
+            {
+                return Err("invalid pivot representative".into());
+            }
+        }
+        for i in 0..self.outputs.len() {
+            if self.middle(i) && !covered.contains(&(&self.before[i], &self.after[i])) {
+                return Err("unrepresented internal pivot".into());
+            }
+        }
+        Ok(())
+    }
+
     fn best(
         &self,
         key: &[usize],
         states: &BTreeMap<Remaining, State>,
+        reps: &[usize],
     ) -> Result<(usize, usize), String> {
         let mut best = None;
-        for pivot in (0..key.len()).filter(|&i| self.middle(i)) {
+        for &pivot in reps {
             let mut worst = 0;
             for high in [false, true] {
                 let child = self.residual(key, pivot, high);
@@ -132,7 +202,8 @@ impl Graph {
 
 impl QuestionBook {
     /// Exact search on binary output blocks of arbitrary height. The budget
-    /// counts distinct residual orders including the root and matching leaves.
+    /// counts residual orders including the root and matching leaves. Each
+    /// state tries one pivot per identical pair of in/out neighborhoods.
     /// Unsupported blocks and exhausted budgets return None, never estimates.
     pub fn internal(
         &self,
@@ -149,32 +220,30 @@ impl QuestionBook {
         let mut states = BTreeMap::new();
         // Explicit postorder, one child at a time. A frame resumes at
         // the next (pivot,answer); keys shrink strictly along the stack.
-        let mut stack = vec![(graph.all(), 0)];
-        'visit: while let Some((key, mut cursor)) = stack.pop() {
+        let mut stack = vec![(graph.all(), 0, None)];
+        'visit: while let Some((key, mut cursor, saved)) = stack.pop() {
             let g = graph.restrict(&key);
             let state = if g.short() {
                 let plan = g.compile();
                 plan.check()?;
                 State::Finish(plan)
             } else {
-                while cursor / 2 < key.len() {
-                    let pivot = cursor / 2;
+                let reps = saved.unwrap_or_else(|| g.representatives());
+                while cursor / 2 < reps.len() {
+                    let pivot = reps[cursor / 2];
                     let high = cursor % 2 == 1;
                     cursor += 1;
-                    if !g.middle(pivot) {
-                        continue;
-                    }
                     let child = g.residual(&key, pivot, high);
                     if !states.contains_key(&child) {
                         if stack.len() + states.len() + 1 >= budget {
                             return Ok(None);
                         }
-                        stack.push((key, cursor));
-                        stack.push((child, 0));
+                        stack.push((key, cursor, Some(reps)));
+                        stack.push((child, 0, None));
                         continue 'visit;
                     }
                 }
-                let (depth, pivot) = g.best(&key, &states)?;
+                let (depth, pivot) = g.best(&key, &states, &reps)?;
                 State::Ask { pivot, depth }
             };
             states.insert(key, state);
@@ -189,6 +258,23 @@ impl InternalInterview {
     }
     pub fn states(&self) -> usize {
         self.states.len()
+    }
+
+    /// Internal output indices grouped by interchangeable first questions.
+    /// The first member represents the group. Matching leaves need no split.
+    pub fn pivot_groups(&self) -> Vec<Vec<usize>> {
+        let mut groups = Vec::<Vec<usize>>::new();
+        let mut indices = BTreeMap::new();
+        for (i, &(output, _)) in self.graph.outputs.iter().enumerate() {
+            if self.graph.middle(i) {
+                let slot = *indices.entry(self.graph.signature(i)).or_insert_with(|| {
+                    groups.push(Vec::new());
+                    groups.len() - 1
+                });
+                groups[slot].push(output);
+            }
+        }
+        groups
     }
 
     /// Replay all alternatives and check each matching and flip schedule.
@@ -207,8 +293,13 @@ impl InternalInterview {
             let g = self.graph.restrict(key);
             match state {
                 State::Finish(p) if g.short() && g == p.graph => p.check()?,
-                State::Ask { depth, pivot }
-                    if !g.short() && g.best(key, &self.states)? == (*depth, *pivot) => {}
+                State::Ask { depth, pivot } if !g.short() => {
+                    let reps = g.representatives();
+                    g.check_coverage(&reps)?;
+                    if g.best(key, &self.states, &reps)? != (*depth, *pivot) {
+                        return Err("incorrect internal optimum".into());
+                    }
+                }
                 _ => return Err("incorrect internal strategy".into()),
             }
         }

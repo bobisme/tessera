@@ -184,13 +184,14 @@ extraction, matching, witness checking and replay remain Rust code.
 ## Taller orders: postpone the extremes
 
 `book.internal(&set, block, budget)` searches binary output blocks of any
-height. It tries every internal first question (a reading with both a
-predecessor and a successor), memoizes the two remaining orders for each
+height. It tries one representative per group of interchangeable internal
+readings (those with both a predecessor and a successor), memoizes the two remaining orders for each
 choice and switches to `middle_first` at height three or below. The budget
 counts distinct remaining orders, including the root and matching leaves.
 An unsupported block or insufficient budget returns `None`. On success,
-`plan.verify(&set, block)` checks both answers to every candidate pivot,
-including alternatives the chosen strategy never uses.
+`plan.verify(&set, block)` checks that the representatives cover every
+internal reading and checks both answers to each representative, including
+alternatives the chosen strategy never uses.
 
 Why can we omit the extremes? A minimum can always be set low without
 changing any other reading. A maximum can always be set high. Call these
@@ -229,3 +230,51 @@ Lean proves the postponement theorem for binary orders
 handles extraction, residuals, search and replay. Its independent test
 oracle checks depths and transcript counts across all 1,024 forward-edge
 subsets on five readings.
+
+### Interchangeable internal questions
+
+Two readings are twins when their incoming neighbor lists match and
+their outgoing neighbor lists match. Swapping their normalized bits
+preserves every constraint. Any strategy for either answer to one
+question can be used for the same answer to its twin by swapping the
+two indices throughout the strategy. The readings can still have
+different answers and different numeric offsets. The planner retains
+both readings and uses each one's original endpoints during replay.
+
+After asking one twin, a low answer removes all predecessors of the
+others, and a high answer removes all successors. Either way, no member
+of that group can be an internal pivot again. Before the first such
+question, any other pivot removes either the whole group or none of it.
+The planner always picks the first surviving member in component order,
+so only the original first member can ever represent that group.
+Groups are recomputed in each remaining order: deleting a distinguishing
+neighbor may create new twins. Equal degrees alone do not suffice, and
+redundant transitive links can prevent an otherwise valid grouping.
+
+This sharpens the state bound to **`3^g`**, where `g` is the original
+number of internal twin groups, including singletons. Each original
+representative was never asked, asked low or asked high during search.
+Matching leaves handle the remaining readings. `plan.pivot_groups()`
+lists the root groups by output index. The bound concerns search states;
+the work to process each state still depends on the remaining graph.
+
+The second part of `cargo run --release --example internal_questions`
+grows two internal groups in a sparse four-layer order:
+
+| Readings | Internal readings | Groups | States | Optimal questions |
+|---:|---:|---:|---:|---:|
+| 9 | 6 | 4 | 20 | 6 |
+| 69 | 66 | 4 | 20 | 66 |
+| 4,101 | 4,098 | 4 | 20 | 4,098 |
+
+For a separate control, consider complete widths `[1,k,1,1]`, `k ≥ 2`.
+Trying all `k+1` internal pivots generates `2(k+1)` distinct labeled
+children, each already of height at most three. The two groups need
+only four children. At `k = 5,000`, this reduces the state count from
+10,003 by enumeration to five. The test verifies that four states are
+insufficient and compares the result with the ordered minimax planner.
+
+Lean checks the swap (`twin_branch`), the loss of internal status
+(`twin_extreme`), and the sufficiency of any covering set of representatives
+(`representative_first`). The state-count argument above and Rust
+implementation remain outside those proofs.

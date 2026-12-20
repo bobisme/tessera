@@ -1,4 +1,4 @@
-//! Sparse height-four orders with a fixed interior and growing outer layers.
+//! Sparse height-four orders with growing outer layers or internal twin groups.
 use tessera::bounds::{BoundsPlan, Difference, QuestionBook, Slot::*};
 
 fn main() -> Result<(), String> {
@@ -39,6 +39,47 @@ fn main() -> Result<(), String> {
             plan.states(),
             plan.depth(),
             plan.next(&[])?.ok_or("missing pivot")?.0
+        );
+    }
+    println!("Growing the internal groups:");
+    for k in [2, 32, 2048] {
+        let n = 2 * k + 5;
+        let rule = |from, to| Difference {
+            from,
+            to,
+            min: 0,
+            max: 1,
+        };
+        let mut rules: Vec<_> = (0..n).map(|i| rule(Input(0), Output(i))).collect();
+        let (c, d) = (n - 3, n - 2);
+        for i in 2..2 + k {
+            for (a, b) in [(0, i), (1, i + k), (i, c), (i, d), (i + k, d)] {
+                rules.push(rule(Output(a), Output(b)));
+            }
+        }
+        for i in [c, d] {
+            rules.push(rule(Output(i), Output(n - 1)));
+        }
+        let p = BoundsPlan::compile(1, n, &rules)?;
+        let set = p
+            .weighted_repair(&[0], &[])?
+            .optima(&p, &[0], &[])?
+            .ok_or("no schedule")?;
+        assert!(book.anchored(&set, 0)?.is_none());
+        let plan = book
+            .internal(&set, 0, 81)?
+            .ok_or("exceeded four-group bound")?;
+        plan.verify(&set, 0)?;
+        if k == 2 {
+            let exact = book.recursive(&set, 0, 10000)?.ok_or("no exact tree")?;
+            assert_eq!(exact.depth(), plan.depth());
+        }
+        println!(
+            "{n} readings, {} internal, {} groups, {} states, {} questions.",
+            n - 3,
+            plan.pivot_groups().len(),
+            plan.states(),
+            plan.depth()
         );
     }
     Ok(())
