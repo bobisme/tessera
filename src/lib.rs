@@ -27,6 +27,7 @@ mod parser;
 mod plan;
 mod products;
 mod quantile;
+pub mod random;
 pub mod source;
 pub mod syntax_tree;
 pub mod testing;

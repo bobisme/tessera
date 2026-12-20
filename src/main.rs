@@ -1,6 +1,7 @@
 use std::{env, fs, io, process::ExitCode};
 mod case_cli;
 mod native_tests;
+mod random_cli;
 mod service;
 mod terminal;
 mod worker;
@@ -1056,6 +1057,9 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     if args.first().is_some_and(|s| s == "case") {
         return Ok(case_cli::run(&args[1..])?);
     }
+    if args.first().is_some_and(|s| s == "random") {
+        return Ok(random_cli::run(&args[1..])?);
+    }
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
@@ -1190,7 +1194,9 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
-    let help = format!("{help}\n       tessera test [--list] [PATH] [--json]");
+    let help = format!(
+        "{help}\n       tessera test [--list] [PATH] [--json]\n       tessera random --help"
+    );
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
     );

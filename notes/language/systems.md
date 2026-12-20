@@ -58,6 +58,69 @@ boundary and attempt to interpolate a secret. Expect a typed failure,
 a type error and a disclosure diagnostic respectively. Validate provider
 bindings with their published functional test vectors.
 
+### Numerical sampling v1
+
+`tessera random` and the Rust `tessera::random` module implement pure integer
+draws on the CPU. The CLI reads and writes JSON. Create a key with
+`tessera random key 123`; derive a child with
+`tessera random derive key.json '{"text":"batch"}'`. `random split key.json 3`
+returns the array of children labeled `{"int":0}`, `{"int":1}`, `{"int":2}`.
+Derive, split, and draw accept `-` for standard input. A seed is a `u64`,
+an integer label is an `i64`, and text preserves its exact UTF-8 bytes.
+
+Pass a JSON array of requests to `tessera random draw requests.json`:
+
+```json
+[
+  {
+    "key": {"generator":"philox4x32-10/1","seed":123,"path":[{"text":"batch"},{"int":1}]},
+    "distribution": {"version":"uniform-i64/1","lower":-10,"upper":20},
+    "shape": [2,3]
+  }
+]
+```
+
+The output is `[[16,7,-6,-7,2,-7]]`, one flat row-major array per request.
+Add `"coordinate":[1,2]` to request only the last element, still returned
+inside an array. `[]` is a scalar shape; any zero extent makes the array
+empty. A draw rejects invalid coordinates, shapes whose nonempty element
+count exceeds `u64`, and `lower >= upper`. The batch accepts at most one
+million output elements and 8 MiB of input JSON. Within a batch, a request
+that repeats any index with the same key and distribution version and
+parameters warns on stderr. Repeated draws still return the same values.
+Save the request to replay; unknown generator and distribution versions are
+rejected. Keep 64-bit JSON integer tokens exact.
+
+Version `philox4x32-10/1` uses the 10-round Philox4x32 generator, checked
+against the [Random123 known-answer vectors][random123-vectors]. Stream
+selection feeds the following bytes to unkeyed BLAKE3, in order:
+
+* The ASCII domain `tessera.random/philox4x32-10/1` followed by a zero byte.
+* The seed and label count as little-endian `u64`.
+* Each label in order: byte `0` plus little-endian `i64` for an integer;
+  byte `1` plus little-endian `u64` byte length and the UTF-8 bytes for text.
+* ASCII `uniform-i64/1` followed by a zero byte, then `lower`, `upper` as
+  little-endian `i64`.
+
+Read the first 12 digest bytes as three little-endian `u32` words. The
+first two words form the Philox key. The four counter words in order are
+the low and high halves of the `u64` logical index, retry number, and the
+third digest word. Combine output words 0 and 1 as the low and high halves
+of a `u64`. With `width = upper − lower`, reject candidates below
+`2^64 mod width`; otherwise return `lower + candidate mod width`. Retries
+use numbers 0 through 255 and fail if all candidates are rejected. Neither
+index nor retry carries into any other field. Distinct stream inputs can
+collide in the finite 96-bit stream identifier.
+
+Shape and coordinate select indices; they do not change the stream. Use a
+stable label or an absolute index for each logical event so reordering or
+partitioning work leaves samples unchanged. The Rust API prepares a draw
+once and reads any `u64` index without allocating an array. Version 1 has
+no `.tes` import, device execution, floating transforms, or persisted
+simulation cursor. This interface is for numerical simulation.
+
+[random123-vectors]: https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors
+
 ## Standard library
 
 Keep the implicit prelude small: fundamental types, `Some`, `None`, `Ok`,

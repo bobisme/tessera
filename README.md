@@ -343,6 +343,8 @@ The toolchain embeds `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`
 
 Run native unit and table tests with `tessera test [PATH]`; use `--json` for structured results or `--list` for discovery only. See [native tests](notes/language/systems.md#native-tests) for exact assertions, explicit tolerances and checked-failure matching with `std.test`.
 
+Use `tessera random --help` for replayable, seed-driven integer sampling. The [numerical sampling interface](notes/language/systems.md#numerical-sampling-v1) shows how to derive typed keys and draw a row-major batch.
+
 Specifications live in `.tes` definitions. See [the synthesis examples](examples/specs) for supported predicates. The following example also illustrates planned features.
 
 ```tessera
