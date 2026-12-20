@@ -26,6 +26,7 @@ mod numeric;
 pub mod observe;
 mod parser;
 mod plan;
+pub use plan::Explanation;
 mod products;
 mod quantile;
 pub mod random;

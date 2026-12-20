@@ -1005,9 +1005,19 @@ The compact form supports a chain or a single fork with an optional shared chain
 
 ```sh
 cargo run -- plan examples/day1.tes
+cargo run -- plan examples/day1.tes --explain
+cargo run -- plan examples/day1.tes --json
 cargo run -- plan examples/day1.tes --lean
 cargo run -- check examples/prefixes.tes --input examples/prefixes.txt --explain-reuse
 ```
+
+For integer graphs, `--explain` and `--json` describe the same static decisions.
+Follow each output back through numbered slots to input `%0`. The two rankings
+in Day 1 share the count table. Each preserves first-seen ties: reversing one
+ranking would change the product of the first three keys on `[2,3,5,7]`
+from 30 to 105. Counterexamples illustrate rules independently of the
+program's declared domain. Planner cutoffs never change that domain.
+Work estimates describe traversals and buffers. Use `check` for proof evidence.
 
 The [prefix example](examples/prefixes.tes) exercises four rules in one graph. When the only use of an intermediate vector is `take k`, `run` can avoid building the rest:
 

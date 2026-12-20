@@ -1213,6 +1213,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n         --dictionary-source includes fingerprints; use only with public sources\n       tessera events check FILE"
     );
     let help = format!("{help}\n       tessera api-diff OLD NEW [--consumer PATH]");
+    let help = format!("{help}\n       tessera plan INTEGER.tes [--explain | --json]");
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(
@@ -1386,6 +1387,11 @@ fn execute_source(
     if args[0] == "plan" {
         return match args.get(2).map(String::as_str) {
             None => Ok(ui.plan(&graph)),
+            Some("--explain") => Ok(graph.explain_plan().to_string()),
+            Some("--json") => {
+                Ok(serde_json::to_string_pretty(&graph.explain_plan())
+                    .map_err(|e| e.to_string())?)
+            }
             Some("--primitives") => Ok(graph.primitive_plan().to_string()),
             Some("--lean") => Ok(graph.plan(true)),
             Some("--certificate") => Ok(format!(

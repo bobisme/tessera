@@ -2326,3 +2326,6 @@
 1797742277291115	tessera-dni	itc:AQ		item.assign	bn-3qk	{"action":"assign","agent":"tessera-dni"}	blake3:MeFo6MuI8YogRZYQJPySsxGYXHnh2yarJJh5706AMnU
 1797742294706326	tessera-dni	itc:AQ		item.update	bn-3qk	{"field":"title","value":"Separate independent optimal choices, derive sufficient spanning questions and minimize adaptive worst-case depth with explicit bounds"}	blake3:kSEJJczUTMFNOl47_NI4NUTsapeqvdcH2c-jGfmi8p0
 1797742557074975	tessera-dni	itc:AQ		item.move	bn-3qk	{"reason":"Independent decision blocks, sufficient spanning questions, bounded adaptive minimax and Lean sufficiency export. 49 tests passed including exhaustive four-bit trees, 128 independent ties and 100k forced offsets.","state":"done"}	blake3:U8MEOrEetiDe5C5fzIQXIPt3dxJ5vZJvHOyDjIwEgjY
+1797742314787878	tessera-i5b	itc:AQ		item.move	bn-2n8l	{"state":"doing"}	blake3:Ux6Oyplt5F8aD0fZluDPAWe1Uc8-TB6jUZkTfnYVoyA
+1797742314792655	tessera-i5b	itc:AQ		item.assign	bn-2n8l	{"action":"assign","agent":"tessera-i5b"}	blake3:V4lT2uTUoUJP8j8Kf9iFcCwegxabEWWFM38VJ6_-QHU
+1797742572460693	tessera-i5b	itc:AQ		item.move	bn-2n8l	{"reason":"Shared static text/JSON plan decisions, model laws, dependencies, guards, buffer savings, tie and overflow witnesses. 580 tests passed with workspace TMPDIR; strict Clippy and fmt passed.","state":"done"}	blake3:hwkYjZgJKzRdcY2Bm6uHEsHAb5udW_A9U2PyT6vhTuk

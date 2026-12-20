@@ -1,6 +1,8 @@
 use super::{Graph, Op, Value};
 use crate::verification::{Claim, Ranking, Site, VectorOp, lean};
 use std::fmt::Write;
+mod explain;
+pub use explain::Explanation;
 
 // Linear insertion per row; keep large cutoffs on the full sort path.
 const MAX_PREFIX: usize = 16;
