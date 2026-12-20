@@ -529,6 +529,100 @@ fn editor_reads_typed_composite_and_specification_documents() {
 }
 
 #[test]
+fn editor_resolves_unsaved_imports_and_clears_dependent_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("two roots");
+    std::fs::create_dir(&root).unwrap();
+    let uri = |name: &str| format!("file://{}", root.join(name).display()).replace(' ', "%20");
+    let app = "use api (μ as score)\nuse other (μ as alternate)\nmain(α) ← ⟨one: score α ∥ two: alternate α⟩";
+    let leaf = "## From disk\npub μ(x) : Vec Int n → Int ← sum x";
+    for (name, source) in [
+        ("app.tes", app),
+        ("api.tes", "pub use leaf (μ)"),
+        ("leaf.tes", leaf),
+        ("other.tes", "pub μ(x) ← length x"),
+    ] {
+        std::fs::write(root.join(name), source).unwrap();
+    }
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let open = |c: &mut Client, name: &str, src: &str| {
+        c.notify(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri(name),"version":1,"text":src}}),
+        );
+        let msg = c.read();
+        assert_eq!(msg["params"]["diagnostics"], json!([]), "{msg}");
+    };
+    open(&mut c, "app.tes", app);
+    std::fs::create_dir(root.join("unrelated")).unwrap();
+    std::fs::write(root.join("unrelated/leaf.tes"), leaf).unwrap();
+    std::fs::write(
+        root.join("unrelated/app.tes"),
+        "use leaf (μ)\nmain(x) ← μ x",
+    )
+    .unwrap();
+    open(&mut c, "unrelated/app.tes", "use leaf (μ)\nmain(x) ← μ x");
+    let cursor = |word: &str| {
+        let text = app.lines().nth(2).unwrap();
+        let col = text[..text.find(word).unwrap()].encode_utf16().count();
+        json!({"textDocument":{"uri":uri("app.tes")},"position":{"line":2,"character":col}})
+    };
+    for (word, file) in [("score", "leaf.tes"), ("alternate", "other.tes")] {
+        let location = c.call("textDocument/definition", cursor(word));
+        assert_eq!(location["uri"], uri(file));
+        assert_eq!(location["range"]["end"]["character"], 5);
+    }
+    open(
+        &mut c,
+        "leaf.tes",
+        &format!("\n{}", leaf.replace("From disk", "Unsaved docs")),
+    );
+    let h = c.call("textDocument/hover", cursor("score"));
+    let body = h["contents"]["value"].as_str().unwrap();
+    assert!(
+        body.contains("Unsaved docs") && body.contains("Vec Int n → Int"),
+        "{body}"
+    );
+    assert_eq!(
+        c.call("textDocument/definition", cursor("score"))["range"]["start"]["line"],
+        2
+    );
+    c.notify("textDocument/didChange",json!({"textDocument":{"uri":uri("leaf.tes"),"version":2},"contentChanges":[{"text":"pub renamed(x) ← sum x"}]}));
+    assert_eq!(c.read()["params"]["uri"], uri("leaf.tes"));
+    let error = c.read();
+    assert_eq!(error["params"]["uri"], uri("app.tes"));
+    assert_eq!(error["params"]["diagnostics"][0]["severity"], 1);
+    let unaffected=c.call("textDocument/definition",json!({"textDocument":{"uri":uri("unrelated/app.tes")},"position":{"line":1,"character":10}}));
+    assert_eq!(unaffected["uri"], uri("unrelated/leaf.tes"));
+    c.notify(
+        "textDocument/didClose",
+        json!({"textDocument":{"uri":uri("leaf.tes")}}),
+    );
+    assert_eq!(c.read()["params"]["uri"], uri("leaf.tes"));
+    assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+    assert!(
+        c.call("textDocument/hover", cursor("score"))
+            .to_string()
+            .contains("From disk")
+    );
+    std::fs::remove_file(root.join("leaf.tes")).unwrap();
+    c.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes":[{"uri":uri("leaf.tes"),"type":3}]}),
+    );
+    assert_eq!(c.read()["params"]["diagnostics"][0]["severity"], 1);
+    std::fs::write(root.join("leaf.tes"), leaf).unwrap();
+    c.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes":[{"uri":uri("leaf.tes"),"type":1}]}),
+    );
+    assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+    c.finish();
+}
+
+#[test]
 fn editor_navigates_and_renames_names() {
     let mut c = Client::start("lsp", false);
     c.call("initialize", json!({"capabilities":{}}));

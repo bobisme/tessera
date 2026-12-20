@@ -88,6 +88,13 @@ and canonical origins. It stays stable across changes of working directory.
 A changed contract triggers fresh call checks. Lean can reuse a receipt
 when the newly derived theorem and checker environment still match.
 
+In an editor connected to `tessera lsp`, open the consumer and jump from
+`μ` to its definition. Hover shows the defining module and documentation.
+Unsaved buffers for existing files take precedence over disk. Closing a
+buffer restores its saved contents for importers. For external renames or
+deletions, the editor must send file change notifications or save an open
+document to refresh diagnostics.
+
 ## Git dependencies
 
 For a library published at the repository root, the dependency entry can

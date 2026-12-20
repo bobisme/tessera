@@ -2,6 +2,7 @@ use super::{Error, Result, edits, engine::Engine, number, text};
 use serde_json::{Value, json};
 use std::{collections::HashMap, process::ExitCode};
 use tessera::Safety;
+mod modules;
 
 struct Document {
     version: i64,
@@ -16,6 +17,7 @@ struct Document {
     summary: Option<String>,
     // Inferred types of named values: (name, one-based line, type).
     bindings: Vec<(String, usize, String)>,
+    module: Option<modules::State>,
 }
 
 /// Which frontend reads a document. Mirrors the CLI's dispatch.
@@ -196,6 +198,7 @@ impl Server {
             synced: true,
             summary: None,
             bindings: vec![],
+            module: None,
         };
         // Lexical problems point at the exact opener or character.
         let scanned = tessera::source::scan(&doc.source);
@@ -256,6 +259,9 @@ impl Server {
                     if !summaries.is_empty() {
                         doc.summary = Some(summaries.join("\n"));
                     }
+                }
+                if tessera::modules::has_interface(&code) && modules::path(uri).is_some() {
+                    doc.module = Some(modules::State::new(issues.clone()));
                 }
                 self.docs.insert(uri.into(), doc);
                 return diagnostics(uri, version, issues);
@@ -332,7 +338,7 @@ impl Server {
             }
             self.initialized = true;
             return Ok(
-                json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2},
+                json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2,"save":true},
                 "positionEncoding":"utf-16","hoverProvider":true,"documentFormattingProvider":true,
                 "definitionProvider":true,"inlayHintProvider":true,"referencesProvider":true,"documentHighlightProvider":true,
                 "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]}},
@@ -380,11 +386,13 @@ impl Server {
                             doc.synced = false;
                             doc.version = version;
                             events.push(diagnostics(uri, version, vec![issue("", e.1, 1)]));
+                            self.refresh_modules(Some(uri), events);
                             return Ok(Value::Null);
                         }
                     }
                 };
                 events.push(self.update(uri, source, version));
+                self.refresh_modules(Some(uri), events);
                 Ok(Value::Null)
             }
             "textDocument/didClose" if notification => {
@@ -394,11 +402,23 @@ impl Server {
                         self.engine.close(id)?;
                     }
                     events.push(diagnostics(uri, doc.version, vec![]));
+                    self.refresh_modules(Some(uri), events);
                 }
                 Ok(Value::Null)
             }
+            "textDocument/didSave"
+            | "workspace/didChangeWatchedFiles"
+            | "workspace/didRenameFiles"
+            | "workspace/didDeleteFiles"
+            | "workspace/didCreateFiles"
+                if notification =>
+            {
+                self.refresh_modules(None, events);
+                Ok(Value::Null)
+            }
             "textDocument/hover" if !notification => {
-                let doc = self.document(text(item, "uri")?)?;
+                let uri = text(item, "uri")?;
+                let doc = self.document(uri)?;
                 let at = edits::offset(&doc.source, &p["position"])?;
                 // Documentation for the definition named under the cursor comes first.
                 let word = word_at(&doc.source, at);
@@ -410,6 +430,9 @@ impl Server {
                     .find(|d| word == Some(d.name.as_str()))
                     .map_or(String::new(), |d| format!("{}\n\n", d.text));
                 let (line, col) = byte_column(&doc.source, &p["position"])?;
+                if let Some(answer) = self.import_at(uri, line, col, true) {
+                    return Ok(answer);
+                }
                 if let Some(ty) =
                     tessera::names::at(&doc.source, line, col).and_then(|s| binding_type(doc, &s))
                 {
@@ -459,6 +482,11 @@ impl Server {
                 let uri = text(item, "uri")?;
                 let doc = self.document(uri)?;
                 let (line, col) = byte_column(&doc.source, &p["position"])?;
+                if method == "textDocument/definition"
+                    && let Some(answer) = self.import_at(uri, line, col, false)
+                {
+                    return Ok(answer);
+                }
                 let Some(symbol) = tessera::names::at(&doc.source, line, col) else {
                     return Ok(Value::Null);
                 };
