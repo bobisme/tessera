@@ -521,6 +521,9 @@ impl<T: Element> Tensor<T> {
         }
     }
     fn reshape_named(&self, axes: &[&str], env: &Bindings) -> ResultOf<Self> {
+        self.reshape(self.reshape_dimensions(axes, env)?)
+    }
+    fn reshape_dimensions(&self, axes: &[&str], env: &Bindings) -> ResultOf<Vec<usize>> {
         let mut d = resolve(
             &axes
                 .iter()
@@ -535,7 +538,7 @@ impl<T: Element> Tensor<T> {
             }
             d[i] = self.data.len() / divisor;
         }
-        self.reshape(d)
+        Ok(d)
     }
     fn swap(&self, a: usize, b: usize, fast: bool) -> ResultOf<Self> {
         let mut out = self.clone();
@@ -558,6 +561,9 @@ impl<T: Element> Tensor<T> {
     }
 
     fn unary_checked(&self, op: &str) -> Result<Self, TensorFailure> {
+        self.unary_into(op, Vec::with_capacity(self.data.len()))
+    }
+    fn unary_into(&self, op: &str, mut data: Vec<T>) -> Result<Self, TensorFailure> {
         let vals = self.values().map(|v| match op {
             "exp" => finite(v.real().exp()).map(T::from_real),
             "sqrt" => v.root(),
@@ -565,17 +571,23 @@ impl<T: Element> Tensor<T> {
             "sign" => Some(v.signum()),
             _ => unreachable!(),
         });
-        Ok(Self::new(
-            self.shape.clone(),
-            vals.collect::<Option<_>>()
-                .ok_or_else(|| TensorFailure::Arithmetic(format!("{op} overflow or invalid argument")))?,
-        )?)
+        for v in vals {
+            data.push(v.ok_or_else(|| {
+                TensorFailure::Arithmetic(format!("{op} overflow or invalid argument"))
+            })?);
+        }
+        Ok(Self::new(self.shape.clone(), data)?)
     }
     fn binary(&self, r: &Self, op: &str) -> ResultOf<Self> {
         self.binary_checked(r, op).map_err(|e| e.to_string())
     }
 
     fn binary_checked(&self, r: &Self, op: &str) -> Result<Self, TensorFailure> {
+        let (d, views) = self.broadcast_views(r)?;
+        let n = volume_checked(&d)?;
+        Self::binary_into(d, views, op, Vec::with_capacity(n))
+    }
+    fn broadcast_views(&self, r: &Self) -> Result<(Vec<usize>, [Self; 2]), TensorFailure> {
         let rank = self.shape.len().max(r.shape.len());
         let mut d = vec![1; rank];
         let mut views = [self.clone(), r.clone()];
@@ -595,6 +607,14 @@ impl<T: Element> Tensor<T> {
             }
             v.strides = steps;
         }
+        Ok((d, views))
+    }
+    fn binary_into(
+        d: Vec<usize>,
+        mut views: [Self; 2],
+        op: &str,
+        mut data: Vec<T>,
+    ) -> Result<Self, TensorFailure> {
         let n = volume_checked(&d)?;
         let dense = views
             .each_ref()
@@ -613,11 +633,12 @@ impl<T: Element> Tensor<T> {
                 _ => unreachable!(),
             }
         });
-        Ok(Self::new(
-            d,
-            vals.collect::<Option<_>>()
-                .ok_or_else(|| TensorFailure::Arithmetic("elementwise overflow or division by zero".into()))?,
-        )?)
+        for v in vals {
+            data.push(v.ok_or_else(|| {
+                TensorFailure::Arithmetic("elementwise overflow or division by zero".into())
+            })?);
+        }
+        Ok(Self::new(d, data)?)
     }
     #[allow(dead_code)] // Called by generated code.
     fn sum(&self) -> ResultOf<Self> {

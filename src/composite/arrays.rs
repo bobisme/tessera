@@ -32,6 +32,7 @@ impl TensorFailure {
     }
 }
 include!("arrays/reverse.rs");
+mod budget;
 mod gpu;
 type Shape = Vec<String>;
 

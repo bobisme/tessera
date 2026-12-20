@@ -1,0 +1,225 @@
+use super::*;
+use crate::memory::{Budget, Domain, Lease};
+
+/// Keep the payload and its lease together. Views share both owners.
+struct Slot<T> {
+    tensor: Tensor<T>,
+    lease: Lease,
+}
+
+impl Budget {
+    fn buffer<T>(&self, shape: &[usize]) -> Result<(Vec<T>, Lease), ExecutionFailure> {
+        self.buffer_with(shape, Vec::try_reserve_exact)
+    }
+
+    fn buffer_with<T>(
+        &self,
+        shape: &[usize],
+        reserve: impl FnOnce(&mut Vec<T>, usize) -> Result<(), std::collections::TryReserveError>,
+    ) -> Result<(Vec<T>, Lease), ExecutionFailure> {
+        let len = volume_checked(shape).map_err(|e| e.execution("allocation"))?;
+        let lease = self.acquire(Domain::Host, shape, size_of::<T>())?;
+        let mut data = Vec::new();
+        reserve(&mut data, len).map_err(|_| {
+            ExecutionFailure::new(
+                FailureClass::HostAbort,
+                "allocation",
+                "host allocator refused array payload",
+            )
+        })?;
+        Ok((data, lease))
+    }
+}
+
+#[test]
+fn quota_precedes_reservation_and_allocator_failure_releases_charge() {
+    let budget = Budget::new(4096);
+    let denied = budget.buffer_with::<f32>(&[1025], |_, _| panic!("allocator called"));
+    assert_eq!(denied.unwrap_err().class, FailureClass::ResourceLimit);
+    assert_eq!(budget.report().total.peak, 0);
+    let failed = budget.buffer_with::<f32>(&[1024], |data, len| {
+        assert_eq!(len, 1024);
+        assert_eq!(budget.report().host.live, 4096);
+        data.try_reserve_exact(usize::MAX)
+    });
+    assert_eq!(failed.unwrap_err().class, FailureClass::HostAbort);
+    assert_eq!(budget.report().total.live, 0);
+}
+
+impl Program {
+    pub fn run_int_budgeted(
+        &self,
+        input: &[i64],
+        dims: &str,
+        budget: &Budget,
+    ) -> Result<String, ExecutionFailure> {
+        self.arrays
+            .as_ref()
+            .ok_or("expected an array signature")?
+            .budgeted(input, dims, budget)
+    }
+
+    pub fn run_real_budgeted(
+        &self,
+        input: &[f64],
+        dims: &str,
+        budget: &Budget,
+    ) -> Result<String, ExecutionFailure> {
+        self.real_plan()?.budgeted(input, dims, budget)
+    }
+
+    /// Execute a forward CPU array graph with a caller-owned payload budget.
+    /// Input copies are charged. Metadata, caller slices and rendered text are excluded.
+    pub fn run_f32_budgeted(
+        &self,
+        input: &[f32],
+        dims: &str,
+        budget: &Budget,
+    ) -> Result<String, ExecutionFailure> {
+        self.real_plan()?.budgeted(input, dims, budget)
+    }
+}
+
+impl Plan {
+    fn budgeted<T: Element>(
+        &self,
+        xs: &[T],
+        dims: &str,
+        budget: &Budget,
+    ) -> Result<String, ExecutionFailure> {
+        if self.inputs[0].single != (T::NAME == "F32") || self.inputs[0].real != (T::NAME != "Int")
+        {
+            return Err("array input element type mismatch".into());
+        }
+        for step in &self.steps {
+            if !matches!(
+                step.op,
+                Argument(_)
+                    | Literal(_)
+                    | Unary(_)
+                    | Binary(..)
+                    | Swap(..)
+                    | Flatten
+                    | Reshape(_)
+                    | Length
+                    | Sum
+            ) {
+                return Err(ExecutionFailure::unsupported_target(
+                    "budget",
+                    "cpu",
+                    "array operation lacks payload accounting",
+                ));
+            }
+        }
+        fn refs(s: &Shape) -> Vec<&str> {
+            s.iter().map(String::as_str).collect()
+        }
+        let axes: Vec<_> = self.inputs.iter().map(|i| refs(&i.shape)).collect();
+        let env = bind_checked(
+            &axes.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+            xs.len(),
+            dims,
+        )
+        .map_err(|e| e.execution("input_shape"))?;
+        let mut pos = 0usize;
+        let mut input = |i: usize| -> Result<Slot<T>, ExecutionFailure> {
+            let shape = resolve(&axes[i], &env)?;
+            let end = pos
+                .checked_add(volume_checked(&shape).map_err(|e| e.execution("input_shape"))?)
+                .ok_or("input size overflow")?;
+            let slice = xs.get(pos..end).ok_or("missing array data")?;
+            T::validate(slice, self.inputs[i].range)?;
+            let (mut data, lease) = budget.buffer(&shape)?;
+            data.extend_from_slice(slice);
+            pos = end;
+            Ok(Slot {
+                tensor: Tensor::new(shape, data)?,
+                lease,
+            })
+        };
+        let mut slots = vec![input(0)?];
+        for step in &self.steps {
+            let src = &slots[step.src];
+            let x = &src.tensor;
+            let next = (|| -> Result<Slot<T>, ExecutionFailure> {
+                let (tensor, lease) = match &step.op {
+                    Argument(i) => return input(*i),
+                    Unary(op) => {
+                        let (data, lease) = budget.buffer(&x.shape)?;
+                        (x.unary_into(op, data).map_err(|e| e.execution(op))?, lease)
+                    }
+                    Binary(op, b) => {
+                        let operation = match *op {
+                            "+" => "add",
+                            "-" => "subtract",
+                            "*" => "multiply",
+                            "/" => "divide",
+                            _ => unreachable!(),
+                        };
+                        let (shape, views) = x
+                            .broadcast_views(&slots[*b].tensor)
+                            .map_err(|e| e.execution(operation))?;
+                        let (data, lease) = budget.buffer(&shape)?;
+                        (
+                            Tensor::binary_into(shape, views, op, data)
+                                .map_err(|e| e.execution(operation))?,
+                            lease,
+                        )
+                    }
+                    Swap(a, b) => (x.swap(*a, *b, true)?, src.lease.clone()),
+                    Flatten | Reshape(_) => {
+                        let shape = if let Reshape(d) = &step.op {
+                            x.reshape_dimensions(&refs(d), &env)?
+                        } else {
+                            vec![x.data.len()]
+                        };
+                        if volume(&shape)? != x.data.len() {
+                            return Err("reshape changes element count".into());
+                        }
+                        if x.strides == strides(&x.shape) {
+                            (x.reshape(shape)?, src.lease.clone())
+                        } else {
+                            let (mut data, lease) = budget.buffer(&shape)?;
+                            data.extend(x.values());
+                            (Tensor::new(shape, data)?, lease)
+                        }
+                    }
+                    Literal(_) | Length | Sum => {
+                        let value = match step.op {
+                            Literal(v) => T::from_real(v),
+                            Length => T::from_length(x.shape[0]),
+                            Sum => x
+                                .values()
+                                .try_fold(T::default(), T::checked_add)
+                                .ok_or_else(|| {
+                                    ExecutionFailure::new(
+                                        FailureClass::Arithmetic,
+                                        "sum",
+                                        "sum overflow",
+                                    )
+                                })?,
+                            _ => unreachable!(),
+                        };
+                        let (mut data, lease) = budget.buffer(&[])?;
+                        data.push(value);
+                        (Tensor::new(vec![], data)?, lease)
+                    }
+                    _ => unreachable!("preflight"),
+                };
+                Ok(Slot { tensor, lease })
+            })()
+            .map_err(|mut e| {
+                e.declaration = step.origin.clone().map(Box::new);
+                e.call = step.call.clone().map(Box::new);
+                e.message = format!("line {}: {e}", step.line);
+                e
+            })?;
+            slots.push(next);
+        }
+        Ok(crate::products::render_outputs(
+            &self.outputs,
+            self.structured.then_some(&self.result_layout),
+            |i| slots[*i].tensor.to_string(),
+        ))
+    }
+}

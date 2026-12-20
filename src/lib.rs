@@ -14,6 +14,7 @@ mod failure;
 pub use failure::{ExecutionFailure, FailureClass, FailureCounts, SourceSpan};
 pub mod indexed;
 mod inference;
+pub mod memory;
 pub use inference::spec::{
     Claim, ClaimStatus, Discovery, EvidenceScope, ImplementationClaims, Kept, Learned, Library,
     RankCost, Repair, SearchBounds, SearchStats, SelectionSearch, Specification,

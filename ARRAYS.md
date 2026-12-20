@@ -312,3 +312,25 @@ allocation limit). The operation table above defines the supported subset.
 Contractions limit the product of reduced extents to 16,777,216 terms per
 output. Mixed integer/real operations, general shape equations, arbitrary-rank polymorphism, graph
 certification and training on explicitly bound dimensions remain open.
+
+## Payload budgets in the CPU interpreter
+
+For a checked forward array graph, pass a `tessera::memory::Budget` to
+`Program::run_f32_budgeted`, `run_real_budgeted` or `run_int_budgeted`.
+`budget.report()` gives live and peak bytes even after a failed run. Input
+copies and retained scalar or array results count. Borrowed caller slices,
+metadata, text formatting and allocator overhead are outside this payload
+limit. The interpreter retains slots until the call returns. A transpose
+shares its owner; flattening a noncontiguous transpose requires a copy.
+
+The budgeted entry points support input, literal, elementwise, reshape,
+transpose, flatten, length and sum operations. They reject other kernels
+before execution. Ordinary calls and generated code have no per-run byte
+budget. A quota refusal reports `resource_limit` with byte counts; a host
+allocator refusal reports `host_abort`.
+
+External providers can charge device, workspace, staging and reserved
+payloads with `Budget::acquire`. Clone a lease for a view or pending use,
+and release it on completion. Commit an existing reservation to its final
+domain without double counting. Device accounting requires provider
+participation. No device library is needed for the CPU checks.
