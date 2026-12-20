@@ -9,3 +9,8 @@ Tessera is an experimental **array programming language for AI agents**. Write a
 - **Measure performance reproducibly.** Compare against strong baselines on frozen and unseen workloads. Report regressions alongside wins and keep single-core results separate from parallel speedups.
 - **Make every step inspectable.** People and agents should be able to follow the same typed graph from source to result, see where a calculation can fail, and understand why an optimization applies.
 - **Make verification cheap enough to use on every edit.** State guarantees alongside the program. Let Tessera find counterexamples, generate proofs and check that a faster implementation preserves behavior.
+
+## Workflow Rules
+
+- Use bones (`bn --help`) to track all tasks, goals, and bugs.
+- Do all work in maw (`maw --help`) workspaces.
