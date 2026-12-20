@@ -17,6 +17,8 @@ Tessera reports three rules, numbered from zero:
 
 Adding the inequalities cancels both timestamps and gives `0 ≤ 10 + 4 − 15`, or `0 ≤ −1`. The two individual delay limits play no role. At a finish time of 14 this particular contradiction disappears.
 
+With the input times fixed, Tessera can also [suggest minimal rule changes](repairs.md) and prove each one sufficient.
+
 ## Asking for an explanation
 
 `BoundsPlan::run` keeps its existing behavior. Call `explain` separately when a diagnostic is useful:

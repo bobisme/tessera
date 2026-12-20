@@ -2,6 +2,8 @@
 //! The checker needs only the original problem and the selected sides.
 use super::{BoundsPlan, Difference, Slot};
 use std::fmt::Write;
+mod repair;
+pub use repair::Repair;
 
 /// Zero-based indices in the original rules or output array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,10 +71,9 @@ impl<'a> Problem<'a> {
         })
     }
 
-    fn find(&self, indices: &[usize]) -> Result<Option<Conflict>, String> {
-        let n = self.outputs + 1;
+    fn edges(&self, indices: impl IntoIterator<Item = usize>) -> Result<Vec<Edge>, String> {
         let mut edges = vec![];
-        for &i in indices {
+        for i in indices {
             for source in [Limit::Maximum(i), Limit::Minimum(i)] {
                 edges.push(self.edge(source).ok_or("invalid rule index")?);
             }
@@ -82,6 +83,12 @@ impl<'a> Problem<'a> {
                 edges.push(self.edge(source).unwrap());
             }
         }
+        Ok(edges)
+    }
+
+    fn find(&self, indices: &[usize]) -> Result<Option<Conflict>, String> {
+        let n = self.outputs + 1;
+        let edges = self.edges(indices.iter().copied())?;
         // Implicit super-source. Scan both directions so long chains in
         // either input order can propagate within one round.
         let mut d = vec![0i128; n];
