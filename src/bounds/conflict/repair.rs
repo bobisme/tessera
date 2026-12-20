@@ -14,7 +14,7 @@ pub struct Repair {
     pub obstruction: Conflict,
 }
 
-fn bound(rules: &mut [Difference], side: Limit) -> Option<&mut i64> {
+pub(super) fn bound(rules: &mut [Difference], side: Limit) -> Option<&mut i64> {
     match side {
         Limit::Minimum(i) => Some(&mut rules.get_mut(i)?.min),
         Limit::Maximum(i) => Some(&mut rules.get_mut(i)?.max),

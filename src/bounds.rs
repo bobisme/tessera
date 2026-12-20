@@ -2,7 +2,7 @@
 //! No search over output values at execution time.
 use std::fmt::Write;
 mod conflict;
-pub use conflict::{Conflict, Limit, Repair};
+pub use conflict::{Allowance, Conflict, Limit, Repair, WeightedRepair};
 mod scan;
 pub use scan::{BoundsPlan, Strategy, scan};
 

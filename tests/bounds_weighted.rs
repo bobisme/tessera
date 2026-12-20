@@ -1,0 +1,286 @@
+use tessera::bounds::{
+    Allowance, Answer, BoundsPlan, Difference,
+    Limit::{self, *},
+    Slot::{self, *},
+    WeightedRepair,
+};
+
+fn rule(from: Slot, to: Slot, min: i64, max: i64) -> Difference {
+    Difference { from, to, min, max }
+}
+fn allow(side: Limit, unit_cost: u32, max_change: u64) -> Allowance {
+    Allowance {
+        side,
+        unit_cost,
+        max_change,
+    }
+}
+
+fn schedule() -> (BoundsPlan, [Allowance; 4]) {
+    let p = BoundsPlan::compile(
+        1,
+        2,
+        &[
+            rule(Input(0), Output(0), 5, 20),
+            rule(Input(0), Output(0), 0, 2),
+            rule(Input(0), Output(1), 9, 20),
+            rule(Input(0), Output(1), 0, 6),
+            rule(Output(0), Output(1), 4, 4),
+        ],
+    )
+    .unwrap();
+    (
+        p,
+        [
+            allow(Minimum(0), 1, 3),
+            allow(Maximum(1), 4, 2),
+            allow(Minimum(2), 5, 3),
+            allow(Maximum(3), 1, 3),
+        ],
+    )
+}
+
+#[test]
+fn shared_constraint_couples_independent_conflicts() {
+    let (p, mut policy) = schedule();
+    let x = [0];
+    let conflict = p.explain(&x).unwrap().unwrap();
+    assert!(conflict.repairs(&p, &x).unwrap().next().is_none());
+    let result = p.weighted_repair(&x, &policy).unwrap();
+    result.verify(&p, &x, &policy).unwrap();
+    let WeightedRepair::Optimal {
+        changes,
+        witness,
+        cost,
+        ..
+    } = &result
+    else {
+        panic!()
+    };
+    assert_eq!(changes, &[1, 2, 1, 2]);
+    assert_eq!(witness, &[4, 8]);
+    assert_eq!(*cost, 16);
+    assert_eq!(p.run(&x).unwrap(), Answer::Impossible);
+    // Raising the price of the first deadline favors earlier appointments.
+    policy[1].unit_cost = 8;
+    let WeightedRepair::Optimal {
+        changes,
+        cost,
+        witness,
+        ..
+    } = p.weighted_repair(&x, &policy).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(cost, 18);
+    assert_eq!(changes, [3, 0, 3, 0]);
+    assert_eq!(witness, [2, 6]);
+    assert!(result.verify(&p, &x, &policy).is_err());
+    // Insufficient budget on the second appointment.
+    policy[2].max_change = 0;
+    let blocked = p.weighted_repair(&x, &policy).unwrap();
+    assert!(matches!(blocked, WeightedRepair::Blocked(_)));
+    blocked.verify(&p, &x, &policy).unwrap();
+    assert!(blocked.verify(&p, &x, &schedule().1).is_err());
+}
+
+#[test]
+fn equal_prices_allow_several_optimal_schedules() {
+    let (p, mut policy) = schedule();
+    policy[1].unit_cost = 5;
+    // Moving both appointments one minute later costs 5+1 and saves 1+5.
+    let result = p.weighted_repair(&[0], &policy).unwrap();
+    result.verify(&p, &[0], &policy).unwrap();
+    let WeightedRepair::Optimal { witness, cost, .. } = result else {
+        panic!()
+    };
+    assert_eq!(cost, 18);
+    assert!((2..=4).contains(&witness[0]));
+    assert_eq!(witness[1], witness[0] + 4);
+}
+
+#[test]
+fn compare_with_exhaustive_assignments_on_bounded_triangles() {
+    // Hard windows make this enumeration complete. For a fixed assignment
+    // each positive price forces the smallest necessary change per side.
+    let bands = [(-3, -1), (0, 2), (1, 1), (2, -1)];
+    let endpoints = [(0, 1), (1, 2), (2, 0), (0, 2)];
+    let mut counts = [0; 3];
+    for mut code in 0..4usize.pow(4) {
+        let mut rules: Vec<_> = (0..3).map(|i| rule(Input(0), Output(i), -2, 2)).collect();
+        for (a, b) in endpoints {
+            let (lo, hi) = bands[code % 4];
+            code /= 4;
+            rules.push(rule(Output(a), Output(b), lo, hi));
+        }
+        let p = BoundsPlan::compile(1, 3, &rules).unwrap();
+        for prices in [[1, 1, 1, 1], [1, 3, 5, 2], [5, 2, 1, 4]] {
+            let policy = [
+                allow(Minimum(3), prices[0], 3),
+                allow(Maximum(4), prices[1], 3),
+                allow(Minimum(5), prices[2], 2),
+                allow(Maximum(5), prices[3], 2),
+                allow(Maximum(6), 2, 3),
+            ];
+            let mut best = None;
+            for a in -2..=2 {
+                for b in -2..=2 {
+                    for c in -2..=2 {
+                        let y = [a, b, c];
+                        let mut cost = 0u128;
+                        let mut ok = true;
+                        for (i, (u, v)) in endpoints.iter().copied().enumerate() {
+                            let r = rules[i + 3];
+                            let diff = y[v] - y[u];
+                            for (side, need) in [
+                                (Minimum(i + 3), r.min - diff),
+                                (Maximum(i + 3), diff - r.max),
+                            ] {
+                                if need <= 0 {
+                                    continue;
+                                }
+                                if let Some(w) = policy
+                                    .iter()
+                                    .find(|w| w.side == side && w.max_change >= need as u64)
+                                {
+                                    cost += u128::from(w.unit_cost) * need as u128;
+                                } else {
+                                    ok = false;
+                                }
+                            }
+                        }
+                        if ok {
+                            best = Some(cost.min(best.unwrap_or(u128::MAX)));
+                        }
+                    }
+                }
+            }
+            let result = p.weighted_repair(&[0], &policy).unwrap();
+            result.verify(&p, &[0], &policy).unwrap();
+            let actual = match result {
+                WeightedRepair::Blocked(_) => None,
+                WeightedRepair::Optimal { cost, .. } => Some(cost),
+            };
+            assert_eq!(actual, best, "{rules:?} {policy:?}");
+            counts[match best {
+                None => 0,
+                Some(0) => 1,
+                _ => 2,
+            }] += 1;
+        }
+    }
+    assert!(counts.iter().all(|&n| n > 0));
+}
+
+#[test]
+fn extreme_values_protection_and_policy_errors() {
+    let p = BoundsPlan::compile(2, 1, &[rule(Input(0), Input(1), i64::MIN, i64::MIN)]).unwrap();
+    let a = allow(Maximum(0), u32::MAX, u64::MAX);
+    let x = [0, i64::MAX];
+    let WeightedRepair::Optimal { changes, cost, .. } = p.weighted_repair(&x, &[a]).unwrap() else {
+        panic!()
+    };
+    assert_eq!(changes, [u64::MAX]);
+    assert_eq!(cost, u128::from(u64::MAX) * u128::from(u32::MAX));
+    assert!(matches!(
+        p.weighted_repair(&x, &[]).unwrap(),
+        WeightedRepair::Blocked(_)
+    ));
+    assert!(matches!(
+        p.weighted_repair(&[0, i64::MIN], &[]).unwrap(),
+        WeightedRepair::Optimal { cost: 0, .. }
+    ));
+    for policy in [
+        vec![a, a],
+        vec![allow(Minimum(0), 1, 1)],
+        vec![allow(Maximum(0), 0, 2)],
+        vec![allow(I64Min(0), 1, 1)],
+        vec![allow(Maximum(1), 1, 2)],
+    ] {
+        assert!(p.weighted_repair(&x, &policy).is_err());
+    }
+    assert!(p.weighted_repair(&[], &[a]).is_err());
+    let p = BoundsPlan::compile(1, 1, &[rule(Input(0), Output(0), 1, 2)]).unwrap();
+    let WeightedRepair::Optimal { cost, witness, .. } = p
+        .weighted_repair(&[i64::MAX], &[allow(Minimum(0), 2, 1)])
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(cost, 2);
+    assert_eq!(witness, [i64::MAX]);
+}
+
+#[test]
+fn reject_tampering_and_feasible_but_costlier_proposals() {
+    let (p, policy) = schedule();
+    let result = p.weighted_repair(&[0], &policy).unwrap();
+    for i in 0..5 {
+        let mut bad = result.clone();
+        let WeightedRepair::Optimal {
+            cost,
+            witness,
+            changes,
+            flow,
+        } = &mut bad
+        else {
+            panic!()
+        };
+        match i {
+            0 => *cost -= 1,
+            1 => flow.fill(0),
+            2 => witness.clear(),
+            3 => {
+                *witness = vec![2, 6];
+                *changes = vec![3, 0, 3, 0];
+                *cost = 18;
+            }
+            _ => flow[0] = u128::MAX,
+        }
+        assert!(bad.verify(&p, &[0], &policy).is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn lean_checks_joint_optimum_and_blocked_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |text: String, expected: bool| {
+        let path = dir.path().join("Weighted.lean");
+        std::fs::write(&path, text).unwrap();
+        let out = std::process::Command::new("lean")
+            .arg("-DwarningAsError=true")
+            .arg(path)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.success(), expected, "{log}");
+        if !expected {
+            assert!(log.contains("omega could not prove"), "{log}");
+        }
+    };
+    let (p, mut policy) = schedule();
+    let proof = p
+        .weighted_repair(&[0], &policy)
+        .unwrap()
+        .lean(&p, &[0], &policy)
+        .unwrap();
+    check(proof.replace("16 ≤", "17 ≤"), false);
+    check(proof, true);
+    policy[2].max_change = 0;
+    check(
+        p.weighted_repair(&[0], &policy)
+            .unwrap()
+            .lean(&p, &[0], &policy)
+            .unwrap(),
+        true,
+    );
+    let free = BoundsPlan::compile(0, 1, &[]).unwrap();
+    check(
+        free.weighted_repair(&[], &[])
+            .unwrap()
+            .lean(&free, &[], &[])
+            .unwrap(),
+        true,
+    );
+}

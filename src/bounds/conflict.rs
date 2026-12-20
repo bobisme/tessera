@@ -4,6 +4,8 @@ use super::{BoundsPlan, Difference, Slot};
 use std::fmt::Write;
 mod repair;
 pub use repair::Repair;
+mod weighted;
+pub use weighted::{Allowance, WeightedRepair};
 
 /// Zero-based indices in the original rules or output array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,57 +91,79 @@ impl<'a> Problem<'a> {
     fn find(&self, indices: &[usize]) -> Result<Option<Conflict>, String> {
         let n = self.outputs + 1;
         let edges = self.edges(indices.iter().copied())?;
-        // Implicit super-source. Scan both directions so long chains in
-        // either input order can propagate within one round.
-        let mut d = vec![0i128; n];
-        let mut pred = vec![None; n];
-        let mut seen = vec![0usize; n];
-        for _ in 0..n {
-            let mut changed = false;
-            for &e in edges.iter().chain(edges.iter().rev()) {
-                let v = d[e.from]
-                    .checked_add(e.weight)
-                    .ok_or("diagnostic distance overflow")?;
-                if v < d[e.to] {
-                    d[e.to] = v;
-                    pred[e.to] = Some(e);
-                    changed = true;
-                }
-            }
-            if !changed {
-                return Ok(None);
-            }
-            // Strict improvements make every cycle in the predecessor
-            // graph negative. Check early instead of waiting n rounds.
-            seen.fill(0);
-            for start in 0..n {
-                let mut v = start;
-                while seen[v] == 0 {
-                    seen[v] = start + 1;
-                    let Some(e) = pred[v] else { break };
-                    v = e.from;
-                }
-                if seen[v] != start + 1 || pred[v].is_none() {
-                    continue;
-                }
-                let first = v;
-                let mut cycle = vec![];
-                loop {
-                    let e = pred[v].unwrap();
-                    cycle.push(e.source);
-                    v = e.from;
-                    if v == first {
-                        break;
-                    }
-                }
-                cycle.reverse();
-                let conflict = Conflict { cycle };
+        match relax(n, &edges)? {
+            Relaxation::Distances(_) => Ok(None),
+            Relaxation::Cycle(ids) => {
+                let conflict = Conflict {
+                    cycle: ids.into_iter().map(|i| edges[i].source).collect(),
+                };
                 conflict.check(self)?;
-                return Ok(Some(conflict));
+                Ok(Some(conflict))
             }
         }
-        Err("failed to extract a negative cycle".into())
     }
+}
+
+enum Relaxation {
+    Distances(Vec<i128>),
+    Cycle(Vec<usize>),
+}
+
+// Keep edge indices: the optimization residual network may have
+// several arcs derived from the same side of one source rule.
+fn relax(n: usize, edges: &[Edge]) -> Result<Relaxation, String> {
+    // Implicit super-source. Scan both directions so long chains in
+    // either input order can propagate within one round.
+    let mut d = vec![0i128; n];
+    let mut pred = vec![None; n];
+    let mut seen = vec![0usize; n];
+    for _ in 0..n {
+        let mut changed = false;
+        for (id, e) in edges
+            .iter()
+            .enumerate()
+            .chain(edges.iter().enumerate().rev())
+        {
+            let v = d[e.from]
+                .checked_add(e.weight)
+                .ok_or("diagnostic distance overflow")?;
+            if v < d[e.to] {
+                d[e.to] = v;
+                pred[e.to] = Some(id);
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(Relaxation::Distances(d));
+        }
+        // Strict improvements make every cycle in the predecessor
+        // graph negative. Check early instead of waiting n rounds.
+        seen.fill(0);
+        for start in 0..n {
+            let mut v = start;
+            while seen[v] == 0 {
+                seen[v] = start + 1;
+                let Some(e) = pred[v] else { break };
+                v = edges[e].from;
+            }
+            if seen[v] != start + 1 || pred[v].is_none() {
+                continue;
+            }
+            let first = v;
+            let mut cycle = vec![];
+            loop {
+                let e = pred[v].unwrap();
+                cycle.push(e);
+                v = edges[e].from;
+                if v == first {
+                    break;
+                }
+            }
+            cycle.reverse();
+            return Ok(Relaxation::Cycle(cycle));
+        }
+    }
+    Err("failed to extract a negative cycle".into())
 }
 
 impl BoundsPlan {
@@ -217,7 +241,12 @@ impl Conflict {
     /// referenced inputs are substituted. No derived weights are trusted.
     pub fn lean(&self, plan: &BoundsPlan, x: &[i64]) -> Result<String, String> {
         let p = Problem::new(plan, x)?;
-        self.check(&p)?;
+        self.lean_problem(&p)
+    }
+
+    fn lean_problem(&self, p: &Problem<'_>) -> Result<String, String> {
+        self.check(p)?;
+        let x = p.x;
         let mut text = String::from("import Std\n\ntheorem impossible (_y : Nat → Int)\n");
         let term = |s| match s {
             Slot::Input(i) => format!("({} : Int)", x[i]),

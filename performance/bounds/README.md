@@ -5,6 +5,7 @@ For shared dependencies, see [propagating bounds through trees](tree.md).
 For loops, see [bounding the number of tree passes](cycles.md).
 For impossible assignments, see [explaining a contradiction](conflicts.md).
 For alternatives that preserve all other bounds, see [finding the smallest one-bound changes](repairs.md).
+When several rules must change together, see [minimizing the total cost](weighted.md).
 
 The input holds opening time and deadline. The output holds two appointments. The first appointment starts 2–5 minutes after opening. The second starts 3–6 minutes after the first. The deadline follows the second by 1–4 minutes.
 
