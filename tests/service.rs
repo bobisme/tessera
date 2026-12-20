@@ -303,6 +303,60 @@ fn rpc_recovery_and_forks() {
 }
 
 #[test]
+fn primitive_catalogue_is_shared_by_agent_hover_and_plan() {
+    let mut agent = Client::start("serve", false);
+    let info = agent.call("tessera/primitives", json!({"name":"↑"}));
+    let text = "f(xs) ← xs → take 2";
+    let opened = agent.call("tessera/open", json!({"text":text}));
+    let plan = agent.call(
+        "tessera/inspectGraph",
+        json!({"revision":opened["revision"]}),
+    );
+    assert_eq!(
+        plan["primitivePlan"]["slots"][0]["primitive"],
+        info["primitives"][0]
+    );
+    assert_eq!(info["primitives"][0]["failures"], json!(["bounds"]));
+    assert_eq!(
+        agent.rpc("tessera/primitives", json!({"name":"missing"}))["error"]["code"],
+        -32602
+    );
+    agent.finish();
+
+    let mut editor = Client::start("lsp", false);
+    editor.call("initialize", json!({"capabilities":{}}));
+    editor.notify("initialized", json!({}));
+    for (uri, source, needle, builtin) in [
+        ("untitled:primitive", text, "take", true),
+        ("untitled:glyph", "f ← ↑2", "↑", true),
+        ("untitled:shadow", "f(take) ← take → sort", "take", false),
+    ] {
+        editor.notify(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+        );
+        editor.read();
+        let character = source[..source.rfind(needle).unwrap()]
+            .encode_utf16()
+            .count();
+        let hover = editor.call(
+            "textDocument/hover",
+            json!({"textDocument":{"uri":uri},"position":{"line":0,"character":character}}),
+        );
+        let docs = tessera::catalogue::find("take").next().unwrap().describe();
+        assert_eq!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap_or("")
+                .contains(&docs),
+            builtin,
+            "{hover}"
+        );
+    }
+    editor.finish();
+}
+
+#[test]
 fn editor_and_agent_share_the_same_document() {
     let mut c = Client::start("lsp", false);
     let uri = "untitled:α";

@@ -84,9 +84,6 @@ fn unsupported(line: usize) -> String {
 }
 impl Plan {
     fn gpu_kernel(&self, tree: bool) -> ResultOf<Kernel> {
-        if let Some(step) = self.steps.iter().find(|s| matches!(s.op, Length)) {
-            return Err(format!("line {}: length requires --target cpu", step.line));
-        }
         if !self.inputs[0].real {
             return Err("GPU requires F32 or Real arrays".into());
         }
@@ -315,19 +312,49 @@ impl Plan {
     }
 }
 impl Program {
+    /// Report the first ineligible operation before generating any target code.
+    fn check_primitive_target(&self, target: &str) -> Result<(), crate::ExecutionFailure> {
+        for (i, node) in self.graph.nodes.iter().enumerate() {
+            let primitive = match &self.arrays {
+                Some(plan) => plan.steps[i].primitive(),
+                None => node.op.primitive(),
+            };
+            if let Some(p) = primitive
+                && !p.targets.contains(&target)
+            {
+                let failure = crate::ExecutionFailure::unsupported_target(
+                    p.name,
+                    target,
+                    format!("{} requires --target {}", p.name, p.targets.join(" or ")),
+                );
+                return Err(self.graph.operation_failure(node, failure));
+            }
+        }
+        Ok(())
+    }
+
     pub fn ptx(&self, tree: bool) -> Result<String, String> {
+        self.check_primitive_target(if tree { "cuda-tree" } else { "cuda" })
+            .map_err(|e| e.to_string())?;
         Ok(self.real_plan()?.gpu_kernel(tree)?.ptx)
     }
     pub fn gpu_rust(&self, target: &str) -> Result<String, String> {
-        let p = self.real_plan()?;
+        self.gpu_rust_with_failure(target)
+            .map_err(|e| e.to_string())
+    }
+    pub fn gpu_rust_with_failure(&self, target: &str) -> Result<String, crate::ExecutionFailure> {
+        let unsupported =
+            |why: String| crate::ExecutionFailure::unsupported_target("build", target, why);
+        if !matches!(target, "cuda" | "cuda-tree" | "cublas") {
+            return Err(unsupported("unknown GPU target".into()));
+        }
+        self.check_primitive_target(target)?;
+        let p = self.real_plan().map_err(unsupported)?;
         let tree = target == "cuda-tree";
-        let k = p.gpu_kernel(tree)?;
+        let k = p.gpu_kernel(tree).map_err(unsupported)?;
         let blas = target == "cublas";
         if blas && !k.matrix {
-            return Err("cublas requires a matrix product".into());
-        }
-        if !matches!(target, "cuda" | "cuda-tree" | "cublas") {
-            return Err("unknown GPU target".into());
+            return Err(unsupported("cublas requires a matrix product".into()));
         }
         let inputs = p
             .inputs

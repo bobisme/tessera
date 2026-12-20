@@ -250,6 +250,10 @@ impl Engine {
             return Err(Error::params("certify applies to open, edit or synthesize"));
         }
         match method {
+            "tessera/primitives" => {
+                let name = p.get("name").map(|_| text(p, "name")).transpose()?;
+                return tessera::catalogue::query(name).map_err(|e| Error::params(&e));
+            }
             "tessera/program" => return self.program(p),
             "tessera/optimize" => return self.optimize(p),
             "tessera/spec" => {
@@ -343,6 +347,7 @@ impl Engine {
                 info["reference"] = request[1].clone();
                 info["optimized"] = request[2].clone();
                 info["plan"] = json!(graph.plan(false));
+                info["primitivePlan"] = graph.primitive_plan();
                 Ok(info)
             }
             "tessera/run" => {

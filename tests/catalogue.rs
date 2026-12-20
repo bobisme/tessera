@@ -1,0 +1,88 @@
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, process::Command};
+use tessera::catalogue::{PRIMITIVES, find, query};
+
+fn cli(args: &[&str]) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn catalogue_has_unique_overloads_and_matches_cli() {
+    assert_eq!(cli(&["primitives", "--json"]), query(None).unwrap());
+    assert_eq!(
+        cli(&["primitives", "∏", "--json"]),
+        query(Some("product")).unwrap()
+    );
+    let mut overloads = BTreeSet::new();
+    for p in PRIMITIVES {
+        assert!(overloads.insert((p.name, p.arity)));
+        assert_eq!(p.arguments.len(), p.arity);
+        assert!(p.targets.contains(&"cpu"));
+        assert!(!p.signature.is_empty() && !p.shape.is_empty());
+    }
+    for name in tessera::modules::PRELUDE {
+        if name.starts_with(char::is_lowercase) && *name != "map" {
+            assert!(find(name).next().is_some(), "{name}");
+        }
+    }
+    assert!(query(Some("map")).is_err());
+    assert_eq!(find("einsum").map(|p| p.arity).collect::<Vec<_>>(), [1, 2]);
+}
+
+#[test]
+fn lowered_plans_identify_primitive_semantics() {
+    let day = cli(&["plan", "examples/day1.tes", "--primitives"]);
+    let glyph = cli(&["plan", "examples/day1-glyph.tes", "--primitives"]);
+    let operations = |plan: &Value| {
+        plan["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["primitive"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(operations(&day), operations(&glyph));
+    assert!(operations(&day).contains(&query(Some("keysByCount")).unwrap()["primitives"][0]));
+    assert_eq!(day["slots"][0]["primitive"]["ties"], "first occurrence");
+    let arrays = cli(&["plan", "examples/channels.tes", "--primitives"]);
+    assert!(operations(&arrays).iter().any(|p| p["name"] == "sumAxis"));
+    assert_eq!(
+        query(Some("sumAxis")).unwrap()["primitives"][0]["targets"],
+        json!(["cpu"])
+    );
+}
+
+#[test]
+fn unsupported_target_identifies_the_operation_before_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("program");
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args([
+            "build",
+            "examples/channels.tes",
+            "--target",
+            "cuda",
+            "--json",
+            "-o",
+        ])
+        .arg(&dest)
+        .output()
+        .unwrap();
+    assert!(!output.status.success() && !dest.exists());
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["class"], "unsupported_target");
+    assert_eq!(error["operation"], "sumAxis");
+    assert!(
+        error["message"].as_str().unwrap().contains("sumAxis"),
+        "{error}"
+    );
+}

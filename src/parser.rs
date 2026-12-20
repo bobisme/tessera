@@ -865,18 +865,7 @@ pub(crate) fn helper_name(name: &str) -> bool {
         && !matches!(name, "f" | "xs" | "take" | "keysByCount")
 }
 
-fn primitive(name: &str) -> Option<Op> {
-    Some(match name {
-        "frequencies" => Op::Frequencies,
-        "product" => Op::Product,
-        "sum" => Op::Sum,
-        "length" => Op::Length,
-        "reverse" => Op::Reverse,
-        "positive" => Op::Positive,
-        "sort" => Op::Sort,
-        _ => return None,
-    })
-}
+use crate::catalogue::unary as primitive;
 
 #[test]
 fn same_graph_across_views() {

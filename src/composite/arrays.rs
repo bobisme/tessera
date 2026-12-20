@@ -68,6 +68,33 @@ struct Step {
     call: Option<crate::SourceSpan>,
 }
 impl Step {
+    fn primitive(&self) -> Option<&'static crate::catalogue::Primitive> {
+        let name = match &self.op {
+            Argument(_) | Literal(_) => return None,
+            Grad(_) => "grad",
+            Embedding(_) => "embedding",
+            CrossEntropy(_) => "crossEntropy",
+            Causal => "causalSoftmax",
+            Normalize(_, true) => "layerNorm",
+            Normalize(_, false) => "softmax",
+            Attention(..) => "attention",
+            Transpose => "transpose",
+            Swap(..) => "swapAxes",
+            Reduce(_) => "sumAxis",
+            Flatten => "flatten",
+            Reshape(_) => "reshape",
+            Matmul(_) => "matmul",
+            Contract(_, _, rhs) => {
+                return crate::catalogue::find("einsum")
+                    .find(|p| p.arity == 1 + usize::from(rhs.is_some()));
+            }
+            Binary(op, _) | Unary(op) => op,
+            Sum => "sum",
+            Length => "length",
+        };
+        crate::catalogue::find(name).next()
+    }
+
     fn rule(&self) -> Rule<'_> {
         match &self.op {
             Argument(_) => Rule::Input,
@@ -985,6 +1012,13 @@ pub struct RealOutput {
     pub values: Vec<f64>,
 }
 impl Program {
+    pub fn primitive_plan(&self) -> serde_json::Value {
+        match &self.arrays {
+            None => self.graph.primitive_plan(),
+            Some(plan) => self.graph.slot_catalogue(|i, _| plan.steps[i].primitive()),
+        }
+    }
+
     pub fn f32_inputs(&self) -> bool {
         self.arrays.as_ref().is_some_and(|p| p.inputs[0].single)
     }

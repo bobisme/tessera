@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 pub mod bounds;
 pub mod cases;
+pub mod catalogue;
 mod check;
 pub use check::{ComparisonFailure, FailureSearch};
 pub mod composite;

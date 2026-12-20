@@ -49,7 +49,8 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `refine` | `spec`, optional `examples` | Read-only comparison of executable promise additions. See [the example loop](#spike-32-refine-a-specification-by-example). |
 | `program` | `spec` to start; `job`, `turn` and `action` to resume | [Resolve intent, certify and optimize](#spike-33-resumable-programming) in a new revision family. |
 | `synthesize` | `spec`, optional `revision`, `strategy` | Return a new root or child with generated `text` and candidate count. Strategies: `joint` (default), `local`, `enumerate`. |
-| `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan and certification state. |
+| `primitives` | optional `name` | Edition and schema version with the same `primitives` entries as `tessera primitives --json`. Accepts a name or glyph without opening a revision. |
+| `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan, `primitivePlan` (as in `plan --primitives`) and certification state. |
 | `run` | `revision`, `input`, optional `inspect`, optional `target` (`cpu`) | Execute with runtime contracts. |
 | `suggest` | `revision` | Inferred promises, possible requirements and remaining conditions. |
 | `check` | `revision` | Analysis and eligible local Lean claims. Reuse and change counts compare successive `check` requests in this process. |

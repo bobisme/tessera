@@ -1,0 +1,175 @@
+//! Edition-scoped primitive descriptions. Target eligibility is a necessary
+//! condition; the selected backend still validates shapes and the whole graph.
+use crate::{Graph, Op, modules::EDITION};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+#[derive(Serialize)]
+pub struct Primitive {
+    pub name: &'static str,
+    pub arguments: &'static [&'static str],
+    pub arity: usize,
+    pub glyphs: &'static [&'static str],
+    pub signature: &'static str,
+    pub shape: &'static str,
+    pub ties: &'static str,
+    pub empty: &'static str,
+    pub effects: &'static [&'static str],
+    pub failures: &'static [&'static str],
+    pub laws: &'static [&'static str],
+    pub targets: &'static [&'static str],
+    pub simulation: &'static str,
+    #[serde(skip)]
+    lower: Option<fn() -> Op>,
+}
+
+impl Primitive {
+    pub fn describe(&self) -> String {
+        format!(
+            "{} : {}\nArguments: {}\nShape: {}. Empty: {}. Ties: {}.\nChecked failures: {}. Targets: {}.\n{}",
+            self.name,
+            self.signature,
+            self.arguments.join(", "),
+            self.shape,
+            self.empty,
+            self.ties,
+            if self.failures.is_empty() {
+                "none".into()
+            } else {
+                self.failures.join(", ")
+            },
+            self.targets.join(", "),
+            self.laws.join(" ")
+        )
+    }
+}
+
+const CPU: &[&str] = &["cpu"];
+const MAP: &[&str] = &["cpu", "cuda", "cuda-tree"];
+const MATRIX: &[&str] = &["cpu", "cuda", "cuda-tree", "cublas"];
+const TREE: &[&str] = &["cpu", "cuda-tree"];
+const NA: &str = "not applicable";
+const FIRST: &str = "first occurrence";
+const ORDER: &str = "preserve input order";
+
+macro_rules! entry {
+    ($name:literal, [$($arg:literal),*], $glyphs:expr, $ty:literal, $shape:literal,
+     $ties:expr, $empty:literal, $fail:expr, $law:literal, $targets:expr, $lower:expr) => {
+        Primitive {
+            name: $name, arguments: &[$($arg),*], arity: (&[$($arg),*] as &[&str]).len(),
+            glyphs: $glyphs, signature: $ty, shape: $shape, ties: $ties,
+            empty: $empty, effects: &[], failures: $fail, laws: &[$law],
+            targets: $targets, simulation: "pure", lower: $lower,
+        }
+    }
+}
+
+// Separate entries for overloads with different arities. The bracketed
+// index expression of einsum is static syntax, not an operand.
+#[rustfmt::skip]
+pub static PRIMITIVES: &[Primitive] = &[
+    entry!("frequencies", ["xs"], &["⊕⧻"], "Int[] → Counts", "one pair per distinct key", FIRST, "no pairs", &[], "Counts sum to the input length.", CPU, Some(|| Op::Frequencies)),
+    entry!("keysByCount", ["direction","counts"], &["⍏","⍖"], "(asc | desc, Counts) → Int[]", "one key per pair", FIRST, "[]", &[], "Stable by count; ⍏ asc, ⍖ desc.", CPU, None),
+    entry!("take", ["k","xs"], &["↑"], "(Nat, Int[]) → Int[]", "k", ORDER, "[] for k=0; otherwise fails", &["bounds"], "Requires k ≤ length(xs).", CPU, None),
+    entry!("selectRank", ["fraction","rounding","xs"], &[], "(p/q, lower | upper, Int[]) → Int", "scalar", "equal values interchangeable", "fails", &["bounds"], "Sorted index floor((p*n-1)/q) for lower, floor(p*n/q) for upper.", CPU, None),
+    entry!("product", ["xs"], &["∏"], "Int[] → Int", "scalar", NA, "1", &["arithmetic"], "Checked left fold; no reassociation across overflow.", CPU, Some(|| Op::Product)),
+    entry!("sum", ["xs"], &[], "Array T → T", "scalar", NA, "0", &["arithmetic"], "Logical-order fold on CPU; integer prefixes must fit.", MAP, Some(|| Op::Sum)),
+    entry!("length", ["xs"], &[], "Int[] | Real[] → Int; ranked Array T → T", "scalar", NA, "0", &[], "Counts elements.", CPU, Some(|| Op::Length)),
+    entry!("reverse", ["xs"], &[], "Int[] → Int[]", "n", "reverse order", "[]", &[], "Reversing twice is identity.", CPU, Some(|| Op::Reverse)),
+    entry!("positive", ["xs"], &[], "Int[] → Int[]", "at most n", ORDER, "[]", &[], "Keep elements strictly greater than zero.", CPU, Some(|| Op::Positive)),
+    entry!("sort", ["xs"], &[], "Int[] → Int[]", "n", ORDER, "[]", &[], "Nondecreasing permutation; idempotent.", CPU, Some(|| Op::Sort)),
+    entry!("abs", ["xs"], &[], "Array T → Array T", "same", NA, "empty", &["arithmetic"], "Signed minimum overflows.", MAP, None),
+    entry!("sign", ["xs"], &[], "Array T → Array T", "same", NA, "empty", &[], "Elementwise sign.", CPU, None),
+    entry!("lagDiff", ["k","xs"], &[], "(Nat, Int[]) → Int[]", "max(n-k,0)", NA, "[]", &["arithmetic"], "x[i+k] minus x[i]; k positive.", CPU, None),
+    entry!("windowSum", ["k","xs"], &[], "(Nat, Int[]) → Int[]", "max(n-k+1,0)", NA, "[]", &["arithmetic"], "Ordered sum of each full window; k positive.", CPU, None),
+    entry!("rowSum", ["k","xs"], &[], "(Nat, Int[]) → Int[]", "floor(n/k)", NA, "[]", &["arithmetic"], "Sum disjoint complete rows; k positive.", CPU, None),
+    entry!("scanSum", ["xs"], &[], "Int[] → Int[]", "n", NA, "[]", &["arithmetic"], "Inclusive checked prefix sums.", CPU, None),
+    entry!("add", ["left","right"], &["+"], "(T, T) → T", "broadcast", NA, "empty broadcast gives empty", &["arithmetic","bounds"], "Elementwise checked addition.", MAP, None),
+    entry!("subtract", ["left","right"], &["-","−"], "(T, T) → T", "broadcast", NA, "empty broadcast gives empty", &["arithmetic","bounds"], "Left minus right.", MAP, None),
+    entry!("multiply", ["left","right"], &["*","×","²"], "(T, T) → T", "broadcast", NA, "empty broadcast gives empty", &["arithmetic","bounds"], "Elementwise checked multiplication; ² repeats the operand.", MAP, None),
+    entry!("divide", ["numerator","denominator"], &["/","÷"], "(numeric, numeric) → floating", "broadcast", NA, "empty broadcast gives empty", &["arithmetic","bounds"], "Real division; nonfinite results fail.", MAP, None),
+    entry!("indexed_sum", ["expression"], &["∑"], "indexed Int → Int", "scalar", NA, "0", &["arithmetic"], "Sum over the index domain.", CPU, None),
+    entry!("sqrt", ["x"], &[], "Array Float → Array Float", "same", NA, "empty", &["arithmetic"], "Principal square root; negatives fail.", MAP, None),
+    entry!("exp", ["x"], &[], "Array Real → Array Real", "same", NA, "empty", &["arithmetic"], "Elementwise natural exponential.", CPU, None),
+    entry!("transpose", ["x"], &[], "Array T → Array T", "swap last two axes", NA, "preserve zero extents", &["bounds"], "Applying twice is identity.", MAP, None),
+    entry!("swapAxes", ["i","j","x"], &[], "(Axis, Axis, Array T) → Array T", "swap i and j", NA, "preserve zero extents", &["bounds"], "Applying twice is identity.", MAP, None),
+    entry!("flatten", ["x"], &[], "Array T → Vec T", "element count", NA, "[]", &[], "Preserve logical order.", CPU, None),
+    entry!("reshape", ["shape","x"], &[], "(Shape, Array T) → Array T", "requested shape", NA, "requires zero elements in result", &["bounds","resource_limit"], "Preserve element count and logical order.", MAP, None),
+    entry!("sumAxis", ["axis","x"], &[], "(Axis, Array T) → Array T", "remove axis", NA, "zero per empty reduction", &["bounds","arithmetic"], "Independent sums along the axis.", CPU, None),
+    entry!("matmul", ["a","b"], &["@"], "(Array T, Array T) → Array T", "[...,m,k] @ [...,k,n] → [...,m,n]", NA, "zero for empty contraction", &["bounds","arithmetic","resource_limit"], "Contract the shared axis.", MATRIX, None),
+    entry!("einsum", ["a"], &[], "Array T → Array T", "output labels", NA, "zero for empty contraction", &["bounds","arithmetic"], "Sum omitted labels.", CPU, None),
+    entry!("einsum", ["a","b"], &[], "(Array T, Array T) → Array T", "output labels", NA, "zero for empty contraction", &["bounds","arithmetic"], "Multiply then sum omitted labels; matrix patterns lower to matmul.", MATRIX, None),
+    entry!("softmax", ["axis","x"], &[], "(Axis, Array Float) → Array Float", "same", NA, "requires nonempty axis", &["bounds","arithmetic"], "Normalize exponentials along the axis.", TREE, None),
+    entry!("layerNorm", ["axis","x"], &[], "(Axis, Array Float) → Array Float", "same", NA, "requires nonempty axis", &["bounds","arithmetic"], "Normalize each slice along the axis.", MAP, None),
+    entry!("causalSoftmax", ["scores"], &[], "Array F32 → Array F32", "square trailing axes", NA, "no rows give no outputs", &["bounds","arithmetic"], "Mask future positions.", TREE, None),
+    entry!("attention", ["queries","keys","values"], &[], "(Array Real, Array Real, Array Real) → Array Real", "query shape with value depth", NA, "requires nonempty depth and keys", &["bounds","arithmetic"], "Scaled dot-product attention.", CPU, None),
+    entry!("embedding", ["weights","ids"], &[], "(Matrix F32, Vec F32) → Matrix F32", "one row per ID", ORDER, "no IDs give no rows", &["bounds"], "Gather weight rows by integer-valued IDs.", MAP, None),
+    entry!("crossEntropy", ["logits","labels"], &[], "(Matrix F32, Vec F32) → Vec F32", "one loss per row", NA, "no rows give no losses", &["bounds","arithmetic"], "Negative log probability of the labeled class.", TREE, None),
+    entry!("grad", ["loss","target"], &[], "(Float, Array Float) → Array Float", "target shape", NA, "empty target gives empty gradient", &["arithmetic","resource_limit"], "First derivative of scalar loss with respect to an input.", MAP, None),
+    entry!("pair", ["first","second"], &[], "(A, B) → Pair A B", "two fields", NA, "preserve empty fields", &[], "Project by first or second.", CPU, None),
+    entry!("some", ["value"], &[], "T → Option T", "one payload", NA, "an empty value is present", &[], "Wrap a present value.", CPU, None),
+    entry!("getOr", ["option","fallback"], &[], "(Option T, T) → T", "payload shape", NA, "none selects fallback", &[], "Return the payload when present.", CPU, None),
+    entry!("none", [], &[], "() → Option T", "no payload", NA, "absent", &[], "Construct an absent value.", CPU, None),
+];
+
+pub fn find(name: &str) -> impl Iterator<Item = &'static Primitive> + '_ {
+    PRIMITIVES
+        .iter()
+        .filter(move |p| p.name == name || p.glyphs.contains(&name))
+}
+
+pub(crate) fn unary(name: &str) -> Option<Op> {
+    PRIMITIVES
+        .iter()
+        .find(|p| p.name == name)?
+        .lower
+        .map(|f| f())
+}
+
+pub fn entries(name: Option<&str>) -> Result<Vec<&'static Primitive>, String> {
+    Ok(match name {
+        Some(name) => {
+            let rows: Vec<_> = find(name).collect();
+            if rows.is_empty() {
+                return Err(format!("unknown primitive: {name}"));
+            }
+            rows
+        }
+        None => PRIMITIVES.iter().collect(),
+    })
+}
+
+pub fn query(name: Option<&str>) -> Result<Value, String> {
+    let rows = entries(name)?;
+    Ok(json!({"schema_version":1,"edition":EDITION,"primitives":rows}))
+}
+
+impl Op {
+    pub(crate) fn primitive(&self) -> Option<&'static Primitive> {
+        let name = match self {
+            Op::KeysByCount { .. } => "keysByCount",
+            Op::SelectRank(_) => "selectRank",
+            _ => self.operation(),
+        };
+        find(name).next()
+    }
+}
+
+impl Graph {
+    pub fn primitive_plan(&self) -> Value {
+        self.slot_catalogue(|_, node| node.op.primitive())
+    }
+
+    pub(crate) fn slot_catalogue(
+        &self,
+        lookup: impl Fn(usize, &crate::Node) -> Option<&'static Primitive>,
+    ) -> Value {
+        let slots = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| json!({"slot":i+1,"line":node.line,"primitive":lookup(i,node)}))
+            .collect::<Vec<_>>();
+        json!({"schema_version":1,"edition":EDITION,"slots":slots})
+    }
+}

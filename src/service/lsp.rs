@@ -142,11 +142,31 @@ fn issue(source: &str, message: String, severity: u8) -> Value {
 }
 
 fn word_at(source: &str, at: usize) -> Option<&str> {
-    tessera::source::scan(source)
-        .tokens
-        .into_iter()
-        .find(|t| t.kind == tessera::source::Kind::Name && t.span.start <= at && at <= t.span.end)
-        .map(|t| &source[t.span])
+    use tessera::source::Kind;
+    let scan = tessera::source::scan(source);
+    let tokens = &scan.tokens;
+    for (i, token) in tokens.iter().enumerate() {
+        if token.span.contains(&at) && token.kind == Kind::Symbol {
+            let symbol = &source[token.span.clone()];
+            let neighbor = |j| {
+                tokens
+                    .get(j)
+                    .map(|t: &tessera::source::Token| &source[t.span.clone()])
+            };
+            if (symbol == "⊕" && neighbor(i + 1) == Some("⧻"))
+                || (symbol == "⧻" && i > 0 && neighbor(i - 1) == Some("⊕"))
+            {
+                return Some("⊕⧻");
+            }
+            if tessera::catalogue::find(symbol).next().is_some() {
+                return Some(symbol);
+            }
+        }
+    }
+    tokens
+        .iter()
+        .find(|t| t.kind == Kind::Name && t.span.start <= at && at <= t.span.end)
+        .map(|t| &source[t.span.clone()])
 }
 
 // LSP positions count UTF-16 units within a line; names use byte columns.
@@ -832,6 +852,16 @@ impl Server {
                     .map_or(String::new(), |d| format!("{}\n\n", d.text));
                 if let Some(answer) = self.import_at(uri, line, col, true) {
                     return Ok(answer);
+                }
+                if symbol.is_none()
+                    && let Some(name) = word
+                    && (tessera::modules::PRELUDE.contains(&name)
+                        || !name.starts_with(char::is_alphabetic))
+                {
+                    for primitive in tessera::catalogue::find(name) {
+                        note.push_str(&primitive.describe());
+                        note.push_str("\n\n");
+                    }
                 }
                 let here: Vec<&str> = doc
                     .failures

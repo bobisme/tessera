@@ -20,6 +20,29 @@ to the inlined helper invocation when available. Spans use one-based `line`
 and zero-based half-open UTF-8 byte columns (`start`, `end`).
 Standalone binaries emitted by `build` retain their current diagnostics.
 
+## Look up a primitive
+
+```sh
+tessera primitives keysByCount
+tessera primitives '∏' --json
+tessera plan examples/day1.tes --primitives
+```
+
+`tessera primitives --json` lists the edition's implemented core operations.
+Each entry gives argument order, arity, glyphs, signature, result shape,
+tie and empty-input rules, effects, checked failures, laws, target eligibility
+and simulation behavior. For example, `keysByCount` preserves first occurrence
+on ties. A glyph query returns its named operation. `einsum` has separate
+entries for one and two operands.
+
+`plan --primitives` returns JSON in graph slot order. It shows lowered
+operations, so a matrix contraction can appear as `matmul`. Arguments and
+literals have a null primitive. Constructors eliminated during lowering have
+no runtime slot. The `targets` list describes possible backends; a particular
+program must also pass the backend's type, shape and whole-graph checks.
+`simulation: "pure"` means the operation needs no host model. Reserved
+prelude names such as `map` have no entry until implemented.
+
 The [ergonomics corpus](corpus/README.md) lists 24 tasks and the edge cases driving the next additions.
 
 The [frozen performance corpus](performance/frozen/README.md) pairs 50 short

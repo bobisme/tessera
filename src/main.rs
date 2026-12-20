@@ -860,8 +860,8 @@ fn build_native(
             return Err(unsupported("--train supports only CPU builds".into()));
         }
         graph
-            .gpu_rust(&target)
-            .map_err(|e| unsupported(linked.diagnostic(e)))?
+            .gpu_rust_with_failure(&target)
+            .map_err(|e| linked.execution_failure(e))?
     } else if let Some(file) = profile {
         if graph.real_inputs() {
             return Err("training requires integer inputs".into());
@@ -1068,6 +1068,26 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         }
         return Ok(module_report(&args, requested)?);
     }
+    if args.first().is_some_and(|s| s == "primitives") {
+        let args = &args[1..];
+        let (args, json) = match args {
+            [rest @ .., flag] if flag == "--json" => (rest, true),
+            _ => (args, false),
+        };
+        let name = match args {
+            [] => None,
+            [name] => Some(name.as_str()),
+            _ => return Err("usage: tessera primitives [NAME] [--json]".into()),
+        };
+        if json {
+            return Ok(tessera::catalogue::query(name)?.to_string());
+        }
+        return Ok(tessera::catalogue::entries(name)?
+            .into_iter()
+            .map(|p| p.describe())
+            .collect::<Vec<_>>()
+            .join("\n\n"));
+    }
     if args.first().is_some_and(|s| s == "prelude") {
         use tessera::modules::{EDITION, PRELUDE};
         return match &args[1..] {
@@ -1215,6 +1235,7 @@ fn execute_source(
         let mixed = tessera::composite::Program::parse(source).map_err(&diagnostic)?;
         return match (args[0].as_str(), arg) {
             ("plan", None) => Ok(mixed.explain()),
+            ("plan", Some("--primitives")) => Ok(mixed.primitive_plan().to_string()),
             ("plan", Some("--rust")) => Ok(mixed.rust()?),
             ("plan", Some("--ptx")) => Ok(mixed.ptx(false)?),
             ("plan", Some("--ptx-tree")) => Ok(mixed.ptx(true)?),
@@ -1267,6 +1288,7 @@ fn execute_source(
     if args[0] == "plan" {
         return match args.get(2).map(String::as_str) {
             None => Ok(ui.plan(&graph)),
+            Some("--primitives") => Ok(graph.primitive_plan().to_string()),
             Some("--lean") => Ok(graph.plan(true)),
             Some("--certificate") => Ok(format!(
                 "import StableTop\n{}#print axioms tesseraProof0",
