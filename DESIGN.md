@@ -61,6 +61,18 @@ same definitions the editor displays.
    it without adding logging calls. Make capture optional, bounded and
    subject to explicit permissions. Say when the evidence runs out.
 
+7. **Optimize for total tokens to a verified correct program.** Default
+   to ordinary source edits. Supply targeted semantic context on demand.
+8. **Keep ordinary calls composable.** Infer suspension through effects.
+   Make concurrency explicit and allow a caller to forbid suspension.
+9. **Ship standalone native applications.** Every production feature must
+   have a native path. Required durability travels with the executable.
+   Never silently substitute volatile execution or an interpreter.
+
+The [application design](notes/language/next.md) develops these decisions
+through a typed data pipeline, an order machine and a recoverable service.
+It records proposed interfaces, execution guarantees and release gates.
+
 ## One program, several views
 
 The [original language sketch](notes/brainstorm.md#one-program-three-views)
@@ -781,16 +793,10 @@ tessera coverage --diff main --json
 tessera replay failures/config.trace
 ```
 
-**First milestone: modules, packages and unified source** (`bn-mop6`).
-Demonstrate a checked library and consumer, transitive edit invalidation,
-an offline locked build and a synthesis edit that preserves surrounding
-source. Review the [worked resolution cases](notes/language/modules.md)
-before implementing them.
-
-**Following milestones:** implement the value and function rules needed
-for a word counter. Then test resource lifetimes, error propagation and
-effects through a simulated filesystem failure. Preserve source and event
-identities from the start so testing and coverage can share them.
+The [seven workload gates](notes/language/programs.md#what-to-build-and-measure)
+cover the first milestones, from a checked package and word counter to
+simulated recovery and CPU training. Keep those fixtures as regression
+tests while expanding the [native target](notes/language/next.md#native-deployment).
 The [systems design](notes/language/systems.md) covers the library and
 simulator. The [expansion design](notes/language/expansion.md) covers
 concurrency, foreign interfaces, compile-time evaluation and documentation.
@@ -799,10 +805,10 @@ concurrency, foreign interfaces, compile-time evaluation and documentation.
 proposal](notes/observability/README.md) connect [identity and privacy](notes/observability/semantics.md),
 [events and coverage](notes/observability/events.md), [collection and
 measurement](notes/observability/collection.md) and [replay](notes/observability/replay.md).
-Start by retaining the completed operations before a checked failure in
-one interpreter run. Validate capture costs before expanding the scope.
+Preserve the distinction between diagnostic capture, exact replay and
+[committed recovery records](notes/language/next.md#durable-execution).
 
-The deferred language goals track [the existing examples](examples/):
+Earlier goals provide [regression examples](examples/):
 
 | Goal | Acceptance example |
 |---|---|

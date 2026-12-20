@@ -52,7 +52,30 @@ Why `30`? The two most frequent numbers are `3` and `5`. Three numbers tie for t
 
 ## Current language features
 
-These features run in the current toolchain. Support varies by program kind: integer-vector pipelines, typed array programs and synthesis each accept different subsets of the language. In particular, a typed signature and a `requires`/`ensures` contract cannot yet appear in the same program.
+Support varies by program and target. See the [capability matrix](notes/language/capability-matrix.md) and [seven workload gates](notes/language/programs.md#what-to-build-and-measure). Native CPU builds cover selected computations. Applications with ordered effects still use the CPU interpreter. [Standalone application compilation and durable workflows](notes/language/next.md) are planned.
+
+### Packages and application code
+
+- One `.tes` file per module, private definitions, inline `pub`, selective imports, aliases, explicit wildcards and re-exports. [Try a library and its consumer](examples/packages/README.md).
+- `tessera.toml`, local and Git dependencies, explicit fetching, locked offline builds, editions and an [embedded standard library](stdlib/1/lib.tes).
+- Public interface browsing, documentation examples, publication checks, API and wire-schema differences, migration checks and a primitive catalogue.
+- [Nominal and opaque variants](TYPES.md#nominal-variants), exhaustive matches, records, tuples, sequences, lexical closures, specialization and pipeline captures.
+- [Unicode text and bytes](TYPES.md#text-and-bytes), graphemes, UTF-8 errors, [bounded JSON](GUIDE.md#bounded-json) and [single-use streams](TYPES.md#single-use-streams).
+- [Ordered iteration](GUIDE.md#traverse-and-update-state-in-order), folds, scans, short-circuit exits and checked progress limits.
+
+### Effects, tasks and simulation
+
+- [Inferred effects](GUIDE.md#inspect-possible-effects), explicit grants, arguments, environment, standard streams, clocks, process outcomes and [Secret restrictions](TYPES.md#secret-types).
+- Scoped file loans, ownership transfer, bounded reads, atomic replacement and cleanup on failure. Compare [whole-file](examples/std-word-count-cli.tes) and [streaming](examples/std-word-count-stream.tes) word count.
+- Structured task scopes, bounded FIFO channels, cancellation, deadlines and [scoped TCP and HTTP](GUIDE.md#bind-scoped-tcp-and-http). The [HTTP example](examples/packages/http-service/src/service.tes) models queue saturation separately from the single-connection worker.
+- Seeded Philox sampling, reproducible training windows, OS entropy and Ed25519 signing with opaque keys.
+- [Virtual providers](notes/language/systems.md), deterministic task choices, timers, scripted faults, invariants, bounded exploration, restart and power loss. Try the [persistent store](examples/persistent-store.tes) and [replicated register](examples/replicated-register.tes). Packet delivery and partitions use a Rust simulation driver.
+
+### Testing, observability and replay
+
+- [Unit, table and property tests](GUIDE.md#run-native-tests), generators, shrinking, simulation cases, mutation checks, changed-line coverage and [CI proof gates](GUIDE.md#ci-evidence-and-proof-gates).
+- [Built-in observability](notes/observability/README.md): source-linked events, bounded traces, loss counts, queries, history and device telemetry on supported paths.
+- [Isolated replay](notes/observability/replay.md), first divergence, incident minimization and reviewed regression proposals. Scalar replay excludes task scopes; scheduler replay checks runnable choices and causal events separately.
 
 ### Functions and notation
 
@@ -126,10 +149,12 @@ These features run in the current toolchain. Support varies by program kind: int
 - [Scaled dot-product attention](examples/attention.tes) and [multi-head self-attention](examples/self-attention.tes).
 - F32 embeddings, causal attention and cross-entropy in [character language models](examples/char-lm.tes).
 - [Stacked decoder blocks](examples/stacked.tes) and [batched Transformer training graphs](examples/batched.tes).
+- [CPU Shakespeare training](examples/shakespeare_train/main.rs) with grouped gradients, AdamW, rollback, checkpoint resume, validation and generation. The driver combines Rust and [Tessera](examples/shakespeare.tes).
 
 ### Contracts, synthesis and verification
 
 - Input requirements with `requires` and successful-return guarantees with `ensures`.
+- Typed signatures and contracts together on supported definitions, [cross-package checks](examples/packages/analysis/src/selection.tes), reachable-hole diagnostics and correlated hole filling.
 - Predicates for length, sign, ordering, distinctness and membership.
 - [Relationships between output fields](examples/specs/relations.tes), including references to fields declared later.
 - Runtime contract checks and inference of additional guarantees with `suggest`.
@@ -148,11 +173,14 @@ These features run in the current toolchain. Support varies by program kind: int
 - Guarded linear-time rewrites of supported pairwise sums, with [integer safety diagnostics](GUIDE.md#inspect-integer-safety-on-an-input).
 - [Sliding-window plans](GUIDE.md#derive-a-sliding-calculation) chosen using input length and magnitude.
 - Native CPU compilation for supported reports and shape-polymorphic arrays.
+- Checked symbolic extents, ranked maps, shared forward computations, backing-storage accounting, opt-in buffer reuse and memory budgets for selected CPU kernels.
+- Checked scalar and array C interfaces and typed host-array transfers on supported paths.
 - [Optional NVIDIA backends](GPU.md#numerical-choices) with ordered PTX, tree reductions and cuBLAS matrix products.
 - [Persistent GPU sessions](GPU.md#persistent-sessions) with SGD, AdamW, checkpoint restore and rollback on numerical failure.
 - `fmt` for source formatting and `rename` for scope-aware renaming.
 - `lsp` for editor diagnostics, hover, navigation and code actions.
 - [JSON-RPC sessions](verification/session.md) for speculative edits, graph inspection, plan comparisons and proof-gated promotion.
+- Source-linked pipeline, glyph and typed graph views with reviewed edits against exact source snapshots. See the [matched agent trials](performance/authoring/agent-trials/README.md).
 
 ## What works today
 
@@ -339,7 +367,7 @@ target/analyze-report < examples/stats.txt
 # ⟨count: 5, mean: 3, variance: 2, distance: 100, largest: [5, 4, 3]⟩
 ```
 
-## Where Tessera is going
+## Try packages and tests
 
 Try the [two-package statistics example](examples/packages/README.md) with `tessera run examples/packages/analysis examples/stats.txt`. Local and Git packages support private helpers, selective imports and public re-exports. You can [check and fill a vector contract](examples/packages/README.md#check-and-fill-a-vector-contract) in a `.tes` file. The [module design](notes/language/modules.md) describes the broader typed array and verification work still in progress.
 
@@ -356,7 +384,9 @@ Use `tessera random --help` for replayable, seed-driven sampling. The [numerical
 Use [`std.crypto`](GUIDE.md#bind-secure-entropy) for OS-backed entropy and
 Ed25519 signing with opaque keys.
 
-Specifications live in `.tes` definitions. See [the synthesis examples](examples/specs) for supported predicates. The following example also illustrates planned features.
+## Where Tessera is going
+
+The [next language design](notes/language/next.md) covers agent editing, symbolic types, data libraries, state machines and standalone durable applications. Specifications live in `.tes` definitions. See [the synthesis examples](examples/specs) for supported predicates. The following example also illustrates planned features.
 
 ```tessera
 use stats (mean)

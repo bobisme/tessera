@@ -54,15 +54,15 @@ simulation design even though a single-task simulator can ship first.
 
 ## Implementation goals
 
-Start with `bn-mop6`. The first milestones are a checked package and
-consumer, a restricted text CLI, then a simulated file replacement that
-can fail, restart and replay. The tracker carries the acceptance cases
-and prerequisites. For example:
+See [the next application design](next.md) for the new implementation
+goals, dependency order and acceptance workloads. The table below indexes
+the earlier milestones. Check [target coverage](capability-matrix.md)
+before selecting a backend.
 
 ```sh
-bn list --parent bn-mop6 --all-states -n 0 --format text
-bn show bn-3rqy --format text
-bn list --label language --state open,doing -n 0 --format text
+bn list --label language-next --state open,doing -n 0 --format text
+bn list --parent bn-1yed --all-states -n 0 --format text
+bn show bn-3r7u --format text
 ```
 
 | Area | Implementation goals |

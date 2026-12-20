@@ -1,0 +1,320 @@
+# From array programs to standalone applications
+
+**Design direction.** These are requirements for future work. Syntax,
+command lines, module boundaries and storage choices below are proposals.
+For current behavior see the [guide](../../GUIDE.md), [target matrix](capability-matrix.md)
+and [executable examples](programs.md).
+
+An agent should be able to transform values, operate on arrays, handle
+events and resume work after a crash in one application. All four use the
+same types, contracts, effects, source locations and evidence. Keep `.tes`
+authoritative and `tessera fmt` canonical. A person reviewing a run should
+be able to trace a decision back to source.
+
+## Implementation order
+
+| Goal | Acceptance workload |
+|---|---|
+| `bn-2sbf` [Agent interfaces](#agent-interfaces) | Repair an unfamiliar multi-package program within a context budget. |
+| `bn-3qud` [Symbolic foundations](#symbolic-foundations) | Reject cross-dataset masks, tenant mix-ups and invalid protocol states. |
+| `bn-r4b0` [Calls and effects](#calls-and-effects) | Run an ordinary higher-order helper with pure and suspending callbacks. |
+| `bn-1yed` [Native deployment](#native-deployment) | Ship and test application binaries on a clean CPU host. |
+| `bn-3v9q` [Data libraries](#data-libraries) | Ingest, validate, join and aggregate heterogeneous data. |
+| `bn-3yld` [State machines](#state-machines) | Check a concurrent order service against its transition model. |
+| `bn-29n9` [Assurance](#assurance) | Catch weak specifications, stale proofs and unauthorized changes. |
+| `bn-3ffn` [Durable execution](#durable-execution) | Recover a native fulfillment service at every crash boundary. |
+| `bn-8fvu` Distributed deployment (punt) | Reuse the service under partitions, lease loss and failover. |
+
+Start the agent baseline, symbolic parameters and native link boundary
+in parallel. Prototype the pure transition driver and a simulated crash
+protocol early enough to inform type and effect design. Native application
+parity gates deployment of the durable runtime. Each new production
+feature extends that gate. Use `bn list -l language-next -n 0` to find
+the work and `bn show ID` for prerequisites and acceptance cases.
+
+Defer authoritative graph storage, a separate semantic editing language,
+full dependent types, general metaprogramming, unrestricted higher-rank
+polymorphism and further GPU scaling. Revisit glyph compression only if
+total editing cost warrants it.
+
+## Agent interfaces
+
+In the [Sol pilot](../../performance/authoring/agent-trials/README.md),
+all eight first submissions passed. Source took 409–410 visible tokens;
+the derived views took 2,586–2,684 despite smaller outgoing edits. Five
+sessions repaired request formatting before submission. Two small ranking
+edits give little evidence about debugging or unfamiliar programs.
+
+Default to source. A proposed `tessera context SYMBOL --budget 1200` or
+`context --failure ID` ranks definitions, field and shape facts, callers,
+tests, contracts, effects, failure paths and outstanding obligations.
+Include snapshot IDs, costs, omissions and follow-up handles. Reuse
+dictionaries and send validated deltas. Never omit a warning silently
+or disclose a protected value to fill the budget.
+
+`tessera review change.diff` should stage an ordinary patch in isolation.
+Show changed behavior, sharing, failure order, schemas, authority and
+proof dependencies. Run affected checks and authorized simulations;
+offer a minimized counterexample and rechecked repair on failure. Applying
+an approved patch must compare all relevant snapshots again and leave
+the tree untouched on mismatch. Opening or inspecting code grants no
+application effects.
+
+Repeat the benchmark with fresh agent sessions on held-out shape errors,
+cross-module contracts, shared subexpressions, numerical failures and
+related edits. Compare cold and warm costs, actual success, navigation,
+tool errors, submissions, repairs and all visible tokens through verification.
+Publish unsuccessful runs and separate scripted controls.
+
+## Symbolic foundations
+
+Generalize fresh per-call dimension binding into kind checking, inference,
+substitution and specialization. Begin with `Type`, `Nat` and `Identity`.
+Use constrained effect variables for callbacks. Try shape lists, protocol
+tags and record schemas as library types before assigning separate kinds.
+Keep ambiguous relationships explicit and explain both origins on mismatch.
+
+```tessera
+add(a, b) : Money currency × Money currency → Money currency
+filter(mask, rows) : Mask origin × Rows origin a → Seq a
+commit(tx) : Transaction db Open → Transaction db Committed
+```
+
+Extend [opaque variants](../../TYPES.md#nominal-variants) with generic
+payloads and phantom parameters. Validated constructors establish reusable
+predicates such as `1 ≤ port ≤ 65535`; track whether a proof or a runtime
+check discharged each obligation. Erasure must preserve nominal separation.
+Consuming an open transaction prevents reusing the original handle.
+
+Loading two populations generates distinct scoped origins even at equal
+length. A customer mask cannot filter invoices. Preserve alignment through
+projection, mint a fresh origin after filtering or joining, and apply one
+selection to every aligned column. Pair examples with labels and parameters
+with optimizer state by the same rule. A persisted tenant identifier needs
+validation and authorized rebinding on restore. A brand alone grants no
+access.
+
+Infer restricted record rows so updating `price` retains unknown fields
+and their types. Allow records containing `Vec Int n`, `Matrix F32 n d`,
+Boolean masks and text labels. Check alignment before effects and require
+explicit numerical conversion. Compose recoverable errors through `?`
+with exhaustive handling and preserved provenance. Keep checked arithmetic,
+contract failure, resource exhaustion, cancellation, host abort and
+uncertain external outcomes distinguishable.
+
+## Calls and effects
+
+No `async` function color or mandatory `await`. An ordinary call may
+suspend. A proposed signature for ordered mapping is:
+
+```text
+map : (a → b ! e) × Seq a → Seq b ! e
+```
+
+Infer callback and latent stream effects across modules. A pure map stays
+pure; a database map preserves sequential request and failure order. Make
+stop-on-error versus collect-all a deliberate choice. Expose suspension,
+cancellation points, possible mutation, allocation, failures, authority
+and recovery requirements per expression. A `noSuspend` constraint rejects
+even an indirect suspending call with the complete witness path. It does
+not ensure isolation against other threads or processes; use transactions
+for shared updates.
+
+Keep task creation, join, yield, sleep, races, deadlines, external waits
+and checkpoints explicit. `task.both` takes deferred computations;
+`task.mapConcurrent` bounds active children. Specify ordered results,
+failure selection, sibling cancellation and cleanup. Preserve `parMap`
+for pure parallel computation. Extend affine ownership through closures,
+arrays and collections: forbid duplication, track moves and loans, and
+release remaining resources exactly once on every exit.
+
+Typed provider interfaces describe operations and recovery promises.
+Check selected implementations before effects, intersecting operator,
+package, dependency and task grants. Keep continuations under compiler
+control. Lower potentially suspending calls into resumable frames with
+only live values. Direct pure paths incur no suspension or journal cost.
+
+## Native deployment
+
+```sh
+tessera build fulfillment.tes -o fulfillment
+./fulfillment
+tessera build fulfillment.tes --profile simulation -o fulfillment-sim
+./fulfillment-sim --seed 42
+./fulfillment-sim --replay failure-7317
+```
+
+Compilation selects native code and the runtime components reachable from
+the entry. The package declares guarantees; deployment supplies authorized
+providers, locations and credentials. A numerical binary should omit the
+journal. A durable binary includes recovery. Neither needs Tessera, source,
+a parser, a bytecode interpreter, CUDA or an orchestration daemon. List
+required system libraries, external services and storage explicitly.
+
+Link deterministic providers and a controllable scheduler into a separate
+simulation profile using the same application logic. Exclude privileged
+debug and fault injection controls from production by default. Strict
+replay checks compatible identities and requests before mutation; mark
+changed-build experiments separately.
+
+Release gate: build the [workloads](programs.md#what-to-build-and-measure),
+inspect dependencies, remove the development environment, run with only
+declared dependencies and compare with the reference interpreter. Include
+denied grants, checked failures and spans, effect order, numerical policy,
+deadlines, cleanup and checkpoint resume. Unsupported targets must fail
+explicitly. Keep this gate as the language grows.
+
+## Data libraries
+
+Prefer Tessera implementations. Reserve trusted primitives for checked
+storage, efficient kernels, provider access and maintained protocol and
+cryptographic libraries. Specialize only against an executable reference.
+
+| Library | Required behavior |
+|---|---|
+| `std.seq`, `std.collections` | Indexed transforms, partition, zip, interleave, chunks, windows, scans, safe lookup, update, merge, multimaps, ordered grouping and aggregation. Define empty and mismatched lengths. |
+| `std.text`, `std.bytes` | Bounded cursors, slices, spans, search, builders, endian reads and incremental UTF-8. Specify byte, scalar and grapheme positions; cover trim, split, replace, normalization and formatting. |
+| `std.parse` | Typed patterns and grammars with alternatives, bounded lookahead, structured errors, streaming and progress checks. Distinguish incomplete input from final failure. |
+| `std.schema` | Derive codecs, validate predicates, compare wire revisions and migrate explicitly. Generate `parse(print(x)) = Ok(x)` obligations where representable. |
+| `std.table` | Typed projection, joins, grouping, aggregation and ordering. Specify uniqueness, multiplicity, nullability, ordering, row identity and cardinality bounds. |
+
+Represent ragged data with flat values and monotone offsets starting at
+zero and ending at the value count. `[0,3,3,5]` includes an empty middle
+segment. Use segmented maps, reductions and scans for strings, nested
+collections and event histories. Compare parser specialization, fusion,
+predicate pushdown and index selection with reference execution, including
+first errors and peak memory. Measure ingestion on frozen and unseen data.
+
+## State machines
+
+Start with ordinary variants and a pure function:
+
+```text
+step : State × Event → Result (State × Seq Command) Error
+Pending × Authorize(id)       → Authorized(id), []
+Authorized(id) × RequestShip  → Shipping(id), [Dispatch(id)]
+Shipping(id) × Dispatched(t)  → Shipped(t), []
+Pending × Cancel              → Cancelled, []
+```
+
+The driver interprets commands and supplies outcome events. An accepted
+transition emits commands in order; a rejected event leaves state intact
+and emits none. Distinguish explicit ignores from rejection. Require
+initial and terminal declarations and coverage of remaining cases,
+including late authorization after cancellation. The sketch above omits
+those cases deliberately. A `machine` declaration earns its place only
+if it improves checking or navigation over this representation.
+
+Use the [HTTP service](../../examples/packages/http-service/src/service.tes)
+as a reference. `std.machine` folds events for final state and scans for
+history, preserving command order. Map independent instances and reuse
+unchanged prefixes. Parallelize composition only when associative summaries
+preserve failures and observations.
+
+Expose transition coverage, overlaps, guard uncertainty, reachability,
+dead ends and stranded resources. A reachability query should return a
+short event witness with source locations. Generate and shrink histories
+in `std.test`. Check decreasing loop measures, productive waits and explicit
+fuel separately. Test cancellation against late payment, duplicate dispatch,
+timeouts and compensation. Never infer successful external shipment merely
+from emitting a command.
+
+## Assurance
+
+Monitor safety such as “at most one shipment per order” on actual histories.
+Prove invariants with initial and preservation obligations where supported.
+Distinguish a monitored run, bounded search, exhaustive finite exploration
+and proof. For “eventually shipped or refunded”, name fairness, availability
+and retry assumptions. Permanent loss can invalidate an assumption;
+exhaustion is inconclusive. Check for vacuous triggers, inconsistent
+preconditions and competing legal answers, including constant results and
+answers for the wrong account.
+
+Publish a machine-readable manifest and assumptions query linking each
+claim to its version, evidence, bounds, provenance, trusted providers and
+remaining obligations. Distinguish assumptions, observations, runtime
+checks, proofs, unknowns and counterexamples. Reuse evidence only when
+semantic dependencies, tools and assumptions remain compatible. Allow
+independent specification owners and approval policies to reject weakened
+guarantees even when tests pass.
+
+Track confidentiality and integrity through data and control dependencies.
+Require explicit authorized declassification and validation of untrusted
+inputs. Cover traces, failures, persistence and generated examples. Check
+work, memory and termination contracts across aliases and pending tasks.
+Optimizations must preserve authority, information flow, checked failures
+and promised resource bounds. Report the limits of enforcement.
+
+## Durable execution
+
+```tessera
+fulfill(order) ←
+  reservation ← inventory.reserve(order.items)?
+  payment ← billing.charge(order.total)?
+  shipment ← shipping.dispatch(reservation)?
+  Ok(receipt(payment, shipment))
+```
+
+Ordinary application calls express the success path. The invoked activities
+must also specify how to handle rejection, timeouts and ambiguous outcomes.
+Durability is a checked execution policy. A proposed `tessera.toml`:
+
+```toml
+[execution]
+durability = "required"
+recovery = "automatic"
+
+[storage]
+provider = "sqlite"
+```
+
+Refuse startup if guarantees cannot be met. Generate versioned state
+codecs and stable logical suspension identities. Never persist native
+stacks, program counters or compiler instruction ordinals as a workflow
+format. Reject live file loans, sockets and unapproved secrets across
+durable boundaries. Show acquisition, suspension and next use in the
+diagnostic. Keep application states independent of compiler frame layout.
+
+Begin with one executable, one writer and local SQLite storage. On restart:
+
+1. Acquire exclusive writer authority, validate storage and versions,
+   and restore committed instances, pending commands, signals and timers.
+2. Consume an input once in the same transaction that records the next
+   state and ordered command intents. Acknowledge only after commit.
+3. Dispatch committed intents using stable workflow and operation IDs.
+   Record attempt IDs separately. Persist results before advancing the
+   continuation. Deduplicate repeated deliveries.
+4. On interruption, reuse committed results. Resolve outstanding attempts
+   under their declared recovery policy before proceeding.
+
+Pure work can recompute. Recorded results can replay. Retry idempotent
+effects with the original key; transactional effects require a shared
+commit boundary. If billing charged the customer before the reply was
+lost, an ordinary retry can double-charge them. Surface `Unknown(id)` and
+reconcile with the provider or an operator. Compensation is a separate
+fallible activity. Reject nonrecoverable effects. No runtime can guarantee
+exactly-once behavior for arbitrary external services.
+
+`std.workflow` supplies activities, bounded retry and backoff, compensation,
+durable timers, signals, cancellation and checkpoints. Specify downtime
+and clock-change semantics. Pin compatible program and schema versions;
+validate migration and checkpoint recovery before compacting history.
+Fail closed on corruption, incompatible upgrades or unavailable storage.
+
+| Record | Purpose | Loss policy |
+|---|---|---|
+| Diagnostic trace | Explain behavior and cost | Bounded sampling with explicit loss counts |
+| Replay transcript | Reproduce requests and outcomes | Refuse exact replay on gaps |
+| Durable journal | Decide committed state and recovery | Preserve acknowledged commits within declared storage guarantees |
+
+Share logical event IDs, source mappings and authorized queries. Keep
+retention and access policies separate. Force trace loss during recovery
+tests. Simulate multi-day waits, kill the deployed process at every commit
+and provider boundary, and restart the binary without developer tools.
+Verify against independent provider records, including unknown outcomes,
+duplicate signals, failed refunds, disk exhaustion and interrupted upgrades.
+
+Later, test shared PostgreSQL storage, distributed leases and fencing, then
+replication and failover. Each deployment must state its isolation,
+consistency and loss bounds. Require compatible providers before moving
+unchanged application code to a stronger deployment.
