@@ -6,7 +6,7 @@ use crate::composite::scalars::{
 use std::collections::HashSet;
 
 impl<'a> Parser<'a> {
-    fn row_start(&self, at: usize) -> usize {
+    pub(super) fn row_start(&self, at: usize) -> usize {
         let line = self.tokens[at].1;
         let mut start = at;
         while start > 0 && self.tokens[start - 1].1 == line && !self.tokens[start - 1].0.is_empty()
@@ -46,12 +46,12 @@ impl<'a> Parser<'a> {
                 span.line
             ));
         }
-        if self.match_depth == 64 {
+        if self.control_suite_depth == 64 {
             return Err(format!("line {}: match nesting is too deep", span.line));
         }
-        self.match_depth += 1;
+        self.control_suite_depth += 1;
         let result = self.match_suite(start);
-        self.match_depth -= 1;
+        self.control_suite_depth -= 1;
         result
     }
 
@@ -110,10 +110,7 @@ impl<'a> Parser<'a> {
             self.expect("→")?;
             let body = self.lazy_block(|p| {
                 p.until(end, |p| {
-                    while p.binding_head() {
-                        p.binding()?;
-                    }
-                    let value = p.pipeline()?;
+                    let value = p.body_expression(None)?;
                     p.scalar_value(value, &span)
                 })
             })?;

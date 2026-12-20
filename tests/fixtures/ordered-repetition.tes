@@ -1,0 +1,9 @@
+advance(total, item) ← total + item
+increment(total) ← total + 1
+bounded(total, item) ← if item = 3 then Stop(total + item) else Continue(total + item)
+
+main(xs, n) : Seq Int × Int → ⟨total: Int ∥ prefixes: Seq Int ∥ iterations: Int ∥ bounded: Int⟩ ←
+  ⟨ total: fold(advance, 0, xs)
+    ∥ prefixes: xs → scan(advance, 0)
+    ∥ iterations: iterate(increment, n, 10)
+    ∥ bounded: xs → foldWhile(bounded, 0) ⟩

@@ -83,6 +83,7 @@ f(x) ←
     let failed = Budget::new(16).with_reuse();
     let error = graph.run_int_budgeted(&before, "", &failed).unwrap_err();
     assert_eq!(error.class, FailureClass::Arithmetic);
+    assert!(error.message.contains("logical index 1"), "{error}");
     assert_eq!(
         error,
         graph

@@ -776,6 +776,12 @@ otherwise compile. Function values are resolved while lowering the graph; they
 aren't runtime inputs, outputs, or conditional results. Scoped resource borrows
 such as `withFile` are not yet executable.
 
+An unannotated pure scalar helper can specialize independently at each
+call. `tessera type` checks its [numeric and equality constraints](TYPES.md#generic-helpers-and-local-values)
+with the types at that call. If a primitive's types are ambiguous, use an
+argument of a concrete type. Function parameters and functions computed by
+effectful expressions have one type across uses of the same binding.
+
 `tessera plan` distinguishes **CPU code specialization** from **CPU forward
 sharing**. The optimized array build can emit one body for repeated small,
 straight-line helpers with matching resolved code and static shapes. Each
@@ -1379,6 +1385,41 @@ Reports give outcomes, diagnostic classes and original lines while withholding
 labels, source text, runtime values and raw diagnostics. JSON includes a
 snapshot of loaded sources, entry and runner environment. Rerun after edits;
 `tessera reference` renders documentation without running examples.
+
+## Traverse and update state in order
+
+Use `fold(step, seed, xs)` for a final state and `scan(step, seed, xs)` for
+the `Seq` of states after each item. A step takes `(state, item)`; on dense
+arrays, each item is a cell along the leading axis.
+
+```tessera
+add(total, item) ← total + item
+
+main(xs) : Seq Int → Seq Int ← xs → scan(add, 0)
+```
+
+Run with `printf '[[2,3]]' | tessera run prefixes.tes` to get `[2, 5]`.
+On empty input a fold returns its seed and a scan returns `[]`.
+
+- `foldWhile(step, seed, xs)` takes a step returning `Continue(state)` to
+  advance or `Stop(state)` to return immediately. A typed step can declare
+  `Transition S` as its result for state type `S`.
+- `iterate(step, count, seed)` takes a unary step and a nonnegative `Int`
+  count; zero returns the seed. The step must preserve the state type in
+  all four operations. Use a named helper, a scoped lambda, or a partial
+  application with the required remaining arguments.
+- `for item in xs` runs an indented `Unit` body for each item and returns
+  `()`. The item is local to the body. A standalone `for` can precede
+  another statement in a suite.
+
+These operations use the CPU interpreter. `tessera type` and
+`tessera plan --explain` show the repeated region; `tessera inspect` shows
+its executed steps. Both pure and provider-backed loops stop at the first
+checked failure. Effects already committed by earlier steps remain visible.
+A repetition's input collection or count must be public: the number of
+steps or effects can reveal its value. Wrapping a `Secret` state in
+`Continue` or `Stop` preserves its classification; `foldWhile` cannot
+branch on a classified transition.
 
 ## Inspect possible effects
 

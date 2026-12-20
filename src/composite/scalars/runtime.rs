@@ -76,6 +76,7 @@ pub(super) enum Kind {
     Duration,
     Instant,
     Timestamp,
+    Transition(Arc<Kind>),
 }
 
 impl Kind {
@@ -116,6 +117,7 @@ impl Kind {
                 | Self::Duration
                 | Self::Instant
                 | Self::Timestamp
+                | Self::Transition(_)
         )
     }
 
@@ -126,7 +128,8 @@ impl Kind {
             Self::Seq(element)
             | Self::Set(element)
             | Self::Dense(element, _)
-            | Self::Option(element) => element.is_secret(),
+            | Self::Option(element)
+            | Self::Transition(element) => element.is_secret(),
             Self::Map(key, value) | Self::Result(key, value) => {
                 key.is_secret() || value.is_secret()
             }
@@ -143,6 +146,7 @@ impl Kind {
             | Self::Set(_)
             | Self::Dense(..)
             | Self::Secret(_)
+            | Self::Transition(_)
             | Self::Option(_)
             | Self::Result(..) => {
                 format!("({self})")
@@ -198,6 +202,7 @@ impl fmt::Display for Kind {
             Self::Duration => f.write_str("Duration"),
             Self::Instant => f.write_str("Instant"),
             Self::Timestamp => f.write_str("Timestamp"),
+            Self::Transition(state) => write!(f, "Transition {}", state.type_argument()),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
@@ -236,6 +241,10 @@ pub(crate) enum Scalar {
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
+    Transition {
+        stop: bool,
+        state: Arc<Scalar>,
+    },
 }
 
 // Interpreter bookkeeping uses pointer identity. Tessera has no equality
@@ -352,6 +361,9 @@ impl fmt::Display for Scalar {
             Self::Timestamp(timestamp) => write!(f, "Timestamp({}ns)", timestamp.unix_nanos()),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
+            Self::Transition { stop, state } => {
+                write!(f, "{}({state})", if *stop { "Stop" } else { "Continue" })
+            }
             Self::Variant(id, _, _) if id.opaque => {
                 write!(f, "<opaque {}>", id.name)
             }

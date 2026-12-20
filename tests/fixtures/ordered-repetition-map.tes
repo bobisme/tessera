@@ -1,0 +1,19 @@
+use std.fs (readText)
+use std.io (print)
+
+addLength(total, text) ← total + length(text)
+
+batchTotal(total, paths) ←
+  mapped ← paths → map(readText)
+  _ ← print("batch")
+  mapped → fold(addLength, total)
+
+main(batches)
+  : Seq (Seq String) → Int
+  effects
+    fs.read
+    io.stdout
+  ←
+    total ← batches → fold(batchTotal, 0)
+    _ ← print("done")
+    total

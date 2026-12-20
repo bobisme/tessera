@@ -1,0 +1,12 @@
+use std.io (print)
+
+step(total, item) ←
+  _ ← print("step")
+  if item < 0 then Err("stop") else Ok(total + quotient(10, item))
+
+main(batches) : Seq (Seq Int) → Result Unit String ←
+  for batch in batches
+    _ ← tryFold(step, 0, batch)?
+    print("batch")
+  _ ← print("done")
+  Ok(())

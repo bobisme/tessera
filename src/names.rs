@@ -769,6 +769,7 @@ fn resolve_in<'a>(
     // Arms in scope: (pattern start, pattern bindings).
     let mut arms: Vec<(Span, HashMap<&str, usize>)> = vec![];
     let mut lambda_parameters = Vec::new();
+    let mut loops: Vec<(usize, Span, HashMap<&str, usize>)> = vec![];
     for (l, line) in lines.iter().enumerate().skip(body.0) {
         let from = if l == body.0 { body.1 } else { 0 };
         let Some(first) = line.get(from) else {
@@ -779,7 +780,21 @@ fn resolve_in<'a>(
             Mode::Definition if l == 0 => head.first().map_or(0, |token| token.span.start),
             _ => first.span.start,
         };
+        let line_indent = match mode {
+            Mode::Body(Some(base)) if l == 1 => base,
+            _ => line[0].span.start,
+        };
         let whole = from == 0;
+        while loops
+            .last()
+            .is_some_and(|(parent, _, _)| line_indent <= *parent)
+        {
+            loops.pop();
+        }
+        let loop_binding = (from..line.len().saturating_sub(2)).find_map(|k| {
+            (line[k].text == "for" && line[k + 2].text == "in" && name(&line[k + 1]))
+                .then_some(k + 1)
+        });
         if whole {
             while matches.last().is_some_and(|&(m, _)| indent <= m) {
                 matches.pop();
@@ -892,6 +907,9 @@ fn resolve_in<'a>(
                 listing = None;
                 continue;
             }
+            if loop_binding == Some(k) {
+                continue;
+            }
             let prev = prev.map(|p| p.text);
             if let Some(scope) = listing
                 && matches!(prev, Some("∑" | ","))
@@ -949,7 +967,12 @@ fn resolve_in<'a>(
             {
                 let s = declare(symbols, t, Kind::Binding, false);
                 if warnings.is_some()
-                    && let Some((start, _)) = arms.last()
+                    && let Some(start) = loops
+                        .last()
+                        .map(|(_, start, _)| start)
+                        .into_iter()
+                        .chain(arms.last().map(|(start, _)| start))
+                        .max()
                 {
                     nested_scopes.insert(t.span, *start);
                 }
@@ -970,9 +993,15 @@ fn resolve_in<'a>(
                 .or_else(|| {
                     (!inside_index)
                         .then(|| {
-                            arms.iter()
-                                .rev()
-                                .find_map(|(_, scope)| scope.get(t.text))
+                            loops
+                                .iter()
+                                .map(|(_, start, scope)| (start, scope))
+                                .chain(arms.iter().map(|(start, scope)| (start, scope)))
+                                .filter_map(|(start, scope)| {
+                                    scope.get(t.text).map(|symbol| (start, symbol))
+                                })
+                                .max_by_key(|(start, _)| *start)
+                                .map(|(_, symbol)| symbol)
                                 .or_else(|| locals.get(t.text))
                                 .or_else(|| globals.get(t.text))
                                 .copied()
@@ -985,10 +1014,24 @@ fn resolve_in<'a>(
                 free(l, k);
             }
         }
-        if let Some((_, scope)) = arms.last_mut() {
+        let loop_inside_arm = loops
+            .last()
+            .is_some_and(|(_, start, _)| arms.last().is_none_or(|(arm, _)| start > arm));
+        if loop_inside_arm {
+            loops.last_mut().unwrap().2.extend(pending);
+        } else if let Some((_, scope)) = arms.last_mut() {
             scope.extend(pending);
         } else {
             locals.extend(pending);
+        }
+        if let Some(binding) = loop_binding {
+            let item = &line[binding];
+            let symbol = declare(symbols, item, Kind::Binding, false);
+            let header = line[binding - 1].span;
+            if warnings.is_some() {
+                nested_scopes.insert(item.span, header);
+            }
+            loops.push((line_indent, header, HashMap::from([(item.text, symbol)])));
         }
         if line.iter().skip(from).any(|t| t.text == "match") {
             matches.push((indent, None));
@@ -1602,6 +1645,24 @@ f(x) ←
                 .iter()
                 .any(|s| s.declaration == inner.declaration)
         );
+    }
+
+    #[test]
+    fn lambda_captures_the_loop_binding_without_leaking_it() {
+        let source = "item(n) ← n
+f(groups) ←
+  for item in groups
+    step ← state ↦ state + length(item)
+    _ ← iterate(step, 1, 0)
+    ()
+  item(1)
+";
+        let binder = symbol(source, "item in", 0);
+        let global = symbol(source, "item(n)", 0);
+        assert_eq!(binder.references.len(), 1);
+        assert_eq!(binder.references[0].line, 3);
+        assert_eq!(global.references.len(), 1);
+        assert_eq!(global.references[0].line, 6);
     }
 
     #[test]

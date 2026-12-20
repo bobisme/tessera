@@ -372,12 +372,27 @@ report(x) ←
   ⟨fourth: getOr(o, x) ∥ meanSquared: p.second⟩
 ```
 
-Tessera specializes a helper at each distinct argument slot. Here `square`
-works on both an integer vector and a real scalar. A helper with two
-parameters accepts a named unary function first and the pipeline value
-second. Calls such as `x → twice(sum)` fail because the second sum would
-receive a scalar. Only reached specializations are checked. There are no
-runtime closures, recursive calls or inferred universal helper signatures.
+Here `square` works on both an integer vector and a real scalar. A helper
+with two parameters accepts a named unary function first and the pipeline
+value second. Calls such as `x → twice(sum)` fail because the second sum
+would receive a scalar.
+
+In typed scalar programs, an unannotated pure helper can be instantiated
+independently at each use. Arithmetic requires supported numeric operands;
+`same(a, b) ← a = b` requires equality (`Eq`) on two values of a common
+type. For example, the same helper can compare two `Int` values and then
+two `String` values. `same(None, None)` is ambiguous without a concrete
+payload type; comparing `None` to an `Option Int` supplies that type.
+`tessera type` checks these constraints through the reached calls, and
+`inspect` shows their concrete operation types. Recursive calls are
+rejected even if an argument changes type at the recursive call.
+
+This polymorphism is rank one: each call to `apply(g, x) ← g(x)` may
+instantiate a pure `g` independently, but within one call a function
+parameter has one type. An effectful definition and a function obtained
+by evaluating an effectful expression each retain one type across their
+uses. Aliasing or partially applying a restricted function keeps that
+restriction. Checked arithmetic can still fail in a pure helper.
 
 ### Typed array helpers
 

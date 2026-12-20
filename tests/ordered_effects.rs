@@ -116,7 +116,11 @@ fn specialized_map_keeps_capture_and_invocation_effects_in_order() {
             "⟨result: [Err(Denied)]⟩",
             vec![capture(), inputs(), after()],
         ),
-        (r#"[true, []]"#, "⟨result: []⟩", vec![capture(), inputs(), after()]),
+        (
+            r#"[true, []]"#,
+            "⟨result: []⟩",
+            vec![capture(), inputs(), after()],
+        ),
         (
             r#"[true, ["path", "path"]]"#,
             r#"⟨result: [Ok("version 1"), Ok("version 2")]⟩"#,
@@ -155,7 +159,12 @@ fn specialized_map_keeps_capture_and_invocation_effects_in_order() {
         assert_eq!(failure.class, FailureClass::HostAbort);
         assert_eq!(
             world.events,
-            [capture(), inputs(), Read("path".into()), Read("abort".into())]
+            [
+                capture(),
+                inputs(),
+                Read("path".into()),
+                Read("abort".into())
+            ]
         );
     }
 }

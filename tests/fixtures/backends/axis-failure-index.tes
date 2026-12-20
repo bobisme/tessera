@@ -1,0 +1,1 @@
+main(xs) : Matrix Int 3 2 → Vec Int 2 ← xs → sumAxis 0

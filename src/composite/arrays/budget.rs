@@ -21,8 +21,8 @@ impl<T: Element> Slot<T> {
         } else if let Some(data) = std::sync::Arc::get_mut(&mut self.tensor.0.data) {
             // Only the private input copy or a fresh intermediate can reach
             // here. An error drops the entire unobservable partial result.
-            for item in data {
-                *item = Tensor::unary_element(*item, op)?;
+            for (index, item) in data.iter_mut().enumerate() {
+                *item = Tensor::unary_element(*item, op, index)?;
             }
             budget.decision(|r| r.reused += 1);
             return Ok(true);

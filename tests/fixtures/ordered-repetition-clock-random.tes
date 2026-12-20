@@ -1,0 +1,19 @@
+use std.io (print)
+use std.random as random
+use std.time as clock
+
+step(total, slot) : Int × Int → Transition Int ←
+  match slot
+    0 → Stop(total)
+    _ →
+      seed ← random.systemSeed()
+      _ ← clock.wallNow()
+      _ ← clock.sleep(clock.nanoseconds(slot))
+      for message in ["step"]
+        match slot
+          2 → print(message)
+          _ → print("other")
+      draw ← random.uniformIntAt(random.seedKey(seed), 1, 10, slot)
+      Continue(total + draw)
+
+main(xs) : Seq Int → Int ← foldWhile(step, 0, xs)

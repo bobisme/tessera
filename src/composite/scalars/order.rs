@@ -8,6 +8,7 @@ pub(super) enum After {
     Entry,
     Success(usize),
     Selected { control: usize, region: usize },
+    Repeated(usize),
 }
 
 impl fmt::Display for After {
@@ -18,6 +19,7 @@ impl fmt::Display for After {
             Self::Selected { control, region } => {
                 write!(f, "after %{control} selects region {region}")
             }
+            Self::Repeated(control) => write!(f, "during each step of %{control}"),
         }
     }
 }
@@ -45,9 +47,13 @@ impl Ordering {
             for (region, block) in blocks.iter().enumerate() {
                 regions.push((
                     block.steps.clone(),
-                    After::Selected {
-                        control: step + 1,
-                        region,
+                    if node.op.repeats_region() {
+                        After::Repeated(step + 1)
+                    } else {
+                        After::Selected {
+                            control: step + 1,
+                            region,
+                        }
                     },
                 ));
             }
@@ -67,7 +73,7 @@ impl Ordering {
                 after[step] = dependency;
                 match dependency {
                     After::Success(slot) => successors[slot - 1] = Some(step),
-                    After::Entry | After::Selected { .. } => head = Some(step),
+                    After::Entry | After::Selected { .. } | After::Repeated(_) => head = Some(step),
                 }
                 dependency = After::Success(step + 1);
                 cursor = step + 1;

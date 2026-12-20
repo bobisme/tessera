@@ -1,0 +1,14 @@
+use std.io (print)
+use std.fs (readText)
+
+step(state, item) : Int × String → Transition Int ←
+  _ ← print(item)
+  if item = "stop" then Stop(state) else Continue(state + quotient(10, length(item)))
+
+main(mode, xs) : Bool × Seq String → Unit ←
+  _ ← if mode then () else print("fold")
+  _ ← foldWhile(step, 0, xs)
+  for item in xs
+    line ← readText(item)
+    print(line)
+  print("done")

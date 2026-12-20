@@ -926,6 +926,11 @@ fn build_native(
 ) -> Result<String, tessera::ExecutionFailure> {
     use tessera::{ExecutionFailure, FailureClass};
     let mut args = args.to_vec();
+    let require_first_failure = args
+        .iter()
+        .position(|arg| arg == "--require-first-failure")
+        .map(|i| args.remove(i))
+        .is_some();
     let target = if let Some(i) = args.iter().position(|a| a == "--target") {
         if i + 1 >= args.len() {
             return Err("missing target".into());
@@ -941,7 +946,10 @@ fn build_native(
         _ => (args, None),
     };
     let [_, source, flag, dest] = args else {
-        return Err("usage: tessera build PROGRAM.tes -o OUTPUT [--train INPUT]".into());
+        return Err(
+            "usage: tessera build PROGRAM.tes -o OUTPUT [--require-first-failure] [--train INPUT]"
+                .into(),
+        );
     };
     if flag != "-o" {
         return Err("expected -o OUTPUT".into());
@@ -949,6 +957,11 @@ fn build_native(
     let unsupported = |message| ExecutionFailure::unsupported_target("build", &target, message);
     if !matches!(target.as_str(), "cpu" | "cuda" | "cuda-tree" | "cublas") {
         return Err(unsupported(format!("unknown build target: {target}")));
+    }
+    if require_first_failure && target != "cpu" {
+        return Err(unsupported(format!(
+            "target {target} cannot guarantee the first checked failure in source and logical index order; use --target cpu"
+        )));
     }
     let linked = program_source(source, only, requested, json_failure)?;
     if let Some(plan) = linked.ordered_plan()? {
@@ -1392,7 +1405,7 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--require-first-failure] [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"

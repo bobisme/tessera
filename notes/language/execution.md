@@ -52,10 +52,16 @@ prefixes(xs) ← xs → scan(advance, 0)
 The state type is invariant. `scan` returns successive states excluding
 the seed. On `[2,3]` expect `5` and `[2,5]`; on `[]` expect `0` and
 `[]`. A checked fold stops at its first failure. `tryFold` stops on `Err`
-too. Use `foldWhile` with `Continue(state)` or `Stop(state)` for early
+too (proposed). Use `foldWhile` with `Continue(state)` or `Stop(state)` for early
 success. `iterate(step,n,state)` requires a nonnegative count and returns
 the final state. `for x in xs` executes a `Unit` body sequentially.
 General mutation and unbounded implicit fixed-point iteration are deferred.
+
+The CPU interpreter implements these ordered operations with named,
+lexically scoped or partially applied callbacks, `Seq` and leading-axis
+dense array traversal.
+See the [guide](../../GUIDE.md#traverse-and-update-state-in-order) for the
+execution syntax and plan display.
 
 Arrays and sequences are strict. `Stream a e` is an explicit, single-use
 producer with latent effects `e`. Pull returns a result containing either
@@ -124,6 +130,15 @@ first failure can be recovered. A single unordered failure flag cannot
 justify a precise first index. Report the supported granularity or reject
 that lowering when precision is required. Explicit approximate numerical
 policies carry their own contract; preserve the [existing array rules](../../ARRAYS.md).
+
+The CPU interpreter and emitted CPU kernels report the zero-based logical
+index for dense elementwise arithmetic (in the result shape) and sums
+(in the input). `sumAxis`
+prioritizes the first failing output cell and then its first failing add;
+the optimized dense reduction recovers that order on failure.
+`tessera build --require-first-failure` rejects the current GPU targets
+before code generation because their shared flag cannot identify that
+first operation and index. See [GPU numerical choices](../../GPU.md#numerical-choices).
 
 ## Effects and authority
 
@@ -285,6 +300,14 @@ For example, for 1,024 F32 values, `a ← x → abs` followed by
 8,192 when returning both `a` and `b`. With reuse disabled both executions
 peak at 12,288. The `memory` integration tests check these byte counts
 and the values of the retained fields.
+
+For `fold` steps returning a freshly mapped sequence, the interpreter
+keeps the current state readable while writing the next one. It can reuse
+the sequence from two steps earlier if the length matches and no other
+owner exists. A `scan` retains each prefix, so its outputs cannot be
+overwritten. Reference, inspection and recording runs disable this
+optimization. The host array budget above counts dense array payloads
+only; sequence reuse is tested separately by counting actual overwrites.
 
 The CPU host interface `Program::group_inputs` binds an `InputGroup`
 record to a checked array entry. Declare each input exactly once by its

@@ -3,6 +3,48 @@ use crate::observe::coverage::ScalarEvent;
 use crate::{ExecutionFailure, FailureClass};
 use std::sync::Arc;
 
+#[cfg(test)]
+thread_local! {
+    static REUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn mapped_accumulators_reuse_only_unretained_states() {
+    for (op, ty, expected, reused) in [
+        ("fold", "Seq Int", "[11, 12]", 2),
+        (
+            "scan",
+            "Seq (Seq Int)",
+            "[[2, 3], [4, 5], [7, 8], [11, 12]]",
+            0,
+        ),
+    ] {
+        let source = format!(
+            "main : Seq Int × Seq Int → {ty}\nadvance(state, amount) ← state → map(x ↦ x + amount)\nmain(seed, xs) ← {op}(advance, seed, xs)"
+        );
+        let program = crate::composite::Program::parse(&source).unwrap();
+        let plan = program.scalars.as_ref().unwrap();
+        let raw = "[[1,2],[1,2,3,4]]";
+        REUSED.set(0);
+        let reference = plan.run_ordered(raw, false, None, true, false).unwrap();
+        assert_eq!(reference.0, format!("⟨result: {expected}⟩"));
+        plan.run_ordered(raw, true, None, false, false).unwrap();
+        assert_eq!(REUSED.get(), 0);
+        assert_eq!(
+            plan.run_ordered(raw, false, None, false, false).unwrap(),
+            reference
+        );
+        assert_eq!(REUSED.get(), reused, "{op}");
+        let bad = "[[1,2],[1,2,9223372036854775803]]";
+        let failure = plan.run_ordered(bad, false, None, true, false).unwrap_err();
+        assert_eq!(
+            plan.run_ordered(bad, false, None, false, false)
+                .unwrap_err(),
+            failure
+        );
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Sum {
     None,
@@ -146,16 +188,36 @@ impl Plan {
 
     pub(super) fn eval_map<const RECORD: bool>(
         &self,
-        src: usize,
+        index: usize,
         item: usize,
         body: &Block,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
-        let items = match &run.values[src] {
+        let items = match &run.values[self.steps[index].src] {
             Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items.clone(),
             _ => unreachable!("checked map input"),
         };
+        // A repeated block may leave its previous output in this SSA
+        // destination. Its operands (including the mapper) precede this
+        // definition. Snapshotting the input above also pins any alias.
+        if !RECORD
+            && !run.reference
+            && run.output.is_none()
+            && !self.has_secret_data
+            && let Scalar::Seq(mut previous) =
+                std::mem::replace(&mut run.values[index + 1], Scalar::Unit)
+            && previous.len() == items.len()
+            && let Some(buffer) = Arc::get_mut(&mut previous)
+        {
+            for (slot, value) in buffer.iter_mut().zip(items.iter()) {
+                run.values[item] = value.clone();
+                *slot = self.eval_boundary::<RECORD>(body, run, record)?;
+            }
+            #[cfg(test)]
+            REUSED.set(REUSED.get() + 1);
+            return Ok(Scalar::Seq(previous));
+        }
         let mut output = Vec::with_capacity(items.len());
         for value in items.iter() {
             run.values[item] = value.clone();

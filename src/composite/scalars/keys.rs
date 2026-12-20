@@ -26,7 +26,9 @@ impl Kind {
                 value.check_table_keys()
             }
             Self::Set(key) => key.require_hashable(),
-            Self::Seq(el) | Self::Secret(el) | Self::Option(el) => el.check_table_keys(),
+            Self::Seq(el) | Self::Secret(el) | Self::Option(el) | Self::Transition(el) => {
+                el.check_table_keys()
+            }
             Self::Result(ok, err) => {
                 ok.check_table_keys()?;
                 err.check_table_keys()

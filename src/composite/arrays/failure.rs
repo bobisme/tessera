@@ -2,7 +2,9 @@
 impl TensorFailure {
     fn class(&self) -> FailureClass {
         match self {
-            Self::Overflow | Self::Arithmetic(_) => FailureClass::Arithmetic,
+            Self::Overflow | Self::Arithmetic(_) | Self::ArithmeticAt { .. } => {
+                FailureClass::Arithmetic
+            }
             Self::Limit(_) => FailureClass::ResourceLimit,
             Self::Bounds(_) => FailureClass::Bounds,
             Self::Precondition(_) | Self::InputCount { .. } => FailureClass::Precondition,

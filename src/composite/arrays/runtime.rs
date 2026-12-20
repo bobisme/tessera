@@ -20,6 +20,10 @@ enum TensorFailure {
     Overflow,
     Limit(usize),
     Arithmetic(String),
+    ArithmeticAt {
+        reason: &'static str,
+        index: usize,
+    },
     Bounds(String),
     Precondition(String),
     InputCount {
@@ -42,6 +46,9 @@ impl fmt::Display for TensorFailure {
             Self::Limit(_) => f.write_str("array exceeds element limit"),
             Self::Arithmetic(message) | Self::Bounds(message) | Self::Precondition(message) => {
                 f.write_str(message)
+            }
+            Self::ArithmeticAt { reason, index } => {
+                write!(f, "{reason} at logical index {index}")
             }
             Self::UnsupportedDerivative => {
                 f.write_str("higher-order differentiation is unsupported")
@@ -754,19 +761,23 @@ impl<T: Element> Tensor<T> {
     fn unary_checked(&self, op: &str) -> Result<Self, TensorFailure> {
         self.unary_into(op, Vec::with_capacity(self.len()))
     }
-    fn unary_element(v: T, op: &str) -> TensorResult<T> {
-        match op {
-            "exp" => finite(v.real().exp()).map(T::from_real),
-            "sqrt" => v.root(),
-            "abs" => v.checked_abs(),
-            "sign" => Some(v.signum()),
+    fn unary_element(v: T, op: &str, index: usize) -> TensorResult<T> {
+        let (value, reason) = match op {
+            "exp" => (
+                finite(v.real().exp()).map(T::from_real),
+                "exp overflow or invalid argument",
+            ),
+            "sqrt" => (v.root(), "sqrt overflow or invalid argument"),
+            "abs" => (v.checked_abs(), "abs overflow or invalid argument"),
+            "sign" => return Ok(v.signum()),
             _ => unreachable!(),
-        }.ok_or_else(|| TensorFailure::Arithmetic(format!("{op} overflow or invalid argument")))
+        };
+        value.ok_or(TensorFailure::ArithmeticAt { reason, index })
     }
 
     fn unary_into(&self, op: &str, mut data: Vec<T>) -> Result<Self, TensorFailure> {
-        for v in self.values() {
-            data.push(Self::unary_element(v, op)?);
+        for (index, v) in self.values().enumerate() {
+            data.push(Self::unary_element(v, op, index)?);
         }
         Self::new(self.shape.clone(), data)
     }
@@ -817,9 +828,10 @@ impl<T: Element> Tensor<T> {
             "/" => a.divide(b),
             _ => unreachable!(),
         });
-        for v in vals {
-            data.push(v.ok_or_else(|| {
-                TensorFailure::Arithmetic("elementwise overflow or division by zero".into())
+        for (index, v) in vals.enumerate() {
+            data.push(v.ok_or(TensorFailure::ArithmeticAt {
+                reason: "elementwise overflow or division by zero",
+                index,
             })?);
         }
         Self::new(d, data)
@@ -828,8 +840,13 @@ impl<T: Element> Tensor<T> {
     fn sum_checked(&self) -> Result<Self, TensorFailure> {
         let s = self
             .values()
-            .try_fold(T::default(), T::checked_add)
-            .ok_or_else(|| TensorFailure::Arithmetic("sum overflow".into()))?;
+            .enumerate()
+            .try_fold(T::default(), |accumulator, (index, value)| {
+                accumulator.checked_add(value).ok_or(TensorFailure::ArithmeticAt {
+                    reason: "sum overflow",
+                    index,
+                })
+            })?;
         Self::new(vec![], vec![s])
     }
     fn sum_checked_path(&self, path: &mut impl SelectPath) -> Result<Self, TensorFailure> {
@@ -855,19 +872,33 @@ impl<T: Element> Tensor<T> {
         let stride = steps.remove(axis);
         let n = volume_checked(&d)?;
         let mut out = vec![T::default(); n];
-        if fast && k > 0 && n > 0 && let Some(data) = self.as_slice() {
-            let inner = volume_checked(&self.shape[axis + 1..])?;
+        if k == 0 || n == 0 {
+            path.select(ArrayPath::Empty, None);
+            return Self::new(d, out);
+        }
+        let inner = volume_checked(&self.shape[axis + 1..])?;
+        if fast && let Some(data) = self.as_slice() {
             path.select(ArrayPath::DenseReduction, None);
-            for (block, acc) in data.chunks_exact(k * inner).zip(out.chunks_exact_mut(inner)) {
-                for row in block.chunks_exact(inner) {
-                    for (v, &x) in acc.iter_mut().zip(row) {
-                        *v = v
-                            .checked_add(x)
-                            .ok_or_else(|| TensorFailure::arithmetic("axis sum overflow"))?;
+            let complete = 'dense: {
+                for (block, acc) in data.chunks_exact(k * inner).zip(out.chunks_exact_mut(inner)) {
+                    for row in block.chunks_exact(inner) {
+                        for (v, &x) in acc.iter_mut().zip(row) {
+                            let Some(next) = v.checked_add(x) else {
+                                break 'dense false;
+                            };
+                            *v = next;
+                        }
                     }
                 }
+                true
+            };
+            if complete {
+                return Self::new(d, out);
             }
-        } else if k > 0 && n > 0 {
+            // Interleaved lanes can find an overflow in a later output cell
+            // first. Replay the pure reduction in output order to locate it.
+            out.fill(T::default());
+        } else {
             path.select(
                 ArrayPath::StridedReduction,
                 Some(if fast {
@@ -876,17 +907,18 @@ impl<T: Element> Tensor<T> {
                     ArrayFallback::Reference
                 }),
             );
-            let view = ArrayView::from_owner(self.data.clone(), self.base_offset(), steps, d.clone())?;
-            for (i, v) in out.iter_mut().enumerate() {
-                let base = view.offset(i);
-                for j in 0..k {
-                    *v = v
-                        .checked_add(self.data[base + j * stride])
-                        .ok_or_else(|| TensorFailure::arithmetic("axis sum overflow"))?;
-                }
+        }
+        let view = ArrayView::from_owner(self.data.clone(), self.base_offset(), steps, d.clone())?;
+        for (i, v) in out.iter_mut().enumerate() {
+            let base = view.offset(i);
+            for j in 0..k {
+                *v = v
+                    .checked_add(self.data[base + j * stride])
+                    .ok_or_else(|| TensorFailure::ArithmeticAt {
+                        reason: "axis sum overflow",
+                        index: (i / inner * k + j) * inner + i % inner,
+                    })?;
             }
-        } else {
-            path.select(ArrayPath::Empty, None);
         }
         Self::new(d, out)
     }

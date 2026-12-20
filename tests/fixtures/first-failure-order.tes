@@ -1,0 +1,29 @@
+use std.io (print)
+
+over(n) ← n + 1
+zero(n) ← quotient(1, n - n)
+combine(a, b) ← a + b
+
+before(n) ←
+  _ ← if true then 6 × 7 else quotient(1, 0)
+  print("committed")
+
+bindings(n) : Int → Unit ←
+  _ ← before(n)
+  _ ← over(n)
+  _ ← zero(n)
+  print("later")
+
+arguments(n) : Int → Unit ←
+  _ ← before(n)
+  _ ← combine(over(n), zero(n))
+  print("later")
+
+pipeline(n) : Int → Unit ←
+  _ ← before(n)
+  _ ← over(n) → combine(zero(n))
+  print("later")
+
+fields(n) : Int → ⟨a: Int ∥ b: Int ∥ c: Unit⟩ ←
+  _ ← before(n)
+  ⟨a: over(n) ∥ b: zero(n) ∥ c: print("later")⟩

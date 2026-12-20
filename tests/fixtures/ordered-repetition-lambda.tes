@@ -1,0 +1,17 @@
+use std.io (print)
+
+main(groups, limit) : Seq (Seq Int) × Int → Result Unit String ←
+  for group in groups
+    bump ← state ↦ state + length(group)
+    count ← iterate(bump, 2, 0)
+    step ← (state, item) ↦ if item = limit then Stop(state) else Continue(state + quotient(count, item))
+    total ← group → foldWhile(step, 0)
+    validate ← item ↦ if item = limit then Err("stop") else Ok(item)
+    checked ← (state, item) ↦ Ok(state + validate(item)?)
+    folded ← tryFold(checked, 0, group)
+    _ ← print("tryFold returned")
+    _ ← folded?
+    print(f"group {total}")
+  print("done") → finish
+
+finish(ignored) ← Ok(())

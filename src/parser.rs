@@ -1,4 +1,7 @@
-use super::composite::scalars::{Block, Interpolation, ScalarOp, Sum, TextOp, Unary};
+use super::composite::scalars::polymorphism::{self, Declaration, Member, Restriction};
+use super::composite::scalars::{
+    Block, Interpolation, Repeat, Repetition, ScalarOp, Sum, TextOp, Unary,
+};
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 use crate::modules::HostOp;
@@ -101,6 +104,7 @@ struct Application<'a> {
     actuals: Vec<Actual>,
     site: SourceSpan,
     static_code: usize,
+    restriction: Option<Restriction>,
 }
 
 struct LambdaCode<'a> {
@@ -134,7 +138,7 @@ struct Parser<'a> {
     token_columns: Vec<std::ops::Range<usize>>,
     pos: usize,
     limit: usize,
-    match_depth: usize,
+    control_suite_depth: usize,
     names: HashMap<&'a str, Operand>,
     graph: Graph,
     defs: HashMap<&'a str, Definition<'a>>,
@@ -165,9 +169,13 @@ struct Parser<'a> {
     array_failure: Option<crate::ExecutionFailure>,
     scalars: Option<usize>,
     scalar_ops: Vec<ScalarOp>,
+    track_scalar_effects: bool,
+    scalar_effects: usize,
+    scalar_calls: Vec<polymorphism::Call>,
     scalar_propagates: bool,
     scalar_scoped: bool,
     scalar_bindings: Vec<ScalarBinding>,
+    ordered_repetition: bool,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
     linked_types: Option<&'a LinkedTypes>,
     test: Option<testing::Lowering<'a>>,
@@ -200,6 +208,7 @@ pub(crate) struct ScalarLowering {
     pub graph: Graph,
     pub ops: Vec<ScalarOp>,
     pub bindings: Vec<ScalarBinding>,
+    pub calls: Vec<polymorphism::Call>,
 }
 
 pub(crate) enum ArrayCallEvent<'a> {
@@ -272,6 +281,8 @@ pub(crate) fn lower_scalars(
     }
     parser.hosts = hosts;
     parser.linked_types = Some(linked);
+    parser.track_scalar_effects =
+        hosts.is_some_and(|hosts| hosts.values().any(|op| op.effect().is_some()));
     if integration {
         parser.check_test_token_budget()?;
         parser.integration_calls_left = Some(crate::testing::MAX_NODES);
@@ -282,6 +293,7 @@ pub(crate) fn lower_scalars(
         graph: parser.graph,
         ops: parser.scalar_ops,
         bindings: parser.scalar_bindings,
+        calls: parser.scalar_calls,
     })
 }
 
@@ -417,12 +429,16 @@ fn tokens(
     };
     tokens.push(("", source.lines().count().max(1)));
     token_columns.push(0..0);
+    let ordered_repetition = scalars.is_some()
+        && tokens
+            .iter()
+            .any(|&(word, _)| word == "for" || Repetition::named(word).is_some());
     let parser = Parser {
         tokens,
         token_columns,
         pos: 0,
         limit: usize::MAX,
-        match_depth: 0,
+        control_suite_depth: 0,
         names: HashMap::new(),
         graph: Graph::default(),
         defs: HashMap::new(),
@@ -453,9 +469,13 @@ fn tokens(
         array_failure: None,
         scalars,
         scalar_ops: vec![],
+        track_scalar_effects: false,
+        scalar_effects: 0,
+        scalar_calls: vec![],
         scalar_propagates: false,
         scalar_scoped: false,
         scalar_bindings: vec![],
+        ordered_repetition,
         hosts: None,
         linked_types: None,
         test: None,
@@ -503,8 +523,67 @@ impl<'a> Parser<'a> {
             actuals,
             site,
             static_code,
+            restriction: None,
         });
         result
+    }
+
+    fn restrict_functions(
+        &mut self,
+        value: Operand,
+        key: fn(usize) -> Restriction,
+    ) -> Result<Operand, String> {
+        // Restrictions follow the value through aliases, captures and
+        // partial application. The reusable code identity stays unchanged.
+        fn visit<'a>(
+            parser: &mut Parser<'a>,
+            value: Operand,
+            key: fn(usize) -> Restriction,
+            rewritten: &mut HashMap<Operand, Operand>,
+            depth: usize,
+        ) -> Result<Operand, String> {
+            if let Some(&result) = rewritten.get(&value) {
+                return Ok(result);
+            }
+            if depth >= 96 {
+                return Err("product layout nesting is too deep".into());
+            }
+            let result = match value {
+                Operand::Function(id) if parser.functions[id].restriction.is_none() => {
+                    let next = parser.functions.len();
+                    let mut function = parser.functions[id].clone();
+                    function.restriction = Some(key(next));
+                    parser.functions.push(function);
+                    Operand::Function(next)
+                }
+                Operand::Product(id) if parser.product_codes.contains_key(&id) => {
+                    let parts = match parser.products[id].clone() {
+                        Product::Record(fields) => Product::Record(
+                            fields
+                                .into_iter()
+                                .map(|(name, field)| {
+                                    Ok((name, visit(parser, field, key, rewritten, depth + 1)?))
+                                })
+                                .collect::<Result<_, String>>()?,
+                        ),
+                        Product::Tuple(items) => Product::Tuple(
+                            items
+                                .into_iter()
+                                .map(|item| visit(parser, item, key, rewritten, depth + 1))
+                                .collect::<Result<_, _>>()?,
+                        ),
+                    };
+                    parser.product(parts)
+                }
+                _ => value,
+            };
+            rewritten.insert(value, result);
+            Ok(result)
+        }
+        if self.scalars.is_none() || matches!(value, Operand::Slot(_) | Operand::TakeCount(_)) {
+            return Ok(value);
+        }
+        visit(self, value, key, &mut HashMap::new(), 0)
     }
 
     fn specialization(&mut self, callee: Callee<'a>, actuals: &[Actual]) -> usize {
@@ -660,7 +739,9 @@ impl<'a> Parser<'a> {
         let before = self.graph.nodes.len();
         let code = &self.lambda_code[&lambda.code];
         let body = code.body.clone();
-        for ((param, declaration), (arg, _)) in code.parameters.iter().zip(args) {
+        let parameters = code.parameters.clone();
+        for ((param, declaration), (arg, _)) in parameters.iter().zip(args) {
+            let arg = self.restrict_functions(arg, Restriction::Callback)?;
             lambda.names.insert(param, arg);
             lambda.options.remove(param);
             if let Operand::Slot(slot) = arg {
@@ -708,6 +789,9 @@ impl<'a> Parser<'a> {
     }
 
     fn scalar(&mut self, src: Operand, op: ScalarOp, span: SourceSpan) -> Result<Operand, String> {
+        if matches!(op, ScalarOp::Host(host, _) if host.effect().is_some()) {
+            self.scalar_effects += 1;
+        }
         let i = self.scalar_ops.len();
         self.scalar_ops.push(op);
         self.push_at(src, Op::Stage(Stage::Array(i)), span)
@@ -729,6 +813,12 @@ impl<'a> Parser<'a> {
             return Some(op.arity());
         }
         if self.scalars.is_some() {
+            if Repetition::named(name).is_some() {
+                return Some(3);
+            }
+            if matches!(name, "Continue" | "Stop") {
+                return Some(1);
+            }
             if let Some(op) = TextOp::named(name) {
                 return Some(op.arity());
             }
@@ -754,7 +844,7 @@ impl<'a> Parser<'a> {
                     && word.starts_with(|c: char| c.is_ascii_digit())
             });
         self.on_callee_line()
-            && !matches!(word, "then" | "else" | "and" | "or")
+            && !matches!(word, "then" | "else" | "and" | "or" | "in")
             && next.is_none_or(|&(next, _)| !matches!(next, ":" | "←"))
             && (identifier(word)
                 || word.starts_with(|c: char| c.is_ascii_digit())
@@ -794,7 +884,9 @@ impl<'a> Parser<'a> {
         mut actuals: Vec<Actual>,
         flowing: Option<Actual>,
         start: usize,
+        restriction: Option<Restriction>,
     ) -> Result<Operand, String> {
+        let effects = self.scalar_effects;
         let name = Self::callee_name(callee);
         let arity = self.callee_arity(callee);
         let reserve = usize::from(flowing.is_some());
@@ -836,12 +928,19 @@ impl<'a> Parser<'a> {
             actuals.push(input);
         }
         let site = self.expression_span(start);
-        if actuals.len() == arity && (arity != 0 || explicit) {
-            self.invoke_callee(callee, actuals, site, start)
+        let result = if actuals.len() == arity && (arity != 0 || explicit) {
+            self.invoke_callee(callee, actuals, site, start, restriction)?
         } else if explicit && actuals.is_empty() {
-            Err(self.missing_arguments(name, arity, 0, site.line))
+            return Err(self.missing_arguments(name, arity, 0, site.line));
         } else {
-            Ok(self.function(callee, actuals, site))
+            let result = self.function(callee, actuals, site);
+            self.functions.last_mut().unwrap().restriction = restriction;
+            result
+        };
+        if self.scalar_effects != effects {
+            self.restrict_functions(result, Restriction::Computed)
+        } else {
+            Ok(result)
         }
     }
 
@@ -851,11 +950,39 @@ impl<'a> Parser<'a> {
         actuals: Vec<Actual>,
         site: SourceSpan,
         start: usize,
+        restriction: Option<Restriction>,
     ) -> Result<Operand, String> {
-        match callee {
-            Callee::Named(name) => self.invoke(name, actuals, site, start),
-            Callee::Lambda(index) => self.invoke_lambda(index, actuals, site),
+        let declaration = match callee {
+            Callee::Named(name) => self.defs.get(name).map(|def| Declaration::Named(def.body)),
+            Callee::Lambda(index) => Some(Declaration::Lambda(self.lambdas[index].code)),
+        };
+        let track = self.scalars.is_some()
+            && (restriction.is_some() || (declaration.is_some() && self.track_scalar_effects));
+        let arguments = if track {
+            actuals
+                .iter()
+                .map(|(arg, _)| self.specialization_layout(*arg))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            vec![]
+        };
+        let effects = self.scalar_effects;
+        let result = match callee {
+            Callee::Named(name) => self.invoke(name, actuals, site.clone(), start),
+            Callee::Lambda(index) => self.invoke_lambda(index, actuals, site.clone()),
+        }?;
+        if track {
+            let result = self.specialization_layout(result)?;
+            self.scalar_calls.push(polymorphism::Call {
+                declaration,
+                site,
+                arguments,
+                result,
+                effectful: self.scalar_effects != effects,
+                restriction,
+            });
         }
+        Ok(result)
     }
 
     fn missing_arguments(&self, name: &str, arity: usize, supplied: usize, line: usize) -> String {
@@ -1030,7 +1157,10 @@ impl<'a> Parser<'a> {
     fn is_special_sum_call(&self, name: &str) -> bool {
         self.scalars.is_some()
             && !self.defs.contains_key(name)
-            && matches!(name, "None" | "none" | "getOr" | "map" | "mapErr" | "tryFold")
+            && matches!(
+                name,
+                "None" | "none" | "getOr" | "map" | "mapErr" | "tryFold"
+            )
     }
 
     fn sum_call(
@@ -1162,6 +1292,7 @@ impl<'a> Parser<'a> {
         let Application {
             callee,
             mut actuals,
+            restriction,
             ..
         } = self.functions[index].clone();
         if self.callee_arity(callee) != actuals.len() + args.len() {
@@ -1172,7 +1303,7 @@ impl<'a> Parser<'a> {
             ));
         }
         actuals.extend(args.iter().map(|&arg| (arg, site.clone())));
-        let result = self.invoke_callee(callee, actuals, site.clone(), start)?;
+        let result = self.invoke_callee(callee, actuals, site.clone(), start, restriction)?;
         self.scalar_value(result, &site)
     }
 
@@ -1223,6 +1354,122 @@ impl<'a> Parser<'a> {
             steps: start..self.graph.nodes.len(),
             result: result?.slot(line)?,
         })
+    }
+
+    fn repeat_call(
+        &mut self,
+        kind: Repetition,
+        args: &[Actual],
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        let Operand::Function(index) = args[0].0 else {
+            return Err(format!(
+                "line {}: {} needs a step function",
+                site.line,
+                kind.name()
+            ));
+        };
+        let mut callback = self.functions[index].clone();
+        let iterate = kind == Repetition::Iterate;
+        let callback_arity = if iterate { 1 } else { 2 };
+        if self.callee_arity(callback.callee) != callback.actuals.len() + callback_arity {
+            return Err(format!(
+                "line {}: {} step must take {callback_arity} remaining argument(s)",
+                site.line,
+                kind.name()
+            ));
+        }
+        let (seed, input) = if iterate {
+            let count = self.scalar_value(args[1].0, &args[1].1)?;
+            (self.scalar_value(args[2].0, &args[2].1)?, count)
+        } else {
+            let seed = self.scalar_value(args[1].0, &args[1].1)?;
+            (seed, self.scalar_value(args[2].0, &args[2].1)?)
+        };
+        let mut state = None;
+        let mut item = None;
+        let body = self.lazy_block(|parser| {
+            let operand = parser.scalar(seed, ScalarOp::LoopInput { item: false }, site.clone())?;
+            state = Some(operand.slot(site.line)?);
+            callback.actuals.push((operand, site.clone()));
+            if !iterate {
+                let operand =
+                    parser.scalar(input, ScalarOp::LoopInput { item: true }, site.clone())?;
+                item = Some(operand.slot(site.line)?);
+                callback.actuals.push((operand, site.clone()));
+            }
+            let result = parser.invoke_callee(
+                callback.callee,
+                callback.actuals,
+                callback.site,
+                start,
+                callback.restriction,
+            )?;
+            parser.scalar_value(result, &site)
+        })?;
+        self.scalar(
+            input,
+            ScalarOp::Repeat(Repeat {
+                kind,
+                seed: Some(seed.slot(site.line)?),
+                state,
+                item,
+                body,
+            }),
+            site,
+        )
+    }
+
+    fn for_expression(&mut self, start: usize) -> Result<Operand, String> {
+        let site = self.token_span(start);
+        if self.scalars.is_none() {
+            return Err(format!(
+                "line {}: for needs an explicit CPU interpreter signature",
+                site.line
+            ));
+        }
+        if self.control_suite_depth == 64 {
+            return Err(format!("line {}: for nesting is too deep", site.line));
+        }
+        let indent = self.token_columns[self.row_start(start)].start;
+        let name = if self.eat("_") { "_" } else { self.name()? };
+        self.expect("in")?;
+        let input = self.pipeline()?;
+        if self.current().0.is_empty()
+            || self.tokens[self.pos - 1].1 == self.current().1
+            || self.token_columns[self.pos].start <= indent
+        {
+            return Err(format!("line {}: for needs an indented body", site.line));
+        }
+        let mut item = None;
+        let saved = self.names.clone();
+        let options = self.options.clone();
+        let body_indent = self.token_columns[self.pos].start;
+        self.control_suite_depth += 1;
+        let body = self.lazy_block(|parser| {
+            let operand = parser.scalar(input, ScalarOp::LoopInput { item: true }, site.clone())?;
+            item = Some(operand.slot(site.line)?);
+            if name != "_" {
+                parser.names.insert(name, operand);
+            }
+            let result = parser.body_expression(Some(body_indent))?;
+            parser.scalar_value(result, &site)
+        });
+        self.control_suite_depth -= 1;
+        self.names = saved;
+        self.options = options;
+        self.scalar(
+            input,
+            ScalarOp::Repeat(Repeat {
+                kind: Repetition::For,
+                seed: None,
+                state: None,
+                item,
+                body: body?,
+            }),
+            site,
+        )
     }
 
     fn array(&mut self, a: Operand, op: ArrayOp, line: usize) -> Result<Operand, String> {
@@ -1482,6 +1729,8 @@ impl<'a> Parser<'a> {
             return self.closure();
         } else if self.eat("match") {
             self.match_expression(start)?
+        } else if self.eat("for") {
+            self.for_expression(start)?
         } else if self.eat("if") {
             if self.scalars.is_none() {
                 return Err(format!(
@@ -1634,7 +1883,13 @@ impl<'a> Parser<'a> {
                         || self.starts_argument())
                 {
                     let function = self.functions[index].clone();
-                    self.application(function.callee, function.actuals, None, start)?
+                    self.application(
+                        function.callee,
+                        function.actuals,
+                        None,
+                        start,
+                        function.restriction,
+                    )?
                 } else {
                     id
                 }
@@ -1776,7 +2031,7 @@ impl<'a> Parser<'a> {
             } else if self.is_special_sum_call(name) {
                 self.sum_call(name, None, self.token_span(start))?
             } else if self.arity(name).is_some() {
-                self.application(Callee::Named(name), vec![], None, start)?
+                self.application(Callee::Named(name), vec![], None, start, None)?
             } else {
                 return Err(format!("line {line}: unknown binding {name}"));
             }
@@ -1788,7 +2043,13 @@ impl<'a> Parser<'a> {
                 && self.current().0 == "("
             {
                 let function = self.functions[index].clone();
-                id = self.application(function.callee, function.actuals, None, start)?;
+                id = self.application(
+                    function.callee,
+                    function.actuals,
+                    None,
+                    start,
+                    function.restriction,
+                )?;
                 continue;
             }
             if self.scalars.is_some() && self.eat("?") {
@@ -1871,9 +2132,21 @@ impl<'a> Parser<'a> {
         let token = self.current().0;
         let span = self.token_span(self.pos);
         self.pos += 1;
-        let lhs = self.scalar_value(lhs, &span)?;
+        let comparison_value = |parser: &mut Self, value| {
+            if ScalarOp::is_equality(token)
+                && (matches!(value, Operand::Function(_))
+                    || matches!(value, Operand::Product(id) if parser.product_codes.contains_key(&id)))
+            {
+                return Err(format!(
+                    "line {}: equality (Eq) does not accept functions",
+                    span.line
+                ));
+            }
+            parser.scalar_value(value, &span)
+        };
+        let lhs = comparison_value(self, lhs)?;
         let rhs = self.arithmetic(1)?;
-        let rhs = self.scalar_value(rhs, &span)?;
+        let rhs = comparison_value(self, rhs)?;
         let compare = ScalarOp::comparison(token, rhs.slot(span.line)?).unwrap();
         Ok((self.scalar(lhs, compare, span)?, rhs))
     }
@@ -1944,7 +2217,13 @@ impl<'a> Parser<'a> {
                 };
                 let function = self.functions[index].clone();
                 let input = (id, self.flowing_span(input_start, start));
-                id = self.application(function.callee, function.actuals, Some(input), start)?;
+                id = self.application(
+                    function.callee,
+                    function.actuals,
+                    Some(input),
+                    start,
+                    function.restriction,
+                )?;
                 continue;
             }
             let op = match self.name()? {
@@ -2172,10 +2451,10 @@ impl<'a> Parser<'a> {
         input_start: usize,
     ) -> Result<Operand, String> {
         let stage = self.token_span(start);
-        let (callee, actuals) = match self.names.get(name) {
+        let (callee, actuals, restriction) = match self.names.get(name) {
             Some(&Operand::Function(index)) => {
                 let function = self.functions[index].clone();
-                (function.callee, function.actuals)
+                (function.callee, function.actuals, function.restriction)
             }
             Some(_) => return Err(format!("line {}: {name} is not a function", stage.line)),
             None if self.test.is_some()
@@ -2184,7 +2463,7 @@ impl<'a> Parser<'a> {
             {
                 return self.test_call(name, vec![input], stage);
             }
-            None if self.arity(name).is_some() => (Callee::Named(name), vec![]),
+            None if self.arity(name).is_some() => (Callee::Named(name), vec![], None),
             None if name == "sqrt" && self.arrays.is_none() => {
                 return Err(format!(
                     "line {}: sqrt requires an F32 or Real array entry signature",
@@ -2194,7 +2473,7 @@ impl<'a> Parser<'a> {
             None => return Err(format!("line {}: unknown stage {name}", stage.line)),
         };
         let span = self.flowing_span(input_start, start);
-        self.application(callee, actuals, Some((input, span)), start)
+        self.application(callee, actuals, Some((input, span)), start, restriction)
     }
 
     fn invoke(
@@ -2227,6 +2506,19 @@ impl<'a> Parser<'a> {
             if let Some(op) = Sum::unary(name) {
                 let value = self.scalar_value(args[0].0, &site)?;
                 return self.scalar(value, ScalarOp::Sum(op), site);
+            }
+            if let Some(kind) = Repetition::named(name) {
+                return self.repeat_call(kind, &args, site, start);
+            }
+            if matches!(name, "Continue" | "Stop") {
+                let state = self.scalar_value(args[0].0, &site)?;
+                return self.scalar(
+                    state,
+                    ScalarOp::Transition {
+                        stop: name == "Stop",
+                    },
+                    site,
+                );
             }
             if let Some(op) = TextOp::named(name) {
                 let mut operands = args
@@ -2277,7 +2569,8 @@ impl<'a> Parser<'a> {
         let cache = values.len() == 1
             && self.hosts.is_none()
             && !self.scalar_scoped
-            && self.array_signatures.len() <= 1;
+            && self.array_signatures.len() <= 1
+            && !self.ordered_repetition;
         if cache {
             let mut scope = self.scope;
             loop {
@@ -2332,18 +2625,16 @@ impl<'a> Parser<'a> {
         self.implicit = None;
         if let Some(params) = params {
             for (param, arg) in params.into_iter().zip(bound) {
+                let arg = self.restrict_functions(arg, Restriction::Callback)?;
                 self.names.insert(param, arg);
                 if let Operand::Slot(slot) = arg {
                     self.graph.names.push((param.into(), header, slot));
                 }
             }
         } else {
-            self.implicit = Some(bound[0]);
+            self.implicit = Some(self.restrict_functions(bound[0], Restriction::Callback)?);
         }
-        while self.binding_head() {
-            self.binding()?;
-        }
-        let mut result = self.pipeline()?;
+        let mut result = self.body_expression(None)?;
         if let Some((_, ty)) = &typed {
             result = self.ascribe(result, ty, &site)?;
         }
@@ -2693,12 +2984,16 @@ impl<'a> Parser<'a> {
             self.expect(")")?;
             return Ok(());
         }
-        let id = self.pipeline()?;
+        let effects = self.scalar_effects;
+        let mut id = self.pipeline()?;
+        if self.scalar_effects != effects {
+            id = self.restrict_functions(id, Restriction::Computed)?;
+        }
         self.bind_pattern(pattern, id, line)
     }
 
     fn named_body(&mut self) -> Result<(), String> {
-        let value = self.pipeline()?;
+        let value = self.body_expression(None)?;
         let layout = self.layout(value)?;
         self.graph.record_result = matches!(layout, Layout::Record(_));
         if let Layout::Record(fields) = &layout {
@@ -2717,6 +3012,39 @@ impl<'a> Parser<'a> {
         };
         if !flat {
             self.graph.output_layout = Some(layout);
+        }
+        Ok(())
+    }
+
+    fn body_expression(&mut self, indent: Option<usize>) -> Result<Operand, String> {
+        loop {
+            while self.binding_head() {
+                self.check_body_indent(indent)?;
+                self.binding()?;
+            }
+            self.check_body_indent(indent)?;
+            let start = self.pos;
+            let value = self.pipeline()?;
+            // A standalone for can precede another statement at its indent.
+            if self.tokens[start].0 != "for"
+                || self.current().0.is_empty()
+                || self.token_columns[self.pos].start != self.token_columns[start].start
+                || self.tokens[self.pos - 1].1 >= self.current().1
+            {
+                return Ok(value);
+            }
+        }
+    }
+
+    fn check_body_indent(&self, indent: Option<usize>) -> Result<(), String> {
+        if let Some(indent) = indent
+            && (self.current().0.is_empty() || self.token_columns[self.pos].start != indent)
+        {
+            return Err(format!(
+                "line {}: expected a final for body expression in column {}",
+                self.current().1,
+                indent + 1
+            ));
         }
         Ok(())
     }
@@ -2747,19 +3075,55 @@ impl<'a> Parser<'a> {
     // Shared bindings can describe exponentially many output paths. Charge
     // the expanded layout across all call sites, including empty products.
     fn layout(&mut self, value: Operand) -> Result<Layout<usize>, String> {
-        self.expand_layout(value, 0, false)
+        self.expand_layout(value, 0, &|parser, value| match value {
+            Operand::Slot(slot) => Ok(Layout::Leaf(slot)),
+            Operand::Function(index) => Err(parser.function_as_data(index)),
+            _ => unreachable!("non-data operand used as a result"),
+        })
     }
 
     fn call_layout(&mut self, value: Operand) -> Result<Layout<usize>, String> {
-        self.expand_layout(value, 0, true)
+        self.expand_layout(value, 0, &|_, value| match value {
+            Operand::Slot(slot) => Ok(Layout::Leaf(slot)),
+            // Calls may pass static functions, which have no runtime slots.
+            Operand::Function(_) => Ok(Layout::Tuple(vec![])),
+            _ => unreachable!("take count is consumed by its primitive"),
+        })
     }
 
-    fn expand_layout(
+    fn specialization_layout(&mut self, value: Operand) -> Result<Layout<Member>, String> {
+        self.expand_layout(value, 0, &|parser, value| {
+            Ok(Layout::Leaf(match value {
+                Operand::Slot(slot) => Member::Data(slot),
+                Operand::Function(index) => {
+                    let function = &parser.functions[index];
+                    Member::Function(parser.callee_arity(function.callee) - function.actuals.len())
+                }
+                Operand::TakeCount(_) => Member::TakeCount,
+                Operand::Product(_) => unreachable!("products expand recursively"),
+            }))
+        })
+    }
+
+    fn function_as_data(&self, index: usize) -> String {
+        let function = &self.functions[index];
+        let name = Self::callee_name(function.callee);
+        let arity = self.callee_arity(function.callee);
+        if self.implicit.is_some() && arity == function.actuals.len() + 1 {
+            return format!(
+                "line {}: ambiguous implicit input to {}; write explicit parameters",
+                function.site.line, name
+            );
+        }
+        self.missing_arguments(name, arity, function.actuals.len(), function.site.line)
+    }
+
+    fn expand_layout<T>(
         &mut self,
         value: Operand,
         depth: usize,
-        metadata: bool,
-    ) -> Result<Layout<usize>, String> {
+        leaf: &impl Fn(&Self, Operand) -> Result<Layout<T>, String>,
+    ) -> Result<Layout<T>, String> {
         if depth >= 96 {
             return Err("product layout nesting is too deep".into());
         }
@@ -2768,27 +3132,9 @@ impl<'a> Parser<'a> {
             .checked_sub(1)
             .ok_or("expanded product layout exceeds 65536 members")?;
         Ok(match value {
-            Operand::Slot(slot) => Layout::Leaf(slot),
-            Operand::TakeCount(_) => unreachable!("take count is consumed by its primitive"),
-            // Calls may pass static functions, which have no runtime slots.
-            Operand::Function(_) if metadata => Layout::Tuple(vec![]),
-            Operand::Function(index) => {
-                let function = &self.functions[index];
-                let name = Self::callee_name(function.callee);
-                let arity = self.callee_arity(function.callee);
-                if self.implicit.is_some() && arity == function.actuals.len() + 1 {
-                    return Err(format!(
-                        "line {}: ambiguous implicit input to {}; write explicit parameters",
-                        function.site.line, name
-                    ));
-                }
-                let message =
-                    self.missing_arguments(name, arity, function.actuals.len(), function.site.line);
-                return Err(message);
-            }
             Operand::Product(id) => {
                 let parts = self.products[id].clone();
-                let mut child = |field| self.expand_layout(field, depth + 1, metadata);
+                let mut child = |field| self.expand_layout(field, depth + 1, leaf);
                 match parts {
                     Product::Record(fields) => Layout::Record(
                         fields
@@ -2801,6 +3147,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            value => return leaf(self, value),
         })
     }
 

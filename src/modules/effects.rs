@@ -112,7 +112,12 @@ enum Value {
     Definition(Target, Vec<Value>),
     Primitive(String, Vec<Value>),
     Parameter(usize),
-    Lambda(Arc<EffectSource>, NodeId, BTreeMap<String, Value>, Vec<Value>),
+    Lambda(
+        Arc<EffectSource>,
+        NodeId,
+        BTreeMap<String, Value>,
+        Vec<Value>,
+    ),
 }
 
 impl Value {
@@ -262,11 +267,15 @@ impl Analysis<'_> {
                 {
                     return Value::Primitive(name, captured);
                 }
-                if matches!(name.as_str(), "map" | "mapErr" | "tryFold") {
-                    let callback_args = if name == "tryFold" { 2 } else { 1 };
+                let callback_arity = match name.as_str() {
+                    "map" | "iterate" | "mapErr" => 1,
+                    "fold" | "scan" | "foldWhile" | "tryFold" => 2,
+                    _ => 0,
+                };
+                if callback_arity != 0 {
                     self.apply(
                         captured.remove(0),
-                        vec![Value::Data; callback_args],
+                        vec![Value::Data; callback_arity],
                         at,
                         None,
                     );
@@ -397,6 +406,13 @@ impl Analysis<'_> {
                 }
                 Value::Data
             }
+            For => {
+                self.expression(children[3], locals, None);
+                let mut body_locals = locals.clone();
+                body_locals.insert(syntax.text(children[1]).into(), Value::Data);
+                self.expression(children[4], &mut body_locals, None);
+                Value::Data
+            }
             Match => {
                 self.expression(children[1], locals, None);
                 for &arm in &children[2..] {
@@ -409,13 +425,8 @@ impl Analysis<'_> {
                     let pattern = &syntax.nodes[arm.children[0]];
                     for (i, &token) in pattern.children.iter().enumerate() {
                         let name = syntax.text(token);
-                        let prev = i
-                            .checked_sub(1)
-                            .map(|i| syntax.text(pattern.children[i]));
-                        let next = pattern
-                            .children
-                            .get(i + 1)
-                            .map(|&token| syntax.text(token));
+                        let prev = i.checked_sub(1).map(|i| syntax.text(pattern.children[i]));
+                        let next = pattern.children.get(i + 1).map(|&token| syntax.text(token));
                         if crate::source::identifier(name)
                             && !name.starts_with(char::is_uppercase)
                             && !crate::names::keywords().any(|word| word == name)
@@ -633,8 +644,7 @@ impl Project {
             let result = if let Some(&suite) = suites.get(name) {
                 analysis.expression(suite, &mut locals, None)
             } else {
-                if let (Some(first), Some(last)) =
-                    (definition.body.first(), definition.body.last())
+                if let (Some(first), Some(last)) = (definition.body.first(), definition.body.last())
                 {
                     analysis.conservative(
                         starts[first.line] + first.start..starts[last.line] + last.end,

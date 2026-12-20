@@ -263,20 +263,7 @@ impl TextOp {
                 match value {
                     String(s) => s.chars().nth(index).map(Rune),
                     Bytes(b) => b.get(index).map(|&byte| Int(i64::from(byte))),
-                    Seq(xs) => xs.get(index).cloned(),
-                    Dense { shape, cells } if index < shape[0] => {
-                        if shape.len() == 1 {
-                            cells.get(index).cloned()
-                        } else {
-                            let stride = cells.len() / shape[0];
-                            let start = index * stride;
-                            Some(Dense {
-                                shape: shape[1..].into(),
-                                cells: cells[start..start + stride].into(),
-                            })
-                        }
-                    }
-                    Dense { .. } => None,
+                    Seq(_) | Dense { .. } => collections::major_item(value, index),
                     _ => unreachable!("checked index operand"),
                 }
                 .ok_or_else(|| format!("index {index} is out of bounds"))?
@@ -417,7 +404,7 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
             .ok()
             .map(Into::into)
             .map(Scalar::RandomKey),
-        Kind::Nominal(_) | Kind::SigningKey => {
+        Kind::Nominal(_) | Kind::SigningKey | Kind::Transition(_) => {
             return Err(format!(
                 "{kind} must be constructed inside a Tessera program"
             ));

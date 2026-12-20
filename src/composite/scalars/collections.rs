@@ -229,6 +229,7 @@ pub(super) fn check_value(value: &Scalar, expected: &Kind) -> Result<(), String>
         (Scalar::Option(Some(value)), Kind::Option(kind))
         | (Scalar::Result(Ok(value)), Kind::Result(kind, _))
         | (Scalar::Result(Err(value)), Kind::Result(_, kind)) => check_value(value, kind),
+        (Scalar::Transition { state, .. }, Kind::Transition(kind)) => check_value(state, kind),
         (Scalar::Dense { shape, .. }, Kind::Dense(_, expected)) => check_shape(shape, expected),
         (Scalar::Seq(items), Kind::Seq(el)) if el.needs_interpreter() => {
             items.iter().try_for_each(|item| check_value(item, el))
@@ -245,6 +246,25 @@ pub(super) fn check_value(value: &Scalar, expected: &Kind) -> Result<(), String>
             .zip(kinds.iter())
             .try_for_each(|((_, item), (_, kind))| check_value(item, kind)),
         _ => Ok(()),
+    }
+}
+
+/// Select one element of a Seq or one cell along a dense array's leading axis.
+pub(super) fn major_item(value: &Scalar, index: usize) -> Option<Scalar> {
+    match value {
+        Scalar::Seq(items) => items.get(index).cloned(),
+        Scalar::Dense { shape, cells } if index < shape[0] => {
+            if shape.len() == 1 {
+                return cells.get(index).cloned();
+            }
+            let stride = cells.len() / shape[0];
+            let start = index * stride;
+            Some(Scalar::Dense {
+                shape: shape[1..].into(),
+                cells: cells[start..start + stride].into(),
+            })
+        }
+        _ => None,
     }
 }
 

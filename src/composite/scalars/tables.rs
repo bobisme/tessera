@@ -319,6 +319,9 @@ fn sorted_json(value: &Scalar) -> Value {
         Duration(value) => json!(value.as_nanos()),
         Timestamp(value) => json!(value.unix_nanos()),
         Instant(_) => unreachable!("instants do not have a JSON representation"),
+        Transition { stop, state } => {
+            json!({ if *stop { "Stop" } else { "Continue" }: sorted_json(state) })
+        }
         Map(entries) => Value::Array(
             entries
                 .sorted()
@@ -344,9 +347,11 @@ fn json_compatible(kind: &Kind) -> bool {
         Kind::Map(key, value) | Kind::Result(key, value) => {
             json_compatible(key) && json_compatible(value)
         }
-        Kind::Seq(item) | Kind::Set(item) | Kind::Dense(item, _) | Kind::Option(item) => {
-            json_compatible(item)
-        }
+        Kind::Seq(item)
+        | Kind::Set(item)
+        | Kind::Dense(item, _)
+        | Kind::Option(item)
+        | Kind::Transition(item) => json_compatible(item),
         Kind::Tuple(items) => items.iter().all(json_compatible),
         Kind::Record(fields) => fields.iter().all(|(_, kind)| json_compatible(kind)),
         _ => true,

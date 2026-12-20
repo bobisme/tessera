@@ -46,6 +46,7 @@ pub enum NodeKind {
     Match,
     MatchArm,
     MatchPattern,
+    For,
     Pipeline,
     Lambda,
     GlyphPipeline,
@@ -782,7 +783,7 @@ impl Parser<'_> {
                     let problem = self.error("contract clauses must be inside a 'spec' block");
                     self.recover(problem, line.start, line.end)
                 }
-                _ if self.binding_head() => {
+                _ if self.peek() != "for" && self.binding_head() => {
                     let pattern = match self.pattern(0) {
                         Ok(pattern) => pattern,
                         Err(problem) => {
@@ -850,7 +851,12 @@ impl Parser<'_> {
         }
         self.end = end;
         let checkpoint = self.tree.nodes.len();
-        let result = self.expr(0, 0).and_then(|node| {
+        let result = if self.peek() == "for" {
+            self.for_expression(lines, index, indent, depth)
+        } else {
+            self.expr(0, 0)
+        }
+        .and_then(|node| {
             if self.pos == end {
                 Ok(node)
             } else {
@@ -952,6 +958,37 @@ impl Parser<'_> {
         };
         children.push(body);
         Ok(self.branch(NodeKind::MatchArm, children))
+    }
+
+    fn for_expression(
+        &mut self,
+        lines: &[Line],
+        index: &mut usize,
+        indent: usize,
+        depth: usize,
+    ) -> Parsed {
+        self.check_depth(depth)?;
+        let keyword = self.leaf();
+        let item = if self.peek() == "_" {
+            self.take(NodeKind::Wildcard)
+        } else {
+            self.name()?
+        };
+        let in_token = self.expect("in")?;
+        let items = self.expr(0, depth + 1)?;
+        if self.pos != self.end {
+            return Err(self.error("unexpected token after for input"));
+        }
+        let next = lines
+            .get(*index)
+            .filter(|line| line.indent > indent)
+            .ok_or_else(|| self.error("for needs an indented body"))?;
+        let header_end = self.end;
+        let body = self.suite(lines, index, next.indent, depth + 1);
+        // The nested suite consumed the statements; keep the header range
+        // for the outer statement's end check and recovery.
+        self.range(header_end, header_end);
+        Ok(self.branch(NodeKind::For, vec![keyword, item, in_token, items, body]))
     }
 }
 
@@ -1195,7 +1232,7 @@ impl Parser<'_> {
     fn starts_argument(&self) -> bool {
         self.pos < self.end
             && self.peek_at(1) != ":"
-            && !matches!(self.peek(), "then" | "else")
+            && !matches!(self.peek(), "then" | "else" | "in")
             && infix(self.peek()).is_none()
             && (matches!(
                 self.tokens[self.pos].kind,

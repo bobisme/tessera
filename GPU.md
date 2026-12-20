@@ -74,6 +74,16 @@ the tree gives 0. Reordering can also change overflow behavior. Both PTX
 targets reject non-finite inputs, non-finite map intermediates and non-finite
 results. No approximation error bound is inferred.
 
+PTX builds use a shared arithmetic failure flag; it cannot identify the
+first failing source operation or logical element. cuBLAS does not expose
+the first failing intermediate operation either. Use
+`tessera build PROGRAM --require-first-failure -o OUTPUT` when those
+ordering guarantees matter. This accepts the CPU target and rejects
+`cuda`, `cuda-tree`, and `cublas` before producing an executable. CPU
+dense sums report the zero-based logical input index of a checked failure,
+including on strided views. Elementwise arithmetic reports the logical
+index in the result shape, including broadcast axes.
+
 ## Supported graphs
 
 The GPU backend accepts one final result or a record of gradients of one

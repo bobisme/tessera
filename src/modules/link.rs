@@ -225,7 +225,8 @@ impl Linked {
 
     pub(crate) fn simulation_plan(&self) -> Result<OrderedPlan<'_>, ExecutionFailure> {
         let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
-        if self.hosts.is_empty() && !self.has_nominal_types() && !scalars::recognized(&source) {
+        if self.hosts.is_empty() && !self.requires_linked_scalars() && !scalars::recognized(&source)
+        {
             return Err(ExecutionFailure::unsupported_target(
                 "entry",
                 "simulation",
@@ -696,8 +697,9 @@ impl Project {
             definition: Some(main.name.text.clone()),
         };
         let reachable = self.reachable(&start);
+        let repetition = self.reaches_repetition(&reachable);
         let provider_entry = reachable.iter().any(|target| host_op(target).is_some())
-            && (has_scalar_signature(&self.with_expanded_signature(entry, main)?)
+            && (has_scalar_signature(&self.with_expanded_signature(entry, main)?, repetition)
                 || self.uses_nominal_types(&reachable, &self.nominal_names())?
                 || self.uses_secret_types(&reachable)?);
         for target in &reachable {
@@ -745,6 +747,16 @@ impl Project {
         reachable
     }
 
+    fn reaches_repetition(&self, reachable: &BTreeSet<Target>) -> bool {
+        reachable.iter().any(|target| {
+            self.definition(target).is_some_and(|def| {
+                def.body
+                    .iter()
+                    .any(|part| scalars::has_repetition(&part.text))
+            })
+        })
+    }
+
     pub(crate) fn lower(
         &self,
         start: Target,
@@ -755,6 +767,7 @@ impl Project {
         let entry = start.module.clone();
         let names = self.nominal_names();
         let nominal = self.uses_nominal_types(&reachable, &names)?;
+        let repetition = self.reaches_repetition(&reachable);
         let signatures = reachable
             .iter()
             .map(|target| {
@@ -768,8 +781,9 @@ impl Project {
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
         let main = &signatures[&start];
-        let linked_scalar = nominal || signatures.values().any(Definition::has_secret_signature);
-        let scalar_signature = linked_scalar || has_scalar_signature(main);
+        let classified = nominal || signatures.values().any(Definition::has_secret_signature);
+        let scalar_signature = classified || has_scalar_signature(main, repetition);
+        let linked_scalar = classified || scalar_signature && repetition;
         let array_inputs = crate::composite::arrays::array_inputs;
         let array_entry = !scalar_signature
             && main.signature_parts().is_some_and(|(input, result)| {
@@ -1207,15 +1221,15 @@ fn host_op(target: &Target) -> Option<HostOp> {
     stdlib::host_op(&target.module, target.definition.as_deref()?)
 }
 
-fn has_scalar_signature(def: &Definition) -> bool {
-    scalars::signature(
-        def.signature
-            .iter()
-            .map(|part| part.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
-            .trim_start_matches(':'),
-    )
+fn has_scalar_signature(def: &Definition, repetition: bool) -> bool {
+    let signature = def
+        .signature
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let signature = signature.trim_start_matches(':');
+    scalars::signature(signature) || repetition && scalars::interpreter_signature(signature)
 }
 
 fn forwards_input(main: &Definition, body: &str, callee: &str) -> bool {

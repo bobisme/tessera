@@ -98,7 +98,7 @@ Use `_` for any extent in an output annotation. All axes are zero-based.
 | `x → swapAxes 0 2` | Exchange two axes. |
 | `x → sliceAxis 1 2 5` | Share the input storage, keeping columns 2 through 4 on axis 1. |
 | `x → compact` | Copy just the visible elements into independent row-major storage. |
-| `x → sumAxis 1` | Sum in increasing index order, removing axis 1. |
+| `x → sumAxis 1` | Sum each cell in increasing index order, removing axis 1. On overflow, report the first failing output cell in row-major order and the zero-based logical input index of its failing add. |
 | `sum x` | Sum all elements in logical row-major order. |
 | `x → flatten` | Produce a vector in logical row-major order. |
 | `x → reshape [_,3]` | Infer the number of triples; reject an incomplete triple. |

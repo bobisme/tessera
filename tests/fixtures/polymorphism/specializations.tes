@@ -1,0 +1,9 @@
+use helpers as generic
+
+intSquare(x) : Int → Int ← x²
+realSquare(x) : Real → Real ← x²
+intSame(a,b) : Int × Int → Bool ← a = b
+textSame(a,b) : String × String → Bool ← a = b
+
+main(i,r,t) : Int × Real × String → (Int, Real, Bool, Bool) ←
+  (generic.square(i), generic.square(r), generic.same(i, 7), generic.same(t, "seven"))

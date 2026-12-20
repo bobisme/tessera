@@ -20,8 +20,10 @@ pub use folding::FoldBudget;
 mod keys;
 mod order;
 pub(crate) mod patterns;
+pub(crate) mod polymorphism;
 mod random;
 pub(crate) use random::RandomOp;
+mod repetition;
 mod runtime;
 mod sums;
 pub(crate) use sums::Sum;
@@ -29,6 +31,7 @@ mod table_storage;
 mod tables;
 mod text;
 mod time;
+pub(crate) use repetition::{Repeat, Repetition};
 pub use runtime::IoError;
 pub(crate) use runtime::Unary;
 use runtime::{Binary, Kind, Scalar};
@@ -79,6 +82,11 @@ impl Kind {
                     types::interval(ty)
                         .map(|range| Self::Int(Some(range)))
                         .or_else(|| Self::parse_collection(ty, depth, names))
+                        .or_else(|| {
+                            let state = ty.strip_prefix("Transition ")?;
+                            Self::parse_at(state, depth + 1, names)
+                                .map(|state| Self::Transition(state.into()))
+                        })
                 });
             }
         })
@@ -121,6 +129,7 @@ impl Kind {
                 (&Self::INT, Self::Int(_)) => true,
                 (Self::Int(Some((lo, hi))), Self::Int(Some((a, b)))) => a >= lo && b <= hi,
                 (Self::Seq(a), Self::Seq(b)) | (Self::Set(a), Self::Set(b)) => a.accepts(b),
+                (Self::Transition(a), Self::Transition(b)) => a.accepts(b),
                 (Self::Map(k, v), Self::Map(a, b)) => k.accepts(a) && v.accepts(b),
                 (Self::Option(a), Self::Option(b)) => a.accepts(b),
                 (Self::Result(a, b), Self::Result(c, d)) => a.accepts(c) && b.accepts(d),
@@ -154,6 +163,9 @@ impl Kind {
             }
             (Self::Int(_), Self::Int(_)) => Some(Self::INT),
             (Self::Seq(a), Self::Seq(b)) => Some(Self::seq(a.common(b)?)),
+            (Self::Transition(a), Self::Transition(b)) => {
+                Some(Self::Transition(a.common(b)?.into()))
+            }
             (Self::Set(a), Self::Set(b)) => Some(Self::Set(a.common(b)?.into())),
             (Self::Map(k, v), Self::Map(a, b)) => {
                 Some(Self::Map(k.common(a)?.into(), v.common(b)?.into()))
@@ -205,6 +217,24 @@ impl Kind {
             Err(format!("{operation} cannot disclose Secret data"))
         } else {
             Ok(())
+        }
+    }
+
+    fn has_unresolved_component(&self) -> bool {
+        match self {
+            Self::Bottom => true,
+            Self::Seq(element)
+            | Self::Set(element)
+            | Self::Dense(element, _)
+            | Self::Option(element) => element.has_unresolved_component(),
+            Self::Map(a, b) | Self::Result(a, b) => {
+                a.has_unresolved_component() || b.has_unresolved_component()
+            }
+            Self::Tuple(items) => items.iter().any(Self::has_unresolved_component),
+            Self::Record(fields) => fields
+                .iter()
+                .any(|(_, field)| field.has_unresolved_component()),
+            _ => false,
         }
     }
 }
@@ -360,13 +390,15 @@ impl Binary {
 
     fn kind(self, a: &Kind, b: &Kind) -> Result<Kind, String> {
         if matches!(self, Self::Equal | Self::Unequal) {
-            return if a.common(b).is_some() {
-                Ok(Kind::Bool)
-            } else {
-                Err(format!(
-                    "equality needs operands of the same kind, got {a} and {b}"
-                ))
-            };
+            let common = a.common(b).ok_or_else(|| {
+                format!("equality (Eq) needs operands of the same kind, got {a} and {b}")
+            })?;
+            if common.has_unresolved_component() {
+                return Err(format!(
+                    "ambiguous equality (Eq) for {common}; supply an operand with a concrete type"
+                ));
+            }
+            return Ok(Kind::Bool);
         }
         if self.is_order() {
             if matches!(a, Kind::Dense(..)) || matches!(b, Kind::Dense(..)) {
@@ -458,6 +490,13 @@ pub(crate) enum ScalarOp {
         and: bool,
     },
     Chain(Vec<Block>),
+    Repeat(Repeat),
+    LoopInput {
+        item: bool,
+    },
+    Transition {
+        stop: bool,
+    },
 }
 
 impl ScalarOp {
@@ -529,8 +568,22 @@ impl ScalarOp {
         Some(Self::Binary(Binary::comparison(token)?, rhs))
     }
 
+    pub(crate) fn is_equality(token: &str) -> bool {
+        matches!(
+            Binary::comparison(token),
+            Some(Binary::Equal | Binary::Unequal)
+        )
+    }
+
     fn first_nested_step(&self) -> Option<usize> {
         self.nested().first().map(|block| block.steps.start)
+    }
+
+    fn repeats_region(&self) -> bool {
+        matches!(
+            self,
+            Self::Repeat(_) | Self::TryFold { .. } | Self::Map { .. }
+        )
     }
 
     fn nested(&self) -> &[Block] {
@@ -543,6 +596,7 @@ impl ScalarOp {
             | Self::MapErr { mapper: block, .. }
             | Self::Map { body: block, .. }
             | Self::TryFold { body: block, .. } => std::slice::from_ref(block),
+            Self::Repeat(repeat) => std::slice::from_ref(&repeat.body),
             _ => &[],
         }
     }
@@ -559,6 +613,7 @@ impl ScalarOp {
             Self::MapErr { mapper, .. } => extra[0] = Some(mapper.result),
             Self::Map { body, .. } => extra[0] = Some(body.result),
             Self::TryFold { seed, body, .. } => extra = [Some(*seed), Some(body.result)],
+            Self::Repeat(repeat) => extra = [repeat.seed, Some(repeat.body.result)],
             _ => {}
         }
         let (elements, links) = match self {
@@ -616,7 +671,8 @@ impl ScalarOp {
                 | Scalar::Result(_)
                 | Scalar::SecretBytes(_)
                 | Scalar::SigningKey(_)
-                | Scalar::Variant(..),
+                | Scalar::Variant(..)
+                | Scalar::Transition { .. },
                 _,
             ) => {
                 unreachable!("collection literal has its own operation")
@@ -743,7 +799,10 @@ impl ScalarOp {
                 };
                 slots[src].require_public(operation)?;
                 slots[src].linear_element().cloned().ok_or_else(|| {
-                    format!("{operation} expects a sequence or vector, got {}", slots[src])
+                    format!(
+                        "{operation} expects a sequence or vector, got {}",
+                        slots[src]
+                    )
                 })?
             }
             Self::Map { ref body, .. } => Kind::seq(slots[body.result].clone()),
@@ -785,6 +844,19 @@ impl ScalarOp {
                 }
                 Kind::Bool
             }
+            Self::LoopInput { item: false } => slots[src].clone(),
+            Self::LoopInput { item: true } => slots[src].element().ok_or_else(|| {
+                format!(
+                    "ordered traversal needs a Seq or dense array, got {}",
+                    slots[src]
+                )
+            })?,
+            Self::Repeat(ref repeat) => repeat.kind.kind(
+                &slots[src],
+                repeat.seed.map(|id| &slots[id]),
+                &slots[repeat.body.result],
+            )?,
+            Self::Transition { .. } => Kind::Transition(slots[src].clone().into()),
         })
     }
 
@@ -815,6 +887,11 @@ impl ScalarOp {
             Self::Logical { and: true, .. } => "and",
             Self::Logical { and: false, .. } => "or",
             Self::Chain(_) => "comparison chain",
+            Self::Repeat(repeat) => repeat.kind.name(),
+            Self::LoopInput { item: true } => "loop item",
+            Self::LoopInput { item: false } => "loop state",
+            Self::Transition { stop: true } => "Stop",
+            Self::Transition { stop: false } => "Continue",
         }
     }
 }
@@ -917,7 +994,9 @@ pub(crate) fn recognized(source: &str) -> bool {
                             | "None"
                             | "Ok"
                             | "Err"
-                    ) || Binary::comparison(word).is_some()
+                            | "for"
+                    ) || Repetition::named(word).is_some()
+                        || Binary::comparison(word).is_some()
                         || tables::TableOp::named(word)
                             .is_some_and(|op| op != tables::TableOp::Frequencies)
                 }))
@@ -940,6 +1019,22 @@ pub(crate) fn signature(sig: &str) -> bool {
                 Some(_) => true,
                 None => false,
             })
+    })
+}
+
+pub(crate) fn interpreter_signature(sig: &str) -> bool {
+    sig.split_once('→').is_some_and(|(args, result)| {
+        products::split(args, '×').all(|arg| Kind::parse(arg).is_some())
+            && Kind::parse(result).is_some()
+    })
+}
+
+pub(crate) fn has_repetition(body: &str) -> bool {
+    source::scan(body).tokens.iter().any(|token| {
+        token.kind == source::Kind::Name && {
+            let name = &body[token.span.clone()];
+            name == "for" || Repetition::named(name).is_some()
+        }
     })
 }
 
@@ -991,6 +1086,29 @@ fn collection_contexts(
         };
         match &step.op {
             ScalarOp::Ascribe(ty) => set(step.src, Kind::parse_at(ty, 0, names)),
+            ScalarOp::Repeat(repeat) => {
+                if let Some(id) = repeat.seed {
+                    let hint = if repeat.kind == Repetition::Scan {
+                        hint.as_ref().and_then(Kind::element)
+                    } else {
+                        hint
+                    };
+                    set(id, hint);
+                }
+            }
+            ScalarOp::LoopInput { item: false } => set(step.src, hint),
+            ScalarOp::LoopInput { item: true } => {
+                if step.src > 0
+                    && matches!(&steps[step.src - 1].op, ScalarOp::Collection(items) if items.is_empty())
+                {
+                    set(step.src, hint.map(Kind::seq));
+                }
+            }
+            ScalarOp::Transition { .. } => {
+                if let Some(Kind::Transition(state)) = hint {
+                    set(step.src, Some(state.as_ref().clone()));
+                }
+            }
             ScalarOp::Product(layout, _) => {
                 fn propagate(
                     layout: &Layout<usize>,
@@ -1185,6 +1303,7 @@ impl Plan {
             mut graph,
             ops,
             bindings,
+            calls,
         } = parser::lower_scalars(
             &format!("{}{body}", "\n".repeat(line)),
             inputs.len(),
@@ -1228,7 +1347,9 @@ impl Plan {
                 }
             };
             let src = node.source;
-            uses[src] += 1;
+            if !matches!(op, ScalarOp::LoopInput { .. }) {
+                uses[src] += 1;
+            }
             if !matches!(
                 op,
                 ScalarOp::Argument(_)
@@ -1274,6 +1395,16 @@ impl Plan {
             } = current[0];
             if let ScalarOp::Ascribe(ty) = op {
                 match parse(ty) {
+                    Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
+                    Some(Kind::Real) => specialize_real_literal(src, &uses, previous, &mut slots),
+                    _ => {}
+                }
+            }
+            if matches!(
+                op,
+                ScalarOp::LoopInput { item: false } | ScalarOp::Transition { .. }
+            ) {
+                match &hints[src] {
                     Some(Kind::F32) => specialize_f32(src, &uses, previous, &mut slots)?,
                     Some(Kind::Real) => specialize_real_literal(src, &uses, previous, &mut slots),
                     _ => {}
@@ -1408,6 +1539,7 @@ impl Plan {
                 format!("line {line}: expected {ret}, inferred {inferred}")
             }));
         }
+        polymorphism::check(calls, &slots)?;
         let mut lints = Vec::new();
         for binding in bindings.into_iter().rev() {
             if matches!(slots[binding.slot], Kind::Result(..))
@@ -1441,7 +1573,7 @@ impl Plan {
             folds,
             lints,
         };
-        if hosts.is_some() {
+        if hosts.is_some() || plan.steps.iter().any(|step| step.op.repeats_region()) {
             plan.ordering = Some(order::Ordering::new(&plan.steps));
         }
         Ok((graph, plan))
@@ -1526,6 +1658,21 @@ impl Plan {
                         )
                         .unwrap();
                     }
+                    ScalarOp::Repeat(repeat) => {
+                        write!(text, " = {} %{}", repeat.kind.name(), step.src).unwrap();
+                        if let Some(seed) = repeat.seed {
+                            write!(text, ", seed %{seed}").unwrap();
+                        }
+                        write!(text, " (repeat region 0 → %{})", repeat.body.result).unwrap();
+                        if repeat.kind == Repetition::Scan {
+                            text.push_str(" (retains each prefix)");
+                        } else if self.recycles_map(repeat) {
+                            text.push_str(" (can reuse exclusive previous map buffer)");
+                        }
+                    }
+                    ScalarOp::LoopInput { .. } | ScalarOp::Transition { .. } => {
+                        write!(text, " = {} %{}", step.op.name(), step.src).unwrap();
+                    }
                     ScalarOp::Unary(op) if self.ordering.is_some() => {
                         write!(text, " = {} %{}", op.name(), step.src).unwrap();
                     }
@@ -1573,8 +1720,7 @@ impl Plan {
                             .unwrap()
                     }
                     ScalarOp::Map { body, .. } => {
-                        write!(text, " = map %{}, %{} (ordered)", step.src, body.result)
-                            .unwrap()
+                        write!(text, " = map %{}, %{} (ordered)", step.src, body.result).unwrap()
                     }
                     ScalarOp::TryFold { seed, body, .. } => write!(
                         text,
@@ -1696,6 +1842,14 @@ impl Plan {
         let values = &run.values;
         match &step.op {
             ScalarOp::Argument(index) => Ok(run.inputs[*index].clone()),
+            ScalarOp::LoopInput { .. } => Ok(values[i + 1].clone()),
+            ScalarOp::Transition { stop } => Ok(Scalar::Transition {
+                stop: *stop,
+                state: values[step.src].clone().into(),
+            }),
+            ScalarOp::Repeat(repeat) => {
+                return self.evaluate_repeat::<RECORD>(i, repeat, run, record);
+            }
             ScalarOp::Constant(x, _) => Ok(x.clone()),
             ScalarOp::Ascribe(_) => collections::check_value(&values[step.src], &self.slots[i + 1])
                 .map(|()| values[step.src].clone()),
@@ -1821,14 +1975,15 @@ impl Plan {
             }
             ScalarOp::Sum(op) => return op.eval(&values[step.src], values),
             ScalarOp::Boundary(block) => return self.eval_boundary::<RECORD>(block, run, record),
-            ScalarOp::MapErrInput | ScalarOp::MapItem | ScalarOp::FoldState | ScalarOp::FoldItem => {
-                Ok(values[i + 1].clone())
-            }
+            ScalarOp::MapErrInput
+            | ScalarOp::MapItem
+            | ScalarOp::FoldState
+            | ScalarOp::FoldItem => Ok(values[i + 1].clone()),
             ScalarOp::MapErr { input, mapper } => {
                 return self.eval_map_err::<RECORD>(step.src, *input, mapper, run, record);
             }
             ScalarOp::Map { item, body } => {
-                return self.eval_map::<RECORD>(step.src, *item, body, run, record);
+                return self.eval_map::<RECORD>(i, *item, body, run, record);
             }
             ScalarOp::TryFold { .. } => {
                 return self.eval_try_fold::<RECORD>(i, run, record);
@@ -2207,7 +2362,8 @@ impl Plan {
                 | ScalarOp::MatchProject(..) | ScalarOp::Sum(_) | ScalarOp::Boundary(_)
                 | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::Map { .. }
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState
-                | ScalarOp::TryFold { .. } => unreachable!("interpreter-only operation"),
+                | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
+                | ScalarOp::LoopInput { .. } | ScalarOp::Transition { .. } => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], .. } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
                     self.rust_steps(yes.steps.clone(), code, sites);
@@ -2239,6 +2395,16 @@ impl Plan {
         if self.has_secret_data() {
             return Err(
                 "Secret data requires the CPU scalar interpreter; native kernels are unavailable"
+                    .into(),
+            );
+        }
+        if self
+            .steps
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Repeat(_)))
+        {
+            return Err(
+                "ordered repetition requires the CPU interpreter; native kernels are unavailable"
                     .into(),
             );
         }
