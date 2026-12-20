@@ -304,6 +304,65 @@ fn reject_product_with_unmatched_information_bound() {
 }
 
 #[test]
+fn generate_counterexamples_from_one_fork() {
+    use tessera::bounds::CutFormula;
+    let p = binary(3, &[(0, 1), (0, 2)]);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let mut training = vec![
+        QuestionBook::default()
+            .recursive(&set, 0, 100)
+            .unwrap()
+            .unwrap(),
+    ];
+    assert!(CutFormula::challenge(&[], 8, 0).unwrap().is_none());
+    assert!(CutFormula::challenge(&[&training[0]], 65, 100).is_err());
+    assert!(
+        CutFormula::challenge(&[&training[0]], 8, 0)
+            .unwrap_err()
+            .contains("budget")
+    );
+    for (a, b) in [(2, 1), (3, 2), (1, 2)] {
+        let examples = training.iter().collect::<Vec<_>>();
+        let n = a + 1 + b;
+        assert!(
+            CutFormula::challenge(&examples, n - 1, 1000)
+                .unwrap()
+                .is_none()
+        );
+        let test = CutFormula::challenge(&examples, 8, 1000).unwrap().unwrap();
+        assert_eq!((test.below, test.above), (a, b));
+        let rows: Vec<_> = (0usize..1 << n)
+            .filter(|r| {
+                (0..a).all(|i| r >> i & 1 <= r >> a & 1)
+                    && (a + 1..n).all(|j| r >> a & 1 <= r >> j & 1)
+            })
+            .collect();
+        let exact = depth(&rows, n, &mut BTreeMap::new());
+        assert_eq!(test.tree.schedules(), rows.len() as u128);
+        assert_eq!(test.tree.depth(), exact);
+        assert_eq!(test.previous.flips(&test.tree), Some(exact - 1));
+        assert_eq!(test.revised.flips(&test.tree), Some(exact));
+        assert!(examples.iter().all(|t| test.revised.explains(t)));
+        training.push(test.tree);
+    }
+    let examples = training.iter().collect::<Vec<_>>();
+    assert_eq!(
+        CutFormula::conjecture(&examples),
+        Some(CutFormula {
+            a: 1,
+            b: -1,
+            threshold: 0
+        })
+    );
+    assert!(CutFormula::challenge(&examples, 64, 0).unwrap().is_none());
+}
+
+#[test]
 #[ignore = "requires Lean 4.36"]
 fn conjectured_boundary_is_checked_on_new_orders() {
     use tessera::bounds::CutFormula;
@@ -344,7 +403,9 @@ fn conjectured_boundary_is_checked_on_new_orders() {
     );
     assert!(book.formulas().is_empty());
     book.promote(early, &examples[..3]).unwrap();
+    assert!(early.certify_centers().is_err());
     let f = CutFormula::conjecture(&examples).unwrap();
+    f.certify_centers().unwrap();
     book.promote(f, &examples).unwrap();
     book.promote(f, &examples).unwrap();
     assert_eq!(book.formulas(), [early, f]);

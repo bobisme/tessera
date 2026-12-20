@@ -33,24 +33,37 @@ fn solve(a: usize, b: usize, c: usize) -> Result<QuestionTree, String> {
 }
 
 fn main() -> Result<(), String> {
-    let fork = solve(1, 2, 0)?;
-    let left = solve(2, 1, 1)?;
-    let right = solve(1, 1, 2)?;
-    let wider = solve(3, 1, 2)?;
-    let examples = [&fork, &left, &right, &wider];
-    for n in 1..=examples.len() {
+    let mut training = vec![solve(1, 2, 0)?];
+    loop {
+        let examples = training.iter().collect::<Vec<_>>();
+        let Some(challenge) = CutFormula::challenge(&examples, 8, 1000)? else {
+            break;
+        };
         println!(
-            "{n} example(s): {:?}",
-            CutFormula::conjecture(&examples[..n])
+            "{:?}: generated ({}, 1, {}), {} flips, depth {}.",
+            challenge.previous,
+            challenge.below,
+            challenge.above,
+            challenge
+                .previous
+                .flips(&challenge.tree)
+                .map_or("infeasible".into(), |n| n.to_string()),
+            challenge.tree.depth()
         );
+        training.push(challenge.tree);
     }
+    let examples = training.iter().collect::<Vec<_>>();
     let f = CutFormula::conjecture(&examples).ok_or("no common formula")?;
+    println!("Final formula: {f:?}");
+    f.certify_centers()?;
+    println!("Lean checked the single-center lower bound for all layer sizes.");
     let mut book = QuestionBook::default();
     book.promote(f, &examples)?;
     let mut early = QuestionBook::default();
+    let initial = examples.get(..2).ok_or("missing first challenge")?;
     early.promote(
-        CutFormula::conjecture(&examples[..3]).ok_or("no early formula")?,
-        &examples[..3],
+        CutFormula::conjecture(initial).ok_or("no early formula")?,
+        initial,
     )?;
     for c in [1, 2] {
         let target = layers(16, 16 - c, c)?;

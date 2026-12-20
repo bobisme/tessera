@@ -7,8 +7,8 @@ use crate::bounds::BoundsProgram;
 use std::fmt::Write;
 mod optima;
 pub use optima::{
-    Boundary, Choice, CutFormula, DecisionBlock, Interview, Optima, QuestionBook, QuestionTree,
-    Replay, Separator,
+    Boundary, Choice, CutChallenge, CutFormula, DecisionBlock, Interview, Optima, QuestionBook,
+    QuestionTree, Replay, Separator,
 };
 
 /// Only explicitly listed sides may change. Prices are positive and

@@ -3,7 +3,8 @@ use super::{Allowance, BoundsPlan, Edge, Network, Problem, WeightedRepair};
 use std::{cmp::Reverse, collections::BinaryHeap, ops::RangeInclusive};
 mod interview;
 pub use interview::{
-    Boundary, CutFormula, DecisionBlock, Interview, QuestionBook, QuestionTree, Replay, Separator,
+    Boundary, CutChallenge, CutFormula, DecisionBlock, Interview, QuestionBook, QuestionTree,
+    Replay, Separator,
 };
 
 /// Indices in the allowance list or output array, respectively.

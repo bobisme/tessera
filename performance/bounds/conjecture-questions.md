@@ -1,9 +1,9 @@
 # Conjecturing hard schedules
 
 With Lean 4.36 on `PATH`, run `cargo run --example conjecture_questions`.
-The [example](../../examples/conjecture_questions.rs) starts with the exact
-depths of four [recursive interviews](recursive-questions.md). It supplies
-no labels saying which outputs should be high.
+The [example](../../examples/conjecture_questions.rs) starts with one solved
+[recursive interview](recursive-questions.md): one binary reading below
+two others. Tessera generates the next three training problems itself.
 
 For each component, let `p` and `s` count all strict predecessors and
 successors, including indirect ones. `CutFormula::conjecture` tries
@@ -14,11 +14,45 @@ flips must equal that tree's optimal worst-case depth. Each flip requires
 its own question along the original schedule's path. Flipping several
 bits at once need not be feasible.
 
-The first three training graphs have layer sizes `(1,2)`, `(2,1,1)` and
-`(1,1,2)`. Every reading in a layer is at most every reading in the next.
-The simplest surviving proposal is `s ≤ 1`. On `(3,1,2)` it leaves the
-middle reading low, so only three readings can flip. Five questions are
-necessary. Searching again with this counterexample gives `p ≥ s`.
+## Choosing the next problem
+
+`CutFormula::challenge` considers a center with `a` lower readings and
+`b` upper readings. Each lower reading must be at most the center, which
+must be at most each upper reading. The generator tries positive `a,b` in
+increasing total size. It counts valid flips directly and skips cases where
+no other fitted candidate improves the current score. For promising graphs
+it compiles the inequalities, solves the interview from scratch and verifies
+the tree. It returns a graph only if the current formula misses the exact
+depth and a new fit attains it while explaining all prior examples.
+
+| Current prediction for high | Generated `(a, 1, b)` | Valid flips | Exact depth |
+|---|---|---:|---:|
+| `s = 0` | (2, 1, 1) | 2 | 3 |
+| `s ≤ 1` | (3, 1, 2) | 3 | 4 |
+| `p ≥ 1` | (1, 1, 2) | 2 | 3 |
+
+The surviving formula is `p ≥ s`. For `(3,1,2)` it sets the center high,
+so the three lower readings and the center can each flip. **Four** questions
+suffice: ask the center, then either the three lower or the two upper
+readings. An earlier version of this page incorrectly said five.
+
+In general this strategy costs `1 + max(a,b)`. `certify_centers` generates
+a separate Lean proof that any identifying interview needs at least that
+many questions on the predicted assignment, for arbitrary finite layer
+sizes. The proof uses the center plus the larger layer as its list of
+necessary questions. The earlier `s ≤ 1` passes ordinary promotion but
+fails this stronger check.
+
+The example caps generated graphs at eight outputs. `None` only means no
+improvement was found within the selected family, sizes and fitted candidate
+list. A pivot budget failure is an error. The family and the formula grammar
+are supplied; neither a unique formula nor global optimality follows from
+exhausting the generator.
+
+## Transfer to several middle readings
+
+Every reading in a layer is at most every reading in the next. The early
+rule below was fitted after the first generated example.
 
 | New layer sizes | Ordinary bounds | `s ≤ 1` | `p ≥ s` |
 |---|---:|---:|---:|

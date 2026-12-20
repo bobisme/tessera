@@ -3,7 +3,7 @@
 use super::{Choice, DecisionBlock, Interview, Optima, components};
 use std::collections::BTreeSet;
 mod branching;
-pub use branching::{Boundary, CutFormula, QuestionTree, Separator};
+pub use branching::{Boundary, CutChallenge, CutFormula, QuestionTree, Separator};
 use branching::{Mode, Order};
 
 /// Fractions of possible cut positions sent to the first child.
