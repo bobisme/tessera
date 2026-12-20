@@ -35,6 +35,7 @@ pub struct Fragment {
 #[derive(Debug, Serialize)]
 pub struct Module {
     pub file: PathBuf,
+    pub edition: &'static str,
     pub imports: Vec<Import>,
     pub definitions: Vec<Definition>,
 }
@@ -347,8 +348,14 @@ fn definition(
 /// Parse declaration boundaries without claiming that a predicate or body
 /// is executable. The caller supplies the filename even for editor buffers.
 pub fn parse(file: impl AsRef<Path>, text: &str) -> Result<Module, String> {
+    parse_edition(file, text, super::EDITION)
+}
+
+pub fn parse_edition(file: impl AsRef<Path>, text: &str, edition: &str) -> Result<Module, String> {
     let file = file.as_ref();
     let mut module = Module {
+        edition: super::supported_edition(edition)
+            .map_err(|e| format!("{}: {e}", file.display()))?,
         file: file.to_owned(),
         imports: vec![],
         definitions: vec![],

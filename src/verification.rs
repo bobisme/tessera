@@ -326,6 +326,7 @@ pub struct Receipt {
 pub struct Report {
     /// Source snapshot at which these theorem receipts were applied.
     pub source_id: Option<blake3::Hash>,
+    pub source_edition: Option<&'static str>,
     pub cached: usize,
     pub revision: usize,
     pub sites: Vec<Site>,
@@ -366,8 +367,19 @@ impl<B: Backend> Session<B> {
     }
 
     pub fn check_source(&mut self, graph: &Graph, id: blake3::Hash) -> Result<Report, String> {
+        self.check_source_edition(graph, id, crate::modules::EDITION)
+    }
+
+    pub fn check_source_edition(
+        &mut self,
+        graph: &Graph,
+        id: blake3::Hash,
+        edition: &str,
+    ) -> Result<Report, String> {
+        let edition = crate::modules::supported_edition(edition)?;
         let mut report = self.check(graph)?;
         report.source_id = Some(id);
+        report.source_edition = Some(edition);
         Ok(report)
     }
 
@@ -436,6 +448,7 @@ impl<B: Backend> Session<B> {
             .collect();
         Ok(Report {
             source_id: None,
+            source_edition: None,
             revision,
             sites,
             contracts,
@@ -535,6 +548,9 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(id) = self.source_id {
             writeln!(f, "Resolved source: {id}")?;
+        }
+        if let Some(edition) = self.source_edition {
+            writeln!(f, "Source edition: {edition}")?;
         }
         writeln!(
             f,

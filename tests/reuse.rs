@@ -38,6 +38,27 @@ impl Backend for &Recorder {
 const DAY: &str = include_str!("../examples/day1.tes");
 
 #[test]
+fn source_editions_are_checked_before_proof_reuse() {
+    let graph = parse(DAY).unwrap();
+    let recorder = Recorder::default();
+    let mut session = Session::new(&recorder);
+    let id = tessera::modules::standalone_source_id("1", DAY);
+    let other = tessera::modules::standalone_source_id("future", DAY);
+    assert_ne!(id, other);
+    let first = session.check_source_edition(&graph, id, "1").unwrap();
+    assert_eq!(first.source_edition, Some("1"));
+    assert!(first.checked > 0);
+    assert!(
+        session
+            .check_source_edition(&graph, other, "future")
+            .is_err()
+    );
+    let next = session.check_source(&graph, id).unwrap();
+    assert_eq!(next.revision, first.revision + 1);
+    assert_eq!(next.retained, first.checked);
+}
+
+#[test]
 fn transitive_contract_edits_rebind_evidence_to_current_source() {
     use std::fs;
     use tessera::modules::{Project, Target};

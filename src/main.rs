@@ -15,32 +15,40 @@ fn read_source(path: &str) -> Result<String, String> {
 }
 
 fn load(path: &str) -> Result<tessera::Graph, String> {
-    let linked = program_source(path, None)?;
+    let linked = program_source(path, None, None)?;
     tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))
 }
 
 fn check_sources(
     path: &str,
+    requested: Option<&str>,
     require_entry: bool,
-    mut check: impl FnMut(&str, tessera::Graph, bool, blake3::Hash),
+    mut check: impl FnMut(&str, tessera::Graph, bool, blake3::Hash, &'static str),
 ) -> Result<(), String> {
     use tessera::modules::{Project, Workspace};
     let file = std::path::Path::new(path);
     let package = file.is_dir() || file.ends_with("tessera.toml");
+    if package && requested.is_some() {
+        return Err("--edition is for standalone sources".into());
+    }
     if !package && !Workspace::owns_file(file)? {
         let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
         if !tessera::modules::has_interface(&text) && !has_main(&text) {
             standalone_warnings(file, &text);
             let graph = tessera::parse(&text).map_err(|e| format!("{path}: {e}"))?;
             warn_confusables(file, &tessera::names::confusables(&text));
-            check(path, graph, true, blake3::hash(text.as_bytes()));
+            let edition = tessera::modules::supported_edition(
+                requested.unwrap_or(tessera::modules::EDITION),
+            )?;
+            let id = tessera::modules::standalone_source_id(edition, &text);
+            check(path, graph, true, id, edition);
             return Ok(());
         }
     }
     let project = if package {
         Project::load_package(file)?
     } else {
-        Project::load(file)?
+        Project::load_edition(file, requested)?
     };
     report_warnings(&project);
     let mut incomplete = vec![];
@@ -114,7 +122,13 @@ fn check_sources(
             let graph = tessera::parse(&linked.source)
                 .map_err(|e| format!("{label}: {}", linked.diagnostic(e)))?;
             checked_entry |= selected;
-            check(&label, graph, selected, project.verification_id(&target)?);
+            check(
+                &label,
+                graph,
+                selected,
+                project.verification_id(&target)?,
+                resolved.module.edition,
+            );
         }
     }
     if !incomplete.is_empty() {
@@ -140,6 +154,8 @@ fn warn_confusables(file: &std::path::Path, warnings: &[(tessera::names::Span, S
 }
 
 fn check(args: &[String]) -> Result<(), String> {
+    let mut args = args.to_vec();
+    let edition = take_edition(&mut args)?;
     let mut files = Vec::new();
     let mut batch = false;
     let mut proof = true;
@@ -202,8 +218,9 @@ fn check(args: &[String]) -> Result<(), String> {
         let input = sample.as_ref().or(fixed_input.as_ref());
         let result = check_sources(
             path,
+            edition,
             input.is_some() || reference.is_some() || find_failure,
-            |path, graph, selected, source_id| {
+            |path, graph, selected, source_id, edition| {
                 ui.file(path);
                 let analysis = graph.analyze();
                 ui.analysis(&graph, &analysis);
@@ -243,7 +260,7 @@ fn check(args: &[String]) -> Result<(), String> {
                     println!("{}", ui.plan(&graph));
                 }
                 if proof {
-                    match session.check_source(&graph, source_id) {
+                    match session.check_source_edition(&graph, source_id, edition) {
                         Ok(report) => {
                             ui.contract_proofs(&report);
                             if eligible {
@@ -445,6 +462,17 @@ fn learn(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn take_edition(args: &mut Vec<String>) -> Result<Option<&'static str>, String> {
+    let Some(i) = args.iter().position(|arg| arg == "--edition") else {
+        return Ok(None);
+    };
+    args.remove(i);
+    if args.get(i).is_none_or(|s| s.starts_with('-')) || args.iter().any(|s| s == "--edition") {
+        return Err("expected one --edition VERSION".into());
+    }
+    tessera::modules::supported_edition(&args.remove(i)).map(Some)
+}
+
 fn take_only(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let Some(i) = args.iter().position(|a| a == "--only") else {
         return Ok(None);
@@ -460,9 +488,15 @@ fn take_only(args: &mut Vec<String>) -> Result<Option<String>, String> {
     Ok(Some(args.remove(i)))
 }
 
-fn selected_header(path: &str, only: Option<&str>, repair: bool) -> Result<String, String> {
+fn selected_header(
+    path: &str,
+    only: Option<&str>,
+    repair: bool,
+    requested: Option<&str>,
+) -> Result<String, String> {
+    let edition = tessera::modules::source_edition(path.as_ref(), requested)?;
     let text = read_text(path)?;
-    let module = tessera::modules::parse(path, &text)?;
+    let module = tessera::modules::parse_edition(path, &text, edition)?;
     let def = module
         .select_spec(only, false)
         .map_err(|e| format!("{path}: {e}"))?;
@@ -476,6 +510,7 @@ fn selected_header(path: &str, only: Option<&str>, repair: bool) -> Result<Strin
 
 fn synth(args: &[String]) -> Result<ExitCode, String> {
     let mut args = args.to_vec();
+    let requested = take_edition(&mut args)?;
     let only = take_only(&mut args)?;
     const USAGE: &str = "usage: tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]";
     let mut branches = false;
@@ -517,6 +552,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         }
     }
     let path = path.ok_or(USAGE)?;
+    let edition = tessera::modules::source_edition(path.as_ref(), requested)?;
     if (path == "-" && sample == Some("-"))
         || (certify && !proof)
         || (branches && !certify && !export)
@@ -580,7 +616,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         Some(s) => s.clone(),
         None => read_text(path)?,
     };
-    let module = tessera::modules::parse(path, &text)?;
+    let module = tessera::modules::parse_edition(path, &text, edition)?;
     let selected = module.select_spec(only.as_deref(), true)?;
     let header = selected.header()?;
     let s = if local {
@@ -662,10 +698,16 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
 const SPEC_USAGE: &str =
     "usage: tessera spec FILE.tes|- [--only NAME] [--repair | --json [--field NAME]]";
 
-fn spec_json(path: &str, only: Option<&str>, field: Option<&str>) -> Result<ExitCode, String> {
+fn spec_json(
+    path: &str,
+    only: Option<&str>,
+    field: Option<&str>,
+    requested: Option<&str>,
+) -> Result<ExitCode, String> {
     use tessera::{ClaimStatus, ImplementationClaims, modules::Project};
+    let edition = tessera::modules::source_edition(path.as_ref(), requested)?;
     let text = read_text(path)?;
-    let module = tessera::modules::parse(path, &text)?;
+    let module = tessera::modules::parse_edition(path, &text, edition)?;
     let def = module
         .select_spec(only, false)
         .map_err(|e| format!("{path}: {e}"))?;
@@ -688,9 +730,11 @@ fn spec_json(path: &str, only: Option<&str>, field: Option<&str>) -> Result<Exit
             Err(reason) => ImplementationClaims::unavailable(ClaimStatus::Inconclusive, reason),
         }
     };
+    let mut report = serde_json::to_value(&claims).map_err(|e| e.to_string())?;
+    report["edition"] = edition.into();
     println!(
         "{}",
-        serde_json::to_string_pretty(&claims).map_err(|e| e.to_string())?
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
     );
     Ok(if claims.complete() {
         ExitCode::SUCCESS
@@ -701,6 +745,7 @@ fn spec_json(path: &str, only: Option<&str>, field: Option<&str>) -> Result<Exit
 
 fn spec(args: &[String]) -> Result<ExitCode, String> {
     let mut args = args.to_vec();
+    let requested = take_edition(&mut args)?;
     let only = take_only(&mut args)?;
     if let Some(i) = args.iter().position(|a| a == "--json") {
         args.remove(i);
@@ -722,7 +767,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
         if path.starts_with("--") {
             return Err(SPEC_USAGE.into());
         }
-        return spec_json(path, only.as_deref(), field.as_deref());
+        return spec_json(path, only.as_deref(), field.as_deref(), requested);
     }
     let (path, repair) = match args.as_slice() {
         [path] if path != "--repair" => (path, false),
@@ -730,7 +775,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
         [path, flag] if flag == "--repair" => (path, true),
         _ => return Err(SPEC_USAGE.into()),
     };
-    let source = selected_header(path, only.as_deref(), repair)?;
+    let source = selected_header(path, only.as_deref(), repair, requested)?;
     let (verdict, options) = if repair {
         tessera::repair(&source)
     } else {
@@ -755,7 +800,11 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
     )
 }
 
-fn build_native(args: &[String], only: Option<&str>) -> Result<String, String> {
+fn build_native(
+    args: &[String],
+    only: Option<&str>,
+    requested: Option<&str>,
+) -> Result<String, String> {
     let mut args = args.to_vec();
     let target = if let Some(i) = args.iter().position(|a| a == "--target") {
         if i + 1 >= args.len() {
@@ -777,7 +826,7 @@ fn build_native(args: &[String], only: Option<&str>) -> Result<String, String> {
     if flag != "-o" {
         return Err("expected -o OUTPUT".into());
     }
-    let linked = program_source(source, only)?;
+    let linked = program_source(source, only, requested)?;
     let graph =
         tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
     let code = if target != "cpu" {
@@ -820,17 +869,17 @@ fn build_native(args: &[String], only: Option<&str>) -> Result<String, String> {
     Ok(format!("Built {}", dest.display()))
 }
 
-fn module_report(args: &[String]) -> Result<String, String> {
+fn module_report(args: &[String], requested: Option<&str>) -> Result<String, String> {
     use tessera::modules::Project;
     let json = match &args[2..] {
         [] => false,
         [flag] if flag == "--json" => true,
         _ => return Err("usage: tessera (modules|exports) PATH [--json]".into()),
     };
-    let project = if args[0] == "exports" {
+    let project = if args[0] == "exports" && requested.is_none() {
         Project::interface(&args[1])?
     } else {
-        Project::load(&args[1])?
+        Project::load_edition(&args[1], requested)?
     };
     report_warnings(&project);
     if args[0] == "modules" {
@@ -851,9 +900,10 @@ fn module_report(args: &[String]) -> Result<String, String> {
             continue;
         }
         let target = &binding.target;
+        let edition = project.files[&target.module].module.edition;
         let Some(def) = project.definition(target) else {
             lines.push(format!("pub use {} as {name}", target.module.display()));
-            rows.push(serde_json::json!({"name":name,"origin":target,"kind":"namespace"}));
+            rows.push(serde_json::json!({"name":name,"origin":target,"kind":"namespace","edition":edition}));
             continue;
         };
         let params = def
@@ -890,7 +940,7 @@ fn module_report(args: &[String]) -> Result<String, String> {
             lines.push("  ← ?".into());
         }
         rows.push(
-            serde_json::json!({"kind":"definition","name":name,"origin":target,
+            serde_json::json!({"kind":"definition","name":name,"origin":target,"edition":edition,
             "declaration":def.name,"parameters":def.parameters,"signature":def.signature,
             "docs":def.docs,"clauses":def.clauses,"hole":def.is_hole()}),
         );
@@ -904,6 +954,25 @@ fn module_report(args: &[String]) -> Result<String, String> {
 
 fn execute() -> Result<String, String> {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    let requested = take_edition(&mut args)?;
+    if requested.is_some()
+        && !args.first().is_some_and(|a| {
+            matches!(
+                a.as_str(),
+                "run"
+                    | "inspect"
+                    | "build"
+                    | "type"
+                    | "plan"
+                    | "certify"
+                    | "suggest"
+                    | "modules"
+                    | "exports"
+            )
+        })
+    {
+        return Err("--edition requires a standalone source command".into());
+    }
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
@@ -954,7 +1023,7 @@ fn execute() -> Result<String, String> {
         if args.len() < 2 {
             return Err("usage: tessera (modules|exports) PATH [--json]".into());
         }
-        return module_report(&args);
+        return module_report(&args, requested);
     }
     if args.first().is_some_and(|s| s == "prelude") {
         use tessera::modules::{EDITION, PRELUDE};
@@ -978,14 +1047,14 @@ fn execute() -> Result<String, String> {
         None
     };
     if args.first().is_some_and(|s| s == "build") {
-        return build_native(&args, only.as_deref());
+        return build_native(&args, only.as_deref(), requested);
     }
     if let [cmd, path, rest @ .., flag, dims] = args.as_slice()
         && matches!(cmd.as_str(), "run" | "inspect")
         && flag == "--dims"
         && rest.len() <= 1
     {
-        let linked = program_source(path, only.as_deref())?;
+        let linked = program_source(path, only.as_deref(), requested)?;
         let program =
             tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
         if program.real_inputs() {
@@ -1008,7 +1077,7 @@ fn execute() -> Result<String, String> {
     if let [cmd, path] = args.as_slice()
         && cmd == "type"
     {
-        let linked = program_source(path, only.as_deref())?;
+        let linked = program_source(path, only.as_deref(), requested)?;
         return tessera::types::describe(&linked.source).map_err(|e| linked.diagnostic(e));
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [--field NAME]]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
@@ -1021,6 +1090,9 @@ fn execute() -> Result<String, String> {
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
     );
+    let help = format!(
+        "{help}\n       standalone sources: --edition 1 (packages select edition in tessera.toml)"
+    );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(
@@ -1031,7 +1103,7 @@ fn execute() -> Result<String, String> {
         return Err(usage.into());
     }
     let path = &args[1];
-    let linked = program_source(path, only.as_deref())?;
+    let linked = program_source(path, only.as_deref(), requested)?;
     execute_source(&args, usage, &linked.source, |e| linked.diagnostic(e))
 }
 
@@ -1054,7 +1126,11 @@ fn standalone_warnings(file: &std::path::Path, text: &str) {
     }
 }
 
-fn program_source(path: &str, only: Option<&str>) -> Result<tessera::modules::Linked, String> {
+fn program_source(
+    path: &str,
+    only: Option<&str>,
+    requested: Option<&str>,
+) -> Result<tessera::modules::Linked, String> {
     let file = std::path::Path::new(path);
     if !file.is_dir() && !file.ends_with("tessera.toml") {
         let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
@@ -1068,7 +1144,7 @@ fn program_source(path: &str, only: Option<&str>) -> Result<tessera::modules::Li
             return Ok(tessera::modules::Linked::standalone(file, source));
         }
     }
-    let project = tessera::modules::Project::load(path)?;
+    let project = tessera::modules::Project::load_edition(path, requested)?;
     report_warnings(&project);
     project.link_entry(only, file.is_dir() || file.ends_with("tessera.toml"))
 }
@@ -1227,6 +1303,8 @@ fn read_input(file: &str) -> Result<Vec<i64>, String> {
 
 // Rewrite files in canonical layout, or with --check list the ones that differ.
 fn fmt(args: &[String]) -> Result<ExitCode, String> {
+    let mut args = args.to_vec();
+    let requested = take_edition(&mut args)?;
     const USAGE: &str = "usage: tessera fmt [--check] (FILE... | -)";
     let check = args.iter().any(|a| a == "--check");
     let files: Vec<&String> = args.iter().filter(|a| *a != "--check").collect();
@@ -1248,6 +1326,9 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
         }
         print!("{formatted}");
         return Ok(ExitCode::SUCCESS);
+    }
+    for path in &files {
+        tessera::modules::source_edition(std::path::Path::new(path), requested)?;
     }
     let mut differs = false;
     for path in files {
@@ -1274,9 +1355,12 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
 // NAME must be declared once; otherwise give LINE:COLUMN (one-based,
 // columns in characters).
 fn rename(args: &[String]) -> Result<ExitCode, String> {
-    let [path, target, new] = args else {
+    let mut args = args.to_vec();
+    let requested = take_edition(&mut args)?;
+    let [path, target, new] = args.as_slice() else {
         return Err("usage: tessera rename FILE (NAME | LINE:COLUMN) NEW".into());
     };
+    tessera::modules::source_edition(path.as_ref(), requested)?;
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let (line, col) = if let Some((l, c)) = target.split_once(':')
         && let (Ok(l), Ok(c)) = (l.parse::<usize>(), c.parse::<usize>())

@@ -1,5 +1,16 @@
 # Statistics across two packages
 
+The source edition defaults to `"1"` in each package. Set `edition = "1"`
+under `[package]` in `tessera.toml` to make it explicit. Each dependency
+uses its own manifest. This toolchain accepts only edition 1 and rejects
+unknown editions before lowering, including in dependencies.
+
+For standalone sources, use `tessera run examples/stats.tes examples/stats.txt
+--edition 1`. A command-line override cannot change a package's grammar.
+`modules --json`, `exports --json`, `spec --json` and `check --explain-reuse`
+report the source edition. It participates in source identity. Lockfile
+format versions and reusable theorem receipts have separate versioning.
+
 From the repository root, run these commands with `tessera` on your path
 (or substitute `cargo run --quiet --` for `tessera`):
 

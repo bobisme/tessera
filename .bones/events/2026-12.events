@@ -2170,3 +2170,12 @@
 1797730024628139	tessera-dni	itc:AQ		item.move	bn-3vp	{"state":"doing"}	blake3:BglzBsnRrKWmytumtU0jcumY2ap98W_bbHsaQ8nZXLg
 1797730024642791	tessera-dni	itc:AQ		item.assign	bn-3vp	{"action":"assign","agent":"tessera-dni"}	blake3:WL9zv0fSZUrMeW_iT1Xt20eUdgmLm_SY7oYSN88btHY
 1797730230626132	tessera-dni	itc:AQ		item.move	bn-3vp	{"reason":"Direct property synthesis, widest disagreement, concrete violations and Lean existence/uniqueness checked against bounded walks and four Lean instances.","state":"done"}	blake3:aLVaxTE94ttZlwayEKN1LGGHoJuBT6LluOS1ksauGS0
+1797730107420113	tessera-i5b	itc:AQ		item.move	bn-32qu	{"state":"doing"}	blake3:FyaioBHCETLsQHuLgvfHRR6EkJXtR1M4Cuzj-K0pbvU
+1797730107423885	tessera-i5b	itc:AQ		item.assign	bn-32qu	{"action":"assign","agent":"tessera-i5b"}	blake3:yC0Zhwm5_Y4z2mdlX0g2quw3J0Y57Fx-5I-xDIDmZvI
+1797730107425286	tessera-i5b	itc:AQ		item.move	bn-366o	{"state":"doing"}	blake3:XIKOWYpayQu-T2iaq-HZ0P-B_aH6XqDYni4IX_ankds
+1797730107428807	tessera-i5b	itc:AQ		item.assign	bn-366o	{"action":"assign","agent":"tessera-i5b"}	blake3:x4agZMkg52g_dZkImdSgc-o0cqw-dsh12NHR0Qr0ymQ
+1797730107430359	tessera-i5b	itc:AQ		item.move	bn-117v	{"state":"doing"}	blake3:UkO2aaHccdoo3IFSj7g9JzP3IbkyLDalxiJ-QRZeRYY
+1797730107432068	tessera-i5b	itc:AQ		item.assign	bn-117v	{"action":"assign","agent":"tessera-i5b"}	blake3:t8CHX_JGiJb6hWRrtEJCzDn-xvSE2tTh7vnhtXAGvrk
+1797730107433645	tessera-i5b	itc:AQ		item.move	bn-ffg0	{"state":"doing"}	blake3:F9NGv1JWH5HC3w_4R736KFFM-ZWKZn6B6j5HPdqyDyg
+1797730107435050	tessera-i5b	itc:AQ		item.assign	bn-ffg0	{"action":"assign","agent":"tessera-i5b"}	blake3:bxuIMVS9eR3jd1LELlNTdYmautKcq2O0WvO-T0R1h-Y
+1797730464416196	tessera-i5b	itc:AQ		item.move	bn-ffg0	{"reason":"Package-local editions, standalone --edition, pre-lowering rejection, module and spec reports, edition-scoped source digests, independently versioned locking and theorem receipts. Edition 1 only; tests reject unsupported mixed dependency. 427 offline and 11 Lean tests passed.","state":"done"}	blake3:znMKXclcsDDliSfmQC6mX_4mD8GmbXIhB1u4F3P4Koo

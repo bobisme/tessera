@@ -80,6 +80,53 @@ fn owner(path: &Path) -> Result<Option<&Path>, String> {
     Ok(None)
 }
 
+/// Source grammar is independent of manifest, lock and evidence formats.
+pub fn supported_edition(requested: &str) -> Result<&'static str, String> {
+    match requested {
+        super::EDITION => Ok(super::EDITION),
+        _ => Err(format!(
+            "unsupported edition '{requested}' (supported: {})",
+            super::EDITION
+        )),
+    }
+}
+
+/// Editors and source-only commands need the owner's grammar even when
+/// dependencies are unavailable. Never traverse or fetch dependencies here.
+pub fn source_edition(file: &Path, requested: Option<&str>) -> Result<&'static str, String> {
+    if file != Path::new("-") {
+        let real = canonical(file)?;
+        let dir = if real.is_dir() {
+            &real
+        } else {
+            real.parent().ok_or("missing parent directory")?
+        };
+        if let Some(root) = owner(dir)? {
+            let manifest = root.join(MANIFEST);
+            let metadata = read_manifest(root, &manifest)
+                .map_err(|e| format!("{}: {e}", manifest.display()))?
+                .package;
+            if requested.is_some() {
+                return Err(format!(
+                    "{}: --edition is for standalone sources; set the package edition in {}",
+                    file.display(),
+                    manifest.display()
+                ));
+            }
+            return supported_edition(metadata.edition.as_deref().unwrap_or(super::EDITION));
+        }
+    }
+    supported_edition(requested.unwrap_or(super::EDITION))
+}
+
+pub fn standalone_source_id(edition: &str, source: &str) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new_derive_key("tessera standalone source v1");
+    hash.update(&(edition.len() as u64).to_le_bytes());
+    hash.update(edition.as_bytes());
+    hash.update(source.as_bytes());
+    hash.finalize()
+}
+
 pub(super) fn source_file(root: &Path, src: &Path, path: &Path) -> Result<Option<PathBuf>, String> {
     if !exists(path)? {
         return Ok(None);
@@ -297,10 +344,8 @@ fn read_manifest(root: &Path, file: &Path) -> Result<Manifest, String> {
         return Err(format!("invalid package name '{}'", meta.name));
     }
     semver::Version::parse(&meta.version).map_err(|e| format!("invalid package version: {e}"))?;
-    if let Some(edition) = &meta.edition
-        && edition != super::EDITION
-    {
-        return Err(format!("unsupported edition '{edition}'"));
+    if let Some(edition) = &meta.edition {
+        supported_edition(edition)?;
     }
     Ok(manifest)
 }

@@ -222,6 +222,17 @@ impl Server {
             bindings: vec![],
             module: None,
         };
+        let edition = match modules::path(uri)
+            .map(|path| tessera::modules::source_edition(&path, None))
+            .transpose()
+        {
+            Ok(edition) => edition.unwrap_or(tessera::modules::EDITION),
+            Err(message) => {
+                issues.push(issue(&doc.source, message, 1));
+                self.docs.insert(uri.into(), doc);
+                return diagnostics(uri, version, issues);
+            }
+        };
         // Lexical problems point at the exact opener or character.
         let scanned = tessera::source::scan(&doc.source);
         for p in &scanned.problems {
@@ -256,7 +267,7 @@ impl Server {
         match frontend(&code) {
             Frontend::Graph => {}
             Frontend::Module => {
-                if let Ok(module) = tessera::modules::parse(uri, &doc.source) {
+                if let Ok(module) = tessera::modules::parse_edition(uri, &doc.source, edition) {
                     let mut summaries = Vec::new();
                     for def in module
                         .definitions

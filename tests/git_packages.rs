@@ -258,6 +258,10 @@ fn diamond(verify: bool) {
     );
     let lock = fs::read(app.join("tessera.lock")).unwrap();
     let pins: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+    assert_eq!(pins["format"], 1);
+    let records = pins["packages"].as_object().unwrap();
+    assert!(records.len() >= 4);
+    assert!(records.values().all(|record| record["edition"] == "1"));
     for (key, pin) in pins["git"].as_object().unwrap() {
         if key.ends_with(":shared") {
             assert_eq!(pin["commit"], old);

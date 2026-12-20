@@ -147,7 +147,7 @@ impl Project {
             let file = &self.files[&target.module];
             add(target.module.as_os_str().as_encoded_bytes());
             let package = &self.workspace.packages[&file.package_root];
-            add(package.edition.as_bytes());
+            add(file.module.edition.as_bytes());
             add(package.name.as_bytes());
             add(package.version.as_deref().unwrap_or_default().as_bytes());
             add(&serde_json::to_vec(def).map_err(|e| e.to_string())?);

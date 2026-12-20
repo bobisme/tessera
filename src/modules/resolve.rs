@@ -217,7 +217,22 @@ impl Project {
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
-        let workspace = Workspace::discover(path)?;
+        Self::load_edition(path, None)
+    }
+
+    pub fn load_edition(path: impl AsRef<Path>, requested: Option<&str>) -> Result<Self, String> {
+        let path = path.as_ref();
+        let edition = requested
+            .map(|s| super::source_edition(path, Some(s)))
+            .transpose()?;
+        let mut workspace = Workspace::discover(path)?;
+        if let Some(edition) = edition {
+            let package = workspace.packages.get_mut(&workspace.root).unwrap();
+            if package.version.is_some() {
+                return Err("--edition is for standalone sources".into());
+            }
+            package.edition = edition.into();
+        }
         Self::from_workspace(workspace)
     }
 
@@ -301,7 +316,9 @@ impl Project {
                 None => fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?,
             }
         };
-        let module = parse(file, &text)?;
+        let edition = &self.workspace.packages[root].edition;
+        let module = super::parse_edition(file, &text, edition)
+            .map_err(|e| format!("{e} (edition {edition})"))?;
         let mut resolved = Resolved {
             package_root: root.to_owned(),
             confusables: crate::names::confusables(&text),
