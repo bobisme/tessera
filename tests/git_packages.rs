@@ -61,6 +61,210 @@ fn commit(dir: &Path) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
+fn snapshot(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    for item in fs::read_dir(dir).unwrap() {
+        let path = item.unwrap().path();
+        if path.is_dir() {
+            files.extend(snapshot(&path));
+        } else {
+            files.insert(path.clone(), fs::read(path).unwrap());
+        }
+    }
+    files
+}
+
+fn overlay_target(app: &Path, dep: &str) -> String {
+    use serde_json::json;
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("lsp")
+        .current_dir(app)
+        .env("TESSERA_CACHE", app.join("cache"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let uri = format!("file://{}", app.join("src/main.tes").display());
+    let mut input = child.stdin.take().unwrap();
+    for msg in [
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":format!("use {dep} (prefix)\nmain(xs) ← prefix xs")}}}),
+        json!({"id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":uri},"position":{"line":1,"character":12}}}),
+        json!({"id":3,"method":"shutdown","params":null}),
+        json!({"method":"exit","params":null}),
+    ] {
+        let mut msg = msg;
+        msg["jsonrpc"] = json!("2.0");
+        let text = msg.to_string();
+        write!(input, "Content-Length: {}\r\n\r\n{text}", text.len()).unwrap();
+    }
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let body = String::from_utf8(out.stdout).unwrap();
+    body.split("Content-Length: ")
+        .skip(1)
+        .find_map(|frame| {
+            let (_, text) = frame.split_once("\r\n\r\n").unwrap();
+            let msg: serde_json::Value = serde_json::from_str(text).unwrap();
+            msg["result"]["uri"].as_str().map(String::from)
+        })
+        .unwrap_or_else(|| panic!("{body}"))
+}
+
+#[test]
+fn moved_tag_keeps_diamond_pinned_and_overlays_offline() {
+    diamond(false);
+}
+
+#[test]
+#[ignore = "requires Lean 4.36.0"]
+fn moved_tag_rechecks_only_new_prefix_in_live_batch() {
+    diamond(true);
+}
+
+fn diamond(verify: bool) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    let app = base.join("app");
+    let leaf = base.join("leaf");
+    let tag = format!("{{git='file://{}',tag='current'}}", leaf.display());
+    package(&leaf, "leaf", "", "pub prefix(xs) ← xs → sort → take 2");
+    git(&leaf, &["init", "-b", "main"]);
+    let old = commit(&leaf);
+    git(&leaf, &["tag", "current"]);
+    let mut deps = format!("direct={tag}");
+    for name in ["left", "right"] {
+        let repo = base.join(name);
+        package(
+            &repo,
+            name,
+            &format!("shared={tag}"),
+            "pub use shared (prefix)",
+        );
+        git(&repo, &["init", "-b", "main"]);
+        commit(&repo);
+        deps.push_str(&format!("\n{name}={{git='file://{}'}}", repo.display()));
+    }
+    let src = "use left (prefix as a)\nuse right (prefix as b)\nuse direct (prefix as c)\nmain(xs) ← ⟨a: a xs ∥ b: b xs ∥ c: c xs⟩";
+    package(&app, "app", &deps, src);
+    fs::write(app.join("input"), "4 1 3 2").unwrap();
+    cli(&app, &["fetch"]).unwrap();
+    let mut batch = Command::new(env!("CARGO_BIN_EXE_tessera"));
+    batch
+        .current_dir(&app)
+        .env("TESSERA_CACHE", app.join("cache"))
+        .env("TESSERA_CACHE_DIR", app.join("proofs"))
+        .args([
+            "check",
+            "--batch",
+            "--offline",
+            "--locked",
+            "--input",
+            "input",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    if verify {
+        batch.args(["--fresh", "--explain-reuse"]);
+    } else {
+        batch.arg("--no-lean");
+    }
+    let mut batch = batch.spawn().unwrap();
+    let mut output = BufReader::new(batch.stdout.take().unwrap());
+    let mut check = |definitions| {
+        writeln!(batch.stdin.as_mut().unwrap(), ".").unwrap();
+        let mut report = String::new();
+        for _ in 0..definitions {
+            loop {
+                let mut line = String::new();
+                assert_ne!(output.read_line(&mut line).unwrap(), 0, "{report}");
+                report.push_str(&line);
+                if line.starts_with("Status:") {
+                    assert!(line.contains("passed"), "{report}");
+                    break;
+                }
+            }
+        }
+        report
+    };
+    let cold = check(2);
+    assert_eq!(cold.matches("[1, 2]").count(), 3);
+    let run = || cli(&app, &["run", ".", "input", "--offline", "--locked"]).unwrap();
+    let plan = || cli(&app, &["plan", ".", "--offline", "--locked"]).unwrap();
+    let before = plan();
+    let original = run();
+    assert_eq!(original.matches("[1, 2]").count(), 3);
+    fs::write(
+        leaf.join("src/lib.tes"),
+        "pub prefix(xs) ← xs → sort → take 3",
+    )
+    .unwrap();
+    let new = commit(&leaf);
+    git(&leaf, &["tag", "-f", "current"]);
+    cli(&app, &["fetch"]).unwrap();
+    assert_eq!(original, run());
+    assert_eq!(before, plan());
+    let warm = check(2);
+    let ids = |s: &str| {
+        s.lines()
+            .filter(|l| l.starts_with("Resolved source:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&cold), ids(&warm));
+    if verify {
+        assert!(cold.contains("1 checked"), "{cold}");
+        assert!(!warm.contains("1 checked"), "{warm}");
+    }
+    let changes = cli(&app, &["update", "direct"]).unwrap();
+    assert!(
+        changes.contains(&old) && changes.contains(&new),
+        "{changes}"
+    );
+    let lock = fs::read(app.join("tessera.lock")).unwrap();
+    let pins: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+    for (key, pin) in pins["git"].as_object().unwrap() {
+        if key.ends_with(":shared") {
+            assert_eq!(pin["commit"], old);
+        }
+        if key.ends_with(":direct") {
+            assert_eq!(pin["commit"], new);
+        }
+    }
+    let cache = snapshot(&app.join("cache"));
+    fs::rename(&leaf, base.join("unavailable")).unwrap();
+    let after = plan();
+    assert_ne!(before, after);
+    let result = run();
+    let updated = check(3);
+    assert!(updated.contains("c: [1, 2, 3]"), "{updated}");
+    if verify {
+        assert!(
+            updated.contains("Claims: 1 retained, 0 restored, 1 checked"),
+            "{updated}"
+        );
+        assert_ne!(ids(&cold)[0], ids(&updated)[0]);
+        assert!(ids(&updated).contains(&ids(&cold)[1]));
+    }
+    assert!(batch.wait().unwrap().success());
+    assert_eq!(result.matches("[1, 2]").count(), 2);
+    assert!(result.contains("c: [1, 2, 3]"), "{result}");
+    let left = overlay_target(&app, "left");
+    assert!(left.contains(&old));
+    assert_eq!(left, overlay_target(&app, "right"));
+    assert!(overlay_target(&app, "direct").contains(&new));
+    assert_eq!(after, plan());
+    assert_eq!(result, run());
+    assert_eq!(cache, snapshot(&app.join("cache")));
+    assert_eq!(lock, fs::read(app.join("tessera.lock")).unwrap());
+    assert_eq!(src, fs::read_to_string(app.join("src/main.tes")).unwrap());
+}
+
 #[test]
 fn locked_fetch_update_and_cache_miss() {
     let temp = tempfile::tempdir().unwrap();
