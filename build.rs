@@ -49,4 +49,16 @@ fn main() {
         "cargo:rustc-env=TESSERA_BUILD_ID={}",
         hash.finalize().to_hex()
     );
+    let mut dependencies = blake3::Hasher::new();
+    for path in ["Cargo.lock", "stdlib"] {
+        include(&mut dependencies, Path::new(path));
+    }
+    println!(
+        "cargo:rustc-env=TESSERA_REPLAY_DEPS={}",
+        dependencies.finalize().to_hex()
+    );
+    println!(
+        "cargo:rustc-env=TESSERA_REPLAY_TARGET={}",
+        env::var("TARGET").unwrap()
+    );
 }

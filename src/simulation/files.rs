@@ -17,6 +17,12 @@ pub struct WriteHandle {
     pub(super) ordinal: usize,
 }
 
+impl WriteHandle {
+    pub(crate) fn replay_id(&self) -> usize {
+        self.ordinal
+    }
+}
+
 #[derive(Default)]
 struct File {
     bytes: Vec<u8>,
@@ -39,6 +45,21 @@ pub(super) struct Files {
 }
 
 impl Files {
+    pub(super) fn replay_state(&self) -> String {
+        crate::replay::state_key(&(
+            &self.names,
+            self.contents
+                .iter()
+                .map(|(id, file)| (id, &file.bytes, file.linked, file.writers))
+                .collect::<Vec<_>>(),
+            self.writers
+                .iter()
+                .map(|(id, writer)| (id, &writer.path, writer.file, writer.offset))
+                .collect::<Vec<_>>(),
+            self.next_file,
+        ))
+    }
+
     pub(super) fn bytes(&self, path: &str) -> Option<&[u8]> {
         let id = self.names.get(path)?;
         Some(&self.contents[id].bytes)

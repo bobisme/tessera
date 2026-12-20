@@ -37,6 +37,7 @@ pub mod preview;
 mod products;
 mod quantile;
 pub mod random;
+pub mod replay;
 pub mod simulation;
 pub mod source;
 pub mod syntax_tree;

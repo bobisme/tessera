@@ -1,6 +1,6 @@
 use super::composite::scalars::polymorphism::{self, Declaration, Member, Restriction};
 use super::composite::scalars::{
-    Block, Interpolation, Repeat, Repetition, ScalarOp, Sum, TextOp, Unary,
+    Block, Interpolation, Repeat, Repetition, ScalarOp, StreamOp, StreamRegion, Sum, TextOp, Unary,
 };
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
@@ -185,7 +185,7 @@ struct Parser<'a> {
     scalar_propagates: bool,
     scalar_scoped: bool,
     scalar_bindings: Vec<ScalarBinding>,
-    ordered_repetition: bool,
+    ordered_scalar: bool,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
     linked_types: Option<&'a LinkedTypes>,
     test: Option<testing::Lowering<'a>>,
@@ -444,10 +444,10 @@ fn tokens(
     };
     tokens.push(("", source.lines().count().max(1)));
     token_columns.push(0..0);
-    let ordered_repetition = scalars.is_some()
-        && tokens
-            .iter()
-            .any(|&(word, _)| word == "for" || Repetition::named(word).is_some());
+    let ordered_scalar = scalars.is_some()
+        && tokens.iter().any(|&(word, _)| {
+            word == "for" || Repetition::named(word).is_some() || StreamOp::builtin(word)
+        });
     let parser = Parser {
         tokens,
         token_columns,
@@ -492,7 +492,7 @@ fn tokens(
         scalar_propagates: false,
         scalar_scoped: false,
         scalar_bindings: vec![],
-        ordered_repetition,
+        ordered_scalar,
         hosts: None,
         linked_types: None,
         test: None,
@@ -1199,6 +1199,83 @@ impl<'a> Parser<'a> {
                 name,
                 "None" | "none" | "getOr" | "map" | "parMap" | "mapErr" | "tryFold"
             )
+    }
+
+    fn is_stream_call(&self, name: &str) -> bool {
+        self.scalars.is_some() && !self.defs.contains_key(name) && StreamOp::builtin(name)
+    }
+
+    fn stream_call(
+        &mut self,
+        name: &'a str,
+        flowing: Option<Operand>,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
+        let parenthesized = flowing.is_none()
+            || !matches!(name, "streamFrom" | "cancelStream")
+            || self.current().0 == "(";
+        if parenthesized {
+            self.expect("(")?;
+        }
+        let callback = if matches!(name, "unfoldStream" | "mapStream") {
+            let start = self.pos;
+            let site = self.token_span(start);
+            let callback = self.actual(name, 0, true)?.0;
+            if self.borrows_file(callback) {
+                return Err(resources::borrow_escape(site.line));
+            }
+            Some((callback, start, site))
+        } else {
+            None
+        };
+        let bound = if name == "takeUpTo" {
+            let bound = self.pipeline()?;
+            Some(self.scalar_value(bound, &span)?.slot(span.line)?)
+        } else {
+            None
+        };
+        let input = if let Some(input) = flowing {
+            input
+        } else {
+            if callback.is_some() || bound.is_some() {
+                self.expect(",")?;
+            }
+            self.pipeline()?
+        };
+        if parenthesized {
+            self.expect(")")?;
+        }
+        let input = self.scalar_value(input, &span)?;
+        let op = if let Some((callable, start, site)) = callback {
+            let mut argument = 0;
+            let body = self.lazy_block(|p| {
+                let op = if name == "unfoldStream" {
+                    StreamOp::State
+                } else {
+                    StreamOp::Item
+                };
+                let placeholder = p.scalar(input, ScalarOp::Stream(op), span.clone())?;
+                argument = placeholder.slot(span.line)?;
+                p.invoke_sum_callback(callable, &[placeholder], start, site)
+            })?;
+            let region = StreamRegion {
+                argument,
+                body,
+                captures: vec![],
+            };
+            if name == "unfoldStream" {
+                StreamOp::Unfold(region)
+            } else {
+                StreamOp::Map(region)
+            }
+        } else if let Some(bound) = bound {
+            StreamOp::Take(bound)
+        } else if name == "cancelStream" {
+            StreamOp::Cancel
+        } else {
+            StreamOp::From
+        };
+        self.scalar(input, ScalarOp::Stream(op), span)
     }
 
     fn sum_call(
@@ -2095,6 +2172,8 @@ impl<'a> Parser<'a> {
                 self.constructor_call(name, None, self.token_span(start))?
             } else if self.is_special_sum_call(name) {
                 self.sum_call(name, None, self.token_span(start))?
+            } else if self.is_stream_call(name) {
+                self.stream_call(name, None, self.token_span(start))?
             } else if self.arity(name).is_some() {
                 self.application(Callee::Named(name), vec![], None, start, None)?
             } else {
@@ -2302,6 +2381,10 @@ impl<'a> Parser<'a> {
                 }
                 name if self.is_special_sum_call(name) => {
                     id = self.sum_call(name, Some(id), self.token_span(start))?;
+                    continue;
+                }
+                name if self.is_stream_call(name) => {
+                    id = self.stream_call(name, Some(id), self.token_span(start))?;
                     continue;
                 }
                 "toInt" if self.scalars.is_some() && self.eat("[") => {
@@ -2568,7 +2651,7 @@ impl<'a> Parser<'a> {
             }
         }
         if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
-            if matches!(op, HostOp::WithFile | HostOp::ReadUpTo) {
+            if matches!(op, HostOp::WithFile | HostOp::ReadUpTo | HostOp::StreamFile) {
                 return self.scoped_file_call(op, args, site, start);
             }
             // Application has already evaluated explicit arguments in order
@@ -2716,7 +2799,7 @@ impl<'a> Parser<'a> {
             && self.hosts.is_none()
             && !self.scalar_scoped
             && self.array_signatures.len() <= 1
-            && !self.ordered_repetition;
+            && !self.ordered_scalar;
         if cache {
             let mut scope = self.scope;
             loop {

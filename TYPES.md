@@ -210,6 +210,38 @@ elements, and dense inputs use nested JSON arrays in axis order. Collection
 types in this interpreter support literal extents and `_`. General ranked
 array kernels with symbolic dimensions use the [array backend](ARRAYS.md).
 
+### Single-use streams
+
+The CPU scalar interpreter can construct streams from a sequence or vector
+with `streamFrom(xs)`, or lazily with `unfoldStream(step, seed)`. An unfold
+step returns `Ok(Some((item, nextState)))` to yield, `Ok(None)` to end, or
+`Err(error)` to stop. `nextState` must preserve the seed type.
+`mapStream(mapper, stream)` transfers the continuation and invokes its
+`Result`-returning mapper only for a yielded item.
+
+```tessera
+firstTwo : Seq Int → Result (Seq Int) Never
+firstTwo(xs) ←
+  xs → streamFrom → mapStream(x ↦ Ok(x + 1)) → takeUpTo(2)
+```
+
+`Stream T E` names the item and expected error types; `Never` is the empty
+type for a producer with no expected errors. Callback effects are latent:
+capture arguments are evaluated at construction, but callback effects are
+charged to consumers that can pull. A checked failure still aborts execution.
+
+`takeUpTo(n, stream)` consumes the stream, returns `Ok` with at most `n`
+items, and releases the remaining continuation. It never pulls at `n = 0`
+or to check for another item after reaching the bound. Negative bounds fail
+with a checked precondition. `cancelStream(stream)` releases without
+pulling. Dropping an unused stream on evaluation exit also releases it.
+Streams cannot be traversed twice, stored inside ordinary values,
+serialized, or passed through entry input or output. See
+[stream execution and cancellation](notes/language/execution.md#state-transitions).
+`std.fs.streamFile(chunkSize, path)` constructs a `Stream Bytes IOError`.
+Its cursor is opened on the first pull, with a positive byte count per
+chunk; `takeUpTo` releases it before returning the collected prefix or an error.
+
 ### Equality, masks, ordering and keys
 
 `=` (`==`) and `≠` (`!=`) return one `Bool`. Operands must have compatible

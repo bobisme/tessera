@@ -21,6 +21,8 @@ pub struct EffectSummary {
     pub inferred: BTreeSet<&'static str>,
     pub declared: Option<BTreeSet<String>>,
     pub checked_failures: BTreeSet<&'static str>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub latent_stream_effects: BTreeSet<&'static str>,
     pub callback_variables: BTreeSet<String>,
     pub unresolved_callback: bool,
     #[serde(skip)]
@@ -64,6 +66,13 @@ impl fmt::Display for EffectSummary {
         if self.unresolved_callback {
             write!(f, "\nUnresolved callback effects")?;
         }
+        if !self.latent_stream_effects.is_empty() {
+            write!(
+                f,
+                "\nLatent stream effects: {}",
+                set(self.latent_stream_effects.iter().copied())
+            )?;
+        }
         Ok(())
     }
 }
@@ -102,6 +111,7 @@ struct Behavior {
     failures: BTreeSet<&'static str>,
     // Preserve arity when accounting for invoking a supplied callback.
     callbacks: BTreeMap<(usize, usize), Arc<Cause>>,
+    streams: BTreeMap<usize, Arc<Cause>>,
     unknown: Option<Arc<Cause>>,
 }
 
@@ -118,6 +128,28 @@ enum Value {
         BTreeMap<String, Value>,
         Vec<Value>,
     ),
+    Stream(Arc<StreamEffects>),
+    FileStream,
+    Alternatives(Vec<Value>),
+}
+
+#[derive(Debug)]
+struct StreamEffects {
+    upstream: Option<Value>,
+    callback: Option<Value>,
+}
+
+impl Value {
+    fn stream(upstream: Option<Self>, callback: Option<Self>) -> Self {
+        Self::Stream(Arc::new(StreamEffects { upstream, callback }))
+    }
+
+    fn may_be_stream(&self) -> bool {
+        matches!(
+            self,
+            Self::Stream(_) | Self::FileStream | Self::Alternatives(_) | Self::Parameter(_)
+        )
+    }
 }
 
 impl Value {
@@ -142,6 +174,18 @@ impl Value {
                 substitute(captured),
             ),
             Self::Data => Self::Data,
+            Self::FileStream => Self::FileStream,
+            Self::Stream(producer) => Self::stream(
+                producer
+                    .upstream
+                    .clone()
+                    .map(|value| value.specialize(args)),
+                producer
+                    .callback
+                    .clone()
+                    .map(|value| value.specialize(args)),
+            ),
+            Self::Alternatives(values) => Self::Alternatives(substitute(values)),
         }
     }
 }
@@ -218,6 +262,7 @@ impl Analysis<'_> {
         let effects = behavior.effects.clone();
         let failures = behavior.failures.clone();
         let callbacks = behavior.callbacks.clone();
+        let streams = behavior.streams.clone();
         let unknown = behavior.unknown.clone();
         for (effect, cause) in effects {
             if !self.behavior.effects.contains_key(effect) {
@@ -234,8 +279,45 @@ impl Analysis<'_> {
                 Some(cause),
             );
         }
+        for (index, cause) in streams {
+            self.pull(
+                args.get(index).cloned().unwrap_or_default(),
+                at,
+                Some(cause),
+            );
+        }
         if self.behavior.unknown.is_none() {
             self.behavior.unknown = unknown.map(|cause| self.cause(at, Some(cause)));
+        }
+    }
+
+    fn pull(&mut self, producer: Value, at: &Fragment, through: Option<Arc<Cause>>) {
+        match producer {
+            Value::FileStream => {
+                let cause = self.cause(at, through);
+                self.behavior.effects.entry("fs.read").or_insert(cause);
+            }
+            Value::Stream(producer) => {
+                if let Some(upstream) = producer.upstream.clone() {
+                    self.pull(upstream, at, through.clone());
+                }
+                if let Some(callback) = producer.callback.clone() {
+                    self.apply(callback, vec![Value::Data], at, through);
+                }
+            }
+            Value::Alternatives(values) => {
+                for value in values {
+                    self.pull(value, at, through.clone());
+                }
+            }
+            Value::Parameter(index) => {
+                let cause = self.cause(at, through);
+                self.behavior.streams.entry(index).or_insert(cause);
+            }
+            _ => {
+                let cause = self.cause(at, through);
+                self.behavior.unknown.get_or_insert(cause);
+            }
         }
     }
 
@@ -267,6 +349,18 @@ impl Analysis<'_> {
                 {
                     return Value::Primitive(name, captured);
                 }
+                self.primitive(&name, at);
+                match (name.as_str(), captured.as_slice()) {
+                    ("streamFrom", [_]) => return Value::stream(None, None),
+                    ("unfoldStream", [callback, _]) => {
+                        return Value::stream(None, Some(callback.clone()));
+                    }
+                    ("mapStream", [callback, upstream]) => {
+                        return Value::stream(Some(upstream.clone()), Some(callback.clone()));
+                    }
+                    ("takeUpTo", [_, producer]) => self.pull(producer.clone(), at, None),
+                    _ => {}
+                }
                 let callback_arity = match name.as_str() {
                     "map" | "mapRows" | "parMap" | "iterate" | "mapErr" => 1,
                     "fold" | "scan" | "foldWhile" | "tryFold" => 2,
@@ -280,7 +374,6 @@ impl Analysis<'_> {
                         None,
                     );
                 }
-                self.primitive(&name, at);
                 Value::Data
             }
             Value::Parameter(index) => {
@@ -317,7 +410,7 @@ impl Analysis<'_> {
                 self.syntax = previous;
                 result
             }
-            Value::Data => {
+            Value::Data | Value::Stream(_) | Value::FileStream | Value::Alternatives(_) => {
                 if self.behavior.unknown.is_none() {
                     self.behavior.unknown = Some(self.cause(at, through));
                 }
@@ -398,6 +491,9 @@ impl Analysis<'_> {
                 self.expression(children[1], locals, None);
                 let yes = self.expression(children[3], locals, piped.clone());
                 let no = self.expression(children[5], locals, piped);
+                if yes.may_be_stream() && no.may_be_stream() {
+                    return Value::Alternatives(vec![yes, no]);
+                }
                 if !matches!((yes, no), (Value::Data, Value::Data)) {
                     // A conditional callable is outside scalar execution.
                     // Keep the conservative dependencies previously inferred
@@ -415,6 +511,7 @@ impl Analysis<'_> {
             }
             Match => {
                 self.expression(children[1], locals, None);
+                let mut values = vec![];
                 for &arm in &children[2..] {
                     let arm = &syntax.nodes[arm];
                     if arm.kind != MatchArm {
@@ -439,9 +536,17 @@ impl Analysis<'_> {
                     if arm.children.len() == 5 {
                         self.expression(arm.children[2], &mut scope, None);
                     }
-                    self.expression(*arm.children.last().unwrap(), &mut scope, piped.clone());
+                    values.push(self.expression(
+                        *arm.children.last().unwrap(),
+                        &mut scope,
+                        piped.clone(),
+                    ));
                 }
-                Value::Data
+                if !values.is_empty() && values.iter().all(Value::may_be_stream) {
+                    Value::Alternatives(values)
+                } else {
+                    Value::Data
+                }
             }
             Lambda => {
                 let value = Value::Lambda(syntax, id, locals.clone(), vec![]);
@@ -645,7 +750,12 @@ impl Project {
                 .enumerate()
                 .map(|(index, p)| (p.text.clone(), Value::Parameter(index)))
                 .collect();
-            let result = if let Some(&suite) = suites.get(name) {
+            let result = if matches!(
+                stdlib::host_op(&file.module.file, name),
+                Some(super::HostOp::StreamFile)
+            ) {
+                Value::FileStream
+            } else if let Some(&suite) = suites.get(name) {
                 analysis.expression(suite, &mut locals, None)
             } else {
                 if let (Some(first), Some(last)) = (definition.body.first(), definition.body.last())
@@ -657,7 +767,13 @@ impl Project {
                 }
                 Value::Data
             };
-            let behavior = analysis.behavior;
+            let behavior = std::mem::take(&mut analysis.behavior);
+            let latent_stream_effects = if result.may_be_stream() {
+                analysis.pull(result.clone(), &definition.name, None);
+                analysis.behavior.effects.keys().copied().collect()
+            } else {
+                BTreeSet::new()
+            };
             let declared = definition.effects.as_ref().map(|names| {
                 names
                     .iter()
@@ -679,6 +795,7 @@ impl Project {
                     .unknown
                     .as_ref()
                     .or_else(|| behavior.callbacks.values().next())
+                    .or_else(|| behavior.streams.values().next())
                 {
                     return Err(format!(
                         "{at}: cannot verify effects bound for '{name}' with unresolved callback effects: {cause}"
@@ -691,10 +808,13 @@ impl Project {
                     inferred: behavior.effects.keys().copied().collect(),
                     declared,
                     checked_failures: behavior.failures.clone(),
+                    latent_stream_effects,
                     callback_variables: behavior
                         .callbacks
                         .keys()
-                        .filter_map(|&(index, _)| {
+                        .map(|&(index, _)| index)
+                        .chain(behavior.streams.keys().copied())
+                        .filter_map(|index| {
                             definition
                                 .parameters
                                 .as_ref()?

@@ -63,8 +63,9 @@ dense array traversal.
 See the [guide](../../GUIDE.md#traverse-and-update-state-in-order) for the
 execution syntax and plan display.
 
-Arrays and sequences are strict. `Stream a e` is an explicit, single-use
-producer with latent effects `e`. Pull returns a result containing either
+Arrays and sequences are strict. `Stream T E` is an explicit, single-use
+producer with item type `T`, expected error type `E` and latent effects.
+The internal pull operation returns a result containing either
 end or one element and the continuation. Each downstream request advances
 at most as far as needed. `takeUpTo(0,stream)` issues no reads; taking two
 from `[1,2,failing third read]` succeeds without forcing the error. This
@@ -72,7 +73,16 @@ differs from checked `take` on a short array. Dropping the continuation
 releases it through the owning scope. No implicit memoization, speculative
 prefetch or second traversal of a file stream. Require an explicit bound
 to collect an unknown-length stream. Blocking and cancellation points are
-part of the producer interface.
+part of the producer interface. See the [stream operations](../../TYPES.md#single-use-streams).
+The scalar interpreter checks the provider's cooperative step boundary
+before each pull and before each callback instruction. A synchronous host
+call may block until its provider returns; stopping does not interrupt a
+host call already in progress or undo effects that finished. There are no
+outstanding speculative reads to join. The continuation owns its cleanup
+across mapping and every successful pull. End, expected error, checked
+failure, cooperative stop, and dropping the continuation all release it.
+`parMap` callbacks cannot capture or operate on streams, even pure ones.
+Collect a bounded prefix before running parallel work on its strict items.
 
 ## Error boundaries
 
@@ -169,8 +179,11 @@ common-subexpression eliminate reads or reorder them around failures.
 The scalar interpreter implements ordered `map` on strict sequences and
 vectors. Callback construction runs before iteration; invocation bodies
 are separate regions in the plan and preflight checks their possible host
-operations. The `Stream a e` producer interface described above remains
-proposed.
+operations. `unfoldStream` and `mapStream` also use separate callback
+regions, but construction does not select them. Source effect summaries
+transfer their possible host effects to `takeUpTo`; cancellation alone
+does not invoke a callback. Provider preflight remains conservative and
+checks the host capabilities of linked callback regions before execution.
 
 The current provider-backed scalar interpreter lowers strict steps and
 inlined calls into success-dependent chains. Lazy regions get independent
@@ -380,9 +393,11 @@ Zero bytes and end of file return empty `Bytes`; a negative count is a
 checked precondition failure. The callback returns `Result T IOError`.
 The loan may be used for repeated reads or passed to statically resolved
 helpers in the scope. It cannot be moved into a value, stored in an
-aggregate, or embedded in an escaping closure. A borrowed stream would
-likewise be ineligible as a callback result; there is no stream-producing
-operation on the file loan yet. The interpreter requires a scoped-file
+aggregate, or captured by a stream callback. `std.fs.streamFile` instead
+starts with a path and a positive chunk size. During a bounded collection,
+the moved continuation owns the file from its first pull until end, the
+requested bound, or failure. Cleanup uses the same join-then-release
+protocol as `withFile`. The interpreter requires a scoped-file
 provider and the existing exact-key read grants. Both the virtual and
 directory providers support scoped reads.
 `withFile` accepts either a text key or an exact native `Path`. A `parMap`

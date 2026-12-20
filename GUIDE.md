@@ -794,7 +794,9 @@ returning numeric/Boolean products and nominal variants with supported payloads.
 They preserve the order of checked operations and evaluate only the selected
 `match` arm. See the [nullary entry example](tests/fixtures/application/nullary-main.tes).
 Function values are resolved while lowering the graph; they
-aren't runtime inputs, outputs, or conditional results.
+aren't runtime inputs, outputs, or conditional results. Scoped resource borrows
+from [`withFile`](#native-paths-process-inputs-and-standard-streams) are
+available to lexical callbacks in the provider-backed interpreter.
 
 An unannotated pure scalar helper can specialize independently at each
 call. `tessera type` checks its [numeric and equality constraints](TYPES.md#generic-helpers-and-local-values)
@@ -1230,6 +1232,15 @@ coverage does not include individual expressions or branch arms, dependency
 bodies, generated code, or provider-backed and device runs. A coverage gate
 does not establish any proof claim.
 
+For public integer fixtures, `tessera coverage --suggest PROGRAM --public-inputs`
+accepts repeatable `--input FILE` baseline cases and optional `--json`. It
+looks for unobserved `take` boundaries on the reference graph, executes
+candidates, and tries shorter inputs while preserving newly observed hits and
+the outcome class. With `examples/day1.tes` and baseline files containing
+`1 1 2` and `1 2 3`, it proposes `1 2 3 4`. Each proposal is an input for
+review; the command writes no fixtures. Remaining gaps may be unreachable or
+outside the bounded search.
+
 ## Browse a public interface
 
 `tessera exports PATH [--json] [--expanded]` lists the entry module's public
@@ -1491,7 +1502,9 @@ If several calls fail, it reports the callback failure for the earliest
 item. A callback with a possible effect such as `fs.read` is rejected,
 even when a captured flag would skip the read. Values captured before
 the call are evaluated once in the usual source order. Use `map` if
-the callback itself has effects.
+the callback itself has effects. Parallel callbacks cannot capture or
+operate on a stream. Use `takeUpTo` first to obtain a strict sequence
+for parallel processing.
 
 `parSum(items)` and `items → parSum` accept `Seq Int` or a scalar
 interpreter vector such as `Vec Int _`. The empty sum is `0`. Each
@@ -1534,6 +1547,13 @@ first checked failure. `tessera plan PATH --explain` shows the ordered
 callback region and its possible host operations. An empty input still
 evaluates the callback expression, but invokes no callback. Mapping runs
 on the interpreter, with no automatic parallel lifting.
+
+For [single-use streams](TYPES.md#single-use-streams), `effects` reports
+known producer effects separately as `Latent stream effects`. A function
+that constructs a producer can be pure even when its callback reads files.
+The `takeUpTo` consumer includes the callback's possible effects in its
+inferred set, even when a particular run requests zero items. `cancelStream`
+releases the continuation without invoking it.
 
 ```tessera
 use std.fs (readText)
@@ -1654,13 +1674,21 @@ after a body failure, `run --json` keeps the primary failure and reports
 the additional failures in the ordered `cleanup` array. A release error
 after an otherwise successful callback becomes the result error.
 
+Use `fs.streamFile(chunkSize, path)` when the stream should own the cursor
+instead. The chunk size must be positive, and `path` can be an exact native
+`Path` or a `String`. The stream opens the file on its first pull and yields
+byte chunks until EOF. For example, `path → fs.streamFile(80) → takeUpTo(2)`
+reads at most two chunks, then joins pending work and releases before
+returning. A zero bound or `cancelStream` before collection does not open
+the file. A stream callback cannot capture a cursor borrowed from `withFile`.
+
 ### Bind read access on the CLI
 
 On `run` or `inspect`, choose a root with `--fs-root=DIR` and grant each
 file separately with `--read=NAME`. Names are exact native paths relative
 to the root. The root alone allows no reads. Without a root there is no
-filesystem provider; these options enable whole-file and scoped reads,
-but never writes or renames. The file-to-text example reads at most 64 KiB.
+filesystem provider; these options enable whole-file, scoped and stream
+reads, but never writes or renames. The file-to-text example reads at most 64 KiB.
 
 ```sh
 tessera run examples/std-file-to-text.tes --args --stdout \
@@ -1960,6 +1988,23 @@ and `--schedule`. Schedules are explicit harness actions in this
 synchronous interpreter; they do not explore concurrent task interleavings.
 Reports include the source identity, model versions, budgets and exact
 coordinates. JSON also includes completed effect and process transitions.
+Fault coverage reports how often each declared fault was armed and how often
+it actually fired. A denied or unreached request gives no activation credit.
+After a fault, the report records any later successful dispatch of the same
+operation on the same resource, and separately any later process restart,
+with their event and task identifiers. These observations do not establish
+state preservation; use scenario assertions for that.
+
+Add `--suggest-faults` to explore review-only proposals. It tries unselected
+optional faults and generates supported fault rules for operations reached in
+the baseline. Each proposal identifies its seed, schedule and fault mask,
+any new selector to add, the observed fault and any recovery hits, and the
+scenario verdict. It re-executes reduced fault masks to remove optional
+faults where the verdict and new hits survive. The search is bounded to 256
+extra executions per case and writes no fixtures. Review the proposed rule
+and verdict before changing scenario source. These trials do not affect the
+command's exit status.
+
 Exit status is 0 for passing trials, 1 for a failure, and 2 if there were
 only passing and budget-limited trials with at least one inconclusive result.
 

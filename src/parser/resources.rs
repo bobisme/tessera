@@ -1,5 +1,9 @@
 use super::{Actual, Operand, Parser, Product};
-use crate::{SourceSpan, composite::scalars::ScalarOp, modules::HostOp};
+use crate::{
+    SourceSpan,
+    composite::scalars::{ScalarOp, StreamOp},
+    modules::HostOp,
+};
 
 impl<'a> Parser<'a> {
     pub(super) fn scoped_file_call(
@@ -10,6 +14,12 @@ impl<'a> Parser<'a> {
         start: usize,
     ) -> Result<Operand, String> {
         match op {
+            HostOp::StreamFile => {
+                let [(count, _), (path, _)] = args.try_into().expect("checked streamFile arity");
+                let count = self.scalar_value(count, &site)?.slot(site.line)?;
+                let path = self.scalar_value(path, &site)?;
+                self.scalar(path, ScalarOp::Stream(StreamOp::File { count }), site)
+            }
             HostOp::WithFile => {
                 let [(path, _), (mode, mode_site), (callback, callback_site)] =
                     args.try_into().expect("checked withFile arity");

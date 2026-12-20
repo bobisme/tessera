@@ -353,8 +353,33 @@ integer execution. Dropped trace events leave the direct counters intact. Call
 carry `lower_bound: true`. Saturating counters also set `overflow`. Coverage
 currently does not report independent helper invocations: inlining and
 shared slots lack runtime call boundaries. Array and generated/native
-paths and loop iterations have no coverage here. No branch arms are
+paths and loop iterations have no coverage in the integer collector. No branch arms are
 removed based on guessed reachability, including literal guards.
+
+`ArrayCoverage::new` binds metadata coverage to one typed CPU interpreter
+plan, dispatch mode and precision. Run it with the same payload and dimensions
+as `run_array_observed`. Its counters use the actual dispatcher independently
+of bounded timings. Zero-work paths, one-term kernels and one-invocation maps,
+failed dimension guards, incompatible products, non-tile-sized integer dense
+products and checked accumulation overflow count only with runtime evidence.
+An empty path does not count any processed elements. A bounds failure at
+input binding does not cover a later shape guard. Arithmetic-bound fallback
+does not establish overflow. If a dense reduction replays a checked path to
+identify the first failure, each selected path gets one hit and the physical
+site gets one attempt. Alternatives are listed as observed without a coverage
+percentage. A map's stacked result owns its interval. Individual fused
+operations, callback sites and exact loop iteration counts have no independent
+counts. Generated CPU and device execution are outside this collector.
+
+Native simulation lists the exact explored seed, mask and schedule with
+modeled fault coverage. Arming a selector and observing it fire are separate.
+Match its task, operation, occurrence and modeled error against a dispatched
+transition before recording activation. Record subsequent successful dispatch
+of the same operation and resource separately from a process restart. Neither
+implies that a scenario's recovery assertions passed. Bounded suggestions
+re-run proposed faults in fresh virtual worlds and keep only witnessed new
+hits. These proposals stay outside the baseline and require review before
+becoming fixtures.
 
 Freeze an inventory from the selected entry, source revision and target
 before running. Report eligible counts, exclusions with reasons and unknowns.

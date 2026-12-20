@@ -238,11 +238,21 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
     ) -> Result<Scalar, Exit> {
         let inputs = run.inputs;
-        let values = &run.values;
+        // Even unrelated live continuations must stay in the parent evaluator.
+        // Admission has already ruled out stream accesses in the worker body.
+        let values: Vec<_> = run
+            .values
+            .iter()
+            .zip(&self.slots)
+            .map(|(value, kind)| (!kind.has_stream()).then_some(value))
+            .collect();
         let chunks = crate::parallel::Workers::available().map_chunks(items, |_, chunk| {
             let mut worker = Evaluation {
                 inputs,
-                values: values.clone(),
+                values: values
+                    .iter()
+                    .map(|value| value.map_or(Scalar::Unit, Scalar::clone))
+                    .collect(),
                 warnings: Vec::new(),
                 output: None,
                 provider: None,

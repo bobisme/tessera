@@ -7,12 +7,19 @@ use crate::{ExecutionFailure, FailureClass, Graph, Op, RunOutput, Value};
 use serde::Serialize;
 use std::{cmp::Ordering, collections::BTreeMap};
 
+mod array;
+pub(crate) use array::ArrayInventory;
+pub use array::{
+    ArrayCoverage, ArrayCoverageReport, ArrayCoverageSite, ArrayVariant, BoundaryCase,
+};
 mod scalar;
+mod suggest;
 pub use scalar::{
     Arm, Branch, BranchKind, Condition, Expression, OrderedScalarCoverage, ResultVariants,
     ScalarCoverage, ScalarReport,
 };
 pub(crate) use scalar::{ScalarEvent, StepShape};
+pub use suggest::{InputSuggestion, InputSuggestions, TakeLength, TakeTarget, suggest_inputs};
 
 #[derive(Default, Debug, Serialize)]
 pub struct Counts {

@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 /// Site identifiers are local to one lowered CPU array plan.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ArraySite {
     Bind,
     Input(usize),

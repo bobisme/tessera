@@ -7,7 +7,12 @@ use crate::modules::Project;
 use serde_json::Value;
 use std::path::Path;
 
+mod fault_coverage;
 mod parse;
+pub use fault_coverage::{
+    FaultCoverage, FaultHit, FaultObservation, FaultProposal, FaultSuggestions, FaultWitness,
+    RecoveryEvidence,
+};
 
 const DEFAULT_BUDGETS: Budgets = Budgets {
     fuel: 100_000,
@@ -49,6 +54,9 @@ pub struct CaseReport {
     pub models: BTreeSet<ProviderVersion>,
     pub budgets: Budgets,
     pub trials: Vec<Trial>,
+    pub fault_coverage: Vec<FaultCoverage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fault_suggestions: Option<FaultSuggestions>,
 }
 
 #[derive(Serialize)]
@@ -61,11 +69,12 @@ pub struct Trial {
     pub events: usize,
     pub tick: u64,
     pub transitions: Vec<Transition>,
+    pub armed_faults: Vec<FaultObservation>,
     #[serde(flatten)]
     pub outcome: Verdict,
 }
 
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Verdict {
     Passed,
@@ -257,6 +266,24 @@ pub fn list(path: &Path) -> Result<Vec<String>, String> {
 /// Parse all scenarios and compile the selected application once before
 /// running any trial. No file outside the virtual world is used at runtime.
 pub fn run(path: &Path, only: Option<&str>, exploration: Exploration) -> Result<Report, String> {
+    run_cases(path, only, exploration, false)
+}
+
+/// Execute the baseline and bounded, review-only trials in fresh virtual worlds.
+pub fn run_with_fault_suggestions(
+    path: &Path,
+    only: Option<&str>,
+    exploration: Exploration,
+) -> Result<Report, String> {
+    run_cases(path, only, exploration, true)
+}
+
+fn run_cases(
+    path: &Path,
+    only: Option<&str>,
+    exploration: Exploration,
+    suggest_faults: bool,
+) -> Result<Report, String> {
     let (project, mut cases) = load(path)?;
     if let Some(name) = only {
         cases.retain(|case| case.name == name);
@@ -273,7 +300,7 @@ pub fn run(path: &Path, only: Option<&str>, exploration: Exploration) -> Result<
     let cases = cases
         .into_iter()
         .zip(coordinates)
-        .map(|(case, coordinates)| case.explore(&plan, coordinates))
+        .map(|(case, coordinates)| case.explore(&plan, coordinates, suggest_faults))
         .collect();
     Ok(Report {
         schema: 1,
@@ -295,41 +322,77 @@ fn load(path: &Path) -> Result<(Project, Vec<Case>), String> {
 }
 
 impl Case {
-    fn explore(self, plan: &OrderedPlan<'_>, coordinates: Coordinates) -> CaseReport {
+    fn explore(
+        self,
+        plan: &OrderedPlan<'_>,
+        coordinates: Coordinates,
+        suggest_faults: bool,
+    ) -> CaseReport {
         let mut trials = Vec::new();
         for seed in coordinates.seeds {
             for &fault_mask in &coordinates.faults {
                 for &schedule in &coordinates.schedules {
-                    let mut config = self.config.clone();
-                    config.seed = seed;
-                    let mut world = World::new(config);
-                    let result =
-                        self.exercise(plan, &mut world, fault_mask, &self.schedules[schedule]);
-                    let outcome = match result {
-                        Ok(()) => Verdict::Passed,
-                        Err(Stop::Failed(failure)) => Verdict::Failed { failure },
-                        Err(Stop::Inconclusive(limit)) => Verdict::Inconclusive { limit },
-                    };
-                    trials.push(Trial {
-                        seed,
-                        fault_mask,
-                        schedule,
-                        schedule_name: self.schedules[schedule].name.clone(),
-                        fuel: world.fuel,
-                        events: world.events,
-                        tick: world.now(),
-                        transitions: world.transitions,
-                        outcome,
-                    });
+                    trials.push(self.run_trial(plan, seed, fault_mask, schedule, None));
                 }
             }
         }
+        let fault_coverage = fault_coverage::summarize(&self.faults, &trials);
+        let fault_suggestions =
+            suggest_faults.then(|| fault_coverage::suggest(&self, plan, &trials));
         CaseReport {
             name: self.name,
             line: self.line,
             models: self.config.providers,
             budgets: self.config.budgets,
             trials,
+            fault_coverage,
+            fault_suggestions,
+        }
+    }
+
+    fn run_trial(
+        &self,
+        plan: &OrderedPlan<'_>,
+        seed: u64,
+        fault_mask: u64,
+        schedule: usize,
+        added: Option<&FaultRule>,
+    ) -> Trial {
+        let mut config = self.config.clone();
+        config.seed = seed;
+        let mut world = World::new(config);
+        let rules = self
+            .faults
+            .iter()
+            .filter(|fault| {
+                fault
+                    .optional_bit
+                    .is_none_or(|bit| fault_mask & (1 << bit) != 0)
+            })
+            .map(|fault| &fault.rule)
+            .chain(added);
+        let (outcome, armed_faults) = match world.arm_faults(rules.clone().cloned()) {
+            Ok(()) => {
+                let result = self.exercise(plan, &mut world, &self.schedules[schedule]);
+                (result, fault_coverage::observe(rules, &world.transitions))
+            }
+            Err(stop) => (Err(stop), Vec::new()),
+        };
+        Trial {
+            seed,
+            fault_mask,
+            schedule,
+            schedule_name: self.schedules[schedule].name.clone(),
+            fuel: world.fuel,
+            events: world.events,
+            tick: world.now(),
+            transitions: world.transitions,
+            armed_faults,
+            outcome: match outcome {
+                Ok(()) => Verdict::Passed,
+                Err(Stop::Failed(failure)) => Verdict::Failed { failure },
+                Err(Stop::Inconclusive(limit)) => Verdict::Inconclusive { limit },
+            },
         }
     }
 
@@ -337,15 +400,8 @@ impl Case {
         &self,
         plan: &OrderedPlan<'_>,
         world: &mut World,
-        mask: u64,
         schedule: &Schedule,
     ) -> Outcome<()> {
-        world.arm_faults(
-            self.faults
-                .iter()
-                .filter(|fault| fault.optional_bit.is_none_or(|bit| mask & (1 << bit) != 0))
-                .map(|fault| fault.rule.clone()),
-        )?;
         for invariant in &self.invariants {
             let invariant = invariant.clone();
             world.register_invariant(
@@ -368,7 +424,7 @@ impl Case {
         for action in &schedule.actions {
             match action {
                 Action::Entry { binding, args } => {
-                    let result = world.with_entry([&self.grants; 3], |bindings| {
+                    let result = world.with_entry([&self.grants; 3], None, |bindings| {
                         plan.run_simulation(args, bindings)
                     })?;
                     results.insert(binding.as_str(), result);

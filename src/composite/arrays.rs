@@ -3,9 +3,10 @@
 use super::*;
 use crate::array_view::{self, LIMIT};
 use crate::observe::arrays::{
-    ArrayFallback, ArrayGuard, ArrayInput, ArrayPath, ArrayPrecision, ArrayRecorder, ArraySite,
-    RecordArray, SelectPath,
+    ArrayBoundary, ArrayFallback, ArrayGuard, ArrayInput, ArrayPath, ArrayPrecision, ArrayRecorder,
+    ArraySite, RecordArray, SelectPath,
 };
+use crate::observe::coverage::{ArrayInventory, BoundaryCase};
 use crate::{ExecutionFailure, FailureClass, SourceSpan, parser::ArrayCallEvent};
 use stages::Stage;
 include!("arrays/runtime.rs");
@@ -181,7 +182,7 @@ impl Step {
         }
     }
 
-    fn operation(&self) -> &str {
+    fn operation(&self) -> &'static str {
         match self.op {
             Argument(_) => "input",
             Literal(_) | IntLiteral(_) => "literal",
@@ -2291,6 +2292,16 @@ impl Program {
         recorder: &mut ArrayRecorder,
     ) -> Result<String, ExecutionFailure> {
         recorder.reset();
+        self.run_array_recorded(input, dims, mode, recorder)
+    }
+
+    pub(crate) fn run_array_recorded(
+        &self,
+        input: ArrayInput<'_>,
+        dims: &str,
+        mode: crate::observe::Mode,
+        recorder: &mut impl RecordArray,
+    ) -> Result<String, ExecutionFailure> {
         let plan = self.arrays.as_ref().ok_or("expected CPU array plan")?;
         let fast = mode == crate::observe::Mode::Optimized;
         match input {
@@ -2298,6 +2309,75 @@ impl Program {
             ArrayInput::F32(xs) => plan.evaluate_recorded(xs, dims, fast, false, recorder),
             ArrayInput::F64(xs) => plan.evaluate_recorded(xs, dims, fast, false, recorder),
         }
+    }
+
+    pub(crate) fn array_coverage_inventory(
+        &self,
+        mode: crate::observe::Mode,
+    ) -> Result<(ArrayPrecision, ArrayInventory), String> {
+        use BoundaryCase::{Empty, Incompatible, Overflow, Singleton, Unaligned};
+        let plan = self.arrays.as_ref().ok_or("expected CPU array plan")?;
+        let precision = plan.precision();
+        let mut inventory = ArrayInventory::default();
+        inventory.add(ArraySite::Bind, "bind", &[], None);
+        inventory.add(ArraySite::Input(0), "input", &[], None);
+        let mut map_end = None;
+        for (index, step) in plan.execution_boundaries() {
+            let mapped = map_end.is_some_and(|end| index <= end);
+            let exclusion = mapped.then_some("Inside a map interval; no independent counter.");
+            if let Some(checks) = plan.guards.get(&index) {
+                for guard in 0..checks.len() {
+                    let cases: &[_] = if mapped { &[] } else { &[Incompatible] };
+                    inventory.add(
+                        ArraySite::Guard(index, guard),
+                        "shape guard",
+                        cases,
+                        exclusion,
+                    );
+                }
+            }
+            let Some(step) = step else { break };
+            let site = match step.op {
+                Argument(i) => ArraySite::Input(i),
+                _ => ArraySite::Step(index + 1),
+            };
+            if let Some(end) = map_end {
+                if index == end {
+                    inventory.add(site, "map result", &[Empty, Singleton], None);
+                    map_end = None;
+                } else {
+                    inventory.add(site, step.operation(), &[], exclusion);
+                }
+                continue;
+            }
+            let cases: &[_] = match step.op {
+                MapInput { end, .. } => {
+                    map_end = Some(end);
+                    inventory.add(
+                        site,
+                        step.operation(),
+                        &[],
+                        Some("The stacked map result owns the only physical interval."),
+                    );
+                    continue;
+                }
+                _ if mode == crate::observe::Mode::Optimized && step.shared_forward.is_some() => {
+                    &[]
+                }
+                Sum | Reduce(_) | Contract(..) => &[Empty, Singleton, Overflow],
+                Matmul(_)
+                    if mode == crate::observe::Mode::Optimized
+                        && precision == ArrayPrecision::Int64 =>
+                {
+                    &[Empty, Singleton, Incompatible, Unaligned, Overflow]
+                }
+                Matmul(_) => &[Empty, Singleton, Incompatible, Overflow],
+                Attention(..) | Normalize(..) => &[Empty],
+                _ => &[],
+            };
+            inventory.add(site, step.operation(), cases, None);
+        }
+        Ok((precision, inventory))
     }
     pub fn reference_dims(&self, xs: &[i64], dims: &str) -> Result<String, String> {
         self.arrays

@@ -10,6 +10,9 @@ pub readUpTo(count, file) ← ?
 ## Read the whole file at a Path or String key as bytes, failing if it exceeds the limit.
 pub readBytes(path, limit) ← ?
 
+## Produce owned byte chunks, opening the file only when first pulled.
+pub streamFile(count, path) ← ?
+
 ## Write UTF-8 text to a file. Requires a filesystem provider.
 pub writeText(path, text) ← ?
 

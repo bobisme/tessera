@@ -1,0 +1,19 @@
+use std.fs (tryWriteText)
+
+main(path, text) : String × String → Result Unit IOError ← tryWriteText(path, text)
+
+sim "retry after restart"
+  seed 17
+  setup
+    sim.model("text-files/1")
+    sim.model("process/1")
+    sim.grantWrite("out")
+  fault
+    optional next writeText("out") fails Unavailable
+    optional at 2 writeText("out") fails Unavailable
+  run
+    first ← main("out", "initial")
+    sim.restart()
+    retry ← main("out", "recovered")
+  expect
+    sim.file("out") = "recovered"

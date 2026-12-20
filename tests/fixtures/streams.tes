@@ -1,0 +1,21 @@
+use std.fs (tryReadText)
+
+readNext(paths, i) ←
+  if i < length(paths) then Ok(Some((tryReadText(paths[i])?, i + 1))) else Ok(None)
+
+producer(paths) ← unfoldStream(readNext(paths), 0)
+
+pub readFirst(n, paths) : Int × Seq String → Result (Seq String) IOError ←
+  producer(paths) → takeUpTo(n)
+
+pub abandon(paths)
+  : Seq String
+  → Unit
+  effects
+  ← producer(paths) → cancelStream
+
+mappedRead(prefix, path) ←
+  Ok(length(prefix) + length(tryReadText(path)?))
+
+pub mapFirst(n, paths) : Int × Seq String → Result (Seq Int) IOError ←
+  paths → streamFrom → mapStream(mappedRead(tryReadText("a")?)) → takeUpTo(n)

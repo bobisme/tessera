@@ -9,6 +9,7 @@ use tessera::{
 
 const HEADER: &str = include_str!("fixtures/resources/header.tes");
 const NESTED: &str = include_str!("fixtures/resources/nested.tes");
+const STREAM: &str = include_str!("fixtures/resources/stream.tes");
 const SINGLE: &str = "\
 use std.fs as fs
 main(path) : String → Result Bytes IOError ←
@@ -59,9 +60,13 @@ fn file_loans_cannot_move_into_values_or_escape_as_data() {
         "Ok(map(_item ↦ serializeSorted(file), [1, 2]))",
         "Ok(iterate(_state ↦ file, 2, 0))",
         "tryFold((_state, _item) ↦ Ok(file), 0, [1, 2])",
+        "takeUpTo(1, mapStream(n ↦ fs.readUpTo(n, file), streamFrom([1])))",
+        "takeUpTo(1, unfoldStream(step(file), 0))",
+        "cancelStream(fs.streamFile(1, file)) → Ok",
     ] {
         let source = format!(
-            "use std.fs as fs\nmain(path) : String → Result Bytes IOError ←
+            "use std.fs as fs\nstep(file, i) ← Ok(Some((fs.readUpTo(1, file)?, i + 1)))\n\
+main(path) : String → Result Bytes IOError ←
   fs.withFile(path, ReadOnly, file ↦ {body})"
         );
         let (_dir, entry) = fixture(&source);
@@ -322,6 +327,136 @@ fn run_script(
         .map(|(output, _)| output);
     let events = std::mem::take(&mut state.borrow_mut().events);
     (outcome, events, entry)
+}
+
+#[test]
+fn owned_file_streams_acquire_only_on_pull_and_release_after_a_partial_read() {
+    let (_dir, entry) = fixture(STREAM);
+    let project = Project::load(&entry).unwrap();
+    let summary = |definition: &str| {
+        project
+            .effects(&tessera::modules::Target {
+                module: entry.clone(),
+                definition: Some(definition.into()),
+            })
+            .unwrap()
+    };
+    assert!(summary("chunks").inferred.is_empty());
+    assert!(summary("chunks").latent_stream_effects.contains("fs.read"));
+    assert!(summary("readPrefix").inferred.contains("fs.read"));
+    assert!(summary("abandon").inferred.is_empty());
+
+    for (name, raw, output, events) in [
+        ("abandon", r#"["outer"]"#, "⟨result: ()⟩", &[][..]),
+        ("readPrefix", r#"[0,"outer"]"#, "⟨result: Ok([])⟩", &[][..]),
+        (
+            "readPrefix",
+            r#"[1,"outer"]"#,
+            "⟨result: Ok([[7]])⟩",
+            &[
+                "outer:open",
+                "outer:read",
+                "outer:complete",
+                "outer:join",
+                "outer:release",
+            ][..],
+        ),
+    ] {
+        let linked = project.link_entry(Some(name), false).unwrap();
+        let plan = linked.ordered_plan().unwrap().unwrap();
+        let grants = EffectGrants::default().read("outer");
+        for reference in [false, true] {
+            let state = Rc::new(RefCell::new(State::default()));
+            let mut provider = ScriptedProvider(state.clone());
+            let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+            let (value, _) = if reference {
+                plan.reference(raw, false, &mut bindings)
+            } else {
+                plan.run(raw, false, &mut bindings)
+            }
+            .unwrap();
+            assert_eq!(value, output);
+            assert_eq!(state.borrow().events, events);
+        }
+    }
+
+    let linked = project.link_entry(Some("readPrefix"), false).unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().read("outer");
+    let mut provider = VirtualProvider::default().with_file("outer", "ab");
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+    assert_eq!(
+        plan.run(r#"[5,"outer"]"#, false, &mut bindings).unwrap().0,
+        "⟨result: Ok([[97], [98]])⟩"
+    );
+}
+
+#[test]
+fn owned_file_stream_cleanup_on_cancellation_and_mapper_failure_preserves_primary() {
+    for (callback, cancelled, operation) in [
+        ("bytes ↦ Ok(bytes)", true, "cancel"),
+        ("fail", false, "quotient"),
+    ] {
+        let source = format!(
+            "use std.fs as fs\nuse std.io (printOrFail)\n\
+             fail(_bytes) ←\n  _ ← printOrFail(\"mapping\")\n  Ok(quotient(1, 0))\n\
+             main(path) : String → Result (Seq {}) IOError ←\n  \
+             path → fs.streamFile(1) → mapStream({callback}) → takeUpTo(2)",
+            if cancelled { "Bytes" } else { "Int" },
+        );
+        let (result, events, _) = run_script(
+            &source,
+            Script {
+                cancel_after_read: cancelled.then_some("outer"),
+                fail_join: true,
+                fail_release: true,
+                ..Script::default()
+            },
+        );
+        let error = result.unwrap_err();
+        assert_eq!(error.operation.as_deref(), Some(operation));
+        assert_eq!(
+            error
+                .cleanup()
+                .iter()
+                .map(|error| error.operation.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["streamFile.join", "streamFile.release"],
+        );
+        let mut expected = vec!["outer:open", "outer:read"];
+        if !cancelled {
+            expected.push("printed:mapping");
+        }
+        expected.extend(["outer:complete", "outer:join", "outer:release"]);
+        assert_eq!(events, expected);
+    }
+}
+
+#[test]
+fn owned_file_stream_preserves_the_modeled_read_failure_and_cleanup() {
+    let source = "\
+use std.fs as fs
+main(path) : String → Result (Seq Bytes) IOError ←
+  path → fs.streamFile(1) → takeUpTo(1)
+";
+    let (result, events, _) = run_script(
+        source,
+        Script {
+            fail_read: Some("outer"),
+            fail_release: true,
+            ..Script::default()
+        },
+    );
+    let error = result.unwrap_err();
+    assert_eq!(error.operation.as_deref(), Some("streamFile.read"));
+    assert_eq!(
+        error.cleanup()[0].operation.as_deref(),
+        Some("streamFile.release")
+    );
+    assert_eq!(
+        events,
+        ["outer:open", "outer:read", "outer:join", "outer:release"]
+    );
 }
 
 #[test]

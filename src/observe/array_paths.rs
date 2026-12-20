@@ -40,10 +40,19 @@ pub enum ArrayFallback {
     ArithmeticBound,
     SimdRequirements,
     UnsupportedPrecision,
+    CheckedReplay,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum ArrayBoundary {
+    Singleton,
+    Unaligned,
 }
 
 pub(crate) trait SelectPath {
     fn select(&mut self, path: ArrayPath, fallback: Option<ArrayFallback>);
+    #[inline(always)]
+    fn boundary(&mut self, _: ArrayBoundary) {}
 }
 
 impl SelectPath for () {

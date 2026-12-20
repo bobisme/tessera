@@ -216,6 +216,79 @@ chunks(cursor) ←
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn file_stream_cli_preserves_native_paths_and_requires_exact_read_grants() {
+    use std::{ffi::OsStr, fs, os::unix::ffi::OsStrExt, os::unix::fs::symlink};
+
+    let Some(root) = host_root() else { return };
+    let files = root.path().join("files");
+    fs::create_dir(&files).unwrap();
+    let native = OsStr::from_bytes(b"data-\xff");
+    let grant = OsStr::from_bytes(b"--read=data-\xff");
+    fs::write(files.join(native), [255, 1, 2, 3, 4]).unwrap();
+    fs::write(files.join("data-�"), b"other").unwrap();
+    symlink(native, files.join("alias")).unwrap();
+
+    let program = root.path().join("stream.tes");
+    fs::write(
+        &program,
+        r#"use std.cli (args)
+use std.fs (streamFile)
+use std.path (fromNative)
+
+main() : () → Result (Seq Bytes) IOError ←
+  argv ← args()?
+  fromNative(argv[0]) → streamFile(2) → takeUpTo(2)
+"#,
+    )
+    .unwrap();
+    let launch = |root: bool, grant: Option<&OsStr>, path: &OsStr| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        cmd.arg("run")
+            .arg(&program)
+            .args(["--args", "--json"])
+            .stdin(Stdio::null());
+        if root {
+            cmd.arg(fs_root(&files));
+        }
+        cmd.args(grant).arg("--").arg(path).output().unwrap()
+    };
+    let output = launch(true, Some(grant), native);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        "⟨result: Ok([[255, 1], [2, 3]])⟩\n".as_bytes()
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+
+    for (grant, path) in [
+        (None, native),
+        (Some(OsStr::new("--read=data-�")), native),
+        (Some(OsStr::new("--read=alias")), OsStr::new("alias")),
+    ] {
+        let error = failure(&launch(true, grant, path));
+        assert_eq!(error["operation"], "streamFile.acquire");
+        assert!(
+            error["message"].as_str().unwrap().contains("Denied"),
+            "{error}"
+        );
+    }
+    let error = failure(&launch(false, None, native));
+    assert_eq!(error["class"], "missing_provider");
+    assert_eq!(error["operation"], "fs.readFile");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(&program)
+        .arg("-o")
+        .arg(root.path().join("stream"))
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(failure(&output)["class"], "unsupported_target");
+}
+
 const WORD_COUNT: &str = "std-word-count-cli.tes";
 
 fn word_count_cases() -> [(String, Result<String, &'static str>); 7] {

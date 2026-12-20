@@ -6,6 +6,7 @@ mod migration_cli;
 mod native_tests;
 mod plan_test_cli;
 mod random_cli;
+mod replay_cli;
 mod restricted;
 mod roundtrip_cli;
 mod service;
@@ -1448,6 +1449,9 @@ fn execute(
         trace_cli::EXPORT_USAGE,
         trace_cli::LAST_USAGE,
         trace_cli::EXPLAIN_USAGE,
+        replay_cli::USAGE,
+        replay_cli::CHECK_USAGE,
+        replay_cli::RECORD_USAGE,
     ]
     .join("\n       ");
     let usage = help.as_str();
@@ -2148,6 +2152,7 @@ fn main() -> ExitCode {
         Some("test") => native_tests::run(&args[1..]),
         Some("sim") => simulation_cli::run(&args[1..]),
         Some("coverage") => coverage_cli::run(&args[1..], true),
+        Some("replay") => replay_cli::run(&args[1..]),
         Some("migrate") => migration_cli::run(&args[1..]).map(|()| ExitCode::SUCCESS),
         Some("abi") => match &args[1..] {
             [command] if command == "header" => tessera::abi::header()

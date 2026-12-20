@@ -29,7 +29,7 @@ impl Kind {
             Self::Seq(el) | Self::Secret(el) | Self::Option(el) | Self::Transition(el) => {
                 el.check_table_keys()
             }
-            Self::Result(ok, err) => {
+            Self::Result(ok, err) | Self::Stream(ok, err) => {
                 ok.check_table_keys()?;
                 err.check_table_keys()
             }

@@ -724,7 +724,12 @@ fn linked_extra_argument_points_to_the_original_byte() {
     let entry = dir.path().join("main.tes");
     let body = "main(x) : Int → Int ← add(x, x, x)";
     fs::write(&entry, format!("add(a,b) ← a + b\n{body}\n")).unwrap();
-    let output = cli(dir.path(), &["run", "main.tes"], "1");
+    // The program fails before reading stdin; feeding a pipe races that failure.
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(dir.path())
+        .args(["run", "main.tes"])
+        .output()
+        .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     let column = body.rfind('x').unwrap() + 1;

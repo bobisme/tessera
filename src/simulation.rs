@@ -24,6 +24,7 @@ use crate::{
     },
     observe::effects::{Attempts, Clock, EffectTrace, Kind},
     random::{Distribution, Key, RandomError, SimulationStreams, VirtualSeedProvider},
+    replay::{Channel, Observation, Request},
 };
 
 pub mod native;
@@ -183,12 +184,13 @@ pub enum Operation {
 }
 
 /// Override one admitted I/O request with an expected operation error.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FaultRule {
     pub task: TaskId,
     pub operation: Operation,
     /// One-based among requests for this operation and task since arming.
     pub occurrence: NonZeroUsize,
+    #[serde(serialize_with = "serialize_io_error")]
     pub error: IoError,
 }
 
@@ -580,7 +582,7 @@ impl World {
         apply: impl FnOnce(&mut World) -> Result<T, ProviderError>,
     ) -> Outcome<Result<T, IoError>> {
         let task = self.task;
-        let result = WorldProvider(self, task).dispatch_io(operation, None, apply);
+        let result = WorldProvider(self, task, None).dispatch_io(operation, None, apply);
         self.check_running()?;
         match result {
             Ok(value) => Ok(Ok(value)),
@@ -598,7 +600,18 @@ impl World {
         package: &EffectGrants,
         delegated: &EffectGrants,
     ) -> Outcome<(String, Vec<String>)> {
-        self.with_entry([operator, package, delegated], |bindings| {
+        self.run_with_channel(plan, raw, inspect, [operator, package, delegated], None)
+    }
+
+    pub(crate) fn run_with_channel(
+        &mut self,
+        plan: &OrderedPlan<'_>,
+        raw: &str,
+        inspect: bool,
+        grants: [&EffectGrants; 3],
+        channel: Option<&mut dyn Channel>,
+    ) -> Outcome<(String, Vec<String>)> {
+        self.with_entry(grants, channel, |bindings| {
             plan.run_entry(raw, inspect, bindings)
         })
     }
@@ -606,13 +619,14 @@ impl World {
     fn with_entry<T>(
         &mut self,
         [operator, package, delegated]: [&EffectGrants; 3],
+        channel: Option<&mut dyn Channel>,
         run: impl FnOnce(&mut EffectBindings<'_>) -> Result<T, ExecutionFailure>,
     ) -> Outcome<T> {
         self.check_running()?;
         let mut trace = self.trace.take();
         let tick = self.tick;
         let task = self.task;
-        let mut provider = WorldProvider(self, task);
+        let mut provider = WorldProvider(self, task, channel);
         let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated);
         if let Some(trace) = &mut trace {
             bindings = bindings.with_trace(trace).at_virtual_tick(tick);
@@ -636,7 +650,7 @@ impl World {
         let mut trace = self.trace.take();
         let tick = self.tick;
         let task = self.task;
-        let mut provider = WorldProvider(self, task);
+        let mut provider = WorldProvider(self, task, None);
         let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated);
         if let Some(trace) = &mut trace {
             bindings = bindings.with_trace(trace).at_virtual_tick(tick);
@@ -703,6 +717,21 @@ impl World {
 
     pub fn wall_now(&self) -> i128 {
         self.wall_at_zero + i128::from(self.tick)
+    }
+
+    pub(crate) fn replay_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "files": self.files.replay_state(),
+            "streams": crate::replay::state_key(&(&self.stdout, &self.stderr, self.stdin.position())),
+            "seed_cursor": self.seed_provider.cursor(),
+            "task": self.task.0,
+            "acknowledgments": self.acknowledgments.iter().map(|ack| (
+                &ack.label, ack.task.0, ack.result.err().map(IoError::code)
+            )).collect::<Vec<_>>(),
+            "wall": self.wall_now(),
+            "events": self.events,
+            "fuel": self.fuel,
+        })
     }
 
     /// Set wall time at the current tick, without moving monotonic time.
@@ -896,16 +925,16 @@ fn choose(key: &Key, index: u64, alternatives: NonZeroU32) -> Outcome<u32> {
 }
 
 /// Dispatch is closed over the world's models. There is no fallback provider.
-struct WorldProvider<'a>(&'a mut World, TaskId);
+struct WorldProvider<'a, 'replay>(&'a mut World, TaskId, Option<&'replay mut dyn Channel>);
 
-impl WorldProvider<'_> {
+impl WorldProvider<'_, '_> {
     fn dispatch_io<T>(
         &mut self,
         operation: Operation,
         attempts: Option<&mut Attempts<'_>>,
         apply: impl FnOnce(&mut World) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
-        let Self(world, task) = self;
+        let Self(world, task, _) = self;
         world.charge_events(1).map_err(interpreter_stop)?;
         let key = (*task, operation);
         let fault = world.faults.get_mut(&key).and_then(|schedule| {
@@ -959,7 +988,7 @@ fn interpreter_stop(stop: Stop) -> ExecutionFailure {
     }
 }
 
-impl EffectProvider for WorldProvider<'_> {
+impl EffectProvider for WorldProvider<'_, '_> {
     fn supports(&self, capability: Capability) -> bool {
         let version = match capability {
             Capability::ReadText | Capability::WriteText | Capability::Rename => {
@@ -997,8 +1026,31 @@ impl EffectProvider for WorldProvider<'_> {
         true
     }
 
+    fn replay_position(&self) -> Option<(u64, u64)> {
+        self.2
+            .as_deref()
+            .filter(|channel| channel.active())
+            .map(|_| (self.1.0, self.0.now()))
+    }
+
+    fn replay_before(&mut self, request: &Request) -> Result<(), ExecutionFailure> {
+        self.2.as_mut().expect("replay channel").before(request)
+    }
+
+    fn replay_after(
+        &mut self,
+        request: Request,
+        outcome: serde_json::Value,
+    ) -> Result<(), ExecutionFailure> {
+        self.2.as_mut().expect("replay channel").after(Observation {
+            request,
+            outcome,
+            state: self.0.replay_state(),
+        })
+    }
+
     fn wall_now(&mut self) -> Result<Timestamp, ProviderError> {
-        let Self(world, task) = self;
+        let Self(world, task, _) = self;
         world.charge_events(1).map_err(interpreter_stop)?;
         let timestamp = i64::try_from(world.wall_now())
             .map(Timestamp::from_unix_nanos)

@@ -1,6 +1,7 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
 use super::IoDiagnostic;
 use super::random::{KeyValue, RandomError};
+use super::streams::Stream;
 use super::table_storage::{Key, Table};
 use super::time_values::{Duration, Instant, Timestamp};
 use crate::crypto::{EntropyError, SecretBytes, SigningKey};
@@ -107,6 +108,7 @@ pub(crate) enum Kind {
     Bottom,
     Option(Arc<Kind>),
     Result(Arc<Kind>, Arc<Kind>),
+    Stream(Arc<Kind>, Arc<Kind>),
     Utf8Error,
     IoError,
     Nominal(Nominal),
@@ -150,6 +152,7 @@ impl Kind {
                 | Self::Bottom
                 | Self::Option(_)
                 | Self::Result(..)
+                | Self::Stream(..)
                 | Self::Utf8Error
                 | Self::IoError
                 | Self::Nominal(_)
@@ -186,7 +189,7 @@ impl Kind {
             | Self::Dense(element, _)
             | Self::Option(element)
             | Self::Transition(element) => element.is_secret(),
-            Self::Map(key, value) | Self::Result(key, value) => {
+            Self::Map(key, value) | Self::Result(key, value) | Self::Stream(key, value) => {
                 key.is_secret() || value.is_secret()
             }
             Self::Tuple(items) => items.iter().any(Self::is_secret),
@@ -204,7 +207,8 @@ impl Kind {
             | Self::Secret(_)
             | Self::Transition(_)
             | Self::Option(_)
-            | Self::Result(..) => {
+            | Self::Result(..)
+            | Self::Stream(..) => {
                 format!("({self})")
             }
             _ => self.to_string(),
@@ -247,6 +251,9 @@ impl fmt::Display for Kind {
             Self::Result(ok, err) => {
                 write!(f, "Result {} {}", ok.type_argument(), err.type_argument())
             }
+            Self::Stream(item, err) => {
+                write!(f, "Stream {} {}", item.type_argument(), err.type_argument())
+            }
             Self::Utf8Error => f.write_str("Utf8Error"),
             Self::IoError => f.write_str("IOError"),
             Self::Nominal(id) => id.fmt(f),
@@ -286,6 +293,7 @@ pub(crate) enum Scalar {
     },
     Option(Option<Arc<Scalar>>),
     Result(Result<Arc<Scalar>, Arc<Scalar>>),
+    Stream(Stream),
     Utf8Error(usize),
     IoError(IoFailure),
     RandomKey(KeyValue),
@@ -444,6 +452,7 @@ impl fmt::Display for Scalar {
             Self::Option(Some(value)) => write!(f, "Some({value})"),
             Self::Result(Ok(value)) => write!(f, "Ok({value})"),
             Self::Result(Err(error)) => write!(f, "Err({error})"),
+            Self::Stream(_) => f.write_str("<stream>"),
             Self::Utf8Error(offset) => write!(f, "Utf8Error(byteOffset: {offset})"),
             Self::IoError(failure) => failure.error.fmt(f),
             Self::RandomKey(key) => key.fmt(f),

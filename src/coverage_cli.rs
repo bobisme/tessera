@@ -4,9 +4,12 @@ use tessera::testing::{
     coverage::{self, GateStatus, Kind, Match, Report, Totals},
 };
 
-pub(crate) const USAGE: &str = "tessera test --coverage [PATH] [--json] [--seed N] [--fail-under PERCENT] [--html FILE] [--lcov FILE]\n       tessera coverage --diff REV [PATH] [--json] [--seed N] [--fail-under PERCENT] [--html FILE] [--lcov FILE]";
+pub(crate) const USAGE: &str = "tessera test --coverage [PATH] [--json] [--seed N] [--fail-under PERCENT] [--html FILE] [--lcov FILE]\n       tessera coverage --diff REV [PATH] [--json] [--seed N] [--fail-under PERCENT] [--html FILE] [--lcov FILE]\n       tessera coverage --suggest PROGRAM --public-inputs [--input FILE|-]... [--json]";
 
 pub(crate) fn run(args: &[String], diff: bool) -> Result<ExitCode, String> {
+    if diff && args.first().is_some_and(|arg| arg == "--suggest") {
+        return suggest(&args[1..]);
+    }
     let mut path = None;
     let mut base = None;
     let mut selected = false;
@@ -85,6 +88,87 @@ pub(crate) fn run(args: &[String], diff: bool) -> Result<ExitCode, String> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn suggest(args: &[String]) -> Result<ExitCode, String> {
+    use tessera::observe::{CapturePolicy, Classification, Grant, coverage::suggest_inputs};
+
+    let invalid = || format!("usage: {USAGE}");
+    let (program, args) = args.split_first().ok_or_else(invalid)?;
+    if program.starts_with('-') {
+        return Err(invalid());
+    }
+    let mut public = false;
+    let mut json = false;
+    let mut paths = Vec::new();
+    let mut flags = args.iter();
+    while let Some(flag) = flags.next() {
+        match flag.as_str() {
+            "--public-inputs" if !public => public = true,
+            "--json" if !json => json = true,
+            "--input" => {
+                let input = flags
+                    .next()
+                    .filter(|path| {
+                        !path.is_empty() && (!path.starts_with('-') || path.as_str() == "-")
+                    })
+                    .ok_or_else(invalid)?;
+                if input == "-" && paths.contains(&input) {
+                    return Err("only one baseline case can read standard input".into());
+                }
+                paths.push(input);
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    if !public {
+        return Err("--public-inputs must affirm that the program, baseline inputs and coverage outcomes are public".into());
+    }
+    let graph = crate::load(program)?;
+    let baseline = paths
+        .into_iter()
+        .map(|path| crate::read_input(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let grant = Grant::Metadata;
+    let result = suggest_inputs(
+        &graph,
+        &baseline,
+        CapturePolicy::new(grant, grant, grant, grant),
+        Classification::Public,
+    )?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&result).map_err(|error| error.to_string())?
+        );
+    } else {
+        println!("Input suggestions for review; no fixtures saved");
+        for suggestion in result.suggestions {
+            let input = suggestion
+                .input
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" ");
+            println!(
+                "  {} ({})",
+                if input.is_empty() { "<empty>" } else { &input },
+                suggestion
+                    .failure_class
+                    .map_or_else(|| "success".into(), |class| format!("{class:?}"))
+            );
+            for hit in suggestion.adds {
+                println!("    %{} take {}: {:?}", hit.slot, hit.take, hit.length);
+            }
+        }
+        println!(
+            "{} baseline case(s); {} search executions; {} boundary case(s) still unobserved",
+            result.baseline_cases,
+            result.search_executions,
+            result.remaining.len()
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn percent(value: &str) -> Result<u16, String> {

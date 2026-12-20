@@ -1,0 +1,22 @@
+{
+  "models": ["text-files/1", "stdout/1"],
+  "inputs": {
+    "entry": "main",
+    "source": "use std.fs (readText, writeText)\nuse std.io (print)\nmain(path) : String → String ←\n  text ← readText(path)\n  _ ← writeText(\"copy\", text)\n  _ ← print(text)\n  text\n",
+    "input": "[\"data\"]",
+    "policy": {
+      "operator": {"reads": ["data"], "writes": ["copy"], "stdout": true},
+      "package": {"reads": ["data"], "writes": ["copy"], "stdout": true},
+      "delegated": {"reads": ["data"], "writes": ["copy"], "stdout": true}
+    },
+    "initial": {
+      "files": {"data": "virtual text"},
+      "args": [],
+      "environment": {},
+      "epoch": 0,
+      "seed": 31,
+      "budgets": {"fuel": 100, "events": 10, "horizon": 100000}
+    },
+    "choices": []
+  }
+}

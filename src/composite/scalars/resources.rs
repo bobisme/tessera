@@ -1,14 +1,11 @@
 use super::{Block, Evaluation, Exit, IoFailure, Kind, Plan, Scalar, Step};
-use crate::modules::{IoError, ProviderError};
+use crate::modules::{EffectBindings, IoError, ProviderError, ScopedFile};
 use crate::observe::coverage::ScalarEvent;
 use crate::{ExecutionFailure, FailureClass};
 use std::{ffi::OsStr, sync::Arc};
 
 pub(super) fn with_file_kind(path: &Kind, body: &Kind) -> Result<Kind, String> {
-    path.require_public("withFile")?;
-    if !matches!(path, Kind::String | Kind::Path) {
-        return Err(format!("withFile expects a String or Path, got {path}"));
-    }
+    check_path(path, "withFile")?;
     match body {
         Kind::Result(ok, error) if matches!(error.as_ref(), Kind::IoError | Kind::Bottom) => {
             Ok(Kind::result(ok.as_ref().clone(), Kind::IoError))
@@ -16,6 +13,22 @@ pub(super) fn with_file_kind(path: &Kind, body: &Kind) -> Result<Kind, String> {
         _ => Err(format!(
             "withFile callback must return Result with IOError, got {body}"
         )),
+    }
+}
+
+pub(super) fn check_path(path: &Kind, operation: &str) -> Result<(), String> {
+    path.require_public(operation)?;
+    if !matches!(path, Kind::String | Kind::Path) {
+        return Err(format!("{operation} expects a String or Path, got {path}"));
+    }
+    Ok(())
+}
+
+pub(super) fn path_of(value: &Scalar) -> &OsStr {
+    match value {
+        Scalar::String(path) => OsStr::new(path.as_ref()),
+        Scalar::Path(path) => path.as_ref(),
+        _ => unreachable!("checked file path"),
     }
 }
 
@@ -57,7 +70,11 @@ pub(super) fn locate_modeled(value: &mut Scalar, step: &Step, operation: &str) {
     }
 }
 
-fn provider_error(step: &Step, operation: &str, error: ProviderError) -> Result<Scalar, Exit> {
+pub(super) fn provider_error(
+    step: &Step,
+    operation: &str,
+    error: ProviderError,
+) -> Result<Scalar, Exit> {
     match error {
         ProviderError::Modeled(error) => Ok(Scalar::Result(Err(Scalar::IoError(IoFailure {
             error,
@@ -88,7 +105,12 @@ fn add_cleanup(
             Err(Exit::Failure(failure))
         }
         Ok(mut value @ Scalar::Result(Err(_))) => {
-            locate_modeled(&mut value, step, "withFile.callback");
+            let operation = if matches!(step.op, super::ScalarOp::WithFile { .. }) {
+                "withFile.callback"
+            } else {
+                step.op.name()
+            };
+            locate_modeled(&mut value, step, operation);
             let Scalar::Result(Err(error)) = &mut value else {
                 unreachable!()
             };
@@ -101,6 +123,19 @@ fn add_cleanup(
         }
         _ => unreachable!("checked withFile result"),
     }
+}
+
+pub(super) fn finish_file(
+    step: &Step,
+    [join_operation, release_operation]: [&str; 2],
+    provider: &mut EffectBindings<'_>,
+    mut file: Box<dyn ScopedFile>,
+    result: Result<Scalar, Exit>,
+) -> Result<Scalar, Exit> {
+    let join = provider.file_operation(|| file.join_pending());
+    let release = provider.file_operation(|| file.release());
+    let result = add_cleanup(step, join_operation, result, join);
+    add_cleanup(step, release_operation, result, release)
 }
 
 pub(super) fn eval_read(
@@ -139,11 +174,7 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
-        let path = match &run.values[step.src] {
-            Scalar::String(path) => OsStr::new(path.as_ref()),
-            Scalar::Path(path) => path.as_ref(),
-            _ => unreachable!("checked withFile path"),
-        };
+        let path = path_of(&run.values[step.src]);
         let provider = run.provider.as_deref_mut().expect("explicit provider");
         let file = match provider.open_read(path) {
             Ok(file) => file,
@@ -154,11 +185,14 @@ impl Plan {
             "duplicate live file scope"
         );
         let result = self.eval_boundary::<RECORD>(body, run, record);
-        let mut file = run.files.remove(&scope).expect("active file scope");
+        let file = run.files.remove(&scope).expect("active file scope");
         let provider = run.provider.as_deref_mut().expect("explicit provider");
-        let join = provider.file_operation(|| file.join_pending());
-        let release = provider.file_operation(|| file.release());
-        let result = add_cleanup(step, "withFile.join", result, join);
-        add_cleanup(step, "withFile.release", result, release)
+        finish_file(
+            step,
+            ["withFile.join", "withFile.release"],
+            provider,
+            file,
+            result,
+        )
     }
 }

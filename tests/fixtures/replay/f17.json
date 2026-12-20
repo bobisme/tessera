@@ -1,0 +1,29 @@
+{
+  "models": ["files/1", "process/1"],
+  "inputs": {
+    "entry": "main",
+    "source": "use std.fs (readText)\nmain(path) : String → String ← readText(path)\n",
+    "input": "[\"config.txt\"]",
+    "policy": {
+      "operator": {"reads": ["config.txt"], "writes": ["config.txt"]},
+      "package": {"reads": ["config.txt"], "writes": ["config.txt"]},
+      "delegated": {"reads": ["config.txt"], "writes": ["config.txt"]}
+    },
+    "initial": {
+      "files": {"config.txt": "version=1"},
+      "stdin": [],
+      "args": [],
+      "environment": {},
+      "epoch": 0,
+      "seed": 0,
+      "budgets": {"fuel": 100, "events": 7, "horizon": 0}
+    },
+    "choices": {
+      "path": "config.txt",
+      "replacement": "version=2",
+      "faults": [
+        {"operation": {"write_handle": "config.txt"}, "occurrence": 1, "error": "disk_full"}
+      ]
+    }
+  }
+}

@@ -1,0 +1,12 @@
+use std.fs as fs
+
+pub chunks(path) ← fs.streamFile(1, path)
+
+pub readPrefix(count, path) : Int × String → Result (Seq Bytes) IOError ←
+  chunks(path) → mapStream(bytes ↦ Ok(bytes)) → takeUpTo(count)
+
+pub abandon(path)
+  : String
+  → Unit
+  effects
+  ← chunks(path) → cancelStream

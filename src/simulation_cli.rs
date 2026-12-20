@@ -1,7 +1,7 @@
 use std::{num::NonZeroUsize, path::Path, process::ExitCode};
 use tessera::simulation::native::{self, Axis, Exploration, Verdict};
 
-pub const USAGE: &str = "tessera sim PATH [--only NAME] [--json] [--seed N | --seeds COUNT] [--fault-mask N | --faults COUNT] [--schedule N | --schedules COUNT]\n       tessera sim PATH --list [--json]";
+pub const USAGE: &str = "tessera sim PATH [--only NAME] [--json] [--seed N | --seeds COUNT] [--fault-mask N | --faults COUNT] [--schedule N | --schedules COUNT] [--suggest-faults]\n       tessera sim PATH --list [--json]";
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if args == ["--help"] {
@@ -10,6 +10,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     let (mut path, mut only, mut seeds, mut faults, mut schedules) = (None, None, None, None, None);
     let (mut json, mut list) = (false, false);
+    let mut suggest_faults = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let value = || format!("expected a value after {arg}");
@@ -19,6 +20,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         match arg.as_str() {
             "--json" if !json => json = true,
             "--list" if !list => list = true,
+            "--suggest-faults" if !suggest_faults => suggest_faults = true,
             "--only" if only.is_none() => only = Some(args.next().ok_or_else(value)?.as_str()),
             "--seeds" if seeds.is_none() => seeds = Some(Axis::First(count(args.next())?)),
             "--faults" if faults.is_none() => faults = Some(Axis::First(count(args.next())?)),
@@ -48,7 +50,12 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     let path = path.ok_or_else(|| format!("usage: {USAGE}"))?;
     if list {
-        if only.is_some() || seeds.is_some() || faults.is_some() || schedules.is_some() {
+        if only.is_some()
+            || seeds.is_some()
+            || faults.is_some()
+            || schedules.is_some()
+            || suggest_faults
+        {
             return Err(format!("usage: {USAGE}"));
         }
         let names = native::list(path)?;
@@ -64,15 +71,16 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let report = native::run(
-        path,
-        only,
-        Exploration {
-            seeds: seeds.unwrap_or_default(),
-            faults: faults.unwrap_or_default(),
-            schedules: schedules.unwrap_or_default(),
-        },
-    )?;
+    let exploration = Exploration {
+        seeds: seeds.unwrap_or_default(),
+        faults: faults.unwrap_or_default(),
+        schedules: schedules.unwrap_or_default(),
+    };
+    let report = if suggest_faults {
+        native::run_with_fault_suggestions(path, only, exploration)
+    } else {
+        native::run(path, only, exploration)
+    }?;
     if json {
         println!(
             "{}",
@@ -87,23 +95,57 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
                 "{:?} (line {}): models {models}, fuel {}, events {}, horizon {} ns",
                 case.name, case.line, case.budgets.fuel, case.budgets.events, case.budgets.horizon
             );
+            for fault in &case.fault_coverage {
+                println!(
+                    "  task {} occurrence {} {:?} fails {}: armed {}, fired {}, successful retry {}, later restart {}",
+                    fault.rule.task.0,
+                    fault.rule.occurrence,
+                    fault.rule.operation,
+                    fault.rule.error,
+                    fault.armed_trials,
+                    fault.fired_trials,
+                    fault.retry_succeeded_trials,
+                    fault.restarted_after_fault_trials,
+                );
+            }
+            if let Some(suggestions) = &case.fault_suggestions {
+                println!(
+                    "  Fault suggestions for review; {} search executions; no fixtures saved",
+                    suggestions.search_executions,
+                );
+                for proposal in &suggestions.proposals {
+                    let rule = &proposal.observed.rule;
+                    let action = if proposal.added_rule.is_some() {
+                        "add"
+                    } else {
+                        "enable"
+                    };
+                    println!(
+                        "    seed {}, mask {}, schedule {}: {action} task {} occurrence {} {:?} fails {}; adds {:?}; {}",
+                        proposal.seed,
+                        proposal.fault_mask,
+                        proposal.schedule,
+                        rule.task.0,
+                        rule.occurrence,
+                        rule.operation,
+                        rule.error,
+                        proposal.adds,
+                        verdict(&proposal.outcome),
+                    );
+                }
+            }
         }
         for trial in case.trials {
-            let status = match &trial.outcome {
-                Verdict::Passed => "passed".into(),
-                Verdict::Failed { failure } => {
-                    failed = true;
-                    format!("failed: {failure}")
-                }
-                Verdict::Inconclusive { limit } => {
-                    inconclusive = true;
-                    format!("inconclusive: {limit:?}")
-                }
-            };
+            failed |= matches!(trial.outcome, Verdict::Failed { .. });
+            inconclusive |= matches!(trial.outcome, Verdict::Inconclusive { .. });
             if !json {
                 println!(
-                    "  seed {}, fault mask {}, schedule {} ({:?}): {status}",
-                    trial.seed, trial.fault_mask, trial.schedule, trial.schedule_name
+                    "  seed {}, fault mask {}, schedule {} ({:?}): {}",
+                    trial.seed,
+                    trial.fault_mask,
+                    trial.schedule,
+                    trial.schedule_name,
+                    verdict(&trial.outcome),
                 );
             }
         }
@@ -115,4 +157,12 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     } else {
         0
     }))
+}
+
+fn verdict(outcome: &Verdict) -> String {
+    match outcome {
+        Verdict::Passed => "passed".into(),
+        Verdict::Failed { failure } => format!("failed: {failure}"),
+        Verdict::Inconclusive { limit } => format!("inconclusive: {limit:?}"),
+    }
 }

@@ -88,6 +88,10 @@ pub struct VirtualSeedProvider {
 }
 
 impl VirtualSeedProvider {
+    pub(crate) fn cursor(&self) -> Option<u64> {
+        self.next_index
+    }
+
     pub fn next_seed(&mut self) -> Result<u64, RandomError> {
         let index = self.next_index.ok_or(RandomError::Exhausted)?;
         self.next_index = index.checked_add(1);

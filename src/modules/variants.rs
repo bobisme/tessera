@@ -33,7 +33,16 @@ fn fragment(owner: &Fragment, text: &str) -> Fragment {
 pub(crate) fn type_application_head(name: &str) -> bool {
     matches!(
         name,
-        "Array" | "Map" | "Matrix" | "Option" | "Result" | "Secret" | "Seq" | "Set" | "Vec"
+        "Array"
+            | "Map"
+            | "Matrix"
+            | "Option"
+            | "Result"
+            | "Secret"
+            | "Seq"
+            | "Set"
+            | "Stream"
+            | "Vec"
     )
 }
 

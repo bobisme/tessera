@@ -4,6 +4,7 @@ use std::process::{Command, Output};
 const CASES: &str = "tests/fixtures/simulation/native.tes";
 const F17: &str = "tests/fixtures/simulation/f17-read.tes";
 const STREAMS: &str = "tests/fixtures/simulation/native-streams.tes";
+const FAULT_COVERAGE: &str = "tests/fixtures/simulation/fault-coverage.tes";
 
 fn tessera(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -175,4 +176,83 @@ fn native_process_streams_are_virtual_and_denials_leave_no_dispatch() {
     let trial = &evidence["cases"][0]["trials"][0];
     assert_eq!(trial["events"], 1);
     assert_eq!(trial["transitions"][0]["operation"]["kind"], "check");
+    let fault = &evidence["cases"][0]["fault_coverage"][0];
+    assert_eq!(fault["armed_trials"], 1);
+    assert_eq!(fault["fired_trials"], 0);
+    assert!(trial["armed_faults"][0]["witness"].is_null());
+}
+
+#[test]
+fn fault_coverage_requires_dispatch_and_distinguishes_retry_from_restart() {
+    let output = tessera(&["sim", FAULT_COVERAGE, "--faults", "4", "--json"]);
+    assert!(output.status.success(), "{}", report(&output));
+    let evidence = report(&output);
+    let case = &evidence["cases"][0];
+    let reached = &case["fault_coverage"][0];
+    assert_eq!(reached["armed_trials"], 2);
+    assert_eq!(reached["fired_trials"], 2);
+    assert_eq!(reached["retry_succeeded_trials"], 2);
+    assert_eq!(reached["restarted_after_fault_trials"], 2);
+    let unreached = &case["fault_coverage"][1];
+    assert_eq!(unreached["armed_trials"], 2);
+    assert_eq!(unreached["fired_trials"], 0);
+    assert_eq!(
+        case["trials"][3]["armed_faults"][0]["witness"],
+        json!({"event":1,"restart":{"event":2,"task":1},"retry":{"event":3,"task":1}})
+    );
+    let f17 = tessera(&["sim", F17, "--only", "F17 preservation violation", "--json"]);
+    let f17 = report(&f17);
+    assert_eq!(
+        f17["cases"][0]["fault_coverage"][0]["restarted_after_fault_trials"],
+        1
+    );
+    assert_eq!(
+        f17["cases"][0]["fault_coverage"][0]["retry_succeeded_trials"],
+        0
+    );
+}
+
+#[test]
+fn fault_suggestions_reexecute_existing_and_generated_rules_without_saving() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = std::fs::read_to_string(FAULT_COVERAGE).unwrap();
+    let fixture = temp.path().join("faults.tes");
+    std::fs::write(&fixture, &source).unwrap();
+    let args = [
+        "sim",
+        fixture.to_str().unwrap(),
+        "--fault-mask",
+        "2",
+        "--suggest-faults",
+        "--json",
+    ];
+    let output = tessera(&args);
+    assert!(output.status.success(), "{}", report(&output));
+    assert_eq!(output.stdout, tessera(&args).stdout);
+    let evidence = report(&output);
+    let suggestions = &evidence["cases"][0]["fault_suggestions"];
+    assert_eq!(suggestions["review_required"], true);
+    let proposals = suggestions["proposals"].as_array().unwrap();
+    let enabled = &proposals[0];
+    assert_eq!(enabled["fault_mask"], 1);
+    assert_eq!(enabled["seed"], 17);
+    assert_eq!(enabled["schedule"], 0);
+    assert!(enabled["added_rule"].is_null());
+    assert_eq!(
+        enabled["adds"],
+        json!(["fired", "retry_succeeded", "restarted_after_fault"])
+    );
+    assert_eq!(enabled["outcome"]["status"], "passed");
+    let generated = proposals
+        .iter()
+        .find(|proposal| {
+            proposal["added_rule"]["task"] == 1 && proposal["added_rule"]["error"] == "disk_full"
+        })
+        .unwrap();
+    assert_eq!(generated["fault_mask"], 0);
+    assert_eq!(generated["observed"]["witness"]["event"], 3);
+    assert_eq!(generated["adds"], json!(["fired"]));
+    assert_eq!(generated["outcome"]["status"], "failed");
+    assert_eq!(std::fs::read_to_string(fixture).unwrap(), source);
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
 }

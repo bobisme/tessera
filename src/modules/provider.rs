@@ -4,6 +4,7 @@ use super::{Duration, Instant, Timestamp, VirtualClock, time::SystemClock};
 use crate::crypto::{EntropyError, OsEntropyProvider, SecretBytes, SigningKey};
 use crate::observe::effects::{Attempts, EffectTrace, Outcome};
 use crate::random::{Key, RandomError, VirtualSeedProvider};
+use crate::replay::Request as ReplayRequest;
 use crate::{ExecutionFailure, FailureClass};
 use serde::Deserialize;
 use std::{
@@ -107,6 +108,25 @@ pub trait EffectProvider {
     /// Use this when charging deterministic fuel in `before_step`.
     fn requires_source_steps(&self) -> bool {
         false
+    }
+
+    #[doc(hidden)]
+    fn replay_position(&self) -> Option<(u64, u64)> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn replay_before(&mut self, _request: &ReplayRequest) -> Result<(), ExecutionFailure> {
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    fn replay_after(
+        &mut self,
+        _request: ReplayRequest,
+        _outcome: serde_json::Value,
+    ) -> Result<(), ExecutionFailure> {
+        Ok(())
     }
 
     /// Read strict UTF-8 with [`DEFAULT_READ_LIMIT`] as the byte quota.
@@ -420,6 +440,10 @@ impl EffectGrants {
         self.writes.contains(path)
     }
 
+    pub(crate) fn allows_read(&self, path: &OsStr) -> bool {
+        self.reads.contains(path)
+    }
+
     pub(crate) fn allows_stderr(&self) -> bool {
         self.stderr
     }
@@ -467,6 +491,7 @@ pub struct EffectBindings<'a> {
     restrictions: &'a [EffectGrants],
     trace: Option<&'a mut EffectTrace>,
     virtual_tick: Option<u64>,
+    replay_site: usize,
 }
 
 impl<'a> EffectBindings<'a> {
@@ -482,6 +507,7 @@ impl<'a> EffectBindings<'a> {
             restrictions: &[],
             trace: None,
             virtual_tick: None,
+            replay_site: 0,
         }
     }
 
@@ -506,6 +532,7 @@ impl<'a> EffectBindings<'a> {
             restrictions,
             trace: self.trace.as_deref_mut(),
             virtual_tick: self.virtual_tick,
+            replay_site: self.replay_site,
         }
     }
 
@@ -548,8 +575,53 @@ impl<'a> EffectBindings<'a> {
         self.provider.requires_source_steps()
     }
 
+    pub(crate) fn replay_site(&mut self, index: usize) {
+        self.replay_site = index;
+    }
+
+    fn replay_before(
+        &mut self,
+        capability: Capability,
+        arguments: impl serde::Serialize,
+    ) -> Result<Option<ReplayRequest>, ExecutionFailure> {
+        let Some((task, tick)) = self.provider.replay_position() else {
+            return Ok(None);
+        };
+        let request = ReplayRequest {
+            site: format!("{}#{}", capability.name(), self.replay_site),
+            task,
+            tick,
+            attempt: 1,
+            arguments: serde_json::json!(arguments),
+        };
+        self.provider.replay_before(&request)?;
+        Ok(Some(request))
+    }
+
+    fn replay_io<T>(
+        &mut self,
+        request: Option<ReplayRequest>,
+        result: &Result<T, ProviderError>,
+        value: impl FnOnce(&T) -> serde_json::Value,
+    ) -> Result<(), ExecutionFailure> {
+        if let Some(request) = request {
+            use serde_json::json;
+            let outcome = match result {
+                Ok(result) => json!({"ok": value(result)}),
+                Err(ProviderError::Modeled(IoError::InvalidUtf8(offset))) => {
+                    json!({"error": "invalid_utf8", "byte_offset": offset})
+                }
+                Err(ProviderError::Modeled(error)) => json!({"error": error.code()}),
+                Err(ProviderError::Abort(error)) => json!({"abort": error}),
+            };
+            self.provider.replay_after(request, outcome)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn read_text(&mut self, path: &OsStr) -> Result<Arc<str>, ProviderError> {
-        self.dispatch(
+        let request = self.replay_before(Capability::ReadText, [path.as_encoded_bytes()])?;
+        let result = self.dispatch_effect(
             Capability::ReadText,
             |grants| grants.reads.contains(path),
             |provider, attempts| {
@@ -562,9 +634,11 @@ impl<'a> EffectBindings<'a> {
                 if text.len() > DEFAULT_READ_LIMIT {
                     return Err(IoError::LimitExceeded.into());
                 }
-                Ok(text.into())
+                Ok(Arc::<str>::from(text))
             },
-        )
+        );
+        self.replay_io(request, &result, |text| serde_json::json!(&**text))?;
+        result
     }
 
     pub(crate) fn read_bounded(
@@ -573,12 +647,15 @@ impl<'a> EffectBindings<'a> {
         limit: i64,
         text: bool,
     ) -> Result<ReadOutput, ProviderError> {
-        self.dispatch(
-            if path.is_some() {
-                Capability::ReadText
-            } else {
-                Capability::Stdin
-            },
+        let capability = if path.is_some() {
+            Capability::ReadText
+        } else {
+            Capability::Stdin
+        };
+        let request =
+            self.replay_before(capability, (path.map(OsStr::as_encoded_bytes), limit, text))?;
+        let result = self.dispatch_effect(
+            capability,
             |grants| path.map_or(grants.stdin, |path| grants.reads.contains(path)),
             |provider, attempts| {
                 let limit = usize::try_from(limit).map_err(|_| IoError::InvalidLimit)?;
@@ -592,11 +669,16 @@ impl<'a> EffectBindings<'a> {
                     None => provider.read_stdin_with_attempts(request, attempts),
                 }
             },
-        )
+        );
+        self.replay_io(request, &result, |output| match output {
+            ReadOutput::Bytes(bytes) => serde_json::json!({"bytes": bytes}),
+            ReadOutput::Text(text) => serde_json::json!({"text": text}),
+        })?;
+        result
     }
 
     pub(crate) fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
-        self.dispatch(
+        self.dispatch_effect(
             Capability::ReadFile,
             |grants| grants.reads.contains(path),
             |provider, attempts| match attempts {
@@ -612,7 +694,7 @@ impl<'a> EffectBindings<'a> {
     ) -> Result<T, ProviderError> {
         // The handle already carries the capability authorized at open.
         // In particular, cleanup must not run through a fresh grant check.
-        self.dispatch(
+        self.dispatch_effect(
             Capability::ReadFile,
             |_| true,
             |_, attempts| match attempts {
@@ -625,6 +707,7 @@ impl<'a> EffectBindings<'a> {
     pub(crate) fn write_text(&mut self, path: &OsStr, text: &str) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::WriteText,
+            (path.as_encoded_bytes(), text),
             |grants| grants.allows_write(path),
             |provider, attempts| match path.to_str() {
                 Some(path) => provider.write_text_with_attempts(path, text, attempts),
@@ -640,6 +723,7 @@ impl<'a> EffectBindings<'a> {
     ) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::Rename,
+            [source.as_encoded_bytes(), destination.as_encoded_bytes()],
             |grants| grants.writes.contains(source) && grants.writes.contains(destination),
             |provider, attempts| match (source.to_str(), destination.to_str()) {
                 (Some(source), Some(destination)) => {
@@ -657,6 +741,7 @@ impl<'a> EffectBindings<'a> {
     ) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::ReplaceFileAtomic,
+            [path.as_encoded_bytes(), bytes],
             |grants| grants.writes.contains(path),
             |provider, attempts| match path.to_str() {
                 Some(path) => provider.replace_file_atomic_with_attempts(path, bytes, attempts),
@@ -670,6 +755,7 @@ impl<'a> EffectBindings<'a> {
     pub(crate) fn print(&mut self, text: &str) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::Stdout,
+            [text],
             |grants| grants.stdout,
             |provider, attempts| provider.print_with_attempts(text, attempts),
         )
@@ -678,13 +764,14 @@ impl<'a> EffectBindings<'a> {
     pub(crate) fn print_error(&mut self, text: &str) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::Stderr,
+            [text],
             |grants| grants.stderr,
             |provider, attempts| provider.print_error_with_attempts(text, attempts),
         )
     }
 
     pub(crate) fn args(&mut self) -> Result<Vec<OsString>, ProviderError> {
-        self.dispatch(
+        self.dispatch_effect(
             Capability::Arguments,
             |grants| grants.args,
             |provider, attempts| provider.args_with_attempts(attempts),
@@ -692,7 +779,7 @@ impl<'a> EffectBindings<'a> {
     }
 
     pub(crate) fn env(&mut self, name: &str) -> Result<Option<OsString>, ProviderError> {
-        self.dispatch(
+        self.dispatch_effect(
             Capability::Environment,
             |grants| grants.env.contains(name),
             |provider, attempts| {
@@ -704,7 +791,23 @@ impl<'a> EffectBindings<'a> {
         )
     }
 
-    fn dispatch<T>(
+    fn dispatch(
+        &mut self,
+        capability: Capability,
+        arguments: impl serde::Serialize,
+        allows: impl Fn(&EffectGrants) -> bool,
+        invoke: impl FnOnce(
+            &mut dyn EffectProvider,
+            Option<&mut Attempts<'_>>,
+        ) -> Result<(), ProviderError>,
+    ) -> Result<(), ProviderError> {
+        let request = self.replay_before(capability, arguments)?;
+        let result = self.dispatch_effect(capability, allows, invoke);
+        self.replay_io(request, &result, |_| serde_json::Value::Null)?;
+        result
+    }
+
+    fn dispatch_effect<T>(
         &mut self,
         capability: Capability,
         allows: impl Fn(&EffectGrants) -> bool,
@@ -734,6 +837,7 @@ impl<'a> EffectBindings<'a> {
 
     /// Check support and authority before requesting a reusable numerical key.
     pub fn system_seed(&mut self) -> Result<Result<Key, RandomError>, ExecutionFailure> {
+        let request = self.replay_before(Capability::RandomSystem, ())?;
         let supported = self.preflight(Capability::RandomSystem);
         let allowed = self.allows(|grants| grants.random_system);
         let mut attempts = self
@@ -753,6 +857,15 @@ impl<'a> EffectBindings<'a> {
                 Outcome::MissingProvider
             };
             attempts.finish(outcome);
+        }
+        if let Some(request) = request {
+            use serde_json::json;
+            let outcome = match &result {
+                Ok(Ok(seed)) => json!({"ok": seed}),
+                Ok(Err(error)) => json!({"error": error}),
+                Err(error) => json!({"abort": error}),
+            };
+            self.provider.replay_after(request, outcome)?;
         }
         result.map(|seed| seed.map(Key::new))
     }
@@ -792,7 +905,7 @@ impl<'a> EffectBindings<'a> {
         allows: impl Fn(&EffectGrants) -> bool,
         invoke: impl FnOnce(&mut dyn EffectProvider) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
-        self.dispatch(capability, allows, |provider, attempts| match attempts {
+        self.dispatch_effect(capability, allows, |provider, attempts| match attempts {
             Some(attempts) => attempts.io(|| invoke(provider), capability == Capability::Timer),
             None => invoke(provider),
         })
@@ -811,7 +924,7 @@ impl<'a> EffectBindings<'a> {
     }
 
     pub(crate) fn sleep(&mut self, duration: Duration) -> Result<(), ProviderError> {
-        self.dispatch(
+        self.dispatch_effect(
             Capability::Timer,
             |g| g.timer,
             |provider, attempts| {
@@ -1326,6 +1439,7 @@ pub(crate) enum HostOp {
     ReadText,
     WithFile,
     ReadUpTo,
+    StreamFile,
     WriteText,
     Rename,
     Print,
@@ -1354,6 +1468,7 @@ impl HostOp {
             Self::ReadText | Self::ReadStdinText => "readText",
             Self::ReadBytes | Self::ReadStdinBytes => "readBytes",
             Self::TryReadBytes => "tryReadBytes",
+            Self::StreamFile => "streamFile",
             Self::WriteText => "writeText",
             Self::Rename => "rename",
             Self::Print => "print",
@@ -1378,6 +1493,7 @@ impl HostOp {
                 Capability::ReadText
             }
             Self::ReadStdinText | Self::ReadStdinBytes => Capability::Stdin,
+            Self::StreamFile => return None,
             Self::WriteText | Self::TryWriteText => Capability::WriteText,
             Self::Rename | Self::TryRename => Capability::Rename,
             Self::ReplaceFileAtomic => Capability::ReplaceFileAtomic,
@@ -1420,6 +1536,7 @@ impl HostOp {
             Self::SystemSeed => 0,
             Self::WithFile => 3,
             Self::ReadUpTo
+            | Self::StreamFile
             | Self::ReadBytes
             | Self::TryReadBytes
             | Self::WriteText

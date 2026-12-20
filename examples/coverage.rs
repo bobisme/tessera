@@ -4,7 +4,9 @@ use tessera::{
     observe::{
         CapturePolicy, Classification,
         Grant::Metadata,
-        coverage::{Coverage, ScalarCoverage},
+        Mode,
+        arrays::ArrayInput,
+        coverage::{ArrayCoverage, Coverage, ScalarCoverage},
     },
 };
 
@@ -36,5 +38,17 @@ fn main() -> Result<(), String> {
             arms.reached, arms.eligible, arms.raw
         );
     }
+    let array = Program::parse(include_str!("matmul.tes"))?;
+    let mut coverage = ArrayCoverage::new(&array, Mode::Optimized, grants, Classification::Public)?;
+    coverage
+        .run(ArrayInput::Int(&[]), "m=2,k=0,n=2")
+        .map_err(|error| error.to_string())?;
+    coverage
+        .run(ArrayInput::Int(&[1; 4 + 15]), "m=4,k=1,n=15")
+        .map_err(|error| error.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&coverage.report()).map_err(|error| error.to_string())?
+    );
     Ok(())
 }

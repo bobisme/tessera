@@ -32,6 +32,8 @@ mod resources;
 mod runtime;
 mod sums;
 pub(crate) use sums::Sum;
+mod streams;
+pub(crate) use streams::{Region as StreamRegion, StreamOp};
 mod table_storage;
 mod tables;
 mod text;
@@ -90,6 +92,7 @@ impl Kind {
             "F32" => Self::F32,
             "Bool" => Self::Bool,
             "Unit" => Self::Unit,
+            "Never" => Self::Bottom,
             "Rune" => Self::Rune,
             "String" => Self::String,
             "Bytes" => Self::Bytes,
@@ -167,6 +170,7 @@ impl Kind {
                 (Self::Map(k, v), Self::Map(a, b)) => k.accepts(a) && v.accepts(b),
                 (Self::Option(a), Self::Option(b)) => a.accepts(b),
                 (Self::Result(a, b), Self::Result(c, d)) => a.accepts(c) && b.accepts(d),
+                (Self::Stream(a, b), Self::Stream(c, d)) => a.accepts(c) && b.accepts(d),
                 (Self::Tuple(a), Self::Tuple(b)) => {
                     a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a.accepts(b))
                 }
@@ -207,6 +211,9 @@ impl Kind {
             (Self::Option(a), Self::Option(b)) => Some(Self::Option(a.common(b)?.into())),
             (Self::Result(a, b), Self::Result(c, d)) => {
                 Some(Self::result(a.common(c)?, b.common(d)?))
+            }
+            (Self::Stream(a, b), Self::Stream(c, d)) => {
+                Some(Self::Stream(a.common(c)?.into(), b.common(d)?.into()))
             }
             (Self::Tuple(a), Self::Tuple(b)) if a.len() == b.len() => Some(Self::Tuple(
                 a.iter()
@@ -542,6 +549,7 @@ pub(crate) enum ScalarOp {
     },
     ArrayCall(std::sync::Arc<super::arrays::ArrayCall>, Vec<usize>),
     Sum(Sum),
+    Stream(StreamOp),
     Boundary(Block),
     Contract {
         predicate: Block,
@@ -698,6 +706,9 @@ impl ScalarOp {
             | Self::Map { body: block, .. }
             | Self::WithFile { body: block, .. }
             | Self::TryFold { body: block, .. } => std::slice::from_ref(block),
+            Self::Stream(op) => op
+                .region()
+                .map_or(&[], |region| std::slice::from_ref(&region.body)),
             Self::Repeat(repeat) => std::slice::from_ref(&repeat.body),
             _ => &[],
         }
@@ -712,6 +723,7 @@ impl ScalarOp {
             Self::Select { arms, .. } => extra = arms.each_ref().map(|arm| Some(arm.result)),
             Self::Logical { rhs, .. } => extra[0] = Some(rhs.result),
             Self::Sum(Sum::GetOr(fallback)) => extra[0] = Some(*fallback),
+            Self::Stream(op) => extra[0] = op.operand(),
             Self::MapErr { mapper, .. } => extra[0] = Some(mapper.result),
             Self::Map { body, .. } => extra[0] = Some(body.result),
             Self::WithFile { body, .. } => extra[0] = Some(body.result),
@@ -774,6 +786,7 @@ impl ScalarOp {
                 | Scalar::Tuple(_)
                 | Scalar::Option(_)
                 | Scalar::Result(_)
+                | Scalar::Stream(_)
                 | Scalar::SecretBytes(_)
                 | Scalar::SigningKey(_)
                 | Scalar::Variant(..)
@@ -933,6 +946,7 @@ impl ScalarOp {
                 }
             }
             Self::Sum(op) => op.kind(&slots[src], slots)?,
+            Self::Stream(ref op) => op.kind(&slots[src], slots)?,
             Self::Boundary(_) | Self::FoldState => slots[src].clone(),
             Self::Contract { result, .. } => {
                 slots[src].require_bool(if result.is_some() {
@@ -1052,6 +1066,7 @@ impl ScalarOp {
             Self::ReadUpTo { .. } => "readUpTo",
             Self::ArrayCall(..) => "array_call",
             Self::Sum(op) => op.name(),
+            Self::Stream(op) => op.name(),
             Self::Boundary(_) => "result boundary",
             Self::Contract {
                 result: Some(_), ..
@@ -1203,6 +1218,11 @@ pub(crate) fn recognized(source: &str) -> bool {
                             | "sortBy"
                             | "distinct"
                             | "tryFold"
+                            | "streamFrom"
+                            | "unfoldStream"
+                            | "mapStream"
+                            | "takeUpTo"
+                            | "cancelStream"
                             | "parMap"
                             | "parSum"
                             | "mapErr"
@@ -1444,6 +1464,7 @@ impl Plan {
             .find_map(|step| match step.op {
                 ScalarOp::Host(op, _) => Some(op.name()),
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(step.op.name()),
+                ScalarOp::Stream(StreamOp::File { .. }) => Some(step.op.name()),
                 _ => None,
             })
             .unwrap_or("a reachable standard-library operation")
@@ -1505,6 +1526,9 @@ impl Plan {
                     let kind = parse(arg)
                         .ok_or_else(|| format!("expected scalar input type, got {arg}"))?;
                     kind.check_table_keys()?;
+                    if kind.has_stream() {
+                        return Err("entry arguments cannot supply a Stream".into());
+                    }
                     Ok(kind)
                 })
                 .collect::<Result<Vec<_>, String>>()?
@@ -1619,7 +1643,10 @@ impl Plan {
         for i in 0..steps.len() {
             let (previous, current) = steps.split_at_mut(i);
             let Step {
-                src, ref op, line, ..
+                src,
+                ref mut op,
+                line,
+                ..
             } = current[0];
             // The body contains the specialized invocation and all its
             // possible branches, but excludes already evaluated captures.
@@ -1628,13 +1655,26 @@ impl Plan {
                 parallel: true,
                 ..
             } = op
-                && let Some(effect) = previous[body.steps.clone()]
-                    .iter()
-                    .find_map(|step| step.op.effect())
             {
-                return Err(format!(
-                    "line {line}: parMap callback must be pure; it can perform {effect}"
-                ));
+                let callback = &previous[body.steps.clone()];
+                if streams::captures_stream(body, callback, &slots) {
+                    return Err(format!(
+                        "line {line}: parMap callback cannot capture a Stream"
+                    ));
+                }
+                if callback
+                    .iter()
+                    .any(|step| matches!(step.op, ScalarOp::Stream(_)))
+                {
+                    return Err(format!(
+                        "line {line}: parMap callback cannot operate on a Stream"
+                    ));
+                }
+                if let Some(effect) = callback.iter().find_map(|step| step.op.effect()) {
+                    return Err(format!(
+                        "line {line}: parMap callback must be pure; it can perform {effect}"
+                    ));
+                }
             }
             if let ScalarOp::Ascribe(ty) = op {
                 match parse(ty) {
@@ -1698,7 +1738,7 @@ impl Plan {
                 }
             }
             if let ScalarOp::Collection(elements) = op {
-                for &id in elements {
+                for &id in elements.iter() {
                     if hints[id] == Some(Kind::F32) {
                         specialize_f32(id, &uses, previous, &mut slots)?;
                     }
@@ -1715,9 +1755,17 @@ impl Plan {
                 }
             }
             let contextual = |e| format!("line {line}: {e}");
+            streams::check_operands(op, src, previous, &slots).map_err(contextual)?;
             let mut kind = op
                 .kind(src, &slots, &inputs, hints[i + 1].as_ref(), &linked.names)
                 .map_err(contextual)?;
+            if !matches!(kind, Kind::Stream(..)) && kind.has_stream()
+                || matches!(&kind, Kind::Stream(item, error) if item.has_stream() || error.has_stream())
+            {
+                return Err(contextual(
+                    "a Stream cannot be stored inside another value".into(),
+                ));
+            }
             match op {
                 ScalarOp::Sum(Sum::Propagate) => {
                     let Kind::Result(_, error) = &slots[src] else {
@@ -1764,6 +1812,12 @@ impl Plan {
                 return false;
             }
             let actual = &slots[*id];
+            if expected.has_stream() || actual.has_stream() {
+                error = Some(format!(
+                    "line {line}: a Stream cannot escape as an entry result"
+                ));
+                return false;
+            }
             if !expected.accepts(actual) {
                 if actual.is_secret() && !expected.is_secret() {
                     error = Some(format!("line {line}: result cannot disclose Secret data"));
@@ -1973,6 +2027,23 @@ impl Plan {
                     }
                     ScalarOp::Sum(op) => {
                         write!(text, " = {} %{src}", op.name(), src = step.src).unwrap()
+                    }
+                    ScalarOp::Stream(op) => {
+                        write!(text, " = {} %{}", op.name(), step.src).unwrap();
+                        if let Some(region) = op.region() {
+                            write!(
+                                text,
+                                ", %{} (latent, one invocation per pull)",
+                                region.body.result
+                            )
+                            .unwrap();
+                        }
+                        if let StreamOp::Take(bound) = op {
+                            write!(text, ", %{bound} (bounded pull)").unwrap();
+                        }
+                        if let StreamOp::File { count } = op {
+                            write!(text, ", %{count} (open on pull) [latent fs.read]").unwrap();
+                        }
                     }
                     ScalarOp::Boundary(block) => {
                         write!(text, " = result boundary %{}", block.result).unwrap()
@@ -2231,6 +2302,9 @@ impl Plan {
                 Ok(Scalar::String(text.into()))
             }
             ScalarOp::Host(op, args) => {
+                if let Some(provider) = run.provider.as_deref_mut() {
+                    provider.replay_site(i);
+                }
                 let path = |id: usize| match &values[id] {
                     Scalar::String(text) => OsStr::new(text.as_ref()),
                     Scalar::Path(path) => path.as_ref(),
@@ -2336,7 +2410,7 @@ impl Plan {
                             HostOp::Time(_) | HostOp::Crypto(_) | HostOp::Process(_) => {
                                 unreachable!("specialized intrinsics dispatched above")
                             }
-                            HostOp::WithFile | HostOp::ReadUpTo => {
+                            HostOp::WithFile | HostOp::ReadUpTo | HostOp::StreamFile => {
                                 unreachable!("lowered scoped file operation")
                             }
                         }
@@ -2358,6 +2432,7 @@ impl Plan {
             }
             ScalarOp::ReadUpTo { scope } => return resources::eval_read(step, *scope, run),
             ScalarOp::Sum(op) => return op.eval(&values[step.src], values),
+            ScalarOp::Stream(_) => return self.eval_stream::<RECORD>(i, run, record),
             ScalarOp::Boundary(block) => return self.eval_boundary::<RECORD>(block, run, record),
             ScalarOp::Contract { predicate, result } => {
                 if RECORD && let Some(result) = result {
@@ -2559,14 +2634,19 @@ impl Plan {
         self.run_ordered(raw, inspect, None, false, false)
     }
 
+    fn required_capability(step: &Step) -> Option<Capability> {
+        match step.op {
+            ScalarOp::Host(op, _) => op.capability(),
+            ScalarOp::WithFile { .. }
+            | ScalarOp::ReadUpTo { .. }
+            | ScalarOp::Stream(StreamOp::File { .. }) => Some(Capability::ReadFile),
+            _ => None,
+        }
+    }
+
     pub(crate) fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         for step in &self.steps {
-            let capability = match step.op {
-                ScalarOp::Host(op, _) => op.capability(),
-                ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(Capability::ReadFile),
-                _ => None,
-            };
-            if let Some(capability) = capability {
+            if let Some(capability) = Self::required_capability(step) {
                 let support = if capability == Capability::ReadText
                     && matches!(
                         step.op,
@@ -2585,6 +2665,10 @@ impl Plan {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn replay_capabilities(&self) -> impl Iterator<Item = Capability> + '_ {
+        self.steps.iter().filter_map(Self::required_capability)
     }
 
     pub(crate) fn run_ordered(
@@ -2930,7 +3014,7 @@ impl Plan {
                     code.push_str("unreachable!(\"checked exhaustive match\")\n}");
                 }
                 ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Interpolate(_)
-                | ScalarOp::Sum(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. }
+                | ScalarOp::Sum(_) | ScalarOp::Stream(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. }
                 | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::Map { .. }
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
@@ -3049,6 +3133,9 @@ impl Plan {
              }\n\
              mod json {\n\
                  pub type Buffer = std::convert::Infallible;\n\
+             }\n\
+             mod streams {\n\
+                 pub type Stream = std::convert::Infallible;\n\
              }\n",
         );
         let site = sites.site("input", self.signature.clone(), None);

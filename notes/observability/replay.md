@@ -4,6 +4,39 @@ Design for `bn-2x33` and `bn-3uyc`. This is a synthetic incident and a
 proposed exact-replay interface. The synthetic F17 scenario is exercised
 by the Rust simulation fixture in `tests/simulation.rs`.
 
+## Local replay commands
+
+Capture an explicitly authorized public or synthetic fixture, validate its
+dedicated recording, and re-execute it:
+
+```sh
+tessera replay record tests/fixtures/replay/text-files.json copy.replay.json
+tessera replay check copy.replay.json --json
+tessera replay copy.replay.json --json
+tessera replay copy.replay.json --experiment changed.tes
+tessera replay record tests/fixtures/replay/f17.json f17.replay.json
+tessera replay f17.replay.json --json
+```
+
+The fixture supplies the source snapshot, entry, JSON argument array,
+operator/package/delegated grants, initial virtual state and choice script.
+The interpreter resolves only the source snapshot and its embedded
+standard-library imports. Application file keys and stdout stay virtual.
+The recording is private on Unix, independent of diagnostic trace
+sampling, and is not eligible if any required data or the trailer is
+missing. Strict replay requires the recorded build. An experiment allows a
+changed build or explicitly supplied replacement source, but still requires
+compatible dependencies, target, runtime, numerical policy and models.
+
+The local executor admits `text-files/1`, `stdout/1`, ordinary
+`random-system/1`, `files/1`, and `process/1`. It compares each request before dispatch,
+then compares the modeled outcome and state. A report gives the matched
+prefix and the first divergent event; a matched application failure
+still counts as successful replay. For F17 the ordered interpreter runs
+both reads; the harness uses `files/1` and `process/1` to execute the
+truncating update, acknowledge its result, restart, and check preservation.
+All three grants must explicitly authorize the virtual configuration key.
+
 ## Eligibility
 
 Require an exact entry and build, dependency and runtime identities,

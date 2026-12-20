@@ -349,6 +349,9 @@ impl<T: Element> Tensor<T> {
             })?);
             return Self::new(shape, vec![]).map_err(fail);
         }
+        if count == 1 {
+            path.boundary(ArrayBoundary::Singleton);
+        }
         let width = volume_checked(cell).map_err(&fail)?;
         path.select(ArrayPath::Direct, None);
         let mut shape = vec![count];
@@ -496,6 +499,9 @@ impl Element for f32 {
         let mut shape = a.shape.clone();
         shape[h + 1] = n;
         let mut data = vec![0.; volume_checked(&shape)?];
+        if k == 1 && !data.is_empty() {
+            path.boundary(ArrayBoundary::Singleton);
+        }
         path.select(
             if k == 0 || data.is_empty() {
                 ArrayPath::Empty
@@ -573,6 +579,9 @@ impl Element for f64 {
         if k == 0 || out.is_empty() {
             path.select(ArrayPath::Empty, None);
             return Tensor::new(d, out);
+        }
+        if k == 1 {
+            path.boundary(ArrayBoundary::Singleton);
         }
         for batch in 0..volume_checked(&d[..axis])? {
             let left = a.offset(batch * m * k);
@@ -676,12 +685,12 @@ fn dense_product(
     _narrow: bool,
     path: &mut impl SelectPath,
 ) {
+    let tiled = n.is_multiple_of(16) && a.len().is_multiple_of(4 * k);
+    if !tiled {
+        path.boundary(ArrayBoundary::Unaligned);
+    }
     #[cfg(target_arch = "x86_64")]
-    if _narrow
-        && n.is_multiple_of(16)
-        && a.len().is_multiple_of(4 * k)
-        && is_x86_feature_detected!("avx512f")
-    {
+    if _narrow && tiled && is_x86_feature_detected!("avx512f") {
         path.select(ArrayPath::Avx512Product, None);
         return unsafe { tile_product(a, b, dst, k, n) };
     }
@@ -906,6 +915,9 @@ impl<T: Element> Tensor<T> {
         Self::new(vec![], vec![s])
     }
     fn sum_checked_path(&self, path: &mut impl SelectPath) -> Result<Self, TensorFailure> {
+        if self.len() == 1 {
+            path.boundary(ArrayBoundary::Singleton);
+        }
         path.select(
             if self.is_empty() {
                 ArrayPath::Empty
@@ -932,6 +944,9 @@ impl<T: Element> Tensor<T> {
             path.select(ArrayPath::Empty, None);
             return Self::new(d, out);
         }
+        if k == 1 {
+            path.boundary(ArrayBoundary::Singleton);
+        }
         let inner = volume_checked(&self.shape[axis + 1..])?;
         if fast && let Some(data) = self.as_slice() {
             path.select(ArrayPath::DenseReduction, None);
@@ -953,6 +968,7 @@ impl<T: Element> Tensor<T> {
             }
             // Interleaved lanes can find an overflow in a later output cell
             // first. Replay the pure reduction in output order to locate it.
+            path.select(ArrayPath::StridedReduction, Some(ArrayFallback::CheckedReplay));
             out.fill(T::default());
         } else {
             path.select(
@@ -1309,6 +1325,9 @@ impl<T: Element> Tensor<T> {
             return Self::new(shape.to_vec(), data);
         }
         let terms = volume_checked(red)?;
+        if !red.is_empty() && terms == 1 {
+            path.boundary(ArrayBoundary::Singleton);
+        }
         let mut coord = vec![0; keys.len()];
         let mut pos = [self.base_offset(), r.map_or(0, |v| v.base_offset())];
         let dot = r.filter(|_| fast && red.len() == 1 && steps[out.len()] == [1, 1]);
@@ -1391,6 +1410,9 @@ impl Tensor<i64> {
         if out.is_empty() || k == 0 {
             path.select(ArrayPath::Empty, None);
             return Self::new(d, out);
+        }
+        if k == 1 {
+            path.boundary(ArrayBoundary::Singleton);
         }
         let bound = |v: &Self| v.values().map(|x| x.unsigned_abs()).max().unwrap_or(0) as u128;
         let (lmax, rmax) = if fast {

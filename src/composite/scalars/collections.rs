@@ -23,15 +23,15 @@ impl Kind {
             "Seq" => return Some(Self::seq(Self::parse_at(tail, depth + 1, names)?)),
             "Set" => return Some(Self::Set(Self::parse_at(tail, depth + 1, names)?.into())),
             "Option" => return Some(Self::Option(Self::parse_at(tail, depth + 1, names)?.into())),
-            "Map" | "Result" => {
+            "Map" | "Result" | "Stream" => {
                 let key = crate::products::split_where(tail, char::is_whitespace).next()?;
                 let value = &tail[key.len()..];
                 let key = Self::parse_at(key, depth + 1, names)?.into();
                 let value = Self::parse_at(value, depth + 1, names)?.into();
-                return Some(if head == "Map" {
-                    Self::Map(key, value)
-                } else {
-                    Self::Result(key, value)
+                return Some(match head {
+                    "Map" => Self::Map(key, value),
+                    "Result" => Self::Result(key, value),
+                    _ => Self::Stream(key, value),
                 });
             }
             _ => {}

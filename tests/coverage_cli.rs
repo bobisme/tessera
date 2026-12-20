@@ -59,6 +59,55 @@ fn baseline(root: &Path) {
 }
 
 #[test]
+fn suggests_only_newly_reached_take_boundaries_for_review() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = include_str!("../examples/day1.tes");
+    fs::write(root.join("day1.tes"), source).unwrap();
+    fs::write(root.join("below.txt"), "1 1 2\n").unwrap();
+    fs::write(root.join("equal.txt"), "1 2 3\n").unwrap();
+    let args = [
+        "coverage",
+        "--suggest",
+        "day1.tes",
+        "--input",
+        "below.txt",
+        "--input",
+        "equal.txt",
+        "--public-inputs",
+        "--json",
+    ];
+    let suggestion = report(root, &args, true);
+    assert_eq!(suggestion["review_required"], true);
+    assert_eq!(suggestion["baseline_cases"], 2);
+    assert_eq!(
+        suggestion["suggestions"],
+        json!([{
+            "input": [1, 2, 3, 4],
+            "adds": [
+                {"slot": 3, "take": 3, "length": "above"},
+                {"slot": 6, "take": 3, "length": "above"}
+            ],
+            "failure_class": null
+        }])
+    );
+    assert_eq!(
+        suggestion["remaining"],
+        json!([{"slot": 6, "take": 3, "length": "below"}])
+    );
+    assert_eq!(report(root, &args, true), suggestion);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 3);
+    assert_eq!(fs::read_to_string(root.join("day1.tes")).unwrap(), source);
+    let withheld = cli(
+        root,
+        &["coverage", "--suggest", "day1.tes", "--json"],
+        false,
+    );
+    assert!(String::from_utf8_lossy(&withheld.stderr).contains("--public-inputs"));
+    assert!(withheld.stdout.is_empty());
+}
+
+#[test]
 fn thresholds_use_exact_fractions_and_distinguish_empty_from_missing() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
