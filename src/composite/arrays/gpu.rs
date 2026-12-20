@@ -84,6 +84,11 @@ fn unsupported(line: usize) -> String {
 }
 impl Plan {
     fn gpu_kernel(&self, tree: bool) -> ResultOf<Kernel> {
+        if !self.guards.is_empty() || self.steps.iter().any(|step| !step.reshape_axes.is_empty()) {
+            return Err(
+                "runtime checks or extents from typed array calls require --target cpu".into(),
+            );
+        }
         if self.structured {
             return Err("structured outputs require --target cpu".into());
         }

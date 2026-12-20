@@ -59,6 +59,12 @@ struct Parser<'a> {
     function: Option<(&'a str, &'a str)>,
     arrays: Option<usize>,
     array_ops: Vec<ArrayOp>,
+    reshape_owners: HashMap<usize, &'a str>,
+    array_signatures: BTreeMap<&'a str, (usize, &'a SourceSpan)>,
+    array_events: Vec<(usize, ArrayCallEvent<'a>)>,
+    array_parameters: HashMap<&'a str, Vec<&'a str>>,
+    array_expansions: usize,
+    array_failure: Option<crate::ExecutionFailure>,
     scalars: Option<usize>,
     scalar_ops: Vec<ScalarOp>,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
@@ -81,6 +87,23 @@ pub(crate) struct ModuleCall {
     pub line: usize,
 }
 
+pub(crate) enum ArrayCallEvent<'a> {
+    Enter {
+        name: &'a str,
+        site: SourceSpan,
+        args: Vec<(usize, SourceSpan)>,
+    },
+    Return(Layout<usize>),
+}
+
+pub(crate) struct ArrayLowering<'a> {
+    pub graph: Graph,
+    pub ops: Vec<ArrayOp>,
+    pub calls: Vec<(usize, ArrayCallEvent<'a>)>,
+    pub parameters: HashMap<&'a str, Vec<&'a str>>,
+    pub reshape_owners: HashMap<usize, &'a str>,
+}
+
 pub(crate) fn lower(
     source: &str,
     composite: bool,
@@ -97,13 +120,26 @@ pub(crate) fn lower_integer(
     Ok(lower_with_calls(source, false, None, None, calls, observe, None)?.graph)
 }
 
-pub(crate) fn lower_graph(
-    source: &str,
-    composite: bool,
-    arrays: Option<usize>,
-) -> Result<(Graph, Vec<ArrayOp>), String> {
-    let parser = lower_with_calls(source, composite, arrays, None, None, false, None)?;
-    Ok((parser.graph, parser.array_ops))
+pub(crate) fn lower_arrays<'a>(
+    source: &'a str,
+    arity: usize,
+    signatures: BTreeMap<&'a str, (usize, &'a SourceSpan)>,
+) -> Result<ArrayLowering<'a>, crate::ExecutionFailure> {
+    let (mut parser, header) = tokens(source, true, Some(arity), None)?;
+    if !header.is_empty() {
+        return Err("contracts are not supported for composite programs".into());
+    }
+    parser.array_signatures = signatures;
+    if let Err(message) = parser.program() {
+        return Err(parser.array_failure.unwrap_or_else(|| message.into()));
+    }
+    Ok(ArrayLowering {
+        graph: parser.graph,
+        ops: parser.array_ops,
+        calls: parser.array_events,
+        parameters: parser.array_parameters,
+        reshape_owners: parser.reshape_owners,
+    })
 }
 
 pub(crate) fn lower_scalars(
@@ -130,7 +166,7 @@ fn lower_with_calls<'a>(
     if composite && !header.is_empty() {
         return Err("contracts are not supported for composite programs".into());
     }
-    let mut parser = parser.program()?;
+    parser.program()?;
     parser.graph.set_source_spans(source);
     if let Some(calls) = calls {
         calls.extend(parser.sites.iter().map(|site| ModuleCall {
@@ -226,6 +262,12 @@ fn tokens(
         function: None,
         arrays,
         array_ops: vec![],
+        reshape_owners: HashMap::new(),
+        array_signatures: BTreeMap::new(),
+        array_events: vec![],
+        array_parameters: HashMap::new(),
+        array_expansions: 0,
+        array_failure: None,
         scalars,
         scalar_ops: vec![],
         hosts: None,
@@ -359,6 +401,120 @@ impl<'a> Parser<'a> {
         self.call_with_arguments(name, input, span, true)
     }
 
+    fn array_helper_call(
+        &mut self,
+        name: &'a str,
+        flowing: Option<(Operand, SourceSpan)>,
+        start: usize,
+    ) -> Result<Operand, String> {
+        let (arity, _) = self.array_signatures[name];
+        let explicit = arity - usize::from(flowing.is_some());
+        let mut args = Vec::with_capacity(arity);
+        if self.eat("(") {
+            while !self.eat(")") {
+                let at = self.pos;
+                if args.len() == explicit {
+                    let span = self.token_span(at);
+                    return self.array_call_error(
+                        name,
+                        self.expression_span(start),
+                        format!("extra argument {}", arity + 1),
+                        vec![span],
+                    );
+                }
+                let value = self.pipeline()?;
+                args.push((value, self.expression_span(at)));
+                if !self.eat(",") {
+                    self.expect(")")?;
+                    break;
+                }
+            }
+        } else if explicit == 1 && flowing.is_none() {
+            let at = self.pos;
+            if let Some(input) = self.implicit {
+                args.push((input, self.token_span(start)));
+            } else if !matches!(self.current().0, "" | ")" | "," | "∥" | "⟩") {
+                let value = self.atom()?;
+                args.push((value, self.expression_span(at)));
+            }
+        }
+        args.extend(flowing);
+        let site = self.expression_span(start);
+        self.invoke_array_helper(name, args, site)
+    }
+
+    fn invoke_array_helper(
+        &mut self,
+        name: &'a str,
+        args: Vec<(Operand, SourceSpan)>,
+        site: SourceSpan,
+    ) -> Result<Operand, String> {
+        let (arity, _) = self.array_signatures[name];
+        if args.len() != arity {
+            return self.array_call_error(
+                name,
+                site,
+                format!("helper expects {arity} arguments, got {}", args.len()),
+                vec![],
+            );
+        }
+        if let Some((index, (_, span))) = args
+            .iter()
+            .enumerate()
+            .find(|(_, (arg, _))| matches!(arg, Operand::Product(_)))
+        {
+            return self.array_call_error(
+                name,
+                site,
+                format!("argument {} expects an array, got a product", index + 1),
+                vec![span.clone()],
+            );
+        }
+        let inputs = args
+            .iter()
+            .map(|(arg, span)| Ok((arg.slot(site.line)?, span.clone())))
+            .collect::<Result<_, String>>()?;
+        self.array_events.push((
+            self.graph.nodes.len(),
+            ArrayCallEvent::Enter {
+                name,
+                site: site.clone(),
+                args: inputs,
+            },
+        ));
+        let input = self.product(Product::Tuple(
+            args.into_iter().map(|(arg, _)| arg).collect(),
+        ));
+        let result = self.call_with_arguments(name, input, site, true)?;
+        let output = self.layout(result)?;
+        self.array_events
+            .push((self.graph.nodes.len(), ArrayCallEvent::Return(output)));
+        Ok(result)
+    }
+
+    fn array_call_error(
+        &mut self,
+        name: &'a str,
+        site: SourceSpan,
+        message: String,
+        related: Vec<SourceSpan>,
+    ) -> Result<Operand, String> {
+        let message = format!("line {}: {message}", site.line);
+        let mut failure = crate::ExecutionFailure::new(
+            crate::FailureClass::Diagnostic,
+            "array_call_type",
+            message.clone(),
+        );
+        failure.declaration = Some(Box::new(self.array_signatures[name].1.clone()));
+        failure.call = Some(Box::new(site));
+        failure.related = related
+            .into_iter()
+            .chain(self.graph.call_span.clone())
+            .collect();
+        self.array_failure = Some(failure);
+        Err(message)
+    }
+
     fn lazy_block(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<Operand, String>,
@@ -380,6 +536,9 @@ impl<'a> Parser<'a> {
     fn array(&mut self, a: Operand, op: ArrayOp, line: usize) -> Result<Operand, String> {
         let a = a.slot(line)?;
         let i = self.array_ops.len();
+        if matches!(op, ArrayOp::Reshape(_)) {
+            self.reshape_owners.insert(i, *self.active.last().unwrap());
+        }
         self.array_ops.push(op);
         self.graph
             .push(a, Op::Stage(Stage::Array(i)), line)
@@ -438,6 +597,17 @@ impl<'a> Parser<'a> {
             }
         }
         fallback
+    }
+
+    fn expression_span(&self, start: usize) -> SourceSpan {
+        let mut span = self.token_span(start);
+        if start < self.pos {
+            let end = self.token_span(self.pos - 1);
+            if span.line == end.line {
+                span.end = end.end;
+            }
+        }
+        span
     }
 
     fn push_at(&mut self, input: Operand, op: Op, span: SourceSpan) -> Result<Operand, String> {
@@ -813,6 +983,8 @@ impl<'a> Parser<'a> {
                 Operand::Slot(opt.unwrap_or(fallback))
             } else if self.test.is_some() && self.test_callable(name) {
                 self.test_atom_call(name, self.token_span(start))?
+            } else if self.array_parameters.contains_key(name) {
+                self.array_helper_call(name, None, start)?
             } else if self.scalar_parameters.contains_key(name) {
                 self.scalar_helper_call(name, None, self.token_span(start))?
             } else if self.scalars.is_some()
@@ -989,6 +1161,7 @@ impl<'a> Parser<'a> {
     }
 
     fn pipeline(&mut self) -> Result<Operand, String> {
+        let input_start = self.pos;
         let mut id = if self.scalars.is_some() {
             self.logic(1)?
         } else {
@@ -998,6 +1171,17 @@ impl<'a> Parser<'a> {
             let start = self.pos;
             let line = self.current().1;
             let op = match self.name()? {
+                name if self.array_parameters.contains_key(name) => {
+                    let mut input = self.token_span(input_start);
+                    if start >= 2 {
+                        let end = self.token_span(start - 2);
+                        if input.line == end.line {
+                            input.end = end.end;
+                        }
+                    }
+                    id = self.array_helper_call(name, Some((id, input)), start)?;
+                    continue;
+                }
                 name if self.scalar_parameters.contains_key(name) => {
                     id = self.scalar_helper_call(name, Some(id), self.token_span(start))?;
                     continue;
@@ -1216,6 +1400,9 @@ impl<'a> Parser<'a> {
         }
         let line = site.line;
         let name = self.resolve(name);
+        if !multiple && self.array_parameters.contains_key(name) {
+            return self.invoke_array_helper(name, vec![(arg, site.clone())], site);
+        }
         if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
             return self.host_call(op, Some(arg), site);
         }
@@ -1233,7 +1420,27 @@ impl<'a> Parser<'a> {
             ));
         }
         if self.active.contains(&name) {
-            return Err(format!("line {line}: recursive call to {name}"));
+            let chain = self
+                .active
+                .iter()
+                .copied()
+                .chain([name])
+                .collect::<Vec<_>>()
+                .join(" → ");
+            return Err(format!("line {line}: recursive call to {name} ({chain})"));
+        }
+        if self.arrays.is_some() && self.active.len() >= 64 {
+            return Err(format!(
+                "line {line}: array helper expansion exceeds 64 nested calls"
+            ));
+        }
+        if self.array_signatures.len() > 1 {
+            self.array_expansions += 1;
+            if self.array_expansions > 4096 {
+                return Err(format!(
+                    "line {line}: typed array program exceeds 4096 expanded helper calls"
+                ));
+            }
         }
         let function = if !multiple && let Some(&param) = self.functional.get(name) {
             self.expect("(")?;
@@ -1241,6 +1448,10 @@ impl<'a> Parser<'a> {
             let actual = self.resolve(actual);
             if self.functional.contains_key(actual)
                 || self.scalar_parameters.contains_key(actual)
+                || self
+                    .array_signatures
+                    .get(actual)
+                    .is_some_and(|&(arity, _)| arity != 1)
                 || !(self.defs.contains_key(actual) || primitive(actual).is_some())
             {
                 return Err(format!(
@@ -1254,7 +1465,9 @@ impl<'a> Parser<'a> {
         };
         // A resolved provider call can be nested anywhere in a scalar helper.
         // Preserve each expansion, including checked work before the effect.
-        let cache = function.is_none() && self.hosts.is_none();
+        // Typed calls retain each boundary, in evaluation order, even when
+        // operands repeat. Generic helpers in such graphs may contain one.
+        let cache = function.is_none() && self.hosts.is_none() && self.array_signatures.len() <= 1;
         if cache {
             let mut scope = self.scope;
             loop {
@@ -1297,12 +1510,12 @@ impl<'a> Parser<'a> {
             let Product::Tuple(args) = &self.products[id] else {
                 unreachable!("multi-argument calls pack a tuple");
             };
-            self.names.extend(
-                self.scalar_parameters[name]
-                    .iter()
-                    .copied()
-                    .zip(args.iter().copied()),
-            );
+            let params = self
+                .array_parameters
+                .get(name)
+                .unwrap_or_else(|| &self.scalar_parameters[name]);
+            self.names
+                .extend(params.iter().copied().zip(args.iter().copied()));
             self.implicit = None;
             while self.binding_head() {
                 self.binding()?;
@@ -1345,7 +1558,7 @@ impl<'a> Parser<'a> {
             .map_or(name, |(_, actual)| actual)
     }
 
-    fn program(mut self) -> Result<Self, String> {
+    fn program(&mut self) -> Result<(), String> {
         // Index definitions first. A call lowers its body for a specific input node.
         let (entry, param, params, header) = loop {
             let line = self.current().1;
@@ -1391,13 +1604,25 @@ impl<'a> Parser<'a> {
             if end == self.pos {
                 return Err(format!("line {line}: empty definition {name}"));
             }
+            if self.array_signatures.contains_key(name) {
+                let actual = params.iter().copied().chain(param).collect::<Vec<_>>();
+                let (expected, _) = self.array_signatures[name];
+                if actual.len() != expected {
+                    return Err(format!(
+                        "line {line}: {name} signature requires {expected} arguments"
+                    ));
+                }
+                self.array_parameters.insert(name, actual);
+            }
             if end + 1 == self.tokens.len() {
                 break (name, param, params, line);
             }
             if nullary {
                 return Err(format!("line {line}: nullary helpers are unsupported"));
             }
-            if self.scalars.is_some() && !params.is_empty() {
+            if self.array_parameters.contains_key(name) {
+                // Indexed above, separately from untyped higher-order helpers.
+            } else if self.scalars.is_some() && !params.is_empty() {
                 if params.len() == 1 {
                     self.functional.insert(name, params[0]);
                 }
@@ -1444,7 +1669,7 @@ impl<'a> Parser<'a> {
                 self.bind(param, slot)?;
                 self.named_body()?;
                 self.end()?;
-                return Ok(self);
+                return Ok(());
             }
         } else if !params.is_empty() {
             return Err("entry must take one vector".into());
@@ -1464,7 +1689,7 @@ impl<'a> Parser<'a> {
             self.named_body()?;
         }
         self.end()?;
-        Ok(self)
+        Ok(())
     }
 
     fn end(&self) -> Result<(), String> {

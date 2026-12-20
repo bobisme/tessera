@@ -5,6 +5,13 @@ type Bindings = BTreeMap<String, usize>;
 type ResultOf<T> = Result<T, String>;
 const LIMIT: usize = 16_777_216;
 
+fn guard_extents(left: usize, right: usize, detail: &str) -> ResultOf<()> {
+    if left != right {
+        return Err(format!("{detail}: {left} conflicts with {right}"));
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 enum TensorFailure {
     Overflow,
@@ -520,6 +527,7 @@ impl<T: Element> Tensor<T> {
             Self::new(d, self.values().collect())
         }
     }
+    #[allow(dead_code)] // Called by generated code.
     fn reshape_named(&self, axes: &[&str], env: &Bindings) -> ResultOf<Self> {
         self.reshape(self.reshape_dimensions(axes, env)?)
     }

@@ -58,6 +58,8 @@ pub enum Declaration<'a> {
         inferred_signature: Option<String>,
         clauses: &'a [Fragment],
         inferred_requirements: BTreeSet<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        inferred_shape_bindings: Vec<String>,
         hole: bool,
         effects: &'a EffectSummary,
         evidence: Evidence,
@@ -216,16 +218,23 @@ impl Project {
         let linked = (!blocked && stdlib::source(&origin.module).is_none())
             .then(|| self.link_definition(&origin.module, def).ok())
             .flatten();
-        let (inferred_signature, inferred_requirements) = linked
-            .as_ref()
-            .and_then(|link| types::interface_type(&link.source).ok())
-            .map(|(signature, requirements)| {
-                (def.signature.is_empty().then_some(signature), requirements)
-            })
-            .unwrap_or_default();
         let program = linked
             .as_ref()
             .and_then(|link| Program::parse(&link.source).ok());
+        let arrays = expanded
+            .then(|| program.as_ref()?.array_interface())
+            .flatten();
+        let (inferred_signature, inferred_requirements) = arrays
+            .map(|(signature, requirements)| (Some(signature), requirements))
+            .or_else(|| {
+                linked
+                    .as_ref()
+                    .and_then(|link| types::interface_type(&link.source).ok())
+                    .map(|(signature, requirements)| {
+                        (def.signature.is_empty().then_some(signature), requirements)
+                    })
+            })
+            .unwrap_or_default();
         let target_support = ["cpu", "cuda", "cuda-tree", "cublas"]
             .into_iter()
             .map(|target| {
@@ -264,6 +273,13 @@ impl Project {
             inferred_signature,
             clauses: &def.clauses,
             inferred_requirements,
+            inferred_shape_bindings: if expanded {
+                program
+                    .as_ref()
+                    .map_or_else(Vec::new, Program::array_call_bindings)
+            } else {
+                vec![]
+            },
             hole,
             effects,
             evidence,
@@ -388,6 +404,7 @@ impl InterfaceItem<'_> {
                 inferred_signature,
                 clauses,
                 inferred_requirements,
+                inferred_shape_bindings,
                 effects,
                 evidence,
                 target_support,
@@ -415,6 +432,9 @@ impl InterfaceItem<'_> {
                 }
                 for condition in inferred_requirements {
                     writeln!(out, "Inferred runtime condition: {condition}").unwrap();
+                }
+                for binding in inferred_shape_bindings {
+                    writeln!(out, "Inferred shape binding: {binding}").unwrap();
                 }
                 writeln!(out, "{effects}").unwrap();
                 match evidence {

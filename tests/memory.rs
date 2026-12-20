@@ -77,3 +77,84 @@ fn views_share_storage_and_noncontiguous_flatten_charges_a_copy() {
     assert_eq!(err.class, FailureClass::Arithmetic, "{err}");
     assert_eq!(budget.report().total.live, 0);
 }
+
+#[test]
+fn typed_call_guards_run_before_body_allocations_and_at_the_final_boundary() {
+    let input_guard = "f : Vec F32 n → Vec F32 3
+pin : Vec F32 3 → Vec F32 3
+pin(x) ← x → abs
+f(x) ← pin(x)";
+    let final_input_guard = input_guard.replace("x → abs", "x");
+    let final_result_guard = "f : Vec F32 n → Matrix F32 2 3
+pack : Vec F32 k → Matrix F32 2 3
+pack(x) ← x → reshape [2,_]
+f(x) ← pack(x)";
+    for (source, bad, good, peak) in [
+        (input_guard, &[1., 2.][..], &[-1., 2., 3.][..], 24),
+        (&final_input_guard, &[1., 2.], &[-1., 2., 3.], 12),
+        (
+            final_result_guard,
+            &[1., 2., 3., 4.],
+            &[1., 2., 3., 4., 5., 6.],
+            24,
+        ),
+    ] {
+        let program = Program::parse(source).unwrap();
+        let input_bytes = std::mem::size_of_val(bad);
+        let budget = Budget::new(input_bytes);
+        let error = program.run_f32_budgeted(bad, "", &budget).unwrap_err();
+        assert_eq!(error.operation.as_deref(), Some("array_call_shape"));
+        assert!(error.message.contains("3 conflicts with 2"), "{error}");
+        assert_eq!(
+            error,
+            program.run_f32_with_failure(bad, "", false).unwrap_err()
+        );
+        assert_eq!(budget.report().host.peak, input_bytes);
+        assert_eq!(budget.report().total.live, 0);
+
+        let budget = Budget::new(peak);
+        assert_eq!(
+            program.run_f32_budgeted(good, "", &budget),
+            program.run_f32_with_failure(good, "", false)
+        );
+        assert_eq!(budget.report().host.peak, peak);
+        assert_eq!(budget.report().total.live, 0);
+    }
+}
+
+#[test]
+fn budgeted_reshape_resolves_call_local_axes_from_runtime_slots() {
+    let source = "f : Vec F32 n → Matrix F32 _ 2
+pack : Matrix F32 2 k × Vec F32 m → Matrix F32 k 2
+pack(witness, data) ← data → reshape [k,2]
+f(x) ← pack(x → reshape [2,_], x)";
+    let good = [1., 2., 3., 4., 5., 6.];
+    let program = Program::parse(source).unwrap();
+    let budget = Budget::new(24);
+    let output = program.run_f32_budgeted(&good, "", &budget);
+    assert_eq!(output.as_deref(), Ok("⟨result: [[1, 2], [3, 4], [5, 6]]⟩"));
+    assert_eq!(output, program.run_f32_with_failure(&good, "", false));
+    assert_eq!(budget.report().host.peak, 24);
+    assert_eq!(budget.report().total.live, 0);
+
+    // The first reshape still succeeds, but this helper asks for twice as
+    // many elements as it receives. The local k must be resolved before the
+    // budgeted path can diagnose that mismatch.
+    let program = Program::parse(
+        &source
+            .replace("[k,2]", "[k,4]")
+            .replace("Matrix F32 k 2", "Matrix F32 k 4")
+            .replace("Matrix F32 _ 2", "Matrix F32 _ 4"),
+    )
+    .unwrap();
+    let error = program.run_f32_budgeted(&good, "", &budget).unwrap_err();
+    assert!(
+        error.message.contains("reshape changes element count"),
+        "{error}"
+    );
+    assert_eq!(
+        error,
+        program.run_f32_with_failure(&good, "", false).unwrap_err()
+    );
+    assert_eq!(budget.report().total.live, 0);
+}

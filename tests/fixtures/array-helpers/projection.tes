@@ -1,0 +1,2 @@
+pub project(w, x) : Matrix F32 k n × Matrix F32 m k → Matrix F32 m n ← x @ w
+pub identity(x) : Vec F32 n → Vec F32 n ← x

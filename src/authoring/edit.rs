@@ -197,7 +197,7 @@ struct FirstFailure {
     // The verified unchanged graph layout makes this a comparable site even
     // when an edit shifts the source column or changes the displayed message.
     work: usize,
-    failure: ExecutionFailure,
+    failure: Box<ExecutionFailure>,
 }
 
 impl FirstFailure {
@@ -230,7 +230,7 @@ fn run(view: &RevisionView, input: &[i64]) -> Result<Value, FirstFailure> {
             };
             FirstFailure {
                 work: first,
-                failure,
+                failure: Box::new(failure),
             }
         })
 }

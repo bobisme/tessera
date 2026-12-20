@@ -40,6 +40,38 @@ repeated factors such as `n` in `Matrix Int n n`. Each invocation validates
 the count, input ranges and dimension names. For file input use
 `tessera run PROGRAM.tes INPUT --dims m=2,n=2`.
 
+## Typed array helper calls
+
+```tessera
+project(w, x) : Matrix F32 k n × Matrix F32 m k → Matrix F32 m n ← x @ w
+
+pub main(w, x) : Matrix F32 3 4 × Matrix F32 2 3 → Matrix F32 2 4
+  ← x → project(w)
+```
+
+`project(w, x)` evaluates `w` then `x`. The pipeline spelling evaluates
+`x` first, then `w`, and still passes `x` as the final argument. Use the
+same forms with a resolved import, for example `use projection as p` and
+`x → p.project(w)`. Each argument is evaluated once per occurrence, and
+`project(w, w)` passes the same bound value twice. The standalone
+signature-first syntax also accepts helper signatures after the entry
+signature and before the first body.
+
+Each call infers a fresh set of dimensions from its argument shapes.
+Repeated names within that signature must agree. Wrong ranks, element
+kinds, incompatible fixed extents, and equalities between distinct rigid
+caller dimensions are rejected during elaboration. A fixed or repeated
+axis that can be checked from runtime shapes leaves a guard in the CPU
+interpreter and generated Rust. Tessera's source diagnostics identify the
+declaration, call and contributing argument ranges. Each `_` in a result
+accepts its own inferred extent. A helper can use its own input dimensions in
+`reshape`; `--dims` supplies entry axes only.
+
+`type` and `plan` show inferred dimensions and remaining guards.
+`exports --expanded` also shows them for public definitions. See
+[helper specialization and limits](TYPES.md#typed-array-helpers) for the
+supported call boundary.
+
 ## Operations
 
 The signature determines rank at compile time. `Array Int [b,m,n]` has three
@@ -325,9 +357,11 @@ shares its owner; flattening a noncontiguous transpose requires a copy.
 
 The budgeted entry points support input, literal, elementwise, reshape,
 transpose, flatten, length and sum operations. They reject other kernels
-before execution. Ordinary calls and generated code have no per-run byte
-budget. A quota refusal reports `resource_limit` with byte counts; a host
-allocator refusal reports `host_abort`.
+before execution. Typed helpers using these operations retain their shape
+checks, including checks at return, and resolve call-local reshape axes
+from the actual argument shapes. Ordinary calls and generated code have no
+per-run byte budget. A quota refusal reports `resource_limit` with byte
+counts; a host allocator refusal reports `host_abort`.
 
 External providers can charge device, workspace, staging and reserved
 payloads with `Budget::acquire`. Clone a lease for a view or pending use,

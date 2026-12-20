@@ -1,7 +1,7 @@
 //! Rank-aware elaboration of the pipeline graph. A symbol names one extent
 //! everywhere in a signature, including separate operands and helper calls.
 use super::*;
-use crate::{ExecutionFailure, FailureClass};
+use crate::{ExecutionFailure, FailureClass, SourceSpan, parser::ArrayCallEvent};
 use stages::Stage;
 include!("arrays/runtime.rs");
 
@@ -33,6 +33,7 @@ impl TensorFailure {
 }
 include!("arrays/reverse.rs");
 mod budget;
+mod calls;
 mod gpu;
 type Shape = Vec<String>;
 
@@ -65,14 +66,50 @@ struct Input {
     shape: Shape,
     range: Option<(i64, i64)>,
 }
+impl Input {
+    fn label(&self) -> String {
+        self.label_shape(&self.shape)
+    }
+
+    fn label_shape(&self, shape: &Shape) -> String {
+        label(shape).replacen(
+            "Int",
+            if self.single {
+                "F32"
+            } else if self.real {
+                "Real"
+            } else {
+                "Int"
+            },
+            1,
+        )
+    }
+}
 struct Step {
     src: usize,
     op: ArrayOp,
     line: usize,
     origin: Option<crate::SourceSpan>,
     call: Option<crate::SourceSpan>,
+    reshape_axes: Vec<(String, calls::Extent)>,
 }
 impl Step {
+    fn reshape_shape<T: Element>(
+        &self,
+        x: &Tensor<T>,
+        axes: &Shape,
+        env: &Bindings,
+        extent: &impl Fn(usize, usize) -> usize,
+    ) -> ResultOf<Vec<usize>> {
+        let axes = axes.iter().map(String::as_str).collect::<Vec<_>>();
+        if self.reshape_axes.is_empty() {
+            x.reshape_dimensions(&axes, env)
+        } else {
+            let local = calls::runtime_bindings(&self.reshape_axes, extent, env);
+            x.reshape_dimensions(&axes, &local)
+        }
+    }
+
     fn primitive(&self) -> Option<&'static crate::catalogue::Primitive> {
         let name = match &self.op {
             Argument(_) | Literal(_) => return None,
@@ -134,9 +171,11 @@ pub(super) struct Plan {
     result_layout: crate::products::Layout<usize>,
     structured: bool,
     signature: Option<crate::SourceSpan>,
+    guards: BTreeMap<usize, Vec<calls::Guard>>,
+    call_bindings: Vec<Vec<String>>,
 }
 pub(crate) fn recognized(source: &str) -> bool {
-    types::signature(source).is_some_and(|(_, _, sig)| {
+    types::signature(source).is_some_and(|(line, _, sig)| {
         let lhs = sig.split('→').next().unwrap();
         lhs.contains('×')
             || matches!(lhs.split_whitespace().nth(1), Some("Real" | "F32" | "F64"))
@@ -144,6 +183,18 @@ pub(crate) fn recognized(source: &str) -> bool {
                 .split_once("einsum")
                 .is_some_and(|(_, tail)| tail.trim_start().starts_with('['))
             || matches!(lhs.split_whitespace().next(), Some("Array" | "Matrix"))
+            || array_inputs(lhs)
+                && source
+                    .lines()
+                    .skip(line)
+                    .find(|line| !line.trim().is_empty())
+                    .is_some_and(|line| {
+                        !line.contains('←')
+                            && line
+                                .split_once(':')
+                                .and_then(|(_, ty)| ty.split_once('→'))
+                                .is_some_and(|(args, _)| array_inputs(args))
+                    })
             || source.split('→').skip(1).any(|s| {
                 let s = s.trim_start();
                 matches!(
@@ -151,6 +202,14 @@ pub(crate) fn recognized(source: &str) -> bool {
                     "reshape" | "sumAxis" | "swapAxes" | "transpose" | "flatten"
                 )
             })
+    })
+}
+pub(crate) fn array_inputs(input: &str) -> bool {
+    input.split('×').all(|ty| {
+        matches!(
+            ty.split_whitespace().next(),
+            Some("Vec" | "Matrix" | "Array")
+        )
     })
 }
 fn axis(s: &str) -> Result<String, String> {
@@ -228,6 +287,13 @@ fn validate(d: &Shape) -> Result<(), String> {
     volume(&d.iter().filter_map(|s| s.parse().ok()).collect::<Vec<_>>())?;
     Ok(())
 }
+fn fixed_volume(axes: impl IntoIterator<Item = impl AsRef<str>>) -> Result<Option<usize>, String> {
+    axes.into_iter()
+        .map(|axis| axis.as_ref().parse::<usize>().ok())
+        .collect::<Option<Vec<_>>>()
+        .map(|shape| volume(&shape))
+        .transpose()
+}
 fn label(d: &Shape) -> String {
     match d.as_slice() {
         [] => "Int".into(),
@@ -251,7 +317,13 @@ fn broadcast(a: &Shape, b: &Shape) -> Result<Shape, String> {
     }
     Ok(d)
 }
-fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Result<Shape, String> {
+fn infer(
+    op: &mut ArrayOp,
+    a: &Shape,
+    slots: &[Shape],
+    inputs: &[Input],
+    local_reshape: bool,
+) -> Result<Shape, String> {
     let mut d = a.clone();
     let rank = d.len();
     if inputs[0].single {
@@ -390,19 +462,11 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
             d.clear();
         }
         Flatten => {
-            d = vec![if let Ok(nums) = a
-                .iter()
-                .map(|x| x.parse::<usize>())
-                .collect::<Result<Vec<_>, _>>()
-            {
-                volume(&nums)?.to_string()
-            } else {
-                a.join("*")
-            }];
+            d = vec![fixed_volume(a)?.map_or_else(|| a.join("*"), |n| n.to_string())];
         }
         Reshape(new) => {
             for k in new.iter_mut() {
-                if k == "_" {
+                if k == "_" || local_reshape {
                     continue;
                 }
                 *k = axis(k)?;
@@ -419,15 +483,8 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
                 if new.iter().any(|k| k == "0") {
                     return Err("ambiguous reshape with zero and _".into());
                 }
-                let source = a
-                    .iter()
-                    .map(|s| s.parse::<usize>().ok())
-                    .product::<Option<usize>>();
-                let known = new
-                    .iter()
-                    .filter(|k| *k != "_")
-                    .map(|s| s.parse::<usize>().ok())
-                    .product::<Option<usize>>();
+                let source = fixed_volume(a)?;
+                let known = fixed_volume(new.iter().filter(|k| *k != "_"))?;
                 let pos = new.iter().position(|s| s == "_").unwrap();
                 if let (Some(total), Some(width)) = (source, known) {
                     if !total.is_multiple_of(width) {
@@ -449,12 +506,7 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
                     return Ok(d);
                 }
             }
-            let size = |s: &Shape| {
-                s.iter()
-                    .map(|x| x.parse::<usize>().ok())
-                    .product::<Option<usize>>()
-            };
-            if let (Some(m), Some(n)) = (size(a), size(new))
+            if let (Some(m), Some(n)) = (fixed_volume(a)?, fixed_volume(new.iter())?)
                 && m != n
             {
                 return Err(format!("reshape changes element count {m} to {n}"));
@@ -466,24 +518,41 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
     Ok(d)
 }
 impl Plan {
-    pub fn parse(source: &str) -> Result<(Graph, Self), String> {
+    pub fn parse(source: &str) -> Result<(Graph, Self), ExecutionFailure> {
         let (line, name, sig) = types::signature(source).ok_or("missing array signature")?;
-        let (args, ret) = sig
-            .split_once('→')
-            .ok_or("expected array inputs → output")?;
-        let inputs = args
-            .split('×')
-            .map(|s| shape(s, false))
-            .collect::<Result<Vec<_>, _>>()?;
-        if inputs.len() > 64 {
-            return Err("expected at most 64 array inputs".into());
+        let mut signatures = BTreeMap::new();
+        let mut prefix = line;
+        let entry_site = SourceSpan::line(line, source.lines().nth(line - 1).unwrap());
+        signatures.insert(name, calls::Signature::parse(sig, entry_site.clone())?);
+        for (i, text) in source.lines().enumerate().skip(line) {
+            if text.trim().is_empty() {
+                continue;
+            }
+            if text.contains('←') {
+                break;
+            }
+            let Some((helper, ty)) = text.split_once(':') else {
+                break;
+            };
+            let helper = helper.trim();
+            if !crate::source::identifier(helper) {
+                break;
+            }
+            let decl = calls::Signature::parse(ty, SourceSpan::line(i + 1, text))
+                .map_err(|e| format!("line {}: {e}", i + 1))?;
+            if signatures.insert(helper, decl).is_some() {
+                return Err(format!("line {}: duplicate signature for {helper}", i + 1).into());
+            }
+            prefix = i + 1;
         }
+        let entry = &signatures[name];
+        let inputs = &entry.inputs;
         let real = inputs[0].real;
         let single = inputs[0].single;
         if inputs.iter().any(|i| i.real != real || i.single != single) {
             return Err("array inputs must share a numeric type and precision".into());
         }
-        let body = source.lines().skip(line).collect::<Vec<_>>().join("\n");
+        let body = source.lines().skip(prefix).collect::<Vec<_>>().join("\n");
         if body
             .lines()
             .rev()
@@ -494,16 +563,64 @@ impl Plan {
         {
             return Err("signature must name the entry function".into());
         }
-        let (mut graph, ops) = parser::lower_graph(
-            &format!("{}{body}", "\n".repeat(line)),
-            true,
-            Some(inputs.len()),
+        let padded = format!("{}{body}", "\n".repeat(prefix));
+        let parser::ArrayLowering {
+            mut graph,
+            ops,
+            calls,
+            parameters,
+            reshape_owners,
+        } = parser::lower_arrays(
+            &padded,
+            inputs.len(),
+            signatures
+                .iter()
+                .map(|(&name, sig)| (name, (sig.inputs.len(), &sig.site)))
+                .collect(),
         )?;
+        for (name, signature) in &signatures {
+            let params = parameters
+                .get(name)
+                .ok_or_else(|| format!("signature has no definition: {name}"))?;
+            signature.check_parameters(params)?;
+        }
         graph.set_source_spans(source);
         let mut slots = vec![inputs[0].shape.clone()];
         let mut steps = vec![];
         let mut differentiated = vec![false];
-        for node in &graph.nodes {
+        let mut guards = BTreeMap::<usize, Vec<calls::Guard>>::new();
+        let mut refined = BTreeMap::new();
+        let mut call_bindings = vec![];
+        let mut frames = vec![];
+        let mut events = calls.into_iter().peekable();
+        for (index, node) in graph.nodes.iter().map(Some).chain([None]).enumerate() {
+            while events.peek().is_some_and(|(at, _)| *at == index) {
+                let mut facts = calls::Facts {
+                    slots: &mut slots,
+                    guards: guards.entry(index).or_default(),
+                    refined: &mut refined,
+                };
+                match events.next().unwrap().1 {
+                    ArrayCallEvent::Enter { name, site, args } => {
+                        let frame = calls::Frame::enter(
+                            (name, &signatures[name]),
+                            site,
+                            &frames,
+                            args,
+                            &parameters[name],
+                            &inputs[0],
+                            &mut facts,
+                        )?;
+                        call_bindings.push(frame.bindings(facts.slots));
+                        frames.push(frame);
+                    }
+                    ArrayCallEvent::Return(result) => frames
+                        .pop()
+                        .unwrap()
+                        .finish(&result, &inputs[0], &mut facts)?,
+                }
+            }
+            let Some(node) = node else { break };
             let mut op = match node.op {
                 Op::Stage(Stage::Array(i)) => ops[i].clone(),
                 Op::Sum => Sum,
@@ -518,25 +635,51 @@ impl Plan {
                         "line {}: unsupported array operation {}",
                         node.line,
                         node.pipeline()
-                    ));
+                    )
+                    .into());
                 }
             };
             if let Grad(loss) = op {
                 if node.source >= inputs.len() {
-                    return Err(format!(
-                        "line {}: grad target must be an entry input",
-                        node.line
-                    ));
+                    return Err(
+                        format!("line {}: grad target must be an entry input", node.line).into(),
+                    );
                 }
                 if differentiated[loss] {
                     return Err(format!(
                         "line {}: higher-order differentiation is unsupported",
                         node.line
-                    ));
+                    )
+                    .into());
                 }
             }
-            let d = infer(&mut op, &slots[node.source], &slots, &inputs)
-                .map_err(|e| format!("line {}: {e}", node.line))?;
+            let reshape_axes = if let Reshape(axes) = &mut op
+                && let Op::Stage(Stage::Array(op_id)) = node.op
+                && let Some(owner) = reshape_owners.get(&op_id)
+            {
+                if let Some(frame) = frames.last().filter(|frame| frame.name == *owner) {
+                    frame
+                        .reshape_axes(axes, &slots)
+                        .map_err(|e| format!("line {}: {e}", node.line))?
+                } else {
+                    vec![]
+                }
+            } else {
+                vec![]
+            };
+            let mut d = infer(
+                &mut op,
+                &slots[node.source],
+                &slots,
+                inputs,
+                !reshape_axes.is_empty(),
+            )
+            .map_err(|e| format!("line {}: {e}", node.line))?;
+            for axis in &mut d {
+                if let Some(known) = refined.get(axis) {
+                    axis.clone_from(known);
+                }
+            }
             steps.push(Step {
                 src: node.source,
                 op,
@@ -546,6 +689,7 @@ impl Plan {
                     .clone()
                     .or_else(|| graph.span(node.line)),
                 call: node.call_span.clone(),
+                reshape_axes,
             });
             let rule = steps.last().unwrap().rule();
             differentiated.push(
@@ -570,24 +714,16 @@ impl Plan {
         }
         let result_layout = graph.result_layout();
         let structured = graph.output_layout.is_some();
-        let expected = crate::products::parse_type(ret)?;
-        let mut invalid = None;
-        if !result_layout.matches(&expected, &mut |id, ty| match shape(ty, true) {
-            Ok(annotation) => {
-                let actual = &slots[*id];
-                annotation.real == real
-                    && annotation.single == single
-                    && annotation.shape.len() == actual.len()
-                    && annotation
-                        .shape
-                        .iter()
-                        .zip(actual)
-                        .all(|(l, r)| l == "_" || l == r)
-            }
-            Err(e) => {
-                invalid = Some(e);
-                false
-            }
+        if !result_layout.matches(&entry.result, &mut |id, annotation| {
+            let actual = &slots[*id];
+            annotation.real == real
+                && annotation.single == single
+                && annotation.shape.len() == actual.len()
+                && annotation
+                    .shape
+                    .iter()
+                    .zip(actual)
+                    .all(|(l, r)| l == "_" || refined.get(l).unwrap_or(l) == r)
         }) {
             let kind = if single {
                 "F32"
@@ -596,23 +732,26 @@ impl Plan {
             } else {
                 "Int"
             };
-            return Err(invalid.unwrap_or_else(|| {
-                let inferred =
-                    result_layout.label(&|id| label(&slots[*id]).replacen("Int", kind, 1));
-                format!("expected {}, inferred {inferred}", ret.trim())
-            }));
+            let inferred = result_layout.label(&|id| label(&slots[*id]).replacen("Int", kind, 1));
+            return Err(format!(
+                "expected {}, inferred {inferred}",
+                entry.result.label(&Input::label)
+            )
+            .into());
         }
-        let signature = graph.span(line);
+        guards.retain(|_, checks| !checks.is_empty());
         Ok((
             graph,
             Self {
-                inputs,
+                inputs: signatures.remove(name).unwrap().inputs,
                 steps,
                 slots,
                 outputs,
                 result_layout,
                 structured,
-                signature,
+                signature: Some(entry_site),
+                guards,
+                call_bindings,
             },
         ))
     }
@@ -645,21 +784,7 @@ impl Plan {
             .map(|d| label(d).replacen("Int", ty, 1))
             .collect()
     }
-    pub fn describe(&self, plan: bool) -> String {
-        let real = self.inputs[0].real;
-        let label = |d: &Shape| {
-            label(d).replacen(
-                "Int",
-                if self.inputs[0].single {
-                    "F32"
-                } else if real {
-                    "Real"
-                } else {
-                    "Int"
-                },
-                1,
-            )
-        };
+    fn inferred_signature(&self) -> String {
         let args = self
             .inputs
             .iter()
@@ -669,16 +794,28 @@ impl Plan {
                     len: None,
                 }
                 .element();
-                if real {
-                    label(&x.shape)
+                if x.real {
+                    x.label()
                 } else {
                     label(&x.shape).replacen("Int", &ty, 1)
                 }
             })
             .collect::<Vec<_>>()
             .join(" × ");
-        let result = self.result_layout.label(&|id| label(&self.slots[*id]));
-        let mut text = format!("{args} → {result}\n  %0 : {}", label(&self.slots[0]));
+        let result = self
+            .result_layout
+            .label(&|id| self.inputs[0].label_shape(&self.slots[*id]));
+        format!("{args} → {result}")
+    }
+
+    pub fn describe(&self, plan: bool) -> String {
+        let real = self.inputs[0].real;
+        let label = |d: &Shape| self.inputs[0].label_shape(d);
+        let mut text = format!(
+            "{}\n  %0 : {}",
+            self.inferred_signature(),
+            label(&self.slots[0])
+        );
         for (i, s) in self.steps.iter().enumerate() {
             let note = match s.op {
                 Swap(..) if plan => " (stride view)",
@@ -742,7 +879,29 @@ impl Plan {
             )
             .unwrap();
         }
+        for (index, checks) in &self.guards {
+            for check in checks {
+                write!(
+                    text,
+                    "\n  check before %{}: {}",
+                    index + 1,
+                    check.describe(&self.slots)
+                )
+                .unwrap();
+            }
+        }
+        for binding in self.inferred_call_bindings() {
+            write!(text, "\n  {binding}").unwrap();
+        }
         text
+    }
+
+    fn inferred_call_bindings(&self) -> impl Iterator<Item = String> {
+        self.call_bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, dims)| !dims.is_empty())
+            .map(|(index, dims)| format!("call {}: {}", index + 1, dims.join(", ")))
     }
     pub(super) fn eval(&self, xs: &[i64], dims: &str, fast: bool, trace: bool) -> ResultOf<String> {
         self.evaluate(xs, dims, fast, trace)
@@ -811,7 +970,10 @@ impl Plan {
         if trace {
             writeln!(out, "%0 : {}{:?} = {}", T::NAME, slots[0].shape, slots[0]).unwrap()
         }
-        for step in &self.steps {
+        for (index, step) in self.execution_boundaries() {
+            let extent = |slot: usize, axis: usize| slots[slot].shape[axis];
+            self.check_guards(index, &extent)?;
+            let Some(step) = step else { break };
             let x = &slots[step.src];
             let result = match &step.op {
                 Grad(loss) => {
@@ -856,7 +1018,10 @@ impl Plan {
                 Sum => x.sum_checked().map_err(|e| e.execution("sum")),
                 Length => x.length().map_err(Into::into),
                 Flatten => x.reshape(vec![x.data.len()]).map_err(Into::into),
-                Reshape(d) => x.reshape_named(&refs(d), &env).map_err(Into::into),
+                Reshape(d) => step
+                    .reshape_shape(x, d, &env, &extent)
+                    .and_then(|shape| x.reshape(shape))
+                    .map_err(Into::into),
                 Transpose => unreachable!(),
             };
             let v = result.map_err(|mut e: ExecutionFailure| {
@@ -871,6 +1036,25 @@ impl Plan {
             slots.push(v);
         }
         Ok((slots, out))
+    }
+
+    // A helper can return directly from a bound slot. The last boundary
+    // still runs its guards even when there is no next step.
+    fn execution_boundaries(&self) -> impl Iterator<Item = (usize, Option<&Step>)> {
+        self.steps.iter().map(Some).chain([None]).enumerate()
+    }
+
+    fn check_guards(
+        &self,
+        index: usize,
+        extent: &impl Fn(usize, usize) -> usize,
+    ) -> Result<(), ExecutionFailure> {
+        if let Some(checks) = self.guards.get(&index) {
+            for check in checks {
+                check.check(extent)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -906,6 +1090,11 @@ impl Plan {
         }
         let mut generated = std::collections::BTreeSet::new();
         for (i, s) in self.steps.iter().enumerate() {
+            if let Some(checks) = self.guards.get(&i) {
+                for check in checks {
+                    check.rust(&mut code);
+                }
+            }
             let x = format!("v{}", s.src);
             let expr = match &s.op {
                 Grad(loss) => {
@@ -957,6 +1146,10 @@ impl Plan {
                 Sum => "sum()".into(),
                 Length => "length()".into(),
                 Flatten => format!("reshape(vec![{x}.data.len()])"),
+                Reshape(d) if !s.reshape_axes.is_empty() => {
+                    calls::rust_bindings(&s.reshape_axes, &mut code);
+                    format!("reshape_named(&{d:?},&local)")
+                }
                 Reshape(d) => format!("reshape_named(&{d:?},&env)"),
                 Transpose => unreachable!(),
             };
@@ -967,6 +1160,11 @@ impl Plan {
                 s.line
             )
             .unwrap();
+        }
+        if let Some(checks) = self.guards.get(&self.steps.len()) {
+            for check in checks {
+                check.rust(&mut code);
+            }
         }
         let result = crate::products::render_outputs(
             &self.outputs,
@@ -998,6 +1196,22 @@ pub struct RealOutput {
     pub values: Vec<f64>,
 }
 impl Program {
+    pub(crate) fn array_call_bindings(&self) -> Vec<String> {
+        self.arrays
+            .as_ref()
+            .map_or_else(Vec::new, |plan| plan.inferred_call_bindings().collect())
+    }
+    pub(crate) fn array_interface(&self) -> Option<(String, std::collections::BTreeSet<String>)> {
+        let plan = self.arrays.as_ref()?;
+        Some((
+            plan.inferred_signature(),
+            plan.guards
+                .values()
+                .flatten()
+                .map(|check| check.describe(&plan.slots))
+                .collect(),
+        ))
+    }
     pub fn primitive_plan(&self) -> serde_json::Value {
         if let Some(plan) = &self.scalars {
             return self.graph.slot_catalogue(|i, _| plan.primitive(i));

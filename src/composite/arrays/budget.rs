@@ -138,7 +138,10 @@ impl Plan {
             })
         };
         let mut slots = vec![input(0)?];
-        for step in &self.steps {
+        for (index, step) in self.execution_boundaries() {
+            let extent = |slot: usize, axis: usize| slots[slot].tensor.shape[axis];
+            self.check_guards(index, &extent)?;
+            let Some(step) = step else { break };
             let src = &slots[step.src];
             let x = &src.tensor;
             let next = (|| -> Result<Slot<T>, ExecutionFailure> {
@@ -169,7 +172,7 @@ impl Plan {
                     Swap(a, b) => (x.swap(*a, *b, true)?, src.lease.clone()),
                     Flatten | Reshape(_) => {
                         let shape = if let Reshape(d) = &step.op {
-                            x.reshape_dimensions(&refs(d), &env)?
+                            step.reshape_shape(x, d, &env, &extent)?
                         } else {
                             vec![x.data.len()]
                         };

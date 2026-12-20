@@ -10,6 +10,27 @@ pub(crate) enum Layout<T> {
 }
 
 impl<T> Layout<T> {
+    pub(crate) fn try_map<U, E>(
+        &self,
+        leaf: &mut impl FnMut(&T) -> Result<U, E>,
+    ) -> Result<Layout<U>, E> {
+        Ok(match self {
+            Self::Leaf(value) => Layout::Leaf(leaf(value)?),
+            Self::Record(fields) => Layout::Record(
+                fields
+                    .iter()
+                    .map(|(key, value)| Ok((key.clone(), value.try_map(leaf)?)))
+                    .collect::<Result<_, E>>()?,
+            ),
+            Self::Tuple(values) => Layout::Tuple(
+                values
+                    .iter()
+                    .map(|value| value.try_map(leaf))
+                    .collect::<Result<_, E>>()?,
+            ),
+        })
+    }
+
     pub(crate) fn matches<U>(
         &self,
         other: &Layout<U>,

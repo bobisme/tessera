@@ -356,6 +356,30 @@ second. Calls such as `x → twice(sum)` fail because the second sum would
 receive a scalar. Only reached specializations are checked. There are no
 runtime closures, recursive calls or inferred universal helper signatures.
 
+### Typed array helpers
+
+[Typed array helpers](ARRAYS.md#typed-array-helper-calls) take one or more
+positional arrays by value and require the declared arity (up to 64).
+They use exact numeric kind and rank, with no implicit promotion or
+broadcasting at the call boundary. The array graph has one numeric kind
+and precision; refined elements are supported at the entry but not in
+helper parameters. Helper results can be numeric scalars, arrays, or
+products of those values. Dimension names are local to the signature and
+cannot double as parameter names.
+
+The CPU compiler expands the resolved definition for each call in the
+active graph. The expansion uses the ordered argument slots, their kinds,
+ranks and known shapes, and lexical references from the defining module.
+It has no persistent code cache or value-based specialization key.
+Repeated slots stay shared, and typed call boundaries are retained so
+their checks run in source order. Recursive expansion is diagnosed with
+its call chain. Array lowering caps the active expansion stack at 64
+definitions and graphs with typed helpers at 4,096 expanded helper calls.
+
+Typed array helpers have no partial application, runtime closures, or
+effect and specification bodies. Runtime helper shape guards and
+call-local reshape extents require the CPU backend.
+
 ### Records and tuples
 
 Records are closed and ordered: two record types match when their labels,

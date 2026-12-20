@@ -298,6 +298,37 @@ impl Linked {
             .declaration
             .and_then(|span| remap(*span).map(Box::new));
         failure.call = failure.call.and_then(|span| remap(*span).map(Box::new));
+        failure.related = failure
+            .related
+            .into_vec()
+            .into_iter()
+            .filter_map(remap)
+            .collect();
+        if matches!(
+            failure.operation.as_deref(),
+            Some("array_call_shape" | "array_call_type")
+        ) {
+            for (label, span) in failure
+                .declaration
+                .iter()
+                .map(|s| ("declaration", s.as_ref()))
+                .chain(failure.call.iter().map(|s| ("call", s.as_ref())))
+                .chain(failure.related.iter().map(|s| ("related", s)))
+            {
+                if let Some(file) = &span.file {
+                    use std::fmt::Write;
+                    write!(
+                        failure.message,
+                        "\n  {label}: {}:{} bytes {}..{}",
+                        file.display(),
+                        span.line,
+                        span.start,
+                        span.end
+                    )
+                    .unwrap();
+                }
+            }
+        }
         failure
     }
 }
@@ -589,9 +620,41 @@ impl Project {
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
         let main = &signatures[&start];
-        let vector = main.vector_signature()?.is_some();
-        let array_signature = !main.signature.is_empty() && !vector;
         let scalar_signature = has_scalar_signature(main);
+        let array_inputs = crate::composite::arrays::array_inputs;
+        let array_entry = !scalar_signature
+            && main.signature_parts().is_some_and(|(input, result)| {
+                let mut source = format!("entry : {input} → {result}\n");
+                if main.spec.is_none()
+                    && array_inputs(&input)
+                    && reachable.iter().any(|target| {
+                        target != &start
+                            && signatures[target]
+                                .signature_parts()
+                                .is_some_and(|(args, ret)| {
+                                    array_inputs(&args)
+                                        && crate::composite::arrays::recognized(&format!(
+                                            "helper : {args} → {ret}\n"
+                                        ))
+                                })
+                    })
+                {
+                    return true;
+                }
+                for part in &main.body {
+                    source.push_str(&part.text);
+                    source.push('\n');
+                }
+                crate::composite::arrays::recognized(&source)
+            });
+        let vector = main.vector_signature()?.is_some() && !array_entry;
+        let array_signature = !main.signature.is_empty() && !vector;
+        let array_helper = |def: &Definition| {
+            array_entry
+                && def
+                    .signature_parts()
+                    .is_some_and(|(input, _)| array_inputs(&input))
+        };
         for target in reachable.iter() {
             if scalar_signature && host_op(target).is_some() {
                 continue;
@@ -630,7 +693,10 @@ impl Project {
             }
             if !def.signature.is_empty()
                 && def.vector_signature()?.is_none()
-                && ((target != &start && !product_input && def.integer_vector()?.is_none())
+                && ((target != &start
+                    && !array_helper(def)
+                    && !product_input
+                    && def.integer_vector()?.is_none())
                     || def.spec.is_some())
             {
                 return Err(format!(
@@ -649,6 +715,7 @@ impl Project {
             if def.parameters.as_ref().is_some_and(|p| p.len() != 1)
                 && !(array_signature && target == &start)
                 && !(scalar_signature && def.signature.is_empty())
+                && !array_helper(def)
             {
                 return Err(format!(
                     "{}: module execution currently requires unary definitions",
@@ -716,7 +783,7 @@ impl Project {
                 .collect(),
         };
         if array_signature {
-            let signature = if let Some(sig) = main.integer_vector()? {
+            let signature = if !array_entry && let Some(sig) = main.integer_vector()? {
                 let input = sig.input.replace(" _", " n");
                 format!(": {input} → {}", sig.result)
             } else {
@@ -731,6 +798,24 @@ impl Project {
                 &main.signature[0],
                 &format!("{} {signature}", ids[order.last().unwrap()]),
             );
+        }
+        for target in order.iter().take(order.len() - 1) {
+            let def = &signatures[target];
+            if array_helper(def) {
+                if def.spec.is_some() || def.effects.as_ref().is_some_and(|e| !e.is_empty()) {
+                    return Err(format!(
+                        "{}:{}: typed array helpers require a pure signature without a spec",
+                        target.module.display(),
+                        def.name.line + 1
+                    ));
+                }
+                let (input, result) = def.signature_parts().unwrap();
+                out.push(
+                    &target.module,
+                    &def.signature[0],
+                    &format!("{} : {input} → {result}", ids[target]),
+                );
+            }
         }
         for target in &order {
             let def = &signatures[target];
@@ -788,7 +873,7 @@ impl Project {
         let typed_helpers: Vec<_> = order
             .iter()
             .take(order.len() - 1)
-            .filter(|t| !signatures[*t].signature.is_empty())
+            .filter(|t| !signatures[*t].signature.is_empty() && !array_helper(&signatures[*t]))
             .collect();
         if vector || !typed_helpers.is_empty() {
             if crate::composite::arrays::recognized(&out.source) {

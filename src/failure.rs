@@ -61,6 +61,8 @@ pub struct ExecutionFailure {
     pub declaration: Option<Box<SourceSpan>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call: Option<Box<SourceSpan>>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub related: Box<[SourceSpan]>,
 }
 
 impl ExecutionFailure {
@@ -103,6 +105,7 @@ impl From<String> for ExecutionFailure {
             counts: None,
             declaration: None,
             call: None,
+            related: Box::default(),
         }
     }
 }

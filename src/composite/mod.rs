@@ -128,7 +128,15 @@ impl Program {
             })
     }
     pub fn parse(source: &str) -> Result<Self, String> {
-        Self::parse_with_circuits(source, &mut CircuitLibrary::default(), 2048)
+        Self::parse_with_failure(source).map_err(|e| e.to_string())
+    }
+    pub fn parse_with_failure(source: &str) -> Result<Self, crate::ExecutionFailure> {
+        Self::parse_with_options(
+            source,
+            &mut CircuitLibrary::default(),
+            2048,
+            FoldBudget::default(),
+        )
     }
     /// Reuse previously checked factors before spending up to `trials` new
     /// quotient attempts. Zero permits reuse and direct taps only.
@@ -138,11 +146,13 @@ impl Program {
         trials: usize,
     ) -> Result<Self, String> {
         Self::parse_with_options(source, library, trials, FoldBudget::default())
+            .map_err(|e| e.to_string())
     }
 
     /// Parse with explicit deterministic limits for optional scalar folding.
     pub fn parse_with_fold_budget(source: &str, budget: FoldBudget) -> Result<Self, String> {
         Self::parse_with_options(source, &mut CircuitLibrary::default(), 2048, budget)
+            .map_err(|e| e.to_string())
     }
 
     fn parse_with_options(
@@ -150,7 +160,7 @@ impl Program {
         library: &mut CircuitLibrary,
         trials: usize,
         budget: FoldBudget,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, crate::ExecutionFailure> {
         let source = &crate::source::strip(&crate::modules::production_source(source))?;
         if scalars::recognized(source) {
             let (graph, scalars) = scalars::Plan::parse_with_hosts(source, None, budget)?;

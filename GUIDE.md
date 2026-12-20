@@ -902,7 +902,9 @@ names. For a package path it prefers the library. `tessera reference PATH
 headings for public namespace members. Editor hover uses the same resolved
 declarations, including the spelling at the cursor and the re-export chain.
 Use `--expanded` to show structural aliases expanded in a signature. Public
-signatures cannot expose private type aliases.
+signatures cannot expose private type aliases. For typed array programs,
+expanded output also lists inferred result shapes, per-call shape bindings,
+and any runtime shape checks.
 
 The interface lists declared contracts, inferred input conditions where
 available, possible effects and checked failures. Target eligibility means

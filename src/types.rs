@@ -639,11 +639,15 @@ pub fn failure_sites(source: &str) -> Result<Vec<(usize, String)>, String> {
 }
 
 pub fn describe(source: &str) -> Result<String, String> {
+    describe_with_failure(source).map_err(|e| e.to_string())
+}
+
+pub fn describe_with_failure(source: &str) -> Result<String, crate::ExecutionFailure> {
     if composite::scalars::recognized(source) {
-        return Ok(composite::Program::parse(source)?.explain());
+        return Ok(composite::Program::parse_with_failure(source)?.explain());
     }
     if composite::arrays::recognized(source) {
-        return composite::Program::parse(source)?.array_types();
+        return Ok(composite::Program::parse_with_failure(source)?.array_types()?);
     }
     let (signature, report) = vector_type_report(source)?;
     let mut text = signature;

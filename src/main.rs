@@ -143,8 +143,8 @@ fn check_project(
             if !tessera::report_header(&linked.source)
                 && tessera::composite::Program::uses_extensions(&linked.source)
             {
-                tessera::composite::Program::parse(&linked.source)
-                    .map_err(|e| format!("{label}: {}", linked.diagnostic(e)))?;
+                tessera::composite::Program::parse_with_failure(&linked.source)
+                    .map_err(|e| format!("{label}: {}", linked.execution_failure(e)))?;
                 if selected && require_entry {
                     return Err(format!(
                         "{label}: sample or comparison checking is unsupported for composite graphs"
@@ -918,8 +918,8 @@ fn build_native(
             "ordered host effects are supported only in the provider-backed interpreter".into(),
         ));
     }
-    let graph =
-        tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+    let graph = tessera::composite::Program::parse_with_failure(&linked.source)
+        .map_err(|e| linked.execution_failure(e))?;
     let code = if target != "cpu" {
         if profile.is_some() {
             return Err(unsupported("--train supports only CPU builds".into()));
@@ -1278,8 +1278,8 @@ fn execute(
         if linked.ordered_plan()?.is_some() {
             return Err("--dims requires an array signature".into());
         }
-        let program =
-            tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+        let program = tessera::composite::Program::parse_with_failure(&linked.source)
+            .map_err(|e| linked.execution_failure(e))?;
         if program.scalar_inputs() {
             return Err("--dims requires an array signature".into());
         }
@@ -1304,7 +1304,8 @@ fn execute(
         if let Some(plan) = linked.ordered_plan()? {
             return Ok(plan.explain());
         }
-        return tessera::types::describe(&linked.source).map_err(|e| linked.diagnostic(e).into());
+        return tessera::types::describe_with_failure(&linked.source)
+            .map_err(|e| linked.execution_failure(e));
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
@@ -1510,7 +1511,8 @@ fn execute_source(
                 _ => Err("no such indexed export for this program".into()),
             };
         }
-        let mixed = tessera::composite::Program::parse(source).map_err(&diagnostic)?;
+        let mixed = tessera::composite::Program::parse_with_failure(source)
+            .map_err(|e| linked.execution_failure(e))?;
         return match (args[0].as_str(), arg) {
             ("plan", None) => Ok(mixed.explain()),
             ("plan", Some("--explain")) if mixed.scalar_inputs() => Ok(mixed.explain()),
