@@ -160,6 +160,141 @@ fn import_errors_have_both_origins() {
 }
 
 #[test]
+fn edition_prelude_and_embedded_std_resolve_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = package(root, "app", "");
+    let file = app.join("src/main.tes");
+    let bridge = app.join("src/bridge.tes");
+    fs::write(&bridge, "pub use std.array (sum as reduce)").unwrap();
+    fs::write(
+        &file,
+        "use std.array as arr\nuse bridge (reduce)\nsum(xs) ← length xs\nmain(xs) ← ⟨local: sum xs ∥ qualified: arr.sum xs ∥ reexport: reduce xs⟩",
+    )
+    .unwrap();
+    fs::write(root.join("input"), "1 2 3").unwrap();
+    let p = Project::load(&file).unwrap();
+    let source = &p.files[&p.workspace.entry];
+    let origin = &source.bindings["reduce"].target;
+    assert_eq!(source.references["main"][1].target, *origin);
+    assert_eq!(origin.definition.as_deref(), Some("total"));
+    assert!(origin.module.to_str().unwrap().starts_with("tessera-std:/"));
+    assert!(
+        tessera::modules::std_source(&origin.module)
+            .unwrap()
+            .contains("pub total")
+    );
+    assert_eq!(source.warnings[0].site.text, "sum");
+    let exports = cli(&app, &["exports", "src/bridge.tes", "--json"]).unwrap();
+    let exports: serde_json::Value = serde_json::from_str(&exports).unwrap();
+    assert_eq!(exports[0]["origin"], serde_json::to_value(origin).unwrap());
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(root)
+        .args(["run", "app", "input"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(run.stderr).unwrap();
+    assert!(run.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("main.tes:3:1: warning: declaration 'sum'"),
+        "{stderr}"
+    );
+    assert_eq!(
+        String::from_utf8(run.stdout).unwrap().trim(),
+        "⟨local: 3, qualified: 6, reexport: 6⟩"
+    );
+
+    let reports: Vec<serde_json::Value> = [
+        cli(root, &["modules", "app", "--json"]).unwrap(),
+        cli(&app, &["modules", ".", "--json"]).unwrap(),
+    ]
+    .iter()
+    .map(|text| serde_json::from_str(text).unwrap())
+    .collect();
+    assert_eq!(reports[0], reports[1]);
+    let std_package = reports[0]["workspace"]["packages"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|p| p["name"] == "std")
+        .unwrap();
+    assert_eq!(std_package["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(std_package["edition"], "1");
+    assert!(
+        reports[0]["files"]
+            .get(origin.module.to_str().unwrap())
+            .is_some()
+    );
+    let prelude: serde_json::Value =
+        serde_json::from_str(&cli(root, &["prelude", "--json"]).unwrap()).unwrap();
+    assert_eq!(prelude["edition"], "1");
+    for name in ["Some", "None", "Ok", "Err", "sum", "length", "sort", "take", "map"] {
+        assert!(
+            prelude["names"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!(name))
+        );
+    }
+
+    fs::write(
+        root.join("local.tes"),
+        "main(xs) ←\n  length ← length xs\n  length",
+    )
+    .unwrap();
+    let local = Project::load(root.join("local.tes")).unwrap();
+    let warning = &local.files[&local.workspace.entry].warnings[0];
+    assert_eq!((warning.site.line, warning.site.start), (1, 2));
+    assert_eq!(
+        cli(root, &["run", "local.tes", "input"]).unwrap().trim(),
+        "⟨result: 3⟩"
+    );
+}
+
+#[test]
+fn std_roots_and_conflicting_import_bindings_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = package(dir.path(), "app", "");
+    let file = pkg.join("src/main.tes");
+    for (import, expected) in [
+        ("use std.array (sum)", "prelude name; use 'as'"),
+        ("use std.array (length as sum)", "prelude name; use 'as'"),
+        ("use std.array (*)", "prelude name; use 'as'"),
+        (
+            "use std.array (sum as measure, length as measure)",
+            "duplicate binding 'measure'",
+        ),
+        ("use std.array as std", "'std' is reserved"),
+        ("use std.array.reductions", "no export 'reductions'"),
+        ("use std.missing", "no export 'missing'"),
+        ("use package.std", "reserved root module 'std'"),
+        ("use package.std.array", "reserved root module 'std'"),
+    ] {
+        fs::write(&file, format!("{import}\nmain(xs) ← xs")).unwrap();
+        let err = Project::load(&file).unwrap_err();
+        assert!(err.contains(expected), "{err}");
+    }
+    fs::write(&file, "use std.array as arr\nmain(xs) ← arr.length xs").unwrap();
+    fs::write(pkg.join("src/std.tes"), "pub array(xs) ← reverse xs").unwrap();
+    assert!(Project::load(&file).is_ok());
+    assert!(
+        Project::load_package(&pkg)
+            .unwrap_err()
+            .contains("reserved root module 'std'")
+    );
+    fs::write(
+        pkg.join("tessera.toml"),
+        "[package]\nname='app'\nversion='1.0.0'\n[dependencies]\nstd={path='../fake'}",
+    )
+    .unwrap();
+    assert!(
+        Project::load(&file)
+            .unwrap_err()
+            .contains("invalid dependency alias 'std'")
+    );
+}
+
+#[test]
 fn qualified_names_and_diamond_reexports_preserve_scope() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -629,7 +764,7 @@ fn typed_imports_share_by_origin_and_validate_each_argument() {
     fs::write(root.join("api.tes"), "pub use ops (rev as flip)").unwrap();
     fs::write(root.join("input"), "4 9 1 5").unwrap();
     let main = root.join("main.tes");
-    fs::write(&main,"use ops (rev, pair)\nuse api (flip)\nmain(xs) : Vec Int width → ⟨a: Vec Int width ∥ b: Vec Int width ∥ c: Int⟩ ← ⟨a: rev xs ∥ b: flip xs ∥ c: xs → take 2 → rev → pair⟩").unwrap();
+    fs::write(&main,"use ops (rev, pair as pairSum)\nuse api (flip)\nmain(xs) : Vec Int width → ⟨a: Vec Int width ∥ b: Vec Int width ∥ c: Int⟩ ← ⟨a: rev xs ∥ b: flip xs ∥ c: xs → take 2 → rev → pairSum⟩").unwrap();
     fs::write(root.join("inline.tes"),"rev(x) ← x → reverse\npair(x) ← sum x\nreport(xs) ← ⟨a: rev xs ∥ b: rev xs ∥ c: xs → take 2 → rev → pair⟩").unwrap();
     for cmd in ["run", "plan", "inspect"] {
         let call = |path| {
@@ -641,14 +776,14 @@ fn typed_imports_share_by_origin_and_validate_each_argument() {
         };
         assert_eq!(call("main.tes").unwrap(), call("inline.tes").unwrap());
     }
-    for (helper, input, expected) in [
-        ("pair", "xs", "Vec Int 2"),
-        ("byteSum", "xs", "Vec UInt8"),
-        ("keep", "sum xs", "Vec Int"),
+    for (import, helper, input, expected) in [
+        ("pair as pairSum", "pairSum", "xs", "Vec Int 2"),
+        ("byteSum", "byteSum", "xs", "Vec UInt8"),
+        ("keep", "keep", "sum xs", "Vec Int"),
     ] {
         fs::write(
             &main,
-            format!("use ops ({helper})\nmain(xs) ← {input} → {helper}"),
+            format!("use ops ({import})\nmain(xs) ← {input} → {helper}"),
         )
         .unwrap();
         let err = cli(root, &["plan", "main.tes"]).unwrap_err();

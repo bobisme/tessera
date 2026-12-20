@@ -623,6 +623,49 @@ fn editor_resolves_unsaved_imports_and_clears_dependent_errors() {
 }
 
 #[test]
+fn editor_reports_prelude_shadow_and_serves_std_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    std::fs::write(&file, "main(xs) ← xs").unwrap();
+    let uri = format!("file://{}", file.display());
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify("initialized", json!({}));
+    let source = "use std.array (sum as total)\nlength(xs) ← total xs\nmain(xs) ← length xs";
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    let diagnostics = &c.read()["params"]["diagnostics"];
+    assert_eq!(diagnostics.as_array().unwrap().len(), 1, "{diagnostics}");
+    let warning = &diagnostics[0];
+    assert_eq!(warning["severity"], 2);
+    assert_eq!(warning["range"]["start"], json!({"line":1,"character":0}));
+    assert_eq!(warning["range"]["end"], json!({"line":1,"character":6}));
+    let position =
+        json!({"textDocument":{"uri":uri},"position":{"line":1,"character":15}});
+    let dest = c.call("textDocument/definition", position.clone());
+    let std_uri = dest["uri"].as_str().unwrap();
+    assert!(std_uri.starts_with("tessera-std:/"));
+    assert_eq!(dest["range"]["start"], json!({"line":1,"character":4}));
+    let hover = c.call("textDocument/hover", position);
+    assert!(hover.to_string().contains("checked arithmetic"));
+    let embedded = c.call("tessera/stdSource", json!({"uri":std_uri}));
+    assert!(embedded.as_str().unwrap().contains("pub total(xs)"));
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":std_uri,"version":1,"text":"opened with stale content"}}),
+    );
+    assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+    c.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":std_uri,"version":2},"contentChanges":[{"text":"edited content"}]}),
+    );
+    assert_eq!(c.call("tessera/stdSource", json!({"uri":std_uri})), embedded);
+    c.finish();
+}
+
+#[test]
 fn editor_navigates_and_renames_names() {
     let mut c = Client::start("lsp", false);
     c.call("initialize", json!({"capabilities":{}}));

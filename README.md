@@ -339,6 +339,8 @@ target/analyze-report < examples/stats.txt
 
 Try the [two-package statistics example](examples/packages/README.md) with `tessera run examples/packages/analysis examples/stats.txt`. Local and Git packages support private helpers, selective imports and public re-exports. You can [check and fill a vector contract](examples/packages/README.md#check-and-fill-a-vector-contract) in a `.tes` file. The [module design](notes/language/modules.md) describes the broader typed array and verification work still in progress.
 
+The toolchain embeds `std.array` for offline use. Write `use std.array as array` to call `array.sum` or `array.length`, or `use std.array (sum as total)` for a selective import. Run `tessera prelude` to list the implicit edition 1 names.
+
 Specifications live in `.tes` definitions. See [the synthesis examples](examples/specs) for supported predicates. The following example also illustrates planned features.
 
 ```tessera

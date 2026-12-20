@@ -1,0 +1,5 @@
+## Sum the elements with the same checked arithmetic as the prelude reduction.
+pub total(xs) ← xs → sum
+
+## Count the elements in the input vector.
+pub size(xs) ← xs → length

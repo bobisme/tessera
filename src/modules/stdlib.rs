@@ -1,0 +1,52 @@
+//! The toolchain owns these sources. Their URI-shaped identities cannot
+//! collide with the canonical, absolute paths of user packages.
+use super::Package;
+use std::path::{Path, PathBuf};
+
+pub const EDITION: &str = "1";
+const ROOT: &str = concat!("tessera-std:/", env!("CARGO_PKG_VERSION"), "/1");
+
+pub(super) fn root() -> &'static Path {
+    Path::new(ROOT)
+}
+
+pub(super) fn package() -> Package {
+    Package {
+        name: "std".into(),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        edition: EDITION.into(),
+        source: root().into(),
+        library: Some(root().join("lib.tes")),
+        main: None,
+        dependencies: Default::default(),
+    }
+}
+
+pub fn source(path: &Path) -> Option<&'static str> {
+    match path.strip_prefix(root()).ok()?.to_str()? {
+        "lib.tes" => Some(include_str!("../../stdlib/1/lib.tes")),
+        "array.tes" => Some(include_str!("../../stdlib/1/array.tes")),
+        "array/reductions.tes" => Some(include_str!("../../stdlib/1/array/reductions.tes")),
+        _ => None,
+    }
+}
+
+pub(super) fn local_file(relative: &Path) -> Option<PathBuf> {
+    let path = if relative.as_os_str().is_empty() {
+        root().join("lib.tes")
+    } else {
+        root().join(relative).with_extension("tes")
+    };
+    source(&path).map(|_| path)
+}
+
+/// Implicit names of edition 1. Operators and grammar tokens are syntax.
+/// Some reserved types and primitives still need frontend support.
+pub const PRELUDE: &[&str] = &[
+    "Array", "Bool", "Byte", "Bytes", "Err", "F32", "F64", "Int", "Map", "Matrix", "None", "Ok",
+    "Option", "Real", "Result", "Rune", "Seq", "Set", "Some", "String", "UInt8", "Unit", "Vec",
+    "abs", "attention", "causalSoftmax", "crossEntropy", "einsum", "embedding", "exp", "flatten",
+    "frequencies", "getOr", "grad", "keysByCount", "lagDiff", "layerNorm", "length", "map", "none",
+    "pair", "positive", "product", "reshape", "reverse", "rowSum", "scanSum", "selectRank", "sign",
+    "softmax", "some", "sort", "sqrt", "sum", "sumAxis", "swapAxes", "take", "transpose", "windowSum",
+];

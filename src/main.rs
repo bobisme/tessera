@@ -30,6 +30,7 @@ fn check_sources(
     if !package && !Workspace::owns_file(file)? {
         let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
         if !tessera::modules::has_interface(&text) && !has_main(&text) {
+            standalone_warnings(file, &text);
             let graph = tessera::parse(&text).map_err(|e| format!("{path}: {e}"))?;
             check(path, graph, true, blake3::hash(text.as_bytes()));
             return Ok(());
@@ -40,6 +41,7 @@ fn check_sources(
     } else {
         Project::load(file)?
     };
+    report_warnings(&project);
     let mut incomplete = vec![];
     let mut checked_entry = false;
     for (source, resolved) in project.check_order() {
@@ -755,6 +757,7 @@ fn module_report(args: &[String]) -> Result<String, String> {
     } else {
         Project::load(&args[1])?
     };
+    report_warnings(&project);
     if args[0] == "modules" {
         if json {
             return serde_json::to_string_pretty(&project).map_err(|e| e.to_string());
@@ -878,6 +881,17 @@ fn execute() -> Result<String, String> {
         }
         return module_report(&args);
     }
+    if args.first().is_some_and(|s| s == "prelude") {
+        use tessera::modules::{EDITION, PRELUDE};
+        return match &args[1..] {
+            [] => Ok(format!("Edition {EDITION} prelude\n{}", PRELUDE.join("\n"))),
+            [flag] if flag == "--json" => {
+                serde_json::to_string_pretty(&serde_json::json!({"edition":EDITION,"names":PRELUDE}))
+                    .map_err(|e| e.to_string())
+            }
+            _ => Err("usage: tessera prelude [--json]".into()),
+        };
+    }
     let only = if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
@@ -925,7 +939,7 @@ fn execute() -> Result<String, String> {
         "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );
     let help = format!(
-        "{help}\n       tessera (modules|exports) PATH [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
+        "{help}\n       tessera (modules|exports) PATH [--json]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
@@ -951,6 +965,18 @@ fn has_main(text: &str) -> bool {
     })
 }
 
+fn report_warnings(project: &tessera::modules::Project) {
+    for (file, warning) in project.warnings() {
+        eprintln!("{}", warning.diagnostic(file));
+    }
+}
+
+fn standalone_warnings(file: &std::path::Path, text: &str) {
+    for warning in tessera::modules::prelude_warnings(text) {
+        eprintln!("{}", warning.diagnostic(file));
+    }
+}
+
 fn program_source(path: &str, only: Option<&str>) -> Result<tessera::modules::Linked, String> {
     let file = std::path::Path::new(path);
     if !file.is_dir() && !file.ends_with("tessera.toml") {
@@ -960,12 +986,14 @@ fn program_source(path: &str, only: Option<&str>) -> Result<tessera::modules::Li
             && !tessera::modules::has_interface(&text)
             && !tessera::modules::Workspace::owns_file(file)?
         {
+            standalone_warnings(file, &text);
             let source = tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))?;
             return Ok(tessera::modules::Linked::standalone(file, source));
         }
     }
-    tessera::modules::Project::load(path)?
-        .link_entry(only, file.is_dir() || file.ends_with("tessera.toml"))
+    let project = tessera::modules::Project::load(path)?;
+    report_warnings(&project);
+    project.link_entry(only, file.is_dir() || file.ends_with("tessera.toml"))
 }
 
 fn execute_source(

@@ -68,6 +68,37 @@ libraries explicit. A local declaration can shadow a prelude name with a
 warning; explicit conflicting imports require aliases. `std` is reserved,
 versioned with the toolchain and visible in the build dictionary.
 
+Edition `1` publishes its exact named prelude through `tessera prelude`
+or `tessera prelude --json`. Operators and grammar words are syntax rather
+than named imports. The edition reserves names such as `map` and `Some`
+before all frontends can execute them; the prelude list is not a target
+support catalogue. CLI warnings go to stderr; editors receive a warning
+at the shadowing declaration. A conflicting explicit import (including
+one introduced by `(*)`) must use a non-conflicting alias or be qualified.
+
+The toolchain embeds the standard library as Tessera source. Edition `1`
+starts with `std.array`'s `sum` and `length` wrappers:
+
+```tessera
+use std.array (sum as total)
+use std.array as array
+
+main(xs) ← ⟨total: total xs ∥ count: array.length xs⟩
+```
+
+These imports do not require a manifest, a lockfile or a fetch. An
+ordinary package cannot claim the `std` root or dependency alias. Standard
+modules use the same public-interface rules as other packages; re-exports
+keep their defining origins. `tessera modules PATH --json` includes the
+loaded toolchain package's edition and version. `tessera exports PATH
+--json` identifies re-exported definitions by the same
+`tessera-std:/<toolchain-version>/<edition>/<source-path>` origin.
+
+The language server returns that URI from go to definition. An editor
+with a read-only content provider for the `tessera-std` scheme can load
+it with the request `tessera/stdSource`, parameters `{"uri":"…"}` and
+a source-string result.
+
 | Modules | Tessera responsibility | Host boundary |
 |---|---|---|
 | `array`, `math`, `stats`, `linalg`, `nn` | Compose pure functions, document shapes, failures and precision | Checked kernels, device dispatch and specialized math |

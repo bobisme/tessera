@@ -120,6 +120,36 @@ fn moved_tag_keeps_diamond_pinned_and_overlays_offline() {
 }
 
 #[test]
+fn std_identity_survives_offline_git_reexport_and_editor_overlay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    let leaf = tmp.path().join("leaf");
+    let source = "pub use std.array (length as prefix)";
+    package(&leaf, "leaf", "", source);
+    let local = tessera::modules::Project::interface(&leaf).unwrap();
+    let origin = local.public_definitions().into_iter().next().unwrap();
+    git(&leaf, &["init", "-b", "main"]);
+    commit(&leaf);
+    let src = "use dep (prefix)\nmain(xs) ← prefix xs";
+    let deps = format!("dep={{git='file://{}'}}", leaf.display());
+    package(&app, "app", &deps, src);
+    cli(&app, &["fetch"]).unwrap();
+    // Loading, checking and navigation use only the locked checkout and toolchain.
+    fs::rename(&leaf, tmp.path().join("unavailable")).unwrap();
+    cli(&app, &["fetch", "--locked", "--offline"]).unwrap();
+    cli(&app, &["check", ".", "--no-lean"]).unwrap();
+    let report = cli(&app, &["modules", ".", "--json"]).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    let entry = report["workspace"]["entry"].as_str().unwrap();
+    assert_eq!(
+        report["files"][entry]["bindings"]["prefix"]["target"],
+        serde_json::to_value(&origin).unwrap()
+    );
+    fs::write(app.join("src/main.tes"), "main(xs) ← xs").unwrap();
+    assert_eq!(overlay_target(&app, "dep"), origin.module.to_str().unwrap());
+}
+
+#[test]
 #[ignore = "requires Lean 4.36.0"]
 fn moved_tag_rechecks_only_new_prefix_in_live_batch() {
     diamond(true);

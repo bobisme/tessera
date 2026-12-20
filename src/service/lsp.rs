@@ -217,6 +217,16 @@ impl Server {
             self.docs.insert(uri.into(), doc);
             return diagnostics(uri, version, issues);
         }
+        for warning in tessera::modules::prelude_warnings(&doc.source) {
+            let site = warning.site;
+            let span = tessera::names::Span {
+                line: site.line,
+                start: site.start,
+                end: site.end,
+            };
+            issues.push(json!({"range":range(&doc.source, span),
+                "severity":2,"source":"tessera","message":warning.message}));
+        }
         let code = match tessera::source::strip(&doc.source) {
             Ok(code) => code,
             Err(e) => {
@@ -341,8 +351,9 @@ impl Server {
                 json!({"capabilities":{"textDocumentSync":{"openClose":true,"change":2,"save":true},
                 "positionEncoding":"utf-16","hoverProvider":true,"documentFormattingProvider":true,
                 "definitionProvider":true,"inlayHintProvider":true,"referencesProvider":true,"documentHighlightProvider":true,
-                "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]}},
-                "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
+                 "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["refactor.rewrite"]},
+                 "experimental":{"tesseraStdSource":true}},
+                 "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
         }
         if self.require_init && !self.initialized {
@@ -351,6 +362,12 @@ impl Server {
         let item = &p["textDocument"];
         match method {
             "initialized" | "$/cancelRequest" if notification => Ok(Value::Null),
+            "tessera/stdSource" if !notification => {
+                let uri = text(&p, "uri")?;
+                let source = tessera::modules::std_source(std::path::Path::new(uri))
+                    .ok_or_else(|| Error::params("unknown toolchain source URI"))?;
+                Ok(json!(source))
+            }
             "shutdown" if !notification => {
                 self.shutdown = true;
                 Ok(Value::Null)
@@ -360,11 +377,17 @@ impl Server {
                 let version = item["version"]
                     .as_i64()
                     .ok_or_else(|| Error::params("expected document version"))?;
+                let embedded = tessera::modules::std_source(std::path::Path::new(uri));
                 let source = if method == "textDocument/didOpen" {
                     if self.docs.contains_key(uri) {
                         return Err(Error::params("document already open"));
                     }
-                    text(item, "text")?.into()
+                    match embedded {
+                        Some(source) => source.into(),
+                        None => text(item, "text")?.into(),
+                    }
+                } else if embedded.is_some() {
+                    return Ok(Value::Null);
                 } else {
                     let doc = self.document(uri)?;
                     if version <= doc.version {

@@ -96,6 +96,13 @@ pub(super) fn source_file(root: &Path, src: &Path, path: &Path) -> Result<Option
     if !real.is_file() || real.extension().is_none_or(|s| s != "tes") {
         return Err(format!("{}: expected a .tes file", path.display()));
     }
+    for candidate in [path, real.as_path()] {
+        if let Ok(relative) = candidate.strip_prefix(src)
+            && (relative.starts_with("std") || relative == Path::new("std.tes"))
+        {
+            return Err(format!("{}: reserved root module 'std'", candidate.display()));
+        }
+    }
     Ok(Some(real))
 }
 
@@ -119,7 +126,11 @@ fn valid_name(name: &str) -> bool {
 impl Workspace {
     pub fn owns_file(input: &Path) -> Result<bool, String> {
         let file = canonical(input)?;
-        Ok(owner(file.parent().ok_or("missing parent directory")?)?.is_some())
+        let owning = owner(file.parent().ok_or("missing parent directory")?)?;
+        if owning.is_none() {
+            validate_standalone_name(&file)?;
+        }
+        Ok(owning.is_some())
     }
     pub fn discover(input: impl AsRef<Path>) -> Result<Self, String> {
         Self::resolve(input.as_ref(), None)
@@ -146,10 +157,11 @@ impl Workspace {
                     input.display()
                 ));
             }
+            validate_standalone_name(&path)?;
             let package = Package {
                 name: "standalone".into(),
                 version: None,
-                edition: "1".into(),
+                edition: super::EDITION.into(),
                 source: dir.to_owned(),
                 library: None,
                 main: None,
@@ -184,6 +196,13 @@ impl Workspace {
             packages,
         })
     }
+}
+
+fn validate_standalone_name(file: &Path) -> Result<(), String> {
+    if file.file_name().is_some_and(|name| name == "std.tes") {
+        return Err(format!("{}: reserved root module 'std'", file.display()));
+    }
+    Ok(())
 }
 
 fn load(
@@ -249,7 +268,7 @@ fn load(
         Package {
             name,
             version: Some(version),
-            edition: edition.unwrap_or_else(|| "1".into()),
+            edition: edition.unwrap_or_else(|| super::EDITION.into()),
             source,
             library,
             main,
@@ -272,7 +291,7 @@ fn read_manifest(root: &Path, file: &Path) -> Result<Manifest, String> {
     }
     semver::Version::parse(&meta.version).map_err(|e| format!("invalid package version: {e}"))?;
     if let Some(edition) = &meta.edition
-        && edition != "1"
+        && edition != super::EDITION
     {
         return Err(format!("unsupported edition '{edition}'"));
     }

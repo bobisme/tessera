@@ -77,44 +77,8 @@ impl Symbol {
     }
 }
 
-/// Names a rename may not introduce: builtins, keywords, constructors and
-/// type names.
-const RESERVED: &[&str] = &[
-    "frequencies",
-    "product",
-    "sum",
-    "length",
-    "reverse",
-    "positive",
-    "sort",
-    "take",
-    "keysByCount",
-    "selectRank",
-    "lagDiff",
-    "windowSum",
-    "rowSum",
-    "scanSum",
-    "abs",
-    "sign",
-    "exp",
-    "sqrt",
-    "softmax",
-    "layerNorm",
-    "transpose",
-    "swapAxes",
-    "sumAxis",
-    "reshape",
-    "flatten",
-    "einsum",
-    "grad",
-    "attention",
-    "embedding",
-    "causalSoftmax",
-    "crossEntropy",
-    "getOr",
-    "pair",
-    "some",
-    "none",
+/// Grammar tokens the scope scanner must not treat as free references.
+const GRAMMAR: &[&str] = &[
     "asc",
     "desc",
     "upper",
@@ -123,15 +87,6 @@ const RESERVED: &[&str] = &[
     "ensures",
     "input",
     "result",
-    "Vec",
-    "Matrix",
-    "Array",
-    "Int",
-    "Real",
-    "F32",
-    "F64",
-    "UInt8",
-    "Option",
     // Keywords from notes/language.
     "pub",
     "use",
@@ -157,25 +112,10 @@ const RESERVED: &[&str] = &[
     "expectFailure",
     "true",
     "false",
-    // Prelude constructors and types.
-    "Some",
-    "None",
-    "Ok",
-    "Err",
-    "Result",
-    "Bool",
-    "Unit",
-    "Byte",
-    "Rune",
-    "String",
-    "Bytes",
-    "Seq",
-    "Map",
-    "Set",
 ];
 
 pub(crate) fn builtin(name: &str) -> bool {
-    RESERVED.contains(&name)
+    GRAMMAR.contains(&name) || crate::modules::PRELUDE.contains(&name)
 }
 
 #[derive(Clone, Copy)]
@@ -958,7 +898,7 @@ pub fn rename(
     if !identifier(new) {
         return Err(format!("'{new}' is not a name"));
     }
-    if RESERVED.contains(&new) {
+    if builtin(new) || new == "std" {
         return Err(format!("'{new}' is reserved"));
     }
     if new == symbol.name {

@@ -1,4 +1,6 @@
-use super::{Fragment, Import, Module, Selection, Workspace, package::source_file, parse};
+use super::{
+    Fragment, Import, Module, PRELUDE, Selection, Workspace, package::source_file, parse, stdlib,
+};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -28,6 +30,39 @@ pub struct Resolved {
     pub module: Module,
     pub bindings: BTreeMap<String, Binding>,
     pub references: BTreeMap<String, Vec<Reference>>,
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Warning {
+    pub site: Fragment,
+    pub message: String,
+}
+
+impl Warning {
+    pub fn diagnostic(&self, file: &Path) -> String {
+        format!("{}: warning: {}", location(file, &self.site), self.message)
+    }
+}
+
+pub fn prelude_warnings(text: &str) -> Vec<Warning> {
+    crate::names::symbols(text)
+        .into_iter()
+        .filter(|s| s.kind != crate::names::Kind::Import && PRELUDE.contains(&s.name.as_str()))
+        .map(|s| Warning {
+            message: format!(
+                "declaration '{}' shadows an edition {} prelude name",
+                s.name,
+                super::EDITION
+            ),
+            site: Fragment {
+                text: s.name,
+                line: s.declaration.line,
+                start: s.declaration.start,
+                end: s.declaration.end,
+            },
+        })
+        .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -95,6 +130,12 @@ impl Resolved {
     }
 
     fn bind(&mut self, site: &Fragment, public: bool, target: Target) -> Result<(), String> {
+        if site.text == "std" {
+            return Err(format!(
+                "{}: 'std' is reserved for the toolchain namespace; use 'as' to rename an import",
+                location(&self.module.file, site)
+            ));
+        }
         if let Some(first) = self.bindings.get_mut(&site.text) {
             if first.target == target
                 && first.site.line != site.line
@@ -139,6 +180,12 @@ impl Resolved {
 }
 
 impl Project {
+    pub fn warnings(&self) -> impl Iterator<Item = (&Path, &Warning)> {
+        self.files.iter().flat_map(|(file, resolved)| {
+            resolved.warnings.iter().map(move |w| (file.as_path(), w))
+        })
+    }
+
     pub fn check_order(&self) -> Vec<(&PathBuf, &Resolved)> {
         let src = &self.workspace.packages[&self.workspace.root].source;
         let mut files = self.files.iter().collect::<Vec<_>>();
@@ -227,9 +274,15 @@ impl Project {
             return Err(format!("module import cycle back to {}", file.display()));
         }
         stack.push(file.to_owned());
-        let text = match self.overlays.get(file) {
-            Some(text) => text.clone(),
-            None => fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?,
+        let text = if root == stdlib::root() {
+            stdlib::source(file)
+                .ok_or_else(|| format!("unknown toolchain source {}", file.display()))?
+                .to_owned()
+        } else {
+            match self.overlays.get(file) {
+                Some(text) => text.clone(),
+                None => fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?,
+            }
         };
         let module = parse(file, &text)?;
         let mut resolved = Resolved {
@@ -238,6 +291,7 @@ impl Project {
             module,
             bindings: BTreeMap::new(),
             references: BTreeMap::new(),
+            warnings: prelude_warnings(&text),
         };
         for index in 0..resolved.module.definitions.len() {
             let def = &resolved.module.definitions[index];
@@ -255,6 +309,12 @@ impl Project {
                 .map_err(|e| format!("{}: {e}", location(file, &import.path[0])))?;
             let public = import.public;
             for (site, target) in entries {
+                if root != stdlib::root() && PRELUDE.contains(&site.text.as_str()) {
+                    return Err(format!(
+                        "{}: import '{}' from {} conflicts with an edition {} prelude name; use 'as' to rename",
+                        location(file, &site), site.text, target.module.display(), super::EDITION,
+                    ));
+                }
                 resolved.bind(&site, public, target)?;
             }
         }
@@ -319,6 +379,14 @@ impl Project {
     ) -> Result<Vec<(Fragment, Target)>, String> {
         let path = &import.path;
         let first = &path[0].text;
+        if first == "std" {
+            let std = stdlib::root();
+            self.workspace
+                .packages
+                .entry(std.to_owned())
+                .or_insert_with(stdlib::package);
+            return self.package_import(std, import, stack);
+        }
         let package = &self.workspace.packages[root];
         let src = &package.source;
         let relative = file.strip_prefix(src).map_err(|e| e.to_string())?;
@@ -333,7 +401,6 @@ impl Project {
         let mut parts = path.as_slice();
         let mut dep = None;
         match first.as_str() {
-            "std" => return Err("standard library modules are not installed".into()),
             "package" => {
                 here.clear();
                 parts = &parts[1..];
@@ -360,20 +427,7 @@ impl Project {
                     "ambiguous module '{first}': sibling and dependency; qualify the local path or rename the dependency"
                 ));
             }
-            let mut current = self.workspace.packages[&child]
-                .library
-                .clone()
-                .ok_or("missing dependency library")?;
-            self.visit(&child, &current, stack)?;
-            // Crossing a package boundary exposes only explicitly re-exported namespaces.
-            for part in &path[1..] {
-                let target = self.files[&current].exported(&part.text)?;
-                if target.definition.is_some() {
-                    return Err(format!("'{}' is not a namespace", part.text));
-                }
-                current = target.module.clone();
-            }
-            return self.select(import, current);
+            return self.package_import(&child, import, stack);
         }
         for part in parts {
             if matches!(part.text.as_str(), "super" | "self" | "package" | "mod") {
@@ -381,7 +435,12 @@ impl Project {
             }
             here.push(&part.text);
         }
-        let current = local_file(root, src, &here)?.ok_or_else(|| {
+        let found = if root == stdlib::root() {
+            stdlib::local_file(&here)
+        } else {
+            local_file(root, src, &here)?
+        };
+        let current = found.ok_or_else(|| {
             format!(
                 "module '{}' not found under {}",
                 here.display(),
@@ -389,6 +448,28 @@ impl Project {
             )
         })?;
         self.visit(root, &current, stack)?;
+        self.select(import, current)
+    }
+
+    fn package_import(
+        &mut self,
+        root: &Path,
+        import: &Import,
+        stack: &mut Vec<PathBuf>,
+    ) -> Result<Vec<(Fragment, Target)>, String> {
+        let mut current = self.workspace.packages[root]
+            .library
+            .clone()
+            .ok_or("missing dependency library")?;
+        self.visit(root, &current, stack)?;
+        // Crossing a package boundary exposes only explicitly re-exported namespaces.
+        for part in &import.path[1..] {
+            let target = self.files[&current].exported(&part.text)?;
+            if target.definition.is_some() {
+                return Err(format!("'{}' is not a namespace", part.text));
+            }
+            current.clone_from(&target.module);
+        }
         self.select(import, current)
     }
 
@@ -490,6 +571,9 @@ fn inventory(
 fn local_file(root: &Path, src: &Path, relative: &Path) -> Result<Option<PathBuf>, String> {
     if relative.as_os_str().is_empty() {
         return source_file(root, src, &src.join("lib.tes"));
+    }
+    if relative.starts_with("std") {
+        return Err("reserved root module 'std'".into());
     }
     if relative == Path::new("lib") || relative == Path::new("main") {
         return Err(format!("reserved root module '{}'", relative.display()));

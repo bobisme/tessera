@@ -236,12 +236,15 @@ impl Server {
             .docs
             .iter()
             .find(|(u, _)| path(u).as_ref() == Some(&target.module));
-        let (dest, source) = match open {
-            Some((u, d)) => (u.clone(), d.source.clone()),
-            None => (
+        let (dest, source) = if let Some(source) = tessera::modules::std_source(&target.module) {
+            (target.module.display().to_string(), source.to_owned())
+        } else if let Some((u, d)) = open {
+            (u.clone(), d.source.clone())
+        } else {
+            (
                 file_uri(&target.module),
                 std::fs::read_to_string(&target.module).ok()?,
-            ),
+            )
         };
         let s = &def.name;
         let text = source.lines().nth(s.line)?;
