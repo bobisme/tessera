@@ -1,0 +1,3 @@
+use std.stats (noSuchExport)
+
+main(xs) ← noSuchExport xs

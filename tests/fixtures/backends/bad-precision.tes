@@ -1,0 +1,2 @@
+main(x) : Vec F32 n → F64
+  ← sum x

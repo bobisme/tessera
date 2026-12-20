@@ -19,6 +19,8 @@ pub use folding::FoldBudget;
 mod keys;
 mod order;
 pub(crate) mod patterns;
+mod random;
+pub(crate) use random::RandomOp;
 mod runtime;
 mod table_storage;
 mod tables;
@@ -52,6 +54,13 @@ impl Kind {
             "Rune" => Self::Rune,
             "String" => Self::String,
             "Bytes" => Self::Bytes,
+            "RandomKey" => Self::RandomKey,
+            ty if ty
+                .split_whitespace()
+                .eq(["Result", "RandomKey", "RandomSeedError"]) =>
+            {
+                Self::SeedResult
+            }
             ty if ty.split_whitespace().eq(["Result", "String", "Utf8Error"]) => Self::Utf8Result,
             ty if ty.split_whitespace().eq(["Result", "String", "IOError"]) => Self::IoTextResult,
             ty if ty.split_whitespace().eq(["Result", "Unit", "IOError"]) => Self::IoUnitResult,
@@ -509,6 +518,8 @@ impl ScalarOp {
             Self::Constant(Scalar::Utf8Result(_), _) => Kind::Utf8Result,
             Self::Constant(Scalar::IoTextResult(_), _) => Kind::IoTextResult,
             Self::Constant(Scalar::IoUnitResult(_), _) => Kind::IoUnitResult,
+            Self::Constant(Scalar::RandomKey(_), _) => Kind::RandomKey,
+            Self::Constant(Scalar::SeedResult(_), _) => Kind::SeedResult,
             Self::Collection(ref elements) => collections::literal_kind(elements, slots, hint)?,
             Self::Product(ref layout, _) => {
                 Kind::from_layout(layout, |&id| Some(slots[id].clone())).unwrap()
@@ -536,6 +547,7 @@ impl ScalarOp {
                 args.into_iter().flatten().map(|i| &slots[i]),
                 hint,
             )?,
+            Self::Host(HostOp::SystemSeed, _) => Kind::SeedResult,
             Self::Host(op, rhs) => {
                 if slots[src] != Kind::String || rhs.is_some_and(|id| slots[id] != Kind::String) {
                     return Err(format!("{} expects String arguments", op.name()));
@@ -1161,7 +1173,10 @@ impl Plan {
                         }
                     }
                     ScalarOp::Host(op, rhs) => {
-                        write!(text, " = {} %{}", op.name(), step.src).unwrap();
+                        write!(text, " = {}", op.name()).unwrap();
+                        if op.arity() != 0 {
+                            write!(text, " %{}", step.src).unwrap();
+                        }
                         if let Some(rhs) = rhs {
                             write!(text, ", %{rhs}").unwrap();
                         }
@@ -1332,29 +1347,31 @@ impl Plan {
                     _ => unreachable!("checked provider argument"),
                 };
                 let provider = run.provider.as_deref_mut().expect("explicit provider");
-                let input = text(step.src);
                 let value = match op {
+                    HostOp::SystemSeed => provider
+                        .system_seed()
+                        .map(|outcome| Scalar::SeedResult(outcome.map(Into::into))),
                     HostOp::ReadText | HostOp::TryReadText => host_value(
                         *op,
-                        provider.read_text(input).map(Into::into),
+                        provider.read_text(text(step.src)).map(Into::into),
                         Scalar::String,
                         Scalar::IoTextResult,
                     ),
                     HostOp::Print | HostOp::TryPrint => host_value(
                         *op,
-                        provider.print(input),
+                        provider.print(text(step.src)),
                         |()| Scalar::Unit,
                         Scalar::IoUnitResult,
                     ),
                     HostOp::WriteText | HostOp::TryWriteText => host_value(
                         *op,
-                        provider.write_text(input, text(rhs.unwrap())),
+                        provider.write_text(text(step.src), text(rhs.unwrap())),
                         |()| Scalar::Unit,
                         Scalar::IoUnitResult,
                     ),
                     HostOp::Rename | HostOp::TryRename => host_value(
                         *op,
-                        provider.rename(input, text(rhs.unwrap())),
+                        provider.rename(text(step.src), text(rhs.unwrap())),
                         |()| Scalar::Unit,
                         Scalar::IoUnitResult,
                     ),
@@ -1459,7 +1476,9 @@ impl ScalarOp {
         match self {
             ScalarOp::Unary(Unary::Assert) => FailureClass::Diagnostic,
             ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
-            ScalarOp::Text(TextOp::ErrorOffset, _) => FailureClass::Precondition,
+            ScalarOp::Text(TextOp::ErrorOffset | TextOp::Random(_), _) => {
+                FailureClass::Precondition
+            }
             ScalarOp::Collection(_)
             | ScalarOp::Ascribe(_)
             | ScalarOp::Text(
@@ -1582,8 +1601,13 @@ impl Plan {
         checked?;
         if entry
             && let Layout::Leaf(id) = self.result_layout
-            && let Scalar::IoTextResult(Err(error)) | Scalar::IoUnitResult(Err(error)) =
-                run.values[id]
+            && let Some(error) = match run.values[id] {
+                Scalar::IoTextResult(Err(error)) | Scalar::IoUnitResult(Err(error)) => {
+                    Some(error.to_string())
+                }
+                Scalar::SeedResult(Err(error)) => Some(format!("{error:?}")),
+                _ => None,
+            }
         {
             let mut failure = ExecutionFailure::new(
                 FailureClass::HostOperation,
@@ -1728,6 +1752,13 @@ impl Plan {
         let mut code =
             String::from("#![allow(dead_code, unused_imports, unused_mut, unused_variables)]\n");
         super::native::runtime(&mut code);
+        code.push_str(
+            "mod random {\n\
+                 // Standalone numeric kernels cannot construct interpreter-only values.\n\
+                 pub type KeyValue = std::convert::Infallible;\n\
+                 pub type RandomError = std::convert::Infallible;\n\
+             }\n",
+        );
         let site = sites.site("input", self.signature.clone(), None);
         writeln!(
             code,

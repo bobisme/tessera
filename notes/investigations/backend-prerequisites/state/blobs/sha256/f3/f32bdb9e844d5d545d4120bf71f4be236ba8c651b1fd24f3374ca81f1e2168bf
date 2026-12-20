@@ -1,0 +1,2 @@
+target/tmp/inline-f32.tes exit=0: /home/bob/src/tessera/.maw/workspaces/bn-39oa/target/tmp/inline-f32.tes:energy: type checked; no proof for composite graph
+target/tmp/separate-f64.tes exit=1: target/tmp/separate-f64.tes: line 1: expected ←, found ':'

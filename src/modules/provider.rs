@@ -252,21 +252,46 @@ fn missing(capability: Capability) -> ExecutionFailure {
 }
 
 /// The launcher explicitly supplies the writer used for language output.
-pub struct StreamProvider<W>(Option<W>);
+pub struct StreamProvider<W> {
+    stdout: Option<W>,
+    seeds: Option<OsSeedProvider>,
+}
 
 impl<W: Write> StreamProvider<W> {
     pub fn new(stdout: Option<W>) -> Self {
-        Self(stdout)
+        Self {
+            stdout,
+            seeds: None,
+        }
+    }
+
+    pub fn with_os_seeds(mut self) -> Self {
+        self.seeds = Some(OsSeedProvider);
+        self
     }
 }
 
 impl<W: Write> EffectProvider for StreamProvider<W> {
     fn supports(&self, capability: Capability) -> bool {
-        capability == Capability::Stdout && self.0.is_some()
+        match capability {
+            Capability::Stdout => self.stdout.is_some(),
+            Capability::RandomSystem => self.seeds.is_some(),
+            _ => false,
+        }
+    }
+
+    fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
+        self.seeds
+            .as_mut()
+            .ok_or_else(|| missing(Capability::RandomSystem))?
+            .system_seed()
     }
 
     fn print(&mut self, text: &str) -> Result<(), ProviderError> {
-        let stdout = self.0.as_mut().ok_or_else(|| missing(Capability::Stdout))?;
+        let stdout = self
+            .stdout
+            .as_mut()
+            .ok_or_else(|| missing(Capability::Stdout))?;
         writeln!(stdout, "{text}")
             .and_then(|()| stdout.flush())
             .map_err(|_| {
@@ -358,6 +383,7 @@ pub(crate) enum HostOp {
     TryWriteText,
     TryRename,
     TryPrint,
+    SystemSeed,
 }
 
 impl HostOp {
@@ -371,6 +397,7 @@ impl HostOp {
             Self::TryWriteText => "tryWriteText",
             Self::TryRename => "tryRename",
             Self::TryPrint => "tryPrint",
+            Self::SystemSeed => "systemSeed",
         }
     }
 
@@ -380,13 +407,18 @@ impl HostOp {
             Self::WriteText | Self::TryWriteText => Capability::WriteText,
             Self::Rename | Self::TryRename => Capability::Rename,
             Self::Print | Self::TryPrint => Capability::Stdout,
+            Self::SystemSeed => Capability::RandomSystem,
         }
     }
 
     pub(crate) fn returns_result(self) -> bool {
         matches!(
             self,
-            Self::TryReadText | Self::TryWriteText | Self::TryRename | Self::TryPrint
+            Self::TryReadText
+                | Self::TryWriteText
+                | Self::TryRename
+                | Self::TryPrint
+                | Self::SystemSeed
         )
     }
 
@@ -399,6 +431,7 @@ impl HostOp {
 
     pub(crate) fn arity(self) -> usize {
         match self {
+            Self::SystemSeed => 0,
             Self::WriteText | Self::TryWriteText | Self::Rename | Self::TryRename => 2,
             Self::ReadText | Self::TryReadText | Self::Print | Self::TryPrint => 1,
         }

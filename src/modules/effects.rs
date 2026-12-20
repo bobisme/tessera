@@ -297,7 +297,7 @@ impl Analysis<'_> {
                 } else if node.kind == Name {
                     locals.get(&at.text).cloned().unwrap_or_else(|| {
                         if crate::names::builtin(&at.text)
-                            || stdlib::text_primitive(&self.file.module.file, &at.text)
+                            || stdlib::private_primitive(&self.file.module.file, &at.text)
                         {
                             Value::Primitive(at.text.clone(), vec![])
                         } else {

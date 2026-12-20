@@ -1,0 +1,2 @@
+main(x) : Vec F64 n → Vec F64 n
+  ← grad(x,x)

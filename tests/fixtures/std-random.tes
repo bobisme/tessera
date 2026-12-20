@@ -1,0 +1,17 @@
+use std.random as random
+
+main(seed)
+  : Int → ⟨same: Bool ∥ samples: Seq Int ∥ distinctText: Int ∥ unit: Real ∥ split: Bool ∥ saved: String⟩
+  effects
+  ←
+    batch ← random.derive(random.key(seed), "batch")
+    child ← random.derive(batch, 1)
+    saved ← random.saveKey(child)
+    restored ← random.restoreKey(saved)
+    first ← random.uniformInt(child, -10, 20)
+    repeated ← random.uniformIntAt(restored, -10, 20, 0)
+    last ← random.uniformIntAt(restored, -10, 20, 5)
+    second ← random.uniformIntAt(child, -10, 20, 1)
+    textChild ← random.derive(batch, "1")
+    children ← random.split(batch, 2)
+    ⟨same: first = repeated ∥ samples: [last,first,second,repeated] ∥ distinctText: random.uniformInt(textChild, -10, 20) ∥ unit: random.uniformReal(child) ∥ split: children[1] = child ∥ saved: saved⟩

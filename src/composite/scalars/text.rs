@@ -1,4 +1,5 @@
 use super::collections;
+use super::random::RandomOp;
 use super::runtime::{Kind, Scalar};
 use super::tables::{self, TableOp};
 use icu_casemap::CaseMapper;
@@ -31,6 +32,7 @@ pub(crate) enum TextOp {
     GetOr,
     ErrorOffset,
     Table(TableOp),
+    Random(RandomOp),
 }
 
 impl TextOp {
@@ -56,7 +58,10 @@ impl TextOp {
             "ioTextOk" => Self::IoTextOk,
             "utf8Or" => Self::GetOr,
             "utf8ErrorOffset" => Self::ErrorOffset,
-            _ => Self::Table(TableOp::named(name)?),
+            _ => match TableOp::named(name) {
+                Some(op) => Self::Table(op),
+                None => Self::Random(RandomOp::named(name)?),
+            },
         })
     }
 
@@ -84,6 +89,7 @@ impl TextOp {
             Self::GetOr => "utf8Or",
             Self::ErrorOffset => "utf8ErrorOffset",
             Self::Table(op) => op.name(),
+            Self::Random(op) => op.name(),
         }
     }
 
@@ -91,6 +97,7 @@ impl TextOp {
         match self {
             Self::Slice => 3,
             Self::Table(op) => op.arity(),
+            Self::Random(op) => op.arity(),
             Self::Index | Self::GetOr | Self::Filter | Self::EqualEach | Self::SortBy => 2,
             _ => 1,
         }
@@ -109,6 +116,7 @@ impl TextOp {
         use Kind::*;
         match self {
             Self::Table(op) => return op.kind(value, extras),
+            Self::Random(op) => return op.kind(value, extras),
             Self::EqualEach => {
                 return collections::mask_kind(extras.next().expect("checked arity"), value, false);
             }
@@ -171,7 +179,7 @@ impl TextOp {
             (Self::Filter, Dense(el, shape)) if shape.len() == 1 => {
                 Dense(el.clone(), [None].into())
             }
-            (Self::IsOk, Utf8Result | IoTextResult | IoUnitResult) => Bool,
+            (Self::IsOk, Utf8Result | IoTextResult | IoUnitResult | SeedResult) => Bool,
             (Self::IoTextOk, String) => IoTextResult,
             (Self::GetOr, Utf8Result) => String,
             (Self::ErrorOffset, Utf8Result) => Kind::INT,
@@ -193,6 +201,7 @@ impl TextOp {
             usize::try_from(i).map_err(|_| format!("offset {i} is out of bounds"))
         };
         Ok(match (self, value) {
+            (Self::Random(op), value) => return op.apply(value, extra),
             (Self::Encode, String(s)) => Bytes(s.as_bytes().into()),
             (Self::Decode, Bytes(b)) => Utf8Result(
                 std::str::from_utf8(b)
@@ -285,6 +294,7 @@ impl TextOp {
             (Self::IsOk, Utf8Result(result)) => Bool(result.is_ok()),
             (Self::IsOk, IoTextResult(result)) => Bool(result.is_ok()),
             (Self::IsOk, IoUnitResult(result)) => Bool(result.is_ok()),
+            (Self::IsOk, SeedResult(result)) => Bool(result.is_ok()),
             (Self::IoTextOk, String(text)) => IoTextResult(Ok(text.clone())),
             (Self::GetOr, Utf8Result(result)) => {
                 let Some(String(fallback)) = extra.next() else {
@@ -384,6 +394,13 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
         }
         Kind::IoTextResult | Kind::IoUnitResult => {
             return Err("I/O results cannot be supplied as external arguments".into());
+        }
+        Kind::RandomKey => serde_json::from_value::<crate::random::Key>(value.clone())
+            .ok()
+            .map(Into::into)
+            .map(Scalar::RandomKey),
+        Kind::SeedResult => {
+            return Err("system seed results cannot be supplied as external arguments".into());
         }
         Kind::Nominal(_) => {
             return Err(format!(

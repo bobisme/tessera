@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b-sub-8b1","case_id":"case-2l2","command_id":"batch-0c9fe110ff9834c9e85de2640c23c955.source-5","extract_text":true,"paths":["target/tmp/capability-controls.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"capability-controls.txt","verification_limits":[]}}

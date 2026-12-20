@@ -1,0 +1,94 @@
+{
+  "helpers": {
+    "source": "tests/fixtures/backends/repeated-helper.tes",
+    "input": "1 2 3",
+    "dims": "n=1,m=2"
+  },
+  "helpers_bad_arity": {
+    "source": "tests/fixtures/backends/bad-helper.tes",
+    "input": "1",
+    "reject": {"all": {"line": 3, "reason": "extra argument 2"}}
+  },
+  "record": {
+    "source": "tests/fixtures/backends/record.tes",
+    "input": "1 2"
+  },
+  "record_bad_field": {
+    "source": "tests/fixtures/backends/bad-record.tes",
+    "input": "1 2",
+    "reject": {"all": {"line": 3, "reason": "product has no field missing"}}
+  },
+  "indexed": {
+    "source": "examples/distance.tes",
+    "input": "1 2"
+  },
+  "indexed_free_axis": {
+    "source": "tests/fixtures/backends/bad-index.tes",
+    "input": "1 2",
+    "reject": {"all": {"line": 1, "reason": "unbound index j"}}
+  },
+  "contract": {
+    "source": "examples/contract.tes",
+    "input": "3 1 2"
+  },
+  "contract_precondition": {
+    "source": "examples/contract.tes",
+    "input": "1",
+    "reject": {"interpreter": {"line": 3, "reason": "requires input length ≥ 3 failed"}}
+  },
+  "symbolic_matrix": {
+    "source": "examples/gpu-product.tes",
+    "input": "2 3",
+    "dims": "m=1,k=1,n=1"
+  },
+  "symbolic_bad_inner": {
+    "source": "tests/fixtures/backends/bad-shape.tes",
+    "input": "1 2 3 4 5",
+    "dims": "m=1,n=1",
+    "reject": {"all": {"line": 2, "reason": "matmul requires equal batch and inner dimensions"}}
+  },
+  "f32": {
+    "source": "examples/energy.tes",
+    "input": "1.5 -2.25",
+    "dims": "n=2"
+  },
+  "f64": {
+    "source": "tests/fixtures/backends/f64.tes",
+    "input": "1.5 -2.25",
+    "dims": "n=2"
+  },
+  "precision_mismatch": {
+    "source": "tests/fixtures/backends/bad-precision.tes",
+    "input": "1",
+    "dims": "n=1",
+    "reject": {"all": {"line": 1, "reason": "expected Real, inferred F32"}}
+  },
+  "gradient": {
+    "source": "examples/gpu-gradient.tes",
+    "input": "1 2 3 4",
+    "dims": "n=2"
+  },
+  "gradient_nonscalar_loss": {
+    "source": "tests/fixtures/backends/bad-gradient.tes",
+    "input": "1",
+    "dims": "n=1",
+    "reject": {"all": {"line": 2, "reason": "grad requires a scalar Real objective"}}
+  },
+  "import_cross_package": {
+    "source": "examples/packages/analysis/src/main.tes",
+    "dependencies": [
+      "examples/packages/analysis/tessera.toml",
+      "examples/packages/stats/tessera.toml",
+      "examples/packages/stats/src/lib.tes",
+      "examples/packages/stats/src/basic.tes",
+      "examples/packages/stats/src/spread/mod.tes"
+    ],
+    "input": "1 2"
+  },
+  "import_missing_export": {
+    "source": "tests/fixtures/backends/bad-import.tes",
+    "dependencies": ["stdlib/1/stats.tes"],
+    "input": "1 2",
+    "reject": {"all": {"line": 1, "reason": "no export 'noSuchExport'"}}
+  }
+}

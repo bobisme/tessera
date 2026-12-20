@@ -1279,10 +1279,15 @@ fn execute(
     } else {
         None
     };
-    let stdout = matches!(args.first().map(String::as_str), Some("run" | "inspect"))
-        && args.last().is_some_and(|arg| arg == "--stdout");
-    if stdout {
-        args.pop();
+    let mut host = HostOptions::default();
+    if matches!(args.first().map(String::as_str), Some("run" | "inspect")) {
+        while let Some("--stdout" | "--random-system") = args.last().map(String::as_str) {
+            match args.pop().as_deref() {
+                Some("--stdout") if !host.stdout => host.stdout = true,
+                Some("--random-system") if !host.random_system => host.random_system = true,
+                _ => return Err("duplicate host option".into()),
+            }
+        }
     }
     if args.first().is_some_and(|s| s == "build") {
         return build_native(&args, only.as_deref(), requested, json_failure);
@@ -1292,9 +1297,7 @@ fn execute(
         && flag == "--dims"
         && rest.len() <= 1
     {
-        if stdout {
-            return Err("--stdout requires an ordered host-effect entry".into());
-        }
+        host.require_ordered_entry()?;
         let linked = program_source(path, only.as_deref(), requested, json_failure)?;
         if linked.ordered_plan()?.is_some() {
             return Err("--dims requires an array signature".into());
@@ -1365,7 +1368,7 @@ fn execute(
         restricted::USAGE
     );
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--json]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--random-system] [--json]"
     );
     let help = [
         help.as_str(),
@@ -1417,14 +1420,7 @@ fn execute(
             .map_err(|_| "could not format dictionary".into());
     }
     let linked = program_source(path, only.as_deref(), requested, json_failure)?;
-    execute_source(
-        &args,
-        usage,
-        &linked,
-        trace_out.as_ref(),
-        trace_issue,
-        stdout,
-    )
+    execute_source(&args, usage, &linked, trace_out.as_ref(), trace_issue, host)
 }
 
 fn report_warnings(project: &tessera::modules::Project) {
@@ -1468,18 +1464,40 @@ fn program_source(
     project.link_entry_with_failure(only, file.is_dir() || file.ends_with("tessera.toml"))
 }
 
+#[derive(Clone, Copy, Default)]
+struct HostOptions {
+    stdout: bool,
+    random_system: bool,
+}
+
+impl HostOptions {
+    fn require_ordered_entry(self) -> Result<(), tessera::ExecutionFailure> {
+        if self.stdout {
+            return Err("--stdout requires an ordered host-effect entry".into());
+        }
+        if self.random_system {
+            return Err("--random-system requires an ordered host-effect entry".into());
+        }
+        Ok(())
+    }
+}
+
 fn launch_ordered(
     plan: &tessera::modules::OrderedPlan<'_>,
     input: &str,
     inspect: bool,
-    stdout: bool,
+    host: HostOptions,
 ) -> Result<String, tessera::ExecutionFailure> {
     use tessera::modules::{EffectBindings, EffectGrants, StreamProvider};
 
-    let mut provider = StreamProvider::new(stdout.then(io::stdout));
+    let mut provider = StreamProvider::new(host.stdout.then(io::stdout));
     let mut grants = EffectGrants::default();
-    if stdout {
+    if host.stdout {
         grants = grants.stdout();
+    }
+    if host.random_system {
+        provider = provider.with_os_seeds();
+        grants = grants.random_system();
     }
     // The CLI launches a local task with its operator's ceiling. The plan
     // further restricts it using the linked package manifests.
@@ -1504,7 +1522,7 @@ fn execute_source(
     linked: &tessera::modules::Linked,
     trace_out: Option<&trace_cli::Destination>,
     trace_issue: &mut Option<&'static str>,
-    stdout: bool,
+    host: HostOptions,
 ) -> Result<String, tessera::ExecutionFailure> {
     let source = &linked.source;
     let diagnostic = |e| linked.diagnostic(e);
@@ -1516,7 +1534,7 @@ fn execute_source(
                 if trace_out.is_some() {
                     return Err(trace_cli::UNSUPPORTED.into());
                 }
-                launch_ordered(&plan, input.unwrap_or("-"), cmd == "inspect", stdout)
+                launch_ordered(&plan, input.unwrap_or("-"), cmd == "inspect", host)
             }
             _ => Err(tessera::ExecutionFailure::unsupported_target(
                 &args[0],
@@ -1525,9 +1543,7 @@ fn execute_source(
             )),
         };
     }
-    if stdout {
-        return Err("--stdout requires an ordered host-effect entry".into());
-    }
+    host.require_ordered_entry()?;
     if linked.has_nominal_types()
         || !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source)
     {

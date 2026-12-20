@@ -72,8 +72,19 @@ package and delegated grants needs `EffectGrants::random_system()`. The
 manifest grant spelling is `random_system = true`. `system_seed()` returns
 `Result<Result<Key, RandomError>, ExecutionFailure>`: missing support is
 `missing_provider`, denial is `RandomError::Denied` without dispatch, and OS
-failure is `RandomError::Unavailable`. No other seed source is consulted. The
-Tessera-language `std.random` interface is planned separately.
+failure is `RandomError::Unavailable`. No other seed source is consulted.
+In Tessera, import `std.random.systemSeed` and call `systemSeed()` to get
+`Result Key RandomError`. `isOk` tests the result, and `std.random.seedKey`
+extracts the key on success (a failed result is a checked precondition
+failure for `seedKey`). In the CLI, `run` and `inspect` bind the OS provider
+and grant `random.system` only with `--random-system`. Package restrictions
+still apply. A top-level returned `Err` makes the CLI exit unsuccessfully;
+an error inside a record or tuple remains a value.
+For `simulation::World`, opt into `ProviderVersion::RandomSystemV1` in the
+world config and permit `EffectGrants::random_system()` at each grant layer.
+`World::run` then dispatches to the same virtual stream as `World::system_seed`;
+a successful dispatch consumes one event. Missing support and denied requests
+never consult the OS or advance the virtual seed sequence.
 
 A simulated run can use `SimulationStreams::new(&root)` and assign the
 `application`, `scheduler`, `faults` and `diagnostics` keys to their respective
@@ -158,7 +169,46 @@ Shape and coordinate select indices; they do not change the stream. Use a
 stable label or an absolute index for each logical event so reordering or
 partitioning work leaves samples unchanged. The Rust API prepares a draw
 once and reads any `u64` index without allocating an array. This numerical
-interface currently runs on the CPU and has no `.tes` import.
+interface currently runs on the CPU. The separate edition-1 `std.random`
+module exposes the same distributions through the scalar interpreter:
+
+| API | Behavior |
+|---|---|
+| `key(seed)` | Create a `Key` from a nonnegative `Int`. |
+| `derive(key, label)` | Append a `String` or signed `Int` label. |
+| `split(key, count)` | Return `Seq Key` with labels `0` through `count − 1`. Accepts `0..=1000000`. |
+| `uniformInt(key, lower, upper)` | Draw an `Int` in `[lower, upper)` at index zero. |
+| `uniformIntAt(key, lower, upper, index)` | Draw from the same integer distribution at a nonnegative logical `Int` index. |
+| `uniformReal(key)` | Draw a binary64 `Real` in `[0, 1)` at index zero. |
+| `uniformRealAt(key, index)` | Draw from the same unit distribution at a nonnegative logical `Int` index. |
+| `saveKey(key)`, `restoreKey(json)` | Encode a `Key` to versioned JSON text or restore it. Unknown generator versions fail. |
+
+For example:
+
+```tessera
+use std.random as random
+
+main(seed, row)
+  : Int × Int → Int
+  effects
+  ←
+    batch ← random.derive(random.key(seed), "batch")
+    child ← random.derive(batch, row)
+    random.uniformInt(child, -10, 20)
+```
+
+All operations in the table are pure. Invalid bounds, indices and saved
+keys fail with a checked precondition error. The saved format is the same
+as the numerical CLI and preserves the full unsigned 64-bit seed, including
+keys returned by `systemSeed()`. A JSON argument to a `Key` parameter is
+the key object itself. Repeating a `.tes` draw returns the same result; the
+scalar interpreter does not track reuse warnings. Use the numerical CLI or
+Rust API for full-width indices, or the CLI for shaped draws. No native
+kernels are available for the Tessera-language module.
+
+`Key` and `RandomError` refer to numerical sampling only. `random.system`
+does not grant any secure entropy capability; there is no `std.crypto`
+binding in this edition.
 
 #### Reproducible window offsets
 
@@ -238,7 +288,7 @@ one introduced by `(*)`) must use a non-conflicting alias or be qualified.
 
 The toolchain embeds the standard library as Tessera source. Edition `1`
 ships `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`),
-`std.stats` (`mean`, `variance`, `stddev`), and the text, bytes and
+`std.stats` (`mean`, `variance`, `stddev`), `std.random`, and the text, bytes and
 collections modules below:
 
 ```tessera
@@ -261,8 +311,8 @@ with a read-only content provider for the `tessera-std` scheme can load
 it with the request `tessera/stdSource`, parameters `{"uri":"…"}` and
 a source-string result.
 
-The executable wrappers require no host capabilities. The irreducible
-operations in these modules are:
+The array, math and statistics wrappers require no host capabilities.
+Their irreducible operations are:
 
 | Primitive | Inputs and result on CPU | Failure and target behavior |
 |---|---|---|

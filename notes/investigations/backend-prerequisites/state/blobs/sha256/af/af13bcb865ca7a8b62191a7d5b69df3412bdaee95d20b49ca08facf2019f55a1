@@ -1,0 +1,10 @@
+Source: tests/fixtures/backends/sum-f32.tes; seed 0; n=3
+NVIDIA GeForce RTX 3090, 620.85.02
+Input: 1e20 -1e20 1
+Interpreter exit=0: ⟨result: 1⟩
+GPU ordered exit=0: ⟨result: 1⟩
+GPU tree exit=0: ⟨result: 0⟩
+Input: 3e38 3e38 -3e38
+Interpreter exit=1: {"class":"arithmetic","declaration":{"end":9,"file":"tests/fixtures/backends/sum-f32.tes","line":2,"start":6},"message":"tests/fixtures/backends/sum-f32.tes:line 2: sum overflow","operation":"sum"}
+GPU ordered exit=1: Error: "non-finite GPU intermediate"
+GPU tree exit=0: ⟨result: 300000000000000000000000000000000000000⟩

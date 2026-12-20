@@ -1523,7 +1523,10 @@ impl<'a> Parser<'a> {
                 .get(1)
                 .map(|(arg, span)| arg.slot(span.line))
                 .transpose()?;
-            return self.scalar(args[0].0, ScalarOp::Host(op, second), site);
+            // Nullary provider calls have no data operand. Slot zero anchors
+            // the step in the scalar plan; the provider ignores its value.
+            let input = args.first().map_or(Operand::Slot(0), |arg| arg.0);
+            return self.scalar(input, ScalarOp::Host(op, second), site);
         }
         if self.scalars.is_some() {
             if let Some(op) = TextOp::named(name) {

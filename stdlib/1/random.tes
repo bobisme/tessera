@@ -1,0 +1,42 @@
+## A reusable, versioned numerical key; never a secure key.
+pub type Key ← RandomKey
+
+## Denied, Unavailable or Exhausted from a system seed request.
+pub type RandomError ← RandomSeedError
+
+## Construct a key from a nonnegative Int.
+pub key(seed) ← randomKey(seed)
+
+## Append an Int or String label, preserving the label's type.
+pub derive(root, label) ← randomDerive(label, root)
+
+## Enumerate children with Int labels from zero through count − 1.
+pub split(root, count) ← randomSplit(count, root)
+
+## Draw an unbiased Int in the half-open interval at a logical index.
+pub uniformIntAt(root, lower, upper, index) ← randomInt(index, (lower, upper), root)
+
+## Draw an unbiased Int at index zero.
+pub uniformInt(root, lower, upper) ← uniformIntAt(root, lower, upper, 0)
+
+## Draw a Real in [0, 1) at a logical index.
+pub uniformRealAt(root, index) ← randomUnitReal(index, root)
+
+## Draw a Real in [0, 1) at index zero.
+pub uniformReal(root) ← uniformRealAt(root, 0)
+
+## Save a key as versioned JSON for a later run.
+pub saveKey(root) ← randomSaveKey(root)
+
+## Restore a key from versioned JSON. Unknown versions fail.
+pub restoreKey(json) ← randomRestoreKey(json)
+
+## Request an ordinary numerical key. Requires random.system.
+pub systemSeed()
+  : () → Result Key RandomError
+  effects
+    random.system
+  ← ?
+
+## Extract a successful system seed. Use isOk to test success first.
+pub seedKey(outcome) ← randomSeedKey(outcome)

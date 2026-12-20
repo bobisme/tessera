@@ -204,6 +204,8 @@ CPU, optional GPU and editor. Record `accepted`, `rejected` with diagnostic
 class, `unsupported`, `hardware unavailable`, `internal error` or `unrun`.
 An expected rejection counts only when the location and reason match.
 Keep unsupported proof fragments distinct from failed runtime tests.
+See the [executable capability baseline](capability-matrix.md) for the
+fixture manifest, report command and measured tool differences.
 
 For `bn-2903` record edits, commands, files touched, error-to-origin hops,
 repeated annotations and external scripts. Use the same starting snapshots

@@ -1,0 +1,2 @@
+energy(x) : Vec F64 n → F64
+  ← sum (x²)

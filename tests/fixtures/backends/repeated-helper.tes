@@ -1,0 +1,4 @@
+twice(x) : Vec F32 n → Vec F32 n ← x × 2
+
+main(a,b) : Vec F32 n × Vec F32 m → ⟨first: Vec F32 n ∥ second: Vec F32 m⟩
+  ← ⟨first: twice a ∥ second: twice b⟩

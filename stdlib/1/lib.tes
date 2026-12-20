@@ -5,6 +5,7 @@ pub use self.fs
 pub use self.io
 pub use self.math
 pub use self.observe
+pub use self.random
 pub use self.stats
 pub use self.test
 pub use self.text

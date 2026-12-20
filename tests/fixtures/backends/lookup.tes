@@ -1,0 +1,2 @@
+lookup(table,ids) : Matrix F32 v d × Vec F32 t → Matrix F32 t d
+  ← embedding(table,ids)

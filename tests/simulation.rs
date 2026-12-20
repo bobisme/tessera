@@ -349,6 +349,75 @@ fn system_seed_requires_an_explicit_model_and_all_grants() {
 }
 
 #[test]
+fn language_system_seed_uses_only_the_explicit_virtual_model() {
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/simulation/system-seed.tes"
+    );
+    let linked = Project::load(fixture).unwrap().link().unwrap();
+    let plan = simulation::compile(&linked).unwrap();
+    let allowed = EffectGrants::default().random_system();
+    let unrelated = EffectGrants::default().stdout().read("data");
+    let config = |enable_seed| {
+        let mut config = copy_with_models(Budgets {
+            events: 1,
+            ..BUDGETS
+        });
+        config.seed = 17;
+        if enable_seed {
+            config.providers.insert(ProviderVersion::RandomSystemV1);
+        }
+        config
+    };
+    let mut missing = World::new(config(false));
+    let Err(Stop::Failed(error)) = missing.run(&plan, "", false, &allowed, &allowed, &allowed)
+    else {
+        panic!("expected missing simulation seed provider");
+    };
+    assert_eq!(error.class, FailureClass::MissingProvider);
+    assert_eq!(error.operation.as_deref(), Some("random.system"));
+
+    let mut world = World::new(config(true));
+    for (operator, package, delegated) in [
+        (&unrelated, &allowed, &allowed),
+        (&allowed, &unrelated, &allowed),
+        (&allowed, &allowed, &unrelated),
+    ] {
+        let Err(Stop::Failed(error)) = world.run(&plan, "", false, operator, package, delegated)
+        else {
+            panic!("expected a returned Err(Denied)");
+        };
+        assert_eq!(error.class, FailureClass::HostOperation);
+        assert_eq!(error.message, "entry returned Err(Denied)");
+    }
+    assert!(missing.transitions().is_empty());
+    assert!(world.transitions().is_empty());
+
+    let (output, _) = world
+        .run(&plan, "", false, &allowed, &allowed, &allowed)
+        .unwrap();
+    assert_eq!(
+        output,
+        "⟨result: Ok({\"generator\":\"philox4x32-10/1\",\"seed\":7622422471571923477,\"path\":[]})⟩"
+    );
+    let mut replay = World::new(config(true));
+    assert_eq!(
+        replay
+            .run(&plan, "", false, &allowed, &allowed, &allowed)
+            .unwrap()
+            .0,
+        output
+    );
+    assert_eq!(
+        world.run(&plan, "", false, &allowed, &allowed, &allowed),
+        Err(Stop::Inconclusive(Limit::Events { permitted: 1 }))
+    );
+    assert_eq!(world.transitions().len(), 1);
+    assert_eq!(world.transitions()[0].operation, Operation::SystemSeed);
+    assert_eq!(world.transitions()[0].outcome, OperationOutcome::Ok);
+}
+
+#[test]
 fn diagnostic_sampling_does_not_change_choices_seeds_or_event_limits() {
     let allowed = EffectGrants::default().random_system();
     let range = NonZeroU32::new(1_000).unwrap();

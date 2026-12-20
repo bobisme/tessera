@@ -35,6 +35,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "math.tes" => Some(include_str!("../../stdlib/1/math.tes")),
         "math/numeric.tes" => Some(include_str!("../../stdlib/1/math/numeric.tes")),
         "observe.tes" => Some(include_str!("../../stdlib/1/observe.tes")),
+        "random.tes" => Some(include_str!("../../stdlib/1/random.tes")),
         "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
         "test.tes" => Some(include_str!("../../stdlib/1/test.tes")),
         "text.tes" => Some(include_str!("../../stdlib/1/text.tes")),
@@ -43,10 +44,12 @@ pub fn source(path: &Path) -> Option<&'static str> {
     }
 }
 
-pub(super) fn text_primitive(file: &Path, name: &str) -> bool {
-    file.strip_prefix(root())
-        .is_ok_and(|path| path == Path::new("text.tes"))
-        && matches!(name, "unicodeLower" | "unicodeWords")
+pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
+    match file.strip_prefix(root()).ok().and_then(Path::to_str) {
+        Some("text.tes") => matches!(name, "unicodeLower" | "unicodeWords"),
+        Some("random.tes") => crate::composite::scalars::RandomOp::named(name).is_some(),
+        _ => false,
+    }
 }
 
 /// Only toolchain-owned host declarations can introduce operational effects.
@@ -64,6 +67,7 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         ("fs.tes", "tryWriteText") => Some(HostOp::TryWriteText),
         ("fs.tes", "tryRename") => Some(HostOp::TryRename),
         ("io.tes", "tryPrint") => Some(HostOp::TryPrint),
+        ("random.tes", "systemSeed") => Some(HostOp::SystemSeed),
         _ => None,
     }
 }

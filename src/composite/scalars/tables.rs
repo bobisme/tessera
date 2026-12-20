@@ -308,6 +308,9 @@ fn sorted_json(value: &Scalar) -> Value {
         IoUnitResult(Ok(())) => json!({"ok": null}),
         IoTextResult(Err(e)) | IoUnitResult(Err(e)) => json!({"err": e.code()}),
         Variant(..) => unreachable!("nominal values have no sorted JSON representation"),
+        RandomKey(key) => json!(key.0.as_ref()),
+        SeedResult(Ok(key)) => json!({"ok": key.0.as_ref()}),
+        SeedResult(Err(error)) => json!({"err": error}),
         Map(entries) => Value::Array(
             entries
                 .sorted()

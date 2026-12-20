@@ -1,0 +1,2 @@
+gradient(xs) : Vec F64 n → Vec F64 n
+  ← grad(sum (xs → abs),xs)

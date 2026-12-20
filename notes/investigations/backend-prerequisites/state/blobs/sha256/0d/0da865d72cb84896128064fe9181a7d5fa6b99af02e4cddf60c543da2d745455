@@ -1,0 +1,24 @@
+helpers_bad_arity type: rejected — tests/fixtures/backends/bad-helper.tes:line 3: tesMod0 expects one argument
+helpers_bad_arity check: rejected — tests/fixtures/backends/bad-helper.tes:twice: tests/fixtures/backends/bad-helper.tes:line 1: expected a name, found '2'
+helpers_bad_arity editor: rejected — line 3: twice expects one argument
+indexed type: accepted
+indexed check: unsupported — examples/distance.tes: indexed operations require a composite plan or scalar report
+indexed editor: accepted
+indexed_free_axis type: rejected — tests/fixtures/backends/bad-index.tes: line 1: unbound index j
+indexed_free_axis check: unsupported — tests/fixtures/backends/bad-index.tes: indexed operations require a composite plan or scalar report
+indexed_free_axis editor: rejected — expected an expression
+symbolic_matrix type: accepted
+symbolic_matrix check: rejected — examples/gpu-product.tes: line 1: expected ←, found ':'
+symbolic_matrix editor: accepted
+f32 type: accepted
+f32 check: rejected — examples/energy.tes: line 1: expected ←, found ':'
+f32 editor: accepted
+f64 type: accepted
+f64 check: accepted
+f64 editor: accepted
+precision_mismatch type: rejected — expected Real, inferred F32
+precision_mismatch check: rejected — tests/fixtures/backends/bad-precision.tes:main: expected Real, inferred F32
+precision_mismatch editor: rejected — line 1: expected Real, inferred F32
+gradient type: accepted
+gradient check: rejected — examples/gpu-gradient.tes: line 1: expected ←, found ':'
+gradient editor: accepted

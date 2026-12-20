@@ -1,0 +1,5 @@
+firstFailure(table,ids) : Matrix F32 v d × Vec F32 t → ⟨rows: Matrix F32 t d ∥ energy: F32⟩
+  ←
+    rows ← embedding(table,ids)
+    energy ← sum (table²)
+    ⟨rows: rows ∥ energy: energy⟩

@@ -114,7 +114,7 @@ impl OrderedPlan<'_> {
         self.execute(raw, inspect, bindings, false, false)
     }
 
-    /// Execute as a launcher entry: a returned top-level I/O `Err` is an
+    /// Execute as a launcher entry: a returned top-level host `Err` is an
     /// unsuccessful exit. Earlier host actions remain committed.
     pub fn run_entry(
         &self,
@@ -1087,7 +1087,11 @@ impl Project {
         let typed_helpers: Vec<_> = order
             .iter()
             .take(order.len() - 1)
-            .filter(|t| !signatures[*t].signature.is_empty() && !array_helper(&signatures[*t]))
+            .filter(|t| {
+                !signatures[*t].signature.is_empty()
+                    && !array_helper(&signatures[*t])
+                    && !out.hosts.contains_key(&ids[*t])
+            })
             .collect();
         if vector || !typed_helpers.is_empty() {
             if crate::composite::arrays::recognized(&out.source) {

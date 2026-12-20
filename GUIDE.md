@@ -1358,7 +1358,13 @@ through the Rust API. Native builds of these plans are unavailable.
 
 For ordinary numerical randomness, `tessera random system-seed` explicitly
 requests an OS seed and prints a reusable JSON key. Save the key to replay
-subsequent draws. Rust applications and simulation worlds can use the
+subsequent draws. Edition 1 also ships [`std.random`](notes/language/systems.md#numerical-sampling-v1)
+for pure, reproducible numerical draws from Tessera. To obtain a key from
+the OS inside a program, call `std.random.systemSeed()` through an import
+and pass `--random-system` to `tessera run` or `inspect`. This opts into
+`random.system`; a package with a `[grants]` table also needs
+`random_system = true`. The operation returns `Result Key RandomError`.
+Rust applications and simulation worlds can use the
 [typed seed provider and separate stream roots](notes/language/systems.md#system-seeds-and-simulation-streams-v1).
 
 ### Simulate an entry from Rust

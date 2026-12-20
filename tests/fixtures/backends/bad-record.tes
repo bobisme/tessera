@@ -1,0 +1,3 @@
+main(xs) ←
+  fields ← ⟨total: sum xs ∥ size: length xs⟩
+  fields.missing

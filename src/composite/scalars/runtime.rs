@@ -1,4 +1,5 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
+use super::random::{KeyValue, RandomError};
 use super::table_storage::{Key, Table};
 use std::{cmp::Ordering, fmt, sync::Arc};
 
@@ -62,6 +63,8 @@ pub(super) enum Kind {
     IoTextResult,
     IoUnitResult,
     Nominal(Nominal),
+    RandomKey,
+    SeedResult,
 }
 
 impl Kind {
@@ -92,6 +95,8 @@ impl Kind {
                 | Self::IoTextResult
                 | Self::IoUnitResult
                 | Self::Nominal(_)
+                | Self::RandomKey
+                | Self::SeedResult
         )
     }
 
@@ -114,7 +119,8 @@ impl Kind {
             | Self::Dense(..)
             | Self::Utf8Result
             | Self::IoTextResult
-            | Self::IoUnitResult => {
+            | Self::IoUnitResult
+            | Self::SeedResult => {
                 format!("({self})")
             }
             _ => self.to_string(),
@@ -156,6 +162,8 @@ impl fmt::Display for Kind {
             Self::IoTextResult => f.write_str("Result String IOError"),
             Self::IoUnitResult => f.write_str("Result Unit IOError"),
             Self::Nominal(id) => id.fmt(f),
+            Self::RandomKey => f.write_str("RandomKey"),
+            Self::SeedResult => f.write_str("Result RandomKey RandomSeedError"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
@@ -182,6 +190,8 @@ pub(crate) enum Scalar {
     Utf8Result(Result<Arc<str>, usize>),
     IoTextResult(Result<Arc<str>, IoError>),
     IoUnitResult(Result<(), IoError>),
+    RandomKey(KeyValue),
+    SeedResult(Result<KeyValue, RandomError>),
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
@@ -262,6 +272,9 @@ impl fmt::Display for Scalar {
             Self::IoTextResult(Err(error)) | Self::IoUnitResult(Err(error)) => {
                 write!(f, "Err({error})")
             }
+            Self::RandomKey(key) => key.fmt(f),
+            Self::SeedResult(Ok(key)) => write!(f, "Ok({key})"),
+            Self::SeedResult(Err(error)) => write!(f, "Err({error:?})"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
             Self::Variant(id, _, _) if id.opaque => {
