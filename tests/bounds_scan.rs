@@ -66,7 +66,7 @@ fn paths_use_original_indices_and_widen_reversed_steps() {
 }
 
 #[test]
-fn branch_or_cycle_retains_closure() {
+fn only_cycle_retains_closure() {
     for end in [0, 3] {
         let rules = [
             rule(Output(0), Output(1), 1, 2),
@@ -79,7 +79,14 @@ fn branch_or_cycle_retains_closure() {
             ),
         ];
         let plan = BoundsPlan::compile(0, 4, &rules).unwrap();
-        assert_eq!(plan.strategy(), Strategy::Closure);
+        assert_eq!(
+            plan.strategy(),
+            if end == 0 {
+                Strategy::Closure
+            } else {
+                Strategy::Tree
+            }
+        );
         assert_eq!(
             plan.run(&[]),
             BoundsProgram::compile(0, 4, &rules).unwrap().run(&[])

@@ -70,12 +70,14 @@ pub fn scan(windows: &[(i64, i64)], steps: &[(i64, i64)]) -> Result<Answer, Stri
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Strategy {
     Scan,
+    Tree,
     Closure,
 }
 
 #[derive(Debug)]
 enum Plan {
     Scan {
+        strategy: Strategy,
         outputs: usize,
         links: Vec<Link>,
         rules: Vec<Difference>,
@@ -83,7 +85,7 @@ enum Plan {
     Closure(BoundsProgram),
 }
 
-/// Recognize path components in the output graph before building a
+/// Recognize forest components in the output graph before building a
 /// dense matrix. Fixed inputs impose local bounds, never graph edges.
 #[derive(Debug)]
 pub struct BoundsPlan {
@@ -106,8 +108,9 @@ impl BoundsPlan {
                 }
             }
         }
-        let plan = match paths(outputs, rules)? {
-            Some(links) => Plan::Scan {
+        let plan = match forest(outputs, rules)? {
+            Some((strategy, links)) => Plan::Scan {
+                strategy,
                 outputs,
                 links,
                 rules: rules.to_vec(),
@@ -119,7 +122,7 @@ impl BoundsPlan {
 
     pub fn strategy(&self) -> Strategy {
         match self.plan {
-            Plan::Scan { .. } => Strategy::Scan,
+            Plan::Scan { strategy, .. } => strategy,
             Plan::Closure(_) => Strategy::Closure,
         }
     }
@@ -131,6 +134,7 @@ impl BoundsPlan {
         match &self.plan {
             Plan::Closure(p) => p.run(x),
             Plan::Scan {
+                strategy: _,
                 outputs,
                 links,
                 rules,
@@ -174,7 +178,10 @@ impl BoundsPlan {
     }
 }
 
-fn paths(outputs: usize, rules: &[Difference]) -> Result<Option<Vec<Link>>, String> {
+// Discover parents iteratively. Reverse discovery order eliminates leaves
+// first, so the existing sweep sees every child's final message before its
+// parent sends one. The reverse pass then distributes the root constraints.
+fn forest(outputs: usize, rules: &[Difference]) -> Result<Option<(Strategy, Vec<Link>)>, String> {
     let mut neighbors = Vec::new();
     neighbors
         .try_reserve_exact(outputs)
@@ -188,31 +195,48 @@ fn paths(outputs: usize, rules: &[Difference]) -> Result<Option<Vec<Link>>, Stri
             continue;
         }
         let step = Band::from((rule.min, rule.max));
-        for (i, j, s) in [(a, b, step), (b, a, step.reverse())] {
-            let adjacent = &mut neighbors[i];
-            if let Some((_, old)) = adjacent.iter_mut().find(|(v, _)| *v == j) {
-                old.intersect(s);
-            } else if adjacent.len() == 2 {
-                return Ok(None);
-            } else {
-                adjacent.push((j, s));
+        neighbors[a].push((b, step));
+        neighbors[b].push((a, step.reverse()));
+    }
+    let mut strategy = Strategy::Scan;
+    let mut links = vec![];
+    let mut parent = vec![None; outputs];
+    let mut incoming = vec![None; outputs];
+    let mut stack = vec![];
+    for start in 0..outputs {
+        if parent[start].is_some() {
+            continue;
+        }
+        parent[start] = Some(start);
+        stack.push(start);
+        while let Some(i) = stack.pop() {
+            let mut degree = usize::from(i != start);
+            for &(j, s) in &neighbors[i] {
+                if parent[i] == Some(j) {
+                    continue;
+                }
+                match parent[j] {
+                    None => {
+                        parent[j] = Some(i);
+                        incoming[j] = Some(links.len());
+                        links.push(Link(j, i, s.reverse()));
+                        stack.push(j);
+                        degree += 1;
+                    }
+                    // Parallel edges: index the existing link in constant
+                    // time even for a star with many repeated constraints.
+                    Some(p) if p == i => {
+                        let index = incoming[j].expect("non-root has an incoming edge");
+                        links[index].2.intersect(s.reverse());
+                    }
+                    Some(_) => return Ok(None),
+                }
+            }
+            if degree > 2 {
+                strategy = Strategy::Tree;
             }
         }
     }
-    let mut links = vec![];
-    let mut seen = vec![false; outputs];
-    for start in 0..outputs {
-        if seen[start] || neighbors[start].len() == 2 {
-            continue;
-        }
-        let mut i = start;
-        seen[i] = true;
-        while let Some(&(j, s)) = neighbors[i].iter().find(|(j, _)| !seen[*j]) {
-            links.push(Link(i, j, s));
-            seen[j] = true;
-            i = j;
-        }
-    }
-    // Remaining vertices have degree two and form cycles.
-    Ok(seen.into_iter().all(|v| v).then_some(links))
+    links.reverse();
+    Ok(Some((strategy, links)))
 }

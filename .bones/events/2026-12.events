@@ -2194,3 +2194,7 @@
 1797731209978309	tessera-dni	itc:AQ		item.move	bn-19i	{"state":"doing"}	blake3:HpePbqgHEGy8qPGfQRKqsorId0fNE6_0xOiyAMJB4cU
 1797731209982862	tessera-dni	itc:AQ		item.assign	bn-19i	{"action":"assign","agent":"tessera-dni"}	blake3:6xdVMpJdb83LPvUNogmZ6yx0l8jdvm4cQL8A48ipDOk
 1797731461682978	tessera-dni	itc:AQ		item.move	bn-19i	{"reason":"Path recognition, linear scan, arbitrary-length Lean feasibility and extrema, dense comparisons and 100k reverse propagation passed.","state":"done"}	blake3:U2GJOSE53uOrjrsJMkRskcen4wLU-XYZ6OWM7JPm_78
+1797731547767470	tessera-dni	itc:AQ		item.create	bn-yqx	{"kind":"task","title":"Recognize branching forests and prove linear interval propagation for arbitrary trees"}	blake3:jFVQILaXDbTXS1O78dqlimBJGQBKrC-_JwrQyt8XJ_g
+1797731566723057	tessera-dni	itc:AQ		item.move	bn-yqx	{"state":"doing"}	blake3:pgj-gobj-5G6R-RzB2VvSuVMwu_ugOs0y8Sk_i9t24s
+1797731566729730	tessera-dni	itc:AQ		item.assign	bn-yqx	{"action":"assign","agent":"tessera-dni"}	blake3:zPmerDwnlhymMmvgmJ8PZKtlXR1S701fJAIZ5p3aEU0
+1797731805863154	tessera-dni	itc:AQ		item.move	bn-yqx	{"reason":"Tree strategy, forestExact Lean theorem, 720 parent choices across six inputs, repeated edges on a 100k star, cycle fallback and runnable example passed.","state":"done"}	blake3:biFk5NMSETAtEfgTgHe5d5CKU0W5yLtaFU5prQCQYGM
