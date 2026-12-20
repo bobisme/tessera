@@ -1,5 +1,5 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -8,6 +8,12 @@ pub(super) enum Kind {
     F32,
     Bool,
     Unit,
+    Rune,
+    String,
+    Bytes,
+    Runes,
+    Graphemes,
+    Utf8Result,
 }
 
 impl Kind {
@@ -21,6 +27,18 @@ impl Kind {
     pub(super) fn numeric(self) -> bool {
         self.integer() || matches!(self, Self::Real | Self::F32)
     }
+
+    pub(super) fn text(self) -> bool {
+        matches!(
+            self,
+            Self::Rune
+                | Self::String
+                | Self::Bytes
+                | Self::Runes
+                | Self::Graphemes
+                | Self::Utf8Result
+        )
+    }
 }
 
 impl fmt::Display for Kind {
@@ -33,22 +51,34 @@ impl fmt::Display for Kind {
             Self::F32 => f.write_str("F32"),
             Self::Bool => f.write_str("Bool"),
             Self::Unit => f.write_str("Unit"),
+            Self::Rune => f.write_str("Rune"),
+            Self::String => f.write_str("String"),
+            Self::Bytes => f.write_str("Bytes"),
+            Self::Runes => f.write_str("Seq Rune"),
+            Self::Graphemes => f.write_str("Seq String"),
+            Self::Utf8Result => f.write_str("Result String Utf8Error"),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Scalar {
     Int(i64),
     Real(f64),
     F32(f32),
     Bool(bool),
     Unit,
+    Rune(char),
+    String(Arc<str>),
+    Bytes(Arc<[u8]>),
+    Runes(Arc<[char]>),
+    Graphemes(Arc<[Arc<str>]>),
+    Utf8Result(Result<Arc<str>, usize>),
 }
 
 impl Scalar {
-    pub(super) fn boolean(self) -> bool {
-        let Self::Bool(value) = self else {
+    pub(super) fn boolean(&self) -> bool {
+        let &Self::Bool(value) = self else {
             unreachable!("checked scalar Bool")
         };
         value
@@ -63,6 +93,13 @@ impl fmt::Display for Scalar {
             Self::F32(x) => x.fmt(f),
             Self::Bool(x) => x.fmt(f),
             Self::Unit => f.write_str("()"),
+            Self::Rune(x) => write!(f, "{x:?}"),
+            Self::String(x) => write!(f, "{x:?}"),
+            Self::Bytes(x) => write!(f, "{x:?}"),
+            Self::Runes(x) => write!(f, "{x:?}"),
+            Self::Graphemes(x) => write!(f, "{x:?}"),
+            Self::Utf8Result(Ok(x)) => write!(f, "Ok({x:?})"),
+            Self::Utf8Result(Err(offset)) => write!(f, "Err(Utf8Error(byteOffset: {offset}))"),
         }
     }
 }
@@ -102,7 +139,7 @@ pub(super) fn input(kind: Kind, word: &str) -> Result<Scalar, String> {
             .map(Scalar::Bool)
             .map_err(|_| expected()),
         Kind::Unit if word == "()" => Ok(Scalar::Unit),
-        Kind::Unit => Err(expected()),
+        _ => Err(expected()),
     }
 }
 
@@ -128,8 +165,8 @@ impl Unary {
             (Self::ToInt, Int(x)) => Ok(Int(x)),
             (Self::ToInt, Real(x)) => float_to_int(x).map(Int),
             (Self::ToInt, F32(x)) => float_to_int(f64::from(x)).map(Int),
-            (Self::ToByte, _) => Self::ToRange(0, 255).apply(value),
-            (Self::ToRange(lo, hi), _) => {
+            (Self::ToByte, value) => Self::ToRange(0, 255).apply(value),
+            (Self::ToRange(lo, hi), value) => {
                 let Int(x) = Self::ToInt.apply(value)? else {
                     unreachable!()
                 };
@@ -197,6 +234,8 @@ impl Binary {
                     (Int(x), Int(y)) => Some(x.cmp(&y)),
                     (Real(x), Real(y)) => x.partial_cmp(&y),
                     (F32(x), F32(y)) => x.partial_cmp(&y),
+                    (Rune(x), Rune(y)) => Some(x.cmp(&y)),
+                    (String(x), String(y)) => Some(x.cmp(&y)),
                     _ => unreachable!("checked scalar comparison"),
                 }
                 .expect("finite scalar operands");
@@ -230,7 +269,7 @@ impl Binary {
                 Self::Div => x / y,
                 _ => unreachable!("F32 result"),
             }),
-            (Kind::Real, _, _) => {
+            (Kind::Real, left, right) => {
                 let mut real = |v| match v {
                     Real(x) => x,
                     Int(x) => {

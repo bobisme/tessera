@@ -482,7 +482,7 @@ impl Project {
                 )
             };
             let product_input = def.product_input()?;
-            if product_input && target == &start {
+            if product_input && target == &start && !scalar_signature {
                 return Err(format!(
                     "{}: product parameters require a call within a checked integer-vector entry",
                     loc()

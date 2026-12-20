@@ -427,8 +427,6 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
             problem.message
         ));
     }
-    // The current expression frontend cannot evaluate text or runes. Reject
-    // these explicitly, rather than treating identifiers in literals as calls.
     let mut comments = std::collections::BTreeMap::new();
     for token in scan.tokens {
         use crate::source::Kind;
@@ -436,9 +434,17 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
             Kind::Comment => {
                 comments.insert(token.line, token.column);
             }
-            Kind::Text | Kind::Rune => {
+            Kind::Text if text[token.span.clone()].starts_with("f\"") => {
                 return Err(format!(
-                    "{}:{}:{}: literal expressions in modules are not supported yet",
+                    "{}:{}:{}: cannot execute interpolation: disclosure rights are unavailable",
+                    file.display(),
+                    token.line + 1,
+                    token.column + 1
+                ));
+            }
+            Kind::Text if text[token.span.clone()].contains('\n') => {
+                return Err(format!(
+                    "{}:{}:{}: multiline strings are not supported by module linking yet",
                     file.display(),
                     token.line + 1,
                     token.column + 1

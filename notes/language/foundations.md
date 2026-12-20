@@ -38,9 +38,10 @@ byte 15. A missing quote reports the opener, without consuming the next
 definition. No interpolation in ordinary strings: JSON must round-trip.
 
 The scanner retains literal spellings and [`lower_text`](../../src/source/literal.rs)
-decodes them on demand. Each interpolated field path keeps its source byte
-range. These paths describe syntax only: the numeric evaluators do not
-grant disclosure rights or evaluate text, rune, or interpolated expressions.
+decodes them on demand. The [CPU scalar interpreter](../../TYPES.md#text-and-bytes)
+executes plain text and rune expressions. Interpolated field paths retain
+their source byte ranges for tooling; interpolation requires disclosure
+rights and is not executable yet.
 
 ### Layout and precedence
 

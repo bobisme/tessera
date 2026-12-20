@@ -1,4 +1,4 @@
-use super::composite::scalars::{Block, ScalarOp, Unary};
+use super::composite::scalars::{Block, ScalarOp, TextOp, Unary};
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 #[cfg(test)]
@@ -116,8 +116,7 @@ fn lower_with_calls<'a>(
     calls: Option<&mut Vec<ModuleCall>>,
     observe: bool,
 ) -> Result<Parser<'a>, String> {
-    let (mut parser, header) = tokens(source, composite, arrays)?;
-    parser.scalars = scalars;
+    let (mut parser, header) = tokens(source, composite, arrays, scalars)?;
     parser.graph.observation_origins = observe.then(crate::observe::Origins::default);
     if composite && !header.is_empty() {
         return Err("contracts are not supported for composite programs".into());
@@ -160,8 +159,12 @@ fn tokens(
     source: &str,
     composite: bool,
     arrays: Option<usize>,
+    scalars: Option<usize>,
 ) -> Result<(Parser<'_>, Headers<'_>), String> {
-    let scanned = crate::syntax_tree::compound_symbols(source, source::runtime_tokens(source)?);
+    let scanned = crate::syntax_tree::compound_symbols(
+        source,
+        source::execution_tokens(source, scalars.is_some())?,
+    );
     let mut remaining = scanned.as_slice();
     let mut tokens = Vec::with_capacity(scanned.len());
     let mut token_columns = Vec::with_capacity(scanned.len());
@@ -213,7 +216,7 @@ fn tokens(
         function: None,
         arrays,
         array_ops: vec![],
-        scalars: None,
+        scalars,
         scalar_ops: vec![],
         test: None,
     };
@@ -225,6 +228,46 @@ impl<'a> Parser<'a> {
         let i = self.scalar_ops.len();
         self.scalar_ops.push(op);
         self.push_at(src, Op::Stage(Stage::Array(i)), span)
+    }
+
+    fn text_call(
+        &mut self,
+        op: TextOp,
+        flowing: Option<Operand>,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
+        let explicit = op.arity() - usize::from(flowing.is_some());
+        let mut args = [None; 2];
+        if self.eat("(") {
+            for (i, arg) in args.iter_mut().take(op.arity() - 1).enumerate() {
+                *arg = Some(self.pipeline()?.slot(span.line)?);
+                if i + 1 < explicit {
+                    self.expect(",")?;
+                }
+            }
+            let value = if let Some(value) = flowing {
+                value
+            } else {
+                self.pipeline()?
+            };
+            self.expect(")")?;
+            return self.scalar(value, ScalarOp::Text(op, args), span);
+        }
+        match (explicit, flowing) {
+            (0, Some(value)) => self.scalar(value, ScalarOp::Text(op, args), span),
+            (1, None) => {
+                let value = if let Some(input) = self.implicit {
+                    input
+                } else {
+                    self.atom()?
+                };
+                self.scalar(value, ScalarOp::Text(op, args), span)
+            }
+            _ => Err(format!(
+                "line {}: expected {explicit} arguments in parentheses",
+                span.line
+            )),
+        }
     }
 
     fn lazy_block(
@@ -418,6 +461,10 @@ impl<'a> Parser<'a> {
             )?
         } else if self.test.is_some() && self.test_literal_start(name) {
             self.test_literal()?
+        } else if self.scalars.is_some() && name.starts_with(['"', '\'']) {
+            self.pos += 1;
+            let literal = ScalarOp::text_literal(name).map_err(|e| format!("line {line}: {e}"))?;
+            self.scalar(Operand::Slot(0), literal, self.token_span(start))?
         } else if self.scalars.is_some()
             && (numeric(name)
                 || (matches!(name, "-" | "−")
@@ -653,6 +700,11 @@ impl<'a> Parser<'a> {
                 Operand::Slot(opt.unwrap_or(fallback))
             } else if self.test.is_some() && self.test_callable(name) {
                 self.test_atom_call(name, self.token_span(start))?
+            } else if self.scalars.is_some()
+                && !self.defs.contains_key(name)
+                && let Some(op) = TextOp::named(name)
+            {
+                self.text_call(op, None, self.token_span(start))?
             } else if primitive(name).is_some()
                 || (self.scalars.is_some() && Unary::named(name).is_some())
                 || self.defs.contains_key(name)
@@ -678,7 +730,18 @@ impl<'a> Parser<'a> {
                 return Err(format!("line {line}: unknown binding {name}"));
             }
         };
-        while self.eat(".") {
+        loop {
+            let postfix = self.pos;
+            if self.scalars.is_some() && self.eat("[") {
+                let span = self.token_span(postfix);
+                let index = self.pipeline()?.slot(span.line)?;
+                self.expect("]")?;
+                id = self.scalar(id, ScalarOp::Text(TextOp::Index, [Some(index), None]), span)?;
+                continue;
+            }
+            if !self.eat(".") {
+                break;
+            }
             let (key, line) = self.current();
             let Some(parts) = self.product_parts(id) else {
                 return Err(format!("line {line}: projection requires a product"));
@@ -816,6 +879,17 @@ impl<'a> Parser<'a> {
                 "toInt" if self.scalars.is_some() && self.eat("[") => {
                     let op = self.range_conversion()?;
                     id = self.scalar(id, ScalarOp::Unary(op), self.token_span(start))?;
+                    continue;
+                }
+                name if self.scalars.is_some()
+                    && !self.defs.contains_key(name)
+                    && TextOp::named(name).is_some() =>
+                {
+                    id = self.text_call(
+                        TextOp::named(name).unwrap(),
+                        Some(id),
+                        self.token_span(start),
+                    )?;
                     continue;
                 }
                 name @ ("exp" | "sqrt" | "softmax" | "layerNorm") if self.arrays.is_some() => {

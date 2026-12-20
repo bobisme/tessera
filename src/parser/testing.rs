@@ -33,7 +33,7 @@ pub(crate) fn lower_test(
     metadata: &BTreeMap<String, TestHelper>,
     property: Option<&crate::testing::property::Generators<'_>>,
 ) -> Result<Program, String> {
-    let (mut parser, header) = tokens(source, false, None)?;
+    let (mut parser, header) = tokens(source, false, None, None)?;
     if !header.is_empty() {
         return Err("unexpected test program header".into());
     }

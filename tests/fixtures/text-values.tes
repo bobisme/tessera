@@ -1,0 +1,15 @@
+pub main() : () → ⟨runes: Int ∥ bytes: Int ∥ rune: Rune ∥ byte: Byte ∥ part: String ∥ clusters: Int ∥ cluster: String ∥ normalized: Bool ∥ roundTrip: Bool⟩
+  ←
+    greeting ← "こんにちは"
+    encoded ← encodeUtf8(greeting)
+    combined ← "e\u{301}"
+    clusters ← graphemes combined
+    ⟨runes: length greeting
+      ∥ bytes: encoded → length
+      ∥ rune: greeting[1]
+      ∥ byte: encoded[1]
+      ∥ part: greeting → slice(1, 3)
+      ∥ clusters: length clusters
+      ∥ cluster: clusters[0]
+      ∥ normalized: combined = "é"
+      ∥ roundTrip: fromRunes(toRunes(combined)) = combined⟩

@@ -64,7 +64,8 @@ frequency table. Scalar expressions still appear as `⟨result: …⟩` at runti
 
 An entry can declare scalar arguments separated by `×`, or `()` for no
 arguments. Scalar types are `Bool`, `Unit`, the integer types above, `Real`
-(also `F64`), and `F32`. `run`, `inspect`, and a CPU executable built with
+(also `F64`), `F32`, and the text types below. Numeric and Boolean entries
+run with `run`, `inspect`, or a CPU executable built with
 `build` read one whitespace-separated value per argument, in signature
 order. Supply `true` or `false` for `Bool` and `()` for a `Unit` argument.
 `not` requires `Bool`; `=` and `≠` compare values of the same kind.
@@ -88,9 +89,43 @@ unbound literal can take its `F32` type from the other operand or the result
 annotation. `Int` mixed with `Real` converts to binary64 and warns when the
 implicitly converted integer's magnitude exceeds 2⁵³.
 
-For scalar entries, `plan --rust` exports a standalone Rust kernel with
+For non-text scalar entries, `plan --rust` exports a standalone Rust kernel with
 `kernel(&str)` and `kernel_with_warnings(&str)` taking the same textual
 arguments as the CLI.
+
+### Text and bytes
+
+`Rune` holds one Unicode scalar (`'λ'` or `'\u{3bb}'`), `String` holds a
+sequence of scalars, and `Bytes` holds arbitrary bytes. Neither string
+literals nor conversions normalize text. `"e\u{301}"` and `"é"` compare
+unequal. String ordering compares Unicode scalar sequences.
+
+| Expression | Result |
+| --- | --- |
+| `length "こんにちは"` | `5` runes |
+| `length(encodeUtf8("こんにちは"))` | `15` bytes |
+| `s[i]`, `b[i]` | A `Rune` at rune offset `i` or a `Byte` at byte offset `i` |
+| `slice(start, end, s)` or `s → slice(start, end)` | A `String` over half-open rune offsets; the same operation on `Bytes` uses byte offsets |
+| `toRunes(s)`, `fromRunes(rs)` | Convert explicitly between `String` and `Seq Rune` |
+| `graphemes(s)` | A `Seq String` of extended grapheme clusters (Unicode 18.0.0), which can be counted, indexed or sliced |
+
+Offsets are zero-based. Negative or out-of-range indices and reversed
+slices fail. String indexing and slicing may scan; neither splits a scalar.
+`"e\u{301}"` has two runes and one grapheme.
+
+`decodeUtf8(b)` returns `Result String Utf8Error`: `Ok(text)` on success or
+`Err(Utf8Error(byteOffset: n))` with the zero-based start of the first
+malformed sequence, including an incomplete trailing sequence. Test the
+result with `isOk`, obtain the offset on failure with `utf8ErrorOffset`, or
+use `utf8Or(fallback, result)` to supply a fallback. Only
+`decodeUtf8Lossy(b)` replaces malformed sequences with U+FFFD.
+
+Use scalar signatures with the CPU interpreter (`run`, `inspect`, `type`,
+and `plan`). When an entry takes text values, the input is a single JSON
+array in argument order: use JSON strings for `String` or single-scalar
+`Rune`, arrays of integers from 0 to 255 for `Bytes`, arrays of strings for
+`Seq Rune` or `Seq String`, and `null` for `Unit`. Numeric-only argument
+formats are unchanged. Text is not available in generated kernels.
 
 ### Scalar control flow
 
@@ -108,7 +143,7 @@ and both values left to right before choosing a result.
 `or` (`∨`, `||`) only when the left is false. Both operands must be scalar
 `Bool`. Comparisons bind tighter than `and`, which binds tighter than `or`.
 `a < b ≤ c` evaluates `b` once and skips `c` if `a < b` is false.
-Equality uses like scalar kinds; ordering uses like numeric kinds.
+Equality uses like scalar kinds; ordering also supports like runes and strings.
 An exactly representable integer literal can take `Real` from the other
 comparison operand.
 

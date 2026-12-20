@@ -449,9 +449,12 @@ pub(crate) fn check(scan: &Scan) -> Result<(), String> {
     }
 }
 
-/// Tokens for the numeric execution frontends. A path may be parsed for
-/// editing, but these frontends have no type or disclosure check for it.
+/// Tokens for execution frontends without support for text values.
 pub(crate) fn runtime_tokens(source: &str) -> Result<Vec<Token>, String> {
+    execution_tokens(source, false)
+}
+
+pub(crate) fn execution_tokens(source: &str, text_values: bool) -> Result<Vec<Token>, String> {
     let mut scanned = scan(source);
     check(&scanned)?;
     for token in &scanned.tokens {
@@ -459,7 +462,7 @@ pub(crate) fn runtime_tokens(source: &str) -> Result<Vec<Token>, String> {
             Kind::Text if source[token.span.clone()].starts_with("f\"") => {
                 "cannot execute interpolation: disclosure rights are unavailable"
             }
-            Kind::Text | Kind::Rune => {
+            Kind::Text | Kind::Rune if !text_values => {
                 "text and rune expressions are not supported by this evaluator"
             }
             _ => continue,

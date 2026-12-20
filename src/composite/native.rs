@@ -135,7 +135,7 @@ if use{src} {{for &x in v{src}.iter() {{
     }
     pub fn rust_for(&self, choice: NativePlan) -> Result<String, String> {
         if let Some(p) = &self.scalars {
-            return Ok(p.rust());
+            return p.rust();
         }
         if let Some(p) = &self.arrays {
             return Ok(p.rust(choice != NativePlan::Materialized));

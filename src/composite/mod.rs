@@ -214,8 +214,9 @@ impl Program {
         self.scalars.is_some()
     }
 
-    /// Run a scalar entry on whitespace-delimited arguments and return its
-    /// output and numeric precision warnings.
+    /// Run a scalar entry and return its output and numeric precision warnings.
+    /// Entries with text inputs take a JSON argument array; other entries use
+    /// whitespace-delimited arguments.
     pub fn run_scalars(
         &self,
         raw: &str,
