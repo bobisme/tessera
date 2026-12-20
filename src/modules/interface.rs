@@ -1,0 +1,524 @@
+//! User-facing declarations, projected from the resolver without publishing
+//! implementation bodies or treating an unchecked contract as evidence.
+use super::{AliasHop, EffectSummary, Fragment, Project, Target, stdlib};
+use crate::{composite::Program, types};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    path::Path,
+};
+
+/// A locator is valid only against the exact bytes that were resolved.
+#[derive(Debug, Serialize)]
+pub struct InterfaceSource<'a> {
+    pub module: &'a Path,
+    pub declaration: &'a Fragment,
+    pub snapshot: String,
+}
+
+impl InterfaceSource<'_> {
+    pub fn matches(&self, source: &str) -> bool {
+        blake3::hash(source.as_bytes()).to_hex().as_str() == self.snapshot
+    }
+}
+
+#[derive(Serialize)]
+pub struct InterfaceItem<'a> {
+    pub name: String,
+    pub origin: &'a Target,
+    pub edition: &'static str,
+    pub alias_chain: Vec<AliasHop>,
+    pub docs: &'a [Fragment],
+    pub source: Option<InterfaceSource<'a>>,
+    #[serde(skip)]
+    public: bool,
+    #[serde(flatten)]
+    pub declaration: Declaration<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Declaration<'a> {
+    Namespace,
+    TypeAlias {
+        declaration: &'a Fragment,
+        body: &'a Fragment,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expanded: Option<String>,
+    },
+    Definition {
+        declaration: &'a Fragment,
+        parameters: &'a Option<Vec<Fragment>>,
+        signature: &'a [Fragment],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expanded: Option<String>,
+        inferred_signature: Option<String>,
+        clauses: &'a [Fragment],
+        inferred_requirements: BTreeSet<String>,
+        hole: bool,
+        effects: &'a EffectSummary,
+        evidence: Evidence,
+        target_support: BTreeMap<&'static str, TargetSupport>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Evidence {
+    Unresolved,
+    Missing,
+    Conditional {
+        dependencies: Vec<String>,
+        hidden_dependencies: usize,
+    },
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetSupport {
+    Eligible,
+    Unsupported,
+    Unknown,
+    Blocked,
+}
+
+impl TargetSupport {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Eligible => "eligible",
+            Self::Unsupported => "unsupported",
+            Self::Unknown => "unknown",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+fn fragments(parts: &[Fragment], separator: &str) -> String {
+    parts
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
+impl Project {
+    pub fn interface_source(&self, target: &Target) -> Option<InterfaceSource<'_>> {
+        let resolved = self.files.get(&target.module)?;
+        let def = self.definition(target)?;
+        Some(InterfaceSource {
+            module: &resolved.module.file,
+            declaration: &def.name,
+            snapshot: resolved.snapshot.to_hex().to_string(),
+        })
+    }
+
+    pub fn public_interface(
+        &self,
+        module: &Path,
+        expanded: bool,
+    ) -> Result<Vec<InterfaceItem<'_>>, String> {
+        self.files
+            .get(module)
+            .ok_or("unknown interface module")?
+            .bindings
+            .iter()
+            .filter(|(_, binding)| binding.public)
+            .map(|(name, _)| self.interface_item(module, name, false, expanded))
+            .collect()
+    }
+
+    /// `internal` allows the editor to describe a locally visible name,
+    /// including a private import. Namespace members still have to be public.
+    pub fn interface_item(
+        &self,
+        module: &Path,
+        name: &str,
+        internal: bool,
+        expanded: bool,
+    ) -> Result<InterfaceItem<'_>, String> {
+        let mut file = module;
+        let mut chain = Vec::new();
+        let mut current = None;
+        let mut parts = name.split('.').map(str::trim).enumerate().peekable();
+        while let Some((index, part)) = parts.next() {
+            let resolved = self.files.get(file).ok_or("unknown interface module")?;
+            let binding = resolved
+                .bindings
+                .get(part)
+                .filter(|binding| binding.public || (index == 0 && internal))
+                .ok_or_else(|| format!("no visible interface name '{part}'"))?;
+            if binding.target.definition.is_some() && parts.peek().is_some() {
+                return Err(format!("'{part}' is not a namespace"));
+            }
+            chain.push(AliasHop {
+                module: file.to_owned(),
+                name: part.into(),
+            });
+            chain.extend_from_slice(&binding.upstream);
+            current = Some((file, binding));
+            file = &binding.target.module;
+        }
+        let (scope, binding) = current.ok_or("empty interface name")?;
+        let origin = &binding.target;
+        let resolved = &self.files[&origin.module];
+        let mut item = InterfaceItem {
+            name: name.to_owned(),
+            origin,
+            edition: resolved.module.edition,
+            alias_chain: chain,
+            docs: &[],
+            source: None,
+            public: binding.public,
+            declaration: Declaration::Namespace,
+        };
+        let Some(def) = self.definition(origin) else {
+            for hop in &item.alias_chain {
+                let owner = &self.files[&hop.module];
+                let site = &owner.bindings[&hop.name].site;
+                if let Some(import) = owner
+                    .module
+                    .imports
+                    .iter()
+                    .find(|import| import.path[0].line == site.line && !import.docs.is_empty())
+                {
+                    item.docs = &import.docs;
+                    break;
+                }
+            }
+            return Ok(item);
+        };
+        item.docs = &def.docs;
+        item.source = self.interface_source(origin);
+        if let Some(body) = &def.type_alias {
+            item.declaration = Declaration::TypeAlias {
+                declaration: &def.name,
+                body,
+                expanded: if expanded {
+                    self.expanded_alias(&origin.module, def)?
+                } else {
+                    None
+                },
+            };
+            return Ok(item);
+        }
+        let hole = def.is_hole();
+        let evidence = if hole {
+            Evidence::Missing
+        } else {
+            self.interface_evidence(module, scope, name, origin)?
+        };
+        let blocked = !matches!(evidence, Evidence::Unresolved);
+        let linked = (!blocked && stdlib::source(&origin.module).is_none())
+            .then(|| self.link_definition(&origin.module, def).ok())
+            .flatten();
+        let (inferred_signature, inferred_requirements) = linked
+            .as_ref()
+            .and_then(|link| types::interface_type(&link.source).ok())
+            .map(|(signature, requirements)| {
+                (def.signature.is_empty().then_some(signature), requirements)
+            })
+            .unwrap_or_default();
+        let program = linked
+            .as_ref()
+            .and_then(|link| Program::parse(&link.source).ok());
+        let target_support = ["cpu", "cuda", "cuda-tree", "cublas"]
+            .into_iter()
+            .map(|target| {
+                let support = if blocked {
+                    TargetSupport::Blocked
+                } else if let Some(program) = &program {
+                    let eligible = if target == "cpu" {
+                        program.rust().is_ok()
+                    } else {
+                        program.gpu_rust(target).is_ok()
+                    };
+                    if eligible {
+                        TargetSupport::Eligible
+                    } else {
+                        TargetSupport::Unsupported
+                    }
+                } else {
+                    TargetSupport::Unknown
+                };
+                (target, support)
+            })
+            .collect();
+        let effects = self.effects(origin).ok_or("missing interface effects")?;
+        item.declaration = Declaration::Definition {
+            declaration: &def.name,
+            parameters: &def.parameters,
+            signature: &def.signature,
+            expanded: if expanded && !def.signature.is_empty() {
+                Some(fragments(
+                    &self.with_expanded_signature(&origin.module, def)?.signature,
+                    " ",
+                ))
+            } else {
+                None
+            },
+            inferred_signature,
+            clauses: &def.clauses,
+            inferred_requirements,
+            hole,
+            effects,
+            evidence,
+            target_support,
+        };
+        Ok(item)
+    }
+
+    fn interface_evidence(
+        &self,
+        module: &Path,
+        scope: &Path,
+        spelling: &str,
+        origin: &Target,
+    ) -> Result<Evidence, String> {
+        // Contract predicates have their own references. Their missing bodies
+        // make evidence conditional even when the executable body is complete.
+        let mut missing = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+        let mut pending = vec![origin.clone()];
+        while let Some(target) = pending.pop() {
+            if !visited.insert(target.clone()) {
+                continue;
+            }
+            let Some(def) = self.definition(&target) else {
+                continue;
+            };
+            if def.is_hole() {
+                missing.insert(target);
+                continue;
+            }
+            let resolved = &self.files[&target.module];
+            pending.extend(
+                resolved.references[&def.name.text]
+                    .iter()
+                    .map(|r| r.target.clone()),
+            );
+            pending.extend(
+                self.predicate_calls(resolved, def)?
+                    .into_iter()
+                    .map(|r| r.target),
+            );
+        }
+        if missing.is_empty() {
+            return Ok(Evidence::Unresolved);
+        }
+        let mut hidden_dependencies = 0;
+        let mut dependencies = Vec::new();
+        let visible_name = |file: &Path, target: &Target| {
+            self.files[file]
+                .bindings
+                .iter()
+                .find_map(|(name, b)| (b.public && &b.target == target).then_some(name))
+        };
+        for target in missing {
+            if let Some(name) = visible_name(module, &target) {
+                dependencies.push(name.clone());
+            } else if let Some((prefix, _)) = spelling.rsplit_once('.')
+                && let Some(name) = visible_name(scope, &target)
+            {
+                dependencies.push(format!("{prefix}.{name}"));
+            } else {
+                hidden_dependencies += 1;
+            }
+        }
+        dependencies.sort();
+        Ok(Evidence::Conditional {
+            dependencies,
+            hidden_dependencies,
+        })
+    }
+
+    /// Render a Markdown reference with qualified headings for public namespace members.
+    pub fn reference_page(&self, module: &Path, expanded: bool) -> Result<String, String> {
+        let mut out = String::from("# Public reference\n");
+        self.write_reference(module, module, "", expanded, &mut out)?;
+        Ok(out)
+    }
+
+    fn write_reference(
+        &self,
+        root: &Path,
+        module: &Path,
+        prefix: &str,
+        expanded: bool,
+        out: &mut String,
+    ) -> Result<(), String> {
+        let resolved = self.files.get(module).ok_or("unknown interface module")?;
+        for (name, _) in resolved
+            .bindings
+            .iter()
+            .filter(|(_, binding)| binding.public)
+        {
+            let name = format!("{prefix}{name}");
+            let item = self.interface_item(root, &name, false, expanded)?;
+            writeln!(out, "\n## `{name}`\n").unwrap();
+            let prose = item.prose();
+            if !prose.is_empty() {
+                writeln!(out, "{prose}\n").unwrap();
+            }
+            // Indent rendered metadata: source text cannot close a Markdown fence.
+            let portable = |path: &Path| {
+                let package_root = &self.files[path].package_root;
+                let relative = path.strip_prefix(package_root).unwrap_or(path);
+                if package_root == &self.workspace.root {
+                    relative.display().to_string()
+                } else {
+                    let package = &self.workspace.packages[package_root];
+                    format!(
+                        "{}@{}/{}",
+                        package.name,
+                        package.version.as_deref().unwrap_or("local"),
+                        relative.display()
+                    )
+                }
+            };
+            for line in item.details(&name, portable).lines() {
+                writeln!(out, "    {line}").unwrap();
+            }
+            if out.len() > 8 * 1024 * 1024 {
+                return Err("public reference exceeds 8 MiB; select a smaller module".into());
+            }
+            if item.origin.definition.is_none() {
+                self.write_reference(
+                    root,
+                    &item.origin.module,
+                    &format!("{name}."),
+                    expanded,
+                    out,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl InterfaceItem<'_> {
+    fn prose(&self) -> String {
+        self.docs
+            .iter()
+            .map(|doc| {
+                doc.text
+                    .strip_prefix("## ")
+                    .or_else(|| doc.text.strip_prefix("##"))
+                    .unwrap_or(&doc.text)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    pub fn text(&self) -> String {
+        let prose = self.prose();
+        let details = self.details(&self.name, |path| path.display().to_string());
+        if prose.is_empty() {
+            details
+        } else {
+            format!("{prose}\n\n{details}")
+        }
+    }
+
+    fn details(&self, name: &str, display: impl Fn(&Path) -> String) -> String {
+        let mut out = String::new();
+        let visibility = if self.public { "pub " } else { "" };
+        match &self.declaration {
+            Declaration::Namespace => writeln!(
+                out,
+                "{visibility}use {} as {name}",
+                display(&self.origin.module)
+            )
+            .unwrap(),
+            Declaration::TypeAlias { body, expanded, .. } => {
+                writeln!(
+                    out,
+                    "{visibility}type {name} ← {}",
+                    expanded.as_deref().unwrap_or(&body.text)
+                )
+                .unwrap();
+            }
+            Declaration::Definition {
+                parameters,
+                signature,
+                expanded,
+                inferred_signature,
+                clauses,
+                inferred_requirements,
+                effects,
+                evidence,
+                target_support,
+                ..
+            } => {
+                write!(out, "{visibility}{name}").unwrap();
+                if let Some(parameters) = parameters {
+                    write!(out, "({})", fragments(parameters, ", ")).unwrap();
+                }
+                let signature = expanded
+                    .clone()
+                    .unwrap_or_else(|| fragments(signature, " "));
+                if !signature.is_empty() {
+                    write!(out, " {signature}").unwrap();
+                }
+                out.push('\n');
+                if let Some(signature) = inferred_signature {
+                    writeln!(out, "Inferred signature: {signature}").unwrap();
+                }
+                if !clauses.is_empty() {
+                    writeln!(out, "  spec").unwrap();
+                }
+                for clause in *clauses {
+                    writeln!(out, "    {}", clause.text).unwrap();
+                }
+                for condition in inferred_requirements {
+                    writeln!(out, "Inferred runtime condition: {condition}").unwrap();
+                }
+                writeln!(out, "{effects}").unwrap();
+                match evidence {
+                    Evidence::Unresolved => writeln!(out, "Evidence: unresolved").unwrap(),
+                    Evidence::Missing => {
+                        writeln!(out, "Evidence: implementation missing (← ?)").unwrap()
+                    }
+                    Evidence::Conditional {
+                        dependencies,
+                        hidden_dependencies,
+                    } => {
+                        writeln!(out, "Evidence: conditional on missing implementations").unwrap();
+                        for dependency in dependencies {
+                            writeln!(out, "  assumes the declared interface of {dependency}")
+                                .unwrap();
+                        }
+                        if *hidden_dependencies != 0 {
+                            writeln!(out, "  {hidden_dependencies} inaccessible dependencies")
+                                .unwrap();
+                        }
+                    }
+                }
+                write!(out, "Targets (code generation):").unwrap();
+                for (target, support) in target_support {
+                    write!(out, " {target}={}", support.label()).unwrap();
+                }
+                out.push('\n');
+            }
+        }
+        if self.alias_chain.len() > 1 || self.origin.definition.is_none() {
+            let hops = self
+                .alias_chain
+                .iter()
+                .map(|hop| format!("{}@{}", hop.name, display(&hop.module)));
+            writeln!(out, "Alias chain: {}", hops.collect::<Vec<_>>().join(" → ")).unwrap();
+        }
+        if let Some(source) = &self.source {
+            writeln!(
+                out,
+                "Source: {}:{}:{} (snapshot {})",
+                display(source.module),
+                source.declaration.line + 1,
+                source.declaration.start + 1,
+                source.snapshot
+            )
+            .unwrap();
+        }
+        out.trim_end().to_owned()
+    }
+}

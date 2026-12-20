@@ -1238,6 +1238,56 @@ fn hover_shows_effects_for_local_and_imported_definitions() {
 }
 
 #[test]
+fn hover_follows_named_and_namespace_reexports_to_the_current_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = dir.path().join("origin.tes");
+    let bridge = dir.path().join("bridge.tes");
+    let api = dir.path().join("api.tes");
+    std::fs::write(&origin, "## Disk documentation.\npub stillMissing(xs) : Vec Int n → Int\n  spec\n    requires n > 0\n  ← ?\n").unwrap();
+    std::fs::write(&bridge, "pub use origin (stillMissing as measure)").unwrap();
+    let text = "use bridge as stats\npub compute(xs) ← stats.measure xs\n";
+    std::fs::write(&api, text).unwrap();
+    let uri = format!("file://{}", api.display());
+    let origin_uri = format!("file://{}", origin.display());
+    let mut client = Client::start("lsp", false);
+    client.call("initialize", json!({"capabilities":{}}));
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
+    );
+    client.read();
+    let params = json!({"textDocument":{"uri":uri},"position":{"line":1,"character":25}});
+    let first = client.call("textDocument/hover", params.clone());
+    let first = first["contents"]["value"].as_str().unwrap();
+    for expected in [
+        "Disk documentation.",
+        "stats.measure",
+        "measure@",
+        "stillMissing@",
+        "requires n > 0",
+        "implementation missing",
+    ] {
+        assert!(first.contains(expected), "{first}");
+    }
+    client.notify("textDocument/didOpen", json!({"textDocument":{"uri":origin_uri,"version":1,"text":"\n## Buffer documentation.\npub stillMissing(xs) : Vec Int n → Int ← length xs\n"}}));
+    assert_eq!(client.read()["params"]["uri"], origin_uri);
+    assert_eq!(client.read()["params"]["uri"], uri);
+    let second = client.call("textDocument/hover", params.clone());
+    let second = second["contents"]["value"].as_str().unwrap();
+    assert!(second.starts_with("Buffer documentation."), "{second}");
+    assert!(
+        !second.contains("implementation missing")
+            && !second.contains(first.lines().last().unwrap()),
+        "{second}"
+    );
+    let location = client.call("textDocument/definition", params);
+    assert_eq!(location["uri"], origin_uri);
+    assert_eq!(location["range"]["start"]["line"], 2);
+    client.finish();
+}
+
+#[test]
 fn editor_completes_scope_imports_and_module_exports() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

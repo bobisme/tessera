@@ -1335,6 +1335,122 @@ fn no_silent_execution_of_contracts_or_holes() {
     assert!(exports.contains("← ?") && exports.contains("requires length xs > 0"));
 }
 
+#[test]
+fn public_interface_tracks_aliases_and_keeps_private_holes_conditional() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let origin = root.join("origin.tes");
+    let source = "## Arithmetic mean.\n\
+        pub average(xs) ← sum xs ÷ length xs\n\
+        ## An unfinished part of the public API.\n\
+        pub pending(xs) : Vec Int n → Int\n  spec\n    requires n > 0\n  ← ?\n\
+        secret(xs) ← ?\n\
+        pub blocked(xs) ← secret xs\n\
+        pub forwarded(xs) ← pending xs\n";
+    fs::write(&origin, source).unwrap();
+    fs::write(
+        root.join("bridge.tes"),
+        "pub use origin (average as mean, blocked, forwarded, pending)",
+    )
+    .unwrap();
+    let api = root.join("api.tes");
+    fs::write(
+        &api,
+        "pub use bridge (mean as calculate, blocked, forwarded, pending)\npub use bridge as stats",
+    )
+    .unwrap();
+    let project = tessera::modules::Project::interface(&api).unwrap();
+    let entry = &project.workspace.entry;
+    let item = project
+        .interface_item(entry, "calculate", false, false)
+        .unwrap();
+    let link = item.source.unwrap();
+    assert!(link.matches(source));
+    // The old declaration still has the same name and position.
+    let changed = source.replace("sum xs", "product xs");
+    fs::write(&origin, &changed).unwrap();
+    assert!(!link.matches(&fs::read_to_string(&origin).unwrap()));
+    fs::write(&origin, source).unwrap();
+
+    let report = cli(root, &["exports", "api.tes", "--json"]).unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&report).unwrap();
+    let row = |name| rows.iter().find(|r| r["name"] == name).unwrap();
+    let chain: Vec<_> = row("calculate")["alias_chain"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hop| hop["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(chain, ["calculate", "mean", "average"]);
+    assert_eq!(row("calculate")["inferred_signature"], "Vec Int n → Real");
+    assert_eq!(
+        row("calculate")["inferred_requirements"],
+        serde_json::json!(["input length > 0"])
+    );
+    assert_eq!(row("calculate")["target_support"]["cpu"], "eligible");
+    assert_eq!(row("pending")["evidence"]["status"], "missing");
+    assert_eq!(row("pending")["target_support"]["cpu"], "blocked");
+    assert_eq!(
+        row("blocked")["evidence"],
+        serde_json::json!({
+            "status": "conditional", "dependencies": [], "hidden_dependencies": 1
+        })
+    );
+    assert_eq!(
+        row("forwarded")["evidence"]["dependencies"],
+        serde_json::json!(["pending"])
+    );
+    assert!(!report.contains("secret"));
+    let page = cli(root, &["reference", "api.tes"]).unwrap();
+    assert!(!page.contains(root.to_str().unwrap()), "{page}");
+    assert!(page.contains("Source: origin.tes:"), "{page}");
+    for text in [
+        "## `stats.mean`",
+        "Arithmetic mean.",
+        "requires n > 0",
+        "implementation missing",
+        "conditional on missing implementations",
+        "Inferred runtime condition: input length > 0",
+        "Checked failures:",
+        "snapshot ",
+    ] {
+        assert!(page.contains(text), "{page}");
+    }
+    assert!(!page.contains("secret"), "{page}");
+}
+
+#[test]
+fn public_interfaces_reject_private_structural_type_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for source in [
+        "type Hidden ← ⟨field: Int⟩\npub id(x) : Hidden → Hidden ← x",
+        "type Hidden ← ⟨field: Int⟩\npub type Exposed ← Hidden",
+    ] {
+        fs::write(root.join("api.tes"), source).unwrap();
+        for args in [
+            ["exports", "api.tes", "--expanded"],
+            ["reference", "api.tes", "--expanded"],
+        ] {
+            let error = cli(root, &args).unwrap_err();
+            assert!(
+                error.contains("exposes private type path 'Hidden'"),
+                "{error}"
+            );
+        }
+    }
+    fs::write(
+        root.join("api.tes"),
+        "type Hidden ← ⟨field: Int⟩\nid(x) : Hidden → Hidden ← x\npub total(xs) ← sum xs",
+    )
+    .unwrap();
+    let exports = cli(root, &["exports", "api.tes", "--expanded"]).unwrap();
+    assert!(
+        !exports.contains("Hidden") && !exports.contains("field"),
+        "{exports}"
+    );
+}
+
 const STATS: &str = "use std.math (sqrt)\n\
 pub use super.basic (mean as μ, variance)\n\
 ## Population standard deviation.\n\

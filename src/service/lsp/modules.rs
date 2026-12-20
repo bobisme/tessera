@@ -476,18 +476,18 @@ impl Server {
         let project = self.project(&file).ok()?;
         let module = &project.files[&file];
         let hit = |s: &Fragment| s.line == line && (s.start..=s.end).contains(&col);
-        let target = module
+        let (name, target) = module
             .references
             .values()
             .flatten()
             .find(|r| hit(&r.site))
-            .map(|r| &r.target)
+            .map(|r| (r.site.text.as_str(), &r.target))
             .or_else(|| {
                 module
                     .bindings
-                    .values()
-                    .find(|b| hit(&b.site))
-                    .map(|b| &b.target)
+                    .iter()
+                    .find(|(_, b)| hit(&b.site))
+                    .map(|(name, b)| (name.as_str(), &b.target))
             })
             .or_else(|| {
                 module.module.imports.iter().find_map(|import| {
@@ -495,49 +495,18 @@ impl Server {
                         return None;
                     };
                     let item = names.iter().find(|n| hit(&n.name))?;
-                    Some(
-                        &module
-                            .bindings
-                            .get(&item.alias.as_ref().unwrap_or(&item.name).text)?
-                            .target,
-                    )
+                    let name = item.alias.as_ref().unwrap_or(&item.name).text.as_str();
+                    Some((name, &module.bindings.get(name)?.target))
                 })
             })?;
         if target.module == file && !hover {
             return None;
         }
-        let def = project.definition(target)?;
         if hover {
-            let docs = def
-                .docs
-                .iter()
-                .map(|d| d.text.trim_start_matches('#').trim())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let signature = def
-                .signature
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            let embedded = tessera::modules::std_source(&target.module).is_some();
-            let ty = if signature.is_empty() && !embedded {
-                project
-                    .link_definition(&target.module, def)
-                    .ok()
-                    .and_then(|l| super::types(&l.source))
-                    .unwrap_or_default()
-            } else {
-                signature
-            };
-            let body = format!(
-                "{} {ty}\n{docs}\n{}\n{}",
-                def.name.text,
-                project.effects(target)?,
-                target.module.display()
-            );
-            return Some(json!({"contents":{"kind":"plaintext","value":body}}));
+            let item = project.interface_item(&file, name, true, false).ok()?;
+            return Some(json!({"contents":{"kind":"plaintext","value":item.text()}}));
         }
+        let link = project.interface_source(target)?;
         let open = self
             .docs
             .iter()
@@ -552,11 +521,10 @@ impl Server {
                 std::fs::read_to_string(&target.module).ok()?,
             )
         };
-        let s = &def.name;
-        let text = source.lines().nth(s.line)?;
-        if text.get(s.start..s.end) != Some(&s.text) {
+        if !link.matches(&source) {
             return None;
         }
+        let s = link.declaration;
         Some(
             json!({"uri":dest,"range":range(&source,tessera::names::Span{line:s.line,start:s.start,end:s.end})}),
         )

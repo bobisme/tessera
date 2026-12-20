@@ -3,7 +3,7 @@
 use super::*;
 use crate::products::Layout;
 use composite::stages::Stage;
-use std::fmt::Write;
+use std::{collections::BTreeSet, fmt::Write};
 
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct Input {
@@ -645,18 +645,8 @@ pub fn describe(source: &str) -> Result<String, String> {
     if composite::arrays::recognized(source) {
         return composite::Program::parse(source)?.array_types();
     }
-    let (g, input) = if composite::Program::uses_extensions(source) {
-        parse(source)?
-    } else {
-        (crate::parse(source)?, Input::default())
-    };
-    let report = infer(&g, input)?;
-    let mut text = format!(
-        "Vec {} {} → {}",
-        input.element(),
-        report.slots[0].size.as_ref().unwrap(),
-        report.result(&g)
-    );
+    let (signature, report) = vector_type_report(source)?;
+    let mut text = signature;
     for (id, s) in report.slots.iter().enumerate() {
         write!(text, "\n  %{id} : {}", s.label()).unwrap();
         if let Some((l, h)) = s.range {
@@ -667,6 +657,47 @@ pub fn describe(source: &str) -> Result<String, String> {
         write!(text, "\n  check {check}").unwrap();
     }
     Ok(text)
+}
+
+fn vector_type_report(source: &str) -> Result<(String, Report), String> {
+    let (g, input) = if composite::Program::uses_extensions(source) {
+        parse(source)?
+    } else {
+        (crate::parse(source)?, Input::default())
+    };
+    let report = infer(&g, input)?;
+    let signature = format!(
+        "Vec {} {} → {}",
+        input.element(),
+        report.slots[0].size.as_ref().unwrap(),
+        report.result(&g)
+    );
+    Ok((signature, report))
+}
+
+/// Project only requirements expressible in terms of the entry input. Keep
+/// intermediate slot checks in the implementation view.
+pub(crate) fn interface_type(source: &str) -> Result<(String, BTreeSet<String>), String> {
+    let (signature, report) = vector_type_report(source)?;
+    let requirements = report
+        .checks
+        .iter()
+        .filter_map(|line| {
+            let (_, check) = line.split_once(": ")?;
+            if check == "%0 excludes Int.min" {
+                return Some("input excludes Int.min".into());
+            }
+            let (op, value) = check.strip_prefix("n ")?.split_once(' ')?;
+            if !matches!(op, ">" | "≥" | "=") {
+                return None;
+            }
+            Some(format!(
+                "input length {op} {}",
+                value.parse::<usize>().ok()?
+            ))
+        })
+        .collect();
+    Ok((signature, requirements))
 }
 
 #[cfg(test)]

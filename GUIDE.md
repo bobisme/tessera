@@ -832,6 +832,27 @@ returns, no guarantees, or a predicate evaluation failure without a witnessed
 violation makes the suite inconclusive. Failed and inconclusive runs exit
 nonzero. These tests do not change proof status.
 
+## Browse a public interface
+
+`tessera exports PATH [--json] [--expanded]` lists the entry module's public
+names. For a package path it prefers the library. `tessera reference PATH
+[--expanded]` renders the same information as Markdown, with qualified
+headings for public namespace members. Editor hover uses the same resolved
+declarations, including the spelling at the cursor and the re-export chain.
+Use `--expanded` to show structural aliases expanded in a signature. Public
+signatures cannot expose private type aliases.
+
+The interface lists declared contracts, inferred input conditions where
+available, possible effects and checked failures. Target eligibility means
+the current code generator accepts the definition; it does not establish
+that the toolchain or hardware can run it. A missing body is shown explicitly.
+Definitions that depend on missing bodies have conditional evidence; public
+views show visible dependency names and count inaccessible dependencies.
+Source locators carry a snapshot digest. Editor navigation checks the exact
+source bytes before using the recorded range. Markdown pages use package-relative
+locations and are limited to 8 MiB. For text values, CPU code generation is
+unavailable even though the interpreter can run the program.
+
 ## Inspect possible effects
 
 `tessera effects PATH [--json]` lists effects of definitions in the entry

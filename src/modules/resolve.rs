@@ -17,14 +17,24 @@ pub struct Target {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct AliasHop {
+    pub module: PathBuf,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Binding {
     pub target: Target,
     pub public: bool,
     pub site: Fragment,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) upstream: Vec<AliasHop>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Resolved {
+    #[serde(skip)]
+    pub(crate) snapshot: blake3::Hash,
     #[serde(skip)]
     pub(crate) package_root: PathBuf,
     #[serde(skip)]
@@ -142,7 +152,13 @@ impl Resolved {
         Ok(order)
     }
 
-    fn bind(&mut self, site: &Fragment, public: bool, target: Target) -> Result<(), String> {
+    fn bind(
+        &mut self,
+        site: &Fragment,
+        public: bool,
+        binding: ImportedBinding,
+    ) -> Result<(), String> {
+        let ImportedBinding { target, upstream } = binding;
         if site.text == "std" {
             return Err(format!(
                 "{}: 'std' is reserved for the toolchain namespace; use 'as' to rename an import",
@@ -154,7 +170,11 @@ impl Resolved {
                 && first.site.line != site.line
                 && target.module != self.module.file
             {
-                first.public |= public;
+                if public && !first.public {
+                    first.site = site.clone();
+                    first.upstream = upstream;
+                    first.public = true;
+                }
                 return Ok(());
             }
             return Err(format!(
@@ -172,6 +192,7 @@ impl Resolved {
                 target,
                 public,
                 site: site.clone(),
+                upstream,
             },
         );
         Ok(())
@@ -188,6 +209,26 @@ impl Resolved {
                 "no export '{name}' in {}",
                 self.module.file.display()
             )),
+        }
+    }
+}
+
+struct ImportedBinding {
+    target: Target,
+    upstream: Vec<AliasHop>,
+}
+
+impl ImportedBinding {
+    fn selected(module: &Path, name: &str, binding: &Binding, prefix: &[AliasHop]) -> Self {
+        let mut upstream = prefix.to_vec();
+        upstream.push(AliasHop {
+            module: module.to_owned(),
+            name: name.to_owned(),
+        });
+        upstream.extend_from_slice(&binding.upstream);
+        Self {
+            target: binding.target.clone(),
+            upstream,
         }
     }
 }
@@ -616,6 +657,7 @@ impl Project {
         let module = super::syntax::parse_code(file, &production, edition)
             .map_err(|e| format!("{e} (edition {edition})"))?;
         let mut resolved = Resolved {
+            snapshot: blake3::hash(text.as_bytes()),
             package_root: root.to_owned(),
             confusables: crate::names::confusables(&production),
             contracts: BTreeMap::new(),
@@ -632,7 +674,14 @@ impl Project {
                 module: file.to_owned(),
                 definition: Some(site.text.clone()),
             };
-            resolved.bind(&site, def.public, target)?;
+            resolved.bind(
+                &site,
+                def.public,
+                ImportedBinding {
+                    target,
+                    upstream: vec![],
+                },
+            )?;
         }
         for i in 0..resolved.module.imports.len() {
             let import = &resolved.module.imports[i];
@@ -640,17 +689,17 @@ impl Project {
                 .import(root, file, import, external_test, stack)
                 .map_err(|e| format!("{}: {e}", location(file, &import.path[0])))?;
             let public = import.public;
-            for (site, target) in entries {
+            for (site, binding) in entries {
                 if root != stdlib::root() && PRELUDE.contains(&site.text.as_str()) {
                     return Err(format!(
                         "{}: import '{}' from {} conflicts with an edition {} prelude name; use 'as' to rename",
                         location(file, &site),
                         site.text,
-                        target.module.display(),
+                        binding.target.module.display(),
                         super::EDITION,
                     ));
                 }
-                resolved.bind(&site, public, target)?;
+                resolved.bind(&site, public, binding)?;
             }
         }
         for def in &resolved.module.definitions {
@@ -722,6 +771,7 @@ impl Project {
             sources.insert(file.to_owned(), text);
         }
         self.files.insert(file.to_owned(), resolved);
+        self.validate_public_types(file)?;
         stack.pop();
         Ok(())
     }
@@ -733,7 +783,7 @@ impl Project {
         import: &Import,
         external_test: bool,
         stack: &mut Vec<PathBuf>,
-    ) -> Result<Vec<(Fragment, Target)>, String> {
+    ) -> Result<Vec<(Fragment, ImportedBinding)>, String> {
         let path = &import.path;
         let first = &path[0].text;
         if first == "std" {
@@ -816,7 +866,7 @@ impl Project {
             )
         })?;
         self.visit(root, &current, false, stack)?;
-        self.select(import, current)
+        self.select(import, current, vec![])
     }
 
     fn package_import(
@@ -824,41 +874,61 @@ impl Project {
         root: &Path,
         import: &Import,
         stack: &mut Vec<PathBuf>,
-    ) -> Result<Vec<(Fragment, Target)>, String> {
+    ) -> Result<Vec<(Fragment, ImportedBinding)>, String> {
         let mut current = self.workspace.packages[root]
             .library
             .clone()
             .ok_or("missing dependency library")?;
         self.visit(root, &current, false, stack)?;
         // Crossing a package boundary exposes only explicitly re-exported namespaces.
+        let mut upstream = vec![];
         for part in &import.path[1..] {
-            let target = self.files[&current].exported(&part.text)?;
+            let source = &self.files[&current];
+            let target = source.exported(&part.text)?;
             if target.definition.is_some() {
                 return Err(format!("'{}' is not a namespace", part.text));
             }
+            upstream.push(AliasHop {
+                module: current.clone(),
+                name: part.text.clone(),
+            });
+            upstream.extend_from_slice(&source.bindings[&part.text].upstream);
             current.clone_from(&target.module);
         }
-        self.select(import, current)
+        self.select(import, current, upstream)
     }
 
-    fn select(&self, import: &Import, file: PathBuf) -> Result<Vec<(Fragment, Target)>, String> {
+    fn select(
+        &self,
+        import: &Import,
+        file: PathBuf,
+        upstream: Vec<AliasHop>,
+    ) -> Result<Vec<(Fragment, ImportedBinding)>, String> {
         let last = import.path.last().unwrap();
         let source = &self.files[&file];
         match &import.selection {
             Selection::Namespace(alias) => Ok(vec![(
                 alias.as_ref().unwrap_or(last).clone(),
-                Target {
-                    module: file,
-                    definition: None,
+                ImportedBinding {
+                    target: Target {
+                        module: file,
+                        definition: None,
+                    },
+                    upstream,
                 },
             )]),
             Selection::Names(names) => names
                 .iter()
                 .map(|item| {
-                    let target = source.exported(&item.name.text)?;
+                    source.exported(&item.name.text)?;
                     Ok((
                         item.alias.as_ref().unwrap_or(&item.name).clone(),
-                        target.clone(),
+                        ImportedBinding::selected(
+                            &file,
+                            &item.name.text,
+                            &source.bindings[&item.name.text],
+                            &upstream,
+                        ),
                     ))
                 })
                 .collect(),
@@ -869,7 +939,7 @@ impl Project {
                 .map(|(name, b)| {
                     let mut site = last.clone();
                     site.text.clone_from(name);
-                    (site, b.target.clone())
+                    (site, ImportedBinding::selected(&file, name, b, &upstream))
                 })
                 .collect()),
         }

@@ -34,6 +34,33 @@ pub(super) fn type_paths(part: &Fragment) -> Vec<Vec<Fragment>> {
 }
 
 impl Project {
+    pub(super) fn validate_public_types(&self, file: &Path) -> Result<(), String> {
+        let resolved = &self.files[file];
+        for def in resolved.module.definitions.iter().filter(|def| def.public) {
+            for part in def.signature.iter().chain(def.type_alias.iter()) {
+                for path in type_paths(part) {
+                    let Some(binding) = resolved.bindings.get(&path[0].text) else {
+                        continue;
+                    };
+                    if let Some(reference) = self.resolve_reference(resolved, &path)?
+                        && !binding.public
+                        && self
+                            .definition(&reference.target)
+                            .is_some_and(|d| d.type_alias.is_some())
+                    {
+                        return Err(format!(
+                            "{}: public declaration '{}' exposes private type path '{}'",
+                            super::resolve::location(file, &reference.site),
+                            def.name.text,
+                            reference.site.text
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn expand_part(&self, file: &Path, part: &Fragment, depth: usize) -> Result<String, String> {
         if depth >= 96 {
             return Err("structural type alias nesting is too deep".into());
