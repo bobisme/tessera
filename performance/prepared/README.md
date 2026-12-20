@@ -1,5 +1,7 @@
 # Reusing factor interpolation systems
 
+Follow-up: [choosing a family](../routing/README.md) tests learned ordering and an early divisibility check separately.
+
 On a new draw, preparing the [learned family search](../groups/README.md) once reduced median per-query time by **78%** compared with rebuilding it. Preparing the general polynomial solver reduced its time by **73%**. Setup affects the choice: over 24 queries the prepared general solver was still 30 µs cheaper in total, while the learned search needed 102 fewer observations.
 
 ## What is reusable?
