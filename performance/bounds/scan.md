@@ -14,7 +14,7 @@ The [example](../../examples/fill_readings.rs) calls `tessera::bounds::scan(wind
 
 ## How Tessera recognizes a scan
 
-For general [relative constraints](README.md), use `BoundsPlan::compile(inputs, outputs, rules)` and inspect `strategy()`. Only output-to-output relations connect unknowns. The planner intersects parallel edges, reverses bounds when needed, and visits children before parents. It preserves the original output numbering. Input values supply local bounds or checks. Paths use `Scan`, [branching forests](tree.md) use `Tree`, and a cycle selects the existing dense `BoundsProgram` for the entire problem.
+For general [relative constraints](README.md), use `BoundsPlan::compile(inputs, outputs, rules)` and inspect `strategy()`. Only output-to-output relations connect unknowns. The planner intersects parallel edges, reverses bounds when needed, and visits children before parents. It preserves the original output numbering. Input values supply local bounds or checks. Paths use `Scan`, [branching forests](tree.md) use `Tree`, and [cyclic graphs](cycles.md) use `Cyclic` or `Closure`.
 
 For paths the planner and evaluator each take linear time and space in the number of outputs and rules. The standalone `scan` skips graph construction. Neither requires the dense matrix. The planner rechecks returned arrays against the original constraints. An ambiguous answer includes the first output with the widest range. The two extremes are valid complete solutions; arbitrary combinations may break a step constraint.
 

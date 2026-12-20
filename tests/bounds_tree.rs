@@ -37,7 +37,7 @@ fn sibling_constraints_propagate_across_two_branches() {
     cyclic.push(rule(Output(0), Output(2), 1, 6));
     assert_eq!(
         BoundsPlan::compile(2, 7, &cyclic).unwrap().strategy(),
-        Strategy::Closure
+        Strategy::Cyclic { chords: 1 }
     );
 }
 
@@ -68,7 +68,7 @@ fn every_parent_choice_for_seven_vertices_matches_closure() {
         match plan.strategy() {
             Strategy::Tree => strategies[0] += 1,
             Strategy::Scan => strategies[1] += 1,
-            Strategy::Closure => panic!("acyclic constraints unexpectedly required closure"),
+            _ => panic!("acyclic constraints unexpectedly required cycle handling"),
         }
         for x in [
             [0, 0, 0],

@@ -20,7 +20,7 @@ The first observation puts the start between 7 and 9. Observing the second event
 
 The return pass sends the combined constraints back down. If the parent now lies in `[c,d]`, intersect the child's saved range with `[c−t,d−s]`. The lower endpoints together form one solution, and the upper endpoints form another. When the two agree there is exactly one solution.
 
-Each edge is processed a constant number of times. Parallel rules use the index of the existing parent link, even at a high-degree vertex. Planning and execution on forests take linear time and space in the number of outputs and rules. Any cycle selects dense closure for the entire graph.
+Each edge is processed a constant number of times. Parallel rules use the index of the existing parent link, even at a high-degree vertex. Planning and execution on forests take linear time and space in the number of outputs and rules. [Sparse cycles](cycles.md) can reuse this tree pass.
 
 ## Verification
 

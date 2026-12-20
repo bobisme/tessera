@@ -66,7 +66,7 @@ fn paths_use_original_indices_and_widen_reversed_steps() {
 }
 
 #[test]
-fn only_cycle_retains_closure() {
+fn only_cycle_needs_an_extra_link() {
     for end in [0, 3] {
         let rules = [
             rule(Output(0), Output(1), 1, 2),
@@ -82,7 +82,7 @@ fn only_cycle_retains_closure() {
         assert_eq!(
             plan.strategy(),
             if end == 0 {
-                Strategy::Closure
+                Strategy::Cyclic { chords: 1 }
             } else {
                 Strategy::Tree
             }

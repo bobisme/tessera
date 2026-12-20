@@ -2229,3 +2229,7 @@
 1797734947660328	tessera-i5b	itc:AQ		item.move	bn-3ua2	{"state":"doing"}	blake3:igEYQuksUAEVhB4iePtU2HsMUmBQAOp2paOPgksGP0A
 1797734947665256	tessera-i5b	itc:AQ		item.assign	bn-3ua2	{"action":"assign","agent":"tessera-i5b"}	blake3:RSvaYl2QKyzCJkUDJSTAAcbwyBu6Sd3AG-SumWRL9o0
 1797735333880051	tessera-i5b	itc:AQ		item.move	bn-3ua2	{"reason":"Shared edition catalogue backs unary lowering, target checks, CLI, plan slots, JSON-RPC and hover. Full offline suite 482 passed; final glyph and lookup changes passed 64 focused tests and strict Clippy.","state":"done"}	blake3:gi7jY-09eofWF5KDR0utALLAX-kHkWze9749Jzwe65Y
+1797734950865083	tessera-dni	itc:AQ		item.create	bn-322	{"kind":"task","title":"Solve sparse cyclic difference constraints with bounded forest sweeps and certify the stopping condition"}	blake3:Z54dmPqRobz6RECdh4Waj1wBVipajh0p4SC6PjCdQ2E
+1797734962460996	tessera-dni	itc:AQ		item.move	bn-322	{"state":"doing"}	blake3:cgWKY145WF41u-k7H3yQnEul1EnCTEe0S8SD_2toE50
+1797734962464999	tessera-dni	itc:AQ		item.assign	bn-322	{"action":"assign","agent":"tessera-dni"}	blake3:tOzNqyySdBnCBinbq673tBCcBt1gRne7iWCWDnZwau0
+1797735352988611	tessera-dni	itc:AQ		item.move	bn-322	{"reason":"Sparse component sweeps, Lean stopping theorem, 5120 dense comparisons, 100k ring, 10k independent triangles and reverse-order propagation passed.","state":"done"}	blake3:jspg1KxZuhvGvUcSF4-zTav13Q_kLH4vNUmbI5PEduk
