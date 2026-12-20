@@ -1,6 +1,8 @@
 //! Compile relative requirements into two pointwise extremal array programs.
 //! No search over output values at execution time.
 use std::fmt::Write;
+mod conflict;
+pub use conflict::{Conflict, Limit};
 mod scan;
 pub use scan::{BoundsPlan, Strategy, scan};
 

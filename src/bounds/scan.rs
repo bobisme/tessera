@@ -127,6 +127,13 @@ pub struct BoundsPlan {
 }
 
 impl BoundsPlan {
+    pub(super) fn source(&self) -> (usize, usize, &[Difference]) {
+        match &self.plan {
+            Plan::Scan { outputs, rules, .. } => (self.inputs, *outputs, rules),
+            Plan::Closure(p) => (self.inputs, p.lower.len(), &p.rules),
+        }
+    }
+
     pub fn compile(inputs: usize, outputs: usize, rules: &[Difference]) -> Result<Self, String> {
         if outputs == 0 {
             return Err("expected at least one output".into());
