@@ -1,0 +1,550 @@
+//! Pure native suites. Compilation is separate from case execution.
+use crate::{
+    ExecutionFailure, FailureClass, Graph, Op, Ty, Value,
+    contract::Clause,
+    modules::{NativeSuite, TestCaseId, TestDeclarationId},
+};
+use serde::Serialize;
+use std::{
+    cmp::Ordering,
+    ops::RangeInclusive,
+    path::{Path, PathBuf},
+};
+
+pub(crate) const MAX_NODES: usize = 16_384;
+const CASE_FUEL: usize = 1_000_000;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Node {
+    Literal(Value),
+    Tuple(Vec<usize>),
+    Contract { input: usize, clause: Box<Clause> },
+    Vector(Vec<usize>),
+}
+
+impl Node {
+    pub(crate) fn ty(&self, graph: &Graph) -> Ty {
+        match self {
+            Self::Tuple(_) => Ty::Tuple,
+            Self::Literal(value) => match value {
+                Value::Int(_) => Ty::Int,
+                Value::Real(_) => Ty::Real,
+                Value::Bool(_) => Ty::Bool,
+                _ => unreachable!("test scalar literal"),
+            },
+            Self::Contract { .. } => Ty::Bool,
+            Self::Vector(slots) if slots.iter().any(|&slot| graph.ty(slot) == Ty::Real) => {
+                Ty::Reals
+            }
+            Self::Vector(_) => Ty::Vector,
+        }
+    }
+
+    pub(crate) fn apply(&self, values: &[Value]) -> Result<Value, ExecutionFailure> {
+        match self {
+            Self::Literal(value) => Ok(value.clone()),
+            Self::Tuple(slots) => Ok(Value::Tuple(
+                slots.iter().map(|&i| values[i].clone()).collect(),
+            )),
+            Self::Contract { input, clause } => {
+                let input = &values[*input];
+                let failure = if clause.output.is_some() {
+                    clause.postcondition_failure(input, &values[clause.slot])
+                } else {
+                    let Value::Vector(xs) = input else {
+                        unreachable!("checked vector contract")
+                    };
+                    clause.precondition_failure(xs)
+                };
+                failure.map_or(Ok(Value::Bool(true)), Err)
+            }
+            Self::Vector(slots) if slots.iter().any(|&i| matches!(values[i], Value::Real(_))) => {
+                Ok(Value::Reals(
+                    slots.iter().map(|&i| number(&values[i])).collect(),
+                ))
+            }
+            Self::Vector(slots) => Ok(Value::Vector(
+                slots
+                    .iter()
+                    .map(|&i| {
+                        let Value::Int(n) = values[i] else {
+                            unreachable!("checked numeric literal")
+                        };
+                        n
+                    })
+                    .collect(),
+            )),
+        }
+    }
+}
+
+pub(crate) struct Program {
+    pub graph: Graph,
+    pub steps: Vec<Step>,
+}
+
+pub(crate) struct Step {
+    pub end: usize,
+    pub line: usize,
+    pub check: Check,
+}
+
+pub(crate) enum Check {
+    Bind,
+    Assert(usize),
+    Compare {
+        actual: usize,
+        expected: usize,
+        op: Comparison,
+    },
+    Near {
+        actual: usize,
+        expected: usize,
+        absolute: f64,
+        relative: f64,
+    },
+    Failure {
+        class: FailureClass,
+        origin: Option<RangeInclusive<usize>>,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Comparison {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl Comparison {
+    pub(crate) fn parse(token: &str) -> Option<Self> {
+        Some(match token {
+            "=" | "==" => Self::Eq,
+            "!=" | "≠" => Self::Ne,
+            "<" => Self::Lt,
+            "<=" | "≤" => Self::Le,
+            ">" => Self::Gt,
+            ">=" | "≥" => Self::Ge,
+            _ => return None,
+        })
+    }
+}
+
+pub(crate) fn failure_class(name: &str) -> Option<FailureClass> {
+    Some(match name {
+        "Arithmetic" => FailureClass::Arithmetic,
+        "Bounds" => FailureClass::Bounds,
+        "Precondition" => FailureClass::Precondition,
+        "Postcondition" => FailureClass::Postcondition,
+        "PredicateEvaluation" => FailureClass::PredicateEvaluation,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Passed,
+    Failed,
+    Unsupported,
+}
+
+#[derive(Serialize)]
+pub struct CaseResult {
+    pub id: TestCaseId,
+    pub status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<ExecutionFailure>,
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    pub suite: &'static str,
+    pub passed: usize,
+    pub failed: usize,
+    pub unsupported: usize,
+    pub cases: Vec<CaseResult>,
+}
+
+impl NativeSuite {
+    pub fn run(&self) -> Report {
+        // Compile every case before running any of them; an invalid case
+        // cannot execute partial code and does not suppress independent cases.
+        let compiled: Vec<_> = self
+            .cases
+            .iter()
+            .map(|case| {
+                (!matches!(case.id.declaration, TestDeclarationId::Property(_)))
+                    .then(|| self.project.compile_native(case))
+            })
+            .collect();
+        let root = &self.project.workspace.root;
+        let cases: Vec<_> = self
+            .cases
+            .iter()
+            .zip(compiled)
+            .map(|(case, compiled)| {
+                let mut result = CaseResult {
+                    id: case.id.clone(),
+                    status: Status::Passed,
+                    detail: None,
+                    failure: None,
+                };
+                match compiled {
+                    None => {
+                        result.status = Status::Unsupported;
+                        result.detail = Some("property execution is not available".into());
+                    }
+                    Some(Err(detail)) => {
+                        result.status = Status::Failed;
+                        result.detail = Some(relative_message(&detail, root));
+                    }
+                    Some(Ok((linked, program))) => {
+                        if let Err((line, detail, failure)) = program.run() {
+                            result.status = Status::Failed;
+                            let location = linked
+                                .origin(line)
+                                .map(|(file, line)| {
+                                    format!("{}:{line}: ", relative_path(file, root).display())
+                                })
+                                .unwrap_or_default();
+                            result.detail = Some(format!("{location}{detail}"));
+                            result.failure = failure.map(|failure| {
+                                let mut failure = linked.execution_failure(*failure);
+                                for span in [&mut failure.declaration, &mut failure.call]
+                                    .into_iter()
+                                    .flatten()
+                                {
+                                    if let Some(file) = &span.file {
+                                        span.file = Some(relative_path(file, root));
+                                    }
+                                }
+                                failure.message = relative_message(&failure.message, root);
+                                failure
+                            });
+                        }
+                    }
+                }
+                result
+            })
+            .collect();
+        Report {
+            suite: "unit",
+            passed: cases.iter().filter(|c| c.status == Status::Passed).count(),
+            failed: cases.iter().filter(|c| c.status == Status::Failed).count(),
+            unsupported: cases
+                .iter()
+                .filter(|c| c.status == Status::Unsupported)
+                .count(),
+            cases,
+        }
+    }
+}
+
+fn relative_path(path: &Path, root: &Path) -> PathBuf {
+    path.strip_prefix(root).unwrap_or(path).to_owned()
+}
+
+fn relative_message(message: &str, root: &Path) -> String {
+    message.replace(&format!("{}/", root.display()), "")
+}
+
+type RunFailure = (usize, String, Option<Box<ExecutionFailure>>);
+
+impl Program {
+    fn run(&self) -> Result<(), RunFailure> {
+        let mut values = vec![Value::Vector(Vec::new())];
+        let mut remaining = CASE_FUEL;
+        for step in &self.steps {
+            let exhausted = || {
+                (
+                    step.line,
+                    format!("case exhausted its {CASE_FUEL}-unit work budget"),
+                    None,
+                )
+            };
+            let mut stopped = None;
+            while values.len() <= step.end {
+                let node = &self.graph.nodes[values.len() - 1];
+                let cost = match &node.op {
+                    Op::Test(op) => match op.as_ref() {
+                        Node::Tuple(slots) => slots.iter().fold(1usize, |cost, &slot| {
+                            cost.saturating_add(value_cost(&values[slot]))
+                        }),
+                        Node::Vector(slots) => slots.len().max(1),
+                        Node::Contract { input, clause } => value_cost(&values[*input])
+                            .saturating_add(value_cost(&values[clause.slot])),
+                        Node::Literal(_) => 1,
+                    },
+                    Op::Binary(_, rhs) => {
+                        value_cost(&values[*rhs]).saturating_add(value_cost(&values[node.source]))
+                    }
+                    Op::Indexed(_) => value_cost(&values[node.source]).saturating_pow(2),
+                    Op::Sort | Op::KeysByCount { .. } | Op::SelectRank(_) => {
+                        let n = value_cost(&values[node.source]);
+                        n.saturating_mul(1 + n.ilog2() as usize)
+                    }
+                    _ => value_cost(&values[node.source]),
+                };
+                remaining = remaining.checked_sub(cost).ok_or_else(exhausted)?;
+                match self.graph.execute_node(node, &values, false) {
+                    Ok(value) => values.push(value),
+                    Err(failure) => {
+                        stopped = Some(failure);
+                        break;
+                    }
+                }
+            }
+            if let Check::Failure { class, origin } = &step.check {
+                let Some(failure) = stopped else {
+                    return Err((
+                        step.line,
+                        format!("expected {class:?}, but the expression returned"),
+                        None,
+                    ));
+                };
+                if failure.class != *class {
+                    return Err((
+                        step.line,
+                        format!("expected {class:?}, got {:?}", failure.class),
+                        Some(Box::new(failure)),
+                    ));
+                }
+                if origin.as_ref().is_some_and(|range| {
+                    failure
+                        .declaration
+                        .as_ref()
+                        .is_none_or(|span| !range.contains(&span.line))
+                }) {
+                    return Err((
+                        step.line,
+                        format!("{class:?} came from a different declaration"),
+                        Some(Box::new(failure)),
+                    ));
+                }
+                // The closure cannot export bindings or memoized calls.
+                values.resize(step.end + 1, Value::Bool(false));
+                continue;
+            }
+            if let Some(failure) = stopped {
+                return Err((
+                    step.line,
+                    format!("unexpected {:?} failure", failure.class),
+                    Some(Box::new(failure)),
+                ));
+            }
+            let checked = match step.check {
+                Check::Bind => Ok(()),
+                Check::Assert(slot) if values[slot] == Value::Bool(true) => Ok(()),
+                Check::Assert(_) => Err("assertion was false".into()),
+                Check::Compare {
+                    actual,
+                    expected,
+                    op,
+                } => {
+                    remaining = remaining
+                        .checked_sub(
+                            value_cost(&values[actual])
+                                .saturating_add(value_cost(&values[expected])),
+                        )
+                        .ok_or_else(exhausted)?;
+                    compare(&values[actual], &values[expected], op)
+                }
+                Check::Near {
+                    actual,
+                    expected,
+                    absolute,
+                    relative,
+                } => {
+                    remaining = remaining
+                        .checked_sub(
+                            value_cost(&values[actual])
+                                .saturating_add(value_cost(&values[expected])),
+                        )
+                        .ok_or_else(exhausted)?;
+                    equal(
+                        &values[actual],
+                        &values[expected],
+                        Some((absolute, relative)),
+                    )
+                }
+                Check::Failure { .. } => unreachable!(),
+            };
+            checked.map_err(|detail| (step.line, detail, None))?;
+        }
+        Ok(())
+    }
+}
+
+fn value_cost(value: &Value) -> usize {
+    match value {
+        Value::Tuple(values) => values
+            .iter()
+            .fold(1usize, |cost, value| cost.saturating_add(value_cost(value))),
+        Value::Counts(values) => values.len().max(1),
+        _ => value.len().unwrap_or(1).max(1),
+    }
+}
+
+fn number(value: &Value) -> f64 {
+    match value {
+        Value::Real(n) => *n,
+        Value::Int(n) => *n as f64,
+        _ => unreachable!("checked scalar"),
+    }
+}
+
+fn numeric_order(a: &Value, b: &Value) -> Ordering {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Int(x), Value::Real(y)) => {
+            // Compare the integral part before considering a fractional tail.
+            let integer = y.trunc() as i128;
+            i128::from(*x).cmp(&integer).then_with(|| {
+                if y.fract() > 0.0 {
+                    Ordering::Less
+                } else if y.fract() < 0.0 {
+                    Ordering::Greater
+                } else {
+                    Ordering::Equal
+                }
+            })
+        }
+        (Value::Real(_), Value::Int(_)) => numeric_order(b, a).reverse(),
+        _ => number(a).partial_cmp(&number(b)).expect("finite real"),
+    }
+}
+
+fn compare(a: &Value, b: &Value, op: Comparison) -> Result<(), String> {
+    match op {
+        Comparison::Eq => equal(a, b, None),
+        Comparison::Ne if equal(a, b, None).is_err() => Ok(()),
+        Comparison::Ne => Err("expected unequal values".into()),
+        ordered => {
+            let order = numeric_order(a, b);
+            if matches!(
+                (ordered, order),
+                (Comparison::Lt | Comparison::Le, Ordering::Less)
+                    | (Comparison::Le | Comparison::Ge, Ordering::Equal)
+                    | (Comparison::Gt | Comparison::Ge, Ordering::Greater)
+            ) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "ordered assertion was false: actual {a}, expected against {b}"
+                ))
+            }
+        }
+    }
+}
+
+fn equal(a: &Value, b: &Value, tolerance: Option<(f64, f64)>) -> Result<(), String> {
+    let mut worst = None;
+    differences(a, b, tolerance, &mut Vec::new(), &mut worst);
+    if let Some((_, index, actual, expected)) = worst {
+        let at = if index.is_empty() {
+            String::new()
+        } else {
+            format!(" at index {index:?}")
+        };
+        Err(format!(
+            "values differ{at}: actual {actual}, expected {expected}"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+type Difference = (f64, Vec<usize>, String, String);
+
+fn differences(
+    a: &Value,
+    b: &Value,
+    tolerance: Option<(f64, f64)>,
+    index: &mut Vec<usize>,
+    worst: &mut Option<Difference>,
+) {
+    let mut item = |i, a: &Value, b: &Value| {
+        index.push(i);
+        differences(a, b, tolerance, index, worst);
+        index.pop();
+    };
+    match (a, b) {
+        (Value::Tuple(a), Value::Tuple(b)) if a.len() == b.len() => {
+            for (i, (a, b)) in a.iter().zip(b.iter()).enumerate() {
+                item(i, a, b);
+            }
+            return;
+        }
+        (Value::Vector(a), Value::Vector(b)) if a.len() == b.len() => {
+            for (i, (&a, &b)) in a.iter().zip(b).enumerate() {
+                item(i, &Value::Int(a), &Value::Int(b));
+            }
+            return;
+        }
+        (Value::Vector(a), Value::Reals(b)) if a.len() == b.len() => {
+            for (i, (&a, &b)) in a.iter().zip(b).enumerate() {
+                item(i, &Value::Int(a), &Value::Real(b));
+            }
+            return;
+        }
+        (Value::Reals(a), Value::Vector(b)) if a.len() == b.len() => {
+            for (i, (&a, &b)) in a.iter().zip(b).enumerate() {
+                item(i, &Value::Real(a), &Value::Int(b));
+            }
+            return;
+        }
+        (Value::Reals(a), Value::Reals(b)) if a.len() == b.len() => {
+            for (i, (&a, &b)) in a.iter().zip(b).enumerate() {
+                item(i, &Value::Real(a), &Value::Real(b));
+            }
+            return;
+        }
+        _ => {}
+    }
+    let error = match (a, b) {
+        (Value::Int(_) | Value::Real(_), Value::Int(_) | Value::Real(_)) => {
+            if numeric_order(a, b) == Ordering::Equal {
+                return;
+            }
+            let error = absolute_error(a, b);
+            if let Some((abs, rel)) = tolerance {
+                let (a, b) = (number(a), number(b));
+                let scale = a.abs().max(b.abs());
+                let relative = if error.is_finite() {
+                    error / scale
+                } else {
+                    (a / scale - b / scale).abs()
+                };
+                if error <= abs || relative <= rel {
+                    return;
+                }
+            }
+            error
+        }
+        _ if a == b => return,
+        _ => f64::INFINITY,
+    };
+    if worst.as_ref().is_none_or(|(w, ..)| error > *w) {
+        *worst = Some((error, index.clone(), a.to_string(), b.to_string()));
+    }
+}
+
+fn absolute_error(a: &Value, b: &Value) -> f64 {
+    match (a, b) {
+        (Value::Int(a), Value::Int(b)) => a.abs_diff(*b) as f64,
+        (Value::Int(a), Value::Real(b)) | (Value::Real(b), Value::Int(a))
+            if b.abs() <= u64::MAX as f64 =>
+        {
+            // Subtract the integral components before converting. Near an
+            // i64 limit, both full operands can round to the same f64.
+            ((i128::from(*a) - b.trunc() as i128) as f64 - b.fract()).abs()
+        }
+        _ => (number(a) - number(b)).abs(),
+    }
+}

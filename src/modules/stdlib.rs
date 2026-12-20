@@ -30,6 +30,18 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "math.tes" => Some(include_str!("../../stdlib/1/math.tes")),
         "math/numeric.tes" => Some(include_str!("../../stdlib/1/math/numeric.tes")),
         "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
+        "test.tes" => Some(include_str!("../../stdlib/1/test.tes")),
+        _ => None,
+    }
+}
+
+pub(super) fn test_intrinsic(target: &super::Target) -> Option<&'static str> {
+    if target.module != root().join("test.tes") {
+        return None;
+    }
+    match target.definition.as_deref()? {
+        "assertNear" => Some("assertNear"),
+        "expectFailure" => Some("expectFailure"),
         _ => None,
     }
 }

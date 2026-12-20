@@ -290,6 +290,7 @@ fn infer(g: &Graph, input: Input) -> Result<Report, String> {
         let mut range = x.range;
         let mut require = |s: String| checks.push(format!("%{id}: {s}"));
         match node.op {
+            Op::Test(_) => return Err("test graphs are not production type inputs".into()),
             Op::Stage(s) => {
                 size = Some(size.unwrap().stage(s));
                 let (lo, hi) = range.unwrap_or((i64::MIN, i64::MAX));

@@ -341,6 +341,8 @@ Try the [two-package statistics example](examples/packages/README.md) with `tess
 
 The toolchain embeds `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`) and `std.stats` (`mean`, `variance`, `stddev`) for offline use. Run `tessera run examples/std-stats.tes examples/stats.txt` for a CPU example, or see [standard module imports and precision](examples/packages/README.md#toolchain-standard-modules). Run `tessera prelude` to list the implicit edition 1 names.
 
+Run native unit and table tests with `tessera test [PATH]`; use `--json` for structured results or `--list` for discovery only. See [native tests](notes/language/systems.md#native-tests) for exact assertions, explicit tolerances and checked-failure matching with `std.test`.
+
 Specifications live in `.tes` definitions. See [the synthesis examples](examples/specs) for supported predicates. The following example also illustrates planned features.
 
 ```tessera

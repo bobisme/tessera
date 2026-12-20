@@ -48,6 +48,7 @@ fn validate(state: &State, slots: &[Value], input_len: usize) {
                 check_values(&keys, facts, 0);
                 Some(rows.len())
             }
+            Value::Bool(_) | Value::Tuple(_) => unreachable!("test-only values"),
         };
         if let Some(d) = facts.dim.or(facts.length_of) {
             let n = n.unwrap();

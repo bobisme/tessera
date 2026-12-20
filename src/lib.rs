@@ -28,6 +28,7 @@ mod plan;
 mod quantile;
 pub mod source;
 pub mod syntax_tree;
+pub mod testing;
 pub mod types;
 pub mod verification;
 use numeric::Binary;
@@ -72,6 +73,8 @@ enum Ty {
     Int,
     Real,
     Reals,
+    Bool,
+    Tuple,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +84,8 @@ pub enum Value {
     Int(i64),
     Real(f64),
     Reals(Vec<f64>),
+    Bool(bool),
+    Tuple(Arc<[Value]>),
 }
 
 impl fmt::Display for Value {
@@ -91,12 +96,15 @@ impl fmt::Display for Value {
             Self::Int(n) => write!(f, "{n}"),
             Self::Real(n) => write!(f, "{n}"),
             Self::Reals(xs) => write!(f, "{xs:?}"),
+            Self::Bool(value) => write!(f, "{value}"),
+            Self::Tuple(values) => write!(f, "{values:?}"),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Op {
+    Test(Box<testing::Node>),
     Stage(composite::stages::Stage),
     Abs,
     Sign,
@@ -117,6 +125,7 @@ enum Op {
 impl Op {
     fn operation(&self) -> &'static str {
         match self {
+            Self::Test(_) => "test",
             Self::Stage(s) => s.law().name,
             Self::Abs => "abs",
             Self::Sign => "sign",
@@ -141,6 +150,7 @@ impl Op {
 
     fn output(&self, actual: Ty, graph: &Graph) -> Result<Ty, String> {
         let (expected, result) = match self {
+            Self::Test(node) => return Ok(node.ty(graph)),
             // Rank-aware numeric types and shapes are validated by the array plan.
             Self::Stage(composite::stages::Stage::Array(_)) => return Ok(Ty::Vector),
             Self::Stage(_) => (Ty::Vector, Ty::Vector),
@@ -396,6 +406,8 @@ impl Graph {
                     Value::Int(_) => "Int".into(),
                     Value::Real(_) => "Real".into(),
                     Value::Reals(xs) => format!("Real[{}]", xs.len()),
+                    Value::Bool(_) => "Bool".into(),
+                    Value::Tuple(xs) => format!("Tuple[{}]", xs.len()),
                 };
                 trace.push(TraceRow {
                     expression: expr,
@@ -496,33 +508,43 @@ impl Graph {
                 values.push(choice.apply(&values[node.source]));
                 continue;
             }
-            let result = match &node.op {
-                Op::SelectRank(rank) if optimize => {
-                    let Value::Vector(xs) = &values[node.source] else {
-                        unreachable!("integer rank input")
-                    };
-                    Op::select_rank(*rank, xs, true)
-                }
-                Op::Indexed(p) if optimize && p.is_distance() => {
-                    let Value::Vector(xs) = &values[node.source] else {
-                        unreachable!("typed indexed input")
-                    };
-                    indexed::distance(xs)
-                        .map(Value::Int)
-                        .map_err(|e| node.op.arithmetic_failure(e))
-                }
-                Op::Binary(op, rhs) => op
-                    .apply(&values[node.source], &values[*rhs], node.ty)
-                    .map_err(|mut e| {
-                        e.message = format!("{op:?} %{} %{rhs}: {e}", node.source);
-                        e
-                    }),
-                op => op.apply(&values[node.source]),
-            }
-            .map_err(|e| self.operation_failure(node, e))?;
-            values.push(result);
+            let value = self.execute_node(node, &values, optimize)?;
+            values.push(value);
         }
         Ok(values)
+    }
+
+    fn execute_node(
+        &self,
+        node: &Node,
+        values: &[Value],
+        optimize: bool,
+    ) -> Result<Value, ExecutionFailure> {
+        let result = match &node.op {
+            Op::Test(op) => op.apply(values),
+            Op::SelectRank(rank) if optimize => {
+                let Value::Vector(xs) = &values[node.source] else {
+                    unreachable!("integer rank input")
+                };
+                Op::select_rank(*rank, xs, true)
+            }
+            Op::Indexed(p) if optimize && p.is_distance() => {
+                let Value::Vector(xs) = &values[node.source] else {
+                    unreachable!("typed indexed input")
+                };
+                indexed::distance(xs)
+                    .map(Value::Int)
+                    .map_err(|e| node.op.arithmetic_failure(e))
+            }
+            Op::Binary(op, rhs) => op
+                .apply(&values[node.source], &values[*rhs], node.ty)
+                .map_err(|mut e| {
+                    e.message = format!("{op:?} %{} %{rhs}: {e}", node.source);
+                    e
+                }),
+            op => op.apply(&values[node.source]),
+        };
+        result.map_err(|e| self.operation_failure(node, e))
     }
 
     fn span(&self, line: usize) -> Option<SourceSpan> {
@@ -553,6 +575,7 @@ impl Node {
     fn pipeline(&self) -> String {
         let src = self.source;
         let stage = match self.op {
+            Op::Test(_) => "test expression",
             Op::Stage(s) => return format!("%{src} → {}", s.label()),
             Op::Abs => "abs",
             Op::Sign => "sign",

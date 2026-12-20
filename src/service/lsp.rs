@@ -1126,9 +1126,8 @@ impl Server {
                 if text(&p, "command")? != "tessera.showTest" {
                     return Err(Error::params("unknown command"));
                 }
-                // Until native tests run (bn-bkw6), report the case identity.
                 Ok(json!({"case":p["arguments"][0],
-                    "message":"native tests are discovered but not yet run; see tessera test --list"}))
+                    "message":"Run unit and table tests from the CLI with tessera test [PATH]"}))
             }
             "codeAction/resolve" if !notification => {
                 let mut action = p;

@@ -6,6 +6,9 @@ use crate::parse;
 use crate::source::{self, Kind, identifier};
 use std::collections::HashMap;
 
+mod testing;
+pub(crate) use testing::{TestHelper, lower_test};
+
 struct Parser<'a> {
     tokens: Vec<(&'a str, usize)>,
     token_columns: Vec<std::ops::Range<usize>>,
@@ -26,6 +29,7 @@ struct Parser<'a> {
     array_ops: Vec<ArrayOp>,
     scalars: Option<usize>,
     scalar_ops: Vec<ScalarOp>,
+    test: Option<testing::Lowering<'a>>,
 }
 
 pub(crate) struct Call<'a> {
@@ -72,6 +76,49 @@ fn lower_with_calls<'a>(
     scalars: Option<usize>,
     calls: Option<&mut Vec<ModuleCall>>,
 ) -> Result<Parser<'a>, String> {
+    let (mut parser, header) = tokens(source, composite, arrays)?;
+    parser.scalars = scalars;
+    if composite && !header.is_empty() {
+        return Err("contracts are not supported for composite programs".into());
+    }
+    let mut parser = parser.program()?;
+    parser.graph.set_source_spans(source);
+    if let Some(calls) = calls {
+        calls.extend(parser.sites.iter().map(|site| ModuleCall {
+            name: site.name.to_string(),
+            input: site.input,
+            line: site.line,
+        }));
+    }
+    let mut scoped = std::collections::BTreeMap::new();
+    for (line, text) in header {
+        let mut fields = text.split_whitespace();
+        let kind = fields.next().unwrap();
+        if let Some((name, target)) = fields.next().and_then(|s| s.split_once('.')) {
+            let clause = format!("{kind} {target} {}", fields.collect::<Vec<_>>().join(" "));
+            scoped
+                .entry(name)
+                .or_insert_with(Vec::new)
+                .push((line, clause));
+        } else {
+            parser.graph.add_clause(line, text)?;
+        }
+    }
+    if !scoped.is_empty() {
+        parser
+            .graph
+            .check_helpers(scoped, std::mem::take(&mut parser.sites))?;
+    }
+    Ok(parser)
+}
+
+type Headers<'a> = Vec<(usize, &'a str)>;
+
+fn tokens(
+    source: &str,
+    composite: bool,
+    arrays: Option<usize>,
+) -> Result<(Parser<'_>, Headers<'_>), String> {
     let scanned = source::runtime_tokens(source)?;
     let mut remaining = scanned.as_slice();
     let mut tokens = Vec::with_capacity(scanned.len());
@@ -103,9 +150,6 @@ fn lower_with_calls<'a>(
     }
     tokens.push(("", source.lines().count().max(1)));
     token_columns.push(0..0);
-    if composite && !header.is_empty() {
-        return Err("contracts are not supported for composite programs".into());
-    }
     let parser = Parser {
         tokens,
         token_columns,
@@ -124,39 +168,11 @@ fn lower_with_calls<'a>(
         function: None,
         arrays,
         array_ops: vec![],
-        scalars,
+        scalars: None,
         scalar_ops: vec![],
-    }
-    .program()?;
-    let mut parser = parser;
-    parser.graph.set_source_spans(source);
-    if let Some(calls) = calls {
-        calls.extend(parser.sites.iter().map(|site| ModuleCall {
-            name: site.name.to_string(),
-            input: site.input,
-            line: site.line,
-        }));
-    }
-    let mut scoped = std::collections::BTreeMap::new();
-    for (line, text) in header {
-        let mut fields = text.split_whitespace();
-        let kind = fields.next().unwrap();
-        if let Some((name, target)) = fields.next().and_then(|s| s.split_once('.')) {
-            let clause = format!("{kind} {target} {}", fields.collect::<Vec<_>>().join(" "));
-            scoped
-                .entry(name)
-                .or_insert_with(Vec::new)
-                .push((line, clause));
-        } else {
-            parser.graph.add_clause(line, text)?;
-        }
-    }
-    if !scoped.is_empty() {
-        parser
-            .graph
-            .check_helpers(scoped, std::mem::take(&mut parser.sites))?;
-    }
-    Ok(parser)
+        test: None,
+    };
+    Ok((parser, header))
 }
 
 impl<'a> Parser<'a> {
@@ -215,6 +231,12 @@ impl<'a> Parser<'a> {
     }
 
     fn push_at(&mut self, input: usize, op: Op, span: SourceSpan) -> Result<usize, String> {
+        if self.test.is_some() && self.graph.nodes.len() >= crate::testing::MAX_NODES {
+            return Err(format!(
+                "line {}: test graph exceeds its node budget",
+                span.line
+            ));
+        }
         self.graph.push_at(input, op, span.line, Some(span))
     }
 
@@ -248,7 +270,9 @@ impl<'a> Parser<'a> {
         let start = self.pos;
         let (name, line) = self.current();
         let numeric = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
-        let mut id = if self.scalars.is_some()
+        let mut id = if self.test.is_some() && self.test_literal_start(name) {
+            self.test_literal()?
+        } else if self.scalars.is_some()
             && (numeric(name)
                 || (matches!(name, "-" | "−")
                     && self.tokens.get(start + 1).is_some_and(|t| numeric(t.0))
@@ -304,11 +328,25 @@ impl<'a> Parser<'a> {
                 Op::Indexed(Box::new(reduction)),
                 self.token_span(start),
             )?
+        } else if self.scalars.is_some()
+            && name == "("
+            && self.tokens.get(start + 1).is_some_and(|t| t.0 == ")")
+        {
+            self.pos += 2;
+            self.scalar(0, ScalarOp::unit(), self.token_span(start))?
         } else if self.eat("(") {
-            if self.scalars.is_some() && self.eat(")") {
-                self.scalar(0, ScalarOp::unit(), self.token_span(start))?
+            let id = self.pipeline()?;
+            if self.test.is_some() && self.eat(",") {
+                let mut slots = vec![id];
+                while !self.eat(")") {
+                    slots.push(self.pipeline()?);
+                    if !self.eat(",") {
+                        self.expect(")")?;
+                        break;
+                    }
+                }
+                self.test_node(crate::testing::Node::Tuple(slots), self.token_span(start))?
             } else {
-                let id = self.pipeline()?;
                 self.expect(")")?;
                 id
             }
@@ -417,6 +455,8 @@ impl<'a> Parser<'a> {
                     return Err(format!("line {line}: incompatible Option fallback"));
                 }
                 opt.unwrap_or(fallback)
+            } else if self.test.is_some() && self.test_callable(name) {
+                self.test_atom_call(name, self.token_span(start))?
             } else if primitive(name).is_some()
                 || (self.scalars.is_some() && Unary::named(name).is_some())
                 || self.defs.contains_key(name)
@@ -691,6 +731,9 @@ impl<'a> Parser<'a> {
     }
 
     fn call(&mut self, name: &'a str, arg: usize, site: SourceSpan) -> Result<usize, String> {
+        if self.test.is_some() && self.test_callable(name) && primitive(name).is_none() {
+            return self.test_call(name, vec![arg], site);
+        }
         let line = site.line;
         let name = self.resolve(name);
         if self.scalars.is_some()
@@ -908,62 +951,67 @@ impl<'a> Parser<'a> {
             Some(arg)
         };
         while self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "←") {
-            let line = self.current().1;
-            let name = self.name()?;
-            self.expect("←")?;
-            if self.names.contains_key(name)
-                || self.products.contains_key(name)
-                || self.options.contains_key(name)
-                || self.function.is_some_and(|(param, _)| param == name)
-            {
-                return Err(format!("line {line}: duplicate binding {name}"));
-            }
-            if self.composite && self.eat("⟨") {
-                let mut fields = HashMap::new();
-                loop {
-                    let key = self.name()?;
-                    self.expect(":")?;
-                    if fields.insert(key, self.pipeline()?).is_some() {
-                        return Err(format!("line {line}: duplicate field {key}"));
-                    }
-                    if self.eat("⟩") {
-                        break;
-                    }
-                    self.expect("∥")?;
-                }
-                self.products.insert(name, fields);
-                continue;
-            }
-            let ctor = self.current().0;
-            if self.composite
-                && matches!(ctor, "pair" | "some" | "none")
-                && !self.defs.contains_key(ctor)
-                && self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "(")
-            {
-                self.pos += 2;
-                if ctor == "pair" {
-                    let first = self.pipeline()?;
-                    self.expect(",")?;
-                    let second = self.pipeline()?;
-                    self.products
-                        .insert(name, HashMap::from([("first", first), ("second", second)]));
-                } else {
-                    let payload = if ctor == "some" {
-                        Some(self.pipeline()?)
-                    } else {
-                        None
-                    };
-                    self.options.insert(name, payload);
-                }
-                self.expect(")")?;
-                continue;
-            }
-            let id = self.pipeline()?;
-            if self.names.insert(name, id).is_some() {
-                return Err(format!("line {line}: duplicate binding {name}"));
-            }
-            self.graph.names.push((name.into(), line, id));
+            self.binding()?;
         }
+        Ok(())
+    }
+
+    fn binding(&mut self) -> Result<(), String> {
+        let line = self.current().1;
+        let name = self.name()?;
+        self.expect("←")?;
+        if self.names.contains_key(name)
+            || self.products.contains_key(name)
+            || self.options.contains_key(name)
+            || self.function.is_some_and(|(param, _)| param == name)
+        {
+            return Err(format!("line {line}: duplicate binding {name}"));
+        }
+        if self.composite && self.eat("⟨") {
+            let mut fields = HashMap::new();
+            loop {
+                let key = self.name()?;
+                self.expect(":")?;
+                if fields.insert(key, self.pipeline()?).is_some() {
+                    return Err(format!("line {line}: duplicate field {key}"));
+                }
+                if self.eat("⟩") {
+                    break;
+                }
+                self.expect("∥")?;
+            }
+            self.products.insert(name, fields);
+            return Ok(());
+        }
+        let ctor = self.current().0;
+        if self.composite
+            && matches!(ctor, "pair" | "some" | "none")
+            && !self.defs.contains_key(ctor)
+            && self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "(")
+        {
+            self.pos += 2;
+            if ctor == "pair" {
+                let first = self.pipeline()?;
+                self.expect(",")?;
+                let second = self.pipeline()?;
+                self.products
+                    .insert(name, HashMap::from([("first", first), ("second", second)]));
+            } else {
+                let payload = if ctor == "some" {
+                    Some(self.pipeline()?)
+                } else {
+                    None
+                };
+                self.options.insert(name, payload);
+            }
+            self.expect(")")?;
+            return Ok(());
+        }
+        let id = self.pipeline()?;
+        if self.names.insert(name, id).is_some() {
+            return Err(format!("line {line}: duplicate binding {name}"));
+        }
+        self.graph.names.push((name.into(), line, id));
         Ok(())
     }
 

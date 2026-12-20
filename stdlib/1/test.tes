@@ -1,0 +1,5 @@
+## Check numeric values with explicit absolute and relative tolerances.
+pub assertNear(actual, expected, absolute, relative) ← ?
+
+## Match a checked failure from a thunk inside the native runner.
+pub expectFailure(class, thunk) ← ?

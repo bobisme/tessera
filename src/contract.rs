@@ -102,7 +102,7 @@ impl Metric {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Clause {
     pub output: Option<String>,
     pub slot: usize,
@@ -377,7 +377,9 @@ impl Clause {
             Value::Reals(xs) => self.test(xs, 0.0),
             Value::Int(x) => self.test(&[*x], 0),
             Value::Real(x) => self.test(&[*x], 0.0),
-            Value::Counts(_) => unreachable!("unsupported contract target"),
+            Value::Counts(_) | Value::Bool(_) | Value::Tuple(_) => {
+                unreachable!("unsupported contract target")
+            }
         }
     }
 }
@@ -431,9 +433,20 @@ impl Graph {
     }
 
     pub(crate) fn add_clause(&mut self, line: usize, text: &str) -> Result<(), String> {
+        let clause = self.lower_clause(line, text, 0, &self.outputs)?;
+        self.contracts.push(clause);
+        Ok(())
+    }
+
+    pub(crate) fn lower_clause(
+        &self,
+        line: usize,
+        text: &str,
+        input: usize,
+        outputs: &[(String, usize)],
+    ) -> Result<Clause, String> {
         if let Some(property) = crate::quantile::property(text)? {
-            let slot = self
-                .outputs
+            let slot = outputs
                 .iter()
                 .find(|(name, _)| name == "result")
                 .ok_or("rank properties require result")?
@@ -441,21 +454,19 @@ impl Graph {
             if self.ty(slot) != Ty::Int {
                 return Err("rank properties require an integer result".into());
             }
-            self.contracts.push(Clause {
+            return Ok(Clause {
                 output: Some("result".into()),
                 slot,
                 predicate: Rank(property),
                 text: format!("line {line}: {}", text.trim()),
                 line,
             });
-            return Ok(());
         }
         let words = text.split_whitespace().collect::<Vec<_>>();
         let (output, slot, rest) = match words.as_slice() {
-            ["requires", "input", rest @ ..] => (None, 0, rest),
+            ["requires", "input", rest @ ..] => (None, input, rest),
             ["ensures", name, rest @ ..] => {
-                let (_, slot) = self
-                    .outputs
+                let (_, slot) = outputs
                     .iter()
                     .find(|(s, _)| s == name)
                     .ok_or_else(|| format!("line {line}: unknown output {name}"))?;
@@ -527,20 +538,19 @@ impl Graph {
                         | FirstTies
                 ),
                 Ty::Int | Ty::Real => matches!(predicate, Positive | Nonnegative),
-                Ty::Counts => false,
+                Ty::Counts | Ty::Bool | Ty::Tuple => false,
             }
         };
         if !valid {
             return Err(format!("line {line}: predicate incompatible with {ty:?}"));
         }
-        self.contracts.push(Clause {
+        Ok(Clause {
             output,
             slot,
             predicate,
             text: format!("line {line}: {}", text.trim()),
             line,
-        });
-        Ok(())
+        })
     }
 
     pub(crate) fn admit(&self, xs: &[i64]) -> Result<(), String> {
@@ -549,25 +559,11 @@ impl Graph {
 
     pub(crate) fn admit_checked(&self, xs: &[i64]) -> Result<(), ExecutionFailure> {
         for c in &self.contracts {
-            if c.output.is_none() && !c.integers(xs) {
-                let mut failure = ExecutionFailure::new(
-                    FailureClass::Precondition,
-                    "requires",
-                    format!("{} failed", c.text),
-                );
+            if c.output.is_none()
+                && let Some(mut failure) = c.precondition_failure(xs)
+            {
                 failure.declaration = self.span(c.line).map(Box::new);
-                return Err(match c.predicate {
-                    Length(n) | AtLeast(n) => failure.with_counts("elements", xs.len(), n),
-                    PositiveCount(n) => {
-                        let count = xs.iter().filter(|&&v| v > 0).count();
-                        failure.with_counts("positive_elements", count, n)
-                    }
-                    DistinctCount(n) => {
-                        let count = xs.iter().collect::<HashSet<_>>().len();
-                        failure.with_counts("distinct_elements", count, n)
-                    }
-                    _ => failure,
-                });
+                return Err(failure);
             }
         }
         Ok(())
@@ -578,10 +574,47 @@ impl Graph {
         c: &Clause,
         values: &[Value],
     ) -> Result<(), ExecutionFailure> {
-        let value = &values[c.slot];
-        let failure = if let (Reduction(metric), Value::Vector(xs)) = (c.predicate, &values[0]) {
+        if let Some(mut failure) = c.postcondition_failure(&values[0], &values[c.slot]) {
+            failure.declaration = self.span(c.line).map(Box::new);
+            return Err(failure);
+        }
+        Ok(())
+    }
+}
+
+impl Clause {
+    pub(crate) fn precondition_failure(&self, xs: &[i64]) -> Option<ExecutionFailure> {
+        if self.integers(xs) {
+            return None;
+        }
+        let failure = ExecutionFailure::new(
+            FailureClass::Precondition,
+            "requires",
+            format!("{} failed", self.text),
+        );
+        Some(match self.predicate {
+            Length(n) | AtLeast(n) => failure.with_counts("elements", xs.len(), n),
+            PositiveCount(n) => {
+                let count = xs.iter().filter(|&&v| v > 0).count();
+                failure.with_counts("positive_elements", count, n)
+            }
+            DistinctCount(n) => {
+                let count = xs.iter().collect::<HashSet<_>>().len();
+                failure.with_counts("distinct_elements", count, n)
+            }
+            _ => failure,
+        })
+    }
+
+    pub(crate) fn postcondition_failure(
+        &self,
+        input: &Value,
+        value: &Value,
+    ) -> Option<ExecutionFailure> {
+        let c = self;
+        let failure = if let (Reduction(metric), Value::Vector(xs)) = (c.predicate, input) {
             match metric.accepts(xs, value) {
-                Some(true) => return Ok(()),
+                Some(true) => return None,
                 Some(false) => None,
                 None => Some(ExecutionFailure::new(
                     FailureClass::PredicateEvaluation,
@@ -589,12 +622,12 @@ impl Graph {
                     format!("{} could not be evaluated", c.text),
                 )),
             }
-        } else if c.holds(values) {
-            return Ok(());
+        } else if c.accepts(input, value) {
+            return None;
         } else {
             None
         };
-        let mut failure = failure.unwrap_or_else(|| {
+        Some(failure.unwrap_or_else(|| {
             let failure = ExecutionFailure::new(
                 FailureClass::Postcondition,
                 "ensures",
@@ -603,15 +636,15 @@ impl Graph {
             match c.predicate {
                 Length(n) | AtLeast(n) => failure.with_counts("elements", value.len().unwrap(), n),
                 InputLength => {
-                    failure.with_counts("elements", value.len().unwrap(), values[0].len().unwrap())
+                    failure.with_counts("elements", value.len().unwrap(), input.len().unwrap())
                 }
                 _ => failure,
             }
-        });
-        failure.declaration = self.span(c.line).map(Box::new);
-        Err(failure)
+        }))
     }
+}
 
+impl Graph {
     // Conservative review gate: additions to requires or deletions from
     // ensures need review even when the finite input bank cannot distinguish them.
     pub fn preserve(&self, old: &Graph) -> Result<(), String> {

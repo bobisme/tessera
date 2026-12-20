@@ -54,7 +54,10 @@ impl Binary {
 
     pub(super) fn output(self, a: Ty, b: Ty) -> Result<Ty, String> {
         let types = [a, b];
-        if types.contains(&Ty::Counts) {
+        if types
+            .iter()
+            .any(|t| matches!(t, Ty::Counts | Ty::Bool | Ty::Tuple))
+        {
             return Err(format!(
                 "{self:?} requires numeric values, got {a:?} and {b:?}"
             ));
@@ -112,7 +115,7 @@ impl Binary {
             Ty::Real => Value::Real(real(0)?),
             Ty::Vector => Value::Vector((0..len).map(integer).collect::<Result<_, _>>()?),
             Ty::Reals => Value::Reals((0..len).map(real).collect::<Result<_, _>>()?),
-            Ty::Counts => unreachable!("numeric output"),
+            Ty::Counts | Ty::Bool | Ty::Tuple => unreachable!("numeric output"),
         })
     }
 }

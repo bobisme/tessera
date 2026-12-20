@@ -73,8 +73,8 @@ fn original(op: &Op, src: usize) -> Instruction {
     use Instruction::*;
     match op {
         Op::Indexed(p) if p.is_distance() => Opaque(8, src, src),
-        Op::Stage(_) | Op::Indexed(_) | Op::Abs | Op::Sign => {
-            unreachable!("composite graphs cannot issue selection certificates")
+        Op::Stage(_) | Op::Indexed(_) | Op::Abs | Op::Sign | Op::Test(_) => {
+            unreachable!("composite and test graphs cannot issue selection certificates")
         }
         Op::Sort => Full(Producer::Vector("sort"), src),
         Op::Reverse => Full(Producer::Vector("rev"), src),

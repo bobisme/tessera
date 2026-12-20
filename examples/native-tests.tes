@@ -1,0 +1,16 @@
+use std.test (assertNear, expectFailure)
+
+average(xs)
+  spec
+    requires length xs ≥ 1
+  ← sum xs ÷ length xs
+
+test average
+  "singleton": [4] ⇒ 4
+  "pair": [1,2] ⇒ 1.5
+
+test "one third"
+  assertNear(average([1,0,0]), 0.333, 0.001, 0)
+
+test "empty input"
+  expectFailure(Precondition, average, () ↦ average([]))

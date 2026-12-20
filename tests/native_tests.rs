@@ -262,3 +262,189 @@ fn standalone_discovery_preserves_contextual_definition_names() {
         "src/example::test test [1]\n"
     );
 }
+
+#[test]
+fn runs_unit_and_table_cases_with_real_results_and_typed_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(root, "tessera.toml", MANIFEST);
+    put(
+        root,
+        "src/lib.tes",
+        "\
+use std.test (expectFailure as fails, assertNear as near)
+use std.stats (mean)
+only(xs)
+  spec
+    requires length xs ≥ 1
+  ← xs → take 1
+divide(xs) ← sum xs ÷ length xs
+pub add(a, b) ← a + b
+id(x) ← x
+empty() ← []
+
+test \"private helpers and checked calls\"
+  xs ← [4, 8]
+  assert only(xs) = [4]
+  fails(Precondition, only, () ↦ only([]))
+  fails(Arithmetic, divide, () ↦ divide([]))
+  near(mean(xs), 6.0001, 0.001, 0)
+  assert only(xs) = [4]
+
+test only
+  [2, 3] ⇒ [2]
+  \"fresh\": [9] ⇒ [9]
+
+test id
+  ((1, 2),) ⇒ (1, 2)
+  ((4,),) ⇒ (4,)
+
+test empty
+  () ⇒ []
+",
+    );
+    put(
+        root,
+        "tests/public.tes",
+        "\
+use package as api
+use std.test as checks
+test api.add
+  (3, 4) ⇒ 7
+  (
+    1,
+    5,
+  ) ⇒ 6
+test \"relative tolerance\"
+  checks.assertNear([100.0, 20.0], [100.1, 20.0], 0, 0.001)
+",
+    );
+    let json = cli(root, &["test", "--json"]).unwrap();
+    let summary: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(summary["suite"], "unit", "{json}");
+    assert_eq!(summary["passed"], 9, "{json}");
+    assert_eq!(summary["failed"], 0, "{json}");
+    assert_eq!(
+        json,
+        cli(root, &["test", "tests/public.tes", "--json"]).unwrap()
+    );
+    assert!(!json.contains(root.to_str().unwrap()));
+}
+
+#[test]
+fn reports_real_mismatches_and_never_accepts_the_wrong_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "checks.tes",
+        "\
+use std.test (assertNear)
+prefix(xs) ← xs → take 2
+other(xs) ← xs → take 2
+identity(x) ← x
+test \"worst floating point index\"
+  assertNear([1.0, 2.0, 3.0], [1.25, 7.5, 2.5], 0.1, 0)
+test \"unexpected checked failure\"
+  assert prefix([]) = []
+test \"wrong failure class\"
+  expectFailure(Arithmetic, () ↦ prefix([]))
+test \"wrong failure origin\"
+  expectFailure(Bounds, other, () ↦ prefix([]))
+test \"diagnostic does not match a checked failure\"
+  expectFailure(Bounds, () ↦ prefix(1))
+test \"failure outside the thunk\"
+  resultBefore ← prefix([])
+  expectFailure(Bounds, () ↦ prefix(resultBefore))
+test identity
+  \"arity\": (4, 5) ⇒ 4
+  \"exact\": [0.1 + 0.2] ⇒ [0.3]
+  \"incompatible\": 1 ⇒ true
+  \"runs afterward\": 42 ⇒ 42
+",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(root)
+        .args(["test", "checks.tes", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(summary["passed"], 1, "{text}");
+    assert_eq!(summary["failed"], 9, "{text}");
+    let cases = summary["cases"].as_array().unwrap();
+    assert!(cases[0]["detail"].as_str().unwrap().contains("index [1]"));
+    assert_eq!(cases[1]["failure"]["class"], "bounds");
+    assert_eq!(cases[1]["failure"]["declaration"]["file"], "checks.tes");
+    assert!(
+        cases[2]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("expected Arithmetic, got Bounds")
+    );
+    assert!(
+        cases[3]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("different declaration")
+    );
+    assert!(cases[4]["failure"].is_null());
+    assert!(
+        cases[5]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("unexpected Bounds")
+    );
+    assert!(
+        cases[6]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("expects 1 argument(s), got 2")
+    );
+    assert!(
+        cases[8]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("incompatible comparison types")
+    );
+}
+
+#[test]
+fn a_work_budget_failure_does_not_spend_the_next_cases_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut source = String::from("test \"bounded\"\n  branch0 ← (42,)\n");
+    for i in 1..23 {
+        let previous = i - 1;
+        source.push_str(&format!(
+            "  branch{i} ← (branch{previous}, branch{previous})\n"
+        ));
+    }
+    source.push_str(
+        "  assert true\n\
+                     test \"runs with its own budget\"\n  assert true\n\
+                     property \"explicitly unsupported\"\n  for x : Int\n    assert x = x\n",
+    );
+    put(root, "budget.tes", &source);
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(root)
+        .args(["test", "budget.tes"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("case exhausted its 1000000-unit work budget"),
+        "{text}"
+    );
+    assert!(
+        text.contains("PASS src/budget::test \"runs with its own budget\""),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("unit: 1 passed; 1 failed; 1 unsupported\n"),
+        "{text}"
+    );
+}

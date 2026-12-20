@@ -740,14 +740,17 @@ literal braces. Ordinary strings leave braces alone. The numeric evaluators
 do not execute text or rune expressions and reject interpolation because
 they cannot check disclosure rights.
 
-## List native tests
+## Run native tests
 
 ```sh
+tessera test examples/native-tests.tes
+tessera test . --json
 tessera test --list .
 tessera test --list . --json
 ```
 
-The command lists cases without executing them. A package path selects all
+`test` runs named unit tests and table rows. `--list` shows case IDs without
+running them. A package path selects all
 its modules under `src/` and `tests/`, including modules the entry point
 does not import. `PATH` defaults to `.`. A standalone file selects its own
 suite. Dependency and nested package suites are excluded.
@@ -778,6 +781,16 @@ label or a one-based row number. A label follows the syntax `"label": args ⇒
 expected` and must be unique in its table. Labels keep row IDs stable as
 rows move; unlabeled IDs follow row order. Interpret IDs within a source
 revision.
+
+For a runnable example, see [native-tests.tes](examples/native-tests.tes).
+`std.test.assertNear` accepts explicit absolute and relative tolerances;
+`std.test.expectFailure` checks a failure class and optionally the declaration
+where it arose. A failed assertion, compilation error or exhausted work budget
+fails that case and sets the exit status to 1. Each case has a fresh budget.
+Properties appear as unsupported and are excluded from the pass count.
+The pure runner accepts unannotated numeric helpers and supported integer
+vector signatures. Typed scalar and ranked array entries, host grants and
+simulation are unavailable in this runner.
 
 Ordinary checks, runs, and builds omit test declarations and never load
 external suites. Listing validates declaration structure and resolves module

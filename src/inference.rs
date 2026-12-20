@@ -247,6 +247,7 @@ impl State {
         let at = |s: String| format!("line {}, %{}: {s}", node.line, i + 1);
         let mut out = Facts::default();
         match node.op {
+            Op::Test(_) => return Err("test graphs are not inference inputs".into()),
             Op::SelectRank(_) => {
                 let b = self.length(x);
                 if b.max == 0 {

@@ -191,6 +191,7 @@ if use{src} {{for &x in v{src}.iter() {{
                 self.emit_summary(&mut code, a);
             }
             let expr = match (&node.op, route) {
+                (Op::Test(_), _) => return Err("test graphs cannot be built as programs".into()),
                 (Op::Stage(stage), _) => {
                     use stages::Stage::*;
                     match stage {

@@ -3,7 +3,7 @@
 Design for `bn-3hi0`, `bn-1tsj`, `bn-20yq` and `bn-3kqi`. Use the
 [execution rules](execution.md) for evaluation and failure and the
 [observation protocol](../observability/README.md) for recording. All
-interfaces and test forms here are proposed.
+interfaces without implementation notes are proposed.
 
 ## Three kinds of randomness
 
@@ -227,8 +227,12 @@ claim globally minimal or exhaustive coverage from seeded trials.
 
 ## Native tests
 
-Discovery is available through `tessera test --list [PATH] [--json]`;
-execution and evidence collection below describe the runner design.
+Run unit and table tests with `tessera test [PATH] [--json]`; add `--list`
+to discover cases without compiling their bodies. The runner compiles the
+suite before execution and reports each case in discovery order. It exits
+nonzero if a case fails to compile or run. JSON execution output includes
+case IDs, statuses, counts and structured unexpected failures. Properties
+appear as unsupported and do not count as passed unit tests.
 
 Discover top-level tests in the selected package's source and `tests/`
 modules in canonical module order. Include private helpers for colocated
@@ -236,16 +240,29 @@ tests; external tests use public APIs. Exclude dependency tests by default
 and erase test-only code from normal builds. Compile each suite once and
 give each case fresh state, budgets and no ambient host access. A test
 can opt into a named simulated world. Explicitly granted integration tests
-form a separate suite. Identity includes module, declaration and row label
-or ordinal, scoped to a source revision.
+form a separate suite. The current runner uses the pure scalar and vector
+graph, with no host providers, granted integration mode or simulated world.
+Rank-aware entry signatures and other frontends are not available here.
+Identity includes module, declaration and row label or ordinal, scoped to a
+source revision.
 
 External modules import the selected package via `use package`, which exposes
 the library's exports and re-exports. A row may start with a quoted label
 followed by `:`. Unlabeled rows use their one-based position in the table.
 
 ```tessera
+use std.test (expectFailure, assertNear)
+
+mean(xs)
+  spec
+    requires length xs ≥ 1
+  ← sum xs ÷ length xs
+
 test "empty average violates the contract"
-  expectFailure(Precondition, () ↦ mean([]))
+  expectFailure(Precondition, mean, () ↦ mean([]))
+
+test "one third"
+  assertNear(1 ÷ 3, 0.333, 0.001, 0)
 
 test mean
   [1]       ⇒ 1
@@ -260,12 +277,21 @@ property "sorted prefix has the requested length"
 Use explicit assertions in named suites and `⇒` for exact examples.
 Arguments on the left of a table row follow call syntax: `(1,2) ⇒ 3`
 is two arguments, `((1,2),) ⇒ 3` one tuple. Lower rows to independent
-tests with type-checked expected values. Use named tests with ordinary
-iteration for richer scenarios. No separate grid parser. An unexpected
-checked failure fails the case. `expectFailure` is a test harness boundary,
-not application recovery. Match structured class and optionally origin.
-Compare floating results exactly unless an explicit absolute/relative
-tolerance is stated. Report the worst differing index.
+tests with type-checked expected values. Named tests can use local bindings
+and `assert` on a Boolean, equality or an ordered scalar comparison. An
+unexpected checked failure fails the case. `expectFailure` examines only
+its thunk; match `Arithmetic`, `Bounds`, `Precondition`, `Postcondition` or
+`PredicateEvaluation`, with an optional resolved declaration before the
+thunk. A diagnostic, exhausted test budget or successful return cannot
+satisfy it. Earlier declarations may omit the `expectFailure` import.
+
+Table rows and exact assertions compare numbers without a tolerance.
+Use `assertNear(actual, expected, absolute, relative)` for numeric
+scalars or equal-length vectors. An element passes if the absolute error is
+at most `absolute` or the error relative to the larger operand magnitude is
+at most `relative`. Both tolerances must be finite nonnegative literals.
+The runner reports the largest failing absolute error's zero-based index
+(first on ties).
 
 ### Generation and evidence
 

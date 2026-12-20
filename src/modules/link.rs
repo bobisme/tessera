@@ -1,6 +1,6 @@
 //! Bridge resolved helpers and scoped vector contracts to the graph frontend.
 //! Replace only resolved references, never parameters, fields or comments.
-use super::{Definition, Fragment, Project, Target};
+use super::{Definition, Fragment, Project, Reference, Target};
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -46,6 +46,7 @@ impl LinkedOrigin {
     }
 }
 
+#[derive(Default)]
 pub struct Linked {
     helpers: BTreeMap<String, String>,
     pub source: String,
@@ -62,13 +63,47 @@ impl Linked {
             standalone: Some(file.into()),
         }
     }
-    fn push(&mut self, file: &std::path::Path, fragment: &Fragment, text: &str) {
+    pub(super) fn push(&mut self, file: &std::path::Path, fragment: &Fragment, text: &str) {
         self.origins.push(LinkedOrigin {
             fragment: source_span(file, fragment),
             rewritten_body: None,
         });
         self.source.push_str(text);
         self.source.push('\n');
+    }
+
+    pub(super) fn lines(&self) -> usize {
+        self.origins.len()
+    }
+
+    pub(super) fn push_body<'a>(
+        &mut self,
+        file: &std::path::Path,
+        part: &Fragment,
+        refs: &[Reference],
+        name_for: impl Fn(&Target) -> &'a str,
+    ) {
+        let mut text = String::from("  ");
+        let mut cursor = 0;
+        let mut rewritten = vec![];
+        let mut relevant: Vec<_> = refs
+            .iter()
+            .filter(|r| {
+                r.site.line == part.line && r.site.start >= part.start && r.site.end <= part.end
+            })
+            .collect();
+        relevant.sort_by_key(|r| r.site.start);
+        for r in relevant {
+            let original = r.site.start..r.site.end;
+            text.push_str(&part.text[cursor..original.start - part.start]);
+            let start = text.len();
+            text.push_str(name_for(&r.target));
+            rewritten.push((start..text.len(), original.clone()));
+            cursor = original.end - part.start;
+        }
+        text.push_str(&part.text[cursor..]);
+        self.push(file, part, &text);
+        self.origins.last_mut().unwrap().rewritten_body = Some(rewritten);
     }
 
     /// The file and one-based line that a one-based line of `source` came
@@ -520,20 +555,7 @@ impl Project {
             out.push(file, &def.name, &format!("{}{} ←", ids[target], params));
             let refs = &self.files[file].references[&def.name.text];
             for part in &def.body {
-                let mut text = String::from("  ");
-                let mut cursor = 0;
-                let mut rewritten = vec![];
-                for r in refs.iter().filter(|r| r.site.line == part.line) {
-                    let original = r.site.start..r.site.end;
-                    text.push_str(&part.text[cursor..original.start - part.start]);
-                    let start = text.len();
-                    text.push_str(&ids[&r.target]);
-                    rewritten.push((start..text.len(), original.clone()));
-                    cursor = original.end - part.start;
-                }
-                text.push_str(&part.text[cursor..]);
-                out.push(file, part, &text);
-                out.origins.last_mut().unwrap().rewritten_body = Some(rewritten);
+                out.push_body(file, part, refs, |target| ids[target].as_str());
             }
         }
         let typed_helpers: Vec<_> = order

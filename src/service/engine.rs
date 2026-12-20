@@ -379,6 +379,7 @@ impl Engine {
                             Vector(xs) => json!(xs),
                             Reals(xs) => json!(xs),
                             Counts(rows) => json!(rows),
+                            Bool(_) | Tuple(_) => unreachable!("test-only values"),
                         }
                     })
                     .map_err(|failure| Error::execution(-32000, failure))?;

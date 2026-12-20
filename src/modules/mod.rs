@@ -6,6 +6,7 @@ mod edit;
 mod git;
 mod link;
 mod native;
+mod test_link;
 pub use edit::{fill_candidate, write_candidate};
 pub use native::*;
 mod package;

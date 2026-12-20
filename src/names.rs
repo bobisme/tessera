@@ -953,18 +953,31 @@ fn free_references(
     use crate::modules::Fragment;
     // `resolve_in` treats line zero as the declaration and the rest as bindings.
     let mut lines = vec![vec![]];
+    let mut failure_classes = HashSet::new();
     for part in body {
-        lines.extend(lex(&part.text, part.line, part.start));
+        let tokens = lex(&part.text, part.line, part.start);
+        if mode == Mode::Block {
+            let mut words = tokens.iter().flatten();
+            let head = words
+                .by_ref()
+                .take_while(|t| t.text != "(")
+                .collect::<Vec<_>>();
+            if !head.is_empty()
+                && head.iter().all(|t| name(t) || t.text == ".")
+                && let Some(class) = words.next()
+                && (crate::testing::failure_class(class.text).is_some()
+                    || head.last().is_some_and(|t| t.text == "expectFailure"))
+                && words.next().is_some_and(|t| t.text == ",")
+            {
+                failure_classes.insert(class.span);
+            }
+        }
+        lines.extend(tokens);
     }
     let mut refs = vec![];
     resolve_in(&lines, mode, params, locals, None, |l, mut k| {
         let line = &lines[l];
-        if mode == Mode::Block
-            && k >= 2
-            && line[k - 2].text == "expectFailure"
-            && line[k - 1].text == "("
-            && line[k].text == "Precondition"
-        {
+        if failure_classes.contains(&line[k].span) {
             return;
         }
         let mut path = vec![];

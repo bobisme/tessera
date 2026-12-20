@@ -1010,9 +1010,6 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     {
         return Err("--edition requires a standalone source command".into());
     }
-    if args.first().is_some_and(|s| s == "test") {
-        return Ok(native_tests::list(&args[1..])?);
-    }
     if args.first().is_some_and(|s| s == "case") {
         return Ok(case_cli::run(&args[1..])?);
     }
@@ -1150,7 +1147,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
     let help = format!(
         "{help}\n       tessera (modules|exports) PATH [--json]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
-    let help = format!("{help}\n       tessera test --list [PATH] [--json]");
+    let help = format!("{help}\n       tessera test [--list] [PATH] [--json]");
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
     );
@@ -1504,6 +1501,7 @@ fn main() -> ExitCode {
         Some("check") => {
             check(&env::args().skip(2).collect::<Vec<_>>()).map(|()| ExitCode::SUCCESS)
         }
+        Some("test") => native_tests::run(&args[1..]),
         _ => match execute(args, json_failure) {
             Ok(text) => {
                 if !text.is_empty() {

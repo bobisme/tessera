@@ -9,6 +9,8 @@ impl Ty {
             Self::Counts => "OrderedCounts",
             Self::Int => "Int",
             Self::Real => "Real",
+            Self::Bool => "Bool",
+            Self::Tuple => "Tuple",
         }
     }
 }

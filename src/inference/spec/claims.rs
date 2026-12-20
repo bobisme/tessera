@@ -608,5 +608,7 @@ fn witness_value(value: &Value) -> serde_json::Value {
         Value::Int(x) => json!(x),
         Value::Real(x) => json!(x),
         Value::Reals(xs) => json!(xs),
+        Value::Bool(value) => json!(value),
+        Value::Tuple(values) => json!(values.iter().map(witness_value).collect::<Vec<_>>()),
     }
 }
