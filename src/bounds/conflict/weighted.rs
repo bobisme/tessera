@@ -8,7 +8,8 @@ use std::fmt::Write;
 mod optima;
 pub use optima::{
     AlternatingInterview, Boundary, Choice, CutChallenge, CutFormula, DecisionBlock, Interview,
-    LayerInterview, Optima, QuestionBook, QuestionTree, Replay, Separator, WidthInterview,
+    LayerInterview, MiddleInterview, Optima, QuestionBook, QuestionTree, Replay, Separator,
+    WidthInterview,
 };
 
 /// Only explicitly listed sides may change. Prices are positive and

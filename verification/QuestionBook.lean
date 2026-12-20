@@ -412,6 +412,44 @@ theorem sparse_finish {α β : Type} (edge : α → β → Prop)
     rw [vx i j e v, vy i j e ((lower i).symm.trans v)]
   · exact asked j h
 
+-- A path a ≤ m ≤ b saves a when m is low, b when m is high.
+-- Paths may share middle readings; all their outer endpoints are distinct.
+def saved {α ι : Type} (a m b : ι → α) (x : α → Bool) (i : ι) :=
+  if x (m i) then b i else a i
+
+theorem saved_agree {α ι : Type} (a m b : ι → α) (x y : α → Bool)
+    (ok : ∀ z, (z = x ∨ z = y) → ∀ i,
+      (z (a i) = true → z (m i) = true) ∧ (z (m i) = true → z (b i) = true))
+    (same : ∀ i, x (m i) = y (m i)) (i : ι) :
+    x (saved a m b x i) = y (saved a m b x i) := by
+  have hx := ok x (.inl rfl) i
+  have hy := ok y (.inr rfl) i
+  have eq := same i
+  unfold saved
+  split <;> grind
+
+theorem matching_budget {α ι : Type} (a m b : ι → α) (x : α → Bool)
+    (pairs : List ι) (unique : pairs.Nodup)
+    (disjoint : ∀ i j, a i = a j ∨ a i = b j ∨ b i = a j ∨ b i = b j → i = j)
+    (asked all : List α) (once : asked.Nodup)
+    (skip : ∀ i ∈ pairs, saved a m b x i ∉ asked)
+    (inside : asked ++ pairs.map (saved a m b x) ⊆ all) :
+    asked.length + pairs.length ≤ all.length := by
+  have inj : Function.Injective (saved a m b x) := by
+    intro i j h
+    apply disjoint
+    unfold saved at h
+    split at h <;> split at h <;> grind
+  have nd : (asked ++ pairs.map (saved a m b x)).Nodup := by
+    rw [List.nodup_append]
+    refine ⟨once, unique.map _ (fun _ _ h eq => h (inj eq)), ?_⟩
+    intro v h w g eq
+    obtain ⟨i,hi,rfl⟩ := List.mem_map.mp g
+    exact skip i hi (eq ▸ h)
+  simpa using nd.length_le_of_subset inside
+
+#print axioms saved_agree
+#print axioms matching_budget
 #print axioms completion_lower
 #print axioms anchored_outside
 #print axioms sparse_finish

@@ -493,6 +493,32 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
         let mut total = 0;
         for block in 0..set.interview(0).unwrap().blocks.len() {
             let tree = books[0].recursive(&set, block, 1000).unwrap().unwrap();
+            let mid = books[0].middle_first(&set, block).unwrap();
+            let mut height = [1; 5];
+            for i in 0..5 {
+                for &(a, b) in &edges {
+                    if a == i {
+                        height[b] = height[b].max(height[a] + 1);
+                    }
+                }
+            }
+            if height.iter().all(|&h| h <= 3) {
+                assert!(mid.is_some());
+            }
+            if let Some(plan) = mid {
+                plan.verify(&set, block).unwrap();
+                assert_eq!(plan.depth(), tree.depth());
+                let mut paths = std::collections::BTreeSet::new();
+                for row in &rows {
+                    let mut answers = vec![];
+                    while let Some((i, v)) = plan.next(&answers).unwrap() {
+                        answers.push(v[(row >> i) & 1]);
+                        assert!(answers.len() <= plan.depth());
+                    }
+                    paths.insert(answers);
+                }
+                assert_eq!(paths.len() as u128, tree.schedules());
+            }
             if let Some(plan) = books[0].anchored(&set, block).unwrap() {
                 plan.verify(&set, block).unwrap();
                 assert_eq!(plan.depth(), tree.depth());
@@ -557,6 +583,50 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
 }
 
 #[test]
+fn middle_matching_reroutes_and_scales() {
+    let book = QuestionBook::default();
+    // Greedy pairs 0 with 4. Reroute it to 5 so 1 can use 4.
+    let p = binary(6, &[(0, 2), (1, 2), (2, 4), (0, 3), (3, 5), (1, 5)]);
+    let set = p
+        .weighted_repair(&[-2], &[])
+        .unwrap()
+        .optima(&p, &[-2], &[])
+        .unwrap()
+        .unwrap();
+    let plan = book.middle_first(&set, 0).unwrap().unwrap();
+    assert_eq!(plan.paths().collect::<Vec<_>>(), [[0, 3, 5], [1, 2, 4]]);
+    assert_eq!(plan.depth(), 4);
+    assert!(plan.next(&[0]).is_err());
+    assert!(plan.next(&[-2; 5]).is_err());
+    let chain = binary(4, &[(0, 1), (1, 2), (2, 3)]);
+    let other = chain
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&chain, &[0], &[])
+        .unwrap()
+        .unwrap();
+    assert!(book.middle_first(&other, 0).unwrap().is_none());
+    assert!(plan.verify(&other, 0).is_err());
+
+    // One middle represents 25 million possible endpoint pairs.
+    let k = 5000;
+    let edges: Vec<_> = (0..k).flat_map(|i| [(i, k), (k, k + 1 + i)]).collect();
+    let p = binary(2 * k + 1, &edges);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let plan = book.middle_first(&set, 0).unwrap().unwrap();
+    plan.verify(&set, 0).unwrap();
+    assert_eq!(plan.depth(), k + 1);
+    assert_eq!(plan.next(&[]).unwrap(), Some((k, [0, 1])));
+    assert_eq!(plan.next(&[0]).unwrap(), Some((k + 1, [0, 1])));
+    assert_eq!(plan.next(&[1]).unwrap(), Some((0, [0, 1])));
+}
+
+#[test]
 fn moving_one_anchor_raises_the_optimum() {
     let book = QuestionBook::default();
     for center in [3, 5] {
@@ -583,6 +653,22 @@ fn moving_one_anchor_raises_the_optimum() {
             .filter(|r| edges.iter().all(|&(i, j)| r >> i & 1 <= r >> j & 1))
             .collect();
         let exact = depth(&rows, 9, &mut BTreeMap::new());
+        let mid = book.middle_first(&set, 0).unwrap().unwrap();
+        mid.verify(&set, 0).unwrap();
+        assert_eq!(mid.depth(), exact);
+        let mut witness = [0; 9];
+        for (i, v) in mid.witness() {
+            witness[i] = v;
+        }
+        assert!(set.changes_for(&witness).is_some());
+        let mut trace = vec![];
+        while let Some((i, _)) = mid.next(&trace).unwrap() {
+            let mut neighbor = witness;
+            neighbor[i] ^= 1;
+            assert!(set.changes_for(&neighbor).is_some());
+            trace.push(witness[i]);
+        }
+        assert_eq!(trace.len(), exact);
         let fast = book.anchored(&set, 0).unwrap();
         if center == 3 {
             let plan = fast.unwrap();

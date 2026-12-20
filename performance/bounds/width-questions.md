@@ -135,3 +135,48 @@ back; by itself it proves no increase in cost.
 Lean checks the subset argument (`completion_lower`), localization
 (`anchored_outside`) and the follow-up rule (`sparse_finish`). Rust
 recognition and the ordered-tree proof boundaries above still apply.
+
+## No shared representative: orders of height at most three
+
+`book.middle_first(&set, block)` handles any output-only binary block
+whose longest chain has at most three components. For `n` components,
+the optimal worst case is **`n − k`**, where `k` is the maximum number
+of paths `a → m → b` with distinct outer endpoints. Paths may reuse
+the same middle. A direct edge `a → b` alone earns no saving.
+
+Ask all components with both predecessors and successors first. They
+are incomparable, since an edge between two of them would give a chain
+of four. Every matched path saves one question: a low middle fixes
+the lower endpoint low, and a high middle fixes the upper endpoint high.
+Finish with unresolved minima, then unresolved maxima, skipping any
+maxima forced by high minima. This also handles direct outer edges.
+
+For the opposite bound, form a bipartite graph on minima and maxima,
+connecting pairs that share a middle. Start at unmatched minima and
+follow paths through middles to maxima, returning along matched pairs.
+If an unmatched maximum is reached, reroute the matching and repeat.
+When none is reachable, set every minimum low, every maximum high,
+and precisely the reachable middles high. An isolated reading can be low.
+
+Every middle can now flip individually. Every reachable minimum can flip
+because all its middle successors are high, and every unreachable maximum
+can flip because all its middle predecessors are low. Each matched pair
+is either entirely reachable or entirely unreachable, so this counts
+one flippable endpoint per pair plus every unmatched endpoint. The
+schedule forces at least `n − k` questions, meeting the strategy's budget.
+
+In the split example above, `paths()` gives `0 → 5 → 7` and `1 → 3 → 6`.
+`witness()` returns `000 100 111`, with seven independent single-bit
+alternatives. Run `cargo run --example sparse_questions` to compare
+with recursive minimax.
+
+The [planner](../../src/bounds/conflict/weighted/optima/interview/book/middle.rs)
+traverses the original adjacency lists, avoiding expansion of a middle
+with 5,000 predecessors and 5,000 successors into 25 million pairs.
+Each augmentation search takes linear time in the stored graph; there
+can be up to `k` augmentations. `next` replays the supplied prefix on
+each call. `verify` re-extracts the block, checks endpoint disjointness
+and path edges, and counts legal flips directly on the witness. It does
+not rely on trusting the matching algorithm. Lean checks forced endpoint
+agreement and the disjoint savings count (`saved_agree`, `matching_budget`);
+extraction, matching, witness checking and replay remain Rust code.

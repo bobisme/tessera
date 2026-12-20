@@ -82,6 +82,14 @@ fn main() -> Result<(), String> {
         .ok_or("no schedule")?;
     assert!(book.anchored(&set, 0)?.is_none());
     let exact = book.recursive(&set, 0, 10000)?.ok_or("no exact tree")?;
+    let mid = book.middle_first(&set, 0)?.ok_or("expected height three")?;
+    mid.verify(&set, 0)?;
+    assert_eq!(mid.depth(), exact.depth());
+    println!(
+        "Matched paths: {:?}, witness: {:?}",
+        mid.paths().collect::<Vec<_>>(),
+        mid.witness().collect::<Vec<_>>()
+    );
     println!(
         "9 readings, split representatives: 10 of 18 comparisons, {} questions.",
         exact.depth()
