@@ -46,7 +46,7 @@ fn main() {
         hash.update(env::var(key).unwrap_or_default().as_bytes());
     }
     println!(
-        "cargo:rustc-env=TESSERA_DOC_TOOLCHAIN={}",
+        "cargo:rustc-env=TESSERA_BUILD_ID={}",
         hash.finalize().to_hex()
     );
 }

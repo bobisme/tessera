@@ -417,23 +417,26 @@ impl Project {
             )
             .into());
         }
-        let defs = &self.files[entry].module.definitions;
-        let main = if let Some(name) = only {
-            defs.iter()
-                .find(|d| d.name.text == name)
-                .ok_or_else(|| format!("{}: no local definition '{name}'", entry.display()))?
-        } else {
-            defs.iter()
-                .find(|d| d.name.text == "main")
-                .or_else(|| {
-                    root.version
-                        .is_none()
-                        .then(|| defs.iter().rfind(|d| d.type_alias.is_none()))
-                        .flatten()
-                })
-                .ok_or_else(|| format!("{}: missing main definition", entry.display()))?
-        };
+        let main = self.entry_definition(only).ok_or_else(|| match only {
+            Some(name) => format!("{}: no local definition '{name}'", entry.display()),
+            None => format!("{}: missing main definition", entry.display()),
+        })?;
         self.link_definition_with_failure(entry, main)
+    }
+
+    /// Select the entry definition in the already loaded module.
+    pub fn entry_definition(&self, only: Option<&str>) -> Option<&Definition> {
+        let defs = &self.files.get(&self.workspace.entry)?.module.definitions;
+        defs.iter()
+            .find(|d| d.name.text == only.unwrap_or("main"))
+            .or_else(|| {
+                (only.is_none()
+                    && self.workspace.packages[&self.workspace.root]
+                        .version
+                        .is_none())
+                .then(|| defs.iter().rfind(|d| d.type_alias.is_none()))
+                .flatten()
+            })
     }
 
     pub fn link_definition(

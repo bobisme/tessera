@@ -9,12 +9,15 @@ use tessera::{
     testing::Status,
 };
 
-pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]";
+pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]";
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let (mut list, mut json, mut path, mut seed) = (false, false, None, None);
     let mut spec = false;
     let mut doc = false;
+    let mut ci = false;
+    let mut prove = false;
+    let mut required_proof = None;
     let mut only = None;
     let mut publish = None;
     let mut grant = None;
@@ -26,6 +29,11 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             "--json" if !json => json = true,
             "--spec" if !spec => spec = true,
             "--doc" if !doc => doc = true,
+            "--ci" if !ci => ci = true,
+            "--prove" if !prove => prove = true,
+            "--require-proof" if required_proof.is_none() => {
+                required_proof = Some(Path::new(destination_arg(args.next())?));
+            }
             "--grant-source-links" if !source_links => source_links = true,
             "--publish" if publish.is_none() => publish = Some(destination_arg(args.next())?),
             "--grant-destination" if grant.is_none() => grant = Some(destination_arg(args.next())?),
@@ -52,6 +60,30 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         }
     }
     let path = path.unwrap_or(".");
+    if ci {
+        if list
+            || spec
+            || doc
+            || only.is_some()
+            || publish.is_some()
+            || grant.is_some()
+            || source_links
+            || (prove && required_proof.is_some())
+        {
+            return Err(format!("usage: {USAGE}"));
+        }
+        let policy = if prove {
+            crate::ci_evidence::Policy::Prove
+        } else if let Some(report) = required_proof {
+            crate::ci_evidence::Policy::RequireReport(report)
+        } else {
+            crate::ci_evidence::Policy::TestsOnly
+        };
+        return crate::ci_evidence::run(path, seed.unwrap_or(0), policy);
+    }
+    if prove || required_proof.is_some() {
+        return Err(format!("usage: {USAGE}"));
+    }
     if doc {
         if spec || list || seed.is_some() || only.is_some() {
             return Err(format!("usage: {USAGE}"));

@@ -862,6 +862,38 @@ returns, no guarantees, or a predicate evaluation failure without a witnessed
 violation makes the suite inconclusive. Failed and inconclusive runs exit
 nonzero. These tests do not change proof status.
 
+### CI evidence and proof gates
+
+```sh
+tessera test --ci PATH --json
+tessera test --ci PATH --prove --json > proof.json
+tessera test --ci PATH --require-proof proof.json --json
+```
+
+`--ci` emits one `tessera.ci-evidence` JSON document (version `1`) and
+accepts the native runner's `--seed`. It reports the source snapshot and
+edition, actual CPU native test target, numerical policy, case and property
+bounds, runtime assumptions, test outcomes, static entry conditions and
+unresolved obligations separately from the proof status. CI fails when no
+tests ran or any case failed, was inconclusive or was unsupported.
+
+`--prove` additionally requires fresh Lean 4.36.0 evidence for the eligible
+local claims in the selected entry's linked graph. A package uses `main`;
+a standalone module falls back to its last executable declaration. An entry
+without eligible claims, a reachable hole or an unsupported frontend cannot
+satisfy the proof gate. `--require-proof` accepts a trusted report from the
+same Tessera build with the same source snapshot, entry and claim set, and
+reruns the native suite. The snapshot covers the loaded suite and dependencies:
+even a transitive edit that leaves the theorem statements unchanged makes
+the old report stale. Use only reports you trust; the JSON is not a signed
+certificate or a substitute for rerunning Lean.
+
+The proof boundary is the selected Lean list-model claims, which can have
+explicit hypotheses. Remaining runtime conditions and unresolved source
+contracts stay visible even when a local claim is confirmed. Neither proof
+mode certifies the executable or other execution targets. CI mode does not
+collect coverage or run the separate spec or documentation suites.
+
 ## Browse a public interface
 
 `tessera exports PATH [--json] [--expanded]` lists the entry module's public

@@ -85,6 +85,16 @@ pub(crate) const BOUNDS: Bounds = Bounds {
     shrink_attempts: 512,
 };
 
+pub(super) fn report_bounds(seed: u64) -> super::PropertyBounds {
+    super::PropertyBounds {
+        generator: VERSION,
+        seed,
+        max_length: BOUNDS.max_length,
+        valid_trials: BOUNDS.valid_trials,
+        rejection_limit: BOUNDS.rejection_limit,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Version {
     #[serde(rename = "dependent-int-vector/1")]

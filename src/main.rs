@@ -1,5 +1,6 @@
 use std::{env, fs, io, process::ExitCode};
 mod case_cli;
+mod ci_evidence;
 mod migration_cli;
 mod native_tests;
 mod random_cli;

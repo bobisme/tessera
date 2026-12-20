@@ -8,7 +8,7 @@ use std::{
 
 const CONSUMER: &str = "<doc-example>";
 const ENVIRONMENT: &str = "native-pure/no-host/v1";
-pub(super) const TOOLCHAIN: &str = env!("TESSERA_DOC_TOOLCHAIN");
+pub(super) const TOOLCHAIN: &str = env!("TESSERA_BUILD_ID");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]

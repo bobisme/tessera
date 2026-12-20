@@ -597,3 +597,9 @@ targets, runtime assumptions and unsatisfied obligations as independent
 fields. A required proof cannot be replaced by any number of generated
 cases. Begin with unit/table discovery and deterministic seeds before
 adding guided search or mutation runners.
+
+The current [`tessera test --ci`](../../GUIDE.md#ci-evidence-and-proof-gates)
+reports the native test target, bounds, conditions and proof evidence
+independently. The optional entry-point proof gate requires fresh or
+snapshot-matching Lean evidence, including after edits to loaded dependencies.
+Coverage gates and additional test targets remain outside this command.

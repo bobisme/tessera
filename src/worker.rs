@@ -13,7 +13,7 @@ mod direct;
 #[cfg(unix)]
 pub mod managed;
 
-fn allowed_axioms(axioms: &[String]) -> bool {
+pub(crate) fn allowed_axioms(axioms: &[String]) -> bool {
     axioms
         .iter()
         .all(|dep| matches!(dep.as_str(), "propext" | "Quot.sound" | "Classical.choice"))

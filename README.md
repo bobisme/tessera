@@ -345,6 +345,8 @@ The toolchain embeds `std.array`, `std.math`, `std.stats`, `std.text`, `std.byte
 
 Run native unit, table and property tests with `tessera test [PATH]`; use `--json` for structured results, `--list` for discovery only, or `--seed N` to select a property seed. See [native tests](notes/language/systems.md#native-tests) for exact assertions, checked-failure matching, and recording and replaying explicitly public property cases.
 
+Use [`tessera test --ci PATH`](GUIDE.md#ci-evidence-and-proof-gates) for versioned CI evidence. With `--prove` or `--require-proof REPORT.json`, passing runtime tests cannot substitute for current proof evidence.
+
 Use `tessera random --help` for replayable, seed-driven sampling. The [numerical sampling interface](notes/language/systems.md#numerical-sampling-v1) shows how to derive typed keys, draw row-major integer and unit-float batches, and checkpoint reproducible window offsets.
 
 Specifications live in `.tes` definitions. See [the synthesis examples](examples/specs) for supported predicates. The following example also illustrates planned features.

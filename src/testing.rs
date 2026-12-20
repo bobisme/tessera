@@ -176,6 +176,22 @@ pub struct CaseResult {
 pub use property::TrialCounts;
 
 #[derive(Serialize)]
+pub struct RunBounds {
+    pub compiled_nodes_per_case: usize,
+    pub operator_fuel_per_execution: usize,
+    pub property: PropertyBounds,
+}
+
+#[derive(Serialize)]
+pub struct PropertyBounds {
+    pub generator: &'static str,
+    pub seed: u64,
+    pub max_length: u32,
+    pub valid_trials: u32,
+    pub rejection_limit: u32,
+}
+
+#[derive(Serialize)]
 pub struct Report {
     pub suite: &'static str,
     pub passed: usize,
@@ -186,6 +202,18 @@ pub struct Report {
 }
 
 impl NativeSuite {
+    pub fn source_snapshot(&self) -> blake3::Hash {
+        self.project.native_source_snapshot()
+    }
+
+    pub fn run_bounds(seed: u64) -> RunBounds {
+        RunBounds {
+            compiled_nodes_per_case: MAX_NODES,
+            operator_fuel_per_execution: CASE_FUEL,
+            property: property::report_bounds(seed),
+        }
+    }
+
     pub fn run(&self) -> Report {
         self.run_seeded(0)
     }
