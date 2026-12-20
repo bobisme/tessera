@@ -69,7 +69,8 @@ fn main() -> Result<(), String> {
     );
     eprintln!("A {:?} B {:?}", fa.coefficients(), fb.coefficients());
     let (pa, pb) = (a.pairs(), b.pairs());
-    let routing = args.get(3).is_some_and(|s| s == "routing");
+    let shared = args.get(3).is_some_and(|s| s == "shared");
+    let routing = shared || args.get(3).is_some_and(|s| s == "routing");
     let prepared = args.get(3).is_some_and(|s| s == "prepared");
     let groups = prepared || args.get(3).is_some_and(|s| s == "groups");
     let mut arms: BTreeMap<&str, Vec<&Factor>> = BTreeMap::new();
@@ -111,7 +112,17 @@ fn main() -> Result<(), String> {
     } else {
         None
     };
-    let names: &[&str] = if routing {
+    let common = if shared {
+        let start = Instant::now();
+        let index = FactorIndex::shared(&arms["fallback"], 6)?;
+        eprintln!("shared preparation {} ns", start.elapsed().as_nanos());
+        Some(index)
+    } else {
+        None
+    };
+    let names: &[&str] = if shared {
+        &["fallback", "both", "shared", "fixed", "adaptive"]
+    } else if routing {
         &["unit", "fallback", "screen", "rank", "both"]
     } else if prepared {
         &["unit", "fallback"]
@@ -122,14 +133,20 @@ fn main() -> Result<(), String> {
     } else {
         &["pairA", "pairB", "unit", "A", "B", "AB", "BA"]
     };
-    let extra = if prepared { "\tprepared_ns" } else { "" };
+    let extra = if prepared {
+        "\tprepared_ns"
+    } else if shared {
+        "\ttrace"
+    } else {
+        ""
+    };
     println!("case\tarm\tbudget\tobservations\tsearch_ns{extra}\tstatus\tlean_ms\tformula");
     for (id, line) in fs::read_to_string(&args[1]).unwrap().lines().enumerate() {
         let p = Program::parse(line)?;
         let mut seen = BTreeMap::new();
         for budget in [11, 16, 24] {
             for &arm in names {
-                let run = |reuse: bool| {
+                let run = |reuse: bool, mut trace: Option<&mut Vec<Vec<i64>>>| {
                     if arm.starts_with("pair") {
                         let index = if arm == "pairA" { &pa } else { &pb };
                         let r = index.discover(budget, |xs| p.reference(xs).map(|v| v[0]))?;
@@ -141,12 +158,22 @@ fn main() -> Result<(), String> {
                         "B" => &[&fb],
                         "AB" => &[&fa, &fb],
                         "BA" => &[&fb, &fa],
-                        "screen" | "rank" | "both" => arms["fallback"].as_slice(),
+                        "screen" | "rank" | "both" | "shared" | "fixed" | "adaptive" => {
+                            arms["fallback"].as_slice()
+                        }
                         _ => arms[arm].as_slice(),
                     };
-                    let oracle = |xs: &[i64]| p.reference(xs).map(|v| v[0]);
+                    let oracle = |xs: &[i64]| {
+                        if let Some(t) = &mut trace {
+                            t.push(xs.to_vec());
+                        }
+                        p.reference(xs).map(|v| v[0])
+                    };
                     let r = if let Some((cold, learned)) = &routers {
                         match arm {
+                            "shared" => common.as_ref().unwrap().discover(budget, oracle)?,
+                            "fixed" => common.as_ref().unwrap().fixed(budget, oracle)?,
+                            "adaptive" => common.as_ref().unwrap().adaptive(budget, oracle)?,
                             "screen" => cold.discover(budget, oracle)?,
                             "rank" => learned.ranked(budget, oracle)?,
                             "both" => learned.discover(budget, oracle)?,
@@ -161,9 +188,10 @@ fn main() -> Result<(), String> {
                     };
                     Ok((r.observations, r.fit.as_ref().map(|r| r.law.clone()), r.fit))
                 };
-                let result = run(false)?;
+                let mut trace = vec![];
+                let result = run(false, shared.then_some(&mut trace))?;
                 if prepared {
-                    assert_eq!(result, run(true)?);
+                    assert_eq!(result, run(true, None)?);
                 }
                 let (n, law, fit) = result;
                 assert!(n <= budget);
@@ -173,7 +201,7 @@ fn main() -> Result<(), String> {
                         let i = if prepared { (round + j) % 2 } else { 0 };
                         let start = Instant::now();
                         for _ in 0..50 {
-                            black_box(run(i == 1)?);
+                            black_box(run(i == 1, None)?);
                         }
                         times[i].push(start.elapsed().as_nanos() / 50);
                     }
@@ -182,6 +210,10 @@ fn main() -> Result<(), String> {
                 for mut samples in times.into_iter().filter(|s| !s.is_empty()) {
                     samples.sort_unstable();
                     print!("{}\t", samples[samples.len() / 2]);
+                }
+                if shared {
+                    assert_eq!(trace.len(), n);
+                    print!("{}\t", serde_json::to_string(&trace).unwrap());
                 }
                 let Some(law) = law else {
                     println!("none\t-\t-");

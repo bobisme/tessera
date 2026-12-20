@@ -1,0 +1,7 @@
+# Shared interpolation and adaptive validation
+
+Freeze the [solver](../../src/indexed/laws/factor/shared.rs), [runner](../../examples/factor_trial.rs) and protocol before one unsigned 64-bit seed using the unchanged [routing generator](../routing/draw.py). Replay the [previous draw](../routing/first.txt) and report overlap with the new one. Keep every duplicate, failed proof and wrong conjecture.
+
+Compare original prepared family order (`fallback`), learned ordering with singleton (`both`), original order with a common interpolation grid (`shared`), and two methods that collect all fits of equal size before validation (`fixed`, `adaptive`). The latter two require at least two validation answers and a unique surviving polynomial in that tier. Fixed uses pool order. Adaptive minimizes squared bucket counts on competing predictions. Record every distinct query and report how often fixed and adaptive traces differ. No family labels at search time.
+
+Use the same eight factors and general fallback, training corpus, CPU 8, 11 batches of 50 searches, budgets 11/16/24 and original source, Lean and execution gates as the [routing trial](../routing/protocol.md). Report observation totals, solves and median search time at 24, with setup separate. Verify both original arms against the corrected routing replay inputs. Compare first and second halves, the latter with a forced zero singleton. This tests known families and their general fallback.
