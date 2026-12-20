@@ -2,7 +2,20 @@
 use std::{
     collections::BTreeMap, env, fs, hint::black_box, path::Path, process::Command, time::Instant,
 };
-use tessera::indexed::{Factor, LawBook, Program};
+use tessera::indexed::{Factor, FactorIndex, LawBook, Program};
+
+fn prepare<'a>(name: &str, factors: &[&'a Factor]) -> Result<FactorIndex<'a>, String> {
+    let mut times = vec![];
+    for _ in 0..11 {
+        let start = Instant::now();
+        let index = FactorIndex::new(factors, 6)?;
+        times.push(start.elapsed().as_nanos());
+        black_box(index);
+    }
+    times.sort_unstable();
+    eprintln!("{name} preparation {} ns", times[5]);
+    FactorIndex::new(factors, 6)
+}
 
 fn mixed(extra: &[usize]) -> Result<Vec<Factor>, String> {
     let mut shapes = Vec::new();
@@ -56,7 +69,8 @@ fn main() -> Result<(), String> {
     );
     eprintln!("A {:?} B {:?}", fa.coefficients(), fb.coefficients());
     let (pa, pb) = (a.pairs(), b.pairs());
-    let groups = args.get(3).is_some_and(|s| s == "groups");
+    let prepared = args.get(3).is_some_and(|s| s == "prepared");
+    let groups = prepared || args.get(3).is_some_and(|s| s == "groups");
     let mut arms: BTreeMap<&str, Vec<&Factor>> = BTreeMap::new();
     let (base, control, added);
     if groups {
@@ -69,20 +83,31 @@ fn main() -> Result<(), String> {
         arms.insert("first", added.iter().take(1).collect());
         arms.insert("fallback", added.iter().chain([&unit]).collect());
     }
-    let names = if groups {
+    let indexes = if prepared {
+        Some([
+            prepare("unit", &[&unit])?,
+            prepare("fallback", &arms["fallback"])?,
+        ])
+    } else {
+        None
+    };
+    let names: &[&str] = if prepared {
+        &["unit", "fallback"]
+    } else if groups {
         &[
             "AB", "unit", "base", "control", "added", "first", "fallback",
         ]
     } else {
         &["pairA", "pairB", "unit", "A", "B", "AB", "BA"]
     };
-    println!("case\tarm\tbudget\tobservations\tsearch_ns\tstatus\tlean_ms\tformula");
+    let extra = if prepared { "\tprepared_ns" } else { "" };
+    println!("case\tarm\tbudget\tobservations\tsearch_ns{extra}\tstatus\tlean_ms\tformula");
     for (id, line) in fs::read_to_string(&args[1]).unwrap().lines().enumerate() {
         let p = Program::parse(line)?;
         let mut seen = BTreeMap::new();
         for budget in [11, 16, 24] {
             for &arm in names {
-                let run = || {
+                let run = |reuse: bool| {
                     if arm.starts_with("pair") {
                         let index = if arm == "pairA" { &pa } else { &pb };
                         let r = index.discover(budget, |xs| p.reference(xs).map(|v| v[0]))?;
@@ -96,19 +121,37 @@ fn main() -> Result<(), String> {
                         "BA" => &[&fb, &fa],
                         _ => arms[arm].as_slice(),
                     };
-                    let r = Factor::discover_any(factors, 6, budget, |xs| {
-                        p.reference(xs).map(|v| v[0])
-                    })?;
+                    let oracle = |xs: &[i64]| p.reference(xs).map(|v| v[0]);
+                    let r = if reuse {
+                        indexes.as_ref().unwrap()[usize::from(arm == "fallback")]
+                            .discover(budget, oracle)?
+                    } else {
+                        Factor::discover_any(factors, 6, budget, oracle)?
+                    };
                     Ok((r.observations, r.fit.as_ref().map(|r| r.law.clone()), r.fit))
                 };
-                let (n, law, fit) = run()?;
-                assert!(n <= budget);
-                let start = Instant::now();
-                for _ in 0..50 {
-                    black_box(run()?);
+                let result = run(false)?;
+                if prepared {
+                    assert_eq!(result, run(true)?);
                 }
-                let ns = start.elapsed().as_nanos() / 50;
-                print!("{}\t{arm}\t{budget}\t{n}\t{ns}\t", id + 1);
+                let (n, law, fit) = result;
+                assert!(n <= budget);
+                let mut times = [vec![], vec![]];
+                for round in 0..if prepared { 11 } else { 1 } {
+                    for j in 0..if prepared { 2 } else { 1 } {
+                        let i = (round + j) % 2;
+                        let start = Instant::now();
+                        for _ in 0..50 {
+                            black_box(run(i == 1)?);
+                        }
+                        times[i].push(start.elapsed().as_nanos() / 50);
+                    }
+                }
+                print!("{}\t{arm}\t{budget}\t{n}\t", id + 1);
+                for mut samples in times.into_iter().filter(|s| !s.is_empty()) {
+                    samples.sort_unstable();
+                    print!("{}\t", samples[samples.len() / 2]);
+                }
                 let Some(law) = law else {
                     println!("none\t-\t-");
                     continue;

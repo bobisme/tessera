@@ -1,0 +1,5 @@
+# Reusing factor interpolation systems
+
+Freeze code and protocol before drawing one unsigned 64-bit seed for the [group generator](../groups/draw.py). Keep overlaps. Replay the previous 24 cases separately. Retain the eight learned factors in their original order followed by the unit fallback. Use a unit-only control, also prepared. Compare each with the same sparse solver rebuilding systems on demand. Both methods must return exactly equal reports at 11, 16 and 24 observations. Check replay counts, decisions and formulas against the original group study. Keep the source, Lean and ordered execution gates.
+
+Use CPU 8 and release mode. Alternate order for 11 rounds, each timing 50 searches. Report median nanoseconds per query and median paired ratios at budget 24, separating the first 18 and final six. Count wins below 0.95 and losses above 1.05 for prepared/rebuilt. Report index setup separately (median of 11 builds), plus amortized cost over the 24 queries. Exclude mining, proof and execution from search timings. No claim of improved execution speed.
