@@ -412,6 +412,35 @@ test identity
 }
 
 #[test]
+fn native_tests_destructure_and_project_checked_products() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "products.tes",
+        "stats(xs) ← ⟨items: (length xs, sum xs)⟩
+test \"products\"
+  result ← stats([1, 2, 3])
+  ⟨items: (count, _)⟩ ← result
+  assert count = 3
+  assert result.items.1 = 6
+  assert result.items = (3, 6)
+",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(root)
+        .args(["test", "products.tes"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn a_work_budget_failure_does_not_spend_the_next_cases_budget() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

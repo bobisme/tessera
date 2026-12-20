@@ -377,7 +377,7 @@ impl Clause {
             Value::Reals(xs) => self.test(xs, 0.0),
             Value::Int(x) => self.test(&[*x], 0),
             Value::Real(x) => self.test(&[*x], 0.0),
-            Value::Counts(_) | Value::Bool(_) | Value::Tuple(_) => {
+            Value::Counts(_) | Value::Bool(_) | Value::Record(_) | Value::Tuple(_) => {
                 unreachable!("unsupported contract target")
             }
         }

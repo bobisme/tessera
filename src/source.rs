@@ -314,13 +314,21 @@ impl Scanner<'_> {
             }
         } else {
             digits(self, |c| c.is_ascii_digit());
-            if self.peek() == Some('.')
+            // A number after a projection dot is a tuple position. The
+            // next dot starts another projection, as in `pair.0.1`.
+            let projection = self
+                .out
+                .tokens
+                .last()
+                .is_some_and(|t| &self.text[t.span.clone()] == ".");
+            if !projection
+                && self.peek() == Some('.')
                 && self.peek2().is_some_and(|c| c.is_ascii_digit() || c == '_')
             {
                 self.bump();
                 digits(self, |c| c.is_ascii_digit());
             }
-            if matches!(self.peek(), Some('e' | 'E')) {
+            if !projection && matches!(self.peek(), Some('e' | 'E')) {
                 self.bump();
                 if matches!(self.peek(), Some('+' | '-')) {
                     self.bump();

@@ -25,6 +25,14 @@ impl Graph {
     pub fn pair_request(&self, other: &Graph) -> Result<String, String> {
         self.preserve(other)?;
         other.preserve(self)?;
+        // The Lean graph model sees flattened leaves. Empty members and the
+        // distinction between a scalar and a single-field record disappear.
+        if !self
+            .result_layout()
+            .matches(&other.result_layout(), &mut |_, _| true)
+        {
+            return Err("result product layouts differ".into());
+        }
         self.pair_budget()?;
         other.pair_budget()?;
         let mut data = self.graph_data();

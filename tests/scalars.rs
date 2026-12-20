@@ -44,6 +44,28 @@ fn build(dir: &Path, source: &str) -> (std::path::PathBuf, std::path::PathBuf) {
 }
 
 #[test]
+fn scalar_conversions_and_products_share_checked_execution() {
+    let source = "f : Int → (Byte, ⟨ok: Bool ∥ unit: Unit⟩)
+f(x) ←
+  p ← (toByte(x), ⟨ok: x = 7 ∥ unit: ()⟩)
+  (value, rest) ← p
+  (value, rest)";
+    let dir = tempfile::tempdir().unwrap();
+    let (file, kernel) = build(dir.path(), source);
+    let expected = "⟨result: (7, ⟨ok: true ∥ unit: ()⟩)⟩";
+    for cmd in [
+        tessera().arg("run").arg(&file).arg("-"),
+        &mut Command::new(kernel),
+    ] {
+        let out = run(cmd, "7");
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), expected);
+        let failure = run(cmd, "256");
+        assert!(!failure.status.success());
+    }
+}
+
+#[test]
 fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
     let program = Program::parse("f : Int → Byte\nf(x) ← toByte(quotient(x, 2))").unwrap();
     let plan = program.primitive_plan();

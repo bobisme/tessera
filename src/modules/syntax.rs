@@ -16,7 +16,7 @@ pub fn has_interface(text: &str) -> bool {
     for t in scan.tokens {
         let value = &text[t.span];
         let first = prev.is_none_or(|(line, _)| line != t.line);
-        if first && matches!(value, "pub" | "use" | "spec" | "←")
+        if first && matches!(value, "pub" | "use" | "spec" | "type" | "←")
             || !first
                 && matches!(
                     (prev.map(|(_, s)| s), value),
@@ -71,7 +71,7 @@ pub struct ImportedName {
     pub alias: Option<Fragment>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Definition {
     pub public: bool,
     pub name: Fragment,
@@ -83,6 +83,8 @@ pub struct Definition {
     pub clauses: Vec<Fragment>,
     pub arrow: Fragment,
     pub body: Vec<Fragment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub type_alias: Option<Fragment>,
 }
 
 impl Definition {
@@ -351,6 +353,7 @@ fn definition(
         clauses,
         arrow,
         body,
+        type_alias: None,
     })
 }
 
@@ -478,6 +481,30 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
         let start = i;
         while i < lines.len() && lines[i].column > 0 {
             i += 1;
+        }
+        if head.keyword("type") {
+            let name = head.name()?;
+            let arrow = head
+                .token("←")
+                .ok_or_else(|| head.error("expected '←' after the structural alias name"))?;
+            let alias = head.finish();
+            if alias.text.is_empty() || i > start {
+                return Err(head.error("expected a single-line structural alias body"));
+            }
+            crate::products::parse_type(&alias.text).map_err(|e| head.error(&e))?;
+            module.definitions.push(Definition {
+                public,
+                name,
+                parameters: None,
+                docs: std::mem::take(&mut docs),
+                signature: vec![],
+                spec: None,
+                clauses: vec![],
+                arrow,
+                body: vec![],
+                type_alias: Some(alias),
+            });
+            continue;
         }
         module.definitions.push(definition(
             head,

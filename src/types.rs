@@ -1,6 +1,7 @@
 //! Refine the same SSA slots used by the reference and native evaluators.
 //! Shapes describe successful results. Unresolved obligations stay dynamic.
 use super::*;
+use crate::products::Layout;
 use composite::stages::Stage;
 use std::fmt::Write;
 
@@ -209,34 +210,35 @@ struct Report {
 }
 impl Report {
     fn result(&self, g: &Graph) -> String {
-        if let [(name, id)] = g.outputs.as_slice()
-            && name == "result"
-        {
-            return self.slots[*id].label();
-        }
-        format!(
-            "⟨{}⟩",
-            g.outputs
-                .iter()
-                .map(|(k, id)| format!("{k}: {}", self.slots[*id].label()))
-                .collect::<Vec<_>>()
-                .join(" ∥ ")
-        )
+        g.result_layout().label(&|id| self.slots[*id].label())
     }
+
+    fn accepts_dims(
+        &self,
+        actual: &Layout<usize>,
+        expected: &Layout<&str>,
+        mut dims: Option<(&mut std::collections::BTreeMap<String, Dim>, bool)>,
+    ) -> bool {
+        actual.matches(expected, &mut |slot, ty| {
+            let actual = &self.slots[*slot];
+            if let Some((dims, bind)) = &mut dims
+                && let [kind @ "Vec", el, name] =
+                    ty.split_whitespace().collect::<Vec<_>>().as_slice()
+                && crate::source::identifier(name)
+                && let Some(dim) = &actual.size
+                && actual.accepts(&format!("{kind} {el} _"))
+            {
+                if *bind {
+                    return dims.entry((*name).into()).or_insert_with(|| dim.clone()) == dim;
+                }
+                return dims.get(*name) == Some(dim);
+            }
+            actual.accepts(ty)
+        })
+    }
+
     fn check(&self, g: &Graph, expected: &str) -> Result<(), String> {
-        let ok = if let Some(fields) = expected.strip_prefix('⟨').and_then(|s| s.strip_suffix('⟩'))
-        {
-            let fields = fields.split('∥').collect::<Vec<_>>();
-            fields.len() == g.outputs.len()
-                && fields.iter().zip(&g.outputs).all(|(field, (name, id))| {
-                    field
-                        .split_once(':')
-                        .is_some_and(|(k, t)| k.trim() == name && self.slots[*id].accepts(t.trim()))
-                })
-        } else {
-            matches!(g.outputs.as_slice(),[(name,id)] if name=="result" && self.slots[*id].accepts(expected))
-        };
-        if ok {
+        if self.accepts_dims(&g.result_layout(), &products::parse_type(expected)?, None) {
             Ok(())
         } else {
             Err(format!("expected {expected}, inferred {}", self.result(g)))
@@ -249,25 +251,54 @@ pub(crate) fn check_vector_result(g: &Graph, expected: &str) -> Result<(), Strin
 }
 
 /// Each wildcard here denotes a fresh length for this particular call.
+pub(crate) struct ModuleSignature {
+    pub origin: String,
+    pub input: String,
+    pub result: Option<String>,
+}
+
 pub(crate) fn check_module_inputs(
     g: &Graph,
     input: Input,
     calls: &[parser::ModuleCall],
-    expected: &std::collections::BTreeMap<&str, (String, String)>,
+    expected: &std::collections::BTreeMap<&str, ModuleSignature>,
 ) -> Result<(), String> {
     let report = infer(g, input)?;
     for parser::ModuleCall {
         name,
-        input: slot,
+        input: actual,
+        output,
         line,
     } in calls
     {
-        if let Some((origin, ty)) = expected.get(name.as_str()) {
-            let actual = &report.slots[*slot];
-            if !actual.accepts(ty) {
+        if let Some(ModuleSignature {
+            origin,
+            input,
+            result,
+        }) = expected.get(name.as_str())
+        {
+            let mut dims = std::collections::BTreeMap::new();
+            let label = |id: &usize| report.slots[*id].label();
+            if !report.accepts_dims(
+                actual,
+                &products::parse_type(input)?,
+                Some((&mut dims, true)),
+            ) {
                 return Err(format!(
-                    "line {line}: {origin} expects {ty}, inferred {}",
-                    actual.label()
+                    "line {line}: {origin} expects {input}, inferred {}",
+                    actual.label(&label)
+                ));
+            }
+            if let Some(result) = result
+                && !report.accepts_dims(
+                    output,
+                    &products::parse_type(result)?,
+                    Some((&mut dims, false)),
+                )
+            {
+                return Err(format!(
+                    "line {line}: {origin} declares result {result}, inferred {}",
+                    output.label(&label)
                 ));
             }
         }

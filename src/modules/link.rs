@@ -280,7 +280,12 @@ impl Project {
         self.files[&self.workspace.entry]
             .bindings
             .values()
-            .filter(|b| b.public && b.target.definition.is_some())
+            .filter(|b| {
+                b.public
+                    && self
+                        .definition(&b.target)
+                        .is_some_and(|d| d.type_alias.is_none())
+            })
             .map(|b| b.target.clone())
             .collect()
     }
@@ -341,7 +346,12 @@ impl Project {
         } else {
             defs.iter()
                 .find(|d| d.name.text == "main")
-                .or_else(|| root.version.is_none().then(|| defs.last()).flatten())
+                .or_else(|| {
+                    root.version
+                        .is_none()
+                        .then(|| defs.iter().rfind(|d| d.type_alias.is_none()))
+                        .flatten()
+                })
                 .ok_or_else(|| format!("{}: missing main definition", entry.display()))?
         };
         self.link_definition_with_failure(entry, main)
@@ -361,6 +371,14 @@ impl Project {
         entry: &std::path::Path,
         main: &Definition,
     ) -> Result<Linked, ExecutionFailure> {
+        if main.type_alias.is_some() {
+            return Err(format!(
+                "{}: {} is a type alias, not an executable definition",
+                entry.display(),
+                main.name.text
+            )
+            .into());
+        }
         let start = Target {
             module: entry.to_owned(),
             definition: Some(main.name.text.clone()),
@@ -385,7 +403,7 @@ impl Project {
                 return Err(failure);
             }
         }
-        Ok(self.lower(start, main, reachable, true)?)
+        Ok(self.lower(start, reachable, true)?)
     }
 
     pub fn reachable(&self, start: &Target) -> BTreeSet<Target> {
@@ -409,11 +427,23 @@ impl Project {
     fn lower(
         &self,
         start: Target,
-        main: &Definition,
         mut reachable: BTreeSet<Target>,
         check_helpers: bool,
     ) -> Result<Linked, String> {
         let entry = start.module.clone();
+        let signatures = reachable
+            .iter()
+            .map(|target| {
+                let def = self
+                    .definition(target)
+                    .ok_or("missing resolved definition")?;
+                Ok((
+                    target.clone(),
+                    self.with_expanded_signature(&target.module, def)?,
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>, String>>()?;
+        let main = &signatures[&start];
         let vector = main.vector_signature()?.is_some();
         let array_signature = !main.signature.is_empty() && !vector;
         let scalar_signature = crate::composite::scalars::signature(
@@ -425,9 +455,7 @@ impl Project {
                 .trim_start_matches(':'),
         );
         for target in reachable.iter() {
-            let def = self
-                .definition(target)
-                .ok_or("missing resolved definition")?;
+            let def = &signatures[target];
             let loc = || {
                 format!(
                     "{}:{}: {}",
@@ -436,9 +464,17 @@ impl Project {
                     def.name.text
                 )
             };
+            let product_input = def.product_input()?;
+            if product_input && target == &start {
+                return Err(format!(
+                    "{}: product parameters require a call within a checked integer-vector entry",
+                    loc()
+                ));
+            }
             if !def.signature.is_empty()
                 && def.vector_signature()?.is_none()
-                && ((target != &start && def.integer_vector()?.is_none()) || def.spec.is_some())
+                && ((target != &start && !product_input && def.integer_vector()?.is_none())
+                    || def.spec.is_some())
             {
                 return Err(format!(
                     "{}: execution of module signatures and contracts is not supported yet",
@@ -490,7 +526,7 @@ impl Project {
             helpers: ids
                 .iter()
                 .map(|(t, id)| {
-                    let def = self.definition(t).unwrap();
+                    let def = &signatures[t];
                     (
                         id.clone(),
                         format!(
@@ -524,7 +560,7 @@ impl Project {
             );
         }
         for target in &order {
-            let def = self.definition(target).unwrap();
+            let def = &signatures[target];
             let helper = (Some(target) != order.last()).then(|| ids[target].as_str());
             let clauses = def
                 .predicates(helper)
@@ -538,7 +574,7 @@ impl Project {
         }
         for target in &order {
             let file = &target.module;
-            let def = self.definition(target).unwrap();
+            let def = &signatures[target];
             let params = def
                 .parameters
                 .as_ref()
@@ -561,7 +597,7 @@ impl Project {
         let typed_helpers: Vec<_> = order
             .iter()
             .take(order.len() - 1)
-            .filter(|t| !self.definition(t).unwrap().signature.is_empty())
+            .filter(|t| !signatures[*t].signature.is_empty())
             .collect();
         if vector || !typed_helpers.is_empty() {
             if crate::composite::arrays::recognized(&out.source) {
@@ -587,24 +623,33 @@ impl Project {
                 .map_err(|e| format!("{}:{}: {e}", entry.display(), main.name.line + 1))?;
             let mut inputs = BTreeMap::new();
             for t in typed_helpers {
-                let def = self.definition(t).unwrap();
+                let def = &signatures[t];
                 // Check each declaration on an arbitrary vector, not just its
                 // specialization at this call site.
-                if check_helpers {
-                    self.lower(t.clone(), def, self.reachable(t), false)?;
+                let product = def.product_input()?;
+                if check_helpers && !product {
+                    self.lower(t.clone(), self.reachable(t), false)?;
                 }
-                let sig = def.integer_vector()?.ok_or("missing vector signature")?;
+                let (input, result) = if product {
+                    let (input, result) =
+                        def.signature_parts().ok_or("missing product signature")?;
+                    (input, Some(result))
+                } else {
+                    let sig = def.integer_vector()?.ok_or("missing vector signature")?;
+                    (sig.input, None)
+                };
                 inputs.insert(
                     ids[t].as_str(),
-                    (
-                        format!(
+                    crate::types::ModuleSignature {
+                        origin: format!(
                             "{}:{}: {}",
                             t.module.display(),
                             def.name.line + 1,
                             def.name.text
                         ),
-                        sig.input,
-                    ),
+                        input,
+                        result,
+                    },
                 );
             }
             if !inputs.is_empty() {

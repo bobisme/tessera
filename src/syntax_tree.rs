@@ -26,6 +26,7 @@ pub enum NodeKind {
     Rune,
     Wildcard,
     Group,
+    Tuple,
     List,
     Record,
     Field,
@@ -681,9 +682,21 @@ impl Parser<'_> {
                     let problem = self.error("contract clauses must be inside a 'spec' block");
                     self.recover(problem, line.start, line.end)
                 }
-                _ if self.peek_at(1) == "←" && self.tokens[line.start].kind == Kind::Name => {
-                    let name = self.take(NodeKind::Name);
-                    let arrow = self.leaf();
+                _ if self.binding_head() => {
+                    let pattern = match self.pattern(0) {
+                        Ok(pattern) => pattern,
+                        Err(problem) => {
+                            statements.push(self.recover(problem, line.start, line.end));
+                            continue;
+                        }
+                    };
+                    let arrow = match self.expect("←") {
+                        Ok(arrow) => arrow,
+                        Err(problem) => {
+                            statements.push(self.recover(problem, line.start, line.end));
+                            continue;
+                        }
+                    };
                     let value = if self.pos == self.end
                         && let Some(next) = lines.get(*index).filter(|l| l.indent > indent)
                     {
@@ -691,7 +704,7 @@ impl Parser<'_> {
                     } else {
                         self.statement_expr(lines, index, indent)
                     };
-                    self.branch(NodeKind::Binding, vec![name, arrow, value])
+                    self.branch(NodeKind::Binding, vec![pattern, arrow, value])
                 }
                 _ => self.statement_expr(lines, index, indent),
             };
@@ -744,6 +757,29 @@ impl Parser<'_> {
 const MAX_DEPTH: usize = 96;
 
 impl Parser<'_> {
+    fn binding_head(&self) -> bool {
+        let mut depth = 0usize;
+        for i in self.pos..self.end {
+            match self.word(i) {
+                "(" | "⟨" => depth += 1,
+                ")" | "⟩" => depth = depth.saturating_sub(1),
+                "←" if depth == 0 => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn pattern(&mut self, depth: usize) -> Parsed {
+        self.check_depth(depth)?;
+        match self.peek() {
+            "(" => self.parenthesized(|p| p.pattern(depth + 1)),
+            "⟨" => self.record(|p| p.pattern(depth + 1)),
+            "_" => Ok(self.take(NodeKind::Wildcard)),
+            _ => self.name(),
+        }
+    }
+
     fn check_depth(&self, depth: usize) -> Result<(), Problem> {
         if depth >= MAX_DEPTH {
             Err(self.error("syntax nesting is too deep"))
@@ -770,22 +806,25 @@ impl Parser<'_> {
         Ok(self.branch(kind, children))
     }
 
-    fn record(&mut self, typed: bool, depth: usize) -> Parsed {
+    fn parenthesized(&mut self, mut item: impl FnMut(&mut Self) -> Parsed) -> Parsed {
+        let node = self.delimited(NodeKind::Tuple, |p| item(p))?;
+        let children = &self.tree.nodes[node].children;
+        if children.len() == 3 {
+            self.tree.nodes[node].kind = NodeKind::Group;
+        }
+        Ok(node)
+    }
+
+    fn record(&mut self, mut item: impl FnMut(&mut Self) -> Parsed) -> Parsed {
         let mut children = vec![self.expect("⟨")?];
         while self.peek() != "⟩" {
             let label = self.name()?;
             let colon = self.expect(":")?;
-            let value = if typed {
-                self.ty(0, depth)?
-            } else {
-                self.expr(0, depth)?
-            };
+            let value = item(self)?;
             children.push(self.branch(NodeKind::Field, vec![label, colon, value]));
             if self.peek() == "∥" {
                 children.push(self.leaf());
-            } else if self.peek_at(1) != ":"
-                || self.tokens[self.pos].line == self.token_end_line(self.pos - 1)
-            {
+            } else if self.peek_at(1) != ":" {
                 break;
             }
         }
@@ -828,8 +867,8 @@ impl Parser<'_> {
 
     fn type_atom(&mut self, depth: usize) -> Parsed {
         match self.peek() {
-            "(" => self.delimited(NodeKind::Group, |p| p.ty(0, depth + 1)),
-            "⟨" => self.record(true, depth + 1),
+            "(" => self.parenthesized(|p| p.ty(0, depth + 1)),
+            "⟨" => self.record(|p| p.ty(0, depth + 1)),
             "[" => self.delimited(NodeKind::List, |p| p.type_bound(depth + 1)),
             "_" => Ok(self.take(NodeKind::Wildcard)),
             "-" => {
@@ -964,10 +1003,10 @@ impl Parser<'_> {
 
     fn postfixed(&mut self, depth: usize) -> Parsed {
         let mut value = match self.peek() {
-            "(" => self.delimited(NodeKind::Group, |p| p.expr(0, depth + 1))?,
+            "(" => self.parenthesized(|p| p.expr(0, depth + 1))?,
             "[" => self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?,
             "⟨" => {
-                let record = self.record(false, depth + 1)?;
+                let record = self.record(|p| p.expr(0, depth + 1))?;
                 if glyph(self.peek()) {
                     self.glyphs(vec![record])?
                 } else {
@@ -981,7 +1020,11 @@ impl Parser<'_> {
             value = match self.peek() {
                 "." => {
                     let dot = self.leaf();
-                    let field = self.name()?;
+                    let field = if self.peek_kind() == Some(Kind::Number) {
+                        self.take(NodeKind::Number)
+                    } else {
+                        self.name()?
+                    };
                     self.branch(NodeKind::Access, vec![value, dot, field])
                 }
                 "[" => {

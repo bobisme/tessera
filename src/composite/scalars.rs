@@ -212,6 +212,8 @@ pub(super) struct Plan {
     slots: Vec<Kind>,
     steps: Vec<Step>,
     outputs: Vec<(String, usize)>,
+    result_layout: crate::products::Layout<usize>,
+    structured: bool,
     signature: Option<SourceSpan>,
 }
 
@@ -351,37 +353,50 @@ impl Plan {
             );
         }
         let ret = ret.trim();
-        let fields = if let Some(record) = ret.strip_prefix('⟨').and_then(|s| s.strip_suffix('⟩'))
-        {
-            record
-                .split('∥')
-                .map(|f| f.split_once(':').ok_or("expected field: type"))
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            vec![("result", ret)]
-        };
-        if fields.len() != graph.outputs.len() {
-            return Err(format!("line {line}: wrong scalar output count"));
-        }
-        for ((name, ty), (key, id)) in fields.into_iter().zip(&graph.outputs) {
-            let expected = Kind::parse(ty)
-                .ok_or_else(|| format!("line {line}: expected scalar output type, got {ty}"))?;
-            if expected == Kind::F32 && slots[*id] != Kind::F32 {
-                specialize_f32(*id, &uses, &mut steps, &mut slots)?;
-            }
-            if name.trim() != key || !expected.accepts(slots[*id]) {
-                return Err(format!(
-                    "line {line}: expected {}: {expected}, inferred {key}: {}",
-                    name.trim(),
-                    slots[*id]
+        let layout = graph.result_layout();
+        let expected = crate::products::parse_type_with_unit(ret, true)?;
+        let mut error = None;
+        let mut leaves = graph.outputs.iter();
+        if !layout.matches(&expected, &mut |id, ty| {
+            let field = leaves.next();
+            let Some(expected) = Kind::parse(ty) else {
+                error = Some(format!(
+                    "line {line}: expected scalar output type, got {ty}"
                 ));
+                return false;
+            };
+            if expected == Kind::F32
+                && slots[*id] != Kind::F32
+                && let Err(e) = specialize_f32(*id, &uses, &mut steps, &mut slots)
+            {
+                error = Some(e);
+                return false;
             }
+            let actual = slots[*id];
+            if !expected.accepts(actual) {
+                if graph.output_layout.is_none()
+                    && let Some((key, _)) = field
+                {
+                    error = Some(format!(
+                        "line {line}: expected {key}: {expected}, inferred {key}: {actual}"
+                    ));
+                }
+                return false;
+            }
+            true
+        }) {
+            return Err(error.unwrap_or_else(|| {
+                let inferred = layout.label(&|id| slots[*id].to_string());
+                format!("line {line}: expected {ret}, inferred {inferred}")
+            }));
         }
         let plan = Self {
             inputs,
             slots,
             steps,
             outputs: graph.outputs.clone(),
+            result_layout: layout,
+            structured: graph.output_layout.is_some(),
             signature: graph.span(line),
         };
         Ok((graph, plan))
@@ -401,17 +416,7 @@ impl Plan {
                 .collect::<Vec<_>>()
                 .join(" × ")
         };
-        let outputs = match self.outputs.as_slice() {
-            [(key, id)] if key == "result" => self.slots[*id].to_string(),
-            fields => format!(
-                "⟨{}⟩",
-                fields
-                    .iter()
-                    .map(|(k, id)| format!("{k}: {}", self.slots[*id]))
-                    .collect::<Vec<_>>()
-                    .join(" ∥ ")
-            ),
-        };
+        let outputs = self.result_layout.label(&|id| self.slots[*id].to_string());
         let mut text = format!("{inputs} → {outputs}");
         for (i, kind) in self
             .slots
@@ -477,13 +482,11 @@ impl Plan {
             }
             values.push(scalar);
         }
-        let fields = self
-            .outputs
-            .iter()
-            .map(|(key, id)| format!("{key}: {}", values[*id]))
-            .collect::<Vec<_>>()
-            .join(", ");
-        write!(output, "⟨{fields}⟩").unwrap();
+        output.push_str(&crate::products::render_outputs(
+            &self.outputs,
+            self.structured.then_some(&self.result_layout),
+            |id| values[*id].to_string(),
+        ));
         Ok((output, warnings))
     }
 
@@ -524,18 +527,12 @@ impl Plan {
             };
             writeln!(code, "let v{} = {expr};", i + 1).unwrap();
         }
-        let fields = self
-            .outputs
-            .iter()
-            .map(|(key, id)| format!("{key}: {{v{id}}}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        writeln!(
-            code,
-            "Ok((format!({:?}), warnings))\n}}\n}}",
-            format!("⟨{fields}⟩")
-        )
-        .unwrap();
+        let fields = crate::products::render_outputs(
+            &self.outputs,
+            self.structured.then_some(&self.result_layout),
+            |id| format!("{{v{id}}}"),
+        );
+        writeln!(code, "Ok((format!({:?}), warnings))\n}}\n}}", fields).unwrap();
         code.push_str(
             r#"
 pub use scalar::kernel_with_warnings;

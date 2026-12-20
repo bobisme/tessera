@@ -25,6 +25,7 @@ pub mod names;
 mod numeric;
 mod parser;
 mod plan;
+mod products;
 mod quantile;
 pub mod source;
 pub mod syntax_tree;
@@ -77,7 +78,8 @@ enum Ty {
     Tuple,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(untagged)]
 pub enum Value {
     Vector(Vec<i64>),
     Counts(Vec<(i64, usize)>),
@@ -85,7 +87,15 @@ pub enum Value {
     Real(f64),
     Reals(Vec<f64>),
     Bool(bool),
-    Tuple(Arc<[Value]>),
+    Record(Vec<(String, Value)>),
+    Tuple(#[serde(serialize_with = "serialize_tuple")] Arc<[Value]>),
+}
+
+fn serialize_tuple<S: serde::Serializer>(
+    values: &[Value],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(values, serializer)
 }
 
 impl fmt::Display for Value {
@@ -97,7 +107,19 @@ impl fmt::Display for Value {
             Self::Real(n) => write!(f, "{n}"),
             Self::Reals(xs) => write!(f, "{xs:?}"),
             Self::Bool(value) => write!(f, "{value}"),
-            Self::Tuple(values) => write!(f, "{values:?}"),
+            Self::Record(fields) => {
+                write!(f, "⟨")?;
+                for (i, (name, value)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, " ∥ ")?;
+                    }
+                    write!(f, "{name}: {value}")?;
+                }
+                write!(f, "⟩")
+            }
+            Self::Tuple(values) => {
+                f.write_str(&products::tuple(values.iter().map(ToString::to_string)))
+            }
         }
     }
 }
@@ -306,6 +328,9 @@ pub struct Graph {
     // %0 is the input. Each node reads a previously computed slot.
     nodes: Vec<Node>,
     outputs: Vec<(String, usize)>,
+    // Present for non-flat results; outputs still register every leaf use.
+    output_layout: Option<products::Layout<usize>>,
+    record_result: bool,
     // Source names and the slots they denote: (name, one-based line of the
     // declaration, slot). A helper inlined at several calls has several.
     names: Vec<(String, usize, usize)>,
@@ -342,6 +367,25 @@ impl fmt::Display for RunOutput {
 }
 
 impl Graph {
+    fn result_layout(&self) -> products::Layout<usize> {
+        use products::Layout;
+        if let Some(layout) = &self.output_layout {
+            return layout.clone();
+        }
+        if !self.record_result
+            && let [(name, id)] = self.outputs.as_slice()
+            && name == "result"
+        {
+            return Layout::Leaf(*id);
+        }
+        Layout::Record(
+            self.outputs
+                .iter()
+                .map(|(name, slot)| (name.clone(), Layout::Leaf(*slot)))
+                .collect(),
+        )
+    }
+
     /// Share only identical slots with unchanged dependencies. Contracts and
     /// proof eligibility always belong to the newly parsed revision.
     pub fn share_unchanged(&mut self, old: &Graph) -> usize {
@@ -408,6 +452,7 @@ impl Graph {
                     Value::Reals(xs) => format!("Real[{}]", xs.len()),
                     Value::Bool(_) => "Bool".into(),
                     Value::Tuple(xs) => format!("Tuple[{}]", xs.len()),
+                    Value::Record(_) => unreachable!("slots hold product leaves"),
                 };
                 trace.push(TraceRow {
                     expression: expr,
@@ -421,14 +466,24 @@ impl Graph {
                 });
             }
         }
-        let fields = self
-            .outputs
-            .iter()
-            .map(|(name, id)| (name.clone(), encode(&values[*id])))
-            .collect::<Vec<_>>();
+        let fields = self.encode_fields(&values, encode);
         Ok(RunOutput { trace, fields })
     }
 
+    fn encode_fields<T>(&self, slots: &[Value], encode: impl Fn(&Value) -> T) -> Vec<(String, T)> {
+        match &self.output_layout {
+            Some(products::Layout::Record(fields)) => fields
+                .iter()
+                .map(|(name, layout)| (name.clone(), encode(&layout.value(slots))))
+                .collect(),
+            Some(layout) => vec![("result".into(), encode(&layout.value(slots)))],
+            None => self
+                .outputs
+                .iter()
+                .map(|(name, id)| (name.clone(), encode(&slots[*id])))
+                .collect(),
+        }
+    }
     fn ty(&self, source: usize) -> Ty {
         if source == 0 {
             Ty::Vector

@@ -42,14 +42,22 @@ impl Graph {
         scopes: BTreeMap<&str, Vec<(usize, String)>>,
         mut sites: Vec<Call<'_>>,
     ) -> Result<(), String> {
+        let slots = |site: &Call<'_>| {
+            site.input
+                .leaf()
+                .copied()
+                .zip(site.output.leaf().copied())
+                .ok_or_else(|| format!("helper {}: contracts require a vector pipeline", site.name))
+        };
         let mut validated = BTreeMap::new();
         for (name, lines) in scopes {
             let site = sites
                 .iter()
                 .find(|s| s.name == name)
                 .ok_or_else(|| format!("no call to contracted helper {name}"))?;
+            let (input, output) = slots(site)?;
             let ops = self
-                .pipeline_ops(site.input, site.output, site.start, site.end)
+                .pipeline_ops(input, output, site.start, site.end)
                 .map_err(|e| format!("helper {name}: {e}"))?;
             let mut helper = Graph::default();
             let mut slot = 0;
@@ -75,7 +83,8 @@ impl Graph {
             let Some((ops, helper)) = validated.get(site.name) else {
                 continue;
             };
-            if self.pipeline_ops(site.input, site.output, site.start, site.end)? != *ops {
+            let (input, output) = slots(&site)?;
+            if self.pipeline_ops(input, output, site.start, site.end)? != *ops {
                 return Err(format!("inconsistent expansion of helper {}", site.name));
             }
             while cursor < site.start {
@@ -85,11 +94,11 @@ impl Graph {
             if let Some(req) = helper
                 .contracts
                 .iter()
-                .find(|c| c.output.is_none() && !state.establishes(site.input, c.predicate))
+                .find(|c| c.output.is_none() && !state.establishes(input, c.predicate))
             {
                 return Err(format!(
                     "helper {}: cannot establish {} for %{}",
-                    site.name, req.text, site.input
+                    site.name, req.text, input
                 ));
             }
         }

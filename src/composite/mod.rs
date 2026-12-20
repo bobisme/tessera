@@ -200,13 +200,11 @@ impl Program {
         self.graph.run(xs.to_vec(), true)
     }
     fn render(&self, slots: &[Value]) -> String {
-        let fields = self
-            .graph
-            .outputs
-            .iter()
-            .map(|(name, id)| format!("{name}: {}", slots[*id]))
-            .collect::<Vec<_>>();
-        format!("⟨{}⟩", fields.join(", "))
+        crate::products::render_outputs(
+            &self.graph.outputs,
+            self.graph.output_layout.as_ref(),
+            |id| slots[*id].to_string(),
+        )
     }
     pub fn run(&self, xs: &[i64]) -> Result<String, String> {
         self.evaluate(xs, None)
@@ -346,6 +344,12 @@ impl Program {
             return self.run_dims_with_failure(xs, "", false);
         }
         self.check_input(xs)?;
+        if self.graph.output_layout.is_some() {
+            return self
+                .graph
+                .run_with_failure(xs.to_vec(), false, ToString::to_string)
+                .map(|output| output.to_string());
+        }
         if let Some(out) = self.window_kernel(xs) {
             return Ok(self.render_linear(out));
         }

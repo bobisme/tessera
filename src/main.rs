@@ -66,7 +66,7 @@ fn check_sources(
                 .version
                 .is_none()
             {
-                defs.last()
+                defs.iter().rfind(|d| d.type_alias.is_none())
             } else {
                 None
             }
@@ -75,6 +75,18 @@ fn check_sources(
             let label = format!("{}:{}", source.display(), def.name.text);
             let selected =
                 source == &project.workspace.entry && entry.is_some_and(|d| d.name == def.name);
+            if project.expanded_alias(source, def)?.is_some() {
+                continue;
+            }
+            if !selected
+                && project
+                    .with_expanded_signature(source, def)?
+                    .product_input()?
+                && !def.is_hole()
+            {
+                println!("{label}: structural parameter types checked at call sites");
+                continue;
+            }
             if def.is_hole() {
                 if def.spec.is_some() {
                     match def
@@ -909,11 +921,18 @@ fn build_native(
 
 fn module_report(args: &[String], requested: Option<&str>) -> Result<String, String> {
     use tessera::modules::Project;
-    let json = match &args[2..] {
-        [] => false,
-        [flag] if flag == "--json" => true,
-        _ => return Err("usage: tessera (modules|exports) PATH [--json]".into()),
-    };
+    let mut json = false;
+    let mut expanded = false;
+    for flag in &args[2..] {
+        match flag.as_str() {
+            "--json" if !json => json = true,
+            "--expanded" if !expanded && args[0] == "exports" => expanded = true,
+            _ => return Err(
+                "usage: tessera modules PATH [--json] | tessera exports PATH [--json] [--expanded]"
+                    .into(),
+            ),
+        }
+    }
     let project = if args[0] == "exports" && requested.is_none() {
         Project::interface(&args[1])?
     } else {
@@ -957,13 +976,35 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
                 )
             })
             .unwrap_or_default();
-        let signature = def
+        let expanded_def = expanded
+            .then(|| project.with_expanded_signature(&target.module, def))
+            .transpose()?;
+        let signature = expanded_def
+            .as_ref()
+            .unwrap_or(def)
             .signature
             .iter()
             .map(|s| s.text.as_str())
             .collect::<Vec<_>>()
             .join(" ");
         lines.extend(def.docs.iter().map(|d| d.text.clone()));
+        if let Some(alias) = &def.type_alias {
+            let expansion = expanded
+                .then(|| project.expanded_alias(&target.module, def))
+                .transpose()?
+                .flatten();
+            let mut row = serde_json::json!({"kind":"type_alias","name":name,"origin":target,"edition":edition,
+                "declaration":def.name,"body":alias,"docs":def.docs});
+            lines.push(format!(
+                "pub type {name} ← {}",
+                expansion.as_deref().unwrap_or(&alias.text)
+            ));
+            if let Some(text) = expansion {
+                row["expanded"] = serde_json::json!(text);
+            }
+            rows.push(row);
+            continue;
+        }
         let suffix = if signature.is_empty() {
             String::new()
         } else {
@@ -977,11 +1018,13 @@ fn module_report(args: &[String], requested: Option<&str>) -> Result<String, Str
         if def.is_hole() {
             lines.push("  ← ?".into());
         }
-        rows.push(
-            serde_json::json!({"kind":"definition","name":name,"origin":target,"edition":edition,
+        let mut row = serde_json::json!({"kind":"definition","name":name,"origin":target,"edition":edition,
             "declaration":def.name,"parameters":def.parameters,"signature":def.signature,
-            "docs":def.docs,"clauses":def.clauses,"hole":def.is_hole()}),
-        );
+            "docs":def.docs,"clauses":def.clauses,"hole":def.is_hole()});
+        if expanded && !signature.is_empty() {
+            row["expanded"] = serde_json::json!(signature);
+        }
+        rows.push(row);
     }
     if json {
         serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())
@@ -1145,7 +1188,7 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );
     let help = format!(
-        "{help}\n       tessera (modules|exports) PATH [--json]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
+        "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
     let help = format!("{help}\n       tessera test [--list] [PATH] [--json]");
     let help = format!(

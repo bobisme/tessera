@@ -730,7 +730,12 @@ fn resolve_in<'a>(
         // Index variables and lambda parameters: (symbol, bracket depth).
         let mut index: Vec<(usize, usize)> = vec![];
         let mut listing = None;
-        let mut pending = None;
+        let mut pending = vec![];
+        let binding = if l > 0 && matches!(first.text, "(" | "⟨") {
+            line.iter().position(|t| t.text == "←").unwrap_or(0)
+        } else {
+            0
+        };
         // Open brackets: (token, whether names inside are references,
         // whether it indexes the value before it).
         let mut brackets: Vec<(&str, bool, bool)> = vec![];
@@ -825,14 +830,14 @@ fn resolve_in<'a>(
                 continue;
             }
             // `x ← …` at the start of a body line declares a binding.
-            if k == from && l > 0 && next == Some("←") {
+            if k < binding || (k == from && l > 0 && next == Some("←")) {
                 let s = declare(symbols, t, Kind::Binding, false);
                 if warnings.is_some()
                     && let Some((start, _)) = arms.last()
                 {
                     nested_scopes.insert(t.span, *start);
                 }
-                pending = Some((t.text, s));
+                pending.push((t.text, s));
                 continue;
             }
             let inside_index = brackets.last().is_some_and(|&(_, _, i)| i);
@@ -859,9 +864,7 @@ fn resolve_in<'a>(
                 free(l, k);
             }
         }
-        if let Some((name, symbol)) = pending {
-            locals.insert(name, symbol);
-        }
+        locals.extend(pending);
         if line.iter().skip(from).any(|t| t.text == "match") {
             matches.push((indent, None));
         }
@@ -918,12 +921,17 @@ pub(crate) fn body_references(
         .iter()
         .flat_map(|part| lex(&part.text, part.line, part.start))
         .collect();
-    let mut signature = signature.iter().flatten().peekable();
-    while let Some(t) = signature.next() {
+    let signature = signature.iter().flatten().collect::<Vec<_>>();
+    for (index, t) in signature.iter().enumerate() {
         if lower(t)
             && !builtin(t.text)
             && !params.contains_key(t.text)
-            && !signature.peek().is_some_and(|next| next.text == ":")
+            && !signature
+                .get(index + 1)
+                .is_some_and(|next| matches!(next.text, ":" | "."))
+            && !index
+                .checked_sub(1)
+                .is_some_and(|prev| signature[prev].text == ".")
         {
             params.insert(t.text, locals.len());
             locals.push(Symbol {

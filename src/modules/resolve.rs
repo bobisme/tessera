@@ -426,7 +426,7 @@ impl Project {
             .collect()
     }
 
-    fn resolve_reference(
+    pub(super) fn resolve_reference(
         &self,
         resolved: &Resolved,
         path: &[Fragment],
@@ -541,8 +541,52 @@ impl Project {
                 resolved.contracts.insert(def.name.text.clone(), refs);
             }
             let mut refs = vec![];
+            if let Some(alias) = &def.type_alias {
+                for path in super::aliases::type_paths(alias) {
+                    if resolved.bindings.contains_key(&path[0].text)
+                        && let Some(reference) = self.resolve_reference(&resolved, &path)?
+                    {
+                        let target = &reference.target;
+                        let declaration = if target.module == resolved.module.file {
+                            resolved
+                                .module
+                                .definitions
+                                .iter()
+                                .find(|d| Some(&d.name.text) == target.definition.as_ref())
+                        } else {
+                            self.definition(target)
+                        };
+                        if declaration.is_none_or(|d| d.type_alias.is_none()) {
+                            return Err(format!(
+                                "{}: '{}' is not a type alias",
+                                location(file, &reference.site),
+                                reference.site.text
+                            ));
+                        }
+                        refs.push(reference);
+                    }
+                }
+            }
             for path in crate::names::body_references(def) {
                 if let Some(mut reference) = self.resolve_reference(&resolved, &path)? {
+                    let target = &reference.target;
+                    if (if target.module == resolved.module.file {
+                        resolved
+                            .module
+                            .definitions
+                            .iter()
+                            .find(|d| Some(&d.name.text) == target.definition.as_ref())
+                    } else {
+                        self.definition(target)
+                    })
+                    .is_some_and(|d| d.type_alias.is_some())
+                    {
+                        return Err(format!(
+                            "{}: '{}' is a type alias, not a value",
+                            location(file, &reference.site),
+                            reference.site.text
+                        ));
+                    }
                     let site = &mut reference.site;
                     let body = def.body.iter().find(|b| b.line == site.line).unwrap();
                     site.text = body.text[site.start - body.start..site.end - body.start].into();

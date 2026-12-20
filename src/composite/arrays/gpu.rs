@@ -84,6 +84,9 @@ fn unsupported(line: usize) -> String {
 }
 impl Plan {
     fn gpu_kernel(&self, tree: bool) -> ResultOf<Kernel> {
+        if self.structured {
+            return Err("structured outputs require --target cpu".into());
+        }
         if !self.inputs[0].real {
             return Err("GPU requires F32 or Real arrays".into());
         }

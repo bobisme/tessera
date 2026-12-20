@@ -371,17 +371,7 @@ impl Engine {
                     _ => return Err(Error::params("expected boolean inspect")),
                 };
                 let out = graph
-                    .run_with_failure(xs, inspect, |field| {
-                        use tessera::Value::*;
-                        match field {
-                            Int(n) => json!(n),
-                            Real(n) => json!(n),
-                            Vector(xs) => json!(xs),
-                            Reals(xs) => json!(xs),
-                            Counts(rows) => json!(rows),
-                            Bool(_) | Tuple(_) => unreachable!("test-only values"),
-                        }
-                    })
+                    .run_with_failure(xs, inspect, |field| json!(field))
                     .map_err(|failure| Error::execution(-32000, failure))?;
                 let trace = out
                     .trace

@@ -602,13 +602,5 @@ pub(crate) fn implementation_claims(
 }
 
 fn witness_value(value: &Value) -> serde_json::Value {
-    match value {
-        Value::Vector(xs) => json!(xs),
-        Value::Counts(xs) => json!(xs),
-        Value::Int(x) => json!(x),
-        Value::Real(x) => json!(x),
-        Value::Reals(xs) => json!(xs),
-        Value::Bool(value) => json!(value),
-        Value::Tuple(values) => json!(values.iter().map(witness_value).collect::<Vec<_>>()),
-    }
+    json!(value)
 }

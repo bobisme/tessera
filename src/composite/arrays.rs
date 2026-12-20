@@ -126,6 +126,8 @@ pub(super) struct Plan {
     steps: Vec<Step>,
     slots: Vec<Shape>,
     outputs: Vec<(String, usize)>,
+    result_layout: crate::products::Layout<usize>,
+    structured: bool,
     signature: Option<crate::SourceSpan>,
 }
 pub(crate) fn recognized(source: &str) -> bool {
@@ -561,48 +563,39 @@ impl Plan {
                 return Err("token IDs are discrete and cannot be differentiated".into());
             }
         }
-        let fields = if let Some(record) = ret
-            .trim()
-            .strip_prefix('⟨')
-            .and_then(|s| s.strip_suffix('⟩'))
-        {
-            record
-                .split('∥')
-                .map(|f| f.split_once(':').ok_or("expected field: type"))
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            vec![("result", ret)]
-        };
-        if fields.len() != outputs.len() {
-            return Err("wrong array output count".into());
-        }
-        for ((name, t), (key, id)) in fields.iter().zip(&outputs) {
-            let annotation = shape(t, true)?;
-            let expected = annotation.shape;
-            let actual = &slots[*id];
-            if name.trim() != key
-                || annotation.real != real
-                || annotation.single != single
-                || expected.len() != actual.len()
-                || expected.iter().zip(actual).any(|(l, r)| l != "_" && l != r)
-            {
-                return Err(format!(
-                    "expected {}: {}, inferred {key}: {}",
-                    name.trim(),
-                    t.trim(),
-                    label(actual).replacen(
-                        "Int",
-                        if single {
-                            "F32"
-                        } else if real {
-                            "Real"
-                        } else {
-                            "Int"
-                        },
-                        1
-                    )
-                ));
+        let result_layout = graph.result_layout();
+        let structured = graph.output_layout.is_some();
+        let expected = crate::products::parse_type(ret)?;
+        let mut invalid = None;
+        if !result_layout.matches(&expected, &mut |id, ty| match shape(ty, true) {
+            Ok(annotation) => {
+                let actual = &slots[*id];
+                annotation.real == real
+                    && annotation.single == single
+                    && annotation.shape.len() == actual.len()
+                    && annotation
+                        .shape
+                        .iter()
+                        .zip(actual)
+                        .all(|(l, r)| l == "_" || l == r)
             }
+            Err(e) => {
+                invalid = Some(e);
+                false
+            }
+        }) {
+            let kind = if single {
+                "F32"
+            } else if real {
+                "Real"
+            } else {
+                "Int"
+            };
+            return Err(invalid.unwrap_or_else(|| {
+                let inferred =
+                    result_layout.label(&|id| label(&slots[*id]).replacen("Int", kind, 1));
+                format!("expected {}, inferred {inferred}", ret.trim())
+            }));
         }
         let signature = graph.span(line);
         Ok((
@@ -612,6 +605,8 @@ impl Plan {
                 steps,
                 slots,
                 outputs,
+                result_layout,
+                structured,
                 signature,
             },
         ))
@@ -677,20 +672,7 @@ impl Plan {
             })
             .collect::<Vec<_>>()
             .join(" × ");
-        let result = if let [(name, id)] = self.outputs.as_slice()
-            && name == "result"
-        {
-            label(&self.slots[*id])
-        } else {
-            format!(
-                "⟨{}⟩",
-                self.outputs
-                    .iter()
-                    .map(|(k, i)| format!("{k}: {}", label(&self.slots[*i])))
-                    .collect::<Vec<_>>()
-                    .join(" ∥ ")
-            )
-        };
+        let result = self.result_layout.label(&|id| label(&self.slots[*id]));
         let mut text = format!("{args} → {result}\n  %0 : {}", label(&self.slots[0]));
         for (i, s) in self.steps.iter().enumerate() {
             let note = match s.op {
@@ -779,12 +761,11 @@ impl Plan {
         trace: bool,
     ) -> Result<String, ExecutionFailure> {
         let (slots, mut out) = self.execute_slots(xs, dims, fast, trace)?;
-        let fields = self
-            .outputs
-            .iter()
-            .map(|(k, i)| format!("{k}: {}", slots[*i]))
-            .collect::<Vec<_>>();
-        write!(out, "⟨{}⟩", fields.join(", ")).unwrap();
+        out.push_str(&crate::products::render_outputs(
+            &self.outputs,
+            self.structured.then_some(&self.result_layout),
+            |i| slots[*i].to_string(),
+        ));
         Ok(out)
     }
     fn execute_slots<T: Element>(
@@ -982,13 +963,12 @@ impl Plan {
             )
             .unwrap();
         }
-        let fields = self
-            .outputs
-            .iter()
-            .map(|(k, id)| format!("{k}: {{v{id}}}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        writeln!(code, "Ok(format!({:?}))}}}}", format!("⟨{fields}⟩")).unwrap();
+        let result = crate::products::render_outputs(
+            &self.outputs,
+            self.structured.then_some(&self.result_layout),
+            |id| format!("{{v{id}}}"),
+        );
+        writeln!(code, "Ok(format!({result:?}))}}}}").unwrap();
         code.push_str(r#"
 use array_runtime::Scalar;
 pub fn kernel(xs:&[Scalar])->Option<String>{array_runtime::run(xs,"").ok()}
@@ -1035,6 +1015,12 @@ impl Program {
     /// Return numeric fields in declaration order, without text formatting.
     pub fn real_outputs(&self, xs: &[f64], dims: &str) -> Result<Vec<RealOutput>, String> {
         let p = self.real_plan()?;
+        if p.structured {
+            return Err(
+                "numeric field adapter requires flat outputs; use run for structured results"
+                    .into(),
+            );
+        }
         let (slots, _) = p
             .execute_slots(xs, dims, true, false)
             .map_err(|e| e.to_string())?;

@@ -92,11 +92,7 @@ pub(crate) fn lower_test(
                 parser.pos += 1;
                 parser.test_near()?
             }
-            _ if parser
-                .tokens
-                .get(parser.pos + 1)
-                .is_some_and(|t| t.0 == "←") =>
-            {
+            _ if parser.binding_head() => {
                 parser.binding()?;
                 Check::Bind
             }
@@ -145,10 +141,10 @@ impl<'a> Parser<'a> {
             || token.starts_with(|c: char| c.is_ascii_digit())
     }
 
-    pub(super) fn test_literal(&mut self) -> Result<usize, String> {
+    pub(super) fn test_literal(&mut self) -> Result<Operand, String> {
         let span = self.token_span(self.pos);
         let node = if self.eat("[") {
-            let slots = self.test_list("]", Self::pipeline)?;
+            let slots = self.test_list("]", |p| p.pipeline()?.slot(span.line))?;
             if slots
                 .iter()
                 .any(|&slot| !matches!(self.graph.ty(slot), Ty::Int | Ty::Real))
@@ -191,8 +187,8 @@ impl<'a> Parser<'a> {
         Ok(value)
     }
 
-    pub(super) fn test_node(&mut self, node: Node, span: SourceSpan) -> Result<usize, String> {
-        self.push_at(0, Op::Test(Box::new(node)), span)
+    pub(super) fn test_node(&mut self, node: Node, span: SourceSpan) -> Result<Operand, String> {
+        self.push_at(Operand::Slot(0), Op::Test(Box::new(node)), span)
     }
 
     pub(super) fn test_callable(&self, name: &str) -> bool {
@@ -203,7 +199,7 @@ impl<'a> Parser<'a> {
         &mut self,
         name: &'a str,
         site: SourceSpan,
-    ) -> Result<usize, String> {
+    ) -> Result<Operand, String> {
         let arguments = if self.eat("(") {
             self.test_list(")", Self::pipeline)?
         } else if let Some(input) = self.implicit {
@@ -242,9 +238,9 @@ impl<'a> Parser<'a> {
     pub(super) fn test_call(
         &mut self,
         name: &'a str,
-        arguments: Vec<usize>,
+        arguments: Vec<Operand>,
         site: SourceSpan,
-    ) -> Result<usize, String> {
+    ) -> Result<Operand, String> {
         let line = site.line;
         let arity = |want| {
             format!(
@@ -272,9 +268,10 @@ impl<'a> Parser<'a> {
         if arguments.len() != count && !implicit {
             return Err(arity(count));
         }
-        let input = arguments.first().copied().unwrap_or(0);
+        let input = arguments.first().copied().unwrap_or(Operand::Slot(0));
         if (meta.typed_vector || !meta.contracts.is_empty())
-            && (arguments.len() != 1 || self.graph.ty(input) != Ty::Vector)
+            && (arguments.len() != 1
+                || !matches!(input, Operand::Slot(slot) if self.graph.ty(slot) == Ty::Vector))
         {
             return Err(format!(
                 "line {line}: contracted or typed function requires one Int vector"
@@ -295,9 +292,9 @@ impl<'a> Parser<'a> {
             .iter()
             .filter(|(_, text)| text.starts_with("requires "))
         {
-            self.test_contract(input, &[], *line, text)?;
+            self.test_contract(input.slot(*line)?, &[], *line, text)?;
         }
-        while self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "←") {
+        while self.binding_head() {
             self.binding()?;
         }
         let output = self.pipeline()?;
@@ -306,7 +303,12 @@ impl<'a> Parser<'a> {
             .iter()
             .filter(|(_, text)| text.starts_with("ensures "))
         {
-            self.test_contract(input, &[("result".into(), output)], *line, text)?;
+            self.test_contract(
+                input.slot(*line)?,
+                &[("result".into(), output.slot(*line)?)],
+                *line,
+                text,
+            )?;
         }
         self.graph.call_span = previous;
         self.active.pop();
@@ -335,6 +337,7 @@ impl<'a> Parser<'a> {
     fn test_assertion(&mut self) -> Result<Check, String> {
         let left = self.pipeline()?;
         let (token, line) = self.current();
+        let left = left.slot(line)?;
         let Some(op) = Comparison::parse(token) else {
             if self.graph.ty(left) != Ty::Bool {
                 return Err(format!(
@@ -344,7 +347,7 @@ impl<'a> Parser<'a> {
             return Ok(Check::Assert(left));
         };
         self.pos += 1;
-        let right = self.pipeline()?;
+        let right = self.pipeline()?.slot(line)?;
         self.test_comparable(left, right, op)?;
         Ok(Check::Compare {
             actual: left,
@@ -403,9 +406,9 @@ impl<'a> Parser<'a> {
     fn test_near(&mut self) -> Result<Check, String> {
         let line = self.current().1;
         self.expect("(")?;
-        let actual = self.pipeline()?;
+        let actual = self.pipeline()?.slot(line)?;
         self.expect(",")?;
-        let expected = self.pipeline()?;
+        let expected = self.pipeline()?.slot(line)?;
         let mut tolerance = || -> Result<f64, String> {
             self.expect(",")?;
             match self.test_number()? {

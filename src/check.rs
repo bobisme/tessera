@@ -96,6 +96,12 @@ impl Graph {
     }
 
     pub fn signature(&self) -> String {
+        if let Some(layout) = &self.output_layout {
+            return format!(
+                "Types: Int[] → {}\n",
+                layout.label(&|id| self.ty(*id).label().into())
+            );
+        }
         let fields = self
             .outputs
             .iter()
@@ -132,13 +138,9 @@ impl Graph {
 
     // Compare typed fields, including their order. A failure is observable, but
     // two failures have no output; source line numbers are not semantic results.
-    fn observe(&self, xs: &[i64]) -> Result<Vec<(&str, Value)>, String> {
+    fn observe(&self, xs: &[i64]) -> Result<Value, String> {
         let slots = self.execute(xs.to_vec(), false)?;
-        let mut fields = Vec::new();
-        for (name, id) in &self.outputs {
-            fields.push((name.as_str(), slots[*id].clone()));
-        }
-        Ok(fields)
+        Ok(self.result_layout().value(&slots))
     }
 
     fn compare_input(&self, reference: &Graph, xs: &[i64]) -> Result<bool, ComparisonFailure> {
@@ -211,9 +213,9 @@ pub(crate) fn inputs(keys: &[i64], max_len: u32) -> impl Iterator<Item = Vec<i64
     })
 }
 
-fn display(result: Result<Vec<(&str, Value)>, String>) -> String {
+fn display(result: Result<Value, String>) -> String {
     match result {
-        Ok(fields) => format!(
+        Ok(Value::Record(fields)) => format!(
             "⟨{}⟩",
             fields
                 .iter()
@@ -221,6 +223,7 @@ fn display(result: Result<Vec<(&str, Value)>, String>) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Ok(value) => format!("⟨result: {value:?}⟩"),
         Err(e) => format!("error: {e}"),
     }
 }

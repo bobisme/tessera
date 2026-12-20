@@ -140,7 +140,13 @@ if use{src} {{for &x in v{src}.iter() {{
         if let Some(p) = &self.arrays {
             return Ok(p.rust(choice != NativePlan::Materialized));
         }
-        let lazy = self.fuse_reals();
+        let structural = self.graph.output_layout.is_some();
+        let choice = if structural {
+            NativePlan::Materialized
+        } else {
+            choice
+        };
+        let lazy = !structural && self.fuse_reals();
         let mut code =
             String::from("#![allow(unused_variables,unused_parens,unused_mut,dead_code)]\n");
         code.push_str(include_str!("runtime.rs"));
@@ -317,22 +323,17 @@ if use{src} {{for &x in v{src}.iter() {{
         Ok(code)
     }
     pub(super) fn output_format(&self) -> String {
-        let fields = self
-            .graph
-            .outputs
-            .iter()
-            .map(|(name, id)| {
+        crate::products::render_outputs(
+            &self.graph.outputs,
+            self.graph.output_layout.as_ref(),
+            |id| {
                 let spec = if matches!(self.graph.ty(*id), Ty::Int | Ty::Real) {
                     ""
                 } else {
                     ":?"
                 };
-                format!(
-                    "{}: {{v{id}{spec}}}",
-                    name.replace('{', "{{").replace('}', "}}")
-                )
-            })
-            .collect::<Vec<_>>();
-        format!("⟨{}⟩", fields.join(", "))
+                format!("{{v{id}{spec}}}")
+            },
+        )
     }
 }

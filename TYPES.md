@@ -130,13 +130,44 @@ second. Calls such as `x → twice(sum)` fail because the second sum would
 receive a scalar. Only reached specializations are checked. There are no
 runtime closures, recursive calls or inferred universal helper signatures.
 
-Local records and pairs bind field names to existing slots. Access pairs
-with `.first` and `.second`. `some(value)` and `none()` are a small static
-option type. `getOr(o, fallback)` checks the base type of a present payload
-against the fallback. Evaluation is strict, including the fallback and
-unused fields. Constructors and projections disappear during lowering.
-General user-defined variants, runtime pattern matching and nested aggregate
-values remain open.
+### Records and tuples
+
+Records are closed and ordered: two record types match when their labels,
+order and member types all match. Use `r.total` to project a field. Tuples
+use `(a, b)`, `(a,)` for one member, and `()` for `Unit`. Positions are
+zero-based: `t.0` selects the first member. `pair(a, b)` still constructs
+the record `⟨first: a ∥ second: b⟩`.
+
+```text
+type Stats ← ⟨total: Int ∥ count: Int⟩
+main(xs) : Vec Int n → (Stats, Int) ←
+  stats ← ⟨total: sum xs ∥ count: length xs⟩
+  ⟨total: total ∥ count: _⟩ ← stats
+  (_, count) ← (total, stats.count)
+  (stats, count)
+```
+
+Destructuring binds each member of the matching record or tuple; `_` discards
+a member. Every member is evaluated once, left to right, before projection
+or destructuring. Products can be nested, passed to helpers, and returned
+from helpers. `pub type` exports a transparent alias; import or re-export it
+with `use` and inspect its expansion with `tessera exports PATH --expanded`.
+Aliases currently take no type or dimension arguments.
+
+The compiler limits expanded result and helper-call layouts to 65,536
+nodes in total and rejects nesting at depth 96. A repeated binding can
+describe many output paths even when the arithmetic is shared. Pairwise
+verification checks the record and tuple structure before comparing leaves.
+
+The CLI reads scalar, vector or array inputs. A product parameter is
+checked at a call within an integer-vector entry. `run`, `inspect` and CPU
+Rust export handle nested results; the GPU and numeric field adapters
+require flat results.
+
+`some(value)` and `none()` remain a small static option type. `getOr(o,
+fallback)` checks the base type of a present payload against the fallback
+and evaluates the fallback strictly. General user-defined variants and
+runtime pattern matching remain open.
 
 ## Optimization and evidence
 

@@ -3,25 +3,53 @@ use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 #[cfg(test)]
 use crate::parse;
+use crate::products::Layout;
 use crate::source::{self, Kind, identifier};
 use std::collections::HashMap;
 
 mod testing;
 pub(crate) use testing::{TestHelper, lower_test};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Operand {
+    Slot(usize),
+    Product(usize),
+}
+
+impl Operand {
+    fn slot(self, line: usize) -> Result<usize, String> {
+        match self {
+            Self::Slot(slot) => Ok(slot),
+            Self::Product(_) => Err(format!("line {line}: operation does not accept a product")),
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Product<'a, T> {
+    Record(Vec<(&'a str, T)>),
+    Tuple(Vec<T>),
+}
+
+enum Pattern<'a> {
+    Bind(&'a str),
+    Product(Product<'a, Self>),
+}
+
 struct Parser<'a> {
     tokens: Vec<(&'a str, usize)>,
     token_columns: Vec<std::ops::Range<usize>>,
     pos: usize,
-    names: HashMap<&'a str, usize>,
+    names: HashMap<&'a str, Operand>,
     graph: Graph,
     defs: HashMap<&'a str, (usize, Option<&'a str>)>,
     active: Vec<&'a str>,
-    calls: HashMap<(&'a str, usize), usize>,
+    calls: HashMap<(&'a str, Operand), Operand>,
     sites: Vec<Call<'a>>,
-    implicit: Option<usize>,
+    implicit: Option<Operand>,
     composite: bool,
-    products: HashMap<&'a str, HashMap<&'a str, usize>>,
+    products: Vec<Product<'a, Operand>>,
+    layout_budget: usize,
     options: HashMap<&'a str, Option<usize>>,
     functional: HashMap<&'a str, &'a str>,
     function: Option<(&'a str, &'a str)>,
@@ -35,15 +63,16 @@ struct Parser<'a> {
 pub(crate) struct Call<'a> {
     pub name: &'a str,
     pub line: usize,
-    pub input: usize,
-    pub output: usize,
+    pub input: Layout<usize>,
+    pub output: Layout<usize>,
     pub start: usize,
     pub end: usize,
 }
 
 pub(crate) struct ModuleCall {
     pub name: String,
-    pub input: usize,
+    pub input: Layout<usize>,
+    pub output: Layout<usize>,
     pub line: usize,
 }
 
@@ -86,7 +115,8 @@ fn lower_with_calls<'a>(
     if let Some(calls) = calls {
         calls.extend(parser.sites.iter().map(|site| ModuleCall {
             name: site.name.to_string(),
-            input: site.input,
+            input: site.input.clone(),
+            output: site.output.clone(),
             line: site.line,
         }));
     }
@@ -162,7 +192,8 @@ fn tokens(
         sites: vec![],
         implicit: None,
         composite,
-        products: HashMap::new(),
+        products: vec![],
+        layout_budget: 65_536,
         options: HashMap::new(),
         functional: HashMap::new(),
         function: None,
@@ -176,16 +207,19 @@ fn tokens(
 }
 
 impl<'a> Parser<'a> {
-    fn scalar(&mut self, src: usize, op: ScalarOp, span: SourceSpan) -> Result<usize, String> {
+    fn scalar(&mut self, src: Operand, op: ScalarOp, span: SourceSpan) -> Result<Operand, String> {
         let i = self.scalar_ops.len();
         self.scalar_ops.push(op);
         self.push_at(src, Op::Stage(Stage::Array(i)), span)
     }
 
-    fn array(&mut self, a: usize, op: ArrayOp, line: usize) -> Result<usize, String> {
+    fn array(&mut self, a: Operand, op: ArrayOp, line: usize) -> Result<Operand, String> {
+        let a = a.slot(line)?;
         let i = self.array_ops.len();
         self.array_ops.push(op);
-        self.graph.push(a, Op::Stage(Stage::Array(i)), line)
+        self.graph
+            .push(a, Op::Stage(Stage::Array(i)), line)
+            .map(Operand::Slot)
     }
 
     fn axis(&mut self) -> Result<usize, String> {
@@ -230,14 +264,16 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn push_at(&mut self, input: usize, op: Op, span: SourceSpan) -> Result<usize, String> {
+    fn push_at(&mut self, input: Operand, op: Op, span: SourceSpan) -> Result<Operand, String> {
         if self.test.is_some() && self.graph.nodes.len() >= crate::testing::MAX_NODES {
             return Err(format!(
                 "line {}: test graph exceeds its node budget",
                 span.line
             ));
         }
-        self.graph.push_at(input, op, span.line, Some(span))
+        self.graph
+            .push_at(input.slot(span.line)?, op, span.line, Some(span))
+            .map(Operand::Slot)
     }
 
     fn eat(&mut self, token: &str) -> bool {
@@ -266,7 +302,54 @@ impl<'a> Parser<'a> {
         Ok(name)
     }
 
-    fn atom(&mut self) -> Result<usize, String> {
+    fn product(&mut self, product: Product<'a, Operand>) -> Operand {
+        let id = Operand::Product(self.products.len());
+        self.products.push(product);
+        id
+    }
+
+    fn product_parts(&self, value: Operand) -> Option<Product<'a, Operand>> {
+        match value {
+            Operand::Product(id) => Some(self.products[id].clone()),
+            Operand::Slot(id) if self.test.is_some() => {
+                let Op::Test(node) = &self.graph.nodes.get(id.checked_sub(1)?)?.op else {
+                    return None;
+                };
+                let crate::testing::Node::Tuple(items) = node.as_ref() else {
+                    return None;
+                };
+                Some(Product::Tuple(
+                    items.iter().copied().map(Operand::Slot).collect(),
+                ))
+            }
+            Operand::Slot(_) => None,
+        }
+    }
+
+    fn record<T>(
+        &mut self,
+        mut field: impl FnMut(&mut Self) -> Result<T, String>,
+    ) -> Result<Product<'a, T>, String> {
+        let mut fields = Vec::new();
+        while !self.eat("⟩") {
+            let line = self.current().1;
+            let label = self.name()?;
+            if fields.iter().any(|(key, _)| *key == label) {
+                return Err(format!("line {line}: duplicate field {label}"));
+            }
+            self.expect(":")?;
+            fields.push((label, field(self)?));
+            if self.current().0 != "⟩"
+                && !self.eat("∥")
+                && self.tokens.get(self.pos + 1).is_none_or(|t| t.0 != ":")
+            {
+                self.expect("∥")?;
+            }
+        }
+        Ok(Product::Record(fields))
+    }
+
+    fn atom(&mut self) -> Result<Operand, String> {
         let start = self.pos;
         let (name, line) = self.current();
         let numeric = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
@@ -283,10 +366,14 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             let literal =
                 ScalarOp::literal(word, negative).map_err(|e| format!("line {line}: {e}"))?;
-            self.scalar(0, literal, self.token_span(start))?
+            self.scalar(Operand::Slot(0), literal, self.token_span(start))?
         } else if self.scalars.is_some() && matches!(name, "true" | "false") {
             self.pos += 1;
-            self.scalar(0, ScalarOp::boolean(name == "true"), self.token_span(start))?
+            self.scalar(
+                Operand::Slot(0),
+                ScalarOp::boolean(name == "true"),
+                self.token_span(start),
+            )?
         } else if self.arrays.is_some()
             && (matches!(name, "-" | "−") || name.starts_with(|c: char| c.is_ascii_digit()))
         {
@@ -294,7 +381,7 @@ impl<'a> Parser<'a> {
             let x = source::real(self.current().0, negative)
                 .map_err(|e| format!("line {line}: {e}"))?;
             self.pos += 1;
-            self.array(0, ArrayOp::Literal(x), line)?
+            self.array(Operand::Slot(0), ArrayOp::Literal(x), line)?
         } else if name == "∑" {
             let (input, transform, reduction) =
                 crate::indexed::parser::embedded(&self.tokens, &mut self.pos)
@@ -308,6 +395,7 @@ impl<'a> Parser<'a> {
                 .names
                 .get(input)
                 .ok_or_else(|| format!("line {line}: unknown vector {input}"))?;
+            let src = src.slot(line)?;
             let src = if let Some(map) = transform {
                 let op = if map == "abs" { Op::Abs } else { Op::Sign };
                 if let Some(i) = self
@@ -324,31 +412,46 @@ impl<'a> Parser<'a> {
                 src
             };
             self.push_at(
-                src,
+                Operand::Slot(src),
                 Op::Indexed(Box::new(reduction)),
                 self.token_span(start),
             )?
-        } else if self.scalars.is_some()
-            && name == "("
-            && self.tokens.get(start + 1).is_some_and(|t| t.0 == ")")
-        {
-            self.pos += 2;
-            self.scalar(0, ScalarOp::unit(), self.token_span(start))?
+        } else if self.eat("⟨") {
+            let fields = self.record(Self::pipeline)?;
+            self.product(fields)
         } else if self.eat("(") {
-            let id = self.pipeline()?;
-            if self.test.is_some() && self.eat(",") {
-                let mut slots = vec![id];
-                while !self.eat(")") {
-                    slots.push(self.pipeline()?);
-                    if !self.eat(",") {
-                        self.expect(")")?;
-                        break;
-                    }
+            if self.eat(")") {
+                if self.scalars.is_some() {
+                    self.scalar(Operand::Slot(0), ScalarOp::unit(), self.token_span(start))?
+                } else if self.test.is_some() {
+                    self.test_node(crate::testing::Node::Tuple(vec![]), self.token_span(start))?
+                } else {
+                    self.product(Product::Tuple(vec![]))
                 }
-                self.test_node(crate::testing::Node::Tuple(slots), self.token_span(start))?
             } else {
-                self.expect(")")?;
-                id
+                let first = self.pipeline()?;
+                if self.eat(",") {
+                    let mut values = vec![first];
+                    while !self.eat(")") {
+                        values.push(self.pipeline()?);
+                        if !self.eat(",") {
+                            self.expect(")")?;
+                            break;
+                        }
+                    }
+                    if self.test.is_some() {
+                        let slots = values
+                            .into_iter()
+                            .map(|value| value.slot(line))
+                            .collect::<Result<_, _>>()?;
+                        self.test_node(crate::testing::Node::Tuple(slots), self.token_span(start))?
+                    } else {
+                        self.product(Product::Tuple(values))
+                    }
+                } else {
+                    self.expect(")")?;
+                    first
+                }
             }
         } else {
             self.name()?;
@@ -366,13 +469,17 @@ impl<'a> Parser<'a> {
                 self.expect(",")?;
                 let right = self.pipeline()?;
                 self.expect(")")?;
-                self.scalar(left, ScalarOp::quotient(right), self.token_span(start))?
+                self.scalar(
+                    left,
+                    ScalarOp::quotient(right.slot(line)?),
+                    self.token_span(start),
+                )?
             } else if self.arrays.is_some() && name == "grad" && self.eat("(") {
                 let loss = self.pipeline()?;
                 self.expect(",")?;
                 let target = self.pipeline()?;
                 self.expect(")")?;
-                self.array(target, ArrayOp::Grad(loss), line)?
+                self.array(target, ArrayOp::Grad(loss.slot(line)?), line)?
             } else if self.arrays.is_some()
                 && matches!(name, "embedding" | "crossEntropy" | "causalSoftmax")
                 && self.eat("(")
@@ -384,9 +491,9 @@ impl<'a> Parser<'a> {
                     self.expect(",")?;
                     let ids = self.pipeline()?;
                     if name == "embedding" {
-                        ArrayOp::Embedding(ids)
+                        ArrayOp::Embedding(ids.slot(line)?)
                     } else {
-                        ArrayOp::CrossEntropy(ids)
+                        ArrayOp::CrossEntropy(ids.slot(line)?)
                     }
                 };
                 self.expect(")")?;
@@ -398,7 +505,7 @@ impl<'a> Parser<'a> {
                 self.expect(",")?;
                 let v = self.pipeline()?;
                 self.expect(")")?;
-                self.array(q, ArrayOp::Attention(k, v), line)?
+                self.array(q, ArrayOp::Attention(k.slot(line)?, v.slot(line)?), line)?
             } else if self.arrays.is_some() && name == "einsum" && self.eat("[") {
                 let mut labels = vec![self.name()?.to_owned()];
                 if self.eat(",") {
@@ -423,18 +530,19 @@ impl<'a> Parser<'a> {
                 let a = self.pipeline()?;
                 let b = if labels.len() == 2 {
                     self.expect(",")?;
-                    Some(self.pipeline()?)
+                    Some(self.pipeline()?.slot(line)?)
                 } else {
                     None
                 };
                 self.expect(")")?;
                 self.array(a, ArrayOp::Contract(labels, output, b), line)?
-            } else if self.products.contains_key(name) {
-                self.expect(".")?;
-                let key = self.name()?;
-                *self.products[name]
-                    .get(key)
-                    .ok_or_else(|| format!("line {line}: {name} has no field {key}"))?
+            } else if self.composite && name == "pair" && !self.defs.contains_key(name) {
+                self.expect("(")?;
+                let first = self.pipeline()?;
+                self.expect(",")?;
+                let second = self.pipeline()?;
+                self.expect(")")?;
+                self.product(Product::Record(vec![("first", first), ("second", second)]))
             } else if self.composite
                 && self.scalars.is_none()
                 && name == "getOr"
@@ -447,14 +555,14 @@ impl<'a> Parser<'a> {
                     .get(var)
                     .ok_or_else(|| format!("line {line}: expected Option binding"))?;
                 self.expect(",")?;
-                let fallback = self.pipeline()?;
+                let fallback = self.pipeline()?.slot(line)?;
                 self.expect(")")?;
                 if let Some(value) = opt
                     && self.graph.ty(value) != self.graph.ty(fallback)
                 {
                     return Err(format!("line {line}: incompatible Option fallback"));
                 }
-                opt.unwrap_or(fallback)
+                Operand::Slot(opt.unwrap_or(fallback))
             } else if self.test.is_some() && self.test_callable(name) {
                 self.test_atom_call(name, self.token_span(start))?
             } else if primitive(name).is_some()
@@ -482,15 +590,31 @@ impl<'a> Parser<'a> {
                 return Err(format!("line {line}: unknown binding {name}"));
             }
         };
+        while self.eat(".") {
+            let (key, line) = self.current();
+            let Some(parts) = self.product_parts(id) else {
+                return Err(format!("line {line}: projection requires a product"));
+            };
+            id = match parts {
+                Product::Record(fields) => fields
+                    .into_iter()
+                    .find_map(|(label, value)| (label == key).then_some(value)),
+                Product::Tuple(values) => source::natural(key)
+                    .ok()
+                    .and_then(|index| values.get(index).copied()),
+            }
+            .ok_or_else(|| format!("line {line}: product has no field {key}"))?;
+            self.pos += 1;
+        }
         while self.current().0 == "²" {
             let span = self.token_span(self.pos);
             self.pos += 1;
-            id = self.push_at(id, Op::Binary(Binary::Mul, id), span)?;
+            id = self.push_at(id, Op::Binary(Binary::Mul, id.slot(span.line)?), span)?;
         }
         Ok(id)
     }
 
-    fn arithmetic(&mut self, min: u8) -> Result<usize, String> {
+    fn arithmetic(&mut self, min: u8) -> Result<Operand, String> {
         let start = self.pos;
         let unary_minus = self.scalars.is_some()
             && matches!(self.current().0, "-" | "−")
@@ -511,7 +635,7 @@ impl<'a> Parser<'a> {
             if self.arrays.is_some() && token == "@" && min <= 2 {
                 self.pos += 1;
                 let b = self.arithmetic(3)?;
-                id = self.array(id, ArrayOp::Matmul(b), line)?;
+                id = self.array(id, ArrayOp::Matmul(b.slot(line)?), line)?;
                 continue;
             }
             let (op, prec) = match token {
@@ -526,7 +650,7 @@ impl<'a> Parser<'a> {
             }
             let span = self.token_span(self.pos);
             self.pos += 1;
-            let rhs = self.arithmetic(prec + 1)?;
+            let rhs = self.arithmetic(prec + 1)?.slot(line)?;
             id = if self.arrays.is_some() && matches!(op, Binary::Div) {
                 self.array(id, ArrayOp::Binary("/", rhs), line)?
             } else {
@@ -536,14 +660,14 @@ impl<'a> Parser<'a> {
         Ok(id)
     }
 
-    fn pipeline(&mut self) -> Result<usize, String> {
+    fn pipeline(&mut self) -> Result<Operand, String> {
         let mut id = self.arithmetic(1)?;
         if self.scalars.is_some() && matches!(self.current().0, "=" | "≠") {
             let equal = self.current().0 == "=";
             let span = self.token_span(self.pos);
             self.pos += 1;
             let rhs = self.arithmetic(1)?;
-            id = self.scalar(id, ScalarOp::equality(rhs, equal), span)?;
+            id = self.scalar(id, ScalarOp::equality(rhs.slot(span.line)?, equal), span)?;
         }
         while self.eat("→") {
             let start = self.pos;
@@ -690,10 +814,14 @@ impl<'a> Parser<'a> {
     }
 
     fn lower_chain(&mut self, input: usize, chain: Vec<(Op, SourceSpan)>) -> Result<usize, String> {
+        let line = self.current().1;
         chain
             .into_iter()
             .rev()
-            .try_fold(input, |id, (op, span)| self.push_at(id, op, span))
+            .try_fold(Operand::Slot(input), |id, (op, span)| {
+                self.push_at(id, op, span)
+            })?
+            .slot(line)
     }
 
     fn glyph_body(&mut self) -> Result<(), String> {
@@ -727,10 +855,11 @@ impl<'a> Parser<'a> {
             let id = self.lower_chain(shared, chain)?;
             self.graph.outputs.push((field.into(), id));
         }
+        self.graph.record_result = true;
         Ok(())
     }
 
-    fn call(&mut self, name: &'a str, arg: usize, site: SourceSpan) -> Result<usize, String> {
+    fn call(&mut self, name: &'a str, arg: Operand, site: SourceSpan) -> Result<Operand, String> {
         if self.test.is_some() && self.test_callable(name) && primitive(name).is_none() {
             return self.test_call(name, vec![arg], site);
         }
@@ -779,35 +908,35 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| format!("line {line}: unknown stage {name}"))?;
         let before = self.graph.nodes.len();
         let saved = (self.pos, std::mem::take(&mut self.names), self.implicit);
-        let scope = (
-            std::mem::take(&mut self.products),
-            std::mem::take(&mut self.options),
-            self.function,
-        );
+        let scope = (std::mem::take(&mut self.options), self.function);
         self.function = function;
         self.pos = start;
         self.active.push(name);
         let previous_call = self.graph.call_span.replace(site);
         let header = self.tokens[start - 1].1;
-        if let Some(p) = param {
+        if let (Some(p), Operand::Slot(arg)) = (param, arg) {
             self.graph.names.push((p.into(), header, arg));
         }
         self.bind(param, arg)?;
         let result = self.pipeline()?;
         self.graph.call_span = previous_call;
         self.end()?;
-        self.graph.names.push((name.into(), header, result));
+        if let Operand::Slot(result) = result {
+            self.graph.names.push((name.into(), header, result));
+        }
         self.active.pop();
         (self.pos, self.names, self.implicit) = saved;
-        (self.products, self.options, self.function) = scope;
+        (self.options, self.function) = scope;
         if function.is_none() {
             self.calls.insert((name, arg), result);
         }
+        let input = self.layout(arg)?;
+        let output = self.layout(result)?;
         self.sites.push(Call {
             name,
             line,
-            input: arg,
-            output: result,
+            input,
+            output,
             start: before,
             end: self.graph.nodes.len(),
         });
@@ -894,18 +1023,22 @@ impl<'a> Parser<'a> {
             }
             if !params.is_empty() {
                 let line = self.current().1;
-                let mut slot = 0;
+                let mut slot = Operand::Slot(0);
                 for (i, p) in params.into_iter().enumerate() {
                     self.names.insert(p, slot);
-                    self.graph.names.push((p.into(), header, slot));
+                    self.graph.names.push((p.into(), header, slot.slot(line)?));
                     slot = if self.scalars.is_some() {
-                        self.scalar(0, ScalarOp::Argument(i + 1), self.token_span(self.pos))?
+                        self.scalar(
+                            Operand::Slot(0),
+                            ScalarOp::Argument(i + 1),
+                            self.token_span(self.pos),
+                        )?
                     } else {
-                        self.array(0, ArrayOp::Argument(i + 1), line)?
+                        self.array(Operand::Slot(0), ArrayOp::Argument(i + 1), line)?
                     };
                 }
                 if let Some(p) = param {
-                    self.graph.names.push((p.into(), header, slot));
+                    self.graph.names.push((p.into(), header, slot.slot(line)?));
                 }
                 self.bind(param, slot)?;
                 self.named_body()?;
@@ -926,7 +1059,7 @@ impl<'a> Parser<'a> {
             if let Some(p) = param {
                 self.graph.names.push((p.into(), header, 0));
             }
-            self.bind(param, 0)?;
+            self.bind(param, Operand::Slot(0))?;
             self.named_body()?;
         }
         self.end()?;
@@ -941,7 +1074,113 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn bind(&mut self, param: Option<&'a str>, arg: usize) -> Result<(), String> {
+    fn binding_head(&self) -> bool {
+        let (token, _) = self.current();
+        if matches!(token, "(" | "⟨") {
+            let mut depth = 0;
+            for (i, &(token, _)) in self.tokens[self.pos..].iter().enumerate() {
+                match token {
+                    "(" | "⟨" | "[" => depth += 1,
+                    ")" | "⟩" | "]" => depth -= 1,
+                    "" => break,
+                    _ => {}
+                }
+                if depth == 0 {
+                    return self
+                        .tokens
+                        .get(self.pos + i + 1)
+                        .is_some_and(|t| t.0 == "←");
+                }
+            }
+        }
+        self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "←")
+    }
+
+    fn pattern(&mut self) -> Result<Pattern<'a>, String> {
+        Ok(if self.eat("⟨") {
+            Pattern::Product(self.record(Self::pattern)?)
+        } else if self.eat("(") {
+            if self.eat(")") {
+                return Ok(Pattern::Product(Product::Tuple(vec![])));
+            }
+            let first = self.pattern()?;
+            if !self.eat(",") {
+                self.expect(")")?;
+                return Ok(first);
+            }
+            let mut elements = vec![first];
+            while !self.eat(")") {
+                elements.push(self.pattern()?);
+                if !self.eat(",") {
+                    self.expect(")")?;
+                    break;
+                }
+            }
+            Pattern::Product(Product::Tuple(elements))
+        } else if self.eat("_") {
+            Pattern::Bind("_")
+        } else {
+            Pattern::Bind(self.name()?)
+        })
+    }
+
+    fn bind_pattern(
+        &mut self,
+        pattern: Pattern<'a>,
+        value: Operand,
+        line: usize,
+    ) -> Result<(), String> {
+        match pattern {
+            Pattern::Bind("_") => Ok(()),
+            Pattern::Bind(name) => {
+                if self.names.contains_key(name)
+                    || self.options.contains_key(name)
+                    || self.function.is_some_and(|(param, _)| param == name)
+                {
+                    return Err(format!("line {line}: duplicate binding {name}"));
+                }
+                self.names.insert(name, value);
+                if let Operand::Slot(slot) = value {
+                    self.graph.names.push((name.into(), line, slot));
+                }
+                Ok(())
+            }
+            Pattern::Product(pattern) => {
+                let mismatch = || {
+                    format!(
+                        "line {line}: destructuring pattern does not match product kind, arity or field order"
+                    )
+                };
+                let Some(parts) = self.product_parts(value) else {
+                    return Err(mismatch());
+                };
+                match (pattern, parts) {
+                    (Product::Tuple(patterns), Product::Tuple(values))
+                        if patterns.len() == values.len() =>
+                    {
+                        patterns
+                            .into_iter()
+                            .zip(values)
+                            .try_for_each(|(p, v)| self.bind_pattern(p, v, line))
+                    }
+                    (Product::Record(patterns), Product::Record(values))
+                        if patterns
+                            .iter()
+                            .map(|(k, _)| k)
+                            .eq(values.iter().map(|(k, _)| k)) =>
+                    {
+                        patterns
+                            .into_iter()
+                            .zip(values)
+                            .try_for_each(|((_, p), (_, v))| self.bind_pattern(p, v, line))
+                    }
+                    _ => Err(mismatch()),
+                }
+            }
+        }
+    }
+
+    fn bind(&mut self, param: Option<&'a str>, arg: Operand) -> Result<(), String> {
         self.implicit = if let Some(p) = param {
             self.names.insert(p, arg);
             None
@@ -950,7 +1189,7 @@ impl<'a> Parser<'a> {
         } else {
             Some(arg)
         };
-        while self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "←") {
+        while self.binding_head() {
             self.binding()?;
         }
         Ok(())
@@ -958,84 +1197,111 @@ impl<'a> Parser<'a> {
 
     fn binding(&mut self) -> Result<(), String> {
         let line = self.current().1;
-        let name = self.name()?;
+        let pattern = self.pattern()?;
         self.expect("←")?;
-        if self.names.contains_key(name)
-            || self.products.contains_key(name)
-            || self.options.contains_key(name)
-            || self.function.is_some_and(|(param, _)| param == name)
-        {
-            return Err(format!("line {line}: duplicate binding {name}"));
-        }
-        if self.composite && self.eat("⟨") {
-            let mut fields = HashMap::new();
-            loop {
-                let key = self.name()?;
-                self.expect(":")?;
-                if fields.insert(key, self.pipeline()?).is_some() {
-                    return Err(format!("line {line}: duplicate field {key}"));
-                }
-                if self.eat("⟩") {
-                    break;
-                }
-                self.expect("∥")?;
-            }
-            self.products.insert(name, fields);
-            return Ok(());
-        }
         let ctor = self.current().0;
-        if self.composite
-            && matches!(ctor, "pair" | "some" | "none")
+        if let Pattern::Bind(name) = pattern
+            && self.composite
+            && matches!(ctor, "some" | "none")
             && !self.defs.contains_key(ctor)
             && self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "(")
         {
-            self.pos += 2;
-            if ctor == "pair" {
-                let first = self.pipeline()?;
-                self.expect(",")?;
-                let second = self.pipeline()?;
-                self.products
-                    .insert(name, HashMap::from([("first", first), ("second", second)]));
-            } else {
-                let payload = if ctor == "some" {
-                    Some(self.pipeline()?)
-                } else {
-                    None
-                };
-                self.options.insert(name, payload);
+            if self.names.contains_key(name)
+                || self.options.contains_key(name)
+                || self.function.is_some_and(|(param, _)| param == name)
+            {
+                return Err(format!("line {line}: duplicate binding {name}"));
             }
+            self.pos += 2;
+            let payload = if ctor == "some" {
+                Some(self.pipeline()?.slot(line)?)
+            } else {
+                None
+            };
+            self.options.insert(name, payload);
             self.expect(")")?;
             return Ok(());
         }
         let id = self.pipeline()?;
-        if self.names.insert(name, id).is_some() {
-            return Err(format!("line {line}: duplicate binding {name}"));
-        }
-        self.graph.names.push((name.into(), line, id));
-        Ok(())
+        self.bind_pattern(pattern, id, line)
     }
 
     fn named_body(&mut self) -> Result<(), String> {
-        if self.eat("⟨") {
-            loop {
-                let line = self.current().1;
-                let field = self.name()?;
-                if self.graph.outputs.iter().any(|(n, _)| n == field) {
-                    return Err(format!("line {line}: duplicate field {field}"));
-                }
-                self.expect(":")?;
-                let id = self.pipeline()?;
-                self.graph.outputs.push((field.into(), id));
-                if self.eat("⟩") {
-                    break;
-                }
-                self.eat("∥");
+        let value = self.pipeline()?;
+        let layout = self.layout(value)?;
+        self.graph.record_result = matches!(layout, Layout::Record(_));
+        if let Layout::Record(fields) = &layout {
+            for (name, field) in fields {
+                Self::output_leaves(&mut self.graph, name, field);
             }
         } else {
-            let id = self.pipeline()?;
-            self.graph.outputs.push(("result".into(), id));
+            Self::output_leaves(&mut self.graph, "result", &layout);
+        }
+        let flat = match &layout {
+            Layout::Leaf(_) => true,
+            Layout::Record(fields) => fields
+                .iter()
+                .all(|(_, field)| matches!(field, Layout::Leaf(_))),
+            Layout::Tuple(_) => false,
+        };
+        if !flat {
+            self.graph.output_layout = Some(layout);
         }
         Ok(())
+    }
+
+    // Shared bindings can describe exponentially many output paths. Charge
+    // the expanded layout across all call sites, including empty products.
+    fn layout(&mut self, value: Operand) -> Result<Layout<usize>, String> {
+        fn expand(
+            products: &[Product<'_, Operand>],
+            value: Operand,
+            depth: usize,
+            budget: &mut usize,
+        ) -> Result<Layout<usize>, String> {
+            if depth >= 96 {
+                return Err("product layout nesting is too deep".into());
+            }
+            *budget = budget
+                .checked_sub(1)
+                .ok_or("expanded product layout exceeds 65536 members")?;
+            let mut child = |field| expand(products, field, depth + 1, budget);
+            Ok(match value {
+                Operand::Slot(slot) => Layout::Leaf(slot),
+                Operand::Product(id) => match &products[id] {
+                    Product::Record(fields) => Layout::Record(
+                        fields
+                            .iter()
+                            .map(|&(key, field)| child(field).map(|layout| (key.into(), layout)))
+                            .collect::<Result<_, _>>()?,
+                    ),
+                    Product::Tuple(values) => Layout::Tuple(
+                        values
+                            .iter()
+                            .copied()
+                            .map(child)
+                            .collect::<Result<_, _>>()?,
+                    ),
+                },
+            })
+        }
+        expand(&self.products, value, 0, &mut self.layout_budget)
+    }
+
+    fn output_leaves(graph: &mut Graph, name: &str, layout: &Layout<usize>) {
+        match layout {
+            Layout::Leaf(slot) => graph.outputs.push((name.into(), *slot)),
+            Layout::Record(fields) => {
+                for (key, field) in fields {
+                    Self::output_leaves(graph, &format!("{name}.{key}"), field);
+                }
+            }
+            Layout::Tuple(values) => {
+                for (i, field) in values.iter().enumerate() {
+                    Self::output_leaves(graph, &format!("{name}.{i}"), field);
+                }
+            }
+        }
     }
 }
 
