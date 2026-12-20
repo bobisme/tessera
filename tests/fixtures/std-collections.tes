@@ -1,0 +1,8 @@
+use std.collections as collections
+
+main() : () → (Seq (String, Int), Int, Seq String, Bool, String) ←
+  original ← collections.mapFromEntries([("b", 1), ("a", 2)])
+  moved ← original → collections.mapRemove("b") → collections.mapInsert("b", 3)
+  replaced ← collections.mapInsert("a", 5, moved)
+  set ← collections.setFromItems(["β", "a", "β"]) → collections.setRemove("β") → collections.setInsert("β")
+  (collections.mapEntries replaced, collections.mapGet("a", replaced), collections.setItems set, set → collections.containsKey("β"), collections.serializeSorted moved)

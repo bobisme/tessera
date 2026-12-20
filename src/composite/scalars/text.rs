@@ -1,7 +1,10 @@
 use super::collections;
 use super::runtime::{Kind, Scalar};
 use super::tables::{self, TableOp};
-use std::sync::Arc;
+use icu_casemap::CaseMapper;
+use icu_locale_core::LanguageIdentifier;
+use icu_properties::{CodePointSetData, props::WhiteSpace};
+use std::{borrow::Cow, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug)]
@@ -12,6 +15,8 @@ pub(crate) enum TextOp {
     ToRunes,
     FromRunes,
     Graphemes,
+    Lower,
+    Words,
     Length,
     Index,
     Slice,
@@ -36,6 +41,8 @@ impl TextOp {
             "toRunes" => Self::ToRunes,
             "fromRunes" => Self::FromRunes,
             "graphemes" => Self::Graphemes,
+            "unicodeLower" => Self::Lower,
+            "unicodeWords" => Self::Words,
             "length" => Self::Length,
             "slice" => Self::Slice,
             "stack" => Self::Stack,
@@ -59,6 +66,8 @@ impl TextOp {
             Self::ToRunes => "toRunes",
             Self::FromRunes => "fromRunes",
             Self::Graphemes => "graphemes",
+            Self::Lower => "unicodeLower",
+            Self::Words => "unicodeWords",
             Self::Length => "length",
             Self::Index => "index",
             Self::Slice => "slice",
@@ -147,7 +156,8 @@ impl TextOp {
             (Self::DecodeLossy, Bytes) => String,
             (Self::ToRunes, String) => Kind::seq(Rune),
             (Self::FromRunes, Seq(el)) if **el == Rune => String,
-            (Self::Graphemes, String) => Kind::seq(String),
+            (Self::Graphemes | Self::Words, String) => Kind::seq(String),
+            (Self::Lower, String) => String,
             (Self::Length, String | Bytes | Seq(_) | Dense(..) | Map(..) | Set(_)) => Kind::INT,
             (Self::Index, String) => Rune,
             (Self::Index, Bytes) => Kind::BYTE,
@@ -198,6 +208,21 @@ impl TextOp {
             }
             (Self::Graphemes, String(s)) => {
                 Seq(s.graphemes(true).map(|s| String(s.into())).collect())
+            }
+            (Self::Lower, String(s)) => {
+                let lower = CaseMapper::new().lowercase_to_string(s, &LanguageIdentifier::UNKNOWN);
+                String(match lower {
+                    Cow::Borrowed(_) => Arc::clone(s),
+                    Cow::Owned(lower) => lower.into(),
+                })
+            }
+            (Self::Words, String(s)) => {
+                let whitespace = CodePointSetData::new::<WhiteSpace>();
+                Seq(s
+                    .split(|ch| whitespace.contains(ch))
+                    .filter(|word| !word.is_empty())
+                    .map(|word| String(word.into()))
+                    .collect())
             }
             (Self::Length, String(s)) => Int(s.chars().count() as i64),
             (Self::Length, Bytes(b)) => Int(b.len() as i64),

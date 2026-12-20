@@ -1,0 +1,9 @@
+pub use super.valueOps (splitGraphemes as graphemes, splitRunes as toRunes, joinRunes as fromRunes)
+
+## Lowercase the whole string using Unicode 18.0.0 default casing.
+## The mapping may depend on surrounding scalars and does not normalize.
+pub lower(text) ← unicodeLower text
+
+## Split on Unicode 18.0.0 White_Space, omitting empty tokens.
+## Preserve punctuation, case and the exact spelling of each token.
+pub words(text) ← unicodeWords text

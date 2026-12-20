@@ -341,7 +341,7 @@ target/analyze-report < examples/stats.txt
 
 Try the [two-package statistics example](examples/packages/README.md) with `tessera run examples/packages/analysis examples/stats.txt`. Local and Git packages support private helpers, selective imports and public re-exports. You can [check and fill a vector contract](examples/packages/README.md#check-and-fill-a-vector-contract) in a `.tes` file. The [module design](notes/language/modules.md) describes the broader typed array and verification work still in progress.
 
-The toolchain embeds `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`) and `std.stats` (`mean`, `variance`, `stddev`) for offline use. Run `tessera run examples/std-stats.tes examples/stats.txt` for a CPU example, or see [standard module imports and precision](examples/packages/README.md#toolchain-standard-modules). Run `tessera prelude` to list the implicit edition 1 names.
+The toolchain embeds `std.array`, `std.math`, `std.stats`, `std.text`, `std.bytes` and `std.collections` for offline use. See [standard module imports and precision](examples/packages/README.md#toolchain-standard-modules) and the [Unicode word-count example](examples/std-word-count.tes). Run `tessera prelude` to list the implicit edition 1 names.
 
 Run native unit, table and property tests with `tessera test [PATH]`; use `--json` for structured results, `--list` for discovery only, or `--seed N` to select a property seed. See [native tests](notes/language/systems.md#native-tests) for exact assertions, checked-failure matching, and recording and replaying explicitly public property cases.
 

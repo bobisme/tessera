@@ -149,7 +149,8 @@ checkout, installation step or submodule initialization.
 
 ## Toolchain standard modules
 
-The edition 1 toolchain embeds `std.array`, `std.math` and `std.stats`.
+The edition 1 toolchain embeds `std.array`, `std.math`, `std.stats`,
+`std.text`, `std.bytes` and `std.collections`.
 They work in standalone files and packages without a manifest dependency,
 lockfile entry or fetch. The local `stats` package above illustrates package
 mechanics; `std.stats` is available wherever Tessera is installed.
@@ -179,6 +180,11 @@ Use `use std.array (sum as total)` or `use std.math as math` and
 `math.sqrt`: selective imports that overlap a prelude name need an alias.
 `tessera modules examples/std-stats.tes --json` lists the embedded modules
 and their defining source URIs.
+
+Run `echo '["A a b!"]' | tessera run examples/std-word-count.tes` to try
+`std.text` and `std.collections` on the CPU interpreter. See the
+[standard text, bytes and collections interfaces](../../notes/language/systems.md#text-bytes-and-collections)
+for Unicode behavior and the exported operations.
 
 Other packages currently use explicit paths or Git URLs. Registry discovery
 and publishing are outside this workflow. For a historical checkout, keep its

@@ -50,6 +50,87 @@ fn cli_runs_and_inspects_insertion_order_and_unicode_frequencies() {
 }
 
 #[test]
+fn std_text_bytes_and_collections_work_through_imports() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/std-text.tes");
+    let run = |input: &str| cli("run", &path, input);
+    let sample = r#"["A a b!",[206,187,255]]"#;
+    let result = run(sample);
+    assert!(
+        result.contains(r#"tokens: ["a", "a", "b!"], counts: [("a", 2), ("b!", 1)]"#),
+        "{result}"
+    );
+    assert!(result.contains(r#"encoded: [65, 32, 97, 32, 98, 33], decoded: Err(Utf8Error(byteOffset: 2)), fallback: "bad UTF-8", lossy: "λ�""#), "{result}");
+    assert!(cli("inspect", &path, sample).contains(result.trim()));
+    assert!(cli("type", &path, "").contains("counts: Seq (String, Int)"));
+
+    // Final sigma ignores the intervening accent, but not a following cased letter.
+    // U+0130 expands; NBSP and NEL split; zero-width space and BOM do not.
+    let result = run(r#"[" Β β\u00a0A\u0085ΟΣ\u0301 ΟΣ\u0301Α İ x\u200By\uFEFF",[206,187]]"#);
+    assert!(
+        result.contains(r#"counts: [("β", 2), ("a", 1), ("ος\u{301}", 1), ("οσ\u{301}α", 1), ("i\u{307}", 1), ("x\u{200b}y\u{feff}", 1)]"#),
+        "{result}"
+    );
+    assert!(
+        result.contains(r#"decoded: Ok("λ"), fallback: "λ", lossy: "λ""#),
+        "{result}"
+    );
+
+    let result = run(r#"["e\u0301 é e\u0301 👩‍💻🇯🇵",[]]"#);
+    assert!(
+        result.contains(r#"counts: [("e\u{301}", 2), ("é", 1), ("👩\u{200d}💻🇯🇵", 1)]"#),
+        "{result}"
+    );
+    assert!(
+        result.contains(
+            r#"clusters: ["e\u{301}", " ", "é", " ", "e\u{301}", " ", "👩\u{200d}💻", "🇯🇵"]"#
+        ),
+        "{result}"
+    );
+    for whitespace in ["", "\u{2003}\t\n\r\u{202f}"] {
+        let input = serde_json::json!([whitespace, []]).to_string();
+        let result = run(&input);
+        assert!(result.contains("tokens: [], counts: []"), "{result}");
+    }
+}
+
+#[test]
+fn std_collections_wrappers_preserve_order_and_argument_positions() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/std-collections.tes");
+    assert_eq!(
+        cli("run", &path, "").trim(),
+        r#"⟨result: ([("a", 5), ("b", 3)], 5, ["a", "β"], true, "[[\"a\",2],[\"b\",3]]")⟩"#
+    );
+}
+
+#[test]
+fn std_word_count_example_and_cuda_diagnostic_use_lowered_primitives() {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/std-word-count.tes");
+    assert_eq!(
+        cli("run", &example, r#"["b! A b!"]"#).trim(),
+        r#"⟨result: Map [("b!", 2), ("a", 1)]⟩"#
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(example)
+        .arg("-o")
+        .arg(directory.path().join("word-count"))
+        .args(["--target", "cuda", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let failure: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(failure["class"], "unsupported_target");
+    assert_eq!(failure["operation"], "unicodeLower");
+    assert!(
+        failure["declaration"]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("/1/text.tes")
+    );
+}
+
+#[test]
 fn typed_json_uses_exact_product_keys_and_checks_lookups() {
     let program = r#"
 f : Map (String, Int) String × Set ⟨flag: Bool ∥ key: Bytes⟩ → (String, Bool, Int, Int)

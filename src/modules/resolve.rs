@@ -615,7 +615,7 @@ impl Project {
         };
         let mut site = path[0].clone();
         let Some(binding) = resolved.bindings.get(&site.text) else {
-            if crate::names::builtin(&site.text) {
+            if crate::names::builtin(&site.text) || stdlib::text_primitive(file, &site.text) {
                 return Ok(None);
             }
             return Err(error(&site, false, format!("unknown name '{}'", site.text)));

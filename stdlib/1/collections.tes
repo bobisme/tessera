@@ -1,0 +1,3 @@
+pub use super.valueOps (countKeys as frequencies, uniqueKeys as distinct, sortedTable as serializeSorted)
+pub use super.valueOps (buildMap as mapFromEntries, entriesOf as mapEntries, putEntry as mapInsert, removeEntry as mapRemove, lookupEntry as mapGet)
+pub use super.valueOps (buildSet as setFromItems, itemsOf as setItems, putItem as setInsert, removeItem as setRemove, hasKey as containsKey)

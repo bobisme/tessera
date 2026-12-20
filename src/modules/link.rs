@@ -527,6 +527,7 @@ impl Project {
             }
             if def.parameters.as_ref().is_some_and(|p| p.len() != 1)
                 && !(array_signature && target == &start)
+                && !(scalar_signature && def.signature.is_empty())
             {
                 return Err(format!(
                     "{}: module execution currently requires unary definitions",

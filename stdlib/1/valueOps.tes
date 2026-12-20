@@ -1,0 +1,68 @@
+## Segment a string into extended grapheme clusters without normalizing it.
+pub splitGraphemes(text) ← graphemes text
+
+## Enumerate the Unicode scalars of a string.
+pub splitRunes(text) ← toRunes text
+
+## Join Unicode scalars into a string without normalization.
+pub joinRunes(runes) ← fromRunes runes
+
+## Encode a string as UTF-8 bytes without normalization.
+pub encode(text) ← encodeUtf8 text
+
+## Decode UTF-8, returning a result with the first malformed byte offset on failure.
+pub decode(bytes) ← decodeUtf8 bytes
+
+## Decode UTF-8, replacing malformed sequences with U+FFFD.
+pub decodeLossy(bytes) ← decodeUtf8Lossy bytes
+
+## Convert a numeric value to Byte, checking integrality and range.
+pub checkedByte(value) ← toByte value
+
+## Test whether a strict UTF-8 decode succeeded.
+pub decodeSucceeded(result) ← isOk result
+
+## Return the byte offset of a failed strict decode; a successful result is an error.
+pub decodeOffset(result) ← utf8ErrorOffset result
+
+## Use the decoded string on success or the supplied fallback on failure.
+pub decodeOr(fallback, result) ← utf8Or(fallback, result)
+
+## Count runes in a string or hashable elements in a sequence, in first-seen order.
+pub countKeys(items) ← frequencies items
+
+## Retain the first occurrence of each hashable element.
+pub uniqueKeys(items) ← distinct items
+
+## Serialize a map or set to JSON in ascending key order, recursively.
+pub sortedTable(table) ← serializeSorted table
+
+## Build a map; duplicate keys retain their first position and last value.
+pub buildMap(entries) ← mapFromEntries entries
+
+## List a map's entries in insertion order.
+pub entriesOf(table) ← mapEntries table
+
+## Append a new map entry or replace an existing value in place.
+pub putEntry(key, value, table) ← mapInsert(key, value, table)
+
+## Remove a map entry if present.
+pub removeEntry(key, table) ← mapRemove(key, table)
+
+## Look up a map entry; a missing key is an error.
+pub lookupEntry(key, table) ← mapGet(key, table)
+
+## Build a set in first-appearance order.
+pub buildSet(items) ← setFromItems items
+
+## List a set's items in insertion order.
+pub itemsOf(items) ← setItems items
+
+## Append a new key to a set; an existing key keeps its position.
+pub putItem(key, items) ← setInsert(key, items)
+
+## Remove a set key if present.
+pub removeItem(key, items) ← setRemove(key, items)
+
+## Test key membership in a map or set.
+pub hasKey(key, table) ← containsKey(key, table)

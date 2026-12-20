@@ -1,0 +1,2 @@
+pub use super.valueOps (encode as encodeUtf8, decode as decodeUtf8, decodeLossy as decodeUtf8Lossy)
+pub use super.valueOps (checkedByte as toByte, decodeSucceeded as isOk, decodeOffset as utf8ErrorOffset, decodeOr as utf8Or)

@@ -29,12 +29,22 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "io.tes" => Some(include_str!("../../stdlib/1/io.tes")),
         "array.tes" => Some(include_str!("../../stdlib/1/array.tes")),
         "array/reductions.tes" => Some(include_str!("../../stdlib/1/array/reductions.tes")),
+        "bytes.tes" => Some(include_str!("../../stdlib/1/bytes.tes")),
+        "collections.tes" => Some(include_str!("../../stdlib/1/collections.tes")),
         "math.tes" => Some(include_str!("../../stdlib/1/math.tes")),
         "math/numeric.tes" => Some(include_str!("../../stdlib/1/math/numeric.tes")),
         "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
         "test.tes" => Some(include_str!("../../stdlib/1/test.tes")),
+        "text.tes" => Some(include_str!("../../stdlib/1/text.tes")),
+        "valueOps.tes" => Some(include_str!("../../stdlib/1/valueOps.tes")),
         _ => None,
     }
+}
+
+pub(super) fn text_primitive(file: &Path, name: &str) -> bool {
+    file.strip_prefix(root())
+        .is_ok_and(|path| path == Path::new("text.tes"))
+        && matches!(name, "unicodeLower" | "unicodeWords")
 }
 
 /// Only toolchain-owned host declarations can introduce operational effects.

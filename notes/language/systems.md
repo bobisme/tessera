@@ -203,8 +203,9 @@ at the shadowing declaration. A conflicting explicit import (including
 one introduced by `(*)`) must use a non-conflicting alias or be qualified.
 
 The toolchain embeds the standard library as Tessera source. Edition `1`
-ships `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`) and
-`std.stats` (`mean`, `variance`, `stddev`):
+ships `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`),
+`std.stats` (`mean`, `variance`, `stddev`), and the text, bytes and
+collections modules below:
 
 ```tessera
 use std.array (sum as total)
@@ -245,6 +246,41 @@ An empty vector fails in the mean, and an overflowing or nonfinite
 intermediate is an error. See [the CPU example](../../examples/std-stats.tes)
 for the floating-point entry signature.
 
+### Text, bytes and collections
+
+| Module | Exports |
+|---|---|
+| `std.text` | `lower`, `words`, `graphemes`, `toRunes`, `fromRunes` |
+| `std.bytes` | `encodeUtf8`, `decodeUtf8`, `decodeUtf8Lossy`, `toByte`, `isOk`, `utf8ErrorOffset`, `utf8Or` |
+| `std.collections` | `frequencies`, `distinct`, `mapFromEntries`, `mapEntries`, `mapInsert`, `mapRemove`, `mapGet`, `setFromItems`, `setItems`, `setInsert`, `setRemove`, `containsKey`, `serializeSorted` |
+
+`words : String → Seq String` splits at Unicode 18.0.0 `White_Space`
+scalars, omitting empty tokens. Punctuation remains part of a word.
+`lower : String → String` applies Unicode 18.0.0 full default lowercase
+mapping to the whole string. It can expand a scalar (`İ` to `i` plus
+U+0307) and use surrounding context (Greek final sigma). The mapping is
+locale-independent. `graphemes : String → Seq String` segments Unicode
+18.0.0 extended grapheme clusters. None of these operations normalizes;
+canonical equivalents remain distinct keys. Rune and byte conversions
+are explicit; only `decodeUtf8Lossy` replaces malformed UTF-8.
+
+These pure operations run in the CPU interpreter with typed entries and
+JSON arguments. The host primitives need no simulation provider; the
+native test runner and generated native/GPU kernels do not execute these
+text and collection values. Existing prelude names still work and need an
+alias when selectively imported from `std`. Use a qualified namespace to
+keep their standard names. See [text and bytes](../../TYPES.md#text-and-bytes)
+and [maps, sets and frequencies](../../TYPES.md#maps-sets-and-text-frequencies)
+for the operation contracts.
+
+```sh
+echo '["A a b!"]' | tessera run examples/std-word-count.tes
+# ⟨result: Map [("a", 2), ("b!", 1)]⟩
+tessera plan examples/std-word-count.tes --primitives
+```
+
+### Library and host responsibilities
+
 | Modules | Tessera responsibility | Host boundary |
 |---|---|---|
 | `array`, `math`, `stats`, `linalg`, `nn` | Compose pure functions, document shapes, failures and precision | Checked kernels, device dispatch and specialized math |
@@ -281,9 +317,9 @@ Unsupported targets must identify the missing primitive before execution.
   sleeps and cross-domain subtraction. `1s = 1000ms`. A wall clock
   correction cannot expire a monotonic deadline. Formatting dates requires
   explicit zone and versioned rules.
-* `words` initially splits on Unicode whitespace; `lower` uses pinned,
-  locale-independent Unicode rules. A word counter on `"A a b!"` yields
-  `a:2`, `b!:1`. Preserve punctuation and make normalization explicit.
+* The [pure word counter](../../examples/std-word-count.tes) can consume
+  already-decoded text. A file-based caller must supply the filesystem and
+  output capabilities separately.
 * Decode JSON into `Null | Boolean(Bool) | Number(DecimalToken) |
   Text(String) | List(Seq Json) | Object(Map String Json)`. Retain valid
   number spelling for exact round trips until explicit numeric conversion.

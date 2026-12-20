@@ -317,17 +317,11 @@ impl Plan {
 impl Program {
     /// Report the first ineligible operation before generating any target code.
     fn check_primitive_target(&self, target: &str) -> Result<(), crate::ExecutionFailure> {
-        if self.scalar_inputs() {
-            return Err(crate::ExecutionFailure::unsupported_target(
-                "build",
-                target,
-                "scalar entries require --target cpu",
-            ));
-        }
         for (i, node) in self.graph.nodes.iter().enumerate() {
-            let primitive = match &self.arrays {
-                Some(plan) => plan.steps[i].primitive(),
-                None => node.op.primitive(),
+            let primitive = match (&self.scalars, &self.arrays) {
+                (Some(plan), _) => plan.primitive(i),
+                (_, Some(plan)) => plan.steps[i].primitive(),
+                _ => node.op.primitive(),
             };
             if let Some(p) = primitive
                 && !p.targets.contains(&target)
@@ -339,6 +333,13 @@ impl Program {
                 );
                 return Err(self.graph.operation_failure(node, failure));
             }
+        }
+        if self.scalar_inputs() {
+            return Err(crate::ExecutionFailure::unsupported_target(
+                "build",
+                target,
+                "scalar entries require --target cpu",
+            ));
         }
         Ok(())
     }

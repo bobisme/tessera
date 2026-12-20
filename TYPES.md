@@ -131,6 +131,12 @@ unequal. String ordering compares Unicode scalar sequences.
 | `slice(start, end, s)` or `s → slice(start, end)` | A `String` over half-open rune offsets; the same operation on `Bytes` uses byte offsets |
 | `toRunes(s)`, `fromRunes(rs)` | Convert explicitly between `String` and `Seq Rune` |
 | `graphemes(s)` | A `Seq String` of extended grapheme clusters (Unicode 18.0.0), which can be counted, indexed or sliced |
+| `text.words(s)` | Nonempty tokens split on Unicode 18.0.0 `White_Space`, preserving punctuation |
+| `text.lower(s)` | Unicode 18.0.0 full default lowercase mapping with context, without locale tailoring or normalization |
+
+Use `use std.text as text` for all five named text operations, or import
+`lower` and `words` selectively. The UTF-8 operations and `toByte` are
+also available through `use std.bytes as bytes`.
 
 Offsets are zero-based. Negative or out-of-range indices and reversed
 slices fail. String indexing and slicing may scan; neither splits a scalar.
@@ -247,6 +253,10 @@ example, `mapEntries(frequencies("βaβ"))` returns `[('β', 2), ('a', 1)]`.
 `frequencies` also counts hashable elements of a sequence or vector;
 `Seq String` counts entire strings. The integer-vector pipeline's
 `Counts` and `keysByCount` keep their existing behavior.
+These operations, `distinct`, and `serializeSorted` are also available
+through `use std.collections as collections`. The
+[word-count example](examples/std-word-count.tes) lowercases and splits
+text in Tessera before counting strings.
 
 Use `serializeSorted(t)` for compact JSON text with explicitly sorted
 keys, including nested maps and sets. Maps encode as arrays of `[key, value]`

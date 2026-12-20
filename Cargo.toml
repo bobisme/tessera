@@ -14,6 +14,9 @@ serde_json = { version = "1.0.157", features = ["raw_value"] }
 tempfile = "3.27.0"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 # Tessera edition 1: Unicode 18.0.0 tables.
+icu_casemap = "=2.4.0"
+icu_locale_core = "=2.4.0"
+icu_properties = "=2.4.0"
 unicode-ident = "=1.0.27"
 unicode-normalization = "=0.1.26"
 unicode-security = "=0.1.3"

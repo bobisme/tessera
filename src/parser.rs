@@ -43,6 +43,7 @@ struct Parser<'a> {
     names: HashMap<&'a str, Operand>,
     graph: Graph,
     defs: HashMap<&'a str, (usize, Option<&'a str>)>,
+    scalar_parameters: HashMap<&'a str, Vec<&'a str>>,
     active: Vec<&'a str>,
     calls: HashMap<(usize, &'a str, Operand), (Operand, Option<usize>)>,
     scope: usize,
@@ -202,6 +203,7 @@ fn tokens(
         names: HashMap::new(),
         graph: Graph::default(),
         defs: HashMap::new(),
+        scalar_parameters: HashMap::new(),
         active: Vec::new(),
         calls: HashMap::new(),
         scope: 0,
@@ -278,6 +280,45 @@ impl<'a> Parser<'a> {
                 span.line
             )),
         }
+    }
+
+    fn scalar_helper_call(
+        &mut self,
+        name: &'a str,
+        flowing: Option<Operand>,
+        span: SourceSpan,
+    ) -> Result<Operand, String> {
+        let arity = self.scalar_parameters[name].len();
+        // Preserve the existing `value → apply(callback)` form when the
+        // parenthesized name denotes a function rather than a local value.
+        if arity == 2
+            && let Some(input) = flowing
+            && let [("(", _), (callback, _), (")", _), ..] = &self.tokens[self.pos..]
+            && !self.names.contains_key(callback)
+        {
+            let callback = self.resolve(callback);
+            if self.defs.contains_key(callback) || primitive(callback).is_some() {
+                return self.call(name, input, span);
+            }
+        }
+        let explicit = arity - usize::from(flowing.is_some());
+        if !self.eat("(") {
+            return Err(format!(
+                "line {}: expected {explicit} arguments in parentheses",
+                span.line
+            ));
+        }
+        let mut args = Vec::with_capacity(arity);
+        for i in 0..explicit {
+            if i > 0 {
+                self.expect(",")?;
+            }
+            args.push(self.pipeline()?);
+        }
+        self.expect(")")?;
+        args.extend(flowing);
+        let input = self.product(Product::Tuple(args));
+        self.call_with_arguments(name, input, span, true)
     }
 
     fn lazy_block(
@@ -728,6 +769,8 @@ impl<'a> Parser<'a> {
                 Operand::Slot(opt.unwrap_or(fallback))
             } else if self.test.is_some() && self.test_callable(name) {
                 self.test_atom_call(name, self.token_span(start))?
+            } else if self.scalar_parameters.contains_key(name) {
+                self.scalar_helper_call(name, None, self.token_span(start))?
             } else if self.scalars.is_some()
                 && !self.defs.contains_key(name)
                 && let Some(op) = TextOp::named(name)
@@ -911,6 +954,10 @@ impl<'a> Parser<'a> {
             let start = self.pos;
             let line = self.current().1;
             let op = match self.name()? {
+                name if self.scalar_parameters.contains_key(name) => {
+                    id = self.scalar_helper_call(name, Some(id), self.token_span(start))?;
+                    continue;
+                }
                 "toInt" if self.scalars.is_some() && self.eat("[") => {
                     let op = self.range_conversion()?;
                     id = self.scalar(id, ScalarOp::Unary(op), self.token_span(start))?;
@@ -1110,6 +1157,16 @@ impl<'a> Parser<'a> {
     }
 
     fn call(&mut self, name: &'a str, arg: Operand, site: SourceSpan) -> Result<Operand, String> {
+        self.call_with_arguments(name, arg, site, false)
+    }
+
+    fn call_with_arguments(
+        &mut self,
+        name: &'a str,
+        arg: Operand,
+        site: SourceSpan,
+        multiple: bool,
+    ) -> Result<Operand, String> {
         if self.test.is_some() && self.test_callable(name) && primitive(name).is_none() {
             return self.test_call(name, vec![arg], site);
         }
@@ -1131,11 +1188,12 @@ impl<'a> Parser<'a> {
         if self.active.contains(&name) {
             return Err(format!("line {line}: recursive call to {name}"));
         }
-        let function = if let Some(&param) = self.functional.get(name) {
+        let function = if !multiple && let Some(&param) = self.functional.get(name) {
             self.expect("(")?;
             let actual = self.name()?;
             let actual = self.resolve(actual);
             if self.functional.contains_key(actual)
+                || self.scalar_parameters.contains_key(actual)
                 || !(self.defs.contains_key(actual) || primitive(actual).is_some())
             {
                 return Err(format!(
@@ -1182,7 +1240,26 @@ impl<'a> Parser<'a> {
         if let (Some(p), Operand::Slot(arg)) = (param, arg) {
             self.graph.names.push((p.into(), header, arg));
         }
-        self.bind(param, arg)?;
+        if multiple {
+            let Operand::Product(id) = arg else {
+                unreachable!("multi-argument calls pack a tuple");
+            };
+            let Product::Tuple(args) = &self.products[id] else {
+                unreachable!("multi-argument calls pack a tuple");
+            };
+            self.names.extend(
+                self.scalar_parameters[name]
+                    .iter()
+                    .copied()
+                    .zip(args.iter().copied()),
+            );
+            self.implicit = None;
+            while self.binding_head() {
+                self.binding()?;
+            }
+        } else {
+            self.bind(param, arg)?;
+        }
         let result = self.pipeline()?;
         if let Some(origins) = &mut self.graph.observation_origins {
             origins.parent = origins.calls[expansion.unwrap()].parent;
@@ -1270,12 +1347,17 @@ impl<'a> Parser<'a> {
             if nullary {
                 return Err(format!("line {line}: nullary helpers are unsupported"));
             }
-            if params.len() > 1 {
+            if self.scalars.is_some() && !params.is_empty() {
+                if params.len() == 1 {
+                    self.functional.insert(name, params[0]);
+                }
+                params.extend(param);
+                self.scalar_parameters.insert(name, params);
+            } else if params.len() > 1 {
                 return Err(format!(
                     "line {line}: helper expects at most two parameters"
                 ));
-            }
-            if let Some(&f) = params.first() {
+            } else if let Some(&f) = params.first() {
                 self.functional.insert(name, f);
             }
             self.pos = end + 1;

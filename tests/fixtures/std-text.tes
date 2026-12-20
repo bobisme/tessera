@@ -1,0 +1,10 @@
+use std.text (lower, words)
+use std.text as text
+use std.bytes as bytes
+use std.collections as collections
+
+main(source, raw) : String × Bytes → ⟨lowered: String ∥ tokens: Seq String ∥ counts: Seq (String, Int) ∥ clusters: Seq String ∥ encoded: Bytes ∥ decoded: Result String Utf8Error ∥ fallback: String ∥ lossy: String⟩ ←
+  lowered ← lower source
+  tokens ← lowered → words
+  decoded ← bytes.decodeUtf8 raw
+  ⟨lowered: lowered ∥ tokens: tokens ∥ counts: tokens → collections.frequencies → collections.mapEntries ∥ clusters: text.graphemes source ∥ encoded: bytes.encodeUtf8 source ∥ decoded: decoded ∥ fallback: decoded → bytes.utf8Or("bad UTF-8") ∥ lossy: bytes.decodeUtf8Lossy raw⟩

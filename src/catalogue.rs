@@ -96,6 +96,8 @@ pub static PRIMITIVES: &[Primitive] = &[
     entry!("toRunes", ["text"], &[], "String → Seq Rune", "one element per scalar", NA, "[]", &[], "Enumerate Unicode scalars in order.", CPU, None),
     entry!("fromRunes", ["runes"], &[], "Seq Rune → String", "scalar sequence", NA, "\"\"", &[], "Join scalars without normalization.", CPU, None),
     entry!("graphemes", ["text"], &[], "String → Seq String", "one element per extended grapheme", NA, "[]", &[], "Segment extended grapheme clusters without normalization.", CPU, None),
+    entry!("unicodeLower", ["text"], &[], "String → String", "scalar sequence", NA, "\"\"", &[], "Backing primitive for std.text.lower: Unicode 18.0.0 default full lowercase mapping, without locale tailoring or normalization.", CPU, None),
+    entry!("unicodeWords", ["text"], &[], "String → Seq String", "one element per nonempty token", ORDER, "[]", &[], "Backing primitive for std.text.words: split on Unicode 18.0.0 White_Space, retaining punctuation and spelling.", CPU, None),
     entry!("index", ["value","offset"], &[], "String[Int] → Rune; Bytes[Int] → Byte; (Seq T)[Int] → T", "one element", NA, "fails", &["bounds"], "Read a zero-based rune, byte, sequence element or leading-axis array element.", CPU, None),
     entry!("slice", ["start","end","value"], &[], "(Int, Int, T) → T for String, Bytes or Seq", "end minus start", NA, "0..0 succeeds", &["bounds"], "Use half-open rune, byte or sequence offsets.", CPU, None),
     entry!("stack", ["xs"], &[], "Seq T → Array scalar", "sequence length followed by element shape", ORDER, "requires known element shape", &["precondition"], "Build a dense array after checking that all element shapes match.", CPU, None),

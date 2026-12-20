@@ -43,6 +43,19 @@ fn documented_examples() {
 }
 
 #[test]
+fn scalar_helpers_accept_data_arguments_and_keep_piped_callbacks() {
+    let program = Program::parse(
+        "f : Int → Int\n\
+         apply(g, x) ← g(x)\n\
+         square(x) ← x × x\n\
+         add(x, y) ← x + y\n\
+         f(x) ← add(2, x → apply(square)) → add(3)",
+    )
+    .unwrap();
+    assert_eq!(program.run_scalars("4", false).unwrap().0, "⟨result: 21⟩");
+}
+
+#[test]
 fn typed_programs() {
     let work = tempfile::tempdir().unwrap();
     let mut main = String::new();
