@@ -1,0 +1,145 @@
+case	arm	budget	observations	search_ns	prepared_ns	status	lean_ms	formula
+1	unit	11	0	18	18	none	-	-
+1	fallback	11	11	24752	12318	pass	1873	1·S0·S3 + 1·S0·S5 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + -2·S1·S4 + -2·S1·S5 + -2·S2·S2 + 1·S2·S3 + 3·S2·S4 + -2·S3·S3
+1	unit	16	0	18	18	none	-	-
+1	fallback	16	11	24811	12678	pass	same	1·S0·S3 + 1·S0·S5 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + -2·S1·S4 + -2·S1·S5 + -2·S2·S2 + 1·S2·S3 + 3·S2·S4 + -2·S3·S3
+1	unit	24	18	61993	16804	pass	2175	1·S0·S3 + 1·S0·S5 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + -2·S1·S4 + -2·S1·S5 + -2·S2·S2 + 1·S2·S3 + 3·S2·S4 + -2·S3·S3
+1	fallback	24	11	24863	12488	pass	same	1·S0·S3 + 1·S0·S5 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + -2·S1·S4 + -2·S1·S5 + -2·S2·S2 + 1·S2·S3 + 3·S2·S4 + -2·S3·S3
+2	unit	11	0	18	18	none	-	-
+2	fallback	11	11	21397	9271	pass	1884	1·S0·S3 + 1·S0·S4 + 1·S0·S6 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + -1·S1·S5 + 1·S2·S2 + 1·S2·S3 + -1·S2·S4 + 1·S3·S3
+2	unit	16	0	18	19	none	-	-
+2	fallback	16	11	21537	9246	pass	same	1·S0·S3 + 1·S0·S4 + 1·S0·S6 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + -1·S1·S5 + 1·S2·S2 + 1·S2·S3 + -1·S2·S4 + 1·S3·S3
+2	unit	24	18	58011	12236	pass	2128	1·S0·S3 + 1·S0·S4 + 1·S0·S6 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + -1·S1·S5 + 1·S2·S2 + 1·S2·S3 + -1·S2·S4 + 1·S3·S3
+2	fallback	24	11	21329	9351	pass	same	1·S0·S3 + 1·S0·S4 + 1·S0·S6 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + -1·S1·S5 + 1·S2·S2 + 1·S2·S3 + -1·S2·S4 + 1·S3·S3
+3	unit	11	0	18	18	none	-	-
+3	fallback	11	11	21517	9449	pass	1710	1·S0·S3 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + -1·S1·S4 + -1·S1·S5 + -2·S2·S2 + 1·S2·S3 + -1·S2·S4 + 1·S3·S3
+3	unit	16	0	17	19	none	-	-
+3	fallback	16	11	21079	9148	pass	same	1·S0·S3 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + -1·S1·S4 + -1·S1·S5 + -2·S2·S2 + 1·S2·S3 + -1·S2·S4 + 1·S3·S3
+3	unit	24	18	56827	12031	pass	1910	1·S0·S3 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + -1·S1·S4 + -1·S1·S5 + -2·S2·S2 + 1·S2·S3 + -1·S2·S4 + 1·S3·S3
+3	fallback	24	11	20982	8978	pass	same	1·S0·S3 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + -1·S1·S4 + -1·S1·S5 + -2·S2·S2 + 1·S2·S3 + -1·S2·S4 + 1·S3·S3
+4	unit	11	0	18	19	none	-	-
+4	fallback	11	11	24704	12722	pass	2021	1·S0·S3 + -1·S0·S4 + -1·S0·S5 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + 2·S1·S4 + -2·S1·S5 + -1·S2·S2 + -1·S2·S3 + 3·S2·S4 + -2·S3·S3
+4	unit	16	0	18	18	none	-	-
+4	fallback	16	11	25009	12660	pass	same	1·S0·S3 + -1·S0·S4 + -1·S0·S5 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + 2·S1·S4 + -2·S1·S5 + -1·S2·S2 + -1·S2·S3 + 3·S2·S4 + -2·S3·S3
+4	unit	24	18	62036	16923	pass	2389	1·S0·S3 + -1·S0·S4 + -1·S0·S5 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + 2·S1·S4 + -2·S1·S5 + -1·S2·S2 + -1·S2·S3 + 3·S2·S4 + -2·S3·S3
+4	fallback	24	11	24912	12904	pass	same	1·S0·S3 + -1·S0·S4 + -1·S0·S5 + 1·S0·S6 + -1·S1·S2 + 2·S1·S3 + 2·S1·S4 + -2·S1·S5 + -1·S2·S2 + -1·S2·S3 + 3·S2·S4 + -2·S3·S3
+5	unit	11	0	18	18	none	-	-
+5	fallback	11	11	20684	8760	pass	1578	-1·S0·S3 + -1·S0·S5 + 1·S1·S2 + 2·S1·S3 + 2·S1·S4 + 1·S1·S5 + -2·S2·S2 + -1·S2·S3 + -1·S3·S3
+5	unit	16	0	18	19	none	-	-
+5	fallback	16	11	21051	8636	pass	same	-1·S0·S3 + -1·S0·S5 + 1·S1·S2 + 2·S1·S3 + 2·S1·S4 + 1·S1·S5 + -2·S2·S2 + -1·S2·S3 + -1·S3·S3
+5	unit	24	18	56349	11432	pass	1715	-1·S0·S3 + -1·S0·S5 + 1·S1·S2 + 2·S1·S3 + 2·S1·S4 + 1·S1·S5 + -2·S2·S2 + -1·S2·S3 + -1·S3·S3
+5	fallback	24	11	20596	8482	pass	same	-1·S0·S3 + -1·S0·S5 + 1·S1·S2 + 2·S1·S3 + 2·S1·S4 + 1·S1·S5 + -2·S2·S2 + -1·S2·S3 + -1·S3·S3
+6	unit	11	0	18	18	none	-	-
+6	fallback	11	11	23143	11204	pass	1711	-1·S0·S3 + 1·S0·S6 + 1·S1·S2 + -2·S1·S3 + -1·S1·S4 + -2·S1·S5 + 2·S2·S2 + 1·S2·S3 + 3·S2·S4 + -2·S3·S3
+6	unit	16	0	18	18	none	-	-
+6	fallback	16	11	23469	11473	pass	same	-1·S0·S3 + 1·S0·S6 + 1·S1·S2 + -2·S1·S3 + -1·S1·S4 + -2·S1·S5 + 2·S2·S2 + 1·S2·S3 + 3·S2·S4 + -2·S3·S3
+6	unit	24	18	60327	15043	pass	1934	-1·S0·S3 + 1·S0·S6 + 1·S1·S2 + -2·S1·S3 + -1·S1·S4 + -2·S1·S5 + 2·S2·S2 + 1·S2·S3 + 3·S2·S4 + -2·S3·S3
+6	fallback	24	11	23943	12009	pass	same	-1·S0·S3 + 1·S0·S6 + 1·S1·S2 + -2·S1·S3 + -1·S1·S4 + -2·S1·S5 + 2·S2·S2 + 1·S2·S3 + 3·S2·S4 + -2·S3·S3
+7	unit	11	0	18	19	none	-	-
+7	fallback	11	11	67076	10051	none	-	-
+7	unit	16	0	18	19	none	-	-
+7	fallback	16	13	74789	17863	pass	1747	1·S0·S3 + 1·S0·S6 + 4·S1·S2 + -2·S1·S3 + 1·S1·S4 + 3·S1·S5 + -3·S2·S2 + 4·S2·S3 + 3·S2·S4 + 3·S3·S3
+7	unit	24	18	65982	20859	pass	1982	1·S0·S3 + 1·S0·S6 + 4·S1·S2 + -2·S1·S3 + 1·S1·S4 + 3·S1·S5 + -3·S2·S2 + 4·S2·S3 + 3·S2·S4 + 3·S3·S3
+7	fallback	24	13	74153	16675	pass	same	1·S0·S3 + 1·S0·S6 + 4·S1·S2 + -2·S1·S3 + 1·S1·S4 + 3·S1·S5 + -3·S2·S2 + 4·S2·S3 + 3·S2·S4 + 3·S3·S3
+8	unit	11	0	18	19	none	-	-
+8	fallback	11	11	66163	9101	none	-	-
+8	unit	16	0	18	18	none	-	-
+8	fallback	16	13	73824	16682	pass	2356	1·S0·S3 + 1·S0·S4 + 1·S0·S6 + 4·S1·S2 + 3·S1·S3 + 1·S1·S4 + 3·S1·S5 + 1·S2·S2 + 4·S2·S3 + 3·S2·S4 + 3·S3·S3
+8	unit	24	18	78472	21508	pass	2703	1·S0·S3 + 1·S0·S4 + 1·S0·S6 + 4·S1·S2 + 3·S1·S3 + 1·S1·S4 + 3·S1·S5 + 1·S2·S2 + 4·S2·S3 + 3·S2·S4 + 3·S3·S3
+8	fallback	24	13	73335	16701	pass	same	1·S0·S3 + 1·S0·S4 + 1·S0·S6 + 4·S1·S2 + 3·S1·S3 + 1·S1·S4 + 3·S1·S5 + 1·S2·S2 + 4·S2·S3 + 3·S2·S4 + 3·S3·S3
+9	unit	11	0	18	18	none	-	-
+9	fallback	11	11	65949	9526	none	-	-
+9	unit	16	0	18	19	none	-	-
+9	fallback	16	13	75778	17719	pass	2225	1·S0·S3 + -1·S0·S4 + 1·S0·S5 + 4·S1·S2 + -3·S1·S3 + 3·S1·S4 + 1·S1·S5 + -1·S2·S2 + 1·S2·S3 + 5·S2·S4 + 4·S3·S3
+9	unit	24	18	65884	20926	pass	2252	1·S0·S3 + -1·S0·S4 + 1·S0·S5 + 4·S1·S2 + -3·S1·S3 + 3·S1·S4 + 1·S1·S5 + -1·S2·S2 + 1·S2·S3 + 5·S2·S4 + 4·S3·S3
+9	fallback	24	13	74230	17177	pass	same	1·S0·S3 + -1·S0·S4 + 1·S0·S5 + 4·S1·S2 + -3·S1·S3 + 3·S1·S4 + 1·S1·S5 + -1·S2·S2 + 1·S2·S3 + 5·S2·S4 + 4·S3·S3
+10	unit	11	0	18	18	none	-	-
+10	fallback	11	11	66459	9707	none	-	-
+10	unit	16	0	18	18	none	-	-
+10	fallback	16	13	75456	18068	pass	2076	1·S0·S3 + 1·S0·S4 + 1·S0·S5 + 1·S0·S6 + 4·S1·S2 + 3·S1·S3 + 3·S1·S4 + 3·S1·S5 + 1·S2·S2 + 1·S2·S3 + 3·S2·S4 + 3·S3·S3
+10	unit	24	18	66336	21294	pass	2648	1·S0·S3 + 1·S0·S4 + 1·S0·S5 + 1·S0·S6 + 4·S1·S2 + 3·S1·S3 + 3·S1·S4 + 3·S1·S5 + 1·S2·S2 + 1·S2·S3 + 3·S2·S4 + 3·S3·S3
+10	fallback	24	13	75574	18237	pass	same	1·S0·S3 + 1·S0·S4 + 1·S0·S5 + 1·S0·S6 + 4·S1·S2 + 3·S1·S3 + 3·S1·S4 + 3·S1·S5 + 1·S2·S2 + 1·S2·S3 + 3·S2·S4 + 3·S3·S3
+11	unit	11	0	18	19	none	-	-
+11	fallback	11	11	65751	9248	none	-	-
+11	unit	16	0	18	19	none	-	-
+11	fallback	16	13	73830	17172	pass	2044	1·S0·S3 + 1·S0·S6 + 4·S1·S2 + 2·S1·S3 + -1·S1·S4 + 4·S1·S5 + 3·S2·S2 + -4·S2·S3 + 4·S2·S4 + 1·S3·S3
+11	unit	24	18	66168	21032	pass	2522	1·S0·S3 + 1·S0·S6 + 4·S1·S2 + 2·S1·S3 + -1·S1·S4 + 4·S1·S5 + 3·S2·S2 + -4·S2·S3 + 4·S2·S4 + 1·S3·S3
+11	fallback	24	13	73802	16841	pass	same	1·S0·S3 + 1·S0·S6 + 4·S1·S2 + 2·S1·S3 + -1·S1·S4 + 4·S1·S5 + 3·S2·S2 + -4·S2·S3 + 4·S2·S4 + 1·S3·S3
+12	unit	11	0	18	19	none	-	-
+12	fallback	11	11	66227	9529	none	-	-
+12	unit	16	0	18	18	none	-	-
+12	fallback	16	13	74481	17750	pass	2562	-1·S0·S3 + -1·S0·S4 + -1·S0·S5 + 1·S0·S6 + -4·S1·S2 + -3·S1·S3 + -3·S1·S4 + 4·S1·S5 + -1·S2·S2 + -1·S2·S3 + 4·S2·S4 + 1·S3·S3
+12	unit	24	18	68712	22820	pass	3079	-1·S0·S3 + -1·S0·S4 + -1·S0·S5 + 1·S0·S6 + -4·S1·S2 + -3·S1·S3 + -3·S1·S4 + 4·S1·S5 + -1·S2·S2 + -1·S2·S3 + 4·S2·S4 + 1·S3·S3
+12	fallback	24	13	75695	17892	pass	same	-1·S0·S3 + -1·S0·S4 + -1·S0·S5 + 1·S0·S6 + -4·S1·S2 + -3·S1·S3 + -3·S1·S4 + 4·S1·S5 + -1·S2·S2 + -1·S2·S3 + 4·S2·S4 + 1·S3·S3
+13	unit	11	0	18	18	none	-	-
+13	fallback	11	11	63870	6687	none	-	-
+13	unit	16	0	18	18	none	-	-
+13	fallback	16	13	59743	12517	pass	3021	-1·S0·S3 + -1·S0·S5 + 1·S0·S6 + -2·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 1·S2·S2 + -1·S2·S3 + 3·S2·S4 + 1·S3·S3
+13	unit	24	18	70442	15637	pass	3813	-1·S0·S3 + -1·S0·S5 + 1·S0·S6 + -2·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 1·S2·S2 + -1·S2·S3 + 3·S2·S4 + 1·S3·S3
+13	fallback	24	13	59849	12185	pass	same	-1·S0·S3 + -1·S0·S5 + 1·S0·S6 + -2·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 1·S2·S2 + -1·S2·S3 + 3·S2·S4 + 1·S3·S3
+14	unit	11	0	18	18	none	-	-
+14	fallback	11	11	62950	6211	none	-	-
+14	unit	16	0	18	19	none	-	-
+14	fallback	16	13	59039	11754	pass	2692	1·S0·S3 + 1·S0·S6 + 2·S1·S2 + 2·S1·S3 + 1·S1·S4 + 1·S1·S5 + 1·S2·S2 + 2·S2·S3 + 3·S2·S4 + 1·S3·S3
+14	unit	24	18	62562	15111	pass	4540	1·S0·S3 + 1·S0·S6 + 2·S1·S2 + 2·S1·S3 + 1·S1·S4 + 1·S1·S5 + 1·S2·S2 + 2·S2·S3 + 3·S2·S4 + 1·S3·S3
+14	fallback	24	13	105950	19133	pass	same	1·S0·S3 + 1·S0·S6 + 2·S1·S2 + 2·S1·S3 + 1·S1·S4 + 1·S1·S5 + 1·S2·S2 + 2·S2·S3 + 3·S2·S4 + 1·S3·S3
+15	unit	11	0	21	22	none	-	-
+15	fallback	11	11	111779	10289	none	-	-
+15	unit	16	0	21	22	none	-	-
+15	fallback	16	13	100422	18795	pass	3720	1·S0·S3 + 1·S0·S6 + 2·S1·S2 + 2·S1·S3 + 1·S1·S4 + 1·S1·S5 + 1·S2·S2 + 2·S2·S3 + 3·S2·S4 + 1·S3·S3
+15	unit	24	18	107390	24068	pass	3407	1·S0·S3 + 1·S0·S6 + 2·S1·S2 + 2·S1·S3 + 1·S1·S4 + 1·S1·S5 + 1·S2·S2 + 2·S2·S3 + 3·S2·S4 + 1·S3·S3
+15	fallback	24	13	60801	12172	pass	same	1·S0·S3 + 1·S0·S6 + 2·S1·S2 + 2·S1·S3 + 1·S1·S4 + 1·S1·S5 + 1·S2·S2 + 2·S2·S3 + 3·S2·S4 + 1·S3·S3
+16	unit	11	0	18	20	none	-	-
+16	fallback	11	11	72111	7103	none	-	-
+16	unit	16	0	18	19	none	-	-
+16	fallback	16	13	65762	13976	pass	2524	1·S0·S3 + -1·S0·S4 + 2·S1·S2 + -1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -1·S2·S2 + -2·S2·S3 + 3·S2·S4 + 2·S3·S3
+16	unit	24	18	61750	15802	pass	2492	1·S0·S3 + -1·S0·S4 + 2·S1·S2 + -1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -1·S2·S2 + -2·S2·S3 + 3·S2·S4 + 2·S3·S3
+16	fallback	24	13	59264	12255	pass	same	1·S0·S3 + -1·S0·S4 + 2·S1·S2 + -1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -1·S2·S2 + -2·S2·S3 + 3·S2·S4 + 2·S3·S3
+17	unit	11	0	18	18	none	-	-
+17	fallback	11	11	64308	7641	none	-	-
+17	unit	16	0	18	19	none	-	-
+17	fallback	16	13	59944	13161	pass	1716	1·S0·S3 + -1·S0·S5 + 2·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 1·S2·S2 + -1·S2·S3 + 3·S2·S4 + 2·S3·S3
+17	unit	24	18	58809	14153	pass	1939	1·S0·S3 + -1·S0·S5 + 2·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 1·S2·S2 + -1·S2·S3 + 3·S2·S4 + 2·S3·S3
+17	fallback	24	13	60515	12927	pass	same	1·S0·S3 + -1·S0·S5 + 2·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 1·S2·S2 + -1·S2·S3 + 3·S2·S4 + 2·S3·S3
+18	unit	11	0	18	18	none	-	-
+18	fallback	11	11	63348	6196	none	-	-
+18	unit	16	0	18	18	none	-	-
+18	fallback	16	13	59509	12081	pass	1863	1·S0·S3 + 1·S0·S5 + 1·S0·S6 + 2·S1·S2 + 2·S1·S3 + 1·S1·S4 + 1·S1·S5 + 1·S2·S2 + 1·S2·S3 + 3·S2·S4 + 1·S3·S3
+18	unit	24	18	59786	14866	pass	2144	1·S0·S3 + 1·S0·S5 + 1·S0·S6 + 2·S1·S2 + 2·S1·S3 + 1·S1·S4 + 1·S1·S5 + 1·S2·S2 + 1·S2·S3 + 3·S2·S4 + 1·S3·S3
+18	fallback	24	13	59217	11859	pass	same	1·S0·S3 + 1·S0·S5 + 1·S0·S6 + 2·S1·S2 + 2·S1·S3 + 1·S1·S4 + 1·S1·S5 + 1·S2·S2 + 1·S2·S3 + 3·S2·S4 + 1·S3·S3
+19	unit	11	0	18	19	none	-	-
+19	fallback	11	11	70226	12707	none	-	-
+19	unit	16	0	18	20	none	-	-
+19	fallback	16	13	94459	14557	none	-	-
+19	unit	24	18	74709	29708	pass	2176	-1·S0·S3 + -1·S0·S4 + -6·S1·S2 + -5·S1·S3 + 1·S1·S4 + 1·S1·S5 + -1·S2·S2 + 6·S2·S3 + 7·S2·S4 + 6·S3·S3
+19	fallback	24	18	155058	27473	pass	same	-1·S0·S3 + -1·S0·S4 + -6·S1·S2 + -5·S1·S3 + 1·S1·S4 + 1·S1·S5 + -1·S2·S2 + 6·S2·S3 + 7·S2·S4 + 6·S3·S3
+20	unit	11	0	18	18	none	-	-
+20	fallback	11	11	70046	11422	none	-	-
+20	unit	16	0	18	19	none	-	-
+20	fallback	16	13	91818	12830	none	-	-
+20	unit	24	18	70709	25538	pass	2902	1·S0·S3 + 6·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + -5·S2·S2 + -6·S2·S3 + 7·S2·S4 + 6·S3·S3
+20	fallback	24	18	152272	26338	pass	same	1·S0·S3 + 6·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + -5·S2·S2 + -6·S2·S3 + 7·S2·S4 + 6·S3·S3
+21	unit	11	0	18	19	none	-	-
+21	fallback	11	11	69282	12460	none	-	-
+21	unit	16	0	18	18	none	-	-
+21	fallback	16	13	92636	13973	none	-	-
+21	unit	24	18	73774	28672	pass	2546	-1·S0·S3 + -1·S0·S4 + -1·S0·S5 + 1·S0·S6 + -6·S1·S2 + -5·S1·S3 + -5·S1·S4 + 5·S1·S5 + -1·S2·S2 + -1·S2·S3 + 3·S2·S4 + 5·S3·S3
+21	fallback	24	18	153644	27632	pass	same	-1·S0·S3 + -1·S0·S4 + -1·S0·S5 + 1·S0·S6 + -6·S1·S2 + -5·S1·S3 + -5·S1·S4 + 5·S1·S5 + -1·S2·S2 + -1·S2·S3 + 3·S2·S4 + 5·S3·S3
+22	unit	11	0	18	19	none	-	-
+22	fallback	11	11	68910	11702	none	-	-
+22	unit	16	0	18	18	none	-	-
+22	fallback	16	14	94494	15687	none	-	-
+22	unit	24	18	71327	26390	pass	2266	-1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -6·S1·S2 + 5·S1·S3 + 5·S1·S4 + 1·S1·S5 + 1·S2·S2 + 1·S2·S3 + 7·S2·S4 + 6·S3·S3
+22	fallback	24	18	154360	27354	pass	same	-1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -6·S1·S2 + 5·S1·S3 + 5·S1·S4 + 1·S1·S5 + 1·S2·S2 + 1·S2·S3 + 7·S2·S4 + 6·S3·S3
+23	unit	11	0	18	19	none	-	-
+23	fallback	11	11	69249	12366	none	-	-
+23	unit	16	0	18	18	none	-	-
+23	fallback	16	14	95453	16425	none	-	-
+23	unit	24	18	71428	27050	pass	2245	-1·S0·S3 + 1·S0·S4 + 1·S0·S6 + -6·S1·S2 + 5·S1·S3 + -1·S1·S4 + 5·S1·S5 + 1·S2·S2 + -6·S2·S3 + 3·S2·S4 + 5·S3·S3
+23	fallback	24	18	156544	29981	pass	same	-1·S0·S3 + 1·S0·S4 + 1·S0·S6 + -6·S1·S2 + 5·S1·S3 + -1·S1·S4 + 5·S1·S5 + 1·S2·S2 + -6·S2·S3 + 3·S2·S4 + 5·S3·S3
+24	unit	11	0	18	18	none	-	-
+24	fallback	11	11	68991	12608	none	-	-
+24	unit	16	0	18	18	none	-	-
+24	fallback	16	13	92641	14126	none	-	-
+24	unit	24	18	73504	28743	pass	2235	1·S0·S3 + 1·S0·S5 + 1·S0·S6 + 6·S1·S2 + -2·S1·S3 + 5·S1·S4 + 6·S1·S5 + -5·S2·S2 + 1·S2·S3 + 6·S2·S4 + 1·S3·S3
+24	fallback	24	18	152909	27566	pass	same	1·S0·S3 + 1·S0·S5 + 1·S0·S6 + 6·S1·S2 + -2·S1·S3 + 5·S1·S4 + 6·S1·S5 + -5·S2·S2 + 1·S2·S3 + 6·S2·S4 + 1·S3·S3
