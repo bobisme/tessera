@@ -1,6 +1,8 @@
 //! A binary pivot whose two answers each leave a product of chains.
 use super::{Choice, DecisionBlock, Orders};
 use std::collections::BTreeSet;
+mod recursive;
+pub use recursive::QuestionTree;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -24,6 +26,7 @@ impl Separator {
 }
 
 // Strict transitive closures on at most 64 movable components.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Order {
     vertices: Vec<usize>,
     below: Vec<u64>,
@@ -96,8 +99,11 @@ impl Order {
         self.vertices.binary_search(&v).ok()
     }
     pub(super) fn role(&self, i: usize) -> (u8, u8) {
+        self.role_in(i, self.all)
+    }
+    fn role_in(&self, i: usize, free: u64) -> (u8, u8) {
         let degree = |side: &[u64]| {
-            let direct = bits(side[i]).fold(side[i], |m, j| m & !side[j]);
+            let direct = bits(side[i] & free).fold(side[i] & free, |m, j| m & !side[j]);
             direct.count_ones().min(2) as u8
         };
         let (a, b) = (degree(&self.below), degree(&self.above));

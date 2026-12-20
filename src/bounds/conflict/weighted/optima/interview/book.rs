@@ -3,8 +3,8 @@
 use super::{Choice, DecisionBlock, Interview, Optima, components};
 use std::collections::BTreeSet;
 mod branching;
-pub use branching::Separator;
 use branching::{Mode, Order};
+pub use branching::{QuestionTree, Separator};
 
 /// Fractions of possible cut positions sent to the first child.
 #[derive(Default, Debug, Clone)]

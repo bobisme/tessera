@@ -333,6 +333,27 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
             .optima(&p, &[0], &[])
             .unwrap()
             .unwrap();
+        let mut count = 1;
+        let mut total = 0;
+        for block in 0..set.interview(0).unwrap().blocks.len() {
+            let tree = books[0].recursive(&set, block, 1000).unwrap().unwrap();
+            tree.verify(&set, block).unwrap();
+            count *= tree.schedules();
+            total += tree.depth();
+            let mut transcripts = std::collections::BTreeSet::new();
+            for row in &rows {
+                let mut answers = vec![];
+                while let Some((i, values)) = tree.next(&answers).unwrap() {
+                    assert_eq!(values, [0, 1]);
+                    answers.push(((row >> i) & 1) as i64);
+                    assert!(answers.len() <= tree.depth());
+                }
+                transcripts.insert(answers);
+            }
+            assert_eq!(transcripts.len() as u128, tree.schedules());
+        }
+        assert_eq!(count, rows.len() as u128);
+        assert_eq!(total, exact, "{edges:?}");
         for (j, book) in books.iter().enumerate() {
             let r = book.plan(&set, 0).unwrap();
             let (lo, hi) = r.interview.bounds();
@@ -351,6 +372,72 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
     }
     assert!(hits.iter().all(|&n| n > 0));
     assert!(hits[2] >= hits[0] && hits[2] >= hits[1]);
+}
+
+#[test]
+fn all_lower_bits_precede_all_upper_bits() {
+    let edges: Vec<_> = (0..3).flat_map(|i| (3..6).map(move |j| (i, j))).collect();
+    let p = binary(6, &edges);
+    let set = p
+        .weighted_repair(&[-2], &[])
+        .unwrap()
+        .optima(&p, &[-2], &[])
+        .unwrap()
+        .unwrap();
+    let book = QuestionBook::all_separators();
+    assert_eq!(book.plan(&set, 0).unwrap().separators, [None]);
+    assert!(book.recursive(&set, 0, 0).unwrap().is_none());
+    assert!(book.recursive(&set, 1, 100).is_err());
+    let tree = book.recursive(&set, 0, 1000).unwrap().unwrap();
+    assert_eq!(tree.schedules(), 15);
+    assert_eq!(tree.depth(), 6);
+    assert!(tree.next(&[0]).is_err());
+    assert!(tree.next(&[-2; 7]).is_err());
+    let shifted = p
+        .weighted_repair(&[1], &[])
+        .unwrap()
+        .optima(&p, &[1], &[])
+        .unwrap()
+        .unwrap();
+    assert!(tree.verify(&shifted, 0).is_err());
+    assert!(
+        book.recursive(&set, 0, tree.pivots_checked() - 1)
+            .unwrap()
+            .is_none()
+    );
+    let mut worst = 0;
+    for row in 0usize..64 {
+        let y: Vec<_> = (0..6).map(|i| -2 + ((row >> i) & 1) as i64).collect();
+        if set.changes_for(&y).is_none() {
+            continue;
+        }
+        let mut branch = set.clone();
+        let mut answers = vec![];
+        while let Some((i, values)) = tree.next(&answers).unwrap() {
+            assert_eq!(values, [-2, -1]);
+            answers.push(y[i]);
+            branch = branch.select(Choice::Output(i), y[i].into()).unwrap();
+        }
+        assert!(branch.question().is_none());
+        worst = worst.max(answers.len());
+    }
+    assert_eq!(worst, tree.depth());
+}
+
+#[test]
+fn sixty_four_bit_star_uses_independent_subtrees() {
+    let p = binary(64, &(1..64).map(|i| (0, i)).collect::<Vec<_>>());
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let tree = fork_book().recursive(&set, 0, 64).unwrap().unwrap();
+    assert_eq!(tree.schedules(), (1u128 << 63) + 1);
+    assert_eq!(tree.depth(), 64);
+    assert_eq!(tree.next(&[1]).unwrap(), None);
+    assert_eq!(tree.next(&[0; 64]).unwrap(), None);
 }
 
 #[test]

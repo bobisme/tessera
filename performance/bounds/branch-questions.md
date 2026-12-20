@@ -1,5 +1,7 @@
 # Learning branching questions
 
+When neither answer reduces the problem to chains, see [recursive question strategies](recursive-questions.md).
+
 Run `cargo run --release -q --example branch_questions`. The [example](../../examples/branch_questions.rs) learns from three binary readings with `y₀ ≤ y₁` and `y₀ ≤ y₂`. The first question from exact search is about the junction, `y₀`.
 
 The target reverses that shape. Three ascending sequences of length three meet at a common upper endpoint, output 9. Every reading is either −5 or −4. Asking for output 9 gives:

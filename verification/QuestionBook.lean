@@ -92,6 +92,52 @@ theorem separator {d e n m} (low : Covers d n) (high : Covers e m)
     have := capacity tree
     omega
 
+-- A decision tree may ask only questions available in the current state.
+inductive Solves {S : Type} (done : S → Prop) (step : S → S → S → Prop) :
+    S → Nat → Prop
+  | leaf {s d} : done s → Solves done step s d
+  | ask {s a b d} : step s a b → Solves done step a d →
+      Solves done step b d → Solves done step s (d+1)
+
+-- A lower bound survives every first question if one answer retains
+-- at least the claimed bound minus one.
+def Adversary {S : Type} (done : S → Prop) (step : S → S → S → Prop)
+    (cost : S → Nat) : Prop :=
+  (∀ s, done s → cost s = 0) ∧
+  (∀ s a b, step s a b → cost s ≤ max (cost a) (cost b) + 1)
+
+theorem worst_case {S : Type} {done : S → Prop} {step : S → S → S → Prop}
+    {cost : S → Nat} (h : Adversary done step cost) {s d}
+    (tree : Solves done step s d) : cost s ≤ d := by
+  induction tree with
+  | leaf solved => rw [h.1 _ solved]; omega
+  | ask move _ _ l r =>
+    have := h.2 _ _ _ move
+    omega
+
+-- Questions in independent factors can be interleaved, but each
+-- question changes only one factor's state.
+inductive EitherStep {S T : Type} (p : S → S → S → Prop) (q : T → T → T → Prop) :
+    S × T → S × T → S × T → Prop
+  | left {s a b t} : p s a b → EitherStep p q (s,t) (a,t) (b,t)
+  | right {s t a b} : q t a b → EitherStep p q (s,t) (s,a) (s,b)
+
+theorem independent_lower {S T : Type} {p : S → S → S → Prop}
+    {q : T → T → T → Prop} {f : S → Prop} {g : T → Prop}
+    {u : S → Nat} {v : T → Nat} (l : Adversary f p u) (r : Adversary g q v) :
+    Adversary (fun z => f z.1 ∧ g z.2) (EitherStep p q)
+      (fun z => u z.1 + v z.2) := by
+  constructor
+  · intro z h
+    change u z.1 + v z.2 = 0
+    rw [l.1 _ h.1, r.1 _ h.2]
+  · intro z a b move
+    cases move with
+    | left h => have := l.2 _ _ _ h; dsimp; omega
+    | right h => have := r.2 _ _ _ h; dsimp; omega
+
+#print axioms worst_case
+#print axioms independent_lower
 #print axioms independent
 #print axioms separator
 #print axioms locate_exact
