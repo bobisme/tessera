@@ -58,6 +58,40 @@ boundary and attempt to interpolate a secret. Expect a typed failure,
 a type error and a disclosure diagnostic respectively. Validate provider
 bindings with their published functional test vectors.
 
+### System seeds and simulation streams v1
+
+Use `tessera random system-seed` to request an OS seed and print its numerical
+key as JSON. The command explicitly binds the OS provider for that single
+request. Save the resulting key to replay the draws. If the OS request fails,
+the command exits with an error and produces no key.
+
+Rust launchers can bind `modules::OsSeedProvider` or a virtual provider to
+`EffectBindings`, then call `system_seed()`. Provider support for
+`Capability::RandomSystem` is independent of authority; each of the operator,
+package and delegated grants needs `EffectGrants::random_system()`. The
+manifest grant spelling is `random_system = true`. `system_seed()` returns
+`Result<Result<Key, RandomError>, ExecutionFailure>`: missing support is
+`missing_provider`, denial is `RandomError::Denied` without dispatch, and OS
+failure is `RandomError::Unavailable`. No other seed source is consulted. The
+Tessera-language `std.random` interface is planned separately.
+
+A simulated run can use `SimulationStreams::new(&root)` and assign the
+`application`, `scheduler`, `faults` and `diagnostics` keys to their respective
+consumers. These append the text label `"simulation/1"` followed by the
+corresponding role name to the supplied root. Each consumer owns its draw
+indices. `streams.seed_provider()` creates a deterministic provider starting
+at index zero. To combine it with virtual files and output, pass it to
+`VirtualProvider::with_seed_provider`. A default `VirtualProvider` has no
+seed source.
+
+The virtual provider uses the application key's Philox stream prefix below
+followed by `system-seed/1` and a zero byte. Each successful request uses the
+next `u64` index and retry zero, returning the full output word as the root
+seed of a new numerical key. A denial does not advance the index. After
+`u64::MAX`, further calls return `RandomError::Exhausted`. Recreating the
+provider from the same run key restarts the sequence. Neither OS-seeded nor
+virtual numerical keys and providers are a secure entropy API.
+
 ### Numerical sampling v1
 
 `tessera random` and the Rust `tessera::random` module implement pure integer
@@ -588,6 +622,16 @@ Use one case representation with separate strategies:
   misses multiplication changed to addition; `square(3)` distinguishes
   9 from 6. Classify killed, surviving, proven equivalent, invalid and
   timed-out mutants separately. Never silently deem a survivor equivalent.
+
+[`tessera test --mutate`](../../GUIDE.md#check-whether-tests-catch-a-mutation)
+implements this for binary arithmetic in the pure native unit/table graph.
+It requires a passing baseline and inventories source operators from the
+typed graphs. Each mutant rebuilds affected cases with one changed operator,
+including every inlined occurrence at that source site; original receipts
+are not used. Compilation rejection and deterministic execution-budget
+exhaustion remain separate from test failures. A small local proof rule for
+integer addition and subtraction of scalar zero applies to the compiled
+typed occurrences only.
 
 CI reads exact counters from the [coverage inventory](../observability/events.md),
 including changed-code denominators. For a configured 90% branch threshold,

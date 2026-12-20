@@ -6,16 +6,17 @@ use std::{
 };
 use tessera::{
     modules::{Project, TestCaseId, TestDeclarationId, TestRowId, doc_tests::ResultKind},
-    testing::Status,
+    testing::{MutationStatus, Status},
 };
 
-pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]";
+pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --mutate [PATH] [--json]\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]";
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let (mut list, mut json, mut path, mut seed) = (false, false, None, None);
     let mut spec = false;
     let mut doc = false;
     let mut ci = false;
+    let mut mutate = false;
     let mut prove = false;
     let mut required_proof = None;
     let mut only = None;
@@ -30,6 +31,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             "--spec" if !spec => spec = true,
             "--doc" if !doc => doc = true,
             "--ci" if !ci => ci = true,
+            "--mutate" if !mutate => mutate = true,
             "--prove" if !prove => prove = true,
             "--require-proof" if required_proof.is_none() => {
                 required_proof = Some(Path::new(destination_arg(args.next())?));
@@ -64,6 +66,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         if list
             || spec
             || doc
+            || mutate
             || only.is_some()
             || publish.is_some()
             || grant.is_some()
@@ -85,7 +88,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         return Err(format!("usage: {USAGE}"));
     }
     if doc {
-        if spec || list || seed.is_some() || only.is_some() {
+        if spec || mutate || list || seed.is_some() || only.is_some() {
             return Err(format!("usage: {USAGE}"));
         }
         let destination = match (publish, grant) {
@@ -104,13 +107,19 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         return Err(format!("usage: {USAGE}"));
     }
     if spec {
-        if list || seed.is_some() {
+        if mutate || list || seed.is_some() {
             return Err(format!("usage: {USAGE}"));
         }
         return run_spec(path, only, json);
     }
     if only.is_some() {
         return Err(format!("usage: {USAGE}"));
+    }
+    if mutate {
+        if list || seed.is_some() {
+            return Err(format!("usage: {USAGE}"));
+        }
+        return run_mutations(path, json);
     }
     let suite = Project::discover_tests(path)?;
     if list {
@@ -160,6 +169,62 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+fn run_mutations(path: &str, json: bool) -> Result<ExitCode, String> {
+    let report = Project::discover_tests(path)?.run_mutations()?;
+    let counts = &report.counts;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
+        );
+    } else {
+        for mutant in &report.mutants {
+            let site = &mutant.site;
+            println!(
+                "{} {}:{}:{} {} → {} ({} affected cases)",
+                mutant.status.name(),
+                site.file.display(),
+                site.line,
+                site.start + 1,
+                mutant.original,
+                mutant.replacement,
+                mutant.affected_cases
+            );
+            if let Some(case) = &mutant.case {
+                println!("  {}", identity(case));
+            }
+            if let Some(detail) = &mutant.detail {
+                println!("  {detail}");
+            }
+        }
+        println!(
+            "mutation: {} killed; {} surviving; {} proved equivalent; {} invalid; {} timed out ({} baseline cases; {} properties excluded)",
+            counts.killed,
+            counts.surviving,
+            counts.proved_equivalent,
+            counts.invalid,
+            counts.timed_out,
+            report.baseline_cases,
+            report.excluded_properties
+        );
+    }
+    Ok(
+        if report.mutants.iter().any(|mutant| {
+            matches!(
+                mutant.status,
+                MutationStatus::Killed | MutationStatus::ProvedEquivalent
+            )
+        }) && counts.surviving == 0
+            && counts.invalid == 0
+            && counts.timed_out == 0
+        {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
 fn destination_arg(arg: Option<&String>) -> Result<&str, String> {

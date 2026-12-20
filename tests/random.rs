@@ -148,6 +148,13 @@ fn response(output: &Output) -> Value {
 }
 
 #[test]
+fn system_seed_cli_emits_a_replayable_numerical_key() {
+    let key = response(&cli(&["system-seed"], None));
+    let seed = key["seed"].as_u64().unwrap().to_string();
+    assert_eq!(key, response(&cli(&["key", &seed], None)));
+}
+
+#[test]
 fn random_cli_v1_round_trip_and_reuse_warning() {
     let root = response(&cli(&["key", "123"], None));
     assert_eq!(

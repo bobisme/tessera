@@ -27,8 +27,8 @@ pub use link::OrderedPlan;
 mod provider;
 pub(crate) use provider::HostOp;
 pub use provider::{
-    Capability, EffectBindings, EffectGrants, EffectProvider, IoError, ProviderError,
-    StreamProvider, VirtualProvider,
+    Capability, EffectBindings, EffectGrants, EffectProvider, IoError, OsSeedProvider,
+    ProviderError, StreamProvider, VirtualProvider,
 };
 mod resolve;
 mod stdlib;

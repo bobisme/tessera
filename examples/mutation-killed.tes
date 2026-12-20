@@ -1,0 +1,5 @@
+square(x) ← x × x
+
+test square
+  "two": 2 ⇒ 4
+  "three": 3 ⇒ 9

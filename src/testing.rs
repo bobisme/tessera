@@ -11,6 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod mutation;
+pub use mutation::{MutationCounts, MutationReport, MutationResult, MutationSite, MutationStatus};
 pub(crate) mod property;
 mod spec;
 pub use spec::{CheckedFailures, GuaranteeTrials, SpecReport};

@@ -651,3 +651,182 @@ fn a_work_budget_failure_does_not_spend_the_next_cases_budget() {
         "{text}"
     );
 }
+
+fn mutations(root: &Path, path: &str, code: i32) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .current_dir(root)
+        .args(["test", "--mutate", path, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn square_mutant_survives_two_but_three_kills_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (fixture, source, code, status, cases) in [
+        (
+            "mutation-survives.tes",
+            include_str!("../examples/mutation-survives.tes"),
+            1,
+            "surviving",
+            1,
+        ),
+        (
+            "mutation-killed.tes",
+            include_str!("../examples/mutation-killed.tes"),
+            0,
+            "killed",
+            2,
+        ),
+    ] {
+        put(root, fixture, source);
+        let report = mutations(root, fixture, code);
+        assert_eq!(report, mutations(root, fixture, code));
+        assert_eq!(report["suite"], "mutation");
+        assert_eq!(report["baseline_cases"], cases);
+        assert_eq!(report["counts"][status], 1);
+        assert_eq!(report["mutants"].as_array().unwrap().len(), 1);
+        let mutant = &report["mutants"][0];
+        assert_eq!(mutant["site"]["file"], fixture);
+        assert_eq!(mutant["status"], status);
+        assert_eq!(mutant["original"], "multiply");
+        assert_eq!(mutant["replacement"], "add");
+        assert_eq!(mutant["affected_cases"], cases);
+        if code == 0 {
+            assert_eq!(mutant["case"]["row"]["value"], "three");
+            assert!(
+                mutant["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("actual 6, expected 9")
+            );
+        }
+        assert_eq!(fs::read_to_string(root.join(fixture)).unwrap(), source);
+        cli(root, &["test", fixture]).unwrap();
+    }
+}
+
+#[test]
+fn builds_each_site_alone_and_changes_all_its_inlined_occurrences() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "\
+square(x) ← x × x
+cancel(x) ← square(x) − (x × x)
+test \"multiple inlines\"
+  assert square(2) = 4
+  assert square(3) = 9
+test \"cancellation\"
+  assert cancel(3) = 0
+  assert 3 * 3 = 9
+";
+    put(root, "isolation.tes", source);
+    let report = mutations(root, "isolation.tes", 0);
+    assert_eq!(report["counts"]["killed"], 3, "{report}");
+    let sites = report["mutants"].as_array().unwrap();
+    assert_eq!(sites.len(), 3);
+    assert_eq!(sites[0]["affected_cases"], 2);
+    assert!(
+        sites[0]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("isolation.tes:5:"),
+        "{report}"
+    );
+    for mutant in sites {
+        let site = &mutant["site"];
+        let line = source
+            .lines()
+            .nth(site["line"].as_u64().unwrap() as usize - 1)
+            .unwrap();
+        let start = site["start"].as_u64().unwrap() as usize;
+        let end = site["end"].as_u64().unwrap() as usize;
+        assert!(matches!(&line[start..end], "×" | "−"), "{report}");
+    }
+}
+
+#[test]
+fn distinguishes_typed_rejection_equivalence_and_runtime_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut source = String::from(
+        "\
+identity(x) ← x + 0
+ratio(x) ← x ÷ 2
+expensive(x) ←
+  start ← x × x
+  branch0 ← (start,)
+",
+    );
+    for i in 1..23 {
+        let previous = i - 1;
+        source.push_str(&format!(
+            "  branch{i} ← (branch{previous}, branch{previous})\n"
+        ));
+    }
+    source.push_str(
+        "  branch22
+test identity
+  7 ⇒ 7
+test ratio
+  3 ⇒ 1.5
+test \"overflow skips work\"
+  expectFailure(Arithmetic, expensive, () ↦ expensive(3037000500))
+property \"excluded\"
+  for xs : Vec Int n, k : Int
+    assert length(xs) = n
+",
+    );
+    put(root, "outcomes.tes", &source);
+    let report = mutations(root, "outcomes.tes", 1);
+    assert_eq!(
+        report["counts"],
+        serde_json::json!({
+            "killed": 0, "surviving": 0, "proved_equivalent": 1, "invalid": 1, "timed_out": 1
+        }),
+        "{report}"
+    );
+    assert_eq!(report["excluded_properties"], 1);
+    assert!(
+        report["mutants"][1]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Real to Int"),
+        "{report}"
+    );
+    assert!(
+        report["mutants"][2]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("work budget"),
+        "{report}"
+    );
+    cli(root, &["test", "outcomes.tes"]).unwrap();
+}
+
+#[test]
+fn refuses_to_classify_mutants_when_the_baseline_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "baseline.tes",
+        "square(x) ← x × x\ntest square\n  3 ⇒ 6\n",
+    );
+    let error = cli(root, &["test", "--mutate", "baseline.tes", "--json"]).unwrap_err();
+    assert!(error.contains("mutation baseline"), "{error}");
+    for incompatible in ["--ci", "--spec", "--doc", "--list"] {
+        let error = cli(root, &["test", "--mutate", incompatible, "baseline.tes"]).unwrap_err();
+        assert!(error.contains("usage:"), "{error}");
+    }
+}

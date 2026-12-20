@@ -834,6 +834,44 @@ external suites. Listing validates declaration structure and resolves module
 references. It does not type-check or execute assertions, compare values,
 or generate property inputs.
 
+### Check whether tests catch a mutation
+
+```sh
+tessera test --mutate examples/mutation-survives.tes --json
+tessera test --mutate examples/mutation-killed.tes
+```
+
+Replacing `x × x` with `x + x` still returns 4 for `square(2)`. The second
+suite tests `square(3)`: it expects 9 and the mutant returns 6.
+
+`--mutate [PATH] [--json]` requires a passing baseline of unit tests and
+table rows. It considers arithmetic operators in selected-package `src/`
+definitions (or in the standalone file) that the baseline lowers. It
+rebuilds affected cases from the same loaded sources, changing one source
+operator and all its inlined copies per mutant. It preserves operands and
+evaluation order, requires the same inferred result type, and runs each
+case with a fresh work budget. It does not edit source files or load proof
+receipts. Properties are counted as exclusions; dependencies, test-local
+operators and definitions that no selected case lowers aren't mutated.
+
+The replacements are addition ↔ subtraction, multiplication → addition,
+and division → multiplication. The report gives separate outcomes:
+
+| Outcome | Meaning |
+| --- | --- |
+| `killed` | At least one affected case fails against the mutant. |
+| `surviving` | All affected cases pass; equivalence is unknown. |
+| `proved_equivalent` | All affected cases pass and every changed typed occurrence satisfies a checked equivalence rule. The current rule covers integer `+ 0` ↔ `− 0` with a scalar literal zero. |
+| `invalid` | The mutant cannot be built with the original typed graph interface. |
+| `timed_out` | An affected case exhausts its deterministic work budget, and no case kills this mutant. |
+
+The equivalence rule applies to the typed occurrences in this build;
+it does not certify other specializations or backends. JSON identifies
+the baseline source snapshot and each operator's relative file, one-based
+line and zero-based, half-open UTF-8 byte columns. The command exits zero
+when at least one mutant was built and every mutant was killed or proved
+equivalent. An empty inventory or any other outcome exits nonzero.
+
 ### Generate tests from a spec
 
 ```sh
@@ -1132,6 +1170,11 @@ prints the final result. The launcher reads arguments from `INPUT`
 stream or file. A top-level I/O `Err` gives a nonzero exit without
 rolling back earlier effects. The CLI has no filesystem provider for
 language code; native builds of these plans are unavailable.
+
+For ordinary numerical randomness, `tessera random system-seed` explicitly
+requests an OS seed and prints a reusable JSON key. Save the key to replay
+subsequent draws. Rust applications and simulation worlds can use the
+[typed seed provider and separate stream roots](notes/language/systems.md#system-seeds-and-simulation-streams-v1).
 
 ## Format source
 

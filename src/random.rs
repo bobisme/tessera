@@ -1,4 +1,4 @@
-//! Versioned deterministic sampling for numerical simulations.
+//! Versioned numerical sampling and ordinary system-seed errors.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -23,6 +23,76 @@ pub struct Key {
     generator: Generator,
     seed: u64,
     path: Vec<Label>,
+}
+
+/// Modeled failures of `random.system`. Missing provider support and host
+/// aborts are execution failures, separate from this operation's result.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RandomError {
+    Denied,
+    Unavailable,
+    Exhausted,
+}
+
+impl fmt::Display for RandomError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Denied => "random.system denied",
+            Self::Unavailable => "OS entropy unavailable for random.system",
+            Self::Exhausted => "virtual random.system seed stream exhausted",
+        })
+    }
+}
+
+impl std::error::Error for RandomError {}
+
+/// Independent numerical stream roots for one simulated run.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SimulationStreams {
+    pub application: Key,
+    pub scheduler: Key,
+    pub faults: Key,
+    pub diagnostics: Key,
+}
+
+impl SimulationStreams {
+    pub fn new(root: &Key) -> Self {
+        let simulation = root.derive(Label::Text("simulation/1".into()));
+        let child = |label: &str| simulation.derive(Label::Text(label.into()));
+        Self {
+            application: child("application"),
+            scheduler: child("scheduler"),
+            faults: child("faults"),
+            diagnostics: child("diagnostics"),
+        }
+    }
+
+    /// Start a fresh virtual provider sequence for this run. Retain the
+    /// provider across requests; constructing another one restarts it.
+    pub fn seed_provider(&self) -> VirtualSeedProvider {
+        let mut hash = self.application.stream_prefix();
+        hash.update(b"system-seed/1\0");
+        VirtualSeedProvider {
+            stream: Stream::new(hash),
+            next_index: Some(0),
+        }
+    }
+}
+
+/// Deterministic `random.system` seed source, for numerical simulation only.
+/// Each successful request consumes one index; exhaustion never wraps.
+pub struct VirtualSeedProvider {
+    stream: Stream,
+    next_index: Option<u64>,
+}
+
+impl VirtualSeedProvider {
+    pub fn next_seed(&mut self) -> Result<u64, RandomError> {
+        let index = self.next_index.ok_or(RandomError::Exhausted)?;
+        self.next_index = index.checked_add(1);
+        Ok(self.stream.word(index, 0))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -374,6 +444,16 @@ fn philox(mut counter: [u32; 4], mut key: [u32; 2]) -> [u32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_seed_provider_exhaustion_does_not_wrap() {
+        let mut provider = SimulationStreams::new(&Key::new(0)).seed_provider();
+        let first = provider.next_seed().unwrap();
+        provider.next_index = Some(u64::MAX);
+        assert_ne!(provider.next_seed().unwrap(), first);
+        assert_eq!(provider.next_seed(), Err(RandomError::Exhausted));
+        assert_eq!(provider.next_seed(), Err(RandomError::Exhausted));
+    }
 
     #[test]
     fn unit_float_truncates_before_exact_scaling() {

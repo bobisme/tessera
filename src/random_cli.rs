@@ -3,18 +3,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::ops::Range;
+use tessera::modules::{EffectBindings, EffectGrants, OsSeedProvider};
 use tessera::random::{
     Distribution, FloatDistribution, Key, WindowCursor, WindowSampler, element_count,
     row_major_index,
 };
 
 const USAGE: &str = "usage: tessera random key SEED
+       tessera random system-seed
        tessera random derive KEY.json|- LABEL_JSON
        tessera random split KEY.json|- COUNT
        tessera random draw REQUESTS.json|-
        tessera random windows REQUEST.json|-
        tessera random window-next REQUEST.json|-
 
+System-seed requests an OS seed for numerical sampling and prints a reusable key.
 Draw requests are a JSON array of {key, distribution, shape, coordinate?}.
 Use {\"version\":\"uniform-i64/1\",\"lower\":0,\"upper\":10} for a bounded draw.
 Use {\"version\":\"uniform-f64/1\"} for a unit binary64 draw.
@@ -118,6 +121,15 @@ pub fn run(args: &[String]) -> Result<String, String> {
         [help] if help == "--help" => Ok(USAGE.into()),
         [key, seed] if key == "key" => {
             json(&Key::new(seed.parse().map_err(|_| "expected a u64 seed")?))
+        }
+        [command] if command == "system-seed" => {
+            let grants = EffectGrants::default().random_system();
+            let mut provider = OsSeedProvider;
+            let key = EffectBindings::new(&mut provider, &grants, &grants, &grants)
+                .system_seed()
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())?;
+            json(&key)
         }
         [derive, path, label] if derive == "derive" => {
             let key: Key = read_json(path)?;

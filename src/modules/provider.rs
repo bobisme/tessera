@@ -1,4 +1,5 @@
 //! Explicit host dispatch for the ordered scalar interpreter.
+use crate::random::{Key, RandomError, VirtualSeedProvider};
 use crate::{ExecutionFailure, FailureClass};
 use serde::Deserialize;
 use std::{
@@ -13,6 +14,7 @@ pub enum Capability {
     ReadText,
     WriteText,
     Stdout,
+    RandomSystem,
 }
 
 impl Capability {
@@ -21,6 +23,7 @@ impl Capability {
             Self::ReadText => "fs.read",
             Self::WriteText => "fs.write",
             Self::Stdout => "io.stdout",
+            Self::RandomSystem => "random.system",
         }
     }
 }
@@ -54,6 +57,12 @@ pub trait EffectProvider {
     fn print(&mut self, _text: &str) -> Result<(), ProviderError> {
         Err(missing(Capability::Stdout).into())
     }
+
+    /// Return an ordinary numerical seed. The outer error stops execution;
+    /// the inner error is the modeled outcome of the request.
+    fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
+        Err(missing(Capability::RandomSystem))
+    }
 }
 
 impl From<ExecutionFailure> for ProviderError {
@@ -70,6 +79,7 @@ pub struct EffectGrants {
     reads: BTreeSet<String>,
     writes: BTreeSet<String>,
     stdout: bool,
+    random_system: bool,
 }
 
 impl EffectGrants {
@@ -85,6 +95,11 @@ impl EffectGrants {
 
     pub fn stdout(mut self) -> Self {
         self.stdout = true;
+        self
+    }
+
+    pub fn random_system(mut self) -> Self {
+        self.random_system = true;
         self
     }
 }
@@ -129,8 +144,15 @@ impl<'a> EffectBindings<'a> {
         }
     }
 
+    fn allows(&self, predicate: impl Fn(&EffectGrants) -> bool) -> bool {
+        self.grants
+            .into_iter()
+            .chain(self.restrictions)
+            .all(predicate)
+    }
+
     fn authorize(&self, allows: impl Fn(&EffectGrants) -> bool) -> Result<(), ProviderError> {
-        if self.grants.into_iter().chain(self.restrictions).all(allows) {
+        if self.allows(allows) {
             Ok(())
         } else {
             Err(IoError::Denied.into())
@@ -150,6 +172,39 @@ impl<'a> EffectBindings<'a> {
     pub(crate) fn print(&mut self, text: &str) -> Result<(), ProviderError> {
         self.authorize(|grants| grants.stdout)?;
         self.provider.print(text)
+    }
+
+    /// Check support and authority before requesting a reusable numerical key.
+    pub fn system_seed(&mut self) -> Result<Result<Key, RandomError>, ExecutionFailure> {
+        self.preflight(Capability::RandomSystem)?;
+        if !self.allows(|grants| grants.random_system) {
+            return Ok(Err(RandomError::Denied));
+        }
+        self.provider.system_seed().map(|seed| seed.map(Key::new))
+    }
+}
+
+/// OS-backed source for ordinary numerical seeds. Entropy failure becomes
+/// `RandomError::Unavailable`; there is no alternate source.
+pub struct OsSeedProvider;
+
+impl EffectProvider for OsSeedProvider {
+    fn supports(&self, capability: Capability) -> bool {
+        capability == Capability::RandomSystem
+    }
+
+    fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
+        Ok(getrandom::u64().map_err(|_| RandomError::Unavailable))
+    }
+}
+
+impl EffectProvider for VirtualSeedProvider {
+    fn supports(&self, capability: Capability) -> bool {
+        capability == Capability::RandomSystem
+    }
+
+    fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
+        Ok(self.next_seed())
     }
 }
 
@@ -194,11 +249,17 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
 pub struct VirtualProvider {
     files: BTreeMap<String, String>,
     stdout: String,
+    seeds: Option<VirtualSeedProvider>,
 }
 
 impl VirtualProvider {
     pub fn with_file(mut self, path: impl Into<String>, text: impl Into<String>) -> Self {
         self.files.insert(path.into(), text.into());
+        self
+    }
+
+    pub fn with_seed_provider(mut self, seeds: VirtualSeedProvider) -> Self {
+        self.seeds = Some(seeds);
         self
     }
 
@@ -212,8 +273,18 @@ impl VirtualProvider {
 }
 
 impl EffectProvider for VirtualProvider {
-    fn supports(&self, _capability: Capability) -> bool {
-        true
+    fn supports(&self, capability: Capability) -> bool {
+        match capability {
+            Capability::RandomSystem => self.seeds.is_some(),
+            Capability::ReadText | Capability::WriteText | Capability::Stdout => true,
+        }
+    }
+
+    fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
+        self.seeds
+            .as_mut()
+            .ok_or_else(|| missing(Capability::RandomSystem))?
+            .system_seed()
     }
 
     fn read_text(&mut self, path: &str) -> Result<String, ProviderError> {
@@ -277,9 +348,9 @@ impl HostOp {
     }
 
     pub(crate) fn arity(self) -> usize {
-        match self.capability() {
-            Capability::ReadText | Capability::Stdout => 1,
-            Capability::WriteText => 2,
+        match self {
+            Self::WriteText | Self::TryWriteText => 2,
+            Self::ReadText | Self::TryReadText | Self::Print | Self::TryPrint => 1,
         }
     }
 }
