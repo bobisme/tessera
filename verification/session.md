@@ -57,7 +57,11 @@ and `unit` in `counts`. Source spans refer to the revision text: a one-based
 
 ## Semantic methods
 
-All methods have the `tessera/` prefix. `revision` refers to an immutable program. For an open editor buffer, substitute `uri` and optionally the expected `version`. URIs never trigger file reads. Programs use the standard `tessera::parse` graph, including the certified pair-distance expression. General indexed and composite report commands remain separate CLI operations. `serve` can also open standalone tensor source as a revision for CPU execution. Tensor revisions support `open`, `edit`, `run`, `release` and `close`; certification and plan comparison require a list-model graph.
+All methods have the `tessera/` prefix. `revision` refers to an immutable program. For an open editor buffer, most revision methods accept `uri` and optionally the expected `version`. Package-aware LSP requests such as `preview` resolve imports using the offline module loader. Programs use the standard `tessera::parse` graph, including the certified pair-distance expression. General indexed and composite report commands remain separate CLI operations.
+
+`serve` can also open standalone tensor source as a revision for CPU execution.
+Tensor revisions support `open`, `edit`, `run`, `release` and `close`.
+Certification and plan comparison require a list-model graph.
 
 | Method | Parameters | Result or effect |
 | --- | --- | --- |
@@ -74,6 +78,7 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `prepareViewEdit` | `revision`, `snapshot`, `operation`, `value`, optional `inputs`, `selection` | Review a single operation parameter edit against an exact snapshot. |
 | `applyViewEdit` | `revision`, `review` | Apply that review once to its original base, creating an unchecked child. |
 | `run` | `revision`, `input`, optional `inspect`, optional `target` (`cpu`), optional tensor `dims` (e.g. `"m=2,n=3"`) | Execute with runtime checks. Tensor inputs are flat row-major arrays of numbers in parameter order; tensor fields are nested in logical axis order. |
+| `preview` | `uri`, `version`, `input`, optional `snapshot`, optional `mode` | LSP only. Execute the current pure integer graph with the supplied input and report value reuse. |
 | `suggest` | `revision` | Inferred promises, possible requirements and remaining conditions. |
 | `check` | `revision` | Analysis and eligible local Lean claims. Reuse and change counts compare successive `check` requests in this process. |
 | `certify` | `revision`, `scope` | Check a concrete theorem or return evidence already earned for this revision. |
@@ -90,6 +95,45 @@ On a checked failure, `run` returns error `-32000` with the structured
 failure in `error.data`. It uses the same class, operation, counts and
 source-span fields as [CPU CLI failures](../GUIDE.md). Source supplied as
 RPC text has line and byte columns but no file path.
+
+### Preview the current buffer
+
+Open the entry with `textDocument/didOpen`, then request a preview explicitly.
+Opening a buffer or changing a dependency does not execute the program.
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tessera/preview","params":{"uri":"file:///work/app.tes","version":1,"input":[3,2,1]}}
+```
+
+`document` identifies the entry buffer; `snapshot` covers its exact source and
+resolved source closure. Pass that snapshot back to require the same closure,
+even when the entry's `version` has not changed. A mismatched version or
+snapshot returns `-32801`. The loader uses open dependency buffers in place
+of their disk contents and also reads unopened dependencies afresh. Missing or
+invalid source returns an RPC error. A checked execution failure is instead an
+`outcome.failure` with the first `run` failure's structured data, mapped to
+current source locations. Success is `outcome.fields` in declared field order.
+
+`mode:"incremental"` (default) retains the latest successful evaluation for
+one entry per server, up to `retainedLimitBytes` (4 MiB). A later request
+reuses a slot only for the same input vector, operation, optimized choice and
+unchanged operand slots. Source edits still go through resolution, linking and
+parsing. Admission and postconditions execute on every request. A changed
+input vector recomputes all results; this does not implement per-cell deltas.
+Closing the entry drops its cache. Unsupported operation kinds within the
+graph use ordinary full evaluation. Host effects and the typed/composite
+frontends are outside the preview interface.
+
+`mode:"full"` executes the same optimized checked graph from scratch without
+consulting or populating the cache. `reuse` reports reused and invalidated
+previous slots and estimated retained heap bytes. Slots not reached before a
+failure also count as invalidated when their cached values are discarded.
+The estimate includes input and intermediate payload capacities and cache
+tables, excluding allocator overhead, the compiled graph and transient memory.
+`timing.setupNs` covers request validation, resolution, linking and parsing;
+`timing.runNs` covers execution, invalidation, retention and field encoding.
+See the [public edit replay](../performance/previews/README.md) for a measured
+comparison against full recomputation.
 
 ### Source-linked views
 

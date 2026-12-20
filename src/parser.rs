@@ -16,6 +16,8 @@ pub(crate) use testing::{TestHelper, lower_test};
 enum Operand {
     Slot(usize),
     Product(usize),
+    Function(usize),
+    TakeCount(usize),
 }
 
 impl Operand {
@@ -23,8 +25,26 @@ impl Operand {
         match self {
             Self::Slot(slot) => Ok(slot),
             Self::Product(_) => Err(format!("line {line}: operation does not accept a product")),
+            Self::Function(_) => Err(format!(
+                "line {line}: expected data, got a function with missing arguments"
+            )),
+            Self::TakeCount(_) => unreachable!("take count is consumed by its primitive"),
         }
     }
+}
+
+struct Definition<'a> {
+    body: usize,
+    parameters: Option<Vec<&'a str>>,
+}
+
+type Actual = (Operand, SourceSpan);
+
+#[derive(Clone)]
+struct Application<'a> {
+    name: &'a str,
+    actuals: Vec<Actual>,
+    site: SourceSpan,
 }
 
 #[derive(Clone)]
@@ -44,8 +64,9 @@ struct Parser<'a> {
     pos: usize,
     names: HashMap<&'a str, Operand>,
     graph: Graph,
-    defs: HashMap<&'a str, (usize, Option<&'a str>)>,
-    scalar_parameters: HashMap<&'a str, Vec<&'a str>>,
+    defs: HashMap<&'a str, Definition<'a>>,
+    functions: Vec<Application<'a>>,
+    argument_depth: usize,
     active: Vec<&'a str>,
     calls: HashMap<(usize, &'a str, Operand), (Operand, Option<usize>)>,
     scope: usize,
@@ -56,8 +77,6 @@ struct Parser<'a> {
     products: Vec<Product<'a, Operand>>,
     layout_budget: usize,
     options: HashMap<&'a str, Option<usize>>,
-    functional: HashMap<&'a str, &'a str>,
-    function: Option<(&'a str, &'a str)>,
     arrays: Option<usize>,
     array_ops: Vec<ArrayOp>,
     reshape_owners: HashMap<usize, &'a str>,
@@ -262,7 +281,8 @@ fn tokens(
         names: HashMap::new(),
         graph: Graph::default(),
         defs: HashMap::new(),
-        scalar_parameters: HashMap::new(),
+        functions: vec![],
+        argument_depth: 0,
         active: Vec::new(),
         calls: HashMap::new(),
         scope: 0,
@@ -273,8 +293,6 @@ fn tokens(
         products: vec![],
         layout_budget: 65_536,
         options: HashMap::new(),
-        functional: HashMap::new(),
-        function: None,
         arrays,
         array_ops: vec![],
         reshape_owners: HashMap::new(),
@@ -308,184 +326,184 @@ impl<'a> Parser<'a> {
         self.scalar(Operand::Slot(0), ScalarOp::product(layout), span.clone())
     }
 
-    fn host_call(
-        &mut self,
-        op: HostOp,
-        flowing: Option<Operand>,
-        span: SourceSpan,
-    ) -> Result<Operand, String> {
-        let remaining = op.arity() - usize::from(flowing.is_some());
-        let mut args = [None; 2];
-        if remaining > 0 {
-            self.expect("(")?;
-            for (i, slot) in args.iter_mut().take(remaining).enumerate() {
-                if i > 0 {
-                    self.expect(",")?;
-                }
-                *slot = Some(self.pipeline()?);
+    fn arity(&self, name: &str) -> Option<usize> {
+        if let Some(def) = self.defs.get(name) {
+            return Some(def.parameters.as_ref().map_or(1, Vec::len));
+        }
+        if let Some(op) = self.hosts.and_then(|hosts| hosts.get(name)) {
+            return Some(op.arity());
+        }
+        if self.scalars.is_some() {
+            if let Some(op) = TextOp::named(name) {
+                return Some(op.arity());
             }
-            self.expect(")")?;
+            if Unary::named(name).is_some() {
+                return Some(1);
+            }
         }
-        // Flowing input was evaluated first, but binds the last parameter.
-        if let Some(input) = flowing {
-            args[remaining] = Some(input);
+        if name == "take" {
+            return Some(2);
         }
-        let [Some(first), second] = args else {
-            unreachable!("host operation has an argument")
-        };
-        let second = second.map(|arg| arg.slot(span.line)).transpose()?;
-        self.scalar(first, ScalarOp::Host(op, second), span)
+        primitive(name).map(|_| 1)
     }
 
-    fn text_call(
-        &mut self,
-        op: TextOp,
-        flowing: Option<Operand>,
-        span: SourceSpan,
-    ) -> Result<Operand, String> {
-        let explicit = op.arity() - usize::from(flowing.is_some());
-        let mut args = [None; 2];
-        if self.eat("(") {
-            for (i, arg) in args.iter_mut().take(op.arity() - 1).enumerate() {
-                let value = self.pipeline()?;
-                *arg = Some(self.scalar_value(value, &span)?.slot(span.line)?);
-                if i + 1 < explicit {
-                    self.expect(",")?;
-                }
-            }
-            let value = if let Some(value) = flowing {
-                value
+    fn starts_argument(&self) -> bool {
+        let (word, line) = self.current();
+        let next = self.tokens.get(self.pos + 1);
+        let signed_literal = self.implicit.is_none()
+            && (self.scalars.is_some() || self.arrays.is_some())
+            && matches!(word, "-" | "−")
+            && next.is_some_and(|&(word, next_line)| {
+                next_line == line
+                    && self.token_columns[self.pos].end == self.token_columns[self.pos + 1].start
+                    && word.starts_with(|c: char| c.is_ascii_digit())
+            });
+        self.on_callee_line()
+            && !matches!(word, "then" | "else" | "and" | "or")
+            && next.is_none_or(|&(next, _)| !matches!(next, ":" | "←"))
+            && (identifier(word)
+                || word.starts_with(|c: char| c.is_ascii_digit())
+                || word.starts_with(['"', '\''])
+                || matches!(word, "⟨" | "[" | "∑")
+                || signed_literal)
+    }
+
+    fn on_callee_line(&self) -> bool {
+        self.tokens[self.pos - 1].1 == self.current().1
+    }
+
+    fn actual(&mut self, name: &str, index: usize, parenthesized: bool) -> Result<Actual, String> {
+        let start = self.pos;
+        let value = if name == "take" && !self.defs.contains_key(name) && index == 0 {
+            let (word, line) = self.current();
+            let count = source::natural(word)
+                .map_err(|_| format!("line {line}: take expects a nonnegative integer"))?;
+            self.pos += 1;
+            Operand::TakeCount(count)
+        } else {
+            self.argument_depth += 1;
+            let result = if parenthesized {
+                self.pipeline()
             } else {
-                self.pipeline()?
+                self.atom()
             };
-            self.expect(")")?;
-            let value = self.scalar_value(value, &span)?;
-            return self.scalar(value, ScalarOp::Text(op, args), span);
-        }
-        match (explicit, flowing) {
-            (0, Some(value)) => self.scalar(value, ScalarOp::Text(op, args), span),
-            (1, None) => {
-                let value = if let Some(input) = self.implicit {
-                    input
-                } else {
-                    self.atom()?
-                };
-                self.scalar(value, ScalarOp::Text(op, args), span)
-            }
-            _ => Err(format!(
-                "line {}: expected {explicit} arguments in parentheses",
-                span.line
-            )),
-        }
+            self.argument_depth -= 1;
+            result?
+        };
+        Ok((value, self.expression_span(start)))
     }
 
-    fn scalar_helper_call(
+    fn application(
         &mut self,
         name: &'a str,
-        flowing: Option<Operand>,
-        span: SourceSpan,
-    ) -> Result<Operand, String> {
-        let arity = self.scalar_parameters[name].len();
-        // Preserve the existing `value → apply(callback)` form when the
-        // parenthesized name denotes a function rather than a local value.
-        if arity == 2
-            && let Some(input) = flowing
-            && let [("(", _), (callback, _), (")", _), ..] = &self.tokens[self.pos..]
-            && !self.names.contains_key(callback)
-        {
-            let callback = self.resolve(callback);
-            if self.defs.contains_key(callback) || primitive(callback).is_some() {
-                return self.call(name, input, span);
-            }
-        }
-        let explicit = arity
-            .checked_sub(usize::from(flowing.is_some()))
-            .ok_or_else(|| format!("line {}: {name} takes no arguments", span.line))?;
-        if !self.eat("(") {
-            return Err(format!(
-                "line {}: expected {explicit} arguments in parentheses",
-                span.line
-            ));
-        }
-        let mut args = Vec::with_capacity(arity);
-        for i in 0..explicit {
-            if i > 0 {
-                self.expect(",")?;
-            }
-            args.push(self.pipeline()?);
-        }
-        self.expect(")")?;
-        args.extend(flowing);
-        let input = self.product(Product::Tuple(args));
-        self.call_with_arguments(name, input, span, true)
-    }
-
-    fn array_helper_call(
-        &mut self,
-        name: &'a str,
-        flowing: Option<(Operand, SourceSpan)>,
+        mut actuals: Vec<Actual>,
+        flowing: Option<Actual>,
         start: usize,
     ) -> Result<Operand, String> {
-        let (arity, _) = self.array_signatures[name];
-        let explicit = arity - usize::from(flowing.is_some());
-        let mut args = Vec::with_capacity(arity);
-        if self.eat("(") {
+        let arity = self.arity(name).expect("resolved callee");
+        let reserve = usize::from(flowing.is_some());
+        let explicit = self.on_callee_line() && self.eat("(");
+        if explicit {
             while !self.eat(")") {
                 let at = self.pos;
-                if args.len() == explicit {
-                    let span = self.token_span(at);
-                    return self.array_call_error(
-                        name,
-                        self.expression_span(start),
-                        format!("extra argument {}", arity + 1),
-                        vec![span],
-                    );
+                if actuals.len() + reserve >= arity {
+                    return self.extra_argument(name, arity, start, self.token_span(at));
                 }
-                let value = self.pipeline()?;
-                args.push((value, self.expression_span(at)));
+                actuals.push(self.actual(name, actuals.len(), true)?);
                 if !self.eat(",") {
                     self.expect(")")?;
                     break;
                 }
             }
-        } else if explicit == 1 && flowing.is_none() {
-            let at = self.pos;
-            if let Some(input) = self.implicit {
-                args.push((input, self.token_span(start)));
-            } else if !matches!(self.current().0, "" | ")" | "," | "∥" | "⟩") {
-                let value = self.atom()?;
-                args.push((value, self.expression_span(at)));
+        } else if actuals.len() + reserve < arity && self.starts_argument() {
+            actuals.push(self.actual(name, actuals.len(), false)?);
+        } else if arity - actuals.len() == 1
+            && flowing.is_none()
+            && let Some(input) = self.implicit
+        {
+            if self.argument_depth > 0 {
+                return Err(format!(
+                    "line {}: ambiguous implicit input to {name}; write explicit parameters",
+                    self.token_span(start).line
+                ));
             }
+            actuals.push((input, self.token_span(start)));
         }
-        args.extend(flowing);
+
+        if let Some(input) = flowing {
+            if actuals.len() == arity {
+                return self.extra_argument(name, arity, start, input.1);
+            }
+            if actuals.len() + 1 < arity {
+                return Err(self.missing_arguments(name, arity, actuals.len() + 1, input.1.line));
+            }
+            actuals.push(input);
+        }
         let site = self.expression_span(start);
-        self.invoke_array_helper(name, args, site)
+        if actuals.len() == arity && (arity != 0 || explicit) {
+            self.invoke(name, actuals, site, start)
+        } else if explicit && actuals.is_empty() {
+            Err(self.missing_arguments(name, arity, 0, site.line))
+        } else {
+            let result = Operand::Function(self.functions.len());
+            self.functions.push(Application {
+                name,
+                actuals,
+                site,
+            });
+            Ok(result)
+        }
+    }
+
+    fn missing_arguments(&self, name: &str, arity: usize, supplied: usize, line: usize) -> String {
+        if arity == 0 {
+            format!("line {line}: {name} is nullary; call {name}() explicitly")
+        } else {
+            format!(
+                "line {line}: {name} expects {arity} arguments, got {supplied}; missing arguments"
+            )
+        }
+    }
+
+    fn extra_argument(
+        &mut self,
+        name: &'a str,
+        arity: usize,
+        start: usize,
+        extra: SourceSpan,
+    ) -> Result<Operand, String> {
+        let message = format!("{name}: extra argument {}", arity + 1);
+        if self.array_signatures.contains_key(name) {
+            self.array_call_error(name, self.expression_span(start), message, vec![extra])
+        } else {
+            Err(format!(
+                "line {}, byte {}: {message}",
+                extra.line,
+                extra.start + 1
+            ))
+        }
     }
 
     fn invoke_array_helper(
         &mut self,
         name: &'a str,
-        args: Vec<(Operand, SourceSpan)>,
+        args: Vec<Actual>,
         site: SourceSpan,
     ) -> Result<Operand, String> {
-        let (arity, _) = self.array_signatures[name];
-        if args.len() != arity {
-            return self.array_call_error(
-                name,
-                site,
-                format!("helper expects {arity} arguments, got {}", args.len()),
-                vec![],
-            );
-        }
-        if let Some((index, (_, span))) = args
+        if let Some((index, (value, span))) = args
             .iter()
             .enumerate()
-            .find(|(_, (arg, _))| matches!(arg, Operand::Product(_)))
+            .find(|(_, (arg, _))| !matches!(arg, Operand::Slot(_)))
         {
+            let kind = if matches!(value, Operand::Product(_)) {
+                "a product"
+            } else {
+                "a function"
+            };
             return self.array_call_error(
                 name,
                 site,
-                format!("argument {} expects an array, got a product", index + 1),
+                format!("argument {} expects an array, got {kind}", index + 1),
                 vec![span.clone()],
             );
         }
@@ -501,10 +519,7 @@ impl<'a> Parser<'a> {
                 args: inputs,
             },
         ));
-        let input = self.product(Product::Tuple(
-            args.into_iter().map(|(arg, _)| arg).collect(),
-        ));
-        let result = self.call_with_arguments(name, input, site, true)?;
+        let result = self.expand(name, args, site)?;
         let output = self.layout(result)?;
         self.array_events
             .push((self.graph.nodes.len(), ArrayCallEvent::Return(output)));
@@ -765,7 +780,7 @@ impl<'a> Parser<'a> {
                     items.iter().copied().map(Operand::Slot).collect(),
                 ))
             }
-            Operand::Slot(_) => None,
+            Operand::Slot(_) | Operand::Function(_) | Operand::TakeCount(_) => None,
         }
     }
 
@@ -943,9 +958,15 @@ impl<'a> Parser<'a> {
         } else {
             self.name()?;
             if let Some(&id) = self.names.get(name) {
-                id
-            } else if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
-                self.host_call(op, None, self.token_span(start))?
+                if let Operand::Function(index) = id
+                    && ((self.on_callee_line() && self.current().0 == "(")
+                        || self.starts_argument())
+                {
+                    let function = self.functions[index].clone();
+                    self.application(function.name, function.actuals, None, start)?
+                } else {
+                    id
+                }
             } else if name == "where" && !self.defs.contains_key(name) {
                 if self.scalars.is_none() {
                     return Err(format!(
@@ -1079,44 +1100,24 @@ impl<'a> Parser<'a> {
                 Operand::Slot(opt.unwrap_or(fallback))
             } else if self.test.is_some() && self.test_callable(name) {
                 self.test_atom_call(name, self.token_span(start))?
-            } else if self.array_parameters.contains_key(name) {
-                self.array_helper_call(name, None, start)?
             } else if self.is_constructor(name) {
                 self.constructor_call(name, None, self.token_span(start))?
-            } else if self.scalar_parameters.contains_key(name) {
-                self.scalar_helper_call(name, None, self.token_span(start))?
-            } else if self.scalars.is_some()
-                && !self.defs.contains_key(name)
-                && let Some(op) = TextOp::named(name)
-            {
-                self.text_call(op, None, self.token_span(start))?
-            } else if primitive(name).is_some()
-                || (self.scalars.is_some() && Unary::named(name).is_some())
-                || self.defs.contains_key(name)
-                || self.function.is_some_and(|(param, _)| name == param)
-            {
-                let arg = if self.eat("(") {
-                    if self.current().0 == ")" {
-                        return Err(format!("line {line}: {name} expects one argument"));
-                    }
-                    let arg = self.pipeline()?;
-                    if self.current().0 == "," {
-                        return Err(format!("line {line}: {name} expects one argument"));
-                    }
-                    self.expect(")")?;
-                    arg
-                } else if let Some(arg) = self.implicit {
-                    arg
-                } else {
-                    self.atom()?
-                };
-                self.call(name, arg, self.observed_span(start, self.token_span(start)))?
+            } else if self.arity(name).is_some() {
+                self.application(name, vec![], None, start)?
             } else {
                 return Err(format!("line {line}: unknown binding {name}"));
             }
         };
         loop {
             let postfix = self.pos;
+            if let Operand::Function(index) = id
+                && self.on_callee_line()
+                && self.current().0 == "("
+            {
+                let function = self.functions[index].clone();
+                id = self.application(function.name, function.actuals, None, start)?;
+                continue;
+            }
             if self.scalars.is_some() && self.eat("[") {
                 let span = self.token_span(postfix);
                 let index = self.pipeline()?.slot(span.line)?;
@@ -1269,39 +1270,17 @@ impl<'a> Parser<'a> {
             let start = self.pos;
             let line = self.current().1;
             let op = match self.name()? {
-                name if self.array_parameters.contains_key(name) => {
-                    let mut input = self.token_span(input_start);
-                    if start >= 2 {
-                        let end = self.token_span(start - 2);
-                        if input.line == end.line {
-                            input.end = end.end;
-                        }
-                    }
-                    id = self.array_helper_call(name, Some((id, input)), start)?;
+                name if self.names.contains_key(name) || self.defs.contains_key(name) => {
+                    id = self.apply_stage(name, id, start, input_start)?;
                     continue;
                 }
                 name if self.is_constructor(name) => {
                     id = self.constructor_call(name, Some(id), self.token_span(start))?;
                     continue;
                 }
-                name if self.scalar_parameters.contains_key(name) => {
-                    id = self.scalar_helper_call(name, Some(id), self.token_span(start))?;
-                    continue;
-                }
                 "toInt" if self.scalars.is_some() && self.eat("[") => {
                     let op = self.range_conversion()?;
                     id = self.scalar(id, ScalarOp::Unary(op), self.token_span(start))?;
-                    continue;
-                }
-                name if self.scalars.is_some()
-                    && !self.defs.contains_key(name)
-                    && TextOp::named(name).is_some() =>
-                {
-                    id = self.text_call(
-                        TextOp::named(name).unwrap(),
-                        Some(id),
-                        self.token_span(start),
-                    )?;
                     continue;
                 }
                 name @ ("exp" | "sqrt" | "softmax" | "layerNorm") if self.arrays.is_some() => {
@@ -1385,14 +1364,8 @@ impl<'a> Parser<'a> {
                     self.expect(")")?;
                     Op::SelectRank(crate::quantile::Rank::new(p, q, upper)?)
                 }
-                "take" => {
-                    let n = source::natural(self.current().0)
-                        .map_err(|_| format!("line {line}: take expects a nonnegative integer"))?;
-                    self.pos += 1;
-                    Op::Take(n)
-                }
                 stage => {
-                    id = self.call(stage, id, self.token_span(start))?;
+                    id = self.apply_stage(stage, id, start, input_start)?;
                     continue;
                 }
             };
@@ -1486,41 +1459,98 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn call(&mut self, name: &'a str, arg: Operand, site: SourceSpan) -> Result<Operand, String> {
-        self.call_with_arguments(name, arg, site, false)
-    }
-
-    fn call_with_arguments(
+    fn apply_stage(
         &mut self,
         name: &'a str,
-        arg: Operand,
-        site: SourceSpan,
-        multiple: bool,
+        input: Operand,
+        start: usize,
+        input_start: usize,
     ) -> Result<Operand, String> {
-        if self.test.is_some() && self.test_callable(name) && primitive(name).is_none() {
-            return self.test_call(name, vec![arg], site);
+        let stage = self.token_span(start);
+        let (name, actuals) = match self.names.get(name) {
+            Some(&Operand::Function(index)) => {
+                let function = self.functions[index].clone();
+                (function.name, function.actuals)
+            }
+            Some(_) => return Err(format!("line {}: {name} is not a function", stage.line)),
+            None if self.test.is_some()
+                && self.test_callable(name)
+                && primitive(name).is_none() =>
+            {
+                return self.test_call(name, vec![input], stage);
+            }
+            None if self.arity(name).is_some() => (name, vec![]),
+            None if name == "sqrt" && self.arrays.is_none() => {
+                return Err(format!(
+                    "line {}: sqrt requires an F32 or Real array entry signature",
+                    stage.line
+                ));
+            }
+            None => return Err(format!("line {}: unknown stage {name}", stage.line)),
+        };
+        let mut span = self.token_span(input_start);
+        let end = self.token_span(start - 2);
+        if span.line == end.line {
+            span.end = end.end;
         }
-        let line = site.line;
-        let name = self.resolve(name);
-        if !multiple && self.array_parameters.contains_key(name) {
-            return self.invoke_array_helper(name, vec![(arg, site.clone())], site);
+        self.application(name, actuals, Some((input, span)), start)
+    }
+
+    fn invoke(
+        &mut self,
+        name: &'a str,
+        args: Vec<Actual>,
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        if self.array_parameters.contains_key(name) {
+            return self.invoke_array_helper(name, args, site);
+        }
+        let site = self.observed_span(start, self.token_span(start));
+        if self.defs.contains_key(name) {
+            return self.expand(name, args, site);
         }
         if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
-            return self.host_call(op, Some(arg), site);
+            let second = args
+                .get(1)
+                .map(|(arg, span)| arg.slot(span.line))
+                .transpose()?;
+            return self.scalar(args[0].0, ScalarOp::Host(op, second), site);
         }
-        if self.scalars.is_some()
-            && let Some(op) = Unary::named(name)
-        {
-            return self.scalar(arg, ScalarOp::Unary(op), site);
+        if self.scalars.is_some() {
+            if let Some(op) = TextOp::named(name) {
+                let mut operands = args
+                    .into_iter()
+                    .map(|(arg, span)| self.scalar_value(arg, &span)?.slot(span.line))
+                    .collect::<Result<Vec<_>, String>>()?;
+                let input = Operand::Slot(operands.pop().expect("text operation has an input"));
+                let extras = [operands.first().copied(), operands.get(1).copied()];
+                return self.scalar(input, ScalarOp::Text(op, extras), site);
+            }
+            if let Some(op) = Unary::named(name) {
+                return self.scalar(args[0].0, ScalarOp::Unary(op), site);
+            }
         }
-        if let Some(op) = primitive(name) {
-            return self.push_at(arg, op, site);
+        if name == "take" {
+            let Operand::TakeCount(count) = args[0].0 else {
+                unreachable!("take count is parsed before invocation");
+            };
+            return self.push_at(args[1].0, Op::Take(count), site);
         }
-        if name == "sqrt" && self.arrays.is_none() && !self.defs.contains_key(name) {
-            return Err(format!(
-                "line {line}: sqrt requires an F32 or Real array entry signature"
-            ));
-        }
+        self.push_at(
+            args[0].0,
+            primitive(name).expect("resolved primitive"),
+            site,
+        )
+    }
+
+    fn expand(
+        &mut self,
+        name: &'a str,
+        args: Vec<Actual>,
+        site: SourceSpan,
+    ) -> Result<Operand, String> {
+        let line = site.line;
         if self.active.contains(&name) {
             let chain = self
                 .active
@@ -1550,36 +1580,23 @@ impl<'a> Parser<'a> {
                 .filter(|_| self.active.len() < 64)
                 .ok_or_else(|| format!("line {line}: integration test exceeds its call budget"))?;
         }
-        let function = if !multiple && let Some(&param) = self.functional.get(name) {
-            self.expect("(")?;
-            let actual = self.name()?;
-            let actual = self.resolve(actual);
-            if self.functional.contains_key(actual)
-                || self.scalar_parameters.contains_key(actual)
-                || self
-                    .array_signatures
-                    .get(actual)
-                    .is_some_and(|&(arity, _)| arity != 1)
-                || !(self.defs.contains_key(actual) || primitive(actual).is_some())
-            {
-                return Err(format!(
-                    "line {line}: expected unary function, got {actual}"
-                ));
-            }
-            self.expect(")")?;
-            Some((param, actual))
-        } else {
-            None
+        let def = &self.defs[name];
+        let start = def.body;
+        let params = def.parameters.clone();
+        let values: Vec<_> = args.into_iter().map(|(arg, _)| arg).collect();
+        let input = match values.as_slice() {
+            &[value] => value,
+            _ => self.product(Product::Tuple(values.clone())),
         };
         // A resolved provider call can be nested anywhere in a scalar helper.
         // Preserve each expansion, including checked work before the effect.
         // Typed calls retain each boundary, in evaluation order, even when
         // operands repeat. Generic helpers in such graphs may contain one.
-        let cache = function.is_none() && self.hosts.is_none() && self.array_signatures.len() <= 1;
+        let cache = values.len() == 1 && self.hosts.is_none() && self.array_signatures.len() <= 1;
         if cache {
             let mut scope = self.scope;
             loop {
-                if let Some(&(id, expansion)) = self.calls.get(&(scope, name, arg)) {
+                if let Some(&(id, expansion)) = self.calls.get(&(scope, name, input)) {
                     if let Some(origins) = &mut self.graph.observation_origins
                         && !origins.bindings_only
                     {
@@ -1593,34 +1610,19 @@ impl<'a> Parser<'a> {
                 scope = self.scope_parents[scope];
             }
         }
-        let &(start, param) = self
-            .defs
-            .get(name)
-            .ok_or_else(|| format!("line {line}: unknown stage {name}"))?;
         let before = self.graph.nodes.len();
         let typed = self
             .linked_types
             .and_then(|linked| linked.helpers.get(name))
             .cloned();
         let bound = if let Some((types, _)) = &typed {
-            let args = if multiple {
-                let Operand::Product(id) = arg else {
-                    unreachable!()
-                };
-                let Product::Tuple(args) = &self.products[id] else {
-                    unreachable!()
-                };
-                args.clone()
-            } else {
-                vec![arg]
-            };
-            Some(self.ascribe_arguments(args, types, &site)?)
+            self.ascribe_arguments(values, types, &site)?
         } else {
-            None
+            values
         };
         let saved = (self.pos, std::mem::take(&mut self.names), self.implicit);
-        let scope = (std::mem::take(&mut self.options), self.function);
-        self.function = function;
+        let options = std::mem::take(&mut self.options);
+        let argument_depth = std::mem::take(&mut self.argument_depth);
         self.pos = start;
         self.active.push(name);
         let mut expansion = None;
@@ -1634,32 +1636,19 @@ impl<'a> Parser<'a> {
         }
         let previous_call = self.graph.call_span.replace(site.clone());
         let header = self.tokens[start - 1].1;
-        if let (Some(p), Operand::Slot(arg)) = (param, arg) {
-            self.graph.names.push((p.into(), header, arg));
-        }
-        if multiple {
-            let Operand::Product(id) = arg else {
-                unreachable!("multi-argument calls pack a tuple");
-            };
-            let Product::Tuple(args) = &self.products[id] else {
-                unreachable!("multi-argument calls pack a tuple");
-            };
-            let params = self
-                .array_parameters
-                .get(name)
-                .unwrap_or_else(|| &self.scalar_parameters[name]);
-            self.names.extend(
-                params
-                    .iter()
-                    .copied()
-                    .zip(bound.as_deref().unwrap_or(args).iter().copied()),
-            );
-            self.implicit = None;
-            while self.binding_head() {
-                self.binding()?;
+        self.implicit = None;
+        if let Some(params) = params {
+            for (param, arg) in params.into_iter().zip(bound) {
+                self.names.insert(param, arg);
+                if let Operand::Slot(slot) = arg {
+                    self.graph.names.push((param.into(), header, slot));
+                }
             }
         } else {
-            self.bind(param, bound.as_ref().map_or(arg, |args| args[0]))?;
+            self.implicit = Some(bound[0]);
+        }
+        while self.binding_head() {
+            self.binding()?;
         }
         let mut result = self.pipeline()?;
         if let Some((_, ty)) = &typed {
@@ -1675,13 +1664,14 @@ impl<'a> Parser<'a> {
         }
         self.active.pop();
         (self.pos, self.names, self.implicit) = saved;
-        (self.options, self.function) = scope;
+        self.options = options;
+        self.argument_depth = argument_depth;
         if cache {
             self.calls
-                .insert((self.scope, name, arg), (result, expansion));
+                .insert((self.scope, name, input), (result, expansion));
         }
-        let input = self.layout(arg)?;
-        let output = self.layout(result)?;
+        let input = self.call_layout(input)?;
+        let output = self.call_layout(result)?;
         self.sites.push(Call {
             name,
             line,
@@ -1693,12 +1683,6 @@ impl<'a> Parser<'a> {
         Ok(result)
     }
 
-    fn resolve(&self, name: &'a str) -> &'a str {
-        self.function
-            .filter(|(param, _)| *param == name)
-            .map_or(name, |(_, actual)| actual)
-    }
-
     fn program(&mut self) -> Result<(), String> {
         // Index definitions first. A call lowers its body for a specific input node.
         let (entry, param, params, header) = loop {
@@ -1706,7 +1690,7 @@ impl<'a> Parser<'a> {
             let name = self.name()?;
             let mut params = vec![];
             let has_parens = self.eat("(");
-            let nullary = has_parens && self.scalars.is_some() && self.eat(")");
+            let nullary = has_parens && self.eat(")");
             let param = if has_parens && !nullary {
                 let mut p = self.name()?;
                 while self.composite && self.eat(",") {
@@ -1732,7 +1716,12 @@ impl<'a> Parser<'a> {
                 None
             };
             self.expect("←")?;
-            if primitive(name).is_some() || self.defs.insert(name, (self.pos, param)).is_some() {
+            let explicit = params.iter().copied().chain(param).collect::<Vec<_>>();
+            let definition = Definition {
+                body: self.pos,
+                parameters: has_parens.then(|| explicit.clone()),
+            };
+            if primitive(name).is_some() || self.defs.insert(name, definition).is_some() {
                 return Err(format!(
                     "line {line}: duplicate or reserved definition {name}"
                 ));
@@ -1746,7 +1735,7 @@ impl<'a> Parser<'a> {
                 return Err(format!("line {line}: empty definition {name}"));
             }
             if self.array_signatures.contains_key(name) {
-                let actual = params.iter().copied().chain(param).collect::<Vec<_>>();
+                let actual = if has_parens { explicit } else { vec!["_"] };
                 let (expected, _) = self.array_signatures[name];
                 if actual.len() != expected {
                     return Err(format!(
@@ -1758,30 +1747,6 @@ impl<'a> Parser<'a> {
             if end + 1 == self.tokens.len() {
                 break (name, param, params, line);
             }
-            if nullary {
-                if !self
-                    .linked_types
-                    .is_some_and(|linked| linked.helpers.contains_key(name))
-                {
-                    return Err(format!("line {line}: nullary helpers are unsupported"));
-                }
-                self.scalar_parameters.insert(name, vec![]);
-            }
-            if self.array_parameters.contains_key(name) {
-                // Indexed above, separately from untyped higher-order helpers.
-            } else if self.scalars.is_some() && !params.is_empty() {
-                if params.len() == 1 {
-                    self.functional.insert(name, params[0]);
-                }
-                params.extend(param);
-                self.scalar_parameters.insert(name, params);
-            } else if params.len() > 1 {
-                return Err(format!(
-                    "line {line}: helper expects at most two parameters"
-                ));
-            } else if let Some(&f) = params.first() {
-                self.functional.insert(name, f);
-            }
             self.pos = end + 1;
         };
         self.active.push(entry);
@@ -1791,7 +1756,7 @@ impl<'a> Parser<'a> {
             origins.expanded_definitions.insert(entry.into());
         }
         if let Some(arity) = self.arrays.or(self.scalars) {
-            if arity != usize::from(param.is_some()) + params.len() {
+            if self.arity(entry) != Some(arity) {
                 let kind = if self.scalars.is_some() {
                     "scalar"
                 } else {
@@ -1823,7 +1788,7 @@ impl<'a> Parser<'a> {
                 self.end()?;
                 return Ok(());
             }
-        } else if !params.is_empty() {
+        } else if self.arity(entry) != Some(1) {
             return Err("entry must take one vector".into());
         }
         if self.integration_calls_left.is_some() {
@@ -1915,10 +1880,7 @@ impl<'a> Parser<'a> {
         match pattern {
             Pattern::Bind("_") => Ok(()),
             Pattern::Bind(name) => {
-                if self.names.contains_key(name)
-                    || self.options.contains_key(name)
-                    || self.function.is_some_and(|(param, _)| param == name)
-                {
+                if self.names.contains_key(name) || self.options.contains_key(name) {
                     return Err(format!("line {line}: duplicate binding {name}"));
                 }
                 self.names.insert(name, value);
@@ -1933,7 +1895,9 @@ impl<'a> Parser<'a> {
                         name: name.into(),
                         slot: match value {
                             Operand::Slot(slot) => Some(slot),
-                            Operand::Product(_) => None,
+                            Operand::Product(_) | Operand::Function(_) | Operand::TakeCount(_) => {
+                                None
+                            }
                         },
                     });
                 }
@@ -2000,10 +1964,7 @@ impl<'a> Parser<'a> {
             && !self.defs.contains_key(ctor)
             && self.tokens.get(self.pos + 1).is_some_and(|t| t.0 == "(")
         {
-            if self.names.contains_key(name)
-                || self.options.contains_key(name)
-                || self.function.is_some_and(|(param, _)| param == name)
-            {
+            if self.names.contains_key(name) || self.options.contains_key(name) {
                 return Err(format!("line {line}: duplicate binding {name}"));
             }
             self.pos += 2;
@@ -2070,39 +2031,64 @@ impl<'a> Parser<'a> {
     // Shared bindings can describe exponentially many output paths. Charge
     // the expanded layout across all call sites, including empty products.
     fn layout(&mut self, value: Operand) -> Result<Layout<usize>, String> {
-        fn expand(
-            products: &[Product<'_, Operand>],
-            value: Operand,
-            depth: usize,
-            budget: &mut usize,
-        ) -> Result<Layout<usize>, String> {
-            if depth >= 96 {
-                return Err("product layout nesting is too deep".into());
+        self.expand_layout(value, 0, false)
+    }
+
+    fn call_layout(&mut self, value: Operand) -> Result<Layout<usize>, String> {
+        self.expand_layout(value, 0, true)
+    }
+
+    fn expand_layout(
+        &mut self,
+        value: Operand,
+        depth: usize,
+        metadata: bool,
+    ) -> Result<Layout<usize>, String> {
+        if depth >= 96 {
+            return Err("product layout nesting is too deep".into());
+        }
+        self.layout_budget = self
+            .layout_budget
+            .checked_sub(1)
+            .ok_or("expanded product layout exceeds 65536 members")?;
+        Ok(match value {
+            Operand::Slot(slot) => Layout::Leaf(slot),
+            Operand::TakeCount(_) => unreachable!("take count is consumed by its primitive"),
+            // Calls may pass static functions, which have no runtime slots.
+            Operand::Function(_) if metadata => Layout::Tuple(vec![]),
+            Operand::Function(index) => {
+                let function = &self.functions[index];
+                let arity = self.arity(function.name).unwrap();
+                if self.implicit.is_some() && arity == function.actuals.len() + 1 {
+                    return Err(format!(
+                        "line {}: ambiguous implicit input to {}; write explicit parameters",
+                        function.site.line, function.name
+                    ));
+                }
+                let message = self.missing_arguments(
+                    function.name,
+                    arity,
+                    function.actuals.len(),
+                    function.site.line,
+                );
+                return Err(message);
             }
-            *budget = budget
-                .checked_sub(1)
-                .ok_or("expanded product layout exceeds 65536 members")?;
-            let mut child = |field| expand(products, field, depth + 1, budget);
-            Ok(match value {
-                Operand::Slot(slot) => Layout::Leaf(slot),
-                Operand::Product(id) => match &products[id] {
+            Operand::Product(id) => {
+                let parts = self.products[id].clone();
+                let mut child = |field| self.expand_layout(field, depth + 1, metadata);
+                match parts {
                     Product::Record(fields) => Layout::Record(
                         fields
-                            .iter()
-                            .map(|&(key, field)| child(field).map(|layout| (key.into(), layout)))
+                            .into_iter()
+                            .map(|(key, field)| child(field).map(|layout| (key.into(), layout)))
                             .collect::<Result<_, _>>()?,
                     ),
-                    Product::Tuple(values) => Layout::Tuple(
-                        values
-                            .iter()
-                            .copied()
-                            .map(child)
-                            .collect::<Result<_, _>>()?,
-                    ),
-                },
-            })
-        }
-        expand(&self.products, value, 0, &mut self.layout_budget)
+                    Product::Tuple(values) => {
+                        Layout::Tuple(values.into_iter().map(child).collect::<Result<_, _>>()?)
+                    }
+                }
+            }
+        })
     }
 
     fn output_leaves(graph: &mut Graph, name: &str, layout: &Layout<usize>) {

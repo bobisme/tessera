@@ -735,9 +735,24 @@ cargo run -- inspect examples/stats.tes examples/stats.txt
 # ... ⟨mean: 3, variance: 2⟩
 ```
 
-Start each definition in column one and indent local bindings. The last definition runs on the input. With no explicit parameter, bare functions receive that input: `mean` divides its sum by its length. With an explicit parameter, write `mean xs`, `mean(xs)` or `xs → mean`. Repeated calls to the same helper on the same graph node share the result. The population variance above reuses the input mean.
+Start each definition in column one and indent local bindings. The last definition runs on the input. In a point-free body, bare unary stages receive that input: `mean` divides its sum by its length. With an explicit parameter, write `mean xs`, `mean(xs)` or `xs → mean`. If a name could mean either a function value or an implicit call, give the definition an explicit parameter.
 
-This spike expands reachable, nonrecursive unary helpers with single numeric or counts results. Only the entry point supports record outputs and the compact glyph form. Unused helper bodies are not checked. Inputs are still integer vectors; real values arise during computation.
+Direct calls evaluate arguments left to right. Pipelines evaluate the flowing
+value first, then the arguments written at the stage, and pass the flowing value
+as the **last** argument: `xs → take(3)` calls `take(3, xs)`.
+Fewer arguments bind a prefix when the result is used as a function:
+`firstThree ← take 3` can be used as `firstThree(xs)` or `xs → firstThree`.
+Captured expressions are evaluated at binding time and reused. A pipeline still
+needs enough explicit or captured arguments to fill every parameter before the
+flowing input. `take` takes a nonnegative integer literal as its count.
+
+Use `f()` to invoke a nullary helper. A bare `f` can be passed or bound as a
+function without running its body. An entry with no inputs needs the scalar
+signature `() → ResultType` and an explicit `main()` declaration.
+Run and inspect accept these forms, and CPU build accepts them for graphs it can
+otherwise compile. Function values are resolved while lowering the graph; they
+aren't runtime inputs, outputs, or conditional results. Recursive helper calls
+are still unsupported.
 
 ## Comments and documentation
 
@@ -1381,6 +1396,36 @@ timers in stable order. The synchronous interpreter does not yet suspend
 on timers, and there is no simulation CLI or native test runner integration.
 See [deterministic simulation](notes/language/systems.md#deterministic-simulation)
 for the execution model.
+
+### Run untrusted scalar code
+
+```sh
+tessera run-restricted program.tes arguments.txt --json
+```
+
+Use a standalone edition 1 source with an explicit scalar `main` signature
+and an argument file in the usual scalar input format: whitespace-separated
+numeric and Boolean arguments (for example, `41`), a JSON argument array
+for text and other structured inputs, or an empty file for a nullary entry.
+The operator selects both regular files. Only the supplied bytes and embedded
+`std` imports are available to the worker. Package discovery, sibling imports,
+dependency fetch, native backends, and tracing are unavailable in this command.
+The worker resolves and type-checks the source in isolation before the launcher
+sends arguments for execution.
+
+The interpreter receives no host capability grants. File and output operations
+return the usual modeled denial; language `print` does not write to the
+launcher. The launcher emits only the final result on success. `--json` reports
+failures on stderr with a stable class and, when available, the operation.
+
+Restricted runs require x86-64 Linux with glibc and a kernel that supports
+`close_range` and seccomp filters. Failure to establish isolation rejects the
+run. Each worker has at most 1 CPU second (2 seconds hard limit), a 4-second
+launcher wall deadline, 256 MiB of virtual address space and an 8 MiB stack
+limit. Source and arguments are limited to 64 KiB each, and a reply to 256 KiB.
+Byte, wall-time and reported CPU quota failures are `resource_limit`. An
+abrupt exit without a report (including some allocation or stack failures)
+is `host_abort`. No partial result is returned.
 
 ## Format source
 

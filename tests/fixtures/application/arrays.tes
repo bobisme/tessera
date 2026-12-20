@@ -1,0 +1,5 @@
+use projection as p
+
+main(w, x) : Matrix F32 3 2 × Matrix F32 2 3 → ⟨direct: Matrix F32 2 2 ∥ partial: Matrix F32 2 2 ∥ piped: Matrix F32 2 2⟩ ←
+  withWeights ← p.project(w)
+  ⟨direct: p.project(w, x) ∥ partial: withWeights(x) ∥ piped: x → withWeights⟩

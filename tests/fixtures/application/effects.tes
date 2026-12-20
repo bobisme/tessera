@@ -1,0 +1,13 @@
+use std.io (print)
+
+notice() ← print("once")
+capture(message, ignored) ← message
+discard(thunk) ← ()
+run(thunk) ← thunk()
+
+main() : () → Unit ←
+  captured ← capture(print("captured"))
+  _ ← discard(notice)
+  _ ← captured(())
+  _ ← captured(())
+  run(notice)

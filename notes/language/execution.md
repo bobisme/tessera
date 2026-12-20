@@ -190,6 +190,34 @@ flag (no access), true flag (`Err(Denied)`), simulated file (virtual text)
 and imported callback under a pure bound (compile error). No test requires
 real network access.
 
+### Restricted scalar worker
+
+[`run-restricted`](../../GUIDE.md#run-untrusted-scalar-code) launches the same
+installed Tessera executable directly, with a cleared environment, a neutral
+working directory and a private socket as input and output. The child loses
+extra descriptors and installs Linux `no_new_privs`, resource ceilings and a
+default-deny seccomp syscall filter before receiving source. The filter
+allows only protocol reads and writes on their respective descriptors and a
+small set of anonymous-memory, signal-return and exit operations. The worker
+cannot open files, create sockets or subprocesses, or run a shell. Isolation
+setup has no fallback.
+
+Admission and execution are separate protocol phases. The worker acknowledges
+isolation before reading a length-limited source frame and acknowledges
+successful compilation and provider preflight before receiving the bounded
+argument frame. It uses embedded standard-library modules and the scalar
+interpreter. Compiler or interpreter output crosses back only as a single
+bounded result or failure frame, with no callbacks for host operations.
+Ordinary package fetch and native build remain separate commands.
+
+The trusted launcher chooses and reads the two input files; the wall deadline
+supervises the worker, not stalled I/O on the launcher's filesystem. Per-worker
+limits are not a service-wide concurrency budget. The protocol is local to
+the executable and does not expose full source spans or interpreter warnings.
+The Rust runtime initializes its internal hash table seed before confinement;
+source and arguments arrive afterward, and the worker cannot request entropy
+after the filter is installed.
+
 ## Memory and differentiation
 
 Immutable values have value semantics. Scalars copy; arrays and large

@@ -1,0 +1,1 @@
+{"actor":"agent:preview-replay","command_id":"tx-3n55h4w9","extract_text":true,"new_case":{"mode":"explore","objective":"When does incremental editor preview beat full recomputation?","title":"When does incremental editor preview beat full recomputation?"},"paths":["performance/previews/session.json"],"schema_version":"inv.ingest.v1","source":{"title":"Initial attachment"}}

@@ -24,7 +24,7 @@ impl PublicPropertySource {
             edition: project.workspace.packages[&project.workspace.root]
                 .edition
                 .clone(),
-            snapshot: project.native_source_snapshot().to_hex().to_string(),
+            snapshot: project.source_snapshot().to_hex().to_string(),
         };
         Ok(Self { suite, identity })
     }

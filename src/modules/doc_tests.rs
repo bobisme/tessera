@@ -283,7 +283,7 @@ impl Project {
     pub(super) fn doc_snapshot(&self, module: &Path) -> String {
         let mut snapshot = blake3::Hasher::new();
         snapshot.update(b"tessera.doc-tests/2\0");
-        snapshot.update(self.native_source_snapshot().as_bytes());
+        snapshot.update(self.source_snapshot().as_bytes());
         let mut part = |bytes: &[u8]| {
             snapshot.update(&(bytes.len() as u64).to_le_bytes());
             snapshot.update(bytes);

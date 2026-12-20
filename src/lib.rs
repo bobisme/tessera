@@ -30,6 +30,7 @@ pub mod observe;
 mod parser;
 mod plan;
 pub use plan::Explanation;
+pub mod preview;
 mod products;
 mod quantile;
 pub mod random;
@@ -670,11 +671,7 @@ impl Graph {
                     observe::Progress::Enter(boundary),
                 );
             }
-            let result = if let Some(choice) = choice {
-                Ok(choice.apply(&values[node.source]))
-            } else {
-                self.execute_node(node, &values, optimized)
-            };
+            let result = self.execute_choice(node, &values, choice, optimized);
             if OBSERVE {
                 record(
                     observe::node_work_id(i + 1, optimized),
@@ -698,6 +695,19 @@ impl Graph {
             slots[site.producer - 1] = Some(site.claim);
         }
         slots
+    }
+
+    fn execute_choice(
+        &self,
+        node: &Node,
+        values: &[Value],
+        choice: Option<verification::Claim>,
+        optimized: bool,
+    ) -> Result<Value, ExecutionFailure> {
+        match choice {
+            Some(choice) => Ok(choice.apply(&values[node.source])),
+            None => self.execute_node(node, values, optimized),
+        }
     }
 
     fn execute_node(

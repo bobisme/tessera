@@ -1,0 +1,32 @@
+# Linux-7.3.8-arch1-1-x86_64-with-glibc2.44; 41 paired rounds after one warm-up
+# Compared exact ordered fields, full structured first failures, and missing-source errors.
+# Stale document version and transitive source snapshot requests returned -32801.
+session	step	mode	setup_us	run_us	turn_us	retained_B	reused_nodes	invalidated_nodes
+small	open	full	19.259	2.384	253.741	0	0	0
+small	open	incremental	18.898	3.064	260.181	328	0	0
+small	repeat	full	13.230	0.430	44.998	0	0	0
+small	repeat	incremental	13.140	1.372	46.080	328	2	0
+small	input-edit	full	11.698	0.231	32.979	0	0	0
+small	input-edit	incremental	11.938	0.681	33.350	328	0	2
+small	tail-edit	full	10.777	0.391	94.382	0	0	0
+small	tail-edit	incremental	11.427	0.561	93.761	336	1	1
+small	overflow-first	full	11.197	1.572	43.315	0	0	0
+small	overflow-first	incremental	11.216	1.542	44.557	0	0	2
+small	bounds-first	full	10.957	0.761	97.817	0	0	0
+small	bounds-first	incremental	11.017	0.731	99.650	0	0	0
+small	recover	full	11.858	0.531	33.651	0	0	0
+small	recover	incremental	12.038	0.501	34.081	336	0	0
+ranking	open	full	1127.836	793.633	5412.587	0	0	0
+ranking	open	incremental	1146.063	772.051	5421.870	656136	0	0
+ranking	repeat	full	1013.403	702.887	4358.832	0	0	0
+ranking	repeat	incremental	999.272	48.283	3704.809	656136	5	0
+ranking	quota-edit	full	812.843	702.897	4017.039	0	0	0
+ranking	quota-edit	incremental	896.738	89.825	3483.707	656160	2	3
+ranking	input-edit	full	602.556	705.901	3522.696	0	0	0
+ranking	input-edit	incremental	605.350	706.592	3507.643	656168	0	5
+ranking	contract-edit	full	591.900	704.158	3816.968	0	0	0
+ranking	contract-edit	incremental	586.822	14.943	3164.347	656168	5	0
+ranking	bounds	full	130.616	3.765	238.608	0	0	0
+ranking	bounds	incremental	132.589	5.628	239.670	0	0	5
+ranking	disk-repair	full	633.482	645.170	3513.592	0	0	0
+ranking	disk-repair	incremental	627.163	647.113	3482.025	656136	0	0

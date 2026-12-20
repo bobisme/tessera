@@ -287,6 +287,21 @@ impl Project {
         Self::from_overlays(workspace, BTreeMap::from([(entry, source)]))
     }
 
+    /// Resolve a single in-memory source without discovering packages or
+    /// loading sibling files. Only embedded standard-library imports are valid.
+    pub fn from_restricted_source(source: String) -> Result<Self, String> {
+        let entry = PathBuf::from("restricted.tes");
+        if parse_production(&entry, &source)?
+            .imports
+            .iter()
+            .any(|import| import.path[0].text != "std")
+        {
+            return Err("restricted source may import only embedded std modules".into());
+        }
+        let workspace = Workspace::standalone(entry.clone(), PathBuf::new());
+        Self::from_overlays(workspace, BTreeMap::from([(entry, source)]))
+    }
+
     pub fn check_order(&self) -> Vec<(&PathBuf, &Resolved)> {
         let src = &self.workspace.packages[&self.workspace.root].source;
         // Embedded generic wrappers are checked at their use sites, where the
@@ -582,7 +597,9 @@ impl Project {
         Ok(NativeSuite { project, cases })
     }
 
-    pub(crate) fn native_source_snapshot(&self) -> blake3::Hash {
+    /// Identity of the resolved source closure, including exact buffer bytes,
+    /// editions and package links. Does not read sources again.
+    pub fn source_snapshot(&self) -> blake3::Hash {
         // Assign portable package IDs by following sorted aliases from the root.
         // A file inventory alone cannot distinguish swapped import targets.
         let (roots, ids) = self.package_order();

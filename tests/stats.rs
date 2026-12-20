@@ -20,8 +20,8 @@ fn scoped_calls() {
         ("f(x) ← f(x)", "recursive"),
         ("f(x) ← g(x)\ng(x) ← f(x)", "recursive"),
         ("f(x) ← y\nmain(y) ← f(y)", "unknown binding y"),
-        ("f(x) ← x\nmain(y) ← f(y,y)", "one argument"),
-        ("f(x) ← x\nmain(y) ← f()", "one argument"),
+        ("f(x) ← x\nmain(y) ← f(y,y)", "extra argument 2"),
+        ("f(x) ← x\nmain(y) ← f()", "missing arguments"),
     ] {
         assert!(parse(program).err().unwrap().contains(message), "{program}");
     }

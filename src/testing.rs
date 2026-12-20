@@ -232,7 +232,7 @@ pub struct Report {
 
 impl NativeSuite {
     pub fn source_snapshot(&self) -> blake3::Hash {
-        self.project.native_source_snapshot()
+        self.project.source_snapshot()
     }
 
     pub fn run_bounds(seed: u64) -> RunBounds {

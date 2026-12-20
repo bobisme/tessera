@@ -128,6 +128,148 @@ impl Drop for Client {
 }
 
 #[test]
+fn preview_rechecks_dependencies_and_rejects_stale_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.tes");
+    let helper = dir.path().join("helper.tes");
+    let source = "use api (rank)\nmain(x) ← ⟨picked: rank x → take 2 ∥ total: sum x⟩";
+    std::fs::write(&app, source).unwrap();
+    std::fs::write(dir.path().join("api.tes"), "pub use helper (rank)").unwrap();
+    std::fs::write(&helper, "pub rank(x) ← x → sort").unwrap();
+    let uri = format!("file://{}", app.display());
+    let helper_uri = format!("file://{}", helper.display());
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    c.read();
+    let request = json!({"uri":uri,"version":1,"input":[3,1,2]});
+    let first = c.call("tessera/preview", request.clone());
+    assert_eq!(
+        first["outcome"]["fields"],
+        json!([["picked", [1, 2]], ["total", 6]])
+    );
+    assert_eq!(
+        c.call("tessera/preview", request.clone())["reuse"]["reusedNodes"],
+        3
+    );
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":helper_uri,"version":1,"text":"pub rank(x) ← x → reverse"}}),
+    );
+    c.read();
+    let mut stale = request.clone();
+    stale["snapshot"] = first["snapshot"].clone();
+    assert_eq!(c.rpc("tessera/preview", stale)["error"]["code"], -32801);
+    let changed = c.call("tessera/preview", request.clone());
+    assert_eq!(
+        changed["outcome"]["fields"],
+        json!([["picked", [2, 1]], ["total", 6]])
+    );
+    assert_eq!(changed["reuse"]["reusedNodes"], 1);
+    assert_eq!(changed["reuse"]["invalidatedNodes"], 2);
+    assert_ne!(changed["snapshot"], first["snapshot"]);
+    let mut full_request = request.clone();
+    full_request["mode"] = json!("full");
+    let full = c.call("tessera/preview", full_request);
+    assert_eq!(full["outcome"], changed["outcome"]);
+    c.notify(
+        "textDocument/didClose",
+        json!({"textDocument":{"uri":helper_uri}}),
+    );
+    c.read();
+    assert_eq!(
+        c.call("tessera/preview", request.clone())["snapshot"],
+        first["snapshot"]
+    );
+    std::fs::remove_file(&helper).unwrap();
+    assert!(
+        c.rpc("tessera/preview", request.clone())["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("helper")
+    );
+    // Restore on disk with no watcher notification.
+    std::fs::write(&helper, "pub rank(x) ← x → reverse").unwrap();
+    assert_eq!(
+        c.call("tessera/preview", request)["reuse"]["reusedNodes"],
+        0
+    );
+    c.finish();
+}
+
+#[test]
+fn preview_uses_current_contracts_diagnostics_and_failure_order() {
+    let mut c = Client::start("lsp", false);
+    c.call("initialize", json!({"capabilities":{}}));
+    let uri = "untitled:preview";
+    let source = "f(x) ← ⟨prefix: x → take 3 ∥ total: sum x⟩";
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    c.read();
+    let change = |c: &mut Client, version, source: &str| {
+        c.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument":{"uri":uri,"version":version},
+                "contentChanges":[{"text":source}]
+            }),
+        );
+        c.read();
+    };
+    let compare = |c: &mut Client, version, input| {
+        let run = |c: &mut Client, mode| {
+            c.call(
+                "tessera/preview",
+                json!({"uri":uri,"version":version,"input":input,"mode":mode}),
+            )
+        };
+        let incremental = run(c, "incremental");
+        assert_eq!(incremental["outcome"], run(c, "full")["outcome"]);
+        incremental
+    };
+    let good = json!([2, 3, 4]);
+    compare(&mut c, 1, good.clone());
+    let postcondition = format!("ensures prefix nonincreasing\n{source}");
+    change(&mut c, 2, &postcondition);
+    let failed = compare(&mut c, 2, good.clone());
+    assert_eq!(failed["reuse"]["reusedNodes"], 2);
+    assert_eq!(failed["reuse"]["retainedBytes"], 0);
+    assert_eq!(failed["outcome"]["failure"]["class"], "postcondition");
+    let competing = json!([i64::MAX, 1]);
+    assert_eq!(
+        compare(&mut c, 2, competing.clone())["outcome"]["failure"]["operation"],
+        "take"
+    );
+    change(&mut c, 3, "f(x) ← ⟨total: sum x ∥ prefix: x → take 3⟩");
+    assert_eq!(
+        compare(&mut c, 3, competing)["outcome"]["failure"]["operation"],
+        "sum"
+    );
+    change(&mut c, 4, "f(x) ←");
+    assert_eq!(
+        c.rpc(
+            "tessera/preview",
+            json!({"uri":uri,"version":3,"input":good})
+        )["error"]["code"],
+        -32801
+    );
+    assert!(
+        c.rpc(
+            "tessera/preview",
+            json!({"uri":uri,"version":4,"input":good})
+        )
+        .get("result")
+        .is_none()
+    );
+    c.finish();
+}
+
+#[test]
 fn shared_operations_keep_revision_local_spans() {
     let mut c = Client::start("serve", false);
     let original = "f(xs) ← xs → take 3";

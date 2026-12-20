@@ -5,6 +5,7 @@ mod coverage_cli;
 mod migration_cli;
 mod native_tests;
 mod random_cli;
+mod restricted;
 mod roundtrip_cli;
 mod service;
 mod terminal;
@@ -1110,6 +1111,9 @@ fn execute(
     json_failure: bool,
     trace_issue: &mut Option<&'static str>,
 ) -> Result<String, tessera::ExecutionFailure> {
+    if args.first().is_some_and(|arg| arg == "run-restricted") {
+        return restricted::run(&args[1..]);
+    }
     let trace_out = trace_cli::take_destination(&mut args)?;
     let requested = take_edition(&mut args)?;
     if requested.is_some()
@@ -1356,7 +1360,10 @@ fn execute(
         "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       {}",
         migration_cli::USAGE
     );
-    let help = format!("{help}\n       tessera abi header");
+    let help = format!(
+        "{help}\n       tessera abi header\n       {}",
+        restricted::USAGE
+    );
     let help = format!(
         "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--json]"
     );
@@ -1833,7 +1840,7 @@ fn main() -> ExitCode {
     let mut trace_issue = None;
     let json_failure = matches!(
         args.first().map(String::as_str),
-        Some("run" | "inspect" | "build")
+        Some("run" | "run-restricted" | "inspect" | "build")
     ) && args.iter().position(|a| a == "--json").is_some_and(|i| {
         args.remove(i);
         true
@@ -1846,6 +1853,7 @@ fn main() -> ExitCode {
             service::serve(false, true).map_err(|e| e.to_string())
         }
         Some("explain") => trace_cli::explain(&args[1..]),
+        Some("__restricted-worker") => return restricted::worker(&args[1..]),
         #[cfg(unix)]
         Some("__lean-worker") => worker::managed::serve()
             .map(|()| ExitCode::SUCCESS)

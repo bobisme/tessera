@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, process::ExitCode};
 use tessera::Safety;
 mod modules;
+mod preview;
 mod semantic;
 mod view_edit;
 
@@ -120,6 +121,7 @@ pub struct Server {
     // The client resolves code action edits lazily.
     resolve_edits: bool,
     view_edit: view_edit::Review,
+    preview: preview::State,
 }
 
 fn reported_line(message: &str) -> Option<usize> {
@@ -351,6 +353,7 @@ impl Server {
             exit: None,
             resolve_edits: false,
             view_edit: view_edit::Review::default(),
+            preview: preview::State::default(),
         }
     }
 
@@ -908,6 +911,7 @@ impl Server {
                 let uri = text(item, "uri")?;
                 if let Some(doc) = self.docs.remove(uri) {
                     self.view_edit.close(uri);
+                    self.preview.clear(uri);
                     if let Some(id) = doc.last {
                         self.engine.close(id)?;
                     }
@@ -1234,6 +1238,7 @@ impl Server {
                 self.review_view_edit(method, &p)
             }
             "tessera/view" if !notification => self.authoring_view(&p),
+            "tessera/preview" if !notification && self.require_init => self.preview(&p),
             m if m.starts_with("tessera/") => {
                 if let Some(uri) = p.get("uri") {
                     if p.get("revision").is_some() {

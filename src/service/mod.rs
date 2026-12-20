@@ -1,5 +1,6 @@
 //! Sequential JSON-RPC 2.0 over LSP stdio framing. Only generated proof
-//! requests reach Lean; document URIs are opaque identifiers, never paths.
+//! requests reach Lean. Package-aware LSP operations resolve open file URIs
+//! through the offline module loader.
 mod edits;
 mod engine;
 mod lsp;

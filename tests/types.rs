@@ -141,7 +141,7 @@ fn failures() {
         ),
         (
             "apply(g,x) ← g(x)\nf(x) ← x → apply(missing)",
-            "expected unary",
+            "unknown binding missing",
         ),
         (
             "twice(g,x) ← x → g → g\nf(x) ← x → twice(sum)",

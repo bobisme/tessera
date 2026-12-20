@@ -168,6 +168,9 @@ produce a function when one is expected, otherwise diagnose missing
 arguments; too many fail at the extra argument. `f()` invokes a nullary
 function. No implicit invocation of a nullary effect.
 
+The [execution guide](../../GUIDE.md#functions-and-shared-values) describes the
+current lowering for these calls and its limits on function values.
+
 ### Existing helper paths
 
 Use the implicit unary `mean` in [stats](../../examples/stats.tes) as the

@@ -1,0 +1,10 @@
+digits(a, b, c) ← 100 × a + 10 × b + c
+twice(x) ← x + x
+apply(g, x) ← g(x)
+zero() ← 0
+
+main(x) : Int → Int ←
+  fromOne ← digits(1)
+  fromTwelve ← fromOne 2
+  callback ← twice
+  fromOne(x, 3) + (x → digits(1, 2)) + (x → fromTwelve) + (digits(1)(2))(x) + apply(callback, x) + zero()

@@ -4,7 +4,8 @@ use std.fs (writeText, readText, tryReadText, tryRename)
 use std.io (tryPrint)
 
 test "write and read through explicit virtual grants"
-  _ ← writeText("seed", "changed")
+  writeSeed ← writeText("seed")
+  _ ← "changed" → writeSeed
   _ ← writeText("scratch", "case-local")
   assert readText("seed") = "changed"
   assert readText("scratch") = "case-local"

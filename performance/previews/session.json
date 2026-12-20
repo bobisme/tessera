@@ -1,0 +1,45 @@
+[
+  {
+    "name": "small",
+    "files": {
+      "main.tes": "solve(x) ← ⟨total: sum x ∥ prefix: x → take 2⟩\n"
+    },
+    "inputs": {
+      "base": [3, 2, 1],
+      "changed": [3, 2, 4],
+      "competing": [9223372036854775807, 1]
+    },
+    "steps": [
+      {"name": "open", "input": "base", "fields": [["total", 6], ["prefix", [3, 2]]], "reuse": 0},
+      {"name": "repeat", "input": "base", "sameSnapshot": true, "fields": [["total", 6], ["prefix", [3, 2]]], "reuse": 2},
+      {"name": "input-edit", "input": "changed", "sameSnapshot": true, "fields": [["total", 9], ["prefix", [3, 2]]], "reuse": 0},
+      {"name": "tail-edit", "edit": "main.tes", "source": "solve(x) ← ⟨total: sum x ∥ prefix: x → take 3⟩\n", "input": "changed", "stale": "version", "fields": [["total", 9], ["prefix", [3, 2, 4]]], "reuse": 1},
+      {"name": "overflow-first", "input": "competing", "sameSnapshot": true, "failure": ["arithmetic", "sum"], "reuse": 0},
+      {"name": "bounds-first", "edit": "main.tes", "source": "solve(x) ← ⟨prefix: x → take 3 ∥ total: sum x⟩\n", "input": "competing", "failure": ["bounds", "take"], "reuse": 0},
+      {"name": "recover", "input": "base", "sameSnapshot": true, "fields": [["prefix", [3, 2, 1]], ["total", 6]], "reuse": 0}
+    ]
+  },
+  {
+    "name": "ranking",
+    "files": {
+      "main.tes": "use api (score)\nmain(x) ← ⟨score: score x ∥ size: length x⟩\n",
+      "api.tes": "pub use leaf (score)\n",
+      "leaf.tes": "pub score(x) ← x → frequencies → keysByCount(asc) → take 3 → sum\n"
+    },
+    "inputs": {
+      "base": {"rangeEnd": 8192, "repeat": 8, "append": [8192, 8191, 8190, 8189]},
+      "changed": {"rangeEnd": 8192, "repeat": 8, "append": [8192, 8191, 8190, 8189, 1]},
+      "short": [1, 2]
+    },
+    "steps": [
+      {"name": "open", "input": "base", "fields": [["score", 6], ["size", 65540]], "reuse": 0},
+      {"name": "repeat", "input": "base", "sameSnapshot": true, "fields": [["score", 6], ["size", 65540]], "reuse": 5},
+      {"name": "quota-edit", "edit": "leaf.tes", "source": "pub score(x) ← x → frequencies → keysByCount(asc) → take 4 → sum\n", "input": "base", "stale": "snapshot", "fields": [["score", 10], ["size", 65540]], "reuse": 2},
+      {"name": "input-edit", "input": "changed", "sameSnapshot": true, "fields": [["score", 14], ["size", 65541]], "reuse": 0},
+      {"name": "contract-edit", "edit": "leaf.tes", "source": "ranked(x)\n  spec\n    ensures result distinct\n  ← x → frequencies → keysByCount(asc)\npub score(x) ← ranked x → take 4 → sum\n", "input": "changed", "stale": "snapshot", "fields": [["score", 14], ["size", 65541]]},
+      {"name": "bounds", "input": "short", "sameSnapshot": true, "failure": ["bounds", "take"], "reuse": 0},
+      {"name": "missing", "delete": "leaf.tes", "input": "base", "error": true},
+      {"name": "disk-repair", "write": "leaf.tes", "source": "pub score(x) ← x → frequencies → keysByCount(desc) → take 3 → sum\n", "input": "base", "fields": [["score", 24570], ["size", 65540]], "reuse": 0}
+    ]
+  }
+]

@@ -189,8 +189,13 @@ impl Linked {
         if self.hosts.is_empty() {
             return Ok(None);
         }
+        self.scalar_plan().map(Some)
+    }
+
+    /// Compile only the scalar interpreter, with no native backend fallback.
+    pub fn scalar_plan(&self) -> Result<OrderedPlan<'_>, String> {
         let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
-        self.compile_scalar(&source).map(Some)
+        self.compile_scalar(&source)
     }
 
     pub(crate) fn simulation_plan(&self) -> Result<OrderedPlan<'_>, ExecutionFailure> {
@@ -337,14 +342,31 @@ impl Linked {
         if let Some((n, why)) = message
             .strip_prefix("line ")
             .and_then(|s| s.split_once(':'))
-            && let Ok(line) = n.parse::<usize>()
+            && let (line, byte) = n.split_once(", byte ").map_or((n, None), |(n, b)| {
+                (n, b.parse::<usize>().ok().and_then(|b| b.checked_sub(1)))
+            })
+            && let Ok(line) = line.parse::<usize>()
             && let Some(origin) = line.checked_sub(1).and_then(|i| self.origins.get(i))
         {
-            let origin = &origin.fragment;
+            let location = &origin.fragment;
+            if let Some(byte) = byte {
+                let original = origin.original_span(SourceSpan {
+                    file: None,
+                    line,
+                    start: byte,
+                    end: byte + 1,
+                });
+                return format!(
+                    "{}:line {}, byte {}:{why}",
+                    location.file.as_ref().unwrap().display(),
+                    location.line,
+                    original.start + 1,
+                );
+            }
             return format!(
                 "{}:line {}:{why}",
-                origin.file.as_ref().unwrap().display(),
-                origin.line
+                location.file.as_ref().unwrap().display(),
+                location.line
             );
         }
         message
@@ -797,17 +819,18 @@ impl Project {
                     loc()
                 ));
             }
-            if def.parameters.as_ref().is_some_and(Vec::is_empty)
-                && !(scalar_signature && target == &start)
+            if target == &start
+                && def.parameters.as_ref().is_some_and(Vec::is_empty)
+                && !scalar_signature
             {
                 return Err(format!(
                     "{}: nullary execution is unsupported; main() takes no implicit input",
                     loc()
                 ));
             }
-            if def.parameters.as_ref().is_some_and(|p| p.len() != 1)
+            if def.parameters.as_ref().is_some_and(|p| p.len() > 1)
                 && !(array_signature && target == &start)
-                && !(scalar_signature && def.signature.is_empty())
+                && !(target != &start && def.signature.is_empty())
                 && !array_helper(def)
             {
                 return Err(format!(
