@@ -54,7 +54,7 @@ pub struct Linked {
     origins: Vec<LinkedOrigin>,
     standalone: Option<PathBuf>,
     pub(crate) entry_name: Option<String>,
-    pub(super) completion_sites: BTreeMap<usize, Target>,
+    pub(crate) completion_sites: BTreeMap<usize, Target>,
     hosts: BTreeMap<String, HostOp>,
 }
 
@@ -184,6 +184,9 @@ impl Linked {
             return Some(span);
         }
         let origin = self.origins.get(span.line.checked_sub(1)?)?;
+        if self.completion_sites.contains_key(&span.line) {
+            return Some(origin.fragment.clone());
+        }
         origin.rewritten_body.as_ref()?;
         Some(origin.original_span(span.clone()))
     }
@@ -502,7 +505,7 @@ impl Project {
         reachable
     }
 
-    pub(super) fn lower(
+    pub(crate) fn lower(
         &self,
         start: Target,
         mut reachable: BTreeSet<Target>,

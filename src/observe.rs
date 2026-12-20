@@ -208,8 +208,17 @@ impl Dictionary {
     pub(crate) fn for_revision(graph: &Graph, text: &str) -> Result<Self, String> {
         let name = Path::new("revision.tes");
         let linked = modules::Linked::standalone(name, text.into());
+        Self::for_linked_revision(graph, text, name, &linked)
+    }
+
+    pub(crate) fn for_linked_revision(
+        graph: &Graph,
+        text: &str,
+        name: &Path,
+        linked: &modules::Linked,
+    ) -> Result<Self, String> {
         let sources = source::Builder::standalone(name, text, modules::EDITION);
-        Self::build(graph, Mode::Reference, Some((sources, &linked)))
+        Self::build(graph, Mode::Reference, Some((sources, linked)))
     }
 
     pub fn inspect_path(
@@ -364,6 +373,7 @@ impl Dictionary {
             work: Vec::new(),
         };
         let origins = graph.observation_origins.as_ref().filter(|o| !o.synthetic);
+        let completion_sites = source.as_ref().map(|(_, linked)| &linked.completion_sites);
         let mut site = |role, line, span| {
             let (source, linked) = source.as_mut()?;
             origins?;
@@ -382,6 +392,7 @@ impl Dictionary {
         let prefix = graph.prefix_choices();
         for (index, node) in graph.nodes.iter().enumerate() {
             let slot = index + 1;
+            let hole = completion_sites.is_some_and(|sites| sites.contains_key(&node.line));
             let mut inputs = vec![node.source];
             if let Op::Binary(_, rhs) = node.op {
                 inputs.push(rhs);
@@ -394,7 +405,7 @@ impl Dictionary {
             dictionary.operations.push(Operation {
                 id: slot,
                 specialization: 0,
-                kind: node.op.operation().into(),
+                kind: if hole { "hole" } else { node.op.operation() }.into(),
                 inputs,
                 output: slot,
                 origin: site(

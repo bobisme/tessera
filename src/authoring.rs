@@ -1,11 +1,103 @@
-//! Read-only presentations of the standalone integer graph.
+//! Source-linked presentations and reviewed edits of the integer graph.
 use crate::{
     Graph, Op,
     inference::LengthStatus,
+    modules::{self, Project, Target},
     observe::{Dictionary, Operation},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+mod edit;
+pub use edit::{Direction, Edit, Operand, prepare_edit};
+
+/// The ID issued by a view for these exact source bytes.
+pub fn snapshot_id(source: &str) -> String {
+    crate::observe::Snapshot::exact_id(source)
+}
+
+struct RevisionView {
+    graph: Graph,
+    dictionary: Dictionary,
+    module: Option<ModuleEntry>,
+    holes: BTreeMap<usize, Target>,
+}
+
+struct ModuleEntry {
+    project: Project,
+    target: Target,
+    linked: modules::Linked,
+}
+
+impl RevisionView {
+    fn parse(source: &str) -> Result<Self, String> {
+        if !modules::has_interface(source) {
+            let graph = crate::parse_graph(source, None, true)?;
+            let dictionary = Dictionary::for_revision(&graph, source)?;
+            return Ok(Self {
+                graph,
+                dictionary,
+                module: None,
+                holes: BTreeMap::new(),
+            });
+        }
+        let project = Project::from_stdin(source.into())?;
+        let entry = &project.workspace.entry;
+        let defs = &project.files[entry].module.definitions;
+        let def = defs
+            .iter()
+            .find(|def| def.name.text == "main")
+            .or_else(|| defs.iter().rfind(|def| def.type_alias.is_none()))
+            .filter(|def| !def.is_hole())
+            .ok_or("view requires an implemented entry")?;
+        let target = Target {
+            module: entry.clone(),
+            definition: Some(def.name.text.clone()),
+        };
+        let reachable = project.reachable(&target);
+        if reachable.iter().any(|target| {
+            project.definition(target).is_some_and(|def| {
+                def.effects
+                    .as_ref()
+                    .is_some_and(|effects| !effects.is_empty())
+            })
+        }) {
+            return Err("view requires a pure integer graph".into());
+        }
+        let linked = if reachable.iter().any(|target| {
+            project
+                .definition(target)
+                .is_some_and(modules::Definition::is_hole)
+        }) {
+            project.completion_holes(&reachable)?;
+            project.lower(target.clone(), reachable, false, true)?
+        } else {
+            project.link_entry(None, false)?
+        };
+        let graph = crate::parse_graph(&linked.source, None, true)
+            .map_err(|error| linked.diagnostic(error))?;
+        let dictionary = Dictionary::for_linked_revision(&graph, source, entry, &linked)?;
+        let holes = graph
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| {
+                Some((index + 1, linked.completion_sites.get(&node.line)?.clone()))
+            })
+            .collect();
+        Ok(Self {
+            graph,
+            dictionary,
+            module: Some(ModuleEntry {
+                project,
+                target,
+                linked,
+            }),
+            holes,
+        })
+    }
+}
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,6 +111,8 @@ pub enum View {
 struct Row {
     text: String,
     origin: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation: Option<usize>,
 }
 
 fn slot_origin(operations: &[Operation], slot: usize) -> Option<usize> {
@@ -93,9 +187,9 @@ fn distinct_path(graph: &Graph, mut slot: usize) -> Option<Vec<usize>> {
 /// Compile the exact source snapshot with origins enabled, with no files,
 /// program inputs, runtime evaluation or proof worker involved.
 pub fn render(source: &str, view: View) -> Result<Value, String> {
-    let graph = crate::parse_graph(source, None, true)?;
-    let dictionary = Dictionary::for_revision(&graph, source)?;
-    let (analysis, checks) = graph.view_analysis();
+    let revision = RevisionView::parse(source)?;
+    let graph = &revision.graph;
+    let dictionary = &revision.dictionary;
     let uses = graph.use_counts();
     let mut bindings = vec![Vec::new(); uses.len()];
     if !graph
@@ -130,25 +224,36 @@ pub fn render(source: &str, view: View) -> Result<Value, String> {
     let mut rows = vec![Row {
         text: format!("{} = input", slot_label(0)),
         origin: None,
+        operation: None,
     }];
     for (operation, node) in dictionary.operations.iter().zip(&graph.nodes) {
-        let expression = match view {
-            View::Graph => graph_expression(node, operation),
-            View::Glyph => glyph(&node.op).map_or_else(
-                || node.pipeline(),
-                |glyph| format!("{glyph} %{}", node.source),
-            ),
-            View::Pipeline => node.pipeline(),
+        let expression = if let Some(hole) = revision.holes.get(&operation.output) {
+            format!(
+                "{}(%{}) ← ?",
+                hole.definition.as_deref().unwrap_or_default(),
+                node.source
+            )
+        } else {
+            match view {
+                View::Graph => graph_expression(node, operation),
+                View::Glyph => glyph(&node.op).map_or_else(
+                    || node.pipeline(),
+                    |glyph| format!("{glyph} %{}", node.source),
+                ),
+                View::Pipeline => node.pipeline(),
+            }
         };
         rows.push(Row {
             text: format!("{} = {expression}", slot_label(operation.output)),
             origin: operation.origin,
+            operation: Some(operation.id),
         });
     }
     for (name, slot) in &graph.outputs {
         rows.push(Row {
             text: format!("output {name}: %{slot}"),
             origin: slot_origin(&dictionary.operations, *slot),
+            operation: None,
         });
     }
     for call in &dictionary.calls {
@@ -159,6 +264,7 @@ pub fn render(source: &str, view: View) -> Result<Value, String> {
                 format!("Call {}: shares expansion {}", call.id, call.expansion)
             },
             origin: call.origin,
+            operation: None,
         });
     }
     let clauses = graph
@@ -169,11 +275,44 @@ pub fn render(source: &str, view: View) -> Result<Value, String> {
         rows.push(Row {
             text: format!("Contract: {}", clause.text),
             origin: contract.origin,
+            operation: None,
         });
     }
+    let (analysis, lengths) = if revision.holes.is_empty() {
+        render_checks(graph, &dictionary.operations, &mut rows)
+    } else {
+        rows.push(Row {
+            text: "Checked requirements are unavailable while the entry depends on holes.".into(),
+            origin: None,
+            operation: None,
+        });
+        (Value::Null, Vec::new())
+    };
+    Ok(json!({
+        "version": 1,
+        "view": view,
+        "snapshot": dictionary.sources.as_ref().unwrap().snapshots[0].exact_bytes,
+        "signature": graph.signature().trim(),
+        "dictionary": dictionary,
+        "bindings": bindings,
+        "uses": uses,
+        "outputs": graph.outputs,
+        "holes": revision.holes,
+        "take_requirements": lengths,
+        "analysis": analysis,
+        "rows": rows
+    }))
+}
+
+fn render_checks(
+    graph: &Graph,
+    operations: &[Operation],
+    rows: &mut Vec<Row>,
+) -> (Value, Vec<Value>) {
+    let (analysis, checks) = graph.view_analysis();
     let mut lengths = Vec::new();
     for take in checks.takes {
-        let path = distinct_path(&graph, take.input);
+        let path = distinct_path(graph, take.input);
         let distinct = path.as_ref().map_or_else(String::new, |path| {
             format!(
                 "; requires at least {} distinct input keys via {}",
@@ -191,7 +330,8 @@ pub fn render(source: &str, view: View) -> Result<Value, String> {
                 "%{}: length(%{}) ≥ {}{distinct} ({status})",
                 take.slot, take.input, take.minimum
             ),
-            origin: slot_origin(&dictionary.operations, take.slot),
+            origin: slot_origin(operations, take.slot),
+            operation: None,
         });
         lengths.push(json!({"check":take,"distinct_input_path":path}));
     }
@@ -203,7 +343,8 @@ pub fn render(source: &str, view: View) -> Result<Value, String> {
                 .get(i)
                 .copied()
                 .flatten()
-                .and_then(|slot| slot_origin(&dictionary.operations, slot)),
+                .and_then(|slot| slot_origin(operations, slot)),
+            operation: None,
         });
     }
     if analysis.unresolved > 0 {
@@ -213,24 +354,17 @@ pub fn render(source: &str, view: View) -> Result<Value, String> {
                 analysis.unresolved
             ),
             origin: None,
+            operation: None,
         });
     }
-    Ok(json!({
-        "version": 1,
-        "view": view,
-        "signature": graph.signature().trim(),
-        "dictionary": dictionary,
-        "bindings": bindings,
-        "uses": uses,
-        "outputs": graph.outputs,
-        "take_requirements": lengths,
-        "analysis": {
-            "safety": format!("{:?}", analysis.safety),
-            "contracts": analysis.contracts,
-            "guards": analysis.guards,
-            "guarantees": analysis.guarantees,
-            "unresolved": analysis.unresolved
-        },
-        "rows": rows
-    }))
+    (
+        json!({
+                "safety": format!("{:?}", analysis.safety),
+                "contracts": analysis.contracts,
+                "guards": analysis.guards,
+                "guarantees": analysis.guarantees,
+                "unresolved": analysis.unresolved
+        }),
+        lengths,
+    )
 }

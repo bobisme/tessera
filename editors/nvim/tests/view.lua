@@ -34,5 +34,35 @@ for _, view in ipairs({ "graph", "pipeline", "glyph" }) do
 end
 assert(vim.api.nvim_buf_get_changedtick(source) == tick)
 assert(vim.deep_equal(vim.api.nvim_buf_get_lines(source, 0, -1, false), { lines[1], edited }))
+vim.ui.input = function(_, callback) callback("4") end
+local approve = false
+vim.ui.select = function(choices, _, callback)
+  if approve then
+    callback(choices[2])
+  else
+    callback(choices[1])
+  end
+end
+for _, accept in ipairs({ false, true }) do
+  approve = accept
+  local reviewed = false
+  vim.notify = function(message, _, opts)
+    assert(opts and opts.title == "Tessera edit review", message)
+    assert(message:find("Sharing preserved") and message:find("firstFailureChange"))
+    reviewed = true
+  end
+  vim.cmd("TesseraView graph")
+  assert(vim.wait(5000, function() return vim.api.nvim_get_current_buf() ~= source end))
+  assert(vim.fn.search("take(3,") > 0)
+  vim.api.nvim_feedkeys("e", "mx", false)
+  assert(vim.wait(5000, function() return reviewed end))
+  if accept then
+    assert(vim.wait(5000, function() return vim.api.nvim_get_current_buf() == source end))
+    assert(vim.api.nvim_buf_get_lines(source, 1, 2, false)[1] == edited:gsub("take  3", "take  4"))
+  else
+    vim.api.nvim_feedkeys("q", "mx", false)
+    assert(vim.api.nvim_buf_get_changedtick(source) == tick)
+  end
+end
 assert(vim.deep_equal(vim.fn.readfile(file), lines))
 vim.fn.delete(file)

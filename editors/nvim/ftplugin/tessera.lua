@@ -69,7 +69,7 @@ vim.api.nvim_buf_create_user_command(0, "TesseraView", function(command)
       return
     end
 
-    local lines = { "Tessera " .. report.view .. " view  (<Enter> source, q close)", report.signature, "" }
+    local lines = { "Tessera " .. report.view .. " view  (<Enter> source, e review edit, q close)", report.signature, "" }
     for _, row in ipairs(report.rows) do
       lines[#lines + 1] = (type(row.origin) == "number" and "> " or "  ") .. row.text
     end
@@ -84,12 +84,78 @@ vim.api.nvim_buf_create_user_command(0, "TesseraView", function(command)
     vim.keymap.set("n", "q", function()
       vim.api.nvim_win_close(view_win, false)
     end, { buffer = scratch, desc = "Close Tessera view" })
+    local function selected_row()
+      return report.rows[vim.api.nvim_win_get_cursor(view_win)[1] - 3]
+    end
+    vim.keymap.set("n", "e", function()
+      local row = selected_row()
+      local operation = row and row.operation and report.dictionary.operations[row.operation]
+      local kind = operation and operation.kind
+      if kind ~= "take" and kind ~= "keys_by_count" then
+        vim.notify("Select a take or keysByCount operation", vim.log.levels.WARN)
+        return
+      end
+      local function fresh()
+        if current() and vim.api.nvim_buf_is_valid(scratch) then
+          return true
+        end
+        vim.notify("Tessera view is stale; reopen it", vim.log.levels.WARN)
+        return false
+      end
+      if not fresh() then
+        return
+      end
+      local document = report.document
+      vim.ui.input({ prompt = kind == "take" and "New take count: " or "New direction (asc/desc): " }, function(answer)
+        if not answer or not fresh() then
+          return
+        end
+        local value = answer
+        if kind == "take" then
+          value = answer:match("^%d+$") and tonumber(answer)
+          if not value or value > 9007199254740991 then
+            vim.notify("Enter a nonnegative integer up to 9007199254740991", vim.log.levels.WARN)
+            return
+          end
+        end
+        client:request("tessera/prepareViewEdit", {
+          uri = document.uri, version = document.version, snapshot = report.snapshot,
+          operation = operation.id, value = value,
+        }, function(review_err, review)
+          if review_err then
+            vim.notify(review_err.message, vim.log.levels.ERROR)
+            return
+          end
+          if not fresh() then
+            return
+          end
+          local message = ("%s → %s\nSharing preserved\n%s"):format(
+            review.patch.before, review.patch.after, vim.inspect(review.comparison))
+          vim.notify(message, vim.log.levels.INFO, { title = "Tessera edit review" })
+          vim.ui.select({ "Cancel", "Apply reviewed edit" }, { prompt = "Tessera edit review" }, function(choice)
+            if choice ~= "Apply reviewed edit" or not fresh() then
+              return
+            end
+            client:request("tessera/applyViewEdit", {
+              uri = document.uri, version = document.version, review = review.review,
+            }, function(apply_err, result)
+              if apply_err then
+                vim.notify(apply_err.message, vim.log.levels.ERROR)
+              elseif fresh() then
+                vim.lsp.util.apply_workspace_edit(result.edit, client.offset_encoding)
+                vim.api.nvim_win_close(view_win, false)
+              end
+            end, buf)
+          end)
+        end, buf)
+      end)
+    end, { buffer = scratch, desc = "Review a Tessera operation edit" })
     vim.keymap.set("n", "<CR>", function()
       if not current() then
         vim.notify("Tessera source changed; reopen the view", vim.log.levels.WARN)
         return
       end
-      local row = report.rows[vim.api.nvim_win_get_cursor(0)[1] - 3]
+      local row = selected_row()
       if not row or type(row.origin) ~= "number" then
         return
       end

@@ -107,7 +107,7 @@ impl Snapshot {
             id,
             package,
             module,
-            exact_bytes: digest("snapshot bytes", &source),
+            exact_bytes: Self::exact_id(source),
             encoding: "utf-8".into(),
             newlines: match (lf, crlf) {
                 (false, false) => Newlines::None,
@@ -121,7 +121,11 @@ impl Snapshot {
 
     /// Check the exact snapshot before navigating to any of its byte ranges.
     pub fn matches_text(&self, text: &str) -> bool {
-        self.exact_bytes == digest("snapshot bytes", &text)
+        self.exact_bytes == Self::exact_id(text)
+    }
+
+    pub(crate) fn exact_id(text: &str) -> String {
+        digest("snapshot bytes", &text)
     }
 }
 

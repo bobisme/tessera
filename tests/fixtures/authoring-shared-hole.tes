@@ -1,0 +1,15 @@
+## All callers use the same tie-breaking choice for equal inputs.
+pub tieOrder(xs)
+  spec
+    ensures permutationOf(result, xs)
+  ← ? # leave the choice open
+
+firstAlias(xs) ← tieOrder(xs)
+secondAlias(xs) ← xs → tieOrder
+
+pub main(xs) ←
+  counts ← firstAlias(xs) → frequencies
+  other ← secondAlias(xs) → frequencies
+  most ← counts → keysByCount(desc) → take 3 → product
+  least ← other → keysByCount(asc) → take 3 → product
+  most - least

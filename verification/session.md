@@ -71,6 +71,8 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `primitives` | optional `name` | Edition and schema version with the same `primitives` entries as `tessera primitives --json`. Accepts a name or glyph without opening a revision. |
 | `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan, `primitivePlan` (as in `plan --primitives`) and certification state. |
 | `view` | `revision`, optional `view` (`graph`, `pipeline`, `glyph`) | Read-only, source-linked view of the typed integer graph, with sharing and checked requirements. |
+| `prepareViewEdit` | `revision`, `snapshot`, `operation`, `value`, optional `inputs`, `selection` | Review a single operation parameter edit against an exact snapshot. |
+| `applyViewEdit` | `revision`, `review` | Apply that review once to its original base, creating an unchecked child. |
 | `run` | `revision`, `input`, optional `inspect`, optional `target` (`cpu`) | Execute with runtime contracts. |
 | `suggest` | `revision` | Inferred promises, possible requirements and remaining conditions. |
 | `check` | `revision` | Analysis and eligible local Lean claims. Reuse and change counts compare successive `check` requests in this process. |
@@ -103,7 +105,8 @@ snapshot; requests using `uri` also return `document: {uri,version}`.
 [source and graph dictionary](../notes/observability/semantics.md).
 `bindings` and `uses` are indexed by slot; uses count operation operands
 and output leaves. `outputs` contains ordered `[name,slot]` leaves.
-Each display row has `text` and a nullable `origin` site ID. Look up the
+Each display row has `text` and a nullable `origin` site ID. Operation rows
+also carry an `operation` ID for editing. Look up the
 origin in `dictionary.sources.sites`: lines are zero-based and any `bytes`
 range is half-open and absolute within the exact UTF-8 snapshot. The
 dictionary's call rows also identify repeated calls sharing an expansion.
@@ -117,8 +120,55 @@ established at that point; `established_on_reach` can rely on a declared
 requirement or on an earlier successful check. Neither removes a runtime
 check. Unconfirmed output promises are reported without running samples.
 Opening and dismissing views requires no inputs, proof worker, new revisions
-or edits. This request supports standalone integer graph revisions; package,
-composite and unfinished editor buffers do not have these views.
+or edits. Views support standalone integer graphs and pure, self-contained
+module buffers, including supported unary vector holes reached by an
+implemented entry. Hole rows name the resolved declaration and the view
+omits inferred checks when there are reachable holes. Imports, package
+resolution and composite programs are outside this interface.
+
+### Review a view edit
+
+Copy `snapshot` and the operation row's `operation` from `tessera/view`.
+For example, to edit operation 3 in a revision:
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"tessera/prepareViewEdit","params":{"revision":1,"snapshot":"<view snapshot>","operation":3,"value":4,"inputs":[[2,3,5,7]]}}
+```
+
+Use an unsigned count for `take` / `↑`, or `"asc"` / `"desc"` for
+`keysByCount` / `⍏` / `⍖`. Tessera replaces just the authored parameter,
+preserving the rest of the source byte for byte. It rejects stale snapshots
+(`-32003`), synthetic or imprecise origins, and locations with multiple graph
+expansions. A module edit must target its entry body without changing another
+public definition through that entry. Use the source editor for broader edits.
+
+Preparation reparses both versions and checks that the intended operation is
+the only graph change, including bindings, contracts, the public result
+layout and sharing across calls and aliases. The `patch` gives the byte range
+and the exact text before and after. For an executable graph, `comparison`
+reports bounded reference executions on admitted inputs from the supplied
+samples and a built-in bank, including signed integer extremes. It reports
+the first ordered result difference and the first change in the failing
+operation or contract site, failure class, or checked counts. A null witness
+means none was found; `tested` and `jointSuccesses` show how much was compared.
+This evidence is not a proof of equivalence.
+
+For a reachable hole, preparation compares hypothetical completions of a
+single scalar `Int` result named by `selection` (default `"result"`). It
+uses the supplied `inputs` or `[2,3,5,7]` if admitted and reports the limits of
+the completion search. This analysis does not execute a hole or provide a
+runtime first-failure comparison. Reviews support up to 512 graph nodes and
+up to eight supplied inputs of at most 64 integers.
+
+After reviewing the patch and evidence, submit its `review` ID to
+`tessera/applyViewEdit` with the original `revision`. A session retains only
+its most recent successful preparation. Applying it creates a child of
+the exact reviewed base without moving the head or certifying the child.
+An immutable revision remains a valid branch base while retained; a review
+cannot be moved to a newer revision. For an editor, use `uri` and `version`
+in both requests instead of `revision`. If that buffer version is still
+current, apply returns a versioned `edit` for the client to apply. A stale
+buffer version returns `-32801`. Neither request writes files.
 
 ### Selected determination
 

@@ -20,6 +20,11 @@ or changes the buffer or file. See the
 [session response](../../verification/session.md#source-linked-views) for
 supported programs and source coordinates.
 
+Press `e` on a `take` or `keysByCount` operation row to propose a new count or
+direction. Review the source patch, sharing and bounded behavior comparison,
+then choose **Apply reviewed edit** to change the unsaved buffer, or **Cancel**.
+If the buffer has changed since the view opened, reopen it before editing.
+
 Select `result.field` in a contract and run `:'<,'>TesseraDetermine` to
 check whether legal results agree on that field. To try a specific input
 and expression, place your cursor in the definition and run, for example:

@@ -151,6 +151,9 @@ fn origin_text<'a>(source: &'a str, view: &Value, id: &Value) -> &'a str {
     &source[bytes["start"].as_u64().unwrap() as usize..bytes["end"].as_u64().unwrap() as usize]
 }
 
+#[path = "service/view_edits.rs"]
+mod view_edits;
+
 #[test]
 fn authoring_views_share_slots_and_trace_take_to_distinct_input_keys() {
     let mut c = Client::start("serve", false);

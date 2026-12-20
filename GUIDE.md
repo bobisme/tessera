@@ -1129,6 +1129,12 @@ The same count slot feeds both branches. Follow a `take 3` requirement
 back through its ranking and frequency table to see why it needs three
 distinct input keys.
 
+To change a `take` count or ranking direction from the view, press `e` on
+its operation row in Neovim. The review shows the source patch, graph
+sharing and any differences found in results or first failures on bounded
+inputs before you approve the edit. The same workflow is available through
+[`prepareViewEdit` and `applyViewEdit`](verification/session.md#review-a-view-edit).
+
 ## Record an integer run
 
 ```sh

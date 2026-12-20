@@ -4,6 +4,7 @@ use std::{collections::HashMap, process::ExitCode};
 use tessera::Safety;
 mod modules;
 mod semantic;
+mod view_edit;
 
 struct Document {
     version: i64,
@@ -118,6 +119,7 @@ pub struct Server {
     pub exit: Option<ExitCode>,
     // The client resolves code action edits lazily.
     resolve_edits: bool,
+    view_edit: view_edit::Review,
 }
 
 fn reported_line(message: &str) -> Option<usize> {
@@ -348,6 +350,7 @@ impl Server {
             shutdown: false,
             exit: None,
             resolve_edits: false,
+            view_edit: view_edit::Review::default(),
         }
     }
 
@@ -757,7 +760,7 @@ impl Server {
                 "semanticTokensProvider":{"legend":semantic::legend(),"full":true},
                 "executeCommandProvider":{"commands":["tessera.showTest"]},"referencesProvider":true,"documentHighlightProvider":true,
                  "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["quickfix","refactor.rewrite"],"resolveProvider":true},
-                  "experimental":{"tesseraStdSource":true,"tesseraDetermine":true,"tesseraView":true}},
+                  "experimental":{"tesseraStdSource":true,"tesseraDetermine":true,"tesseraView":true,"tesseraViewEdit":true}},
                  "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
         }
@@ -898,6 +901,7 @@ impl Server {
             "textDocument/didClose" if notification => {
                 let uri = text(item, "uri")?;
                 if let Some(doc) = self.docs.remove(uri) {
+                    self.view_edit.close(uri);
                     if let Some(id) = doc.last {
                         self.engine.close(id)?;
                     }
@@ -1220,8 +1224,11 @@ impl Server {
                 }
                 Ok(action)
             }
+            "tessera/prepareViewEdit" | "tessera/applyViewEdit" if !notification => {
+                self.review_view_edit(method, &p)
+            }
+            "tessera/view" if !notification => self.authoring_view(&p),
             m if m.starts_with("tessera/") => {
-                let mut document = None;
                 if let Some(uri) = p.get("uri") {
                     if p.get("revision").is_some() {
                         return Err(Error::params("use uri or revision"));
@@ -1230,15 +1237,6 @@ impl Server {
                         .as_str()
                         .ok_or_else(|| Error::params("expected string uri"))?;
                     let doc = self.document(uri)?;
-                    if m == "tessera/view" {
-                        if !doc.synced || p.get("version").is_some_and(|v| *v != doc.version) {
-                            return Err(Error::new(
-                                -32801,
-                                "document changed or is out of sync".into(),
-                            ));
-                        }
-                        document = Some(json!({"uri":uri,"version":doc.version}));
-                    }
                     if !doc.valid {
                         return Err(Error::new(
                             -32001,
@@ -1263,11 +1261,7 @@ impl Server {
                         }
                     }
                 }
-                let mut result = self.engine.call(m, &p)?;
-                if let Some(document) = document {
-                    result["document"] = document;
-                }
-                Ok(result)
+                self.engine.call(m, &p)
             }
             _ => Err(Error::method(method)),
         }

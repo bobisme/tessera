@@ -5,7 +5,10 @@ use crate::{
     inference::spec::{declared, result_candidates},
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 const ASSIGNMENT_LIMIT: usize = 4096;
 const CALL_LIMIT: usize = 32;
@@ -67,26 +70,7 @@ impl Project {
             return Err("completion analysis requires an implemented caller".into());
         }
         let reachable = self.reachable(&start);
-        let mut holes = BTreeMap::new();
-        for target in &reachable {
-            let Some(def) = self.definition(target).filter(|d| d.is_hole()) else {
-                continue;
-            };
-            let contract = (|| {
-                let def = self.with_expanded_signature(&target.module, def)?;
-                if !matches!(def.parameters.as_deref(), None | Some([_])) {
-                    return Err("expected a unary hole".into());
-                }
-                let graph = declared(&def.claims_header()?)?;
-                if !matches!(graph.outputs.as_slice(), [(name, slot)] if name == "result" && graph.ty(*slot) == Ty::Vector)
-                {
-                    return Err("expected a single integer-vector result".into());
-                }
-                Ok::<_, String>(graph)
-            })()
-            .map_err(|e| format!("{}:{}: {e}", target.module.display(), def.name.text))?;
-            holes.insert(target.clone(), contract);
-        }
+        let holes = self.completion_holes(&reachable)?;
         if holes.is_empty() {
             return Err("the selected definition has no reachable holes".into());
         }
@@ -132,6 +116,33 @@ impl Project {
             }
         }
         Ok(search.report)
+    }
+
+    pub(crate) fn completion_holes(
+        &self,
+        reachable: &BTreeSet<Target>,
+    ) -> Result<BTreeMap<Target, Graph>, String> {
+        let mut holes = BTreeMap::new();
+        for target in reachable {
+            let Some(def) = self.definition(target).filter(|d| d.is_hole()) else {
+                continue;
+            };
+            let contract = (|| {
+                let def = self.with_expanded_signature(&target.module, def)?;
+                if !matches!(def.parameters.as_deref(), None | Some([_])) {
+                    return Err("expected a unary hole".into());
+                }
+                let graph = declared(&def.claims_header()?)?;
+                if !matches!(graph.outputs.as_slice(), [(name, slot)] if name == "result" && graph.ty(*slot) == Ty::Vector)
+                {
+                    return Err("expected a single integer-vector result".into());
+                }
+                Ok::<_, String>(graph)
+            })()
+            .map_err(|e| format!("{}:{}: {e}", target.module.display(), def.name.text))?;
+            holes.insert(target.clone(), contract);
+        }
+        Ok(holes)
     }
 }
 
