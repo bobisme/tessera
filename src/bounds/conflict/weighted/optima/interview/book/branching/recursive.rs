@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 enum Step {
     Ask(usize),
     Product(u64),
+    Layers(u64),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -28,6 +29,18 @@ pub struct QuestionTree {
 }
 
 impl Order {
+    // A complete two-level order has either every lower bit low or
+    // every upper bit high. The shared schedule belongs to both sets.
+    fn layers(&self, mask: u64) -> Option<u64> {
+        let lower = bits(mask)
+            .filter(|&i| self.below[i] & mask == 0)
+            .fold(0, |m, i| m | (1 << i));
+        let upper = mask ^ lower;
+        (upper != 0
+            && bits(lower).all(|i| self.above[i] & mask == upper)
+            && bits(upper).all(|i| self.below[i] & mask == lower))
+        .then_some(lower)
+    }
     fn children(&self, mask: u64, i: usize) -> [u64; 2] {
         let rest = mask & !(1 << i);
         [rest & !self.below[i], rest & !self.above[i]]
@@ -58,7 +71,15 @@ impl Order {
             return Some((node.count, node.depth));
         }
         let part = self.component(mask);
-        let node = if part != mask {
+        let node = if book.hard_cut
+            && let Some(lower) = self.layers(mask)
+        {
+            Node {
+                step: Step::Layers(lower),
+                count: (1u128 << lower.count_ones()) + (1u128 << (mask ^ lower).count_ones()) - 1,
+                depth: mask.count_ones() as usize,
+            }
+        } else if part != mask {
             let (a, l) = self.search(part, book, left, table)?;
             let (b, r) = self.search(mask ^ part, book, left, table)?;
             Node {
@@ -152,6 +173,40 @@ impl QuestionBook {
 }
 
 impl QuestionTree {
+    pub(in crate::bounds::conflict::weighted::optima::interview::book) fn has_hard_cut(
+        &self,
+    ) -> bool {
+        if self.depth() < 3 || self.depth() != self.order.vertices.len() {
+            return false;
+        }
+        // Follow the transcript on which no question can imply a second
+        // answer, retaining the original incident edges even after a pivot.
+        let mut answers = vec![];
+        let mut high = 0u64;
+        loop {
+            let (output, values) = match self.next(&answers) {
+                Ok(Some(q)) => q,
+                Ok(None) => break,
+                Err(_) => return false,
+            };
+            let Some(i) = self.order.index(output + 1) else {
+                return false;
+            };
+            let bit = self.order.below[i] != 0;
+            if bit {
+                high |= 1 << i;
+            }
+            answers.push(values[usize::from(bit)]);
+        }
+        if answers.len() != self.depth() {
+            return false;
+        }
+        // Check the entire neighborhood, independent of the stored search.
+        bits(self.order.all).all(|i| {
+            let changed = high ^ (1 << i);
+            bits(changed).all(|j| self.order.above[j] & !changed == 0)
+        })
+    }
     pub fn depth(&self) -> usize {
         self.nodes[&self.order.all].depth
     }
@@ -194,6 +249,19 @@ impl QuestionTree {
                 Some((a + b, 1 + l.max(r)))
             };
             match v.step {
+                Step::Layers(a) => {
+                    let b = mask ^ a;
+                    if a == 0
+                        || b == 0
+                        || a & mask != a
+                        || bits(a).any(|i| self.order.above[i] & mask != b)
+                        || bits(b).any(|i| self.order.below[i] & mask != a)
+                        || v.depth != mask.count_ones() as usize
+                        || v.count != (1u128 << a.count_ones()) + (1u128 << b.count_ones()) - 1
+                    {
+                        return Err("invalid layer certificate".into());
+                    }
+                }
                 Step::Product(a) => {
                     if a == 0
                         || a == mask
@@ -230,28 +298,44 @@ impl QuestionTree {
     /// Return the next output index and its two possible values given the
     /// ordered answers so far. This traverses stored nodes without search.
     pub fn next(&self, answers: &[i64]) -> Result<Option<(usize, [i64; 2])>, String> {
-        let mut pending = vec![self.order.all];
+        // A compressed layer node keeps its lower mask while walking
+        // subsequent questions. Other nodes return to the stored table.
+        let mut pending = vec![(self.order.all, None)];
         let mut given = answers.iter();
-        while let Some(mask) = pending.pop() {
+        while let Some((mask, layer)) = pending.pop() {
             if mask == 0 {
                 continue;
             }
-            match self.nodes[&mask].step {
-                Step::Product(a) => {
-                    pending.push(mask ^ a);
-                    pending.push(a);
-                }
-                Step::Ask(i) => {
-                    let low = self.lows[i];
-                    let Some(&answer) = given.next() else {
-                        return Ok(Some((self.order.vertices[i] - 1, [low, low + 1])));
+            let step = layer
+                .map(Step::Layers)
+                .unwrap_or_else(|| self.nodes[&mask].step);
+            let (i, layer) = match step {
+                Step::Layers(lower) => {
+                    let choices = if mask & lower != 0 {
+                        mask & lower
+                    } else {
+                        mask
                     };
-                    if answer != low && answer != low + 1 {
-                        return Err("answer outside binary window".into());
-                    }
-                    pending.push(self.order.children(mask, i)[usize::from(answer != low)]);
+                    (choices.trailing_zeros() as usize, Some(lower))
                 }
+                Step::Product(a) => {
+                    pending.push((mask ^ a, None));
+                    pending.push((a, None));
+                    continue;
+                }
+                Step::Ask(i) => (i, None),
+            };
+            let low = self.lows[i];
+            let Some(&answer) = given.next() else {
+                return Ok(Some((self.order.vertices[i] - 1, [low, low + 1])));
+            };
+            if answer != low && answer != low + 1 {
+                return Err("answer outside binary window".into());
             }
+            pending.push((
+                self.order.children(mask, i)[usize::from(answer != low)],
+                layer,
+            ));
         }
         if given.next().is_some() {
             return Err("extra answer".into());
@@ -297,6 +381,25 @@ mod tests {
             .unwrap()
             .unwrap();
         let root = t.order.all;
+        let mut trained = QuestionBook::default();
+        assert!(trained.learn_hard_case(&t));
+        let compact = trained.recursive(&set, 0, 0).unwrap().unwrap();
+        let mut bad = compact.clone();
+        bad.nodes.get_mut(&root).unwrap().step = Step::Layers(3);
+        assert!(bad.verify(&set, 0).is_err());
+        let mut bad = compact.clone();
+        bad.nodes.get_mut(&root).unwrap().count += 1;
+        assert!(bad.verify(&set, 0).is_err());
+        let partial = BoundsPlan::compile(1, 6, &rules[..rules.len() - 1]).unwrap();
+        let partial_set = partial
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&partial, &[0], &[])
+            .unwrap()
+            .unwrap();
+        let mut forged = compact;
+        forged.order = target(&partial_set, 0).unwrap().unwrap().0;
+        assert!(forged.verify(&partial_set, 0).is_err());
         let Step::Ask(i) = t.nodes[&root].step else {
             panic!()
         };

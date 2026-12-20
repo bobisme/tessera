@@ -136,6 +136,80 @@ theorem independent_lower {S T : Type} {p : S → S → S → Prop}
     | left h => have := l.2 _ _ _ h; dsimp; omega
     | right h => have := r.2 _ _ _ h; dsimp; omega
 
+-- An adaptive strategy that identifies a schedule must distinguish it
+-- from every schedule differing in a single coordinate.
+inductive Interview (α : Type) where
+  | stop
+  | ask (i : α) (low high : Interview α)
+
+def path {α} (x : α → Bool) : Interview α → List α
+  | .stop => []
+  | .ask i low high => i :: (if x i then path x high else path x low)
+
+def agrees {α} (x : α → Bool) : Interview α → (α → Bool) → Prop
+  | .stop, _ => True
+  | .ask i low high, y => x i = y i ∧
+      (if x i then agrees x high y else agrees x low y)
+
+theorem must_ask {α : Type} (x y : α → Bool) (i : α)
+    (same : ∀ j, j ≠ i → x j = y j) (t : Interview α)
+    (separates : ¬ agrees x t y) : i ∈ path x t := by
+  induction t with
+  | stop => simp [agrees] at separates
+  | ask j low high l h =>
+    rw [path]
+    by_cases eq : j = i
+    · simp [eq]
+    · simp only [agrees, ← same j eq, true_and] at separates
+      apply List.mem_cons_of_mem
+      cases bit : x j <;> simp [bit] at separates <;> simp
+      · exact l separates
+      · exact h separates
+
+theorem all_needed {α : Type} (x : α → Bool) (t : Interview α)
+    (coords : List α) (distinct : coords.Nodup)
+    (neighbors : ∀ i ∈ coords, ∃ y : α → Bool,
+      (∀ j, j ≠ i → x j = y j) ∧ ¬ agrees x t y) :
+    coords.length ≤ (path x t).length := by
+  apply distinct.length_le_of_subset
+  intro i hi
+  obtain ⟨y, same, sep⟩ := neighbors i hi
+  exact must_ask x y i same t sep
+
+def flip {α : Type} [DecidableEq α] (x : α → Bool) (i j : α) : Bool :=
+  if j = i then !(x j) else x j
+
+-- Strictness at the center of the neighborhood guarantees every flip
+-- still respects the weak order. No completeness of the edge set is needed.
+theorem strict_lower {α : Type} [DecidableEq α] (edge : α → α → Prop)
+    (x : α → Bool) (strict : ∀ i j, edge i j → x i = false ∧ x j = true)
+    (t : Interview α)
+    (identifies : ∀ y : α → Bool, (∀ i j, edge i j → y i = true → y j = true) →
+      agrees x t y → x = y)
+    (coords : List α) (distinct : coords.Nodup) :
+    coords.length ≤ (path x t).length := by
+  apply all_needed x t coords distinct
+  intro k _
+  refine ⟨flip x k, ?_, ?_⟩
+  · intro j ne
+    simp [flip, ne]
+  · intro same
+    have eq := identifies (flip x k) (by
+      intro i j e h
+      obtain ⟨lo, hi⟩ := strict i j e
+      by_cases hit : i = k
+      · have ne : j ≠ k := by
+          intro he
+          subst i
+          subst j
+          simp [lo] at hi
+        simp [flip, ne, hi]
+      · simp [flip, hit, lo] at h) same
+    have bad := congrFun eq k
+    cases bit : x k <;> simp [flip, bit] at bad
+
+#print axioms strict_lower
+#print axioms all_needed
 #print axioms worst_case
 #print axioms independent_lower
 #print axioms independent

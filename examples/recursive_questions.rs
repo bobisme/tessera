@@ -36,10 +36,28 @@ fn main() -> Result<(), String> {
         tree.depth(),
         tree.states()
     );
+    let mut learned = QuestionBook::default();
+    if !learned.learn_hard_case(&tree) {
+        return Err("expected a one-flip witness".into());
+    }
+    let replay = learned.plan(&set, 0)?;
+    eprintln!(
+        "Hard schedule (index, value): {:?}",
+        replay.hard_cases[0].as_ref().ok_or("missing witness")?
+    );
+    let compact = learned
+        .recursive(&set, 0, 0)?
+        .ok_or("missing layer strategy")?;
+    compact.verify(&set, 0)?;
+    println!(
+        "Checked shortcut: {} state, {} pivot trials.",
+        compact.states(),
+        compact.pivots_checked()
+    );
     for y in [[1; 6], [0, 0, 0, 1, 1, 1]] {
         let mut answers = vec![];
         let mut trace = vec![];
-        while let Some((i, _)) = tree.next(&answers)? {
+        while let Some((i, _)) = compact.next(&answers)? {
             answers.push(y[i]);
             trace.push(format!("y[{i}]={}", y[i]));
         }

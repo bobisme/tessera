@@ -424,6 +424,145 @@ fn all_lower_bits_precede_all_upper_bits() {
     assert_eq!(worst, tree.depth());
 }
 
+fn hard_book() -> QuestionBook {
+    let edges: Vec<_> = (0..3).flat_map(|i| (3..6).map(move |j| (i, j))).collect();
+    let p = binary(6, &edges);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let mut book = QuestionBook::default();
+    let tree = book.recursive(&set, 0, 1000).unwrap().unwrap();
+    assert!(book.learn_hard_case(&tree));
+    book
+}
+
+#[test]
+fn sparse_witnesses_and_rejected_middle() {
+    let book = hard_book();
+    for mask in 0..64 {
+        let pairs = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+        let edges: Vec<_> = pairs
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| mask >> j & 1 == 1)
+            .map(|(_, e)| *e)
+            .collect();
+        let p = binary(4, &edges);
+        let set = p
+            .weighted_repair(&[7], &[])
+            .unwrap()
+            .optima(&p, &[7], &[])
+            .unwrap()
+            .unwrap();
+        let replay = book.plan(&set, 0).unwrap();
+        for (b, hard) in replay.interview.blocks.iter().zip(&replay.hard_cases) {
+            if b.spanning.len() < 3 {
+                continue;
+            }
+            let two_levels = !edges.iter().any(|&(i, j)| {
+                b.choices.contains(&Choice::Output(i)) && edges.iter().any(|&(u, _)| u == j)
+            });
+            assert_eq!(hard.is_some(), two_levels);
+            if let Some(w) = hard {
+                assert_eq!(b.lower, b.upper);
+                let mut y = [7; 4];
+                for &(i, v) in w {
+                    y[i] = v;
+                }
+                assert!(set.changes_for(&y).is_some());
+                for &(i, v) in w {
+                    y[i] = 15 - v;
+                    assert!(set.changes_for(&y).is_some());
+                    y[i] = v;
+                }
+            }
+        }
+    }
+    let chain = binary(3, &[(0, 1), (1, 2)]);
+    let set = chain
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&chain, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let mut cold = QuestionBook::default();
+    assert!(!cold.learn_hard_case(&cold.recursive(&set, 0, 32).unwrap().unwrap()));
+}
+
+#[test]
+fn sparse_depth_without_enumerating_or_counting_schedules() {
+    let edges: Vec<_> = (0..9999)
+        .map(|i| if i % 2 == 0 { (i, i + 1) } else { (i + 1, i) })
+        .collect();
+    let p = binary(10000, &edges);
+    let set = p
+        .weighted_repair(&[-2], &[])
+        .unwrap()
+        .optima(&p, &[-2], &[])
+        .unwrap()
+        .unwrap();
+    let result = hard_book().plan(&set, 0).unwrap();
+    assert_eq!(result.interview.bounds(), (10000, 10000));
+    assert_eq!(result.interview.branches_examined, 0);
+    assert_eq!(result.hard_cases[0].as_ref().unwrap().len(), 10000);
+}
+
+#[test]
+fn complete_layers_compile_to_one_state() {
+    let book = hard_book();
+    for (a, b) in [(2, 4), (5, 3), (32, 32)] {
+        let edges: Vec<_> = (0..a)
+            .flat_map(|i| (a..a + b).map(move |j| (j, i)))
+            .collect();
+        let p = binary(a + b, &edges);
+        let set = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        let tree = book.recursive(&set, 0, 0).unwrap().unwrap();
+        assert_eq!(tree.schedules(), (1u128 << a) + (1u128 << b) - 1);
+        assert_eq!(
+            (tree.states(), tree.pivots_checked(), tree.depth()),
+            (1, 0, a + b)
+        );
+        tree.verify(&set, 0).unwrap();
+        let mut hard = vec![0; b];
+        hard.extend(vec![1; a]);
+        assert_eq!(tree.next(&hard).unwrap(), None);
+        assert_eq!(tree.next(&vec![1; b]).unwrap(), None);
+        assert!(tree.next(&[2]).is_err());
+        if a + b <= 8 {
+            let mut traces = std::collections::BTreeSet::new();
+            for row in 0usize..1 << (a + b) {
+                let y: Vec<_> = (0..a + b).map(|i| ((row >> i) & 1) as i64).collect();
+                if set.changes_for(&y).is_none() {
+                    continue;
+                }
+                let mut answers = vec![];
+                while let Some((i, _)) = tree.next(&answers).unwrap() {
+                    answers.push(y[i]);
+                }
+                assert!(traces.insert(answers));
+            }
+            assert_eq!(traces.len() as u128, tree.schedules());
+        }
+    }
+    let sparse = binary(4, &[(0, 2), (0, 3), (1, 3)]);
+    let set = sparse
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&sparse, &[0], &[])
+        .unwrap()
+        .unwrap();
+    assert!(book.recursive(&set, 0, 0).unwrap().is_none());
+    assert_eq!(book.plan(&set, 0).unwrap().interview.bounds(), (4, 4));
+}
+
 #[test]
 fn sixty_four_bit_star_uses_independent_subtrees() {
     let p = binary(64, &(1..64).map(|i| (0, i)).collect::<Vec<_>>());

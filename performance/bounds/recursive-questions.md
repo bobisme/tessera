@@ -4,6 +4,18 @@ Run `cargo run --release -q --example recursive_questions`. In this [example](..
 
 Four arbitrary yes/no questions could encode 15 possibilities. Tessera can ask only for individual readings. Consider `[0, 0, 0, 1, 1, 1]`: flipping **any one** reading still gives a valid schedule. Skipping any reading would leave at least two possibilities. The optimal worst case is therefore six questions.
 
+## Reusing the hard schedule
+
+`book.learn_hard_case(&tree)` tests a specific hypothesis on a solved tree: after collapsing fixed offsets, set each reading with predecessors high and the others low. Follow those answers and check each single-component flip. When the transcript needs every component and every flip works, the book enables a built-in shortcut. It retains no training indices or values. The candidate mathematical pattern is supplied by the implementation.
+
+On a new block, `book.plan(&set, 0)` checks that every normalized order edge goes from low to high. This is possible exactly when there is no strict chain of three distinct components: a middle bit would need to be both high and low. Each edge then survives either endpoint flipping alone. `Replay::hard_cases` reports the representative output indices and values on successful blocks. Coordinates tied by fixed offsets move together. The checker excludes varying edit questions, which might reveal more than one bit.
+
+The argument applies to sparse links too. The [10,000-reading test](../../tests/bounds_interview.rs) uses alternating inequalities and needs no schedule count or recursive search. This establishes the worst-case question count; individual transcripts can still be shorter.
+
+The recursive API also needs the exact schedule count. For a **complete** two-level order with `a` lower and `b` upper components, it verifies every cross-link and stores one instruction. It counts `2^a + 2^b − 1` schedules by subtracting the shared hard schedule once. It asks lower readings first, skipping the entire upper level if any lower reading is high. The usual 64-component limit applies here. Sparse orders retain ordinary recursive counting. The example's six-bit strategy goes from 54 stored subproblems to one. Runtime has not been measured.
+
+`QuestionBook.strict_lower` in [Lean](../../verification/QuestionBook.lean) proves the lower bound for any adaptive binary interview that identifies the strict assignment under the given weak inequalities. Rust maps the original problem to these components and checks the compressed count separately.
+
 ## Store the whole interview
 
 ```rust

@@ -2373,3 +2373,7 @@
 1797790121014532	tessera-dni	itc:AQ		item.move	bn-38p	{"state":"doing"}	blake3:BGtdvav-bYG8PyXspGH_Ox3wix4XbuAQ1vdbfFDm5gw
 1797790121018840	tessera-dni	itc:AQ		item.assign	bn-38p	{"action":"assign","agent":"tessera-dni"}	blake3:mu1clhcn68Im5GnJyTcePNIAaj8Chhu401pUjgGd9o8
 1797790401562013	tessera-dni	itc:AQ		item.move	bn-38p	{"reason":"Stored and checked recursive interviews, including count-insufficient cases, explicit five-bit oracle, 64-component star, proof mutations and Lean adversary composition. 59 targeted release tests and one debug unit test passed.","state":"done"}	blake3:Dui-Hy9Plig5JTn151FC6i6_mgSw2Z6rIEoEm1HLZNM
+1797791331039577	tessera-dni	itc:AQ		item.create	bn-2nv	{"kind":"task","title":"Extract reusable all-questions lower bounds from hard schedules and shortcut complete layered orders"}	blake3:9uT1M-HR42PCH6qxWdSyM8J_0hG-j_h3wCRVTUPDRc4
+1797791343048273	tessera-dni	itc:AQ		item.move	bn-2nv	{"state":"doing"}	blake3:rBLtku3oYB1Qk6TUroJkwuk5ybSKiKVEXEAjGVpyPWk
+1797791343052662	tessera-dni	itc:AQ		item.assign	bn-2nv	{"action":"assign","agent":"tessera-dni"}	blake3:4jVEuwcQwBUk_Wg0GJ8xqoyuhEL4Mt5_uSk1q-OZRf0
+1797791609656799	tessera-dni	itc:AQ		item.move	bn-2nv	{"reason":"Verified the strict binary schedule shortcut on sparse orders up to 10000 readings, complete 64-component orders, Lean all-needed proof and malformed certificate rejection. 62 targeted release tests plus a mutation unit test passed.","state":"done"}	blake3:I4nD5ShwDUFf3rA075g9IfHxDiNTrbB3thYAJPg8urM

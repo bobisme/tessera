@@ -12,6 +12,9 @@ pub struct QuestionBook {
     splits: Vec<(usize, usize)>,
     roles: Vec<(u8, u8)>,
     mode: Mode,
+    // From an exact tree: a high answer on the side with predecessors
+    // and a low answer on the side with successors.
+    hard_cut: bool,
 }
 
 #[derive(Debug)]
@@ -21,6 +24,9 @@ pub struct Replay {
     pub applied: Vec<Option<(usize, usize)>>,
     /// Accepted branching certificate per block.
     pub separators: Vec<Option<Separator>>,
+    /// Per block, one hard schedule as (representative output, value)
+    /// pairs. Each representative can vary without changing the others.
+    pub hard_cases: Vec<Option<Vec<(usize, i64)>>>,
     pub pivots_checked: usize,
     pub rejected: usize,
 }
@@ -30,6 +36,7 @@ struct Orders {
     binary: Vec<bool>,
     successors: Vec<Vec<usize>>,
     incoming: Vec<usize>,
+    minimum: Vec<i128>,
 }
 
 impl Orders {
@@ -57,11 +64,44 @@ impl Orders {
             }
         }
         Self {
+            minimum: y.iter().zip(&down).map(|(v, d)| v - d).collect(),
             component,
             binary,
             successors,
             incoming,
         }
+    }
+
+    // Every comparison must go strictly from low to high. Otherwise
+    // changing one endpoint alone could violate it. Check before chain()
+    // consumes the incoming degrees. Collapsed copies move together.
+    fn hard_case(&self, b: &DecisionBlock) -> Option<Vec<(usize, i64)>> {
+        let mut vertices = BTreeSet::new();
+        for &c in &b.choices {
+            let Choice::Output(i) = c else { return None };
+            if !self.binary[i + 1] {
+                return None;
+            }
+            vertices.insert(self.component[i + 1]);
+        }
+        if vertices.len() != b.spanning.len() {
+            return None;
+        }
+        let mut witness = Vec::with_capacity(vertices.len());
+        for &v in &vertices {
+            let high = self.incoming[v] > 0;
+            if self.successors[v]
+                .iter()
+                .any(|j| high || !vertices.contains(j) || self.incoming[*j] == 0)
+            {
+                return None;
+            }
+            witness.push((
+                v - 1,
+                i64::try_from(self.minimum[v] + i128::from(high)).ok()?,
+            ));
+        }
+        Some(witness)
     }
 
     // A unique topological order makes the normalized values one chain.
@@ -138,6 +178,15 @@ impl QuestionBook {
     pub fn roles(&self) -> &[(u8, u8)] {
         &self.roles
     }
+    /// Extract the all-questions pattern only from a solved tree whose
+    /// hardest transcript supports every one-component alternative.
+    pub fn learn_hard_case(&mut self, tree: &QuestionTree) -> bool {
+        if !tree.has_hard_cut() {
+            return false;
+        }
+        self.hard_cut = true;
+        true
+    }
     pub fn splits(&self) -> &[(usize, usize)] {
         &self.splits
     }
@@ -186,20 +235,28 @@ impl QuestionBook {
     /// lower bound. Unrecognized or rejected blocks retain minimax search.
     pub fn plan(&self, set: &Optima<'_>, budget: usize) -> Result<Replay, String> {
         let branching = !self.roles.is_empty() || self.mode != Mode::Learned;
-        let mut orders = (!self.splits.is_empty() || branching).then(|| Orders::new(set));
+        let mut orders =
+            (!self.splits.is_empty() || branching || self.hard_cut).then(|| Orders::new(set));
         let mut left = budget;
         let mut blocks = vec![];
         let mut applied = vec![];
         let mut rejected = 0;
         let mut separators = vec![];
+        let mut hard_cases = vec![];
         let mut pivots_checked = 0;
         for mut b in set.blocks() {
             let mut used = None;
             let mut separator = None;
+            let mut hard = None;
             if b.info.lower < b.info.upper
                 && let Some(orders) = orders.as_mut()
             {
-                if let Some(chain) = orders.chain(&b.info) {
+                if self.hard_cut
+                    && let Some(witness) = orders.hard_case(&b.info)
+                {
+                    b.info.lower = witness.len();
+                    hard = Some(witness);
+                } else if let Some(chain) = orders.chain(&b.info) {
                     // A certified branching strategy finishes each remaining
                     // chain by bisection, even without a trained chain split.
                     for rule in self
@@ -233,6 +290,7 @@ impl QuestionBook {
                 }
             }
             separators.push(separator);
+            hard_cases.push(hard);
             applied.push(used);
             blocks.push(set.optimize_block(b, &mut left, 0)?);
         }
@@ -243,6 +301,7 @@ impl QuestionBook {
             },
             applied,
             separators,
+            hard_cases,
             pivots_checked,
             rejected,
         })
