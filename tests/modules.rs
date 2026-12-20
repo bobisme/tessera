@@ -32,7 +32,15 @@ fn packages_share_the_same_computation_as_one_file() {
     let stats = examples.join("packages/stats");
     let report = cli(&stats, &["exports", ".", "--json"]).unwrap();
     let exports: serde_json::Value = serde_json::from_str(&report).unwrap();
-    assert_eq!(exports.as_array().unwrap().len(), 2);
+    assert_eq!(exports.as_array().unwrap().len(), 3);
+    assert_eq!(exports[1]["name"], "ordered");
+    assert_eq!(exports[1]["clauses"].as_array().unwrap().len(), 2);
+    assert!(
+        exports[1]["docs"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("multiplicities")
+    );
     assert_eq!(exports[0]["name"], "mean");
     assert!(
         exports[0]["origin"]["module"]
@@ -41,6 +49,47 @@ fn packages_share_the_same_computation_as_one_file() {
             .ends_with("basic.tes")
     );
     assert!(!report.contains("center"));
+    assert!(
+        cli(
+            &examples,
+            &["spec", "packages/stats/src/basic.tes", "--only", "ordered"]
+        )
+        .unwrap()
+        .contains("Complete:")
+    );
+    cli(&examples, &["check", "packages/analysis", "--no-lean"]).unwrap();
+    let selection = "packages/analysis/src/selection.tes";
+    cli(&examples, &["check", selection, "--no-lean"]).unwrap();
+    assert_eq!(
+        cli(
+            &examples,
+            &["run", selection, "stats.txt", "--only", "smallest"]
+        )
+        .unwrap()
+        .trim(),
+        "⟨result: [1, 2, 3]⟩"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("analysis");
+    cli(
+        tmp.path(),
+        &[
+            "build",
+            examples.join("packages/analysis").to_str().unwrap(),
+            "-o",
+            "analysis",
+        ],
+    )
+    .unwrap();
+    let output = std::process::Command::new(bin)
+        .stdin(fs::File::open(examples.join("stats.txt")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "⟨mean: 3, variance: 2⟩"
+    );
     assert_eq!(
         cli(&stats, &["modules", "../analysis"])
             .unwrap()

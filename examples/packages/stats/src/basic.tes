@@ -1,2 +1,9 @@
 ## Arithmetic mean of the input values.
 pub mean(xs) ← sum xs ÷ length xs
+
+## Sort observations without changing their multiplicities.
+pub ordered(xs) : Vec Int n → Vec Int n
+  spec
+    ensures permutationOf(result, xs)
+    ensures nondecreasing result
+  ← xs → sort

@@ -1,2 +1,2 @@
-pub use self.basic (mean)
+pub use self.basic (mean, ordered)
 pub use self.spread (variance)

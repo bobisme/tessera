@@ -20,11 +20,27 @@ The example runs on CPU without fetching anything.
 The [consumer](analysis/src/main.tes) imports `mean` as `μ` and uses
 `s.variance` through a namespace alias. Its [manifest](analysis/tessera.toml)
 resolves `../stats` relative to the manifest directory. The library's
-[public interface](stats/src/lib.tes) re-exports just two functions.
+[public interface](stats/src/lib.tes) re-exports `mean`, `variance` and `ordered`.
 Inside [spread](stats/src/spread/mod.tes), `super.basic` selects a sibling.
 `center` stays private. Adding `use stats (center)` to the consumer will
 report a missing export. `tessera exports examples/packages/stats --json`
 shows the declarations that the consumer can import and their origins.
+
+The [selection module](analysis/src/selection.tes) imports the documented
+[`ordered` contract](stats/src/basic.tes). It promises that sorting preserves
+all observations, including duplicates. The consumer requires at least
+three observations before it takes the first three:
+
+```sh
+tessera spec examples/packages/stats/src/basic.tes --only ordered
+tessera check examples/packages/analysis/src/selection.tes --no-lean
+tessera run examples/packages/analysis/src/selection.tes examples/stats.txt --only smallest
+```
+
+Expect `⟨result: [1, 2, 3]⟩`. To diagnose an import error, compare the
+requested spelling with `tessera exports examples/packages/stats`. For
+example, `center` is absent because it belongs to `spread` privately.
+Use `variance` from the public interface instead.
 
 To split an existing unannotated unary helper out of a file, move it to
 `helper.tes`, add `pub` to the definition, and add `use helper (name)` to
@@ -119,3 +135,10 @@ local files. `tessera fetch --offline --locked` checks that the locked
 sources are available. Set `TESSERA_CACHE` to choose the cache directory.
 Only regular `.tes` files and manifests are materialized. There is no
 checkout, installation step or submodule initialization.
+
+## Remaining package work
+
+`std` is reserved for toolchain modules; this checkout does not supply
+them yet. Packages currently use explicit paths or Git URLs. Registry
+discovery and publishing are outside this workflow. For a historical
+checkout, keep its compiler, manifests and lockfile together.
