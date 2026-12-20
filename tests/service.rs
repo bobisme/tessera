@@ -99,6 +99,168 @@ fn shared_operations_keep_revision_local_spans() {
     c.finish();
 }
 
+fn origin_text<'a>(source: &'a str, view: &Value, id: &Value) -> &'a str {
+    let site = &view["dictionary"]["sources"]["sites"][id.as_u64().unwrap() as usize];
+    let bytes = &site["location"]["bytes"];
+    &source[bytes["start"].as_u64().unwrap() as usize..bytes["end"].as_u64().unwrap() as usize]
+}
+
+#[test]
+fn authoring_views_share_slots_and_trace_take_to_distinct_input_keys() {
+    let mut c = Client::start("serve", false);
+    let named = include_str!("../examples/day1.tes");
+    let glyph = include_str!("../examples/day1-glyph.tes");
+    for (source, take_text, frequencies_text) in
+        [(named, "take 3", "frequencies xs"), (glyph, "↑3", "⊕⧻")]
+    {
+        let opened = c.call("tessera/open", json!({"text":source}));
+        let id = &opened["revision"];
+        let view =
+            |c: &mut Client, kind: &str| c.call("tessera/view", json!({"revision":id,"view":kind}));
+        let graph = view(&mut c, "graph");
+        let pipeline = view(&mut c, "pipeline");
+        let compact = view(&mut c, "glyph");
+        assert_eq!(pipeline["dictionary"], graph["dictionary"]);
+        assert_eq!(compact["dictionary"], graph["dictionary"]);
+        assert_eq!(graph["dictionary"]["slots"][1]["ty"], "ordered_counts");
+        assert_eq!(graph["uses"][1], 2);
+        if source == named {
+            assert_eq!(graph["bindings"][1], json!(["counts"]));
+        }
+        assert_eq!(graph["outputs"], json!([["most", 4], ["least", 7]]));
+        assert!(
+            graph["rows"][2]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("keysByCount(desc, %1)")
+        );
+        assert!(
+            pipeline["rows"][2]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("%1 → keysByCount(desc)")
+        );
+        assert!(
+            compact["rows"][2]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("⍖ %1")
+        );
+        assert!(
+            compact["rows"][5]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("⍏ %1")
+        );
+        let operations = &graph["dictionary"]["operations"];
+        assert_eq!(
+            origin_text(source, &graph, &operations[0]["origin"]),
+            frequencies_text
+        );
+        for (index, (take, path, status)) in [
+            (3, json!([2, 1, 0]), "runtime_check"),
+            (6, json!([5, 1, 0]), "established_on_reach"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                graph["take_requirements"][index]["distinct_input_path"],
+                path
+            );
+            assert_eq!(graph["take_requirements"][index]["check"]["minimum"], 3);
+            assert_eq!(graph["take_requirements"][index]["check"]["status"], status);
+            assert_eq!(
+                origin_text(source, &graph, &operations[take - 1]["origin"]),
+                take_text
+            );
+        }
+        let after = c.call("tessera/inspectGraph", json!({"revision":id}));
+        assert_eq!(after["text"], source);
+        assert_eq!(after["head"], *id);
+        assert_eq!(after["graphCertified"], false);
+    }
+    c.finish();
+}
+
+#[test]
+fn authoring_view_does_not_treat_filtered_keys_as_all_input_keys() {
+    let mut c = Client::start("serve", false);
+    let source = "f(xs) ← xs → positive → frequencies → keysByCount(desc) → take 3";
+    let opened = c.call("tessera/open", json!({"text":source}));
+    let result = c.call("tessera/view", json!({"revision":opened["revision"]}));
+    let requirement = &result["take_requirements"][0];
+    assert_eq!(requirement["check"]["status"], "runtime_check");
+    assert!(requirement["distinct_input_path"].is_null());
+    c.finish();
+}
+
+#[test]
+fn editor_views_follow_unsaved_source_and_check_promises_statically() {
+    let mut c = Client::start("lsp", false);
+    let uri = "untitled:view";
+    let source = "# Card count\r\nrequires input distinct-count ≥ 3\r\nensures result sum-of input\r\n𝑓(xs) ← xs → frequencies → keysByCount(desc) → take 3 → product\r\n";
+    c.call("initialize", json!({"capabilities":{}}));
+    c.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":source}}),
+    );
+    let diag = c.read();
+    assert!(
+        diag["params"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unconfirmed")
+    );
+    let edited = source.replace("→ take 3", "→    take 3");
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":edited}]
+        }),
+    );
+    c.read();
+    let result = c.call(
+        "tessera/view",
+        json!({"uri":uri,"version":2,"view":"glyph"}),
+    );
+    assert_eq!(result["document"], json!({"uri":uri,"version":2}));
+    let take = &result["dictionary"]["operations"][2];
+    assert_eq!(origin_text(&edited, &result, &take["origin"]), "take 3");
+    assert_eq!(
+        result["take_requirements"][0]["check"]["status"],
+        "established_on_reach"
+    );
+    let clause = &result["dictionary"]["contracts"][0];
+    assert_eq!(
+        origin_text(&edited, &result, &clause["origin"]),
+        "requires input distinct-count ≥ 3"
+    );
+    assert_eq!(result["analysis"]["unresolved"], 1);
+    assert!(
+        result["analysis"]["contracts"][1]
+            .as_str()
+            .unwrap()
+            .starts_with("unconfirmed:")
+    );
+    assert_eq!(
+        c.rpc("tessera/view", json!({"uri":uri,"version":1}))["error"]["code"],
+        -32801
+    );
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":"f(xs) ← xs →"}]
+        }),
+    );
+    c.read();
+    assert_eq!(
+        c.rpc("tessera/view", json!({"uri":uri,"version":3}))["error"]["code"],
+        -32001
+    );
+    c.finish();
+}
+
 #[test]
 fn execution_failures_expose_class_counts_and_span_without_parsing_messages() {
     let mut client = Client::start("serve", false);

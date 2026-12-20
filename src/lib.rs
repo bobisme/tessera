@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
+pub mod authoring;
 pub mod bounds;
 pub mod cases;
 pub mod catalogue;

@@ -195,6 +195,15 @@ impl Origins {
 }
 
 impl Dictionary {
+    /// Source granted by the owner of a standalone in-memory revision. The
+    /// placeholder is used only as a dictionary key; it is never opened.
+    pub(crate) fn for_revision(graph: &Graph, text: &str) -> Result<Self, String> {
+        let name = Path::new("revision.tes");
+        let linked = modules::Linked::standalone(name, text.into());
+        let sources = source::Builder::standalone(name, text, modules::EDITION);
+        Self::build(graph, Mode::Reference, Some((sources, &linked)))
+    }
+
     pub fn inspect_path(
         path: &Path,
         only: Option<&str>,

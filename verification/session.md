@@ -51,6 +51,7 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `synthesize` | `spec`, optional `revision`, `strategy` | Return a new root or child with generated `text` and candidate count. Strategies: `joint` (default), `local`, `enumerate`. |
 | `primitives` | optional `name` | Edition and schema version with the same `primitives` entries as `tessera primitives --json`. Accepts a name or glyph without opening a revision. |
 | `inspectGraph` | `revision` | Source, signature, reference and optimized nodes, output slots, analysis, plan, `primitivePlan` (as in `plan --primitives`) and certification state. |
+| `view` | `revision`, optional `view` (`graph`, `pipeline`, `glyph`) | Read-only, source-linked view of the typed integer graph, with sharing and checked requirements. |
 | `run` | `revision`, `input`, optional `inspect`, optional `target` (`cpu`) | Execute with runtime contracts. |
 | `suggest` | `revision` | Inferred promises, possible requirements and remaining conditions. |
 | `check` | `revision` | Analysis and eligible local Lean claims. Reuse and change counts compare successive `check` requests in this process. |
@@ -63,6 +64,42 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `promote` | `revision`, `expectedHead`, optional `preserve:"equivalent"` | Move this family's head if the old head still matches and the checks below pass. |
 | `release` | `revision` | Drop a non-head snapshot. Children remain usable; parent IDs can refer to released snapshots. |
 | `close` | `revision` | Drop the entire revision family. Editor families use `didClose`. |
+
+### Source-linked views
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tessera/view","params":{"revision":1,"view":"glyph"}}
+```
+
+Use `graph` (the default) for typed producer/consumer edges, `pipeline` for
+left-to-right stages or `glyph` for right-to-left operators where supported.
+All three show the same ordered slots and reuse the same slot IDs, including
+`%0` for the input. The rows are annotated displays; the authored source
+remains the program. The glyph view keeps a readable expression for operations
+without a supported compact form.
+
+`version:1` identifies the view schema. `revision` identifies the source
+snapshot; requests using `uri` also return `document: {uri,version}`.
+`dictionary` uses the reference-mode
+[source and graph dictionary](../notes/observability/semantics.md).
+`bindings` and `uses` are indexed by slot; uses count operation operands
+and output leaves. `outputs` contains ordered `[name,slot]` leaves.
+Each display row has `text` and a nullable `origin` site ID. Look up the
+origin in `dictionary.sources.sites`: lines are zero-based and any `bytes`
+range is half-open and absolute within the exact UTF-8 snapshot. The
+dictionary's call rows also identify repeated calls sharing an expansion.
+Generated equation reports have no reliable operation origins.
+
+`take_requirements` includes the strict length check for each `take` reached
+by static inference. `distinct_input_path` traces the required cardinality
+through a ranking and its frequency table back to `%0` when it equals the
+number of distinct input keys. `runtime_check` means the check is not
+established at that point; `established_on_reach` can rely on a declared
+requirement or on an earlier successful check. Neither removes a runtime
+check. Unconfirmed output promises are reported without running samples.
+Opening and dismissing views requires no inputs, proof worker, new revisions
+or edits. This request supports standalone integer graph revisions; package,
+composite and unfinished editor buffers do not have these views.
 
 ### Selected determination
 

@@ -1,0 +1,38 @@
+-- From the repository root: PATH="$PWD/target/debug:$PATH" nvim --headless -u NONE -l editors/nvim/tests/view.lua
+vim.opt.runtimepath:prepend(vim.fn.getcwd() .. "/editors/nvim")
+vim.cmd("filetype plugin on")
+local file = vim.fn.tempname() .. ".tes"
+local lines = { "# Keep this comment", "𝑓(xs) ← xs → frequencies → keysByCount(desc) → take 3 → product" }
+vim.fn.writefile(lines, file)
+vim.cmd.edit(vim.fn.fnameescape(file))
+local source = vim.api.nvim_get_current_buf()
+assert(vim.wait(5000, function()
+  local client = vim.lsp.get_clients({ name = "tessera", bufnr = source })[1]
+  return client and client.initialized
+end), "Tessera LSP did not attach")
+local edited = lines[2]:gsub("take ", "take  ")
+vim.api.nvim_buf_set_lines(source, 1, 2, false, { edited })
+local tick = vim.api.nvim_buf_get_changedtick(source)
+for _, view in ipairs({ "graph", "pipeline", "glyph" }) do
+  vim.cmd("TesseraView " .. view)
+  assert(vim.wait(5000, function()
+    return vim.api.nvim_get_current_buf() ~= source
+  end), "Tessera view did not open")
+  local scratch = vim.api.nvim_get_current_buf()
+  assert(vim.bo.readonly and not vim.bo.modifiable and not vim.bo.modified)
+  local jump = vim.fn.search("3 distinct input keys")
+  assert(jump > 0)
+  local enter = vim.api.nvim_replace_termcodes("<CR>", true, false, true)
+  vim.api.nvim_feedkeys(enter, "mx", false)
+  assert(vim.api.nvim_get_current_buf() == source)
+  assert(vim.deep_equal(vim.api.nvim_win_get_cursor(0), { 2, edited:find("take") - 1 }))
+  vim.cmd("wincmd w")
+  assert(vim.api.nvim_get_current_buf() == scratch)
+  vim.api.nvim_feedkeys("q", "mx", false)
+  assert(vim.api.nvim_get_current_buf() == source)
+  assert(not vim.api.nvim_buf_is_valid(scratch))
+end
+assert(vim.api.nvim_buf_get_changedtick(source) == tick)
+assert(vim.deep_equal(vim.api.nvim_buf_get_lines(source, 0, -1, false), { lines[1], edited }))
+assert(vim.deep_equal(vim.fn.readfile(file), lines))
+vim.fn.delete(file)

@@ -42,6 +42,79 @@ if vim.fn.executable("tessera") == 1 then
   })
 end
 
+local views = { "graph", "pipeline", "glyph" }
+vim.api.nvim_buf_create_user_command(0, "TesseraView", function(command)
+  local buf = vim.api.nvim_get_current_buf()
+  local win = vim.api.nvim_get_current_win()
+  local client = vim.lsp.get_clients({ bufnr = buf, name = "tessera" })[1]
+  if not client then
+    vim.notify("No active Tessera language server", vim.log.levels.ERROR)
+    return
+  end
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+  local function current()
+    return vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_changedtick(buf) == tick
+  end
+  client:request("tessera/view", {
+    uri = vim.uri_from_bufnr(buf),
+    version = vim.lsp.util.buf_versions[buf],
+    view = command.args ~= "" and command.args or "graph",
+  }, function(err, report)
+    if not current() or vim.api.nvim_get_current_win() ~= win
+        or vim.api.nvim_get_current_buf() ~= buf then
+      return
+    end
+    if err then
+      vim.notify(err.message, vim.log.levels.ERROR)
+      return
+    end
+
+    local lines = { "Tessera " .. report.view .. " view  (<Enter> source, q close)", report.signature, "" }
+    for _, row in ipairs(report.rows) do
+      lines[#lines + 1] = (type(row.origin) == "number" and "> " or "  ") .. row.text
+    end
+    local scratch = vim.api.nvim_create_buf(false, true)
+    vim.bo[scratch].bufhidden = "wipe"
+    vim.bo[scratch].swapfile = false
+    vim.api.nvim_buf_set_lines(scratch, 0, -1, false, lines)
+    vim.bo[scratch].modified = false
+    vim.bo[scratch].modifiable = false
+    vim.bo[scratch].readonly = true
+    local view_win = vim.api.nvim_open_win(scratch, true, { win = win, split = "below" })
+    vim.keymap.set("n", "q", function()
+      vim.api.nvim_win_close(view_win, false)
+    end, { buffer = scratch, desc = "Close Tessera view" })
+    vim.keymap.set("n", "<CR>", function()
+      if not current() then
+        vim.notify("Tessera source changed; reopen the view", vim.log.levels.WARN)
+        return
+      end
+      local row = report.rows[vim.api.nvim_win_get_cursor(0)[1] - 3]
+      if not row or type(row.origin) ~= "number" then
+        return
+      end
+      local sources = report.dictionary.sources
+      local site = sources.sites[row.origin + 1]
+      local location = site.location
+      local column = 0
+      if location.bytes then
+        local snapshot = sources.snapshots[site.snapshot + 1]
+        column = location.bytes.start - snapshot.line_starts[location.line + 1]
+      end
+      if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
+        vim.api.nvim_set_current_win(win)
+        vim.api.nvim_win_set_cursor(win, { location.line + 1, column })
+      end
+    end, { buffer = scratch, desc = "Jump to Tessera source" })
+  end, buf)
+end, {
+  nargs = "?",
+  complete = function(prefix)
+    return vim.tbl_filter(function(view) return vim.startswith(view, prefix) end, views)
+  end,
+  desc = "Open a read-only Tessera graph, pipeline or glyph view",
+})
+
 vim.api.nvim_buf_create_user_command(0, "TesseraDetermine", function(command)
   local buf = vim.api.nvim_get_current_buf()
   local client = vim.lsp.get_clients({ bufnr = buf, name = "tessera" })[1]

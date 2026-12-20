@@ -1045,6 +1045,14 @@ Read right to left. `⊕⧻` computes ordered frequencies once. Both branches of
 
 The compact form supports a chain or a single fork with an optional shared chain. `⊕⧻` is currently one operation.
 
+To compare the views of either file without running it, use
+`:TesseraView graph`, `:TesseraView pipeline` or `:TesseraView glyph` in
+[Neovim](editors/nvim/README.md), or call
+[`tessera/view`](verification/session.md#source-linked-views) in a session.
+The same count slot feeds both branches. Follow a `take 3` requirement
+back through its ranking and frequency table to see why it needs three
+distinct input keys.
+
 ## Inspect an optimization
 
 ```sh

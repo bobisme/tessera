@@ -3,7 +3,8 @@ use crate::worker::LeanBackend;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tessera::{
-    ExecutionFailure, FailureClass, Graph, Library, Safety, Specification, verification::Session,
+    ExecutionFailure, FailureClass, Graph, Library, Safety, Specification, authoring,
+    verification::Session,
 };
 mod optimize;
 mod program;
@@ -318,6 +319,7 @@ impl Engine {
                 return self.describe(child);
             }
             "tessera/inspectGraph"
+            | "tessera/view"
             | "tessera/run"
             | "tessera/certify"
             | "tessera/check"
@@ -335,6 +337,17 @@ impl Engine {
         let r = self.get(id)?;
         let graph = &r.graph;
         match method {
+            "tessera/view" => {
+                let view = match p.get("view").map(|_| text(p, "view")).transpose()? {
+                    None | Some("graph") => authoring::View::Graph,
+                    Some("pipeline") => authoring::View::Pipeline,
+                    Some("glyph") => authoring::View::Glyph,
+                    _ => return Err(Error::params("expected graph, pipeline or glyph view")),
+                };
+                let mut result = authoring::render(&r.source, view)?;
+                result["revision"] = json!(id);
+                Ok(result)
+            }
             "tessera/inspectGraph" => {
                 let mut info = self.describe(id)?;
                 let a = graph.analyze();

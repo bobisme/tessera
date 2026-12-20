@@ -477,7 +477,7 @@ impl Server {
         }
         match self.engine.parse(previous, doc.source.clone(), None) {
             Ok(id) => {
-                let analysis = self.engine.get(id).unwrap().graph.analyze();
+                let analysis = self.engine.get(id).unwrap().graph.analyze_static();
                 if analysis.safety == Safety::Impossible || analysis.unresolved > 0 {
                     issues.push(issue(
                         &doc.source,
@@ -755,7 +755,7 @@ impl Server {
                 "semanticTokensProvider":{"legend":semantic::legend(),"full":true},
                 "executeCommandProvider":{"commands":["tessera.showTest"]},"referencesProvider":true,"documentHighlightProvider":true,
                  "renameProvider":{"prepareProvider":true},"codeActionProvider":{"codeActionKinds":["quickfix","refactor.rewrite"],"resolveProvider":true},
-                  "experimental":{"tesseraStdSource":true,"tesseraDetermine":true}},
+                  "experimental":{"tesseraStdSource":true,"tesseraDetermine":true,"tesseraView":true}},
                  "serverInfo":{"name":"tessera","version":env!("CARGO_PKG_VERSION")}}),
             );
         }
@@ -939,9 +939,10 @@ impl Server {
                     let id = doc.last.unwrap();
                     let g = &self.engine.get(id)?.graph;
                     format!(
-                        "{summary}{}Revision {id}\n{}{}",
+                        "{summary}{}Revision {id}\n{}{}{}",
                         if summary.is_empty() { "" } else { "\n\n" },
-                        g.requirements(),
+                        g.signature(),
+                        g.analyze_static(),
                         g.plan(false)
                     )
                 } else {
@@ -1194,14 +1195,24 @@ impl Server {
                 Ok(action)
             }
             m if m.starts_with("tessera/") => {
+                let mut document = None;
                 if let Some(uri) = p.get("uri") {
                     if p.get("revision").is_some() {
                         return Err(Error::params("use uri or revision"));
                     }
-                    let doc = self.document(
-                        uri.as_str()
-                            .ok_or_else(|| Error::params("expected string uri"))?,
-                    )?;
+                    let uri = uri
+                        .as_str()
+                        .ok_or_else(|| Error::params("expected string uri"))?;
+                    let doc = self.document(uri)?;
+                    if m == "tessera/view" {
+                        if !doc.synced || p.get("version").is_some_and(|v| *v != doc.version) {
+                            return Err(Error::new(
+                                -32801,
+                                "document changed or is out of sync".into(),
+                            ));
+                        }
+                        document = Some(json!({"uri":uri,"version":doc.version}));
+                    }
                     if !doc.valid {
                         return Err(Error::new(
                             -32001,
@@ -1226,7 +1237,11 @@ impl Server {
                         }
                     }
                 }
-                self.engine.call(m, &p)
+                let mut result = self.engine.call(m, &p)?;
+                if let Some(document) = document {
+                    result["document"] = document;
+                }
+                Ok(result)
             }
             _ => Err(Error::method(method)),
         }

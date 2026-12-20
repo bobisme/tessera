@@ -81,6 +81,28 @@ pub struct Analysis {
     pub unresolved: usize,
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct TakeLength {
+    pub slot: usize,
+    pub input: usize,
+    pub minimum: usize,
+    pub status: LengthStatus,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LengthStatus {
+    RuntimeCheck,
+    EstablishedOnReach,
+    Impossible,
+}
+
+#[derive(Default)]
+pub(crate) struct ViewChecks {
+    pub takes: Vec<TakeLength>,
+    pub guard_slots: Vec<Option<usize>>,
+}
+
 // The first dimensions measure the input, its distinct keys and its positives.
 const DISTINCT: usize = 1;
 const POSITIVE: usize = 2;
@@ -89,6 +111,7 @@ struct State {
     dims: Vec<Bounds>,
     slots: Vec<Facts>,
     guards: Vec<String>,
+    view_checks: Option<ViewChecks>,
 }
 
 impl State {
@@ -224,6 +247,7 @@ impl State {
                 ..Facts::default()
             }],
             guards: vec![],
+            view_checks: None,
         }
     }
 
@@ -237,7 +261,18 @@ impl State {
     }
 
     fn propagate(&mut self, g: &Graph) -> Result<(), String> {
-        (0..g.nodes.len()).try_for_each(|i| self.step(g, i))
+        (0..g.nodes.len()).try_for_each(|i| {
+            let step = self.step(g, i);
+            if let Some(checks) = &mut self.view_checks {
+                if step.is_err() {
+                    // Impossible analysis reports only the terminal guard.
+                    checks.guard_slots = vec![Some(i + 1)];
+                } else {
+                    checks.guard_slots.resize(self.guards.len(), Some(i + 1));
+                }
+            }
+            step
+        })
     }
 
     fn step(&mut self, g: &Graph, i: usize) -> Result<(), String> {
@@ -270,6 +305,20 @@ impl State {
             }
             Op::Take(k) => {
                 let b = self.length(x);
+                if let Some(checks) = &mut self.view_checks {
+                    checks.takes.push(TakeLength {
+                        slot: i + 1,
+                        input: src,
+                        minimum: k,
+                        status: if b.max < k {
+                            LengthStatus::Impossible
+                        } else if b.min < k {
+                            LengthStatus::RuntimeCheck
+                        } else {
+                            LengthStatus::EstablishedOnReach
+                        },
+                    });
+                }
                 if b.max < k {
                     return Err(at(format!(
                         "take {k} needs {k} elements, but %{src} has at most {}",
@@ -566,7 +615,22 @@ fn numeric_range(ty: Ty) -> &'static str {
 
 impl Graph {
     pub fn analyze(&self) -> Analysis {
+        self.analyze_with(&mut State::new(), true)
+    }
+
+    /// Infer facts without sampling this program.
+    pub fn analyze_static(&self) -> Analysis {
+        self.analyze_with(&mut State::new(), false)
+    }
+
+    pub(crate) fn view_analysis(&self) -> (Analysis, ViewChecks) {
         let mut state = State::new();
+        state.view_checks = Some(ViewChecks::default());
+        let analysis = self.analyze_with(&mut state, false);
+        (analysis, state.view_checks.unwrap())
+    }
+
+    fn analyze_with(&self, state: &mut State, search: bool) -> Analysis {
         let mut contracts = self
             .contracts
             .iter()
@@ -603,8 +667,14 @@ impl Graph {
             }
         }
         let unresolved = pending.len();
-        if unresolved > 0 {
+        if search && unresolved > 0 {
             self.search_promises(pending, &mut contracts);
+        } else {
+            contracts.extend(
+                pending
+                    .into_iter()
+                    .map(|c| format!("unconfirmed: {}", c.text)),
+            );
         }
         Analysis {
             contracts,
@@ -614,7 +684,7 @@ impl Graph {
             } else {
                 Safety::Conditional
             },
-            guards: state.guards,
+            guards: std::mem::take(&mut state.guards),
             guarantees,
         }
     }

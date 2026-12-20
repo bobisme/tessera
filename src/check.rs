@@ -2,7 +2,7 @@ use crate::{Analysis, ExecutionFailure, Graph, Safety, Ty, Value};
 use std::fmt;
 
 impl Ty {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Vector => "Int[]",
             Self::Reals => "Real[]",

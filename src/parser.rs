@@ -1028,8 +1028,8 @@ impl<'a> Parser<'a> {
     fn glyph_chain(&mut self) -> Result<Vec<(Op, SourceSpan)>, String> {
         let mut chain = Vec::new();
         loop {
+            let start = self.pos;
             let (token, line) = self.current();
-            let span = self.token_span(self.pos);
             let op = match token {
                 "∏" => Op::Product,
                 "⍖" | "⍏" => Op::KeysByCount {
@@ -1045,13 +1045,14 @@ impl<'a> Parser<'a> {
                 "⊕" => {
                     self.pos += 1;
                     self.expect("⧻")?;
+                    let span = self.observed_span(start, self.token_span(start));
                     chain.push((Op::Frequencies, span));
                     continue;
                 }
                 _ => break,
             };
-            chain.push((op, span));
             self.pos += 1;
+            chain.push((op, self.observed_span(start, self.token_span(start))));
         }
         if chain.is_empty() {
             return Err(format!(
