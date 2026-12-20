@@ -48,6 +48,18 @@ pub trait EffectProvider {
     /// A side-effect-free declaration, stable for the duration of a run.
     fn supports(&self, capability: Capability) -> bool;
 
+    /// Meter an instruction before evaluation, including pure instructions.
+    /// Launcher providers leave this unmetered.
+    fn before_step(&mut self) -> Result<(), ExecutionFailure> {
+        Ok(())
+    }
+
+    /// Visit source instructions even when a folded value could replace them.
+    /// Use this when charging deterministic fuel in `before_step`.
+    fn requires_source_steps(&self) -> bool {
+        false
+    }
+
     fn read_text(&mut self, _path: &str) -> Result<String, ProviderError> {
         Err(missing(Capability::ReadText).into())
     }
@@ -155,6 +167,14 @@ impl<'a> EffectBindings<'a> {
             .into_iter()
             .chain(self.restrictions)
             .all(predicate)
+    }
+
+    pub(crate) fn before_step(&mut self) -> Result<(), ExecutionFailure> {
+        self.provider.before_step()
+    }
+
+    pub(crate) fn requires_source_steps(&self) -> bool {
+        self.provider.requires_source_steps()
     }
 
     fn authorize(&self, allows: impl Fn(&EffectGrants) -> bool) -> Result<(), ProviderError> {

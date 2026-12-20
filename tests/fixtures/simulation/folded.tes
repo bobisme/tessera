@@ -1,0 +1,8 @@
+use std.io (print)
+
+main(text)
+  : String → Int
+  ←
+    value ← if true then 6 × 7 else quotient(1, 0)
+    _ ← print(text)
+    value

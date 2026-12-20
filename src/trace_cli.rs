@@ -1,44 +1,76 @@
 use std::{fmt::Write as _, io, path::Path, process::ExitCode};
-use tessera::observe::events::write_trace;
+use tessera::observe::events::{Recording, write_trace};
 use tessera::observe::{CapturePolicy, Classification, Grant, Mode, export, query};
 use tessera::{ExecutionFailure, Graph, RunOutput};
 
-pub const RUN_USAGE: &str = "usage: tessera run PROGRAM.tes [INPUT|-] --trace-out PATH";
+#[cfg(unix)]
+#[path = "trace_cli/history.rs"]
+mod history;
+
+pub const RUN_USAGE: &str =
+    "usage: tessera run PROGRAM.tes [INPUT|-] [--trace-out PATH | --trace-history]";
 pub const CHECK_USAGE: &str = "usage: tessera trace check FILE [--salvage]";
 pub const QUERY_USAGE: &str = "usage: tessera trace query FILE [--salvage] [--tessera]";
 pub const EXPORT_USAGE: &str = "usage: tessera trace export FILE --to PATH [--events] [--salvage]";
 pub const EXPLAIN_USAGE: &str = "usage: tessera explain --run PROGRAM.tes [INPUT|-] [--json] [--source] [--reconstruct] [--only NAME]";
-pub const UNSUPPORTED: &str = "--trace-out requires the checked integer CPU interpreter on Unix";
+pub const LAST_USAGE: &str = "usage: tessera trace last [--tessera]";
+pub const UNSUPPORTED: &str =
+    "--trace-out and --trace-history require the checked integer CPU interpreter on Unix";
 const CAPACITY: usize = 16_384;
 
-pub fn take_path(args: &mut Vec<String>) -> Result<Option<String>, &'static str> {
-    let Some(index) = args.iter().position(|arg| arg == "--trace-out") else {
+pub enum Destination {
+    File(String),
+    History,
+}
+
+pub fn take_destination(args: &mut Vec<String>) -> Result<Option<Destination>, &'static str> {
+    let is_trace_flag = |arg: &String| matches!(arg.as_str(), "--trace-out" | "--trace-history");
+    let Some(index) = args.iter().position(is_trace_flag) else {
         return Ok(None);
     };
-    if args.first().is_none_or(|arg| arg != "run")
-        || args
-            .get(index + 1)
-            .is_none_or(|path| path.is_empty() || path.starts_with('-'))
-        || args[index + 2..].iter().any(|arg| arg == "--trace-out")
-    {
+    if args.first().is_none_or(|arg| arg != "run") || args[index + 1..].iter().any(is_trace_flag) {
         return Err(RUN_USAGE);
     }
     if !cfg!(unix) || args.iter().any(|arg| arg == "--dims") {
         return Err(UNSUPPORTED);
     }
-    args.remove(index);
-    Ok(Some(args.remove(index)))
+    if args.remove(index) == "--trace-history" {
+        return Ok(Some(Destination::History));
+    }
+    if args
+        .get(index)
+        .is_none_or(|path| path.is_empty() || path.starts_with('-'))
+    {
+        return Err(RUN_USAGE);
+    }
+    Ok(Some(Destination::File(args.remove(index))))
 }
 
 pub fn run(
     graph: &Graph,
     input: Vec<i64>,
-    path: &Path,
+    destination: &Destination,
     issue: &mut Option<&'static str>,
 ) -> Result<RunOutput, ExecutionFailure> {
+    match destination {
+        Destination::File(path) => record(graph, input, issue, |recording| {
+            publish(Path::new(path), |writer| {
+                write_trace(writer, recording).map_err(io::Error::other)
+            })
+            .map_err(|_| "cannot publish artifact")
+        }),
+        Destination::History => record_history(graph, input, issue),
+    }
+}
+
+fn record(
+    graph: &Graph,
+    input: Vec<i64>,
+    issue: &mut Option<&'static str>,
+    publish: impl FnOnce(&Recording) -> Result<(), &'static str>,
+) -> Result<RunOutput, ExecutionFailure> {
     use tessera::observe::events::MetadataRecorder;
-    // A local --trace-out request authorizes the metadata view and the named
-    // destination. It never authorizes source identities or application data.
+    // The local request grants metadata only, including for history.
     let metadata = Grant::Metadata;
     let policy = CapturePolicy::new(metadata, metadata, metadata, metadata);
     let Ok(recorder) = MetadataRecorder::new(
@@ -52,12 +84,8 @@ pub fn run(
         return graph.run_with_failure(input, false, ToString::to_string);
     };
     let (result, recording) = recorder.run_with(input, ToString::to_string);
-    if publish(path, |writer| {
-        write_trace(writer, &recording).map_err(io::Error::other)
-    })
-    .is_err()
-    {
-        *issue = Some("cannot publish artifact");
+    if let Err(error) = publish(&recording) {
+        *issue = Some(error);
     } else if !recording.trailer.collection_complete {
         *issue = Some("collection incomplete; artifact contains an observed prefix");
     }
@@ -69,6 +97,14 @@ pub fn dispatch(args: &[String]) -> Result<String, &'static str> {
         && verb == "export"
     {
         return export_local(rest).map(|()| String::new());
+    }
+    if args.first().is_some_and(|verb| verb == "last") {
+        let tessera = match args {
+            [_] => false,
+            [_, flag] if flag == "--tessera" => true,
+            _ => return Err(LAST_USAGE),
+        };
+        return query_view(&read_last()?, false, tessera);
     }
     if args.first().is_some_and(|verb| verb == "query") {
         let [_, path, flags @ ..] = args else {
@@ -85,19 +121,7 @@ pub fn dispatch(args: &[String]) -> Result<String, &'static str> {
                 _ => return Err(QUERY_USAGE),
             }
         }
-        let bytes = read_private(Path::new(path))?;
-        let snapshot = query::Snapshot::read(
-            &bytes,
-            salvage,
-            local_policy(Grant::Metadata),
-            Classification::Public,
-        )?;
-        return if tessera {
-            serde_json::to_string_pretty(&[snapshot.tessera_snapshot()])
-        } else {
-            serde_json::to_string_pretty(&snapshot.view())
-        }
-        .map_err(|_| "cannot encode trace query");
+        return query_view(&read_private(Path::new(path))?, salvage, tessera);
     }
     let (path, salvage) = match args {
         [verb, path] if verb == "check" => (path, false),
@@ -148,6 +172,21 @@ fn export_local(args: &[String]) -> Result<(), &'static str> {
         io::Write::write_all(writer, &redacted)
     })
     .map_err(|_| "cannot publish trace export")
+}
+
+fn query_view(bytes: &[u8], salvage: bool, tessera: bool) -> Result<String, &'static str> {
+    let snapshot = query::Snapshot::read(
+        bytes,
+        salvage,
+        local_policy(Grant::Metadata),
+        Classification::Public,
+    )?;
+    if tessera {
+        serde_json::to_string_pretty(&[snapshot.tessera_snapshot()])
+    } else {
+        serde_json::to_string_pretty(&snapshot.view())
+    }
+    .map_err(|_| "cannot encode trace query")
 }
 
 fn local_policy(grant: Grant) -> CapturePolicy {
@@ -287,6 +326,9 @@ fn publish(
 ) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
+    if path.file_name().is_some_and(history::is_managed_name) {
+        return Err(io::Error::other("reserved trace history name"));
+    }
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -298,22 +340,37 @@ fn publish(
         .tempfile_in(parent)?;
     // Honor restrictive umasks during creation, then grant access to the owner.
     temp.as_file().set_permissions(permissions)?;
-    let mut writer = io::BufWriter::new(temp.as_file_mut());
-    write(&mut writer)?;
-    io::Write::flush(&mut writer)?;
-    drop(writer);
-    temp.as_file().sync_all()?;
+    write_private_file(temp.as_file_mut(), write)?;
     // Never clobber an existing trace, source, input or symlink.
     temp.persist_noclobber(path)?;
     Ok(())
 }
 
 #[cfg(unix)]
+fn write_snapshot(file: &mut std::fs::File, recording: &Recording) -> io::Result<()> {
+    write_private_file(file, |writer| {
+        write_trace(writer, recording).map_err(io::Error::other)
+    })
+}
+
+#[cfg(unix)]
+fn write_private_file(
+    file: &mut std::fs::File,
+    write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut writer = io::BufWriter::new(file);
+    write(&mut writer)?;
+    io::Write::flush(&mut writer)?;
+    writer.get_ref().sync_all()
+}
+
+#[cfg(unix)]
 fn read_private(path: &Path) -> Result<Vec<u8>, &'static str> {
     use rustix::fs::{Mode, OFlags, open};
-    use std::{io::Read, os::unix::fs::MetadataExt};
-    use tessera::observe::events::MAX_BYTES;
 
+    if path.file_name().is_some_and(history::is_managed_name) {
+        return Err("managed trace files must be read with trace last");
+    }
     let file = open(
         path,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
@@ -321,11 +378,16 @@ fn read_private(path: &Path) -> Result<Vec<u8>, &'static str> {
     )
     .map(std::fs::File::from)
     .map_err(|_| "cannot open private trace file")?;
+    read_private_file(file)
+}
+
+#[cfg(unix)]
+fn read_private_file(file: std::fs::File) -> Result<Vec<u8>, &'static str> {
+    use std::io::Read;
+    use tessera::observe::events::MAX_BYTES;
+
     let meta = file.metadata().map_err(|_| "cannot inspect trace file")?;
-    if !meta.is_file()
-        || meta.uid() != rustix::process::geteuid().as_raw()
-        || meta.mode() & 0o077 != 0
-    {
+    if !meta.is_file() || !owner_only(&meta) {
         return Err("trace must be a private regular file owned by the current user");
     }
     if meta.len() > MAX_BYTES as u64 {
@@ -336,6 +398,44 @@ fn read_private(path: &Path) -> Result<Vec<u8>, &'static str> {
         .read_to_end(&mut bytes)
         .map_err(|_| "cannot read trace file")?;
     Ok(bytes)
+}
+
+#[cfg(unix)]
+fn owner_only(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0
+}
+
+fn record_history(
+    graph: &Graph,
+    input: Vec<i64>,
+    issue: &mut Option<&'static str>,
+) -> Result<RunOutput, ExecutionFailure> {
+    #[cfg(unix)]
+    match history::reserve() {
+        Ok(reservation) => {
+            return record(graph, input, issue, |recording| {
+                reservation.publish(recording)
+            });
+        }
+        Err(error) => *issue = Some(error),
+    }
+    #[cfg(not(unix))]
+    {
+        *issue = Some(UNSUPPORTED);
+    }
+    graph.run_with_failure(input, false, ToString::to_string)
+}
+
+#[cfg(unix)]
+fn read_last() -> Result<Vec<u8>, &'static str> {
+    history::read_last()
+}
+
+#[cfg(not(unix))]
+fn read_last() -> Result<Vec<u8>, &'static str> {
+    Err("private trace history requires Unix")
 }
 
 #[cfg(not(unix))]

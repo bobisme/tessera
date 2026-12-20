@@ -1,0 +1,10 @@
+use std.fs (readText, writeText)
+use std.io (print)
+
+main(enabled, path)
+  : Bool × String → String
+  ←
+    text ← if enabled then readText(path) else "disabled"
+    _ ← writeText("copy", text)
+    _ ← print(text)
+    text

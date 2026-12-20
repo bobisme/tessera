@@ -33,6 +33,10 @@ on access and purge on collector startup and periodically while active.
 An offline artifact may remain on disk past expiry; deployments requiring
 guaranteed timed erasure need an independently managed store.
 
+The [Unix integer CLI history](events.md#local-trace-history) implements
+these starting limits per owner-local state directory. Its short-lived
+collector purges at admission and publication, and readers purge on access.
+
 ## Checked integer collection API
 
 `tessera::observe::collection::Collection` binds one lowered integer graph,
@@ -164,6 +168,9 @@ justify it. Use transactions per import, key rows by artifact and event
 identity, expose snapshot reads and expire rows with the source. Apply
 the [same grants](semantics.md) before indexing, querying and exporting.
 Neither SQLite nor a query engine belongs in generated binaries.
+
+See [the history scan measurement](../investigations/bn-1lvd.md) for the
+current lookup and a repeated cross-run query proxy.
 
 Expose typed read-only views over authorized snapshots. Illustrative
 queries below assume a grant for the grouping keys:

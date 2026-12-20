@@ -104,7 +104,7 @@ is recorded independently of the application outcome. Publication
 finishes before the command exits. A collector warning goes to stderr,
 except when a failed `run --json` reserves stderr for its original JSON
 error. Neither loss nor a failed sink changes the program's output or
-exit status. There is no automatic retention, crash recovery or replay.
+exit status. Explicit `--trace-out` files have independent retention.
 
 To create a separately authorized local export rather than copy the
 recording, use [`trace export FILE --to PATH`](collection.md#authorized-export).
@@ -155,6 +155,49 @@ host's authorization boundary; these functions cannot open artifacts,
 subscribe, or acquire authority. Passing a typed record directly does not
 establish that it came from a validated artifact. The typed work IDs are
 local to one snapshot. Do not join them across runs.
+
+### Local trace history
+
+```sh
+printf '1 1 2\n' | tessera run examples/day1.tes --trace-history
+tessera trace last
+tessera trace last --tessera | tessera run examples/trace-query.tes -
+```
+
+`--trace-history` opts the checked integer CPU interpreter on Unix into
+managed retention for one run. It is exclusive with `--trace-out`. The
+grant covers the same metadata and neither mode enables the other.
+`trace last` selects the newest publication, regardless of application
+outcome, and reads it without rerunning the program. A sealed recording
+can still contain loss. An empty history or invalid latest artifact
+produces an error.
+
+Use a trusted absolute `XDG_STATE_HOME`, or the default `~/.local/state`
+when it is unset or relative. The `tessera/trace-history` subdirectory and
+its files must be private and owned by the effective user. The directory
+is created at `0700` and snapshots at `0600`. The store does not follow
+symlinks for its final directory component or managed entries. There is no
+shared or delegated history mode. Managed filenames are reserved for this
+store and must be accessed through `trace last`. `trace export FILE`
+accepts portable files, not managed history entries. Portable files are
+explicit copies outside this policy. An OS user who can read the files
+directly can copy them and is responsible for retention on those copies.
+
+The quota is 256 MiB per history directory. Before collection a run
+reserves 16 MiB, the maximum size of a sealed artifact. Admission first
+purges expired files and abandoned stages, then evicts the oldest
+published snapshots as necessary. A run proceeds without recording if
+active reservations leave no room or the store is busy or unavailable.
+Publication changes the reservation to the actual artifact size with
+an atomic rename. A reader selects a sealed snapshot while holding the
+store lock and reads that open file even if a later run evicts it.
+
+Snapshots expire 24 hours after they were written. The CLI checks age on
+read and purges at admission, publication and reads. There is no background
+timer or timed erasure when no CLI operation touches the store. Do not
+change the state directory between runs if you want one history and quota.
+
+### Explain a new run
 
 For a new execution, use
 `tessera explain --run PROGRAM.tes [INPUT|-] [--json]`. It runs the checked

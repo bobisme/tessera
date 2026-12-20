@@ -1109,7 +1109,7 @@ fn execute(
     json_failure: bool,
     trace_issue: &mut Option<&'static str>,
 ) -> Result<String, tessera::ExecutionFailure> {
-    let trace_out = trace_cli::take_path(&mut args)?;
+    let trace_out = trace_cli::take_destination(&mut args)?;
     let requested = take_edition(&mut args)?;
     if requested.is_some()
         && !args.first().is_some_and(|a| {
@@ -1360,11 +1360,12 @@ fn execute(
         "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--json]"
     );
     let help = format!(
-        "{help}\n       {}\n       {}\n       {}\n       {}\n       {}",
+        "{help}\n       {}\n       {}\n       {}\n       {}\n       {}\n       {}",
         trace_cli::RUN_USAGE,
         trace_cli::CHECK_USAGE,
         trace_cli::QUERY_USAGE,
         trace_cli::EXPORT_USAGE,
+        trace_cli::LAST_USAGE,
         trace_cli::EXPLAIN_USAGE
     );
     let usage = help.as_str();
@@ -1410,7 +1411,7 @@ fn execute(
         &args,
         usage,
         &linked,
-        trace_out.as_deref(),
+        trace_out.as_ref(),
         trace_issue,
         stdout,
     )
@@ -1491,7 +1492,7 @@ fn execute_source(
     args: &[String],
     usage: &str,
     linked: &tessera::modules::Linked,
-    trace_out: Option<&str>,
+    trace_out: Option<&trace_cli::Destination>,
     trace_issue: &mut Option<&'static str>,
     stdout: bool,
 ) -> Result<String, tessera::ExecutionFailure> {
@@ -1640,7 +1641,7 @@ fn execute_source(
     let file = args.get(2).map(String::as_str).unwrap_or("-");
     let input = read_input(file)?;
     let result = match trace_out {
-        Some(path) => trace_cli::run(&graph, input, path.as_ref(), trace_issue),
+        Some(destination) => trace_cli::run(&graph, input, destination, trace_issue),
         None => graph.run_with_failure(input, args[0] == "inspect", ToString::to_string),
     };
     result

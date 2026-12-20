@@ -366,12 +366,40 @@ Unsupported targets must identify the missing primitive before execution.
 
 ## Deterministic simulation
 
-One run owns a world: provider versions, virtual clock epoch and ticks,
-task table, runnable IDs, timer heap, virtual files and handles, pending
-deliveries, fault script, independent keys and resource budgets. No global
-host state. Run the same typed application with provider dispatch replaced.
-Reject unsupported providers at setup, including unmodeled native calls.
-Use the [task semantics](expansion.md#concurrency) below the test harness.
+The Rust `simulation::World` runs the same typed scalar application through
+explicit, versioned text file and stdout models. Missing models fail
+preflight even for untaken branches. No application operation falls back
+to host state, and the simulation compiler never selects a native backend.
+Program loading and linking happen before the simulated run.
+
+Each world owns a monotonic nanosecond tick, a separate wall-clock epoch,
+timers, virtual file contents and stdout, explicitly provided arguments and
+environment, and deterministic resource budgets. The Rust harness can
+inspect those inputs; there are no language clock, timer, argument or
+environment primitives yet. Choices use the versioned numerical key with
+separate scheduler, fault, application and diagnostics labels and
+explicit indices. A world can opt into `RandomSystemV1` for Rust calls to
+`world.system_seed`; each granted, dispatched request spends an event and
+uses the world's virtual seed provider. A denied request spends no event
+and consumes no seed. Diagnostic choices spend neither fuel nor events.
+Inspecting state and enabling instruction output do not use choices or
+advance time.
+
+Fuel charges one unit per evaluated scalar source instruction, including
+pure work. Metered execution visits the selected instructions even when
+the plan has a precomputed value for them, so folding and instruction
+output cannot change when fuel runs out.
+Events charge per dispatched effect, timer insertion, timer delivery,
+wall correction and choice request. Virtual time advances only when the
+harness asks to jump to the next timer, admitting all timers at that tick
+together in `(tick, source, local ordinal)` order. Exceeding a limit
+returns `Stop::Inconclusive`, leaving the rejected transition unapplied;
+ordinary execution errors return `Stop::Failed`. These limits do not
+measure wall-clock time or bound the cost of a single instruction.
+
+Task scheduling, handles, pending deliveries, faults and replay are future
+layers over the world. The following design uses the
+[task semantics](expansion.md#concurrency) below the test harness.
 
 ### One transition
 

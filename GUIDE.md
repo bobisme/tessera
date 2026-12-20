@@ -1248,6 +1248,39 @@ requests an OS seed and prints a reusable JSON key. Save the key to replay
 subsequent draws. Rust applications and simulation worlds can use the
 [typed seed provider and separate stream roots](notes/language/systems.md#system-seeds-and-simulation-streams-v1).
 
+### Simulate an entry from Rust
+
+Use `tessera::simulation::compile(&linked)` with a linked typed scalar
+entry, and create a fresh `simulation::World::new(config)` for each
+independent run. `Config::new(seed, budgets)` starts with no provider
+models, files, arguments or environment. Select `ProviderVersion::TextFilesV1`
+and/or `ProviderVersion::StdoutV1` in `config.providers` as needed and
+populate `config.files` with exact virtual keys. Call
+`world.run(&plan, input, inspect, &operator, &package, &delegated)`;
+`input` uses the interpreter's usual argument format (JSON for text and
+collection entries). Provider preflight and the existing grant checks
+still apply.
+Inspect committed effects with `world.file(key)` and `world.stdout()`.
+
+For deterministic numerical system seeds from Rust, select
+`ProviderVersion::RandomSystemV1` and call
+`world.system_seed(&operator, &package, &delegated)`. All three must grant
+`random_system`; no OS seed is requested. Use `world.diagnostic_choice`
+for sampling that must not spend simulation fuel or events.
+
+`Stop::Failed` carries the execution failure. `Stop::Inconclusive` identifies
+which simulation budget prevented completion: scalar instruction fuel,
+modeled events, or the inclusive virtual-time horizon. Limit exhaustion
+stops the world; earlier effects stay committed.
+
+The Rust harness supplies arguments, environment, wall time and virtual
+timers through the world API. These are separate from entry arguments.
+Calling `advance_to_next_timer` jumps time and returns the due
+timers in stable order. The synchronous interpreter does not yet suspend
+on timers, and there is no simulation CLI or native test runner integration.
+See [deterministic simulation](notes/language/systems.md#deterministic-simulation)
+for the execution model.
+
 ## Format source
 
 ```sh
@@ -1360,6 +1393,15 @@ for a private binary recording, or `--salvage` for an unsealed prefix.
 The export preserves reported loss and lists omissions; it contains no
 source identities, timestamps, proof status or replay data. See the
 [export schema and OpenTelemetry mapping](notes/observability/collection.md#authorized-export).
+
+For local history, opt in per run with `--trace-history` instead of
+`--trace-out`. `tessera trace last` reads the most recently published
+snapshot, including failed runs. Add `--tessera` for the typed view.
+Ordinary runs and `--trace-out` do not populate history. The owner-only
+store under `$XDG_STATE_HOME/tessera/trace-history` (default
+`~/.local/state/tessera/trace-history`) retains up to 24 hours and 256 MiB.
+See [local trace history](notes/observability/events.md#local-trace-history)
+for expiry, quota and access rules.
 
 To explain a new run, use `tessera explain --run examples/day1.tes -`
 with integer input. Add `--json` for the structured view, or add `--source`

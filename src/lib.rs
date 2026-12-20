@@ -33,6 +33,7 @@ pub use plan::Explanation;
 mod products;
 mod quantile;
 pub mod random;
+pub mod simulation;
 pub mod source;
 pub mod syntax_tree;
 pub mod testing;

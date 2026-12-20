@@ -177,18 +177,32 @@ impl Linked {
             return Ok(None);
         }
         let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
+        self.compile_scalar(&source).map(Some)
+    }
+
+    pub(crate) fn simulation_plan(&self) -> Result<OrderedPlan<'_>, ExecutionFailure> {
+        let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
+        if self.hosts.is_empty() && !self.has_nominal_types() && !scalars::recognized(&source) {
+            return Err(ExecutionFailure::unsupported_target(
+                "entry",
+                "simulation",
+                "simulation requires a typed scalar interpreter entry",
+            ));
+        }
+        self.compile_scalar(&source).map_err(ExecutionFailure::from)
+    }
+
+    fn compile_scalar(&self, source: &str) -> Result<OrderedPlan<'_>, String> {
         let empty = LinkedTypes::default();
         scalars::Plan::parse_with_hosts(
-            &source,
-            Some(&self.hosts),
+            source,
+            (!self.hosts.is_empty()).then_some(&self.hosts),
             scalars::FoldBudget::default(),
             self.linked_types.as_ref().unwrap_or(&empty),
         )
-        .map(|(_, scalar)| {
-            Some(OrderedPlan {
-                linked: self,
-                scalar,
-            })
+        .map(|(_, scalar)| OrderedPlan {
+            linked: self,
+            scalar,
         })
         .map_err(|e| self.diagnostic(e))
     }

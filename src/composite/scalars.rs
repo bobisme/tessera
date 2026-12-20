@@ -1129,18 +1129,21 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<(), ExecutionFailure> {
         let order = self.ordering.as_ref().filter(|_| !run.reference);
+        let allow_folding = !RECORD
+            && !run.reference
+            && run.output.is_none()
+            && run
+                .provider
+                .as_ref()
+                .is_none_or(|provider| !provider.requires_source_steps());
         let reference = order.is_none().then(|| self.block_steps(range.clone()));
         let planned = order
             .into_iter()
             .flat_map(|order| order.steps(range.clone()));
         for i in planned.chain(reference.into_iter().flatten()) {
-            // Coverage and inspect observe source expressions, including the
-            // selected block that a folded control would otherwise elide.
-            if !RECORD
-                && !run.reference
-                && run.output.is_none()
-                && let Some(value) = self.folds.value(i + 1)
-            {
+            // Observers and the fuel meter visit the selected block that a
+            // folded control would otherwise elide.
+            if allow_folding && let Some(value) = self.folds.value(i + 1) {
                 run.values[i + 1] = value.into();
                 continue;
             }
@@ -1173,6 +1176,13 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, ExecutionFailure> {
         let step = &self.steps[i];
+        if let Some(provider) = run.provider.as_deref_mut() {
+            provider.before_step().map_err(|mut failure| {
+                failure.declaration = step.origin.clone().map(Box::new);
+                failure.call = step.call.clone().map(Box::new);
+                failure
+            })?;
+        }
         let values = &run.values;
         match &step.op {
             ScalarOp::Argument(index) => Ok(run.inputs[*index].clone()),
@@ -1231,22 +1241,28 @@ impl Plan {
                 };
                 let provider = run.provider.as_deref_mut().expect("explicit provider");
                 let input = text(step.src);
-                let value = match op.capability() {
-                    Capability::ReadText => host_value(
+                let value = match op {
+                    HostOp::ReadText | HostOp::TryReadText => host_value(
                         *op,
                         provider.read_text(input).map(Into::into),
                         Scalar::String,
                         Scalar::IoTextResult,
                     ),
-                    capability => host_value(
+                    HostOp::Print | HostOp::TryPrint => host_value(
                         *op,
-                        match capability {
-                            Capability::Stdout => provider.print(input),
-                            Capability::WriteText => provider.write_text(input, text(rhs.unwrap())),
-                            Capability::Rename => provider.rename(input, text(rhs.unwrap())),
-                            Capability::ReadText => unreachable!("separate text result"),
-                            Capability::RandomSystem => unreachable!("not a text operation"),
-                        },
+                        provider.print(input),
+                        |()| Scalar::Unit,
+                        Scalar::IoUnitResult,
+                    ),
+                    HostOp::WriteText | HostOp::TryWriteText => host_value(
+                        *op,
+                        provider.write_text(input, text(rhs.unwrap())),
+                        |()| Scalar::Unit,
+                        Scalar::IoUnitResult,
+                    ),
+                    HostOp::Rename | HostOp::TryRename => host_value(
+                        *op,
+                        provider.rename(input, text(rhs.unwrap())),
                         |()| Scalar::Unit,
                         Scalar::IoUnitResult,
                     ),
