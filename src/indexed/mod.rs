@@ -4,8 +4,8 @@ pub use finite::{DomainPlan, Representation, WindowCosts, WindowStrategy};
 mod incremental;
 mod laws;
 pub use laws::{
-    Conjecture, Experiment, ExperimentResult, Factor, FactorFit, FactorSearch, LawBook, LawPairs,
-    LawSearch, Probe,
+    Conjecture, Experiment, ExperimentResult, Factor, FactorFamily, FactorFit, FactorSearch,
+    LawBook, LawPairs, LawSearch, Probe,
 };
 pub(crate) mod parser;
 pub(crate) mod plan;

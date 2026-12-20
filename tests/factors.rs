@@ -1,6 +1,57 @@
 use tessera::indexed::{Factor, LawBook, Program};
 
 #[test]
+fn overlapping_families_ignore_order_and_proportional_duplicates() {
+    let entries = [
+        "[[0,4,1],[1,3,-2],[2,2,1]]",
+        "[[0,6,1],[1,5,-2],[2,4,1]]",
+        "[[0,4,1],[1,3,3],[2,2,1]]",
+        "[[0,6,1],[1,5,3],[2,4,1]]",
+        "[[0,4,-2],[1,3,4],[2,2,-2]]",
+        "[[0,0,1],[0,1,1]]",
+    ];
+    let load = |s: &[&str]| LawBook::load(&format!("[1,[{}]]", s.join(","))).unwrap();
+    let book = load(&entries);
+    assert!(book.common_factor().is_none());
+    let groups = book.factor_families();
+    assert_eq!(groups.len(), 4);
+    assert_eq!(groups[0].factor.coefficients(), [1, 0, 0, 0, 1]);
+    for (c, ids) in [(-2, [0, 1]), (3, [2, 3]), (0, [0, 2])] {
+        assert_eq!(
+            groups
+                .iter()
+                .find(|g| g.factor.coefficients() == [1, c, 1])
+                .unwrap()
+                .members,
+            ids
+        );
+    }
+    let mut reversed = entries;
+    reversed.reverse();
+    let other = load(&reversed).factor_families();
+    assert!(
+        groups
+            .iter()
+            .map(|g| &g.factor)
+            .eq(other.iter().map(|g| &g.factor))
+    );
+}
+
+#[test]
+fn mixed_components_must_all_share_the_factor() {
+    // (x-y)^2 times (1 + xy), (x-y)^2, and a distractor with a
+    // constant component that rules out any positive-degree divisor.
+    let b = LawBook::load(
+        "[1,[[[0,2,1],[1,1,-1],[1,3,1],[2,2,-1]],[[0,2,1],[1,1,-1]],[[0,0,1],[0,2,1],[1,1,-1]]]]",
+    )
+    .unwrap();
+    let groups = b.factor_families();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].members, [0, 1]);
+    assert_eq!(groups[0].factor.coefficients(), [1, -2, 1]);
+}
+
+#[test]
 fn shared_budget_replays_the_frozen_trial_and_allows_general_fallback() {
     let load = |text| LawBook::load(text).unwrap().common_factor().unwrap();
     let a = load(include_str!("../performance/factors/a.json"));
