@@ -1,5 +1,7 @@
 # Reusing a question strategy
 
+For partial orders with several arms, see [learning branching questions](branch-questions.md).
+
 Run `cargo run --release -q --example question_book`. The [example](../../examples/question_book.rs) trains on three ordered readings with four possible switch positions. Ordinary [adaptive search](interview.md) chooses the middle reading. `QuestionBook::learn` records the fraction of switch positions on one side of that question: `2/4`, reduced to `1/2`.
 
 The target has 1,023 readings, reversed indices and values 50 or 51. With no allowance for minimax branches:

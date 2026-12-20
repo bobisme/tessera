@@ -2,18 +2,26 @@
 //! question count is evidence about the target.
 use super::{Choice, DecisionBlock, Interview, Optima, components};
 use std::collections::BTreeSet;
+mod branching;
+pub use branching::Separator;
+use branching::{Mode, Order};
 
 /// Fractions of possible cut positions sent to the first child.
 #[derive(Default, Debug, Clone)]
 pub struct QuestionBook {
     splits: Vec<(usize, usize)>,
+    roles: Vec<(u8, u8)>,
+    mode: Mode,
 }
 
 #[derive(Debug)]
 pub struct Replay {
     pub interview: Interview,
-    /// Accepted split per block, or None for ordinary planning.
+    /// Accepted chain split per block.
     pub applied: Vec<Option<(usize, usize)>>,
+    /// Accepted branching certificate per block.
+    pub separators: Vec<Option<Separator>>,
+    pub pivots_checked: usize,
     pub rejected: usize,
 }
 
@@ -108,7 +116,27 @@ impl QuestionBook {
     pub fn bisection() -> Self {
         Self {
             splits: vec![(1, 2)],
+            ..Self::default()
         }
+    }
+    /// Control: check only the pivot maximizing the smaller forced set.
+    pub fn balanced() -> Self {
+        Self {
+            mode: Mode::Balanced,
+            ..Self::bisection()
+        }
+    }
+    /// Control: try every possible separator in component index order.
+    pub fn all_separators() -> Self {
+        Self {
+            mode: Mode::All,
+            ..Self::bisection()
+        }
+    }
+    /// Immediate predecessor and successor counts, capped at two and
+    /// sorted so reversing the entire order preserves the signature.
+    pub fn roles(&self) -> &[(u8, u8)] {
+        &self.roles
     }
     pub fn splits(&self) -> &[(usize, usize)] {
         &self.splits
@@ -127,6 +155,15 @@ impl QuestionBook {
                 continue;
             };
             let Some(chain) = orders.chain(b) else {
+                if let Some(order) = Order::new(&orders, b)
+                    && let Some(pivot) = order.index(orders.component[i + 1])
+                    && order.certify(pivot).is_some()
+                {
+                    let role = order.role(pivot);
+                    if !self.roles.contains(&role) {
+                        self.roles.push(role);
+                    }
+                }
                 continue;
             };
             let Some(rank) = chain.iter().position(|&v| v == orders.component[i + 1]) else {
@@ -148,28 +185,54 @@ impl QuestionBook {
     /// Each accepted rule closes the gap to the target's structural
     /// lower bound. Unrecognized or rejected blocks retain minimax search.
     pub fn plan(&self, set: &Optima<'_>, budget: usize) -> Result<Replay, String> {
-        let mut orders = (!self.splits.is_empty()).then(|| Orders::new(set));
+        let branching = !self.roles.is_empty() || self.mode != Mode::Learned;
+        let mut orders = (!self.splits.is_empty() || branching).then(|| Orders::new(set));
         let mut left = budget;
         let mut blocks = vec![];
         let mut applied = vec![];
         let mut rejected = 0;
+        let mut separators = vec![];
+        let mut pivots_checked = 0;
         for mut b in set.blocks() {
             let mut used = None;
+            let mut separator = None;
             if b.info.lower < b.info.upper
-                && let Some(chain) = orders.as_mut().and_then(|o| o.chain(&b.info))
+                && let Some(orders) = orders.as_mut()
             {
-                for &rule in &self.splits {
-                    if !checked(rule, chain.len()) {
-                        rejected += 1;
-                        continue;
+                if let Some(chain) = orders.chain(&b.info) {
+                    // A certified branching strategy finishes each remaining
+                    // chain by bisection, even without a trained chain split.
+                    for rule in self
+                        .splits
+                        .iter()
+                        .copied()
+                        .chain(branching.then_some((1, 2)))
+                    {
+                        if !checked(rule, chain.len()) {
+                            rejected += 1;
+                            continue;
+                        }
+                        let pivot = split(rule, chain.len() + 1) - 1;
+                        b.info.first = Choice::Output(chain[pivot] - 1);
+                        b.info.upper = b.info.lower;
+                        used = Some(rule);
+                        break;
                     }
-                    let pivot = split(rule, chain.len() + 1) - 1;
-                    b.info.first = Choice::Output(chain[pivot] - 1);
-                    b.info.upper = b.info.lower;
-                    used = Some(rule);
-                    break;
+                } else if branching && let Some(order) = Order::new(orders, &b.info) {
+                    for pivot in order.candidates(self.mode, &self.roles) {
+                        pivots_checked += 1;
+                        if let Some(proof) = order.certify(pivot) {
+                            b.info.first = Choice::Output(proof.output);
+                            b.info.lower = proof.depth();
+                            b.info.upper = proof.depth();
+                            separator = Some(proof);
+                            break;
+                        }
+                        rejected += 1;
+                    }
                 }
             }
+            separators.push(separator);
             applied.push(used);
             blocks.push(set.optimize_block(b, &mut left, 0)?);
         }
@@ -179,6 +242,8 @@ impl QuestionBook {
                 branches_examined: budget - left,
             },
             applied,
+            separators,
+            pivots_checked,
             rejected,
         })
     }

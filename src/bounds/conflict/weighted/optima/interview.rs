@@ -2,7 +2,7 @@
 use super::{Choice, Optima};
 use std::collections::{BTreeMap, BTreeSet};
 mod book;
-pub use book::{QuestionBook, Replay};
+pub use book::{QuestionBook, Replay, Separator};
 
 #[derive(Debug, Clone)]
 pub struct DecisionBlock {

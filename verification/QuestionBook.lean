@@ -57,6 +57,43 @@ theorem capacity {fuel m} (tree : Covers fuel m) : m ≤ 2^fuel := by
     rw [Nat.pow_succ]
     omega
 
+theorem pad {d n} (tree : Covers d n) (extra : Nat) : Covers (d+extra) n := by
+  induction tree with
+  | leaf => exact .leaf _
+  | branch _ _ l r =>
+    rw [Nat.succ_add]
+    exact .branch l r
+
+-- Replace every leaf of the first tree by the second decision tree.
+theorem independent {d e n m} (left : Covers d n) (right : Covers e m) :
+    Covers (d+e) (n*m) := by
+  induction left with
+  | leaf fuel =>
+    rw [Nat.one_mul, Nat.add_comm]
+    exact pad right fuel
+  | branch _ _ l r =>
+    rw [Nat.add_mul, Nat.succ_add]
+    exact .branch l r
+
+-- The two outcomes are disjoint. If their combined count exceeds the
+-- capacity without the first question, this strategy is optimal.
+theorem separator {d e n m} (low : Covers d n) (high : Covers e m)
+    (tight : 2^(max d e) < n+m) :
+    Covers (max d e + 1) (n+m) ∧
+    ∀ k, Covers k (n+m) → max d e + 1 ≤ k := by
+  constructor
+  · apply Covers.branch
+    · simpa [Nat.add_sub_of_le (Nat.le_max_left d e)] using pad low (max d e-d)
+    · simpa [Nat.add_sub_of_le (Nat.le_max_right d e)] using pad high (max d e-e)
+  · intro k tree
+    apply Classical.byContradiction
+    intro h
+    have bound : 2^k ≤ (2:Nat)^(max d e) := Nat.pow_le_pow_right (by decide) (by omega)
+    have := capacity tree
+    omega
+
+#print axioms independent
+#print axioms separator
 #print axioms locate_exact
 #print axioms half_checked
 #print axioms capacity

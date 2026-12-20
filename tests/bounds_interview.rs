@@ -181,6 +181,178 @@ fn trained(n: usize) -> QuestionBook {
     book
 }
 
+fn fork_book() -> QuestionBook {
+    let p = binary(3, &[(0, 1), (0, 2)]);
+    let source = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let mut book = QuestionBook::default();
+    book.learn(&source, 0).unwrap();
+    assert!(book.roles().is_empty());
+    let plan = book.learn(&source, 64).unwrap();
+    assert_eq!(plan.bounds(), (3, 3));
+    assert_eq!(book.roles(), [(0, 2)]);
+    book
+}
+
+#[test]
+fn transfer_to_reversed_fork_and_follow_every_answer() {
+    let book = fork_book();
+    // Three arms of length three, joined at their upper end. Repeated
+    // and transitive links must not change the learned role.
+    let mut edges = vec![];
+    for start in [0, 3, 6] {
+        edges.extend([
+            (start, start + 1),
+            (start + 1, start + 2),
+            (start + 2, 9),
+            (start, 9),
+            (start, 9),
+        ]);
+    }
+    let p = binary(10, &edges);
+    let set = p
+        .weighted_repair(&[-5], &[])
+        .unwrap()
+        .optima(&p, &[-5], &[])
+        .unwrap()
+        .unwrap();
+    let learned = book.plan(&set, 0).unwrap();
+    let proof = learned.separators[0].as_ref().unwrap();
+    assert_eq!(proof.counts, [1, 64]);
+    assert_eq!(proof.remaining, [0, 6]);
+    assert_eq!(learned.interview.bounds(), (7, 7));
+    assert_eq!(learned.interview.next_question(), Some(Choice::Output(9)));
+    assert_eq!(learned.pivots_checked, 1);
+    let balanced = QuestionBook::balanced().plan(&set, 0).unwrap();
+    assert_eq!(balanced.separators, [None]);
+    let all = QuestionBook::all_separators().plan(&set, 0).unwrap();
+    assert_eq!(all.interview.bounds(), (7, 7));
+    assert!(all.pivots_checked > learned.pivots_checked);
+    let mut counts = [0; 2];
+    let mut worst = 0;
+    for row in 0usize..1024 {
+        let y: Vec<_> = (0..10).map(|i| -5 + ((row >> i) & 1) as i64).collect();
+        if set.changes_for(&y).is_none() {
+            continue;
+        }
+        counts[row >> 9] += 1;
+        let mut branch = set.clone();
+        let mut used = 0;
+        loop {
+            let next = book.plan(&branch, 0).unwrap();
+            assert_eq!(next.interview.branches_examined, 0);
+            let Some(Choice::Output(i)) = next.interview.next_question() else {
+                break;
+            };
+            branch = branch.select(Choice::Output(i), y[i].into()).unwrap();
+            used += 1;
+            assert!(used <= 7);
+        }
+        assert!(branch.question().is_none());
+        worst = worst.max(used);
+    }
+    assert_eq!(counts, proof.counts);
+    assert_eq!(worst, proof.depth());
+}
+
+#[test]
+fn learned_fork_role_misses_diamond_middle() {
+    let p = binary(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let mut book = fork_book();
+    let miss = book.plan(&set, 0).unwrap();
+    assert_eq!(miss.separators, [None]);
+    assert_eq!(miss.interview.bounds(), (3, 4));
+    for control in [QuestionBook::balanced(), QuestionBook::all_separators()] {
+        let hit = control.plan(&set, 0).unwrap();
+        assert_eq!(hit.interview.bounds(), (3, 3));
+        assert_eq!(hit.separators[0].as_ref().unwrap().counts, [3, 3]);
+    }
+    // Exact search can teach a second role without discarding the first.
+    book.learn(&set, 128).unwrap();
+    assert_eq!(book.roles(), [(0, 2), (1, 1)]);
+    assert_eq!(book.plan(&set, 0).unwrap().interview.bounds(), (3, 3));
+}
+
+#[test]
+fn reject_product_with_unmatched_information_bound() {
+    // Two arms each with three positions: 1 + 3*3 = 10 schedules.
+    // Root first costs five questions; counting proves only four.
+    let p = binary(5, &[(0, 1), (1, 2), (0, 3), (3, 4)]);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let result = fork_book().plan(&set, 0).unwrap();
+    assert_eq!(result.rejected, 1);
+    assert_eq!(result.separators, [None]);
+    assert_eq!(
+        result.interview.bounds(),
+        set.interview(0).unwrap().bounds()
+    );
+}
+
+#[test]
+fn five_bit_branching_bounds_match_explicit_decision_trees() {
+    let pairs: Vec<_> = (0..5)
+        .flat_map(|a| (a + 1..5).map(move |b| (a, b)))
+        .collect();
+    let books = [
+        fork_book(),
+        QuestionBook::balanced(),
+        QuestionBook::all_separators(),
+    ];
+    let mut cache = BTreeMap::new();
+    let mut hits = [0; 3];
+    for mask in 0..1024 {
+        let edges: Vec<_> = pairs
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| mask >> j & 1 == 1)
+            .map(|(_, e)| *e)
+            .collect();
+        let rows: Vec<usize> = (0usize..32)
+            .filter(|r| edges.iter().all(|&(i, j)| r >> i & 1 <= r >> j & 1))
+            .collect();
+        let exact = depth(&rows, 5, &mut cache);
+        let p = binary(5, &edges);
+        let set = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        for (j, book) in books.iter().enumerate() {
+            let r = book.plan(&set, 0).unwrap();
+            let (lo, hi) = r.interview.bounds();
+            assert!(lo <= exact && exact <= hi, "{edges:?} {r:?}");
+            if r.separators.iter().any(Option::is_some) {
+                hits[j] += 1;
+            }
+            let Some(Choice::Output(i)) = r.interview.next_question() else {
+                panic!()
+            };
+            for bit in 0..=1 {
+                let branch: Vec<_> = rows.iter().copied().filter(|r| r >> i & 1 == bit).collect();
+                assert!(depth(&branch, 5, &mut cache) < hi);
+            }
+        }
+    }
+    assert!(hits.iter().all(|&n| n > 0));
+    assert!(hits[2] >= hits[0] && hits[2] >= hits[1]);
+}
+
 #[test]
 fn replay_every_cut_in_shifted_reversed_chains() {
     let book = trained(3);

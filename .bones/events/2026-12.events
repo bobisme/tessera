@@ -2353,3 +2353,7 @@
 1797789710225215	tessera-i5b	itc:AQ		item.move	bn-23ff	{"state":"doing"}	blake3:7mZQZR2h-4cvTcNenpX0hPoe4IBffhRo8WU0_T6TwUk
 1797789710229615	tessera-i5b	itc:AQ		item.assign	bn-23ff	{"action":"assign","agent":"tessera-i5b"}	blake3:Ar3emKvnRmjfnIXBMoBmLxZDfnNnMRkC8XPehqlpVgE
 1797789898634763	tessera-i5b	itc:AQ		item.move	bn-23ff	{"reason":"Frozen reference operation and contract inventories; direct entry/completion counters, take boundaries, explicit loss and saturation flags. Verified day1 3/7 reached, 2/7 succeeded then 7/7 despite bounded trace loss. 604 offline tests passed; strict Clippy and fmt pass.","state":"done"}	blake3:KNOgfRSxszja5s6eje_v80qnEhj1W6eZDNizcYiRh2I
+1797789706404008	tessera-dni	itc:AQ		item.create	bn-1ouv	{"kind":"task","title":"Learn and check separator questions for branching binary orders"}	blake3:w-1x3asrbsWzCB5G6TRMszUqC_25hIgi_l4aiUFERRo
+1797789719850552	tessera-dni	itc:AQ		item.move	bn-1ouv	{"state":"doing"}	blake3:rAyluhkLBec7gUZZDjSbkMDuKjed_nE7slTB1SyGdRU
+1797789719854336	tessera-dni	itc:AQ		item.assign	bn-1ouv	{"action":"assign","agent":"tessera-dni"}	blake3:7VokCzttPX8AZW1_eMen2eRap-9kOz0VXOOmO77_QgQ
+1797789941756405	tessera-dni	itc:AQ		item.move	bn-1ouv	{"reason":"Transfer and recheck fork roles, count chain products, prove abstract capacity and test 1024 five-bit graphs with balanced and all-pivot controls. 57 release tests passed.","state":"done"}	blake3:tGUfj0rvY04xXDsO5b0G3z9kTmkNeEA6_OTAS1epLy4

@@ -2,7 +2,7 @@
 use super::{Allowance, BoundsPlan, Edge, Network, Problem, WeightedRepair};
 use std::{cmp::Reverse, collections::BinaryHeap, ops::RangeInclusive};
 mod interview;
-pub use interview::{DecisionBlock, Interview, QuestionBook, Replay};
+pub use interview::{DecisionBlock, Interview, QuestionBook, Replay, Separator};
 
 /// Indices in the allowance list or output array, respectively.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
