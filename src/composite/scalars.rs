@@ -1222,6 +1222,7 @@ pub(crate) fn recognized(source: &str) -> bool {
                             | "unfoldStream"
                             | "mapStream"
                             | "takeUpTo"
+                            | "unicodeWordFrequencies"
                             | "cancelStream"
                             | "parMap"
                             | "parSum"
@@ -2041,6 +2042,10 @@ impl Plan {
                         if let StreamOp::Take(bound) = op {
                             write!(text, ", %{bound} (bounded pull)").unwrap();
                         }
+                        if let StreamOp::WordFrequencies(limits) = op {
+                            write!(text, ", %{limits} (incremental UTF-8 and word limits)")
+                                .unwrap();
+                        }
                         if let StreamOp::File { count } = op {
                             write!(text, ", %{count} (open on pull) [latent fs.read]").unwrap();
                         }
@@ -2679,13 +2684,13 @@ impl Plan {
         reference: bool,
         entry: bool,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.run_evaluation::<false>(
+        self.run_evaluation::<false, _>(
             Input::Launcher(raw),
             inspect,
             provider,
             reference,
-            entry,
             |_| {},
+            |run| self.render(run, entry, false),
         )
         .map(|(output, warnings, _)| (output, warnings))
     }
@@ -2695,13 +2700,13 @@ impl Plan {
         args: &[serde_json::Value],
         provider: &mut EffectBindings<'_>,
     ) -> Result<crate::simulation::ApplicationResult, ExecutionFailure> {
-        self.run_evaluation::<false>(
+        self.run_evaluation::<false, _>(
             Input::Simulation(args),
             false,
             Some(provider),
             false,
-            false,
             |_| {},
+            |run| self.render(run, false, true),
         )
         .map(|(output, _, result)| crate::simulation::ApplicationResult { output, result })
     }
@@ -2714,15 +2719,46 @@ impl Plan {
         reference: bool,
         record: impl FnMut(ScalarEvent),
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.run_evaluation::<true>(
+        self.run_evaluation::<true, _>(
             Input::Launcher(raw),
             inspect,
             provider,
             reference,
-            false,
             record,
+            |run| self.render(run, false, false),
         )
         .map(|(output, warnings, _)| (output, warnings))
+    }
+
+    pub(crate) fn run_json_entry(
+        &self,
+        raw: &str,
+        provider: Option<&mut EffectBindings<'_>>,
+    ) -> Result<(serde_json::Value, Vec<String>), ExecutionFailure> {
+        self.check_disclosure(false)?;
+        let Layout::Leaf(id) = self.result_layout else {
+            return Err("expected a scalar entry returning one Result".into());
+        };
+        let [Kind::Result(value, _)] = self.output_kinds.as_slice() else {
+            return Err("expected a scalar entry returning one Result".into());
+        };
+        if !tables::json_compatible(value) {
+            return Err("entry success type has no JSON representation".into());
+        }
+        self.run_evaluation::<false, _>(
+            Input::Launcher(raw),
+            false,
+            provider,
+            false,
+            |_| {},
+            |run| {
+                self.check_entry_result(&run.values)?;
+                let Scalar::Result(Ok(value)) = &run.values[id] else {
+                    unreachable!("checked successful Result output");
+                };
+                Ok((tables::sorted_json(value), run.warnings))
+            },
+        )
     }
 
     pub(crate) fn has_secret_data(&self) -> bool {
@@ -2760,15 +2796,15 @@ impl Plan {
     }
 
     // The unobserved specialization does not construct events or call a sink.
-    fn run_evaluation<const RECORD: bool>(
+    fn run_evaluation<const RECORD: bool, T>(
         &self,
         input: Input<'_>,
         inspect: bool,
         provider: Option<&mut EffectBindings<'_>>,
         reference: bool,
-        entry: bool,
         mut record: impl FnMut(ScalarEvent),
-    ) -> Result<Evaluated, ExecutionFailure> {
+        finish: impl FnOnce(Evaluation<'_, '_, '_>) -> Result<T, ExecutionFailure>,
+    ) -> Result<T, ExecutionFailure> {
         if RECORD && self.has_secret_data() {
             return Err("recording cannot disclose Secret data".into());
         }
@@ -2839,9 +2875,12 @@ impl Plan {
             )));
         }
         checked?;
-        if entry
-            && let Layout::Leaf(id) = self.result_layout
-            && let Scalar::Result(Err(error)) = &run.values[id]
+        finish(run)
+    }
+
+    fn check_entry_result(&self, values: &[Scalar]) -> Result<(), ExecutionFailure> {
+        if let Layout::Leaf(id) = self.result_layout
+            && let Scalar::Result(Err(error)) = &values[id]
         {
             if let Scalar::IoError(IoFailure {
                 diagnostic: Some(failure),
@@ -2863,14 +2902,26 @@ impl Plan {
             failure.declaration = self.signature.clone().map(Box::new);
             return Err(failure);
         }
+        Ok(())
+    }
+
+    fn render(
+        &self,
+        run: Evaluation<'_, '_, '_>,
+        entry: bool,
+        simulation: bool,
+    ) -> Result<Evaluated, ExecutionFailure> {
+        if entry {
+            self.check_entry_result(&run.values)?;
+        }
         let mut output = run.output.unwrap_or_default();
         output.push_str(&crate::products::render_outputs(
             &self.outputs,
             self.structured.then_some(&self.result_layout),
             |id| run.values[*id].to_string(),
         ));
-        let result = match (&input, &self.result_layout) {
-            (Input::Simulation(_), Layout::Leaf(id)) => match &run.values[*id] {
+        let result = match (simulation, &self.result_layout) {
+            (true, Layout::Leaf(id)) => match &run.values[*id] {
                 Scalar::Result(result) => Some(result.as_ref().map(|_| ()).map_err(|error| {
                     crate::simulation::ReturnedError {
                         display: error.to_string(),

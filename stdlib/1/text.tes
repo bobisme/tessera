@@ -7,3 +7,16 @@ pub lower(text) ← unicodeLower text
 ## Split on Unicode 18.0.0 White_Space, omitting empty tokens.
 ## Preserve punctuation, case and the exact spelling of each token.
 pub words(text) ← unicodeWords text
+
+pub type WordLimitError ← WordTooLong | TooManyKeys
+
+wordLimit(word) : Bool → WordLimitError ←
+  if word then WordTooLong else TooManyKeys
+
+## Count lowercase whitespace-delimited words from owned UTF-8 chunks.
+## Limits are (source bytes, scalars per lowercase word, distinct words).
+## An empty chunk fails with NoProgress. End the stream to signal EOF.
+## The outer Result reports read or UTF-8 errors. The inner Result reports word/key limits.
+pub countUtf8Words(limits, chunks) : (Int, Int, Int) × Stream Bytes IOError → Result (Result (Map String Int) WordLimitError) IOError ←
+  result ← unicodeWordFrequencies(limits, chunks)?
+  Ok(result → mapErr(wordLimit))

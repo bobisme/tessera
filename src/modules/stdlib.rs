@@ -55,7 +55,10 @@ pub fn source(path: &Path) -> Option<&'static str> {
 
 pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
     match file.strip_prefix(root()).ok().and_then(Path::to_str) {
-        Some("text.tes") => matches!(name, "unicodeLower" | "unicodeWords"),
+        Some("text.tes") => matches!(
+            name,
+            "unicodeLower" | "unicodeWords" | "unicodeWordFrequencies"
+        ),
         Some("json.tes") => crate::composite::scalars::JsonOp::named(name).is_some(),
         Some("random.tes") => crate::composite::scalars::RandomOp::named(name).is_some(),
         _ => false,

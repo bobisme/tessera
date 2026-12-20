@@ -1,0 +1,19 @@
+use textFormats (Relative, LineError, ReportError, parseReport, printReport, parseRelative, printRelative)
+
+report(text) : Bytes → Result (Map String Int, String) ReportError ←
+  counts ← parseReport(text)?
+  Ok((counts, printReport(counts)))
+
+line(text) : String → Result (Relative, String) LineError ←
+  position ← parseRelative(text)?
+  output ← printRelative(position)?
+  Ok((position, output))
+
+printThenRead(position) : Relative → Result Relative LineError ←
+  text ← printRelative(position)?
+  parseRelative(text)
+
+type Results ← ⟨reports: Seq (Result (Map String Int, String) ReportError) ∥ lines: Seq (Result (Relative, String) LineError) ∥ positions: Seq (Result Relative LineError)⟩
+
+main(reports, lines, positions) : Seq Bytes × Seq String × Seq Relative → Results ←
+  ⟨reports: map(report, reports) ∥ lines: map(line, lines) ∥ positions: map(printThenRead, positions)⟩

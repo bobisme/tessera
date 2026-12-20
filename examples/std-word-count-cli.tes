@@ -4,6 +4,7 @@ use std.fs (tryReadText)
 use std.io (print)
 use std.path (fromNative)
 use std.text (lower, words)
+use textFormats (printReport)
 
 type CountError ← Usage | Arguments(IOError) | Read(IOError) | WordTooLong | TooManyKeys | Write(IOError)
 
@@ -25,7 +26,7 @@ count(text) : String → Result (Map String Int) CountError ←
 report(path) : Path → Result Unit CountError ←
   text ← (tryReadText(path, 8388608) → mapErr(Read))?
   counts ← count(text)?
-  counts → collections.serializeSorted → print → mapErr(Write)
+  counts → printReport → print → mapErr(Write)
 
 main() : () → Result Unit CountError ←
   argv ← (args() → mapErr(Arguments))?

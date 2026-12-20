@@ -86,6 +86,25 @@ fn parallel_primitives_run_and_explain_through_the_cli() {
 }
 
 #[test]
+fn json_entry_exports_products_and_checks_returned_errors() {
+    let plan = Program::parse(
+        "main : Result (Seq Int) String → Result ⟨alphabet: String ∥ ids: Seq Int⟩ String\n\
+         main(input) ←\n  ids ← input?\n  Ok(⟨alphabet: \"aλ\" ∥ ids: ids⟩)",
+    )
+    .unwrap();
+    let (value, warnings) = plan.run_scalar_json_entry(r#"[{"ok":[0,1,1]}]"#).unwrap();
+    assert_eq!(value, serde_json::json!({"alphabet":"aλ", "ids":[0,1,1]}));
+    assert!(warnings.is_empty());
+    let failure = plan
+        .run_scalar_json_entry(r#"[{"err":"missing"}]"#)
+        .unwrap_err();
+    assert_eq!(failure.class, FailureClass::ReturnedError);
+    assert!(failure.to_string().contains("missing"));
+    let not_result = Program::parse("main : String → String\nmain(text) ← text").unwrap();
+    assert!(not_result.run_scalar_json_entry(r#"["a"]"#).is_err());
+}
+
+#[test]
 fn options_and_results_are_first_class() {
     let plan = Program::parse(
         "f : Option Int × Result Int String → ⟨present: Option Int ∥ value: Int ∥ passed: Result Int String⟩\n\

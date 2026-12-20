@@ -8,6 +8,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod words;
+
 /// The continuation owns the producer state, including any resource guards.
 /// End and failure drop it; yielding moves it to the next pull.
 struct Continuation<S>(S);
@@ -101,6 +103,7 @@ pub(crate) enum StreamOp {
     Item,
     State,
     Take(usize),
+    WordFrequencies(usize),
     Cancel,
 }
 
@@ -108,7 +111,12 @@ impl StreamOp {
     pub(crate) fn builtin(name: &str) -> bool {
         matches!(
             name,
-            "streamFrom" | "unfoldStream" | "mapStream" | "takeUpTo" | "cancelStream"
+            "streamFrom"
+                | "unfoldStream"
+                | "mapStream"
+                | "takeUpTo"
+                | "cancelStream"
+                | "unicodeWordFrequencies"
         )
     }
 
@@ -120,6 +128,7 @@ impl StreamOp {
             Self::Map(_) => "mapStream",
             Self::Item | Self::State => "stream callback argument",
             Self::Take(_) => "takeUpTo",
+            Self::WordFrequencies(_) => "unicodeWordFrequencies",
             Self::Cancel => "cancelStream",
         }
     }
@@ -133,7 +142,9 @@ impl StreamOp {
 
     pub(super) fn operand(&self) -> Option<usize> {
         match self {
-            Self::Take(bound) | Self::File { count: bound } => Some(*bound),
+            Self::Take(bound) | Self::WordFrequencies(bound) | Self::File { count: bound } => {
+                Some(*bound)
+            }
             _ => self.region().map(|region| region.body.result),
         }
     }
@@ -217,6 +228,22 @@ impl StreamOp {
                 }
                 Kind::result(Kind::seq(item.clone()), error.clone())
             }
+            Self::WordFrequencies(limits) => {
+                let (item, error) = parts()?;
+                let limits = &slots[*limits];
+                limits.require_public(name)?;
+                if !matches!(limits, Kind::Tuple(parts)
+                    if parts.len() == 3 && parts.iter().all(Kind::integer))
+                    || *item != Kind::Bytes
+                    || !matches!(error, Kind::IoError | Kind::Bottom)
+                {
+                    return Err(format!(
+                        "{name} needs (Int, Int, Int) limits and Stream Bytes IOError"
+                    ));
+                }
+                let counts = Kind::Map(Kind::String.into(), Kind::INT.into());
+                Kind::result(Kind::result(counts, Kind::Bool), Kind::IoError)
+            }
             Self::Cancel => {
                 parts()?;
                 Kind::Unit
@@ -267,7 +294,11 @@ pub(super) fn check_operands(
             op,
             ScalarOp::Ascribe(_)
                 | ScalarOp::Stream(
-                    StreamOp::Item | StreamOp::Map(_) | StreamOp::Take(_) | StreamOp::Cancel
+                    StreamOp::Item
+                        | StreamOp::Map(_)
+                        | StreamOp::Take(_)
+                        | StreamOp::WordFrequencies(_)
+                        | StreamOp::Cancel
                 )
         )
     {
@@ -435,39 +466,41 @@ impl Plan {
         Ok(Some(item))
     }
 
-    fn collect_stream<const RECORD: bool>(
+    fn consume_stream<const RECORD: bool>(
         &self,
         step: &Step,
-        bound: usize,
-        mut continuation: Continuation<Producer>,
+        continuation: Continuation<Producer>,
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
+        consume: impl FnOnce(
+            &mut dyn FnMut() -> Result<Option<Scalar>, PullError>,
+        ) -> Result<Scalar, PullError>,
     ) -> Result<Scalar, Exit> {
         let mut open = None;
-        let mut items = Vec::new();
-        let result = (|| {
-            for _ in 0..bound {
-                if let Some(provider) = run.provider.as_deref_mut() {
-                    provider.before_step().map_err(|mut error| {
-                        error.declaration = step.origin.clone().map(Box::new);
-                        error.call = step.call.clone().map(Box::new);
-                        error
-                    })?;
-                }
-                match continuation.pull(|producer| {
-                    self.advance_stream::<RECORD>(producer, &mut open, run, record)
-                }) {
-                    Ok(Some((item, next))) => {
-                        items.push(item);
-                        continuation = next;
-                    }
-                    Ok(None) => break,
-                    Err(PullError::Expected(error)) => return Ok(Scalar::Result(Err(error))),
-                    Err(PullError::Exit(exit)) => return Err(*exit),
-                }
+        let mut continuation = Some(continuation);
+        let result = consume(&mut || {
+            let Some(current) = continuation.take() else {
+                return Ok(None);
+            };
+            if let Some(provider) = run.provider.as_deref_mut() {
+                provider.before_step().map_err(|mut error| {
+                    error.declaration = step.origin.clone().map(Box::new);
+                    error.call = step.call.clone().map(Box::new);
+                    Exit::Failure(error)
+                })?;
             }
-            Ok(Scalar::ok(Scalar::Seq(items.into())))
-        })();
+            let next = current
+                .pull(|producer| self.advance_stream::<RECORD>(producer, &mut open, run, record))?;
+            Ok(next.map(|(item, next)| {
+                continuation = Some(next);
+                item
+            }))
+        });
+        let result = match result {
+            Ok(value) => Ok(Scalar::ok(value)),
+            Err(PullError::Expected(error)) => Ok(Scalar::Result(Err(error))),
+            Err(PullError::Exit(exit)) => Err(*exit),
+        };
         if let Some(OpenFile { site, file }) = open {
             resources::finish_file(
                 &self.steps[site],
@@ -557,7 +590,41 @@ impl Plan {
                 };
                 let bound = usize::try_from(bound)
                     .map_err(|_| failure("takeUpTo needs a nonnegative bound in range".into()))?;
-                return self.collect_stream::<RECORD>(step, bound, take()?, run, record);
+                return self.consume_stream::<RECORD>(step, take()?, run, record, |pull| {
+                    let mut items = Vec::new();
+                    for _ in 0..bound {
+                        let Some(item) = pull()? else { break };
+                        items.push(item);
+                    }
+                    Ok(Scalar::Seq(items.into()))
+                });
+            }
+            StreamOp::WordFrequencies(limits) => {
+                let Scalar::Tuple(limits) = &run.values[*limits] else {
+                    unreachable!("checked word frequency limits");
+                };
+                let [Scalar::Int(bytes), Scalar::Int(word), Scalar::Int(keys)] = limits.as_ref()
+                else {
+                    unreachable!("checked word frequency limit fields");
+                };
+                let limit = |value| {
+                    usize::try_from(value).map_err(|_| {
+                        failure("word frequency limits must be nonnegative and in range".into())
+                    })
+                };
+                let mut counter =
+                    words::WordCounter::new(limit(*bytes)?, limit(*word)?, limit(*keys)?);
+                return self.consume_stream::<RECORD>(step, take()?, run, record, |pull| {
+                    let invalid =
+                        |error: crate::modules::IoError| file_error(step, op.name(), error.into());
+                    while let Some(item) = pull()? {
+                        let Scalar::Bytes(bytes) = item else {
+                            unreachable!("checked byte stream");
+                        };
+                        counter.push(&bytes).map_err(invalid)?;
+                    }
+                    counter.finish().map_err(invalid)
+                });
             }
         })
     }

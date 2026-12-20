@@ -1,0 +1,156 @@
+use std.collections as collections
+use std.json as json
+use std.json (Json as JsonValue)
+pub use std.json (Error as JsonError)
+
+pub type ReportError ← Json(JsonError) | ExpectedTable | ExpectedPair(Int) | ExpectedKey(Int) | ExpectedCount(Int) | DuplicateKey(Int)
+
+## The word-count CLI wire format: compact JSON pairs ordered by key.
+pub printReport(counts) : Map String Int → String ← collections.serializeSorted(counts)
+
+## Read the same pairs, without requiring canonical ordering or layout.
+## Syntax errors keep the JSON byte offset and path. Schema errors name the row and field.
+pub parseReport(input) : Bytes → Result (Map String Int) ReportError ←
+  value ← (json.decode(input, json.defaults()) → mapErr(Json))?
+  match value
+    json.List(rows) → parseRows(rows)
+    _ → Err(ExpectedTable)
+
+type ReportState ← ⟨row: Int ∥ counts: Map String Int⟩
+
+emptyReport() : () → Map String Int ← collections.mapFromEntries([])
+
+parseRows(rows) : Seq JsonValue → Result (Map String Int) ReportError ←
+  state ← tryFold(readRow, ⟨row: 0 ∥ counts: emptyReport()⟩, rows)?
+  Ok(state.counts)
+
+readRow(state, value) : ReportState × JsonValue → Result ReportState ReportError ←
+  match value
+    json.List(items) if length(items) = 2 → readPair(state, items[0], items[1])
+    _ → Err(ExpectedPair(state.row))
+
+readPair(state, key, count) : ReportState × JsonValue × JsonValue → Result ReportState ReportError ←
+  match key
+    json.Text(word) if collections.containsKey(word, state.counts) → Err(DuplicateKey(state.row))
+    json.Text(word) → readCount(state, word, count)
+    _ → Err(ExpectedKey(state.row))
+
+readCount(state, key, value) : ReportState × String × JsonValue → Result ReportState ReportError ←
+  match value
+    json.Number(token) → insertCount(state, key, json.decimalSpelling(token))
+    _ → Err(ExpectedCount(state.row))
+
+insertCount(state, key, text) : ReportState × String × String → Result ReportState ReportError ←
+  count ← (readInt(text, false) → mapErr(_error ↦ ExpectedCount(state.row)))?
+  Ok(⟨row: state.row + 1 ∥ counts: collections.mapInsert(key, count, state.counts)⟩)
+
+pub type Relative ← ⟨name: String ∥ dx: Int ∥ dy: Int ∥ base: String⟩
+pub type LineError ← ⟨field: String ∥ runeOffset: Int ∥ code: String⟩
+
+lineFormat() : () → ⟨is: String ∥ comma: String ∥ from: String⟩ ←
+  ⟨is: " is " ∥ comma: "," ∥ from: " from "⟩
+
+## Print the position sentence with mandatory ASCII signs, including +0.
+## Names are nonempty Unicode tokens with no ASCII space, tab, CR, or LF.
+## Name errors when printing use offsets within that field.
+pub printRelative(value) : Relative → Result String LineError ←
+  name ← checkedName("name", value.name)?
+  base ← checkedName("base", value.base)?
+  dx ← signed(value.dx)
+  dy ← signed(value.dy)
+  layout ← lineFormat()
+  Ok(f"{name}{layout.is}{dx}{layout.comma}{dy}{layout.from}{base}")
+
+## Read one position sentence. Offsets count Unicode scalars from the start of the line.
+pub parseRelative(input) : String → Result Relative LineError ←
+  layout ← lineFormat()
+  nameEnd ← nameLength(input)
+  name ← checkedName("name", slice(0, nameEnd, input))?
+  dxStart ← literal(input, nameEnd, layout.is, "name")?
+  dxEnd ← untilRune(input, dxStart, layout.comma[0])
+  dx ← coordinate(input, dxStart, dxEnd, "dx")?
+  dyStart ← literal(input, dxEnd, layout.comma, "dx")?
+  dyEnd ← untilRune(input, dyStart, layout.from[0])
+  dy ← coordinate(input, dyStart, dyEnd, "dy")?
+  baseStart ← literal(input, dyEnd, layout.from, "dy")?
+  baseText ← slice(baseStart, length(input), input)
+  base ← (checkedName("base", baseText) → mapErr(error ↦ issue("base", baseStart + error.runeOffset, error.code)))?
+  Ok(⟨name: name ∥ dx: dx ∥ dy: dy ∥ base: base⟩)
+
+issue(field, offset, code) : String × Int × String → LineError ←
+  ⟨field: field ∥ runeOffset: offset ∥ code: code⟩
+
+nameRune(rune) : Rune → Bool ← rune ≠ ' ' ∧ rune ≠ '\t' ∧ rune ≠ '\r' ∧ rune ≠ '\n'
+
+nameLength(text) : String → Int ←
+  foldWhile(nameStep, 0, toRunes(text))
+
+nameStep(at, rune) : Int × Rune → Transition Int ←
+  if nameRune(rune) then Continue(at + 1) else Stop(at)
+
+checkedName(field, text) : String × String → Result String LineError ←
+  end ← nameLength(text)
+  if end = 0 ∨ end ≠ length(text) then Err(issue(field, end, "invalidName")) else Ok(text)
+
+type Delimiter ← ⟨at: Int ∥ separator: Rune⟩
+
+untilRune(text, start, separator) : String × Int × Rune → Int ←
+  rest ← toRunes(slice(start, length(text), text))
+  found ← foldWhile(delimiterStep, ⟨at: start ∥ separator: separator⟩, rest)
+  found.at
+
+delimiterStep(state, rune) : Delimiter × Rune → Transition Delimiter ←
+  if rune = state.separator then Stop(state) else Continue(⟨at: state.at + 1 ∥ separator: state.separator⟩)
+
+type LiteralState ← ⟨text: String ∥ field: String ∥ at: Int⟩
+
+literal(text, start, expected, field) : String × Int × String × String → Result Int LineError ←
+  state ← tryFold(literalRune, ⟨text: text ∥ field: field ∥ at: start⟩, toRunes(expected))?
+  Ok(state.at)
+
+literalRune(state, rune) : LiteralState × Rune → Result LiteralState LineError ←
+  match ()
+    _ if state.at = length(state.text) → Err(issue(state.field, state.at, "expectedLiteral"))
+    _ if state.text[state.at] = rune → Ok(⟨text: state.text ∥ field: state.field ∥ at: state.at + 1⟩)
+    _ → Err(issue(state.field, state.at, "expectedLiteral"))
+
+signed(value) : Int → String ← if value < 0 then f"{value}" else f"+{value}"
+
+coordinate(input, start, end, field) : String × Int × Int × String → Result Int LineError ←
+  readInt(slice(start, end, input), true) → mapErr(error ↦ issue(field, start + error.offset, error.code))
+
+type IntError ← ⟨offset: Int ∥ code: String⟩
+type Digits ← ⟨value: Int ∥ at: Int ∥ lastDigit: Int⟩
+
+readInt(text, requireSign) : String × Bool → Result Int IntError ←
+  match ()
+    _ if length(text) = 0 → Err(⟨offset: 0 ∥ code: "expectedDigit"⟩)
+    _ → readSign(text, text[0], requireSign)
+
+readSign(text, first, requireSign) : String × Rune × Bool → Result Int IntError ←
+  match ()
+    _ if first = '-' → readDigits(text, 1, true)
+    _ if requireSign ∧ first = '+' → readDigits(text, 1, false)
+    _ if requireSign → Err(⟨offset: 0 ∥ code: "expectedSign"⟩)
+    _ → readDigits(text, 0, false)
+
+readDigits(text, start, negative) : String × Int × Bool → Result Int IntError ←
+  match ()
+    _ if start = length(text) → Err(⟨offset: start ∥ code: "expectedDigit"⟩)
+    _ → readMagnitude(toRunes(slice(start, length(text), text)), start, negative)
+
+readMagnitude(runes, start, negative) : Seq Rune × Int × Bool → Result Int IntError ←
+  lastDigit ← if negative then 8 else 7
+  state ← tryFold(accumulateRune, ⟨value: 0 ∥ at: start ∥ lastDigit: lastDigit⟩, runes)?
+  Ok(if negative then state.value else 0 - state.value)
+
+accumulateRune(state, rune) : Digits × Rune → Result Digits IntError ←
+  ids ← (runeIds("0123456789", f"{rune}") → mapErr(_offset ↦ ⟨offset: state.at ∥ code: "expectedDigit"⟩))?
+  accumulateDigit(state, ids[0])
+
+# Accumulate a negative value so the same code handles Int's asymmetric range.
+accumulateDigit(state, digit) : Digits × Int → Result Digits IntError ←
+  cutoff ← -922337203685477580
+  match ()
+    _ if state.value < cutoff ∨ (state.value = cutoff ∧ digit > state.lastDigit) → Err(⟨offset: state.at ∥ code: "integerOverflow"⟩)
+    _ → Ok(⟨value: state.value × 10 - digit ∥ at: state.at + 1 ∥ lastDigit: state.lastDigit⟩)

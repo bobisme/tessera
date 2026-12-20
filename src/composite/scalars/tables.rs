@@ -280,7 +280,7 @@ fn set_from_items(items: &[Scalar]) -> Result<Scalar, String> {
     Ok(Scalar::Set(table.into()))
 }
 
-fn sorted_json(value: &Scalar) -> Value {
+pub(super) fn sorted_json(value: &Scalar) -> Value {
     use Scalar::*;
     match value {
         Int(n) => json!(n),
@@ -352,14 +352,24 @@ fn sorted_json(value: &Scalar) -> Value {
     }
 }
 
-fn json_compatible(kind: &Kind) -> bool {
+pub(super) fn json_compatible(kind: &Kind) -> bool {
     match kind {
-        Kind::Instant
-        | Kind::Nominal(_)
-        | Kind::Secret(_)
-        | Kind::SigningKey
-        | Kind::NativeString
-        | Kind::Path => false,
+        Kind::Int(_)
+        | Kind::Real
+        | Kind::F32
+        | Kind::Bool
+        | Kind::Unit
+        | Kind::Rune
+        | Kind::String
+        | Kind::Bytes
+        | Kind::Bottom
+        | Kind::Utf8Error
+        | Kind::IoError
+        | Kind::RandomKey
+        | Kind::RandomSeedError
+        | Kind::EntropyError
+        | Kind::Duration
+        | Kind::Timestamp => true,
         Kind::Map(key, value) | Kind::Result(key, value) => {
             json_compatible(key) && json_compatible(value)
         }
@@ -370,6 +380,7 @@ fn json_compatible(kind: &Kind) -> bool {
         | Kind::Transition(item) => json_compatible(item),
         Kind::Tuple(items) => items.iter().all(json_compatible),
         Kind::Record(fields) => fields.iter().all(|(_, kind)| json_compatible(kind)),
-        _ => true,
+        // New resource and opaque types have no wire representation by default.
+        _ => false,
     }
 }

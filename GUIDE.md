@@ -1711,6 +1711,47 @@ tessera run examples/std-word-count-cli.tes --args --stdout \
   --fs-root=examples --read=day1.txt -- day1.txt </dev/null
 ```
 
+[`std-word-count-stream.tes`](examples/std-word-count-stream.tes) produces
+the same table with the same limits. It deliberately pulls one byte at a
+time to exercise boundaries inside Unicode scalars and words.
+`std.text.countUtf8Words` retains only the unfinished scalar, one
+bounded word, and the bounded frequency table. It lowercases each
+complete word with Unicode context; whitespace terminates that context.
+It reports malformed UTF-8 at the original byte offset and prints
+only after the input and limits have been checked.
+
+```sh
+tessera run examples/std-word-count-stream.tes --args --stdout \
+  --fs-root=examples --read=day1.txt -- day1.txt </dev/null
+```
+
+### Round-trip text with ordinary Tessera functions
+
+[`textFormats.tes`](examples/textFormats.tes) reads and writes the
+word-count report as JSON `[word, count]` pairs. The reader uses the
+`std.json` default limits and accepts any pair order. It rejects duplicate
+decoded keys and counts that are not signed 64-bit decimal integers.
+JSON syntax errors report a byte offset and path; a report schema error
+identifies the row and, when applicable, the key or count field.
+
+The same module reads and writes sentences such as `B is +17,-161 from A`.
+The coordinates require an ASCII sign. A name is a nonempty Unicode
+token with no ASCII space, tab, carriage return, or newline. The writer
+preserves the exact name spelling and writes the shortest signed decimal
+form (`-0` becomes `+0`). Parse errors name a field and give a zero-based
+Unicode scalar offset in the line.
+
+[`text-format-roundtrips.tes`](examples/text-format-roundtrips.tes)
+takes report byte arrays, sentence strings, and position records in that
+order. It returns the parsed values and canonical text for the first two
+inputs, and the result of printing and reading each position record:
+
+```sh
+tessera run examples/text-format-roundtrips.tes <<'EOF'
+[[[91,93]], ["B is +17,-161 from A"], [{"name":"β","dx":0,"dy":-1,"base":"A"}]]
+EOF
+```
+
 ### Bind an OS directory in a Rust host
 
 Construct `DirectoryProvider::new(root)` with a `std::fs::File` handle

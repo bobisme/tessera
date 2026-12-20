@@ -433,6 +433,31 @@ fn owned_file_stream_cleanup_on_cancellation_and_mapper_failure_preserves_primar
 }
 
 #[test]
+fn streaming_word_count_stops_at_the_byte_quota_and_releases_once() {
+    let source = "\
+use std.fs (streamFile)
+use std.text (countUtf8Words, WordLimitError)
+main(path) : String → Result (Result (Map String Int) WordLimitError) IOError ←
+  path → streamFile(1) → countUtf8Words((1, 64, 128))
+";
+    let (result, events, _) = run_script(source, Script::default());
+    let error = result.unwrap_err();
+    assert_eq!(error.operation.as_deref(), Some("unicodeWordFrequencies"));
+    assert!(error.message.contains("LimitExceeded"), "{error:?}");
+    assert_eq!(
+        events,
+        [
+            "outer:open",
+            "outer:read",
+            "outer:read",
+            "outer:complete",
+            "outer:join",
+            "outer:release",
+        ]
+    );
+}
+
+#[test]
 fn owned_file_stream_preserves_the_modeled_read_failure_and_cleanup() {
     let source = "\
 use std.fs as fs

@@ -1,0 +1,13 @@
+
+running 4 tests
+Position errors: 12/12 rejected fields match Rust and exact scalar/code fixtures; 2/2 invalid print values identify the offending field.
+Position sentences: 5/5 text-to-value and 5/5 value-to-text round trips match Rust.
+test malformed_position_sentences_point_to_a_field_and_unicode_scalar ... ok
+test relative_positions_roundtrip_against_rust_string_and_integer_parsing ... ok
+Word-count errors: 10/10 schema row/fields match the serde_json-based decoder; 4/4 rejected JSON cases match the pinned byte/path/code.
+test malformed_word_count_reports_keep_the_row_field_or_json_location ... ok
+Word-count reports: 10/10 decoded values and canonical prints match serde_json.
+test word_count_reports_roundtrip_against_serde_json ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+

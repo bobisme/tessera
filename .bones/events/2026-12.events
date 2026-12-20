@@ -2772,3 +2772,13 @@
 1797799485522839	tessera-i5b	itc:AQ		item.assign	bn-2xcb	{"action":"assign","agent":"tessera-i5b"}	blake3:JqVAslh02o1KT882ZedvsktJkQBIygg_0d0xMUsX8is
 1797799491648771	tessera-i5b	itc:AQ		item.move	bn-2xcb	{"reason":"Confirmed day1 1 2 3 4 proposal, new modeled fault hits, fresh mask reduction, retained verdicts, review requirement and no persisted fixtures.","state":"done"}	blake3:xkQGzNfNRmdovIbp2a6qTLrHnWzkdUjxuGxAQ2AKOSE
 1797799491654068	tessera-i5b	itc:AQ		item.move	bn-29nh	{"reason":"auto-completed: all children of bn-29nh are done","state":"done"}	blake3:65559jz0eai3FWzFAogWYrFknV2EQCA6p9zW2n1ODkA
+1797799539044943	tessera-i5b	itc:AQ		item.move	bn-9kt2	{"state":"doing"}	blake3:KJZwhvxk8xMzrq4eG1-7PCKaXctzri3op6WLDwqrZT0
+1797799539049039	tessera-i5b	itc:AQ		item.assign	bn-9kt2	{"action":"assign","agent":"tessera-i5b"}	blake3:FD3ar_E0_rrT40rnNQNuaaInsWpcZhx4OGKeZRy9Clw
+1797799592856433	tessera-i5b	itc:AQ		item.move	bn-2dwf	{"state":"doing"}	blake3:h8FWjWXhH-32Q0OvINVgPulA_1MpvLH26_eBGmfxbMg
+1797799592860846	tessera-i5b	itc:AQ		item.assign	bn-2dwf	{"action":"assign","agent":"tessera-i5b"}	blake3:4MtT5eOIr2rSfi0p-OY4-Q3A1uDsdw5Z9virzgjmg-Q
+1797799766477921	tessera-i5b	itc:AQ		item.move	bn-2dwf	{"reason":"Verified 39 gradients, rollback, incompatible checkpoints, complete validation and isolated generation. Pinned corpus CPU direct versus resumed step 2 produced matching output and byte-identical checkpoints. All 5 example tests including imported comparison passed on integrated runner.","state":"done"}	blake3:UwaFyRxL_XNyiSLc8-HsuNPczDtuIxas1nci3jL_pHY
+1797799780750286	tessera-i5b	itc:AQ		item.move	bn-9kt2	{"reason":"Verified one-byte stream parity with whole-file word count, bounded Unicode context, no-progress refusal, exact native keys, invalid offsets and broken output. Rechecked shared report writer with file CLI and cleanup tests.","state":"done"}	blake3:ThA2levxDmsB6vjiymsvP2A-yq-jHYH7P_Y1DUGA9Kc
+1797799788198763	tessera-i5b	itc:AQ		item.move	bn-2zna	{"state":"doing"}	blake3:5wB70evQkqeDNLR8ZiWMq5NTN0w0QYDeIzJOUyi6zgU
+1797799788206791	tessera-i5b	itc:AQ		item.assign	bn-2zna	{"action":"assign","agent":"tessera-i5b"}	blake3:PXGnXsJosM4mGmA6vbT9vHiVtlpOJlQvXNXtqBgtJbw
+1797799857542004	tessera-i5b	itc:AQ		item.move	bn-2zna	{"reason":"Combined both Unicode CLIs with the same Tessera report writer. Independent JSON and signed coordinate comparisons passed, including malformed field diagnostics. Draft case-2l5 checked; scope limited to tested fixtures.","state":"done"}	blake3:pg9f0Q7e_2-_vn8VfdOktxaG-Nr1NbUUhWLawv6AM7c
+1797799857549007	tessera-i5b	itc:AQ		item.move	bn-1j9x	{"reason":"auto-completed: all children of bn-1j9x are done","state":"done"}	blake3:WJ4GwS38QW4KXltLprlt4lA2MyiyiQMfS-lQ3VDU7eg

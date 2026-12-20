@@ -290,8 +290,9 @@ main() : () → Result (Seq Bytes) IOError ←
 }
 
 const WORD_COUNT: &str = "std-word-count-cli.tes";
+const WORD_STREAM: &str = "std-word-count-stream.tes";
 
-fn word_count_cases() -> [(String, Result<String, &'static str>); 7] {
+fn word_count_cases() -> [(String, Result<String, &'static str>); 9] {
     let word = "Β".repeat(64);
     let keys = (0..128).map(|i| format!("k{i}")).collect::<Vec<_>>();
     let mut sorted = keys.clone();
@@ -303,8 +304,8 @@ fn word_count_cases() -> [(String, Result<String, &'static str>); 7] {
     [
         ("Β β A".into(), Ok(r#"[["a",1],["β",2]]"#.into())),
         (
-            "B!\u{2003}A b! ΟΣ ΟΣΑ ΟΣ’".into(),
-            Ok(r#"[["a",1],["b!",2],["ος",1],["ος’",1],["οσα",1]]"#.into()),
+            "B!\u{2003}A b! ΟΣ ΟΣΑ ΟΣ’ ΟΣ’Α 😀".into(),
+            Ok(r#"[["a",1],["b!",2],["ος",1],["ος’",1],["οσα",1],["οσ’α",1],["😀",1]]"#.into()),
         ),
         ("".into(), Ok("[]".into())),
         (
@@ -312,6 +313,8 @@ fn word_count_cases() -> [(String, Result<String, &'static str>); 7] {
             Ok(serde_json::to_string(&[(word.to_lowercase(), 1)]).unwrap()),
         ),
         ("β".repeat(65), Err("WordTooLong()")),
+        ("İ".repeat(33), Err("WordTooLong()")),
+        (format!("AΣ{}", "\u{0300}".repeat(65)), Err("WordTooLong()")),
         (
             format!("{} k0", keys.join(" ")),
             Ok(serde_json::to_string(&counts).unwrap()),
@@ -322,7 +325,13 @@ fn word_count_cases() -> [(String, Result<String, &'static str>); 7] {
 
 #[test]
 fn word_count_virtual_handles_unicode_and_independent_limits() {
-    let linked = Project::load(example(WORD_COUNT)).unwrap().link().unwrap();
+    for program in [WORD_COUNT, WORD_STREAM] {
+        check_virtual_word_count(program);
+    }
+}
+
+fn check_virtual_word_count(program: &str) {
+    let linked = Project::load(example(program)).unwrap().link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
     let grants = EffectGrants::default().args().stdout().read("data");
     for (text, expected) in word_count_cases() {
@@ -360,21 +369,49 @@ fn word_count_virtual_handles_unicode_and_independent_limits() {
         .unwrap();
     assert_eq!(result, "⟨result: Err(Read(Denied))⟩");
     assert_eq!(world.stdout(), "");
+    for (text, offset) in [(&b"a\xf0\x90"[..], 1), (&b"valid prefix \xff"[..], 13)] {
+        let mut world = VirtualProvider::default()
+            .with_args(vec!["data".into()])
+            .with_file_bytes("data", text);
+        let (result, _) = plan
+            .run(
+                "",
+                false,
+                &mut EffectBindings::new(&mut world, &grants, &grants, &grants),
+            )
+            .unwrap();
+        assert_eq!(
+            result,
+            format!("⟨result: Err(Read(InvalidUtf8(byteOffset: {offset})))⟩")
+        );
+        assert!(world.stdout().is_empty());
+    }
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn word_count_host_matches_virtual_cases_and_propagates_io_errors() {
-    use std::{fs, io};
+    for program in [WORD_COUNT, WORD_STREAM] {
+        check_host_word_count(program);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn check_host_word_count(program: &str) {
+    use std::{ffi::OsStr, fs, io, os::unix::ffi::OsStrExt};
     let Some(root) = host_root() else { return };
-    let path = root.path().join("data");
+    let native = OsStr::from_bytes(b"data-\xff");
+    let path = root.path().join(native);
+    fs::write(root.path().join("data-�"), b"other").unwrap();
     let with_root = |grant: bool| {
-        let mut command = launch(WORD_COUNT);
+        let mut command = launch(program);
         command.arg(fs_root(root.path()));
         if grant {
-            command.arg("--read=data");
+            command.arg(OsStr::from_bytes(b"--read=data-\xff"));
+        } else {
+            command.arg("--read=data-�");
         }
-        command.args(["--", "data"]);
+        command.arg("--").arg(native);
         command
     };
     for (text, expected) in word_count_cases() {

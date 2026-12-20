@@ -56,13 +56,14 @@ main() : () → Result Unit CountError ←
 `counts` is pure. `main` needs arguments, an exact file read grant and
 stdout. Input `"Β β A"` produces counts of two for `β` and one for `a`.
 Invalid text fails before the program prints a table. A denied file must
-not be retried through another path. A future bounded streaming version
-reading one byte at a time must carry both incomplete UTF-8 and the
-unfinished word across chunks and report the original decoding offset. Case mapping
-with context must agree with the whole-text policy. Bound the table and
-maximum word length separately; streaming alone cannot bound distinct keys.
+not be retried through another path. The streaming version reads one
+byte at a time, carries incomplete UTF-8 and the unfinished word across
+chunks, and reports the original decoding offset. Default Unicode case
+mapping agrees with the whole-text policy because whitespace breaks the
+casing context. The table and maximum word length have separate bounds.
 
-The [whole-file CLI](../../examples/std-word-count-cli.tes) and the
+The [whole-file CLI](../../examples/std-word-count-cli.tes),
+[streaming CLI](../../examples/std-word-count-stream.tes), and
 [file-to-text CLI](../../examples/std-file-to-text.tes) are executable
 examples. Their [regressions](../../tests/file_cli.rs) compare virtual
 effects with CLI launches under exact read grants.

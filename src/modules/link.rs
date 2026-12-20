@@ -155,6 +155,19 @@ impl OrderedPlan<'_> {
         })
     }
 
+    /// Run a `Result` entry with explicit provider bindings, returning its
+    /// JSON-compatible success value and numerical warnings.
+    pub fn run_json_entry(
+        &self,
+        raw: &str,
+        bindings: &mut EffectBindings<'_>,
+    ) -> Result<(serde_json::Value, Vec<String>), ExecutionFailure> {
+        self.check_disclosure(false)?;
+        self.with_bindings(bindings, |bindings| {
+            self.scalar.run_json_entry(raw, Some(bindings))
+        })
+    }
+
     /// Traverse the typed source blocks directly, without the lowered schedule.
     pub fn reference(
         &self,

@@ -296,6 +296,19 @@ impl Program {
             .run_ordered(raw, false, None, false, true)
     }
 
+    /// Run a pure scalar entry returning `Result`, yielding its JSON-compatible
+    /// success value and numeric warnings without parsing the display output.
+    /// A returned `Err` is reported as a failed entry.
+    pub fn run_scalar_json_entry(
+        &self,
+        raw: &str,
+    ) -> Result<(serde_json::Value, Vec<String>), ExecutionFailure> {
+        self.scalars
+            .as_ref()
+            .ok_or("expected scalar signature")?
+            .run_json_entry(raw, None)
+    }
+
     pub fn run_with_failure(
         &self,
         xs: &[i64],

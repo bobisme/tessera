@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b-sub-gfl","case_id":"case-2l5","command_id":"batch-029ce1b9f8ef8de9fea96876e316e783.source-1","extract_text":true,"paths":["examples/textFormats.tes"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"textFormats.tes","verification_limits":[]}}

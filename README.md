@@ -4,7 +4,7 @@ Tessera is an experimental **array programming language for humans and AI agents
 
 **How fast can the clearest version run?** A program that sorts an entire array and takes three elements can keep just three candidates. Tessera can show you why that works, which assumptions it needs and, for supported programs, a machine-checked proof.
 
-**Today:** the Rust toolchain interprets array programs, compiles supported workloads for CPUs and NVIDIA GPUs, and offers synthesis and verification for selected parts of the language. The [batched Transformer](GPU.md#batched-training-on-tiny-shakespeare) already expresses the model and gradients in Tessera. A [Python driver](examples/batched.py) handles text, sampling and checkpoints.
+**Today:** the Rust toolchain interprets array programs, compiles supported workloads for CPUs and NVIDIA GPUs, and offers synthesis and verification for selected parts of the language. The batched Transformer has an [offline CPU example](GPU.md#offline-cpu-training-on-tiny-shakespeare) for training, validation, generation and resume, and a [Python driver](examples/batched.py) for CUDA runs.
 
 **Direction:** a general-purpose array language in which you can write that driver too, inspect its effects and reproduce failures in a simulated environment. [Modules, packages and unified specifications](#where-tessera-is-going) come first.
 

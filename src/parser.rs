@@ -1228,7 +1228,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let bound = if name == "takeUpTo" {
+        let bound = if matches!(name, "takeUpTo" | "unicodeWordFrequencies") {
             let bound = self.pipeline()?;
             Some(self.scalar_value(bound, &span)?.slot(span.line)?)
         } else {
@@ -1269,7 +1269,11 @@ impl<'a> Parser<'a> {
                 StreamOp::Map(region)
             }
         } else if let Some(bound) = bound {
-            StreamOp::Take(bound)
+            if name == "takeUpTo" {
+                StreamOp::Take(bound)
+            } else {
+                StreamOp::WordFrequencies(bound)
+            }
         } else if name == "cancelStream" {
             StreamOp::Cancel
         } else {

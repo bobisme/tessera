@@ -358,7 +358,9 @@ impl Analysis<'_> {
                     ("mapStream", [callback, upstream]) => {
                         return Value::stream(Some(upstream.clone()), Some(callback.clone()));
                     }
-                    ("takeUpTo", [_, producer]) => self.pull(producer.clone(), at, None),
+                    ("takeUpTo" | "unicodeWordFrequencies", [_, producer]) => {
+                        self.pull(producer.clone(), at, None)
+                    }
                     _ => {}
                 }
                 let callback_arity = match name.as_str() {
