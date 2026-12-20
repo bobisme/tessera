@@ -18,7 +18,7 @@ pub struct PublicPropertySource {
 
 impl PublicPropertySource {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
-        let suite = Project::public_tests(path.as_ref())?;
+        let suite = Project::discover_tests(path)?;
         let project = &suite.project;
         let identity = SourceIdentity {
             edition: project.workspace.packages[&project.workspace.root]

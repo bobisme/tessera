@@ -88,6 +88,18 @@ pub struct Reference {
     pub target: Target,
 }
 
+pub(super) struct ReferenceError {
+    pub line: usize,
+    pub private: bool,
+    message: String,
+}
+
+impl From<ReferenceError> for String {
+    fn from(error: ReferenceError) -> Self {
+        error.message
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Project {
     #[serde(skip)]
@@ -398,18 +410,6 @@ impl Project {
         path: &Path,
         overlays: BTreeMap<PathBuf, String>,
     ) -> Result<NativeSuite, String> {
-        Self::test_suite(path, overlays, false)
-    }
-
-    pub(crate) fn public_tests(path: &Path) -> Result<NativeSuite, String> {
-        Self::test_suite(path, BTreeMap::new(), true)
-    }
-
-    fn test_suite(
-        path: &Path,
-        overlays: BTreeMap<PathBuf, String>,
-        keep_sources: bool,
-    ) -> Result<NativeSuite, String> {
         let workspace = Workspace::discover_for_tests(path)?;
         let root = workspace.root.clone();
         let package = &workspace.packages[&root];
@@ -440,7 +440,7 @@ impl Project {
             workspace,
             files: BTreeMap::new(),
             overlays,
-            loaded_sources: keep_sources.then(BTreeMap::new),
+            loaded_sources: None,
         };
         let mut selected = BTreeMap::new();
         let mut seen = BTreeSet::new();
@@ -535,12 +535,10 @@ impl Project {
             index += 1;
         }
         let mut sources = self
-            .loaded_sources
-            .as_ref()
-            .expect("public property suite records the sources it loads")
+            .files
             .iter()
-            .map(|(path, text)| {
-                let root = &self.files[path].package_root;
+            .map(|(path, resolved)| {
+                let root = &resolved.package_root;
                 let package = &self.workspace.packages[root];
                 (
                     ids.get(root).copied().unwrap_or(roots.len()), // embedded std
@@ -548,7 +546,7 @@ impl Project {
                     &package.version,
                     &package.edition,
                     path.strip_prefix(root).unwrap_or(path),
-                    blake3::hash(text.as_bytes()),
+                    resolved.snapshot,
                 )
             })
             .collect::<Vec<_>>();
@@ -591,49 +589,93 @@ impl Project {
         crate::names::test_references(body)
             .iter()
             .filter_map(|path| self.resolve_reference(&self.files[file], path).transpose())
-            .collect()
+            .collect::<Result<_, _>>()
+            .map_err(Into::into)
     }
 
     pub(super) fn resolve_reference(
         &self,
         resolved: &Resolved,
         path: &[Fragment],
-    ) -> Result<Option<Reference>, String> {
+    ) -> Result<Option<Reference>, ReferenceError> {
         let file = &resolved.module.file;
+        let error = |at: &Fragment, private, why| ReferenceError {
+            line: at.line + 1,
+            private,
+            message: format!("{}: {why}", location(file, at)),
+        };
         let mut site = path[0].clone();
         let Some(binding) = resolved.bindings.get(&site.text) else {
             if crate::names::builtin(&site.text) {
                 return Ok(None);
             }
-            return Err(format!(
-                "{}: unknown name '{}'",
-                location(file, &site),
-                site.text
-            ));
+            return Err(error(&site, false, format!("unknown name '{}'", site.text)));
         };
         let mut target = &binding.target;
         for part in &path[1..] {
             if target.definition.is_some() {
                 break; // field projection
             }
-            target = self.files[&target.module]
+            let owner = &self.files[&target.module];
+            target = owner
                 .exported(&part.text)
-                .map_err(|e| format!("{}: {e}", location(file, part)))?;
+                .map_err(|e| error(part, owner.bindings.contains_key(&part.text), e))?;
             site.end = part.end;
             site.text.push('.');
             site.text.push_str(&part.text);
         }
         if target.definition.is_none() {
-            return Err(format!(
-                "{}: expected member of namespace '{}'",
-                location(file, &site),
-                site.text
+            return Err(error(
+                &site,
+                false,
+                format!("expected member of namespace '{}'", site.text),
             ));
         }
         Ok(Some(Reference {
             site,
             target: target.clone(),
         }))
+    }
+
+    /// Resolve a virtual doc consumer using the already-resolved entry and
+    /// embedded std only. The example cannot trigger package discovery or reads.
+    pub(super) fn doc_consumer(&mut self, module: Module) -> Result<Resolved, usize> {
+        let mut consumer = Resolved {
+            snapshot: blake3::hash(b""),
+            package_root: self.workspace.root.clone(),
+            wildcards: vec![],
+            confusables: vec![],
+            contracts: BTreeMap::new(),
+            module,
+            bindings: BTreeMap::new(),
+            references: BTreeMap::new(),
+            effects: BTreeMap::new(),
+            warnings: vec![],
+        };
+        for index in 0..consumer.module.imports.len() {
+            let import = &consumer.module.imports[index];
+            let line = import.path[0].line + 1;
+            let entries = match import.path[0].text.as_str() {
+                "package" => self.select_from(&self.workspace.entry, import),
+                "std" => {
+                    let std = stdlib::root();
+                    self.workspace
+                        .packages
+                        .entry(std.to_owned())
+                        .or_insert_with(stdlib::package);
+                    self.package_import(std, import, &mut vec![])
+                }
+                _ => return Err(line),
+            }
+            .map_err(|_| line)?;
+            for (site, binding) in entries.entries {
+                if PRELUDE.contains(&site.text.as_str()) {
+                    return Err(line);
+                }
+                consumer.bind(&site, false, binding).map_err(|_| line)?;
+            }
+        }
+        Ok(consumer)
     }
 
     fn visit(
@@ -889,12 +931,17 @@ impl Project {
         import: &Import,
         stack: &mut Vec<PathBuf>,
     ) -> Result<SelectionResult, String> {
-        let mut current = self.workspace.packages[root]
+        let current = self.workspace.packages[root]
             .library
             .clone()
             .ok_or("missing dependency library")?;
         self.visit(root, &current, false, stack)?;
+        self.select_from(&current, import)
+    }
+
+    fn select_from(&self, entry: &Path, import: &Import) -> Result<SelectionResult, String> {
         // Crossing a package boundary exposes only explicitly re-exported namespaces.
+        let mut current = entry.to_owned();
         let mut upstream = vec![];
         for part in &import.path[1..] {
             let source = &self.files[&current];

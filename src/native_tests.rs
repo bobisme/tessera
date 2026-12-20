@@ -1,14 +1,15 @@
 use std::process::ExitCode;
 use tessera::{
-    modules::{Project, TestCaseId, TestDeclarationId, TestRowId},
+    modules::{Project, TestCaseId, TestDeclarationId, TestRowId, doc_tests::ResultKind},
     testing::Status,
 };
 
-pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --spec [PATH] [--only NAME] [--json]";
+pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --doc [PATH] [--json]";
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let (mut list, mut json, mut path, mut seed) = (false, false, None, None);
     let mut spec = false;
+    let mut doc = false;
     let mut only = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -16,6 +17,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             "--list" if !list => list = true,
             "--json" if !json => json = true,
             "--spec" if !spec => spec = true,
+            "--doc" if !doc => doc = true,
             "--only" if only.is_none() => {
                 only = Some(
                     args.next()
@@ -39,6 +41,12 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         }
     }
     let path = path.unwrap_or(".");
+    if doc {
+        if spec || list || seed.is_some() || only.is_some() {
+            return Err(format!("usage: {USAGE}"));
+        }
+        return run_docs(path, json);
+    }
     if spec {
         if list || seed.is_some() {
             return Err(format!("usage: {USAGE}"));
@@ -92,6 +100,54 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         );
     }
     Ok(if report.failed == 0 && report.inconclusive == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn run_docs(path: &str, json: bool) -> Result<ExitCode, String> {
+    let report = Project::interface(path)
+        .map_err(|_| "cannot resolve the interface for documentation tests; run tessera modules PATH for details")?
+        .test_docs();
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
+        );
+    } else {
+        for case in &report.cases {
+            let location = format!("{:?}:{}", case.fence.module, case.line);
+            match case.result {
+                ResultKind::Illustration => println!("SKIP {location} (illustration)"),
+                ResultKind::Passed => println!("PASS {location}"),
+                ResultKind::ExpectedDiagnostic { diagnostic } => {
+                    println!("PASS {location} (expected {diagnostic:?})");
+                }
+                ResultKind::UnexpectedDiagnostic {
+                    diagnostic,
+                    expected,
+                } => {
+                    print!("FAIL {location} ({diagnostic:?}");
+                    if let Some(expected) = expected {
+                        print!("; expected {expected:?}");
+                    }
+                    println!(")");
+                }
+                ResultKind::UnexpectedPass { expected } => {
+                    println!("FAIL {location} (compiled; expected {expected:?})");
+                }
+                ResultKind::ExecutionFailed { reason } => {
+                    println!("FAIL {location} ({reason})");
+                }
+            }
+        }
+        println!(
+            "docs: {} passed; {} failed; {} illustrations",
+            report.passed, report.failed, report.illustrations
+        );
+    }
+    Ok(if report.failed == 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

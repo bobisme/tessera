@@ -878,6 +878,40 @@ implication, compare arbitrary bodies, check exhaustive matches or compare
 serialized formats. An empty `changes` array gives no behavioral guarantee.
 Exit status records whether the review ran successfully.
 
+### Test public documentation examples
+
+`tessera test --doc [PATH] [--json]` runs `tes` fences in `##` documentation
+on the selected public interface. A package path selects its library. Each
+defining fence runs once, even when several aliases expose it.
+
+````tessera
+## Add the numbers in a supplied batch.
+## ```tes
+## use package (total as addBatch)
+## test "add a batch"
+##   fixture ← [2, 4]
+##   assert addBatch(fixture) = 6
+## ```
+pub total(xs) ← sum xs
+````
+
+Each fence runs as an isolated external consumer. Import `package` for the
+selected module's public interface or `std` for standard modules. Include
+one named native test with an assertion. Supply in-memory fixture values to
+pure APIs. Host access is denied; simulated host providers are unavailable.
+
+Mark fragments `tes illustration` to skip them. Use `tes compile-fail CLASS`
+to require a diagnostic: `syntax` for parsing, `import` for a failed `use`,
+`name` for an unknown binding, `private` for a private namespace member,
+`capability` for a host operation or `compile` for a lowering error in the
+example. A different class or an unexpected pass fails the suite. Use
+`expectFailure` for checked runtime failures.
+
+Reports give outcomes, diagnostic classes and original lines while withholding
+labels, source text, runtime values and raw diagnostics. JSON includes a
+snapshot of loaded sources, entry and runner environment. Rerun after edits;
+`tessera reference` renders documentation without running examples.
+
 ## Inspect possible effects
 
 `tessera effects PATH [--json]` lists effects of definitions in the entry

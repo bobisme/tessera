@@ -320,6 +320,23 @@ enum Outcome {
 }
 
 impl Program {
+    /// Documentation reports carry only a failure category and source line.
+    /// Native assertion details can include actual and expected values.
+    pub(crate) fn run_doc(&self) -> Result<(), (usize, &'static str)> {
+        self.run(vec![Value::Vector(Vec::new())])
+            .map(|_| ())
+            .map_err(|failure| {
+                let kind = if failure.exhausted {
+                    "budget"
+                } else if failure.execution.is_some() {
+                    "checked_failure"
+                } else {
+                    "assertion"
+                };
+                (failure.line, kind)
+            })
+    }
+
     fn run(&self, mut values: Vec<Value>) -> Result<Outcome, RunFailure> {
         let mut remaining = CASE_FUEL;
         for (index, step) in self.steps.iter().enumerate() {

@@ -3,6 +3,7 @@
 pub mod api_diff;
 mod contracts;
 pub use contracts::{ContractBinding, ContractReference};
+pub mod doc_tests;
 mod edit;
 mod effects;
 mod git;
