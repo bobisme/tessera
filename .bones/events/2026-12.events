@@ -2841,3 +2841,18 @@
 1797804692883180	tessera-dni	itc:AQ		item.move	bn-1s1	{"state":"doing"}	blake3:Sb5w_kI5G8qzTHUp8ju-1MJyIYQvz0AKivLocCvlBoM
 1797804692896537	tessera-dni	itc:AQ		item.assign	bn-1s1	{"action":"assign","agent":"tessera-dni"}	blake3:V9G1zqRyDWl267BKsLwyomi3U86ApJSewl_Iath8AFg
 1797804925249417	tessera-dni	itc:AQ		item.move	bn-1s1	{"reason":"Verified anchored replay for incomplete layers, including 4096 readings. Same-edge-count control raises depth from six to seven. Lean lemmas, 75 targeted release tests, Clippy and example passed.","state":"done"}	blake3:wMBGqTsoVbAIqxLB8ckKY4TbM6bnZ0hpXRjBZN6rYio
+1797732281274747	tessera-jce	itc:AQ		item.move	bn-3dtr	{"state":"done"}	blake3:xp42XVccGTa3bDVDZimhfAjJ-eUjtEaU1rI0tieKSFo
+1797732281293500	tessera-jce	itc:AQ		item.move	bn-z40a	{"state":"doing"}	blake3:0ZGcV8ppBOKTZqXMAacergnnOPUf2SFiJ6hfB-297Pg
+1797732281298106	tessera-jce	itc:AQ		item.assign	bn-z40a	{"action":"assign","agent":"tessera-jce"}	blake3:z3JCKARecPLs1CP-60AWYsGQhfCZ85XqM9T-uidWZYI
+1797732357537357	tessera-jce	itc:AQ		item.comment	bn-z40a	{"body":"Lenses shipped in 2fe30b7 (jce-editor workspace). tessera.showTest returns the case identity; running is split into a follow-up blocked on bn-bkw6."}	blake3:5s0oa_dzPIhOuaI-psrjDuzjvwLbb5nDirgdTQby4II
+1797732357567543	tessera-jce	itc:AQ		item.move	bn-z40a	{"state":"done"}	blake3:cCiGv3PQab-otytm0fr_zPq8nUxcGmY4v9hCWIRGMdw
+1797732358837579	tessera-jce	itc:AQ		item.create	bn-335a	{"description":"When the native runner (bn-bkw6) lands, make tessera.showTest run the selected case (or declaration) against open buffers and publish pass/fail with expected and actual values at the row.","kind":"task","labels":["editor"],"parent":"bn-1j31","size":"s","title":"Run native tests from their code lenses and show results inline"}	blake3:5cS5VjDuZXf-ecd5wGq0Tekbwob4TzzChhvl2Uzocqw
+1797732358879840	tessera-jce	itc:AQ		item.link	bn-335a	{"link_type":"blocks","target":"bn-bkw6"}	blake3:k12E2NxSkTK2SPBVz68T8odmO3rr1WCjVBvypr0e22M
+1797732358900624	tessera-jce	itc:AQ		item.move	bn-3srh	{"state":"doing"}	blake3:NJFKXNeiaWdf2D1ez1b6JosPP-di_RJy1OEMqJbAX-o
+1797732358907158	tessera-jce	itc:AQ		item.assign	bn-3srh	{"action":"assign","agent":"tessera-jce"}	blake3:0X7WL3cflHxASHAX3lU9hWeVLTVSujEXxS8hfWpgfoc
+1797732676441682	tessera-jce	itc:AQ		item.comment	bn-2a1l	{"body":"Measured before rewriting (656bc78): on all 52 repo .tes files the shared tree parses, the token resolver and the tree declare identical parameters and bindings. The other 38 files use syntax the tree does not model yet (and imports, types, tests and match arms are opaque Declaration tokens in the tree), so a rewrite now would lose coverage without fixing a case. Added names::tree_agreement as a regression test. Revisit when the tree models match arms and declarations."}	blake3:HqEviqiVIyU-RodyIF-qOmPPpbbIBM16nRueTQ-2eQU
+1797732676460793	tessera-jce	itc:AQ		item.update	bn-2a1l	{"field":"urgency","value":"punt"}	blake3:smp8kAo3IX5gsxSQBBamc8f1mVtMlTllm7bvpfRTRvY
+1797732676480747	tessera-jce	itc:AQ		item.move	bn-3srh	{"state":"done"}	blake3:gAQw-0KV2SAGaKKxzOhHDw_DA510Qg82-ex43Iw589o
+1797737205994827	tessera-i5b	itc:AQ		item.move	bn-335a	{"state":"doing"}	blake3:5FmNwy2m59PFSR0H66lDptT95z9qKPjjcPuQLASKue0
+1797737206010823	tessera-i5b	itc:AQ		item.assign	bn-335a	{"action":"assign","agent":"tessera-i5b"}	blake3:Ss1A1-td_d9GIdnhdLYDEZt2fVDASQbW1QEVcpBCIs0
+1797737352884060	tessera-i5b	itc:AQ		item.move	bn-335a	{"reason":"Validated open package and external suite overlays, selected rows and declarations, stale versions and unsupported properties; confirmed inline failure details in headless Neovim.","state":"done"}	blake3:RIliBxsrXYCMfhgvfqUpshE_Uc7O1z0KgWI34xkGKAg
