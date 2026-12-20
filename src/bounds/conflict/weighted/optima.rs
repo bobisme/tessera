@@ -4,7 +4,7 @@ use std::{cmp::Reverse, collections::BinaryHeap, ops::RangeInclusive};
 mod interview;
 pub use interview::{
     AlternatingInterview, Boundary, CutChallenge, CutFormula, DecisionBlock, Interview,
-    LayerInterview, QuestionBook, QuestionTree, Replay, Separator,
+    LayerInterview, QuestionBook, QuestionTree, Replay, Separator, WidthInterview,
 };
 
 /// Indices in the allowance list or output array, respectively.

@@ -393,6 +393,91 @@ theorem alternating_lower {S : Type} {step : S → S → S → Prop} {done : S �
     have := delayed_limit cap proof
     omega
 
+-- On a pure cut, all readings in both adjacent layers are necessary.
+-- Split questions use distinct layers, so at most one per neighboring
+-- layer can pay this obligation. The rest must occur on unary steps.
+theorem charge_repeats {α : Type} (layer : α → Nat) (neighbors : List Nat)
+    (needed splits unary : List α) (distinct : needed.Nodup)
+    (once : (splits.map layer).Nodup)
+    (adjacent : ∀ i ∈ needed, layer i ∈ neighbors)
+    (asked : needed ⊆ splits ++ unary) :
+    needed.length - neighbors.length ≤ unary.length := by
+  let near := fun i => decide (layer i ∈ neighbors)
+  have sub : needed ⊆ splits.filter near ++ unary := by
+    intro i h
+    rcases List.mem_append.mp (asked h) with l | r
+    · exact List.mem_append.mpr (.inl (List.mem_filter.mpr ⟨l, by simpa [near] using adjacent i h⟩))
+    · exact List.mem_append.mpr (.inr r)
+  have nd : ((splits.filter near).map layer).Nodup :=
+    ((List.filter_sublist (p := near) (l := splits)).map layer).nodup once
+  have used : ((splits.filter near).map layer).length ≤ neighbors.length := by
+    apply nd.length_le_of_subset
+    intro j hj
+    obtain ⟨i,h,rfl⟩ := List.mem_map.mp hj
+    simpa [near] using (List.mem_filter.mp h).2
+  have bound := distinct.length_le_of_subset sub
+  simp only [List.length_append] at bound
+  simp only [List.length_map] at used
+  omega
+
+-- Project an interview onto the cuts. A question either separates
+-- two intervals of cuts, or leaves only one nonempty branch. Each
+-- terminal cost must be covered by unary questions along its path.
+inductive CutProjection : List Nat → Nat → Nat → Prop
+  | leaf {c d u} : c ≤ u → CutProjection [c] d u
+  | unary {cs d u} : CutProjection cs d (u+1) → CutProjection cs (d+1) u
+  | split {cs ds d u} : CutProjection cs d u → CutProjection ds d u →
+      CutProjection (cs ++ ds) (d+1) u
+
+def pack : List Nat → Nat → Nat
+  | [], x => x
+  | c :: cs, x =>
+    let size := 2^c
+    pack cs (((x + size - 1) / size + 1) * size)
+
+theorem pack_append (cs ds : List Nat) (x : Nat) :
+    pack (cs ++ ds) x = pack ds (pack cs x) := by
+  induction cs generalizing x with
+  | nil => rfl
+  | cons c cs ih => simp only [List.cons_append, pack]; apply ih
+
+-- Starting no later than an aligned interval of height d+u, greedy
+-- packing finishes no later than its end, for any legal projection.
+theorem pack_fits {cs d u} (tree : CutProjection cs d u) (x k : Nat)
+    (start : x ≤ k * 2^(d+u)) : pack cs x ≤ (k+1) * 2^(d+u) := by
+  induction tree generalizing x k with
+  | @leaf c d u h =>
+    have size : 0 < 2^c := Nat.pow_pos (by decide)
+    obtain ⟨m,hm⟩ : ∃ m, 2^(d+u) = m * 2^c :=
+      ⟨2^(d+u-c), by rw [← Nat.pow_add, Nat.sub_add_cancel (by omega)]⟩
+    rw [hm, ← Nat.mul_assoc] at start ⊢
+    have pos : 0 < m := Nat.pos_of_ne_zero (by
+      intro z
+      rw [z, Nat.zero_mul] at hm
+      have positive : 0 < 2^(d+u) := Nat.pow_pos (by decide)
+      omega)
+    simp only [pack]
+    apply Nat.mul_le_mul_right
+    have bound : (x + 2^c - 1) / 2^c < k*m+1 := by
+      rw [Nat.div_lt_iff_lt_mul size, Nat.add_mul, Nat.one_mul]
+      omega
+    rw [Nat.add_mul, Nat.one_mul]
+    omega
+  | @unary cs d u _ ih =>
+    rw [Nat.succ_add, ← Nat.add_succ] at start ⊢
+    exact ih x k start
+  | @split cs ds d u _ _ l r =>
+    rw [Nat.succ_add, Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_right_comm k] at start
+    rw [pack_append, Nat.succ_add, Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_right_comm (k+1)]
+    rw [show (k+1)*2 = k*2+1+1 by omega]
+    exact r _ _ (l _ _ start)
+
+theorem ordered_capacity {cs d} (tree : CutProjection cs d 0) :
+    pack cs 0 ≤ 2^d := by
+  simpa using pack_fits tree 0 0 (Nat.zero_le _)
+
+#print axioms charge_repeats
+#print axioms ordered_capacity
 #print axioms alternating_budget
 #print axioms alternating_lower
 #print axioms intact_layers

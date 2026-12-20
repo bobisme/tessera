@@ -2833,3 +2833,7 @@
 1797802904964129	tessera-dni	itc:AQ		item.move	bn-9u6	{"state":"doing"}	blake3:r-rnAlAUXrTcPd5sI5eselpVTMxYA1Vf__uTT6DFB-s
 1797802904977263	tessera-dni	itc:AQ		item.assign	bn-9u6	{"action":"assign","agent":"tessera-dni"}	blake3:Ch0f0pNyb-4ioKydVvCO1GYhBjjkkaRhSzQFDoEylJ0
 1797803171815923	tessera-dni	itc:AQ		item.move	bn-9u6	{"reason":"Derived the alternating-width law, implemented replay and recognition beyond 64 components, and checked the abstract bounds in Lean. Replayed a worst case of 18 questions on 14,336 readings.","state":"done"}	blake3:D_TanxkgLAlyoFsfW8_0KvFcb2ERaozFmq34b93Cbrw
+1797803463008777	tessera-dni	itc:AQ		item.create	bn-3n4	{"kind":"task","title":"Compile exact arbitrary-width layered interviews using alphabetic minimax codes and a pure-cut lower bound"}	blake3:pisSIJ8aLDGciYf_IbMDEa7ibHo36lRHYkqJjcbkM_8
+1797803474614436	tessera-dni	itc:AQ		item.move	bn-3n4	{"state":"doing"}	blake3:uD17PA2lG01Wh9sdimpDi6RBD303Fuom-lEVKAK221U
+1797803474628074	tessera-dni	itc:AQ		item.assign	bn-3n4	{"action":"assign","agent":"tessera-dni"}	blake3:mgnEt6AWlIFM3Y8p8_wa7atI4cNafQGr-K81RqQxE6Y
+1797803800383554	tessera-dni	itc:AQ		item.move	bn-3n4	{"reason":"Compiled ordered minimax strategies for arbitrary complete layers. Lean checked charging and packing lemmas. All 247 small layouts, 32 interval optimizer comparisons and a 254-bit cost case passed; 71 targeted release tests plus mutation unit test.","state":"done"}	blake3:d23yDwnl7UZ9a_IDq1SjuqFhQT0BQiYnAX7SQz3awZ0

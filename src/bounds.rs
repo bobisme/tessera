@@ -5,7 +5,7 @@ mod conflict;
 pub use conflict::{
     Allowance, AlternatingInterview, Boundary, Choice, Conflict, CutChallenge, CutFormula,
     DecisionBlock, Interview, LayerInterview, Limit, Optima, QuestionBook, QuestionTree, Repair,
-    Replay, Separator, WeightedRepair,
+    Replay, Separator, WeightedRepair, WidthInterview,
 };
 mod scan;
 pub use scan::{BoundsPlan, Strategy, scan};

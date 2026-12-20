@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod book;
 pub use book::{
     AlternatingInterview, Boundary, CutChallenge, CutFormula, LayerInterview, QuestionBook,
-    QuestionTree, Replay, Separator,
+    QuestionTree, Replay, Separator, WidthInterview,
 };
 
 #[derive(Debug, Clone)]

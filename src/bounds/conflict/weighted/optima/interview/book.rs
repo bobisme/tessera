@@ -5,8 +5,10 @@ use std::collections::BTreeSet;
 mod alternating;
 mod branching;
 pub use alternating::AlternatingInterview;
+mod widths;
 pub use branching::{Boundary, CutChallenge, CutFormula, LayerInterview, QuestionTree, Separator};
 use branching::{Mode, Order};
+pub use widths::WidthInterview;
 
 /// Fractions of possible cut positions sent to the first child.
 #[derive(Default, Debug, Clone)]

@@ -63,6 +63,8 @@ replay all schedules for the 247 connected layer layouts of size 2 through 8.
 
 ## A closed form for alternating widths
 
+For arbitrary widths, see [Optimal questions for uneven layers](width-questions.md).
+
 When the layer widths repeat `a, b, a, b, …` (including `a = b`), the
 complete order admits a direct strategy beyond the 64-component table.
 For `n ≥ 2` layers, let `w = a + b` and `r = floor(log₂ n) − 1`.

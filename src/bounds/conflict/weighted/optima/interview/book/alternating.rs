@@ -6,8 +6,10 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlternatingInterview {
     // (output index, actual low endpoint) for each movable component.
-    layers: Vec<Vec<(usize, i64)>>,
+    layers: Layers,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Layers(pub(super) Vec<Vec<(usize, i64)>>);
 
 impl QuestionBook {
     /// Complete layers with constant adjacent width sums, including chains.
@@ -17,6 +19,14 @@ impl QuestionBook {
         set: &Optima<'_>,
         block: usize,
     ) -> Result<Option<AlternatingInterview>, String> {
+        Ok(Layers::extract(set, block)?
+            .filter(|l| l.0.windows(3).all(|w| w[0].len() == w[2].len()))
+            .map(|layers| AlternatingInterview { layers }))
+    }
+}
+
+impl Layers {
+    pub(super) fn extract(set: &Optima<'_>, block: usize) -> Result<Option<Self>, String> {
         let blocks = set.blocks();
         let info = &blocks.get(block).ok_or("unknown decision block")?.info;
         let mut o = Orders::new(set);
@@ -48,9 +58,6 @@ impl QuestionBook {
             ready.sort_unstable();
             let current = std::mem::take(&mut ready);
             let k = layers.len();
-            if k >= 2 && current.len() != layers[k - 2].len() {
-                return Ok(None);
-            }
             let mut layer = Vec::with_capacity(current.len());
             for &v in &current {
                 layer.push((
@@ -80,23 +87,20 @@ impl QuestionBook {
             seen += current.len();
             layers.push(layer);
         }
-        Ok(
-            (seen == vertices.len() && layers.len() >= 2)
-                .then_some(AlternatingInterview { layers }),
-        )
+        Ok((seen == vertices.len() && layers.len() >= 2).then_some(Self(layers)))
     }
 }
 
 impl AlternatingInterview {
     pub fn layer_count(&self) -> usize {
-        self.layers.len()
+        self.layers.0.len()
     }
     /// Minimum adaptive answers before committing to a single-flip witness.
     pub fn rounds(&self) -> usize {
         self.layer_count().ilog2() as usize - 1
     }
     pub fn depth(&self) -> usize {
-        self.layers[0].len() + self.layers[1].len() + self.rounds()
+        self.layers.0[0].len() + self.layers.0[1].len() + self.rounds()
     }
 
     pub fn verify(&self, set: &Optima<'_>, block: usize) -> Result<(), String> {
@@ -109,6 +113,16 @@ impl AlternatingInterview {
     /// Replay actual answers. Representatives are monotone after each
     /// reading is normalized relative to its own low endpoint.
     pub fn next(&self, answers: &[i64]) -> Result<Option<(usize, [i64; 2])>, String> {
+        self.layers.replay(answers, |l, r| l + (r - l) / 2)
+    }
+}
+
+impl Layers {
+    pub(super) fn replay(
+        &self,
+        answers: &[i64],
+        mut pivot: impl FnMut(usize, usize) -> usize,
+    ) -> Result<Option<(usize, [i64; 2])>, String> {
         let mut given = answers.iter();
         let mut ask = |low: i64| -> Result<Option<bool>, String> {
             match given.next() {
@@ -117,10 +131,10 @@ impl AlternatingInterview {
                 _ => Err("answer outside binary window".into()),
             }
         };
-        let (mut l, mut r) = (0, self.layers.len());
+        let (mut l, mut r) = (0, self.0.len());
         while l < r {
-            let mid = l + (r - l) / 2;
-            let (i, low) = self.layers[mid][0];
+            let mid = pivot(l, r);
+            let (i, low) = self.0[mid][0];
             match ask(low)? {
                 None => return Ok(Some((i, [low, low + 1]))),
                 Some(true) => r = mid,
@@ -130,7 +144,7 @@ impl AlternatingInterview {
         // If any member of the last low-representative layer is high,
         // every member of the next layer is already fixed high.
         let mut forced = false;
-        for layer in &self.layers[l.saturating_sub(1)..(l + 1).min(self.layer_count())] {
+        for layer in &self.0[l.saturating_sub(1)..(l + 1).min(self.0.len())] {
             if forced {
                 break;
             }

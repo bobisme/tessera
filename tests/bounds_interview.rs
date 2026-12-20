@@ -601,6 +601,21 @@ fn delayed_bounds_match_explicit_schedules() {
                 .unwrap();
             let plan = book.layered(&set, 0, 1000).unwrap().unwrap();
             plan.verify(&set, 0).unwrap();
+            let ordered = book.by_width(&set, 0).unwrap().unwrap();
+            ordered.verify(&set, 0).unwrap();
+            assert_eq!(ordered.depth(), plan.depth(), "{n} {cuts}");
+            let mut transcripts = std::collections::BTreeSet::new();
+            let mut longest = 0;
+            for x in &rows {
+                let mut answers = vec![];
+                while let Some((i, v)) = ordered.next(&answers).unwrap() {
+                    assert_eq!(v, [-4, -3]);
+                    answers.push(v[(x >> i) & 1]);
+                }
+                longest = longest.max(answers.len());
+                assert!(transcripts.insert(answers));
+            }
+            assert_eq!(longest, ordered.depth());
             let mut widths = vec![0; level(n - 1) as usize + 1];
             for i in 0..n {
                 widths[level(i) as usize] += 1;
@@ -647,6 +662,93 @@ fn delayed_bounds_match_explicit_schedules() {
             }
         }
     }
+}
+
+#[test]
+fn width_tree_matches_all_interval_splits() {
+    let mut seed = 19u32;
+    for n in 2..=33 {
+        let mut widths = vec![];
+        let mut edges = vec![];
+        let (mut start, mut end) = (0, 0);
+        for _ in 0..n {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let w = 1 + (seed >> 28) as usize;
+            widths.push(w);
+            for i in start..end {
+                for j in end..end + w {
+                    edges.push((i, j));
+                }
+            }
+            (start, end) = (end, end + w);
+        }
+        let p = binary(end, &edges);
+        let set = p
+            .weighted_repair(&[0], &[])
+            .unwrap()
+            .optima(&p, &[0], &[])
+            .unwrap()
+            .unwrap();
+        let plan = QuestionBook::default().by_width(&set, 0).unwrap().unwrap();
+        let mut dp = vec![vec![0; n + 1]; n + 1];
+        for i in 0..=n {
+            dp[i][i] = widths[i.saturating_sub(1)..(i + 1).min(n)]
+                .iter()
+                .map(|w| w - 1)
+                .sum::<usize>();
+        }
+        for size in 1..=n {
+            for i in 0..=n - size {
+                let j = i + size;
+                dp[i][j] = 1 + (i..j).map(|k| dp[i][k].max(dp[k + 1][j])).min().unwrap();
+            }
+        }
+        assert_eq!(plan.depth(), dp[0][n], "{widths:?}");
+    }
+}
+
+#[test]
+fn arbitrary_width_costs_exceed_machine_word() {
+    let mut edges = vec![];
+    let mut n = 0;
+    let mut start = 0;
+    for width in [128, 128, 1, 1, 1, 1, 1, 1] {
+        for i in start..n {
+            for j in n..n + width {
+                edges.push((i, j));
+            }
+        }
+        (start, n) = (n, n + width);
+    }
+    let p = binary(n, &edges);
+    let set = p
+        .weighted_repair(&[-7], &[])
+        .unwrap()
+        .optima(&p, &[-7], &[])
+        .unwrap()
+        .unwrap();
+    let book = QuestionBook::default();
+    assert!(book.alternating(&set, 0).unwrap().is_none());
+    let ordered = book.by_width(&set, 0).unwrap().unwrap();
+    ordered.verify(&set, 0).unwrap();
+    assert_eq!(ordered.cut_costs(), [127, 254, 127, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(ordered.depth(), 256);
+    assert!(ordered.next(&[0]).is_err());
+    assert!(ordered.next(&[-7; 257]).is_err());
+    let mut answers = vec![];
+    let mut asked = std::collections::BTreeSet::new();
+    while let Some((i, v)) = ordered.next(&answers).unwrap() {
+        assert!(asked.insert(i));
+        answers.push(v[usize::from(i >= 128)]);
+    }
+    assert_eq!(answers.len(), 256);
+    let shifted = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    assert!(ordered.verify(&shifted, 0).is_err());
 }
 
 #[test]
@@ -735,6 +837,7 @@ fn alternating_rejects_missing_edges_even_with_duplicates() {
             .unwrap();
         let fast = book.alternating(&set, 0).unwrap();
         assert_eq!(fast.is_some(), complete);
+        assert_eq!(book.by_width(&set, 0).unwrap().is_some(), complete);
         if let Some(plan) = fast {
             assert_eq!(plan.depth(), 4);
             assert!(plan.next(&[2]).is_err());
