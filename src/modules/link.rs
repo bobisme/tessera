@@ -1,4 +1,4 @@
-//! Bridge resolved, unannotated helpers to the existing single-file frontend.
+//! Bridge resolved helpers and scoped vector contracts to the graph frontend.
 //! Replace only resolved references, never parameters, fields or comments.
 use super::{Definition, Project, Target};
 use std::{
@@ -7,6 +7,7 @@ use std::{
 };
 
 pub struct Linked {
+    helpers: BTreeMap<String, String>,
     pub source: String,
     origins: Vec<(PathBuf, usize)>,
     standalone: Option<PathBuf>,
@@ -15,6 +16,7 @@ pub struct Linked {
 impl Linked {
     pub fn standalone(file: &std::path::Path, source: String) -> Self {
         Self {
+            helpers: BTreeMap::new(),
             source,
             origins: vec![],
             standalone: Some(file.into()),
@@ -27,6 +29,13 @@ impl Linked {
     }
 
     pub fn diagnostic(&self, message: String) -> String {
+        if let Some((name, why)) = message
+            .strip_prefix("helper ")
+            .and_then(|s| s.split_once(':'))
+            && let Some(origin) = self.helpers.get(name)
+        {
+            return format!("{origin}: helper contracts:{why}");
+        }
         if let Some(file) = &self.standalone {
             return format!("{}: {message}", file.display());
         }
@@ -54,32 +63,92 @@ impl Project {
     }
 
     pub fn link(&self) -> Result<Linked, String> {
+        self.link_entry(None, true)
+    }
+
+    pub fn link_entry(&self, only: Option<&str>, package_path: bool) -> Result<Linked, String> {
         let entry = &self.workspace.entry;
         let root = &self.workspace.packages[&self.workspace.root];
-        if root.version.is_some() && root.main.as_ref() != Some(entry) {
+        if package_path
+            && root.version.is_some()
+            && (root.main.as_ref() != Some(entry) || only.is_some())
+        {
             return Err(format!(
                 "{}: package execution requires src/main.tes",
                 entry.display()
             ));
         }
         let defs = &self.files[entry].module.definitions;
-        let main = defs
-            .iter()
-            .find(|d| d.name.text == "main")
-            .or_else(|| root.version.is_none().then(|| defs.last()).flatten())
-            .ok_or_else(|| format!("{}: missing main definition", entry.display()))?;
+        let main = if let Some(name) = only {
+            defs.iter()
+                .find(|d| d.name.text == name)
+                .ok_or_else(|| format!("{}: no local definition '{name}'", entry.display()))?
+        } else {
+            defs.iter()
+                .find(|d| d.name.text == "main")
+                .or_else(|| root.version.is_none().then(|| defs.last()).flatten())
+                .ok_or_else(|| format!("{}: missing main definition", entry.display()))?
+        };
+        self.link_definition(entry, main)
+    }
+
+    pub fn link_definition(
+        &self,
+        entry: &std::path::Path,
+        main: &Definition,
+    ) -> Result<Linked, String> {
         let start = Target {
-            module: entry.clone(),
+            module: entry.to_owned(),
             definition: Some(main.name.text.clone()),
         };
+        let reachable = self.reachable(&start);
+        for target in &reachable {
+            let def = self
+                .definition(target)
+                .ok_or("missing resolved definition")?;
+            if def.is_hole() {
+                return Err(format!(
+                    "{}:{}: {} has no implementation (← ?)",
+                    target.module.display(),
+                    def.name.line + 1,
+                    def.name.text
+                ));
+            }
+        }
+        self.lower(start, main, reachable, true)
+    }
+
+    pub fn reachable(&self, start: &Target) -> BTreeSet<Target> {
         let mut work = vec![start.clone()];
         let mut reachable = BTreeSet::new();
         while let Some(target) = work.pop() {
             if !reachable.insert(target.clone()) {
                 continue;
             }
+            if let Some(def) = self.definition(&target) {
+                work.extend(
+                    self.files[&target.module].references[&def.name.text]
+                        .iter()
+                        .map(|r| r.target.clone()),
+                );
+            }
+        }
+        reachable
+    }
+
+    fn lower(
+        &self,
+        start: Target,
+        main: &Definition,
+        mut reachable: BTreeSet<Target>,
+        check_helpers: bool,
+    ) -> Result<Linked, String> {
+        let entry = start.module.clone();
+        let vector = main.vector_signature()?.is_some();
+        let array_signature = !main.signature.is_empty() && !vector;
+        for target in reachable.iter() {
             let def = self
-                .definition(&target)
+                .definition(target)
                 .ok_or("missing resolved definition")?;
             let loc = || {
                 format!(
@@ -89,26 +158,29 @@ impl Project {
                     def.name.text
                 )
             };
-            if def.is_hole() {
-                return Err(format!("{} has no implementation (← ?)", loc()));
-            }
-            if def.spec.is_some() || !def.signature.is_empty() {
+            if !def.signature.is_empty()
+                && def.vector_signature()?.is_none()
+                && (target != &start || def.spec.is_some())
+            {
                 return Err(format!(
                     "{}: execution of module signatures and contracts is not supported yet",
                     loc()
                 ));
             }
-            if def.parameters.as_ref().is_some_and(|p| p.len() != 1) {
+            if def.parameters.as_ref().is_some_and(Vec::is_empty) {
+                return Err(format!(
+                    "{}: nullary execution is unsupported; main() takes no implicit input",
+                    loc()
+                ));
+            }
+            if def.parameters.as_ref().is_some_and(|p| p.len() != 1)
+                && !(array_signature && target == &start)
+            {
                 return Err(format!(
                     "{}: module execution currently requires unary definitions",
                     loc()
                 ));
             }
-            work.extend(
-                self.files[&target.module].references[&def.name.text]
-                    .iter()
-                    .map(|r| r.target.clone()),
-            );
         }
         // Use a fresh prefix so even unresolved source tokens cannot capture
         // generated helper names. Keep one name per origin through re-exports.
@@ -135,17 +207,66 @@ impl Project {
             .map(|(i, t)| (t, format!("{prefix}{i}")))
             .collect();
         let mut out = Linked {
+            helpers: ids
+                .iter()
+                .map(|(t, id)| {
+                    let def = self.definition(t).unwrap();
+                    (
+                        id.clone(),
+                        format!(
+                            "{}:{}: {}",
+                            t.module.display(),
+                            def.name.line + 1,
+                            def.name.text
+                        ),
+                    )
+                })
+                .collect(),
             standalone: None,
             source: String::new(),
             origins: vec![],
         };
+        if array_signature {
+            let signature = main
+                .signature
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push(
+                &entry,
+                main.signature[0].line,
+                &format!("{} {signature}", ids[order.last().unwrap()]),
+            );
+        }
+        for target in &order {
+            let def = self.definition(target).unwrap();
+            let helper = (Some(target) != order.last()).then(|| ids[target].as_str());
+            let clauses = def
+                .predicates(helper)
+                .map_err(|e| format!("{}: {e}", target.module.display()))?;
+            if !clauses.is_empty() && array_signature {
+                return Err("typed entry with helper contracts is unsupported".into());
+            }
+            for (c, text) in def.clauses.iter().zip(clauses) {
+                out.push(&target.module, c.line, &text);
+            }
+        }
         for target in &order {
             let file = &target.module;
             let def = self.definition(target).unwrap();
             let params = def
                 .parameters
                 .as_ref()
-                .map(|p| format!("({})", p[0].text))
+                .map(|p| {
+                    format!(
+                        "({})",
+                        p.iter()
+                            .map(|v| v.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                })
                 .unwrap_or_default();
             out.push(file, def.name.line, &format!("{}{} ←", ids[target], params));
             let refs = &self.files[file].references[&def.name.text];
@@ -158,6 +279,36 @@ impl Project {
                     );
                 }
                 out.push(file, part.line, &format!("  {text}"));
+            }
+        }
+        let typed_helpers: Vec<_> = order
+            .iter()
+            .take(order.len() - 1)
+            .filter(|t| !self.definition(t).unwrap().signature.is_empty())
+            .collect();
+        if vector || !typed_helpers.is_empty() {
+            if array_signature || crate::composite::Program::uses_extensions(&out.source) {
+                return Err("vector signature cannot cross into an array-only operation".into());
+            }
+            let graph = crate::parse(&out.source).map_err(|e| out.diagnostic(e))?;
+            main.validate_candidate(&graph)
+                .map_err(|e| format!("{}:{}: {e}", entry.display(), main.name.line + 1))?;
+            for t in typed_helpers {
+                let def = self.definition(t).unwrap();
+                // Check each declaration on an arbitrary vector, not just its
+                // specialization at this call site.
+                if check_helpers {
+                    self.lower(t.clone(), def, self.reachable(t), false)?;
+                }
+                for (name, input) in &graph.module_calls {
+                    if name == &ids[t] && graph.ty(*input) != crate::Ty::Vector {
+                        return Err(format!(
+                            "{}: {} expects Vec Int",
+                            t.module.display(),
+                            def.name.text
+                        ));
+                    }
+                }
             }
         }
         Ok(out)

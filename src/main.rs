@@ -15,8 +15,107 @@ fn read_source(path: &str) -> Result<String, String> {
 }
 
 fn load(path: &str) -> Result<tessera::Graph, String> {
-    let source = read_source(path)?;
-    tessera::parse(&source).map_err(|e| format!("{path}: {e}"))
+    let linked = program_source(path, None)?;
+    tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))
+}
+
+fn check_sources(
+    path: &str,
+    require_entry: bool,
+    mut check: impl FnMut(&str, tessera::Graph, bool),
+) -> Result<(), String> {
+    use tessera::modules::{Project, Workspace};
+    let file = std::path::Path::new(path);
+    let package = file.is_dir() || file.ends_with("tessera.toml");
+    if !package && !Workspace::owns_file(file)? {
+        let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
+        if !tessera::modules::has_interface(&text) && !has_main(&text) {
+            check(path, load(path)?, true);
+            return Ok(());
+        }
+    }
+    let project = if package {
+        Project::load_package(file)?
+    } else {
+        Project::load(file)?
+    };
+    let mut incomplete = vec![];
+    let mut checked_entry = false;
+    for (source, resolved) in project.check_order() {
+        let defs = &resolved.module.definitions;
+        let entry = defs.iter().find(|d| d.name.text == "main").or_else(|| {
+            if project.workspace.packages[&project.workspace.root]
+                .version
+                .is_none()
+            {
+                defs.last()
+            } else {
+                None
+            }
+        });
+        for def in defs {
+            let label = format!("{}:{}", source.display(), def.name.text);
+            let selected =
+                source == &project.workspace.entry && entry.is_some_and(|d| d.name == def.name);
+            if def.is_hole() {
+                if def.spec.is_some() {
+                    let header = def.header().map_err(|e| format!("{label}: {e}"))?;
+                    let verdict =
+                        tessera::specification(&header).map_err(|e| format!("{label}: {e}"))?;
+                    println!("{label}: specification {verdict:?}; implementation missing");
+                }
+                incomplete.push(format!("{label}: unresolved hole"));
+                continue;
+            }
+            let target = tessera::modules::Target {
+                module: source.clone(),
+                definition: Some(def.name.text.clone()),
+            };
+            let holes: Vec<_> = project
+                .reachable(&target)
+                .iter()
+                .filter_map(|t| {
+                    let d = project.definition(t)?;
+                    d.is_hole()
+                        .then(|| format!("{}:{}", t.module.display(), d.name.text))
+                })
+                .collect();
+            if !holes.is_empty() {
+                incomplete.push(format!(
+                    "{label}: conditional on {}; body unchecked",
+                    holes.join(", ")
+                ));
+                continue;
+            }
+            let linked = project.link_definition(source, def)?;
+            if !tessera::report_header(&linked.source)
+                && tessera::composite::Program::uses_extensions(&linked.source)
+            {
+                tessera::composite::Program::parse(&linked.source)
+                    .map_err(|e| format!("{label}: {}", linked.diagnostic(e)))?;
+                if selected && require_entry {
+                    return Err(format!(
+                        "{label}: sample or comparison checking is unsupported for composite graphs"
+                    ));
+                }
+                println!("{label}: type checked; no proof for composite graph");
+                continue;
+            }
+            let graph = tessera::parse(&linked.source)
+                .map_err(|e| format!("{label}: {}", linked.diagnostic(e)))?;
+            checked_entry |= selected;
+            check(&label, graph, selected);
+        }
+    }
+    if !incomplete.is_empty() {
+        return Err(incomplete.join("\n"));
+    }
+    if require_entry && !checked_entry {
+        return Err(format!(
+            "{path}: no checkable entry for requested operation"
+        ));
+    }
+    Ok(())
 }
 
 fn check(args: &[String]) -> Result<(), String> {
@@ -32,6 +131,7 @@ fn check(args: &[String]) -> Result<(), String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--batch" => batch = true,
+            "--locked" | "--offline" => {}
             "--no-lean" => proof = false,
             "--explain-reuse" => explain = true,
             "--fresh" if !fresh => fresh = true,
@@ -55,96 +155,99 @@ fn check(args: &[String]) -> Result<(), String> {
     let mut failures = 0;
     let ui = Terminal::stdout();
     let mut one = |path: &str| {
-        ui.file(path);
-        let graph = match load(path) {
-            Ok(graph) => graph,
-            Err(e) => {
-                terminal::error(&e);
-                ui.status(true);
-                failures += 1;
-                return;
-            }
-        };
-        let analysis = graph.analyze();
-        ui.analysis(&graph, &analysis);
-        let mut failed = analysis.safety == tessera::Safety::Impossible || analysis.unresolved > 0;
-        if find_failure {
-            match graph.find_failure() {
-                Ok(message) => ui.success(&message),
-                Err(message) => {
-                    ui.failure(&message);
-                    failed = true;
+        let result = check_sources(
+            path,
+            input.is_some() || reference.is_some() || find_failure,
+            |path, graph, selected| {
+                ui.file(path);
+                let analysis = graph.analyze();
+                ui.analysis(&graph, &analysis);
+                let mut failed =
+                    analysis.safety == tessera::Safety::Impossible || analysis.unresolved > 0;
+                if selected && find_failure {
+                    match graph.find_failure() {
+                        Ok(message) => ui.success(&message),
+                        Err(message) => {
+                            ui.failure(&message);
+                            failed = true;
+                        }
+                    }
                 }
-            }
-        }
-        if let Some(xs) = &input {
-            match graph.run_output(xs.clone(), false) {
-                Ok(value) => ui.sample(&value),
-                Err(e) => {
-                    ui.failure(&format!("Sample failed: {e}"));
-                    failed = true;
+                if selected && let Some(xs) = &input {
+                    match graph.run_output(xs.clone(), false) {
+                        Ok(value) => ui.sample(&value),
+                        Err(e) => {
+                            ui.failure(&format!("Sample failed: {e}"));
+                            failed = true;
+                        }
+                    }
                 }
-            }
-        }
-        if let Some(other) = &reference {
-            match graph.compare(other, input.as_deref()) {
-                Ok(message) => ui.success(&message),
-                Err(e) => {
-                    ui.failure(&e);
-                    failed = true;
+                if selected && let Some(other) = &reference {
+                    match graph.compare(other, input.as_deref()) {
+                        Ok(message) => ui.success(&message),
+                        Err(e) => {
+                            ui.failure(&e);
+                            failed = true;
+                        }
+                    }
                 }
-            }
-        }
-        let eligible = !graph.obligations().is_empty();
-        if !eligible && graph.contract_sites().is_empty() {
-            ui.note("Lean: no eligible prefix obligations.");
-        } else if eligible {
-            println!("{}", ui.plan(&graph));
-        }
-        if proof {
-            match session.check(&graph) {
-                Ok(report) => {
-                    ui.contract_proofs(&report);
-                    if eligible {
-                        let reused = report
-                            .receipts
-                            .iter()
-                            .filter(|r| {
-                                (r.issued_on != report.revision || r.cached_id.is_some())
-                                    && !r.claim.is_contract()
-                            })
-                            .count();
-                        let disk = report
-                            .receipts
-                            .iter()
-                            .filter(|r| !r.claim.is_contract() && r.cached_id.is_some())
-                            .count();
-                        let action = if disk > 0 {
-                            format!("confirmed ({disk} backed by disk receipts)")
-                        } else {
-                            "checked".into()
-                        };
-                        ui.success(&format!(
+                let eligible = !graph.obligations().is_empty();
+                if !eligible && graph.contract_sites().is_empty() {
+                    ui.note("Lean: no eligible prefix obligations.");
+                } else if eligible {
+                    println!("{}", ui.plan(&graph));
+                }
+                if proof {
+                    match session.check(&graph) {
+                        Ok(report) => {
+                            ui.contract_proofs(&report);
+                            if eligible {
+                                let reused = report
+                                    .receipts
+                                    .iter()
+                                    .filter(|r| {
+                                        (r.issued_on != report.revision || r.cached_id.is_some())
+                                            && !r.claim.is_contract()
+                                    })
+                                    .count();
+                                let disk = report
+                                    .receipts
+                                    .iter()
+                                    .filter(|r| !r.claim.is_contract() && r.cached_id.is_some())
+                                    .count();
+                                let action = if disk > 0 {
+                                    format!("confirmed ({disk} backed by disk receipts)")
+                                } else {
+                                    "checked".into()
+                                };
+                                ui.success(&format!(
                             "Lean: {action} ordered prefixes and strict failure (list model only; {reused} reused)."
                         ));
-                    }
-                    if explain {
-                        ui.reuse(&report);
-                    }
-                }
-                Err(e) => {
-                    ui.failure(&format!(
+                            }
+                            if explain {
+                                ui.reuse(&report);
+                            }
+                        }
+                        Err(e) => {
+                            ui.failure(&format!(
                         "Lean: unconfirmed ({e}). Requires Lean 4.36.0; use --no-lean to skip."
                     ));
-                    session = Session::new(worker::LeanBackend::persistent(fresh));
-                    failed = true;
+                            session = Session::new(worker::LeanBackend::persistent(fresh));
+                            failed = true;
+                        }
+                    }
+                } else if eligible || !graph.contract_sites().is_empty() {
+                    ui.note("Lean: skipped (--no-lean).");
                 }
-            }
-        } else if eligible || !graph.contract_sites().is_empty() {
-            ui.note("Lean: skipped (--no-lean).");
+                failures += usize::from(failed);
+                ui.status(failed);
+            },
+        );
+        if let Err(e) = result {
+            terminal::error(&e);
+            ui.status(true);
+            failures += 1;
         }
-        failures += usize::from(failed);
-        ui.status(failed);
     };
     if batch {
         for line in io::stdin().lines() {
@@ -284,9 +387,39 @@ fn learn(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn take_only(args: &mut Vec<String>) -> Result<Option<String>, String> {
+    let Some(i) = args.iter().position(|a| a == "--only") else {
+        return Ok(None);
+    };
+    args.remove(i);
+    if args
+        .get(i)
+        .is_none_or(|a| a.is_empty() || a.starts_with('-'))
+        || args.iter().any(|a| a == "--only")
+    {
+        return Err("expected one --only NAME".into());
+    }
+    Ok(Some(args.remove(i)))
+}
+
+fn selected_header(path: &str, only: Option<&str>, synthesis: bool) -> Result<String, String> {
+    let text = read_text(path)?;
+    if only.is_none() && !tessera::modules::has_interface(&text) {
+        return Ok(text);
+    }
+    let module = tessera::modules::parse(path, &text)?;
+    module
+        .select_spec(only, synthesis)
+        .and_then(|d| d.header())
+        .map_err(|e| format!("{path}: {e}"))
+}
+
 fn synth(args: &[String]) -> Result<ExitCode, String> {
+    let mut args = args.to_vec();
+    let only = take_only(&mut args)?;
     const USAGE: &str = "usage: tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]";
     let mut branches = false;
+    let mut write = false;
     let mut certify = false;
     let mut export = false;
     let mut fresh = false;
@@ -302,6 +435,7 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--source" if !raw => raw = true,
+            "--write" if !write => write = true,
             "--certify" if !certify => certify = true,
             "--branch-proofs" if !branches => branches = true,
             "--certificate" if !export => export = true,
@@ -339,7 +473,32 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
             .add(name, &read_text(file)?)
             .map_err(|e| format!("{name} ({file}): {e}"))?;
     }
-    let header = read_text(path)?;
+    let snapshot = if write {
+        if path == "-" || export || !std::path::Path::new(path).is_file() || !path.ends_with(".tes")
+        {
+            return Err(
+                "--write requires a .tes source file and cannot export a certificate".into(),
+            );
+        }
+        Some(fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?)
+    } else {
+        None
+    };
+    let text = match &snapshot {
+        Some(s) => s.clone(),
+        None => read_text(path)?,
+    };
+    let module = (only.is_some() || write || tessera::modules::has_interface(&text))
+        .then(|| tessera::modules::parse(path, &text))
+        .transpose()?;
+    let selected = module
+        .as_ref()
+        .map(|m| m.select_spec(only.as_deref(), true))
+        .transpose()?;
+    let header = match selected {
+        Some(d) => d.header()?,
+        None => text,
+    };
     let s = if local {
         library.local(&header)
     } else if enumerate {
@@ -348,6 +507,9 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         library.synthesize(&header)
     }
     .map_err(|e| format!("{path}: {e}"))?;
+    if let Some(d) = selected {
+        d.validate_candidate(&s.graph)?;
+    }
     if branches && (s.graph.is_report() || s.graph.is_quantile()) {
         return Err("branch proofs require a selection".into());
     }
@@ -389,6 +551,9 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         None
     };
     // Keep stdout empty on failure, including a missing requested checker.
+    if let Some(text) = snapshot {
+        tessera::modules::write_candidate(path.as_ref(), &text, only.as_deref(), &s)?;
+    }
     if raw {
         println!("{}", s.source);
     } else {
@@ -413,13 +578,15 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn spec(args: &[String]) -> Result<ExitCode, String> {
-    let (path, repair) = match args {
+    let mut args = args.to_vec();
+    let only = take_only(&mut args)?;
+    let (path, repair) = match args.as_slice() {
         [path] if path != "--repair" => (path, false),
         [flag, path] if flag == "--repair" => (path, true),
         [path, flag] if flag == "--repair" => (path, true),
         _ => return Err("usage: tessera spec FILE|- [--repair]".into()),
     };
-    let source = read_text(path)?;
+    let source = selected_header(path, only.as_deref(), false)?;
     let (verdict, options) = if repair {
         tessera::repair(&source)
     } else {
@@ -444,7 +611,7 @@ fn spec(args: &[String]) -> Result<ExitCode, String> {
     )
 }
 
-fn build_native(args: &[String]) -> Result<String, String> {
+fn build_native(args: &[String], only: Option<&str>) -> Result<String, String> {
     let mut args = args.to_vec();
     let target = if let Some(i) = args.iter().position(|a| a == "--target") {
         if i + 1 >= args.len() {
@@ -466,7 +633,7 @@ fn build_native(args: &[String]) -> Result<String, String> {
     if flag != "-o" {
         return Err("expected -o OUTPUT".into());
     }
-    let linked = program_source(source)?;
+    let linked = program_source(source, only)?;
     let graph =
         tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
     let code = if target != "cpu" {
@@ -644,16 +811,25 @@ fn execute() -> Result<String, String> {
         }
         return module_report(&args);
     }
+    let only = if args
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "build" | "run" | "inspect" | "plan" | "type"))
+    {
+        take_only(&mut args)?
+    } else {
+        None
+    };
     if args.first().is_some_and(|s| s == "build") {
-        return build_native(&args);
+        return build_native(&args, only.as_deref());
     }
     if let [cmd, path, rest @ .., flag, dims] = args.as_slice()
         && matches!(cmd.as_str(), "run" | "inspect")
         && flag == "--dims"
         && rest.len() <= 1
     {
-        let source = read_source(path)?;
-        let program = tessera::composite::Program::parse(&source)?;
+        let linked = program_source(path, only.as_deref())?;
+        let program =
+            tessera::composite::Program::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
         if program.real_inputs() {
             return real_input(
                 &program,
@@ -672,8 +848,8 @@ fn execute() -> Result<String, String> {
     if let [cmd, path] = args.as_slice()
         && cmd == "type"
     {
-        let source = read_source(path)?;
-        return tessera::types::describe(&source).map_err(|e| format!("{path}: {e}"));
+        let linked = program_source(path, only.as_deref())?;
+        return tessera::types::describe(&linked.source).map_err(|e| linked.diagnostic(e));
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE|- [--repair]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE|- [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
@@ -681,6 +857,9 @@ fn execute() -> Result<String, String> {
     );
     let help = format!(
         "{help}\n       tessera (modules|exports) PATH [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
+    );
+    let help = format!(
+        "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
     );
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
@@ -693,7 +872,7 @@ fn execute() -> Result<String, String> {
     }
     let path = &args[1];
     if matches!(args[0].as_str(), "run" | "inspect" | "plan") {
-        let linked = program_source(path)?;
+        let linked = program_source(path, only.as_deref())?;
         return execute_source(&args, usage, &linked.source, |e| linked.diagnostic(e));
     }
     execute_source(&args, usage, &read_source(path)?, |e| {
@@ -701,17 +880,28 @@ fn execute() -> Result<String, String> {
     })
 }
 
-fn program_source(path: &str) -> Result<tessera::modules::Linked, String> {
+fn has_main(text: &str) -> bool {
+    text.lines().any(|l| {
+        l.strip_prefix("main")
+            .is_some_and(|s| s.trim_start().starts_with(['(', '←']))
+    })
+}
+
+fn program_source(path: &str, only: Option<&str>) -> Result<tessera::modules::Linked, String> {
     let file = std::path::Path::new(path);
     if !file.is_dir() && !file.ends_with("tessera.toml") {
         let text = fs::read_to_string(file).map_err(|e| format!("{path}: {e}"))?;
-        if !tessera::modules::has_interface(&text) && !tessera::modules::Workspace::owns_file(file)?
+        if only.is_none()
+            && !has_main(&text)
+            && !tessera::modules::has_interface(&text)
+            && !tessera::modules::Workspace::owns_file(file)?
         {
             let source = tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))?;
             return Ok(tessera::modules::Linked::standalone(file, source));
         }
     }
-    tessera::modules::Project::load(path)?.link()
+    tessera::modules::Project::load(path)?
+        .link_entry(only, file.is_dir() || file.ends_with("tessera.toml"))
 }
 
 fn execute_source(

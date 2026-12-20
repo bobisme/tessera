@@ -4,14 +4,23 @@ use std::path::{Path, PathBuf};
 /// Dispatch only on new declaration forms. A legacy `name : Type` above
 /// `name(x) ← ...` still goes through the existing typed frontend.
 pub fn has_interface(text: &str) -> bool {
-    text.lines().any(|line| {
-        let line = line.split('#').next().unwrap().trim();
-        matches!(line.split_whitespace().next(), Some("pub" | "use" | "spec"))
-            || line.starts_with('←')
-            || line
-                .split_once(')')
-                .is_some_and(|(_, tail)| tail.trim_start().starts_with(':'))
-    })
+    let scan = crate::source::scan(text);
+    let mut prev = None;
+    for t in scan.tokens {
+        let value = &text[t.span];
+        let first = prev.is_none_or(|(line, _)| line != t.line);
+        if first && matches!(value, "pub" | "use" | "spec" | "←")
+            || !first
+                && matches!(
+                    (prev.map(|(_, s)| s), value),
+                    (Some(")"), ":") | (Some("←"), "?")
+                )
+        {
+            return true;
+        }
+        prev = Some((t.line, value));
+    }
+    false
 }
 
 /// Zero-based line and half-open UTF-8 byte columns in the original file.

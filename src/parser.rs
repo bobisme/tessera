@@ -89,6 +89,11 @@ pub(crate) fn lower_graph(
     }
     .program()?;
     let mut graph = parser.graph;
+    graph.module_calls = parser
+        .sites
+        .iter()
+        .map(|site| (site.name.to_string(), site.input))
+        .collect();
     let mut scoped = std::collections::BTreeMap::new();
     for (line, text) in header {
         let mut fields = text.split_whitespace();

@@ -35,6 +35,8 @@ pub struct Reference {
 
 #[derive(Debug, Serialize)]
 pub struct Project {
+    #[serde(skip)]
+    overlays: BTreeMap<PathBuf, String>,
     pub workspace: Workspace,
     pub files: BTreeMap<PathBuf, Resolved>,
 }
@@ -44,6 +46,51 @@ fn location(file: &Path, at: &Fragment) -> String {
 }
 
 impl Resolved {
+    // Module imports already form a DAG, so every remaining cycle is local.
+    // Traverse even unused definitions, with an explicit stack for long chains.
+    fn check_cycles(&self) -> Result<(), String> {
+        let mut done = std::collections::BTreeSet::new();
+        let file = &self.module.file;
+        for root in self.references.keys() {
+            if done.contains(root.as_str()) {
+                continue;
+            }
+            let mut active = BTreeMap::new();
+            let mut stack = vec![(root.as_str(), 0usize)];
+            active.insert(root.as_str(), 0usize);
+            while let Some((caller, next)) = stack.last_mut() {
+                let Some(edge) = self.references[*caller].get(*next) else {
+                    active.remove(*caller);
+                    done.insert(*caller);
+                    stack.pop();
+                    continue;
+                };
+                *next += 1;
+                if &edge.target.module != file {
+                    continue;
+                }
+                let callee = edge.target.definition.as_deref().unwrap();
+                if done.contains(callee) {
+                    continue;
+                }
+                if let Some(&start) = active.get(callee) {
+                    let mut cycle = stack[start..]
+                        .iter()
+                        .map(|(name, index)| {
+                            let site = &self.references[*name][index - 1].site;
+                            format!("{name} at {}", location(file, site))
+                        })
+                        .collect::<Vec<_>>();
+                    cycle.push(callee.to_owned());
+                    return Err(format!("recursive call cycle: {}", cycle.join(" → ")));
+                }
+                active.insert(callee, stack.len());
+                stack.push((callee, 0));
+            }
+        }
+        Ok(())
+    }
+
     fn bind(&mut self, site: &Fragment, public: bool, target: Target) -> Result<(), String> {
         if let Some(first) = self.bindings.get_mut(&site.text) {
             if first.target == target
@@ -89,6 +136,19 @@ impl Resolved {
 }
 
 impl Project {
+    pub fn check_order(&self) -> Vec<(&PathBuf, &Resolved)> {
+        let src = &self.workspace.packages[&self.workspace.root].source;
+        let mut files = self.files.iter().collect::<Vec<_>>();
+        files.sort_by_cached_key(|(path, _)| match path.strip_prefix(src) {
+            Ok(relative) => (
+                false,
+                logical_name(relative).unwrap_or_else(|_| relative.to_owned()),
+            ),
+            Err(_) => (true, (*path).clone()),
+        });
+        files
+    }
+
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
         let workspace = Workspace::discover(path)?;
         Self::from_workspace(workspace)
@@ -107,13 +167,52 @@ impl Project {
     }
 
     fn from_workspace(workspace: Workspace) -> Result<Self, String> {
+        Self::from_overlays(workspace, BTreeMap::new())
+    }
+
+    /// Overlay keys use canonical file identities from the workspace.
+    pub fn from_overlays(
+        workspace: Workspace,
+        overlays: BTreeMap<PathBuf, String>,
+    ) -> Result<Self, String> {
         let mut project = Self {
+            overlays,
             workspace,
             files: BTreeMap::new(),
         };
         let root = project.workspace.root.clone();
         let entry = project.workspace.entry.clone();
+        let package = &project.workspace.packages[&root];
+        if package.version.is_some()
+            && Some(&entry) != package.library.as_ref()
+            && Some(&entry) != package.main.as_ref()
+        {
+            let relative = entry
+                .strip_prefix(&package.source)
+                .map_err(|e| e.to_string())?;
+            let name = logical_name(relative)?;
+            local_file(&root, &package.source, &name)?;
+        }
         project.visit(&root, &entry, &mut vec![])?;
+        Ok(project)
+    }
+
+    /// Include every module owned by the selected package. Dependency packages
+    /// still expose only the reachable closure of their library interfaces.
+    pub fn load_package(path: impl AsRef<Path>) -> Result<Self, String> {
+        let workspace = Workspace::discover(path)?;
+        let root = workspace.root.clone();
+        let src = &workspace.packages[&root].source;
+        let mut modules = BTreeMap::new();
+        inventory(&root, src, src, &mut modules)?;
+        let mut project = Self {
+            workspace,
+            files: BTreeMap::new(),
+            overlays: BTreeMap::new(),
+        };
+        for file in modules.into_values() {
+            project.visit(&root, &file, &mut vec![])?;
+        }
         Ok(project)
     }
 
@@ -125,7 +224,10 @@ impl Project {
             return Err(format!("module import cycle back to {}", file.display()));
         }
         stack.push(file.to_owned());
-        let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let text = match self.overlays.get(file) {
+            Some(text) => text.clone(),
+            None => fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?,
+        };
         let module = parse(file, &text)?;
         let mut resolved = Resolved {
             module,
@@ -191,6 +293,7 @@ impl Project {
             }
             resolved.references.insert(def.name.text.clone(), refs);
         }
+        resolved.check_cycles()?;
         self.files.insert(file.to_owned(), resolved);
         stack.pop();
         Ok(())
@@ -311,6 +414,66 @@ impl Project {
                 .collect()),
         }
     }
+}
+
+fn logical_name(relative: &Path) -> Result<PathBuf, String> {
+    let mut name = relative.with_extension("");
+    if relative.ends_with("mod.tes") {
+        name.pop();
+    }
+    if name.as_os_str().is_empty()
+        || name
+            .iter()
+            .any(|part| part == "mod" || !part.to_str().is_some_and(super::identifier))
+        || (name.starts_with("main") || name.starts_with("lib"))
+            && !matches!(relative.to_str(), Some("lib.tes" | "main.tes"))
+    {
+        return Err(format!(
+            "invalid logical module path {}",
+            relative.display()
+        ));
+    }
+    Ok(name)
+}
+
+fn inventory(
+    root: &Path,
+    src: &Path,
+    dir: &Path,
+    modules: &mut BTreeMap<PathBuf, PathBuf>,
+) -> Result<(), String> {
+    let error = |e: std::io::Error| format!("{}: {e}", dir.display());
+    let mut entries = fs::read_dir(dir)
+        .map_err(error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(error)?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        if path.is_dir() {
+            if entry.file_type().map_err(error)?.is_symlink() {
+                return Err(format!(
+                    "{}: symlink directories are unsupported in package inventory",
+                    path.display()
+                ));
+            }
+            if !path.join("tessera.toml").try_exists().map_err(error)? {
+                inventory(root, src, &path, modules)?;
+            }
+        } else if path.extension().is_some_and(|s| s == "tes") {
+            let key = logical_name(path.strip_prefix(src).unwrap())?;
+            let file = source_file(root, src, &path)?
+                .ok_or_else(|| format!("missing {}", path.display()))?;
+            if let Some(other) = modules.insert(key, file) {
+                return Err(format!(
+                    "ambiguous module: both {} and {}",
+                    other.display(),
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn local_file(root: &Path, src: &Path, relative: &Path) -> Result<Option<PathBuf>, String> {

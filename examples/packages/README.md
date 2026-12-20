@@ -6,6 +6,7 @@ From the repository root, run these commands with `tessera` on your path
 ```sh
 tessera exports examples/packages/stats
 tessera modules examples/packages/analysis --json
+tessera check examples/packages/analysis --no-lean
 tessera run examples/packages/analysis examples/stats.txt
 tessera inspect examples/packages/analysis examples/stats.txt
 tessera plan examples/packages/analysis
@@ -29,8 +30,40 @@ To split an existing unannotated unary helper out of a file, move it to
 `helper.tes`, add `pub` to the definition, and add `use helper (name)` to
 the caller. Use `use helper (*)` for all public names. `tessera fmt` handles
 imports, inline signatures, indented `spec` clauses and `← ?` holes.
-`exports` displays these declarations. Execution rejects reachable holes,
-signatures and contracts until the typed module frontend supports them.
+`exports` displays these declarations. `check` on a directory checks every
+module in the package, including unused ones, and follows imports into
+dependencies. Checking a file follows its imports only. Use `--only NAME`
+on an explicit file to run a private definition. A package runs `main`
+in `src/main.tes`; standalone files prefer `main` and otherwise run their
+last definition. Reachable holes prevent execution.
+
+## Check and fill a vector contract
+
+Save this as `selection.tes` in a scratch directory:
+
+```tes
+pub smallest(items) : Vec Int n → Vec Int 3
+  spec
+    requires n ≥ 3
+    ensures length result = 3
+    ensures nondecreasing result
+    ensures smallestOf(result, items)
+  ← ?
+```
+
+```sh
+tessera spec selection.tes --only smallest
+tessera synth selection.tes --only smallest --write --no-lean
+tessera check selection.tes --no-lean
+echo '4 2 7 1' | tessera run selection.tes -
+```
+
+The result is `[1, 2, 4]`. The write command replaces only `?` after
+checking that the edited definition resolves to the synthesized graph.
+It currently accepts self-contained single-expression candidates.
+`--no-lean` skips proof checking. Imported contracts currently require
+linear vector helpers supported by the existing checker. General typed
+array contracts and nullary execution remain unsupported.
 
 ## Git dependencies
 
@@ -49,8 +82,9 @@ Keep credentials out of the URL. Local test repositories use absolute
 `file:///` URLs.
 
 `tessera fetch --locked` restores missing snapshots without changing pins.
-`tessera update stats` advances that direct dependency; review the lockfile
-diff for transitive changes. Normal runs, builds and inspection only read
+`tessera update stats` advances that direct dependency and reports changed
+edges. Unchanged transitive selectors retain their pins. Normal runs,
+builds and inspection only read
 local files. `tessera fetch --offline --locked` checks that the locked
 sources are available. Set `TESSERA_CACHE` to choose the cache directory.
 Only regular `.tes` files and manifests are materialized. There is no

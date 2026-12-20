@@ -226,6 +226,10 @@ impl Report {
     }
 }
 
+pub(crate) fn check_vector_result(g: &Graph, expected: &str) -> Result<(), String> {
+    infer(g, Input::default())?.check(g, expected)
+}
+
 fn infer(g: &Graph, input: Input) -> Result<Report, String> {
     let mut slots = vec![Slot {
         ty: Ty::Vector,

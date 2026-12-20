@@ -331,7 +331,7 @@ target/analyze-report < examples/stats.txt
 
 ## Where Tessera is going
 
-Try the [two-package statistics example](examples/packages/README.md) with `tessera run examples/packages/analysis examples/stats.txt`. Local and Git packages support private helpers, selective imports and public re-exports. Module execution currently accepts unannotated unary helpers. The [module design](notes/language/modules.md) also covers the next steps: checking contracts in place and carrying signatures and guarantees across imports.
+Try the [two-package statistics example](examples/packages/README.md) with `tessera run examples/packages/analysis examples/stats.txt`. Local and Git packages support private helpers, selective imports and public re-exports. You can [check and fill a vector contract](examples/packages/README.md#check-and-fill-a-vector-contract) in a `.tes` file. The [module design](notes/language/modules.md) describes the broader typed array and verification work still in progress.
 
 The following syntax is **proposed**. Today, standalone synthesis targets still use `.spec`.
 

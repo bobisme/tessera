@@ -115,6 +115,12 @@ fn qualified_names_and_diamond_reexports_preserve_scope() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let lib = package(root, "libpkg", "");
+    fs::write(root.join("plain.tes"), "main() ← sum").unwrap();
+    assert!(
+        cli(root, &["run", "plain.tes", "input"])
+            .unwrap_err()
+            .contains("no implicit input")
+    );
     let app = package(root, "client", "dep={path='../libpkg'}");
     fs::write(
         lib.join("src/base.tes"),
@@ -153,6 +159,270 @@ fn qualified_names_and_diamond_reexports_preserve_scope() {
         Project::load(&file)
             .unwrap_err()
             .contains("ambiguous module")
+    );
+}
+
+#[test]
+fn cycles_include_unused_definitions_and_callback_sites() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cycle.tes");
+    for body in [
+        "a(x) ← a x",
+        "a(x) ← b x\nb(x) ← c x\nc(x) ← a x",
+        "a(x) ← x → apply(a)\napply(g,x) ← g x",
+    ] {
+        fs::write(&file, format!("main ← sum\n{body}")).unwrap();
+        let e = Project::load(&file).unwrap_err();
+        assert!(
+            e.contains("recursive call cycle")
+                && e.contains("a at ")
+                && e.contains("cycle.tes:2:")
+                && e.ends_with("→ a"),
+            "{e}"
+        );
+        if body.contains("c(x)") {
+            assert!(e.contains("b at ") && e.contains("c at "));
+        }
+    }
+    fs::write(
+        &file,
+        "main(x) ← a x + b x\na(x) ← c x\nb(x) ← c x\nc ← sum",
+    )
+    .unwrap();
+    Project::load(&file).unwrap();
+}
+
+#[test]
+fn explicit_entries_and_standalone_main() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("input"), "3 2 1").unwrap();
+    fs::write(root.join("plain.tes"), "main ← sum\nlater ← length").unwrap();
+    assert!(
+        cli(root, &["run", "plain.tes", "input"])
+            .unwrap()
+            .contains("result: 6")
+    );
+    fs::write(root.join("plain.tes"), "helper ← sum\nlater ← ?").unwrap();
+    assert!(
+        cli(root, &["run", "plain.tes", "input"])
+            .unwrap_err()
+            .contains("no implementation")
+    );
+    let lib = package(root, "libpkg", "");
+    fs::write(lib.join("src/lib.tes"), "secret ← length\npub f ← ?").unwrap();
+    assert!(
+        cli(root, &["run", "libpkg", "input"])
+            .unwrap_err()
+            .contains("src/main.tes")
+    );
+    assert!(
+        cli(
+            root,
+            &["run", "libpkg/src/lib.tes", "--only", "secret", "input"]
+        )
+        .unwrap()
+        .contains("result: 3")
+    );
+    assert!(
+        cli(root, &["run", "libpkg/src/lib.tes", "--only", "bad"])
+            .unwrap_err()
+            .contains("no local definition")
+    );
+    fs::write(lib.join("src/tools.tes"), "main ← sum\nother ← ?").unwrap();
+    assert!(
+        cli(root, &["run", "libpkg/src/tools.tes", "input"])
+            .unwrap()
+            .contains("result: 6")
+    );
+}
+
+const SMALLEST: &str = "pub smallest(items)\n  spec\n    requires length items ≥ 3\n    ensures length result = 3\n    ensures nondecreasing result\n    ensures smallestOf(result, items)\n  ← ";
+
+#[test]
+fn choose_contract_or_hole_and_check_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let file = root.join("choose.tes");
+    fs::write(
+        &file,
+        format!(
+            "{SMALLEST}?\n{}?",
+            SMALLEST.replace("smallest(", "another(")
+        ),
+    )
+    .unwrap();
+    for cmd in ["synth", "spec"] {
+        let err = cli(root, &[cmd, "choose.tes"]).unwrap_err();
+        assert!(err.contains("smallest, another"), "{err}");
+    }
+    cli(root, &["spec", "choose.tes", "--only", "smallest"]).unwrap();
+    let body = cli(
+        root,
+        &[
+            "synth",
+            "choose.tes",
+            "--only",
+            "another",
+            "--no-lean",
+            "--source",
+        ],
+    )
+    .unwrap();
+    assert!(body.contains("take 3"), "{body}");
+    fs::write(
+        &file,
+        format!("{}?", SMALLEST.replace("length items", "length xs")),
+    )
+    .unwrap();
+    assert!(
+        cli(root, &["spec", "choose.tes"])
+            .unwrap_err()
+            .contains("out-of-scope")
+    );
+}
+
+#[test]
+fn write_one_validated_hole_preserving_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let file = root.join("partial.tes");
+    let original =
+        format!("## μ example\n{SMALLEST}? # keep me\nother(xs) ← ?\n").replace('\n', "\r\n");
+    fs::write(&file, &original).unwrap();
+    let args = [
+        "synth",
+        "partial.tes",
+        "--only",
+        "smallest",
+        "--write",
+        "--no-lean",
+    ];
+    cli(root, &args).unwrap();
+    let edited = fs::read_to_string(&file).unwrap();
+    assert_eq!(edited, original.replacen('?', "items → sort → take 3", 1));
+    assert!(cli(root, &args).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    let header = parse(&file, &original).unwrap().definitions[0]
+        .header()
+        .unwrap();
+    let candidate = tessera::synthesize(&header).unwrap();
+    assert!(
+        tessera::modules::write_candidate(&file, &original, Some("smallest"), &candidate)
+            .unwrap_err()
+            .contains("source changed")
+    );
+    let shadow = format!("sort ← reverse\n{original}");
+    fs::write(&file, &shadow).unwrap();
+    assert!(cli(root, &args).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), shadow);
+}
+
+#[test]
+fn check_package_includes_unimported_modules_and_excludes_nested_packages() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let app = package(root, "app", "");
+    let src = app.join("src");
+    let nested = package(&src, "nested", "");
+    fs::write(nested.join("src/lib.tes"), "invalid").unwrap();
+    fs::write(src.join("unused.tes"), "bad(x) ← missing x").unwrap();
+    cli(root, &["check", "app/src/lib.tes", "--no-lean"]).unwrap();
+    assert!(
+        cli(root, &["check", "app", "--no-lean"])
+            .unwrap_err()
+            .contains("unused.tes")
+    );
+    fs::write(src.join("unused.tes"), "bad(x) ← x → sum → sort").unwrap();
+    assert!(
+        cli(root, &["check", "app", "--no-lean"])
+            .unwrap_err()
+            .contains("unused.tes")
+    );
+    fs::write(src.join("unused.tes"), "good ← sort").unwrap();
+    cli(root, &["check", "app", "--no-lean"]).unwrap();
+    cli(&src, &["check", "..", "--no-lean"]).unwrap();
+    fs::create_dir(src.join("unused")).unwrap();
+    fs::write(src.join("unused/mod.tes"), "good ← sort").unwrap();
+    for path in ["app", "app/src/unused.tes", "app/src/unused/mod.tes"] {
+        assert!(
+            cli(root, &["check", path, "--no-lean"])
+                .unwrap_err()
+                .contains("ambiguous module")
+        );
+    }
+}
+
+#[test]
+fn vector_signatures_bind_local_dimensions_and_check_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let typed = SMALLEST
+        .replace(
+            "smallest(items)",
+            "smallest(items) : Vec Int size → Vec Int 3",
+        )
+        .replace("length items ≥ 3", "size > 2");
+    let file = root.join("helpers.tes");
+    fs::write(&file, format!("{typed}?")).unwrap();
+    cli(root, &["synth", "helpers.tes", "--write", "--no-lean"]).unwrap();
+    fs::write(root.join("input"), "7 8 2 4").unwrap();
+    fs::write(root.join("app.tes"),"use helpers (smallest)\nmain(values) : Vec Int count → Vec Int 3\n  spec\n    requires count ≥ 3\n  ← smallest values").unwrap();
+    assert!(
+        cli(root, &["run", "app.tes", "input"])
+            .unwrap()
+            .contains("[2, 4, 7]")
+    );
+    let bad = typed.replace("→ Vec Int 3", "→ Vec Int 4");
+    fs::write(&file, format!("{bad}items → sort → take 3")).unwrap();
+    assert!(
+        cli(root, &["run", "app.tes", "input"])
+            .unwrap_err()
+            .contains("expected Vec Int 4")
+    );
+    fs::write(&file, format!("{bad}?")).unwrap();
+    assert!(
+        cli(root, &["synth", "helpers.tes", "--no-lean"])
+            .unwrap_err()
+            .contains("expected Vec Int 4")
+    );
+    fs::write(&file, format!("{}?", typed.replace("size", "items"))).unwrap();
+    assert!(
+        cli(root, &["spec", "helpers.tes"])
+            .unwrap_err()
+            .contains("collides")
+    );
+}
+
+#[test]
+fn imported_vector_contracts_and_conditional_holes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("input"), "4 2 7 1").unwrap();
+    fs::write(root.join("short"), "1 2").unwrap();
+    let helpers = root.join("helpers.tes");
+    fs::write(&helpers, format!("{SMALLEST}items → sort → take 3")).unwrap();
+    let app = "use helpers (smallest as first)\nmain(xs)\n  spec\n    requires length xs ≥ 3\n  ← first xs";
+    fs::write(root.join("app.tes"), app).unwrap();
+    cli(root, &["check", "app.tes", "--no-lean"]).unwrap();
+    assert!(
+        cli(root, &["run", "app.tes", "input"])
+            .unwrap()
+            .contains("[1, 2, 4]")
+    );
+    let err = cli(root, &["run", "app.tes", "short"]).unwrap_err();
+    assert!(err.contains("length ≥ 3"), "{err}");
+    fs::write(root.join("app.tes"), app.replace("≥ 3", "≥ 2")).unwrap();
+    assert!(
+        cli(root, &["run", "app.tes", "input"])
+            .unwrap_err()
+            .contains("cannot establish")
+    );
+    fs::write(&helpers, format!("{SMALLEST}?")).unwrap();
+    let err = cli(root, &["check", "app.tes", "--no-lean"]).unwrap_err();
+    assert!(
+        err.contains("conditional on") && err.contains("smallest"),
+        "{err}"
     );
 }
 

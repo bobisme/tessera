@@ -206,6 +206,7 @@ struct Node {
 
 #[derive(Default)]
 pub struct Graph {
+    module_calls: Vec<(String, usize)>,
     contracts: Vec<contract::Clause>,
     helper_contracts: Vec<(String, contract::Clause)>,
     helper_selections: Vec<verification::ContractSite>,

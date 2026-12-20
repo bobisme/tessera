@@ -72,7 +72,17 @@ fn signature(tokens: &[(&str, bool)]) -> bool {
 }
 
 fn classify(raw: &str) -> Line<'_> {
-    let (code, comment) = match raw.find('#') {
+    let (code, comment) = match crate::source::scan(raw)
+        .tokens
+        .into_iter()
+        .find(|t| {
+            matches!(
+                t.kind,
+                crate::source::Kind::Comment | crate::source::Kind::Doc
+            )
+        })
+        .map(|t| t.column)
+    {
         Some(at) => (&raw[..at], Some(raw[at..].trim_end())),
         None => (raw, None),
     };
@@ -125,6 +135,18 @@ fn module_layout(source: &str, lines: &[Line<'_>]) -> Result<Option<Vec<usize>>,
 
 /// Format a whole file. Invalid module layouts are rejected before rewriting.
 pub fn format(source: &str) -> Result<String, String> {
+    // Until the layout engine handles literal tokens atomically, avoid
+    // rewriting whitespace or comment markers inside literal contents.
+    if source.contains(['"', '\''])
+        && crate::source::scan(source).tokens.iter().any(|t| {
+            matches!(
+                t.kind,
+                crate::source::Kind::Text | crate::source::Kind::Rune
+            )
+        })
+    {
+        return Err("formatting text and rune literals is not supported yet".into());
+    }
     let lines: Vec<Line> = source.lines().map(classify).collect();
     let layout = module_layout(source, &lines)?;
 
