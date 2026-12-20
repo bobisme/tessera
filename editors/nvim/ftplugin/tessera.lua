@@ -109,7 +109,15 @@ vim.lsp.commands["tessera.showTest"] = function(command, ctx)
         if type(result.detail) == "string" then
           label = label .. ": " .. result.detail:gsub("[\r\n]+", " ")
         end
-        local colors = { passed = "DiagnosticOk", failed = "DiagnosticError", unsupported = "DiagnosticWarn" }
+        if type(result.trials) == "table" then
+          label = label .. (" (%d valid, %d rejected)"):format(result.trials.valid, result.trials.rejected)
+        end
+        local colors = {
+          passed = "DiagnosticOk",
+          failed = "DiagnosticError",
+          inconclusive = "DiagnosticWarn",
+          unsupported = "DiagnosticWarn",
+        }
         vim.api.nvim_buf_clear_namespace(buf, results, row.line, row.line + 1)
         vim.api.nvim_buf_set_extmark(buf, results, row.line, 0, {
           virt_text = { { label, colors[result.status] } },

@@ -1548,7 +1548,7 @@ fn editor_shows_where_calculations_can_fail() {
 
 #[test]
 fn editor_shows_native_tests_as_code_lenses() {
-    let source = "pub mean(xs) ← sum xs ÷ length xs\n\ntest \"empty fails\"\n  expectFailure(Precondition, () ↦ mean([]))\n\ntest mean\n  [1]       ⇒ 1\n  [1,2,3]   ⇒ 2\n\nproperty \"mean is bounded\"\n  for xs : Vec Int n, k : Int\n    requires n > 0\n    assert mean xs ≤ k\n";
+    let source = "pub mean(xs) ← sum xs ÷ length xs\n\ntest \"empty fails\"\n  expectFailure(Precondition, () ↦ mean([]))\n\ntest mean\n  [1]       ⇒ 1\n  [1,2,3]   ⇒ 2\n\nproperty \"prefix is bounded\"\n  for xs : Vec Int n, k : Int\n    requires 0 ≤ k ≤ length xs\n    assert k ≤ n\n";
     let mut c = Client::start("lsp", false);
     let init = c.call("initialize", json!({"capabilities":{}}));
     assert_eq!(
@@ -1588,7 +1588,7 @@ fn editor_shows_native_tests_as_code_lenses() {
             (5, "2 examples of mean"),
             (6, "row 1"),
             (7, "row 2"),
-            (9, "property \"mean is bounded\" for all xs, k"),
+            (9, "property \"prefix is bounded\" for all xs, k"),
         ],
         "{lenses}"
     );
@@ -1603,9 +1603,14 @@ fn editor_shows_native_tests_as_code_lenses() {
     );
     assert_eq!(shown["rows"][0]["result"]["status"], "passed", "{shown}");
     assert_eq!(shown["rows"].as_array().unwrap().len(), 1);
-    for (i, status) in [(0, "passed"), (4, "unsupported")] {
+    for i in [0, 4] {
         let result = c.call("workspace/executeCommand", lenses[i]["command"].clone());
-        assert_eq!(result["rows"][0]["result"]["status"], status, "{result}");
+        let row = &result["rows"][0]["result"];
+        assert_eq!(row["status"], "passed", "{result}");
+        if i == 4 {
+            assert_eq!(row["trials"], json!({"draws":100,"valid":100,"rejected":0}));
+            assert!(row.get("input").is_none());
+        }
     }
     let mut stale = lenses[2]["command"].clone();
     stale["arguments"][0]["version"] = json!(0);
@@ -1651,7 +1656,7 @@ fn external_test_lens_runs_open_library_and_table_buffers() {
     );
     let table = c.call("workspace/executeCommand", lenses[0]["command"].clone());
     assert_eq!(
-        table["message"], "1 passed; 1 failed; 0 unsupported",
+        table["message"], "1 passed; 1 failed; 0 unsupported; 0 inconclusive",
         "{table}"
     );
     let row = c.call("workspace/executeCommand", lenses[2]["command"].clone());

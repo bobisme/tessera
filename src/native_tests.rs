@@ -4,18 +4,27 @@ use tessera::{
     testing::Status,
 };
 
+pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]";
+
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
-    const USAGE: &str = "usage: tessera test [--list] [PATH] [--json]";
-    let (mut list, mut json, mut path) = (false, false, None);
-    for arg in args {
+    let (mut list, mut json, mut path, mut seed) = (false, false, None, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--list" if !list => list = true,
             "--json" if !json => json = true,
+            "--seed" if seed.is_none() => {
+                seed = Some(
+                    args.next()
+                        .and_then(|value| value.parse().ok())
+                        .ok_or("expected a u64 property seed after --seed")?,
+                );
+            }
             "--integration" => {
                 return Err("this runtime has no granted integration test providers".into());
             }
             value if !value.starts_with('-') && path.is_none() => path = Some(value),
-            _ => return Err(USAGE.into()),
+            _ => return Err(format!("usage: {USAGE}")),
         }
     }
     let suite = Project::discover_tests(path.unwrap_or("."))?;
@@ -33,7 +42,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let report = suite.run();
+    let report = suite.run_seeded(seed.unwrap_or(0));
     if json {
         println!(
             "{}",
@@ -44,6 +53,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             let status = match case.status {
                 Status::Passed => "PASS",
                 Status::Failed => "FAIL",
+                Status::Inconclusive => "INCONCLUSIVE",
                 Status::Unsupported => "UNSUPPORTED",
             };
             println!("{status} {}", identity(&case.id));
@@ -53,13 +63,19 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
             if let Some(failure) = &case.failure {
                 println!("  {failure}");
             }
+            if let Some(counts) = &case.trials {
+                println!(
+                    "  {} draws; {} valid; {} rejected",
+                    counts.draws, counts.valid, counts.rejected
+                );
+            }
         }
         println!(
-            "unit: {} passed; {} failed; {} unsupported",
-            report.passed, report.failed, report.unsupported
+            "unit: {} passed; {} failed; {} unsupported; {} inconclusive",
+            report.passed, report.failed, report.unsupported, report.inconclusive
         );
     }
-    Ok(if report.failed == 0 {
+    Ok(if report.failed == 0 && report.inconclusive == 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

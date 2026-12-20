@@ -8,6 +8,8 @@ use std::{
     ops::RangeInclusive,
 };
 
+mod property;
+
 pub(crate) struct TestHelper {
     pub origin: RangeInclusive<usize>,
     pub contracts: Vec<(usize, String)>,
@@ -29,6 +31,7 @@ pub(super) struct Lowering<'a> {
 pub(crate) fn lower_test(
     source: &str,
     metadata: &BTreeMap<String, TestHelper>,
+    property: Option<&crate::testing::property::Generators<'_>>,
 ) -> Result<Program, String> {
     let (mut parser, header) = tokens(source, false, None)?;
     if !header.is_empty() {
@@ -75,10 +78,24 @@ pub(crate) fn lower_test(
         metadata,
         calls_left: crate::testing::MAX_NODES,
     });
+    if let Some(generators) = property {
+        parser.property_inputs(generators)?;
+    }
     let mut steps = Vec::new();
     let mut assertions = 0;
+    let mut in_body = false;
     while !parser.current().0.is_empty() {
         let (head, line) = parser.current();
+        if head == "requires" && property.is_some() {
+            if in_body {
+                return Err(format!(
+                    "line {line}: requires must precede the property body"
+                ));
+            }
+            parser.property_requirement(&mut steps)?;
+            continue;
+        }
+        in_body = true;
         let check = match head {
             "assert" => {
                 parser.pos += 1;
@@ -107,6 +124,7 @@ pub(crate) fn lower_test(
             end: parser.graph.nodes.len(),
             line,
             check,
+            requirement: false,
         });
     }
     if assertions == 0 {

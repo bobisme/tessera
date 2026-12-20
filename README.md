@@ -342,7 +342,7 @@ Try the [two-package statistics example](examples/packages/README.md) with `tess
 
 The toolchain embeds `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`) and `std.stats` (`mean`, `variance`, `stddev`) for offline use. Run `tessera run examples/std-stats.tes examples/stats.txt` for a CPU example, or see [standard module imports and precision](examples/packages/README.md#toolchain-standard-modules). Run `tessera prelude` to list the implicit edition 1 names.
 
-Run native unit and table tests with `tessera test [PATH]`; use `--json` for structured results or `--list` for discovery only. See [native tests](notes/language/systems.md#native-tests) for exact assertions, explicit tolerances and checked-failure matching with `std.test`.
+Run native unit, table and property tests with `tessera test [PATH]`; use `--json` for structured results, `--list` for discovery only, or `--seed N` to select a property seed. See [native tests](notes/language/systems.md#native-tests) for exact assertions, checked-failure matching, and recording and replaying explicitly public property cases.
 
 Use `tessera random --help` for replayable, seed-driven sampling. The [numerical sampling interface](notes/language/systems.md#numerical-sampling-v1) shows how to derive typed keys, draw row-major integer and unit-float batches, and checkpoint reproducible window offsets.
 

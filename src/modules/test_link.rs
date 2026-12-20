@@ -1,5 +1,9 @@
 use super::{Fragment, Linked, Project, Reference, Target, TestCase, TestDeclarationId, stdlib};
-use crate::{parser::TestHelper, source, testing::Program};
+use crate::{
+    parser::TestHelper,
+    source,
+    testing::{Program, property::Generators},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
@@ -7,14 +11,13 @@ use std::{
 };
 
 impl Project {
-    pub(crate) fn compile_native(&self, case: &TestCase) -> Result<(Linked, Program), String> {
+    pub(crate) fn compile_native(
+        &self,
+        case: &TestCase,
+        property: Option<&Generators<'_>>,
+    ) -> Result<(Linked, Program), String> {
         let file = &case.file;
-        let test = self.files[file]
-            .module
-            .tests
-            .iter()
-            .find(|test| test.id == case.id.declaration)
-            .unwrap();
+        let test = self.native_declaration(case);
         let mut reachable = BTreeSet::new();
         for target in case
             .references
@@ -140,18 +143,29 @@ impl Project {
                 None,
             );
         } else {
-            for part in &test.body {
+            let start = usize::from(property.is_some());
+            for part in &test.body[start..] {
                 push_fragment(&mut linked, file, part, &case.references, &ids, None);
             }
         }
-        let program = crate::parser::lower_test(&linked.source, &metadata).map_err(|error| {
-            let mut error = linked.diagnostic(error);
-            for (target, id) in ids.iter().rev() {
-                error = error.replace(id, target.definition.as_deref().unwrap());
-            }
-            error
-        })?;
+        let program =
+            crate::parser::lower_test(&linked.source, &metadata, property).map_err(|error| {
+                let mut error = linked.diagnostic(error);
+                for (target, id) in ids.iter().rev() {
+                    error = error.replace(id, target.definition.as_deref().unwrap());
+                }
+                error
+            })?;
         Ok((linked, program))
+    }
+
+    pub(crate) fn native_declaration(&self, case: &TestCase) -> &super::TestDeclaration {
+        self.files[&case.file]
+            .module
+            .tests
+            .iter()
+            .find(|test| test.id == case.id.declaration)
+            .unwrap()
     }
 }
 

@@ -1226,7 +1226,8 @@ fn execute(mut args: Vec<String>, json_failure: bool) -> Result<String, tessera:
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
     let help = format!(
-        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       tessera test [--list] [PATH] [--json]\n       tessera random --help"
+        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       tessera random --help",
+        native_tests::USAGE
     );
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"

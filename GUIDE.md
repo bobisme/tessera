@@ -749,7 +749,7 @@ tessera test --list .
 tessera test --list . --json
 ```
 
-`test` runs named unit tests and table rows. `--list` shows case IDs without
+`test` runs named unit tests, table rows and supported properties. `--list` shows case IDs without
 running them. A package path selects all
 its modules under `src/` and `tests/`, including modules the entry point
 does not import. `PATH` defaults to `.`. A standalone file selects its own
@@ -765,9 +765,11 @@ test total
   "singleton": [2] ⇒ 2
   [1, 2, 3] ⇒ 6
 
-property "sorting preserves length"
-  for xs : Vec Int n
+property "sorting preserves length and valid prefix bounds"
+  for xs : Vec Int n, k : Int
+    requires 0 ≤ k ≤ n
     assert length(sort(xs)) = n
+    assert k ≤ length(sort(xs))
 ```
 
 Colocated cases can use private names in their module. In `tests/`, use
@@ -787,7 +789,12 @@ For a runnable example, see [native-tests.tes](examples/native-tests.tes).
 `std.test.expectFailure` checks a failure class and optionally the declaration
 where it arose. A failed assertion, compilation error or exhausted work budget
 fails that case and sets the exit status to 1. Each case has a fresh budget.
-Properties appear as unsupported and are excluded from the pass count.
+Properties currently accept a `Vec Int n` followed by an `Int`. Use
+`tessera test PATH --seed 123` to repeat a run. The runner aims for 100
+valid trials. Exhausting the rejection budget makes a run inconclusive
+and returns a nonzero exit status. Other generator shapes are unsupported.
+See [generation and replay](notes/language/systems.md#generation-and-evidence)
+for the bounds and how to save a counterexample with `--public`.
 The pure runner accepts unannotated numeric helpers and supported integer
 vector signatures. Typed scalar and ranked array entries, host grants and
 simulation are unavailable in this runner.
@@ -873,7 +880,7 @@ In an editor, `tessera lsp` also shows the inferred type of every parameter, loc
 - **Completion.** Inside a body: the parameters, shape variables and earlier bindings in scope, the file's definitions and imports, prelude names and keywords. After `s.` for `use stats as s`, and inside `use stats (`, it offers what the module exports, with signatures. Completion only resolves the file's imports, so it works while the body is still incomplete.
 - **Fill a hole.** On a definition whose body is `← ?` and that has a `spec`, the *Synthesize implementation* code action makes the same checked edit as `tessera synth FILE --only NAME --write`, to the open buffer. Clients that resolve code actions lazily start the search only when you pick it. The action does not run Lean; run `tessera check` for proofs.
 - **Where a calculation can fail.** Each check inference could not discharge appears at the end of the line of the operation it guards, as `can fail: finite division by xs → length on evaluated lanes`, and hover on that line lists them. Lines with nothing left to check stay clean. In module files, checks from imported helpers stay in their own files.
-- **Native tests.** Save new files once, then run a unit test, table or individual row from its code lens. The runner uses open buffers, including unsaved changes to imported helpers. Neovim shows results beside the selected cases. Properties report `unsupported`.
+- **Native tests.** Save new files once, then run a unit test, property, table or individual row from its code lens. The runner uses open buffers, including unsaved changes to imported helpers. Neovim shows results beside the selected cases. Properties use seed `0`.
 - **Semantic highlighting.** Tokens come from the same scanner and resolver as the compiler: parameters, bindings, shape variables, imports, namespaces, types, constructors, prelude names, keywords, strings, numbers, comments and documentation, with `declaration` and `public` modifiers.
 
 ## Two ways to write Day 1

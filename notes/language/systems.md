@@ -353,12 +353,12 @@ claim globally minimal or exhaustive coverage from seeded trials.
 
 ## Native tests
 
-Run unit and table tests with `tessera test [PATH] [--json]`; add `--list`
+Run unit, table and property tests with `tessera test [PATH] [--json]`; add `--list`
 to discover cases without compiling their bodies. The runner compiles the
 suite before execution and reports each case in discovery order. It exits
 nonzero if a case fails to compile or run. JSON execution output includes
-case IDs, statuses, counts and structured unexpected failures. Properties
-appear as unsupported and do not count as passed unit tests.
+case IDs, statuses, counts and structured unexpected failures. Unsupported
+generator types are reported separately from passing or inconclusive properties.
 
 Discover top-level tests in the selected package's source and `tests/`
 modules in canonical module order. Include private helpers for colocated
@@ -421,17 +421,57 @@ The runner reports the largest failing absolute error's zero-based index
 
 ### Generation and evidence
 
-Generate a bounded `n` first, then `xs`, then `k` in `[0,n]`. Include
-0, 1, repeated values, integer limits and `k=n`. Construct satisfying
-examples where possible. Shrink the pair by reducing length and adjusting
-`k`, then shrinking elements, rechecking preconditions and the failure
-identity. Explicitly test invalid inputs outside this property. Unsupported
-constraints use bounded rejection with counts. Zero valid trials or
-exceeding the rejection budget is inconclusive. Persist generator version,
-seed, bounds and minimized inputs under the recording policy.
+The native runner supports `for xs : Vec Int n, k : Int`, with user-chosen
+names for the vector, its length, and the integer. It draws a bounded `n`
+first, then `xs`, then `k`. The generator starts with fixed boundary draws
+covering 0, 1, repeats, both integer limits and maximum vector length.
+It then samples with versioned Philox keys and `uniform-i64/1`, keyed by
+the seed, draw, field and element index. For a leading requirement shaped
+like `0 ≤ k ≤ n`, `0 ≤ k ≤ length xs` or `0 ≤ k ≤ length(xs)`, it
+constructs `k` in `[0,n]`, including both endpoints. Other executable
+requirements use bounded rejection. Write `requires` before the bindings
+and assertions. Chained comparisons evaluate left to right, stopping at the
+first false comparison.
 
-The standalone integer-vector graph runner can generate, shrink and replay a
-public checked-failure case:
+`tessera test --seed N` selects a `u64` seed (default `0`, also used by editor
+lenses). `dependent-int-vector/1` tries for 100 valid trials, with a maximum
+length of 16 and a rejection limit of 256. A false requirement rejects the
+draw without running the property body. A checked failure while evaluating
+a requirement makes the run inconclusive, as does exhaustion of a work or
+rejection budget. A run with zero valid trials cannot pass. The report counts
+draws, valid trials and rejected draws; a draw that could not be evaluated
+counts only as a draw. A property failure or inconclusive run makes
+`tessera test` exit unsuccessfully. Explicitly test invalid inputs in a unit
+or table test.
+
+Use these commands to record and replay a native property counterexample:
+
+```sh
+tessera case property PATH --public --seed 123 > original.json
+tessera case shrink PATH original.json --public > minimized.json
+tessera case replay PATH minimized.json --public
+```
+
+`PATH` can select a standalone file or a package. The first command records
+the first reproducible property failure in suite order. Shrinking tries
+deleting vector chunks and adjusting `k`, then shrinking `k` and elements
+toward zero. It makes at most 512 candidate evaluations, retaining only
+admitted inputs with the same failing assertion or checked operation.
+This does not guarantee a globally smallest case. Replay checks the original
+seed and draw, then reproduces both the original and any minimized input.
+
+The `native_property` case schema (version 2) records the property ID, edition and source
+snapshot, generator version and seed, bounds, typed `n`, `xs` and `k`, and
+failure identity. The snapshot covers loaded suite and dependency sources.
+Checked failure identity includes its class and lowered graph sites; raw
+diagnostics and absolute paths are omitted. `--public` authorizes the
+source snapshot, loaded dependencies, generated inputs and metadata for
+recording or replay. Normal test reports and editor lenses do not expose
+generated inputs or value-bearing diagnostics. Only record public sources;
+keep 64-bit seed and integer JSON tokens exact.
+
+The standalone integer-vector graph runner also generates, shrinks and
+replays checked failures using public case schema version 1:
 
 ```sh
 tessera case generate program.tes --public --draw 1 > original.json
@@ -461,9 +501,9 @@ and output-contract failures with a declaration site.
 Keep 64-bit integer tokens exact when processing the JSON. Unknown fields,
 nonpublic classifications, unsupported versions and source or entry drift
 are rejected. The file does not embed source text, paths or raw diagnostics.
-Package sources, imports and simulation replay are unsupported. A case
-schema can name a versioned simulation model, but the pure graph runner
-rejects cases that require one.
+Standalone graph cases do not support package sources or imports. A graph
+case can name a versioned simulation model, but neither runner supports
+simulation replay.
 
 Use one case representation with separate strategies:
 

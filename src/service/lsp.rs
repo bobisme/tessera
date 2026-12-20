@@ -707,8 +707,8 @@ impl Server {
             .map(|(c, r)| json!({"line":c.site.line, "result":r}))
             .collect();
         let message = format!(
-            "{} passed; {} failed; {} unsupported",
-            report.passed, report.failed, report.unsupported
+            "{} passed; {} failed; {} unsupported; {} inconclusive",
+            report.passed, report.failed, report.unsupported, report.inconclusive
         );
         Ok(json!({"case":case, "message":message, "rows":rows}))
     }

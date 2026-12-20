@@ -1,4 +1,4 @@
-//! Portable public cases for the deterministic integer-vector graph runner.
+//! Portable public cases for deterministic graph and native property runs.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -13,6 +13,23 @@ use crate::{
 
 const SCHEMA_VERSION: u32 = 1;
 pub const MAX_CASE_BYTES: usize = 16 * 1024;
+
+mod property;
+pub use property::{PropertyCase, PublicPropertySource};
+
+/// Read only the case kind. The matching decoder validates the whole case.
+pub fn is_property_case(bytes: &[u8]) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct Header {
+        kind: Option<String>,
+    }
+    if bytes.len() > MAX_CASE_BYTES {
+        return Err("case exceeds the size limit".into());
+    }
+    serde_json::from_slice::<Header>(bytes)
+        .map(|header| header.kind.as_deref() == Some("native_property"))
+        .map_err(|_| "invalid public case schema".into())
+}
 
 // Frozen generator v1 parameters. Changes to the separate check search
 // should not change the meaning of an existing draw index.
@@ -185,14 +202,14 @@ enum CaseFailureClass {
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Site {
+pub(crate) struct Site {
     line: u32,
     start: u32,
     end: u32,
 }
 
 impl Site {
-    fn from_span(span: &SourceSpan) -> Result<Self, String> {
+    pub(crate) fn from_span(span: &SourceSpan) -> Result<Self, String> {
         let position =
             |value: usize| u32::try_from(value).map_err(|_| "failure site is out of range");
         Ok(Self {

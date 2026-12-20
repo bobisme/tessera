@@ -14,3 +14,9 @@ test "one third"
 
 test "empty input"
   expectFailure(Precondition, average, () ↦ average([]))
+
+property "sorting preserves length and valid prefix bounds"
+  for xs : Vec Int n, k : Int
+    requires 0 ≤ k ≤ n
+    assert length(sort(xs)) = n
+    assert k ≤ length(sort(xs))

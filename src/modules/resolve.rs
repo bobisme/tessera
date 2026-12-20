@@ -349,6 +349,18 @@ impl Project {
         path: &Path,
         overlays: BTreeMap<PathBuf, String>,
     ) -> Result<NativeSuite, String> {
+        Self::test_suite(path, overlays, false)
+    }
+
+    pub(crate) fn public_tests(path: &Path) -> Result<NativeSuite, String> {
+        Self::test_suite(path, BTreeMap::new(), true)
+    }
+
+    fn test_suite(
+        path: &Path,
+        overlays: BTreeMap<PathBuf, String>,
+        keep_sources: bool,
+    ) -> Result<NativeSuite, String> {
         let workspace = Workspace::discover_for_tests(path)?;
         let root = workspace.root.clone();
         let package = &workspace.packages[&root];
@@ -379,7 +391,7 @@ impl Project {
             workspace,
             files: BTreeMap::new(),
             overlays,
-            loaded_sources: None,
+            loaded_sources: keep_sources.then(BTreeMap::new),
         };
         let mut selected = BTreeMap::new();
         let mut seen = BTreeSet::new();
@@ -397,11 +409,9 @@ impl Project {
                         fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?
                     }
                 };
-                let (production, tests) = native::declarations(&file, &text)?;
+                let (_, tests) = native::declarations(&file, &text)?;
                 let module = format!("{prefix}/{}", name.display());
-                project
-                    .overlays
-                    .insert(file.clone(), production.into_owned());
+                project.overlays.insert(file.clone(), text);
                 selected.insert(module, (file, prefix == "tests", tests));
             }
         }
@@ -456,6 +466,76 @@ impl Project {
             project.files.get_mut(&file).unwrap().module.tests = tests;
         }
         Ok(NativeSuite { project, cases })
+    }
+
+    pub(crate) fn native_source_snapshot(&self) -> blake3::Hash {
+        // Assign portable package IDs by following sorted aliases from the root.
+        // A file inventory alone cannot distinguish swapped import targets.
+        let mut roots = vec![&self.workspace.root];
+        let mut ids = BTreeMap::from([(&self.workspace.root, 0usize)]);
+        let mut links = Vec::new();
+        let mut index = 0;
+        while index < roots.len() {
+            for (alias, child) in &self.workspace.packages[roots[index]].dependencies {
+                let id = ids.entry(child).or_insert_with(|| {
+                    roots.push(child);
+                    roots.len() - 1
+                });
+                links.push((index, alias, *id));
+            }
+            index += 1;
+        }
+        let mut sources = self
+            .loaded_sources
+            .as_ref()
+            .expect("public property suite records the sources it loads")
+            .iter()
+            .map(|(path, text)| {
+                let root = &self.files[path].package_root;
+                let package = &self.workspace.packages[root];
+                (
+                    ids.get(root).copied().unwrap_or(roots.len()), // embedded std
+                    &package.name,
+                    &package.version,
+                    &package.edition,
+                    path.strip_prefix(root).unwrap_or(path),
+                    blake3::hash(text.as_bytes()),
+                )
+            })
+            .collect::<Vec<_>>();
+        sources.sort_unstable_by(|a, b| {
+            (&a.0, a.1, a.2, a.3, a.4, a.5.as_bytes()).cmp(&(
+                &b.0,
+                b.1,
+                b.2,
+                b.3,
+                b.4,
+                b.5.as_bytes(),
+            ))
+        });
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"tessera.native-sources/1\0");
+        hash.update(&(links.len() as u64).to_le_bytes());
+        for (parent, alias, child) in links {
+            hash.update(&(parent as u64).to_le_bytes());
+            hash.update(&(alias.len() as u64).to_le_bytes());
+            hash.update(alias.as_bytes());
+            hash.update(&(child as u64).to_le_bytes());
+        }
+        for (id, name, version, edition, path, digest) in sources {
+            hash.update(&(id as u64).to_le_bytes());
+            for input in [
+                name.as_bytes(),
+                version.as_deref().unwrap_or_default().as_bytes(),
+                edition.as_bytes(),
+                path.as_os_str().as_encoded_bytes(),
+                digest.as_bytes(),
+            ] {
+                hash.update(&(input.len() as u64).to_le_bytes());
+                hash.update(input);
+            }
+        }
+        hash.finalize()
     }
 
     fn test_references(&self, file: &Path, body: &[Fragment]) -> Result<Vec<Reference>, String> {

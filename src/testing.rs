@@ -11,12 +11,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod property;
+
 pub(crate) const MAX_NODES: usize = 16_384;
 const CASE_FUEL: usize = 1_000_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Node {
     Literal(Value),
+    PropertyInt,
     Tuple(Vec<usize>),
     Contract { input: usize, clause: Box<Clause> },
     Vector(Vec<usize>),
@@ -26,6 +29,7 @@ impl Node {
     pub(crate) fn ty(&self, graph: &Graph) -> Ty {
         match self {
             Self::Tuple(_) => Ty::Tuple,
+            Self::PropertyInt => Ty::Int,
             Self::Literal(value) => match value {
                 Value::Int(_) => Ty::Int,
                 Value::Real(_) => Ty::Real,
@@ -43,6 +47,7 @@ impl Node {
     pub(crate) fn apply(&self, values: &[Value]) -> Result<Value, ExecutionFailure> {
         match self {
             Self::Literal(value) => Ok(value.clone()),
+            Self::PropertyInt => unreachable!("property inputs are supplied before execution"),
             Self::Tuple(slots) => Ok(Value::Tuple(
                 slots.iter().map(|&i| values[i].clone()).collect(),
             )),
@@ -87,6 +92,7 @@ pub(crate) struct Step {
     pub end: usize,
     pub line: usize,
     pub check: Check,
+    pub requirement: bool,
 }
 
 pub(crate) enum Check {
@@ -149,6 +155,7 @@ pub(crate) fn failure_class(name: &str) -> Option<FailureClass> {
 pub enum Status {
     Passed,
     Failed,
+    Inconclusive,
     Unsupported,
 }
 
@@ -160,7 +167,11 @@ pub struct CaseResult {
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<ExecutionFailure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trials: Option<TrialCounts>,
 }
+
+pub use property::TrialCounts;
 
 #[derive(Serialize)]
 pub struct Report {
@@ -168,19 +179,34 @@ pub struct Report {
     pub passed: usize,
     pub failed: usize,
     pub unsupported: usize,
+    pub inconclusive: usize,
     pub cases: Vec<CaseResult>,
 }
 
 impl NativeSuite {
     pub fn run(&self) -> Report {
+        self.run_seeded(0)
+    }
+
+    pub fn run_seeded(&self, seed: u64) -> Report {
         // Compile every case before running any of them; an invalid case
         // cannot execute partial code and does not suppress independent cases.
         let compiled: Vec<_> = self
             .cases
             .iter()
             .map(|case| {
-                (!matches!(case.id.declaration, TestDeclarationId::Property(_)))
-                    .then(|| self.project.compile_native(case))
+                let generators = if matches!(case.id.declaration, TestDeclarationId::Property(_)) {
+                    Some(property::Generators::from_test(
+                        self.project.native_declaration(case),
+                    )?)
+                } else {
+                    None
+                };
+                Some(
+                    self.project
+                        .compile_native(case, generators.as_ref())
+                        .map(|(linked, program)| (linked, program, generators)),
+                )
             })
             .collect();
         let root = &self.project.workspace.root;
@@ -194,18 +220,29 @@ impl NativeSuite {
                     status: Status::Passed,
                     detail: None,
                     failure: None,
+                    trials: None,
                 };
                 match compiled {
                     None => {
                         result.status = Status::Unsupported;
-                        result.detail = Some("property execution is not available".into());
+                        result.detail =
+                            Some("expected property generators 'xs : Vec Int n, k : Int'".into());
                     }
                     Some(Err(detail)) => {
                         result.status = Status::Failed;
                         result.detail = Some(relative_message(&detail, root));
                     }
-                    Some(Ok((linked, program))) => {
-                        if let Err((line, detail, failure)) = program.run() {
+                    Some(Ok((linked, program, Some(generators)))) => {
+                        property::run_case(&mut result, &linked, &program, &generators, seed, root);
+                    }
+                    Some(Ok((linked, program, None))) => {
+                        if let Err(RunFailure {
+                            line,
+                            detail,
+                            execution,
+                            ..
+                        }) = program.run(vec![Value::Vector(Vec::new())])
+                        {
                             result.status = Status::Failed;
                             let location = linked
                                 .origin(line)
@@ -214,19 +251,8 @@ impl NativeSuite {
                                 })
                                 .unwrap_or_default();
                             result.detail = Some(format!("{location}{detail}"));
-                            result.failure = failure.map(|failure| {
-                                let mut failure = linked.execution_failure(*failure);
-                                for span in [&mut failure.declaration, &mut failure.call]
-                                    .into_iter()
-                                    .flatten()
-                                {
-                                    if let Some(file) = &span.file {
-                                        span.file = Some(relative_path(file, root));
-                                    }
-                                }
-                                failure.message = relative_message(&failure.message, root);
-                                failure
-                            });
+                            result.failure =
+                                execution.map(|failure| report_failure(&linked, *failure, root));
                         }
                     }
                 }
@@ -241,6 +267,10 @@ impl NativeSuite {
                 .iter()
                 .filter(|c| c.status == Status::Unsupported)
                 .count(),
+            inconclusive: cases
+                .iter()
+                .filter(|c| c.status == Status::Inconclusive)
+                .count(),
             cases,
         }
     }
@@ -254,17 +284,56 @@ fn relative_message(message: &str, root: &Path) -> String {
     message.replace(&format!("{}/", root.display()), "")
 }
 
-type RunFailure = (usize, String, Option<Box<ExecutionFailure>>);
+fn report_failure(
+    linked: &crate::modules::Linked,
+    failure: ExecutionFailure,
+    root: &Path,
+) -> ExecutionFailure {
+    let mut failure = linked.execution_failure(failure);
+    for span in [&mut failure.declaration, &mut failure.call]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(file) = &span.file {
+            span.file = Some(relative_path(file, root));
+        }
+    }
+    failure.message = relative_message(&failure.message, root);
+    failure
+}
+
+struct RunFailure {
+    step: usize,
+    line: usize,
+    detail: String,
+    execution: Option<Box<ExecutionFailure>>,
+    node: Option<usize>,
+    exhausted: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Passed,
+    Rejected,
+}
 
 impl Program {
-    fn run(&self) -> Result<(), RunFailure> {
-        let mut values = vec![Value::Vector(Vec::new())];
+    fn run(&self, mut values: Vec<Value>) -> Result<Outcome, RunFailure> {
         let mut remaining = CASE_FUEL;
-        for step in &self.steps {
-            let exhausted = || {
-                (
-                    step.line,
+        for (index, step) in self.steps.iter().enumerate() {
+            let failed = |detail, execution: Option<ExecutionFailure>, node| RunFailure {
+                step: index,
+                line: step.line,
+                detail,
+                execution: execution.map(Box::new),
+                node,
+                exhausted: false,
+            };
+            let exhausted = || RunFailure {
+                exhausted: true,
+                ..failed(
                     format!("case exhausted its {CASE_FUEL}-unit work budget"),
+                    None,
                     None,
                 )
             };
@@ -279,7 +348,7 @@ impl Program {
                         Node::Vector(slots) => slots.len().max(1),
                         Node::Contract { input, clause } => value_cost(&values[*input])
                             .saturating_add(value_cost(&values[clause.slot])),
-                        Node::Literal(_) => 1,
+                        Node::Literal(_) | Node::PropertyInt => 1,
                     },
                     Op::Binary(_, rhs) => {
                         value_cost(&values[*rhs]).saturating_add(value_cost(&values[node.source]))
@@ -302,17 +371,17 @@ impl Program {
             }
             if let Check::Failure { class, origin } = &step.check {
                 let Some(failure) = stopped else {
-                    return Err((
-                        step.line,
+                    return Err(failed(
                         format!("expected {class:?}, but the expression returned"),
+                        None,
                         None,
                     ));
                 };
                 if failure.class != *class {
-                    return Err((
-                        step.line,
+                    return Err(failed(
                         format!("expected {class:?}, got {:?}", failure.class),
-                        Some(Box::new(failure)),
+                        Some(failure),
+                        Some(values.len()),
                     ));
                 }
                 if origin.as_ref().is_some_and(|range| {
@@ -321,10 +390,10 @@ impl Program {
                         .as_ref()
                         .is_none_or(|span| !range.contains(&span.line))
                 }) {
-                    return Err((
-                        step.line,
+                    return Err(failed(
                         format!("{class:?} came from a different declaration"),
-                        Some(Box::new(failure)),
+                        Some(failure),
+                        Some(values.len()),
                     ));
                 }
                 // The closure cannot export bindings or memoized calls.
@@ -332,10 +401,10 @@ impl Program {
                 continue;
             }
             if let Some(failure) = stopped {
-                return Err((
-                    step.line,
+                return Err(failed(
                     format!("unexpected {:?} failure", failure.class),
-                    Some(Box::new(failure)),
+                    Some(failure),
+                    Some(values.len()),
                 ));
             }
             let checked = match step.check {
@@ -375,9 +444,14 @@ impl Program {
                 }
                 Check::Failure { .. } => unreachable!(),
             };
-            checked.map_err(|detail| (step.line, detail, None))?;
+            if let Err(detail) = checked {
+                if step.requirement {
+                    return Ok(Outcome::Rejected);
+                }
+                return Err(failed(detail, None, None));
+            }
         }
-        Ok(())
+        Ok(Outcome::Passed)
     }
 }
 

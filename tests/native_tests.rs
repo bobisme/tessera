@@ -473,7 +473,7 @@ fn a_work_budget_failure_does_not_spend_the_next_cases_budget() {
         "{text}"
     );
     assert!(
-        text.ends_with("unit: 1 passed; 1 failed; 1 unsupported\n"),
+        text.ends_with("unit: 1 passed; 1 failed; 1 unsupported; 0 inconclusive\n"),
         "{text}"
     );
 }
