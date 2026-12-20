@@ -1,3 +1,45 @@
 use std.fs (readText)
 
 main(path) : String → String ← readText(path)
+
+sim "F17 preservation violation"
+  setup
+    sim.model("files/1")
+    sim.model("process/1")
+    sim.writeFile("config.txt", "version=1")
+    sim.grantRead("config.txt")
+    sim.grantWrite("config.txt")
+    sim.limits(100, 7, 0)
+  fault
+    next writeHandle("config.txt") fails DiskFull
+  run
+    before ← main("config.txt")
+    handle ← sim.openTruncate("config.txt")
+    saved ← sim.writeHandle("handle", "version=2")
+    sim.acknowledge("saved")
+    sim.restart()
+    stale ← sim.writeHandle("handle", "stale")
+    recovered ← main("config.txt")
+  expect
+    sim.file("config.txt") = "version=1"
+
+sim "restart retains acknowledgment and closes handles"
+  setup
+    sim.model("files/1")
+    sim.model("process/1")
+    sim.writeFile("config.txt", "version=1")
+    sim.grantRead("config.txt")
+    sim.grantWrite("config.txt")
+  run
+    before ← main("config.txt")
+    handle ← sim.openTruncate("config.txt")
+    saved ← sim.writeHandle("handle", "version=2")
+    sim.acknowledge("saved")
+    sim.restart()
+    stale ← sim.closeHandle("handle")
+    recovered ← main("config.txt")
+  expect
+    stale = Err(Closed)
+    sim.acknowledged("saved") = "Ok"
+    sim.task() = 1
+    sim.file("config.txt") = "version=2"

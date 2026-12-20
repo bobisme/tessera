@@ -1,0 +1,14 @@
+use std.cli (args)
+use std.fs (tryReadText)
+use std.io (print)
+use std.path (fromNative)
+
+type CopyError ← Usage | Arguments(IOError) | Read(IOError) | Write(IOError)
+
+copy(path) : Path → Result Unit CopyError ←
+  text ← (tryReadText(path, 65536) → mapErr(Read))?
+  print(text) → mapErr(Write)
+
+main() : () → Result Unit CopyError ←
+  argv ← (args() → mapErr(Arguments))?
+  if length argv ≠ 1 then Err(Usage) else copy(fromNative(argv[0]))

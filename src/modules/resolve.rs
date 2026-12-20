@@ -873,7 +873,11 @@ impl Project {
             if !refs.is_empty() {
                 resolved.contracts.insert(def.name.text.clone(), refs);
             }
-            let mut refs = vec![];
+            let mut refs = if def.has_result_contract() {
+                calls
+            } else {
+                vec![]
+            };
             for alias in def.type_parts() {
                 for path in super::aliases::type_paths(alias) {
                     if resolved.bindings.contains_key(&path[0].text)

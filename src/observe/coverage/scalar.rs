@@ -13,6 +13,7 @@ pub(crate) enum ScalarEvent {
     ResultValidation(Progress),
     Expression(usize, Progress),
     Boolean(usize, bool),
+    ResultClause(usize, bool),
     Arm {
         step: usize,
         decision: usize,
@@ -23,12 +24,19 @@ pub(crate) enum ScalarEvent {
 pub(crate) struct StepShape {
     pub(crate) expression: Option<(&'static str, bool)>,
     pub(crate) branch: Option<(BranchKind, usize)>,
+    pub(crate) result_clause: bool,
 }
 
 #[derive(Default, Debug, Serialize)]
 pub struct Condition {
     pub true_count: Count,
     pub false_count: Count,
+}
+
+#[derive(Default, Debug, Serialize)]
+pub struct ResultVariants {
+    pub ok: Count,
+    pub err: Count,
 }
 
 #[derive(Debug, Serialize)]
@@ -38,6 +46,9 @@ pub struct Expression {
     pub counts: Counts,
     /// Boolean results of this expression, if it has scalar Bool type.
     pub condition: Option<Condition>,
+    /// Returned variants reaching this postcondition, including failed verdicts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub returned_variants: Option<ResultVariants>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -142,6 +153,7 @@ impl<'a> ScalarCoverage<'a> {
                         operation,
                         counts: Counts::default(),
                         condition: boolean.then(Condition::default),
+                        returned_variants: shape.result_clause.then(ResultVariants::default),
                     });
                     index
                 }));
@@ -193,6 +205,15 @@ impl<'a> ScalarCoverage<'a> {
                     } else {
                         condition.false_count.add(1);
                     }
+                }
+            }
+            ScalarEvent::ResultClause(step, ok) => {
+                let index = self.expression_index[step].expect("contract expression");
+                let returned = self.expressions[index].returned_variants.as_mut().unwrap();
+                if ok {
+                    returned.ok.add(1);
+                } else {
+                    returned.err.add(1);
                 }
             }
             ScalarEvent::Arm {
@@ -258,6 +279,11 @@ impl<'a> ScalarCoverage<'a> {
                 || self.entry_body.saturated()
                 || self.result_validation.saturated()
                 || self.expressions.iter().any(|site| site.counts.saturated())
+                || self.expressions.iter().any(|site| {
+                    site.returned_variants
+                        .as_ref()
+                        .is_some_and(|variants| variants.ok.overflow || variants.err.overflow)
+                })
                 || conditions().any(|condition| {
                     condition.true_count.overflow || condition.false_count.overflow
                 })
@@ -265,7 +291,6 @@ impl<'a> ScalarCoverage<'a> {
             unavailable: &[
                 "Independent invocation counts for inlined helpers.",
                 "Array and native targets.",
-                "Declared contract clauses are unsupported for scalar entries.",
             ],
         }
     }

@@ -1,5 +1,82 @@
 //! Host filesystem access rooted in a directory handle supplied by the embedder.
-use std::{fs::File, io};
+use std::{ffi::OsStr, fs::File, io};
+
+#[cfg(target_os = "linux")]
+mod atomic;
+
+/// Stage at which a replacement failed before installing the new file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplaceStage {
+    Prepare,
+    CreateTemporary,
+    Write,
+    Flush,
+    SyncFile,
+    Close,
+    Rename,
+}
+
+/// Detailed diagnostics for the trusted host. Tessera gets only a modeled
+/// `IOError`; OS diagnostics and temporary paths are not language values.
+#[derive(Debug)]
+pub enum ReplaceError {
+    BeforeRename {
+        stage: ReplaceStage,
+        source: io::Error,
+        close_error: Option<io::Error>,
+        cleanup_error: Option<io::Error>,
+    },
+    RenameOutcomeUnknown {
+        source: io::Error,
+        cleanup_error: Option<io::Error>,
+    },
+    CommitDurabilityUnknown(io::Error),
+}
+
+impl std::fmt::Display for ReplaceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BeforeRename {
+                stage,
+                source,
+                close_error,
+                cleanup_error,
+            } => {
+                write!(f, "replacement failed at {stage:?}: {source}")?;
+                if let Some(error) = close_error {
+                    write!(f, "; temporary close failed: {error}")?;
+                }
+                if let Some(error) = cleanup_error {
+                    write!(f, "; temporary cleanup failed: {error}")?;
+                }
+                Ok(())
+            }
+            Self::RenameOutcomeUnknown {
+                source,
+                cleanup_error,
+            } => {
+                write!(f, "replacement outcome unknown after rename: {source}")?;
+                if let Some(error) = cleanup_error {
+                    write!(f, "; temporary cleanup failed: {error}")?;
+                }
+                Ok(())
+            }
+            Self::CommitDurabilityUnknown(error) => {
+                write!(f, "file replaced, commit durability unknown: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ReplaceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::BeforeRename { source, .. }
+            | Self::RenameOutcomeUnknown { source, .. }
+            | Self::CommitDurabilityUnknown(source) => Some(source),
+        }
+    }
+}
 
 /// An OS filesystem provider for one authorized directory. Use with
 /// [`super::EffectBindings`] to enforce the run's exact-key grants.
@@ -10,17 +87,43 @@ use std::{fs::File, io};
 pub struct DirectoryProvider {
     #[cfg(target_os = "linux")]
     root: File,
+    #[cfg(target_os = "linux")]
+    atomic_enabled: bool,
     #[cfg(not(target_os = "linux"))]
     never: std::convert::Infallible,
 }
 
 impl DirectoryProvider {
+    /// Open the directory selected by a launcher without opening regular or
+    /// special files at the root path.
+    #[cfg(target_os = "linux")]
+    pub fn open_root(path: &std::path::Path) -> io::Result<Self> {
+        use rustix::fs::{Mode, OFlags, open};
+        let root = open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        Self::new(root.into())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn open_root(_path: &std::path::Path) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "directory-scoped filesystem effects are not supported on this host",
+        ))
+    }
+
     /// Take ownership of an already-authorized directory handle. The caller
     /// is responsible for selecting the directory and trusting its filesystem.
     #[cfg(target_os = "linux")]
     pub fn new(root: File) -> io::Result<Self> {
         linux::check_support(&root)?;
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            atomic_enabled: false,
+        })
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -29,6 +132,33 @@ impl DirectoryProvider {
             io::ErrorKind::Unsupported,
             "directory-scoped filesystem effects are not supported on this host",
         ))
+    }
+
+    /// Opt in to durable replacement on a supported local Linux filesystem.
+    /// The caller must trust the directory's other writers to leave reserved
+    /// temporary entries alone and trust the filesystem and storage to honor
+    /// sync. An unsupported filesystem or unsyncable handle fails setup.
+    pub fn with_atomic_replacement(self) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            atomic::enable(self)
+        }
+        #[cfg(not(target_os = "linux"))]
+        match self.never {}
+    }
+
+    /// Replace a direct child of the root, with detailed phase diagnostics.
+    /// To enforce Tessera's grant intersection, use `EffectBindings` instead.
+    pub fn replace_file(&self, path: impl AsRef<OsStr>, bytes: &[u8]) -> Result<(), ReplaceError> {
+        #[cfg(target_os = "linux")]
+        {
+            atomic::replace(self, path.as_ref(), bytes)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (path, bytes);
+            match self.never {}
+        }
     }
 }
 
@@ -41,16 +171,16 @@ impl super::EffectProvider for DirectoryProvider {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::DirectoryProvider;
+    use super::{DirectoryProvider, ReplaceError, ReplaceStage, atomic::TEMP_PREFIX};
     use crate::modules::{
         Capability, DEFAULT_READ_LIMIT, EffectProvider, IoError, ProviderError, ReadOutput,
-        ReadRequest, ScopedFile, bounded_read,
+        ReadRequest, ScopedFile, bounded_read, write_all,
     };
     use rustix::fs::{ResolveFlags, fstat, renameat};
     use std::{
         ffi::{CStr, CString, OsStr},
         fs::File,
-        io::{self, Read, Write},
+        io::{self, Read},
         os::fd::{AsRawFd, FromRawFd, IntoRawFd},
         os::unix::ffi::OsStrExt,
     };
@@ -76,7 +206,7 @@ mod linux {
         }
     }
 
-    fn open_regular(root: &File, name: &CStr, flags: i32) -> io::Result<File> {
+    pub(super) fn open_regular(root: &File, name: &CStr, flags: i32) -> io::Result<File> {
         // SAFETY: open_how is an all-integer Linux UAPI struct; zero initializes
         // all fields, including any fields beyond those used here.
         let mut how: libc::open_how = unsafe { std::mem::zeroed() };
@@ -102,21 +232,13 @@ mod linux {
         Ok(unsafe { File::from_raw_fd(fd as i32) })
     }
 
-    fn path(path: &OsStr) -> Result<CString, IoError> {
-        let path = path.as_bytes();
-        // Reject alternate spellings so exact grants name exact paths.
-        if path
-            .split(|byte| *byte == b'/')
-            .any(|part| matches!(part, b"" | b"." | b".."))
-        {
-            return Err(IoError::Denied);
-        }
-        CString::new(path).map_err(|_| IoError::Denied)
-    }
-
     fn modeled(error: io::Error) -> IoError {
-        if error.kind() == io::ErrorKind::InvalidData {
-            return IoError::InvalidText;
+        match error.kind() {
+            io::ErrorKind::InvalidData => return IoError::InvalidText,
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => return IoError::DiskFull,
+            io::ErrorKind::WriteZero => return IoError::NoProgress,
+            io::ErrorKind::Interrupted => return IoError::Interrupted,
+            _ => {}
         }
         match error.raw_os_error() {
             Some(libc::ENOENT) => IoError::NotFound,
@@ -135,9 +257,37 @@ mod linux {
         }
     }
 
+    pub(super) fn modeled_replace(error: ReplaceError) -> ProviderError {
+        match error {
+            ReplaceError::BeforeRename { stage, source, .. } => {
+                if stage == ReplaceStage::Prepare
+                    && source.kind() == io::ErrorKind::PermissionDenied
+                {
+                    IoError::Denied.into()
+                } else {
+                    modeled(source).into()
+                }
+            }
+            ReplaceError::CommitDurabilityUnknown(_)
+            | ReplaceError::RenameOutcomeUnknown { .. } => IoError::CommitDurabilityUnknown.into(),
+        }
+    }
+
     impl DirectoryProvider {
+        pub(super) fn path(&self, name: &OsStr) -> Result<CString, IoError> {
+            let name = name.as_bytes();
+            // Reject alternate spellings so exact grants name exact paths.
+            if name.split(|byte| *byte == b'/').any(|part| {
+                matches!(part, b"" | b"." | b"..")
+                    || (self.atomic_enabled && part.starts_with(TEMP_PREFIX.as_bytes()))
+            }) {
+                return Err(IoError::Denied);
+            }
+            CString::new(name).map_err(|_| IoError::Denied)
+        }
+
         fn open(&self, name: &OsStr, flags: i32) -> Result<File, IoError> {
-            let name = path(name)?;
+            let name = self.path(name)?;
             let file = open_regular(&self.root, &name, flags).map_err(modeled)?;
             // Do not read or truncate named hard-link aliases. The operator
             // controls who may create aliases to files while they are in use.
@@ -160,7 +310,7 @@ mod linux {
                     | Capability::ReadFile
                     | Capability::WriteText
                     | Capability::Rename
-            )
+            ) || (capability == Capability::ReplaceFileAtomic && self.atomic_enabled)
         }
 
         fn read_text(&mut self, name: &str) -> Result<String, ProviderError> {
@@ -201,9 +351,8 @@ mod linux {
             // Do not pass O_TRUNC: validation must precede content changes
             // and truncation must target the same opened file.
             let mut file = self.open(name, libc::O_WRONLY | libc::O_CREAT)?;
-            file.set_len(0)
-                .and_then(|()| file.write_all(text.as_bytes()))
-                .map_err(modeled)?;
+            file.set_len(0).map_err(modeled)?;
+            write_all(&mut file, text.as_bytes()).map_err(|error| modeled(error.source))?;
             Ok(())
         }
 
@@ -221,9 +370,26 @@ mod linux {
                 // directory to still be beneath the authorized root.
                 return Err(IoError::Denied.into());
             }
-            renameat(&self.root, path(source)?, &self.root, path(destination)?)
-                .map_err(|error| modeled(error.into()))?;
+            renameat(
+                &self.root,
+                self.path(source)?,
+                &self.root,
+                self.path(destination)?,
+            )
+            .map_err(|error| modeled(error.into()))?;
             Ok(())
+        }
+
+        fn replace_file_atomic(&mut self, name: &str, bytes: &[u8]) -> Result<(), ProviderError> {
+            self.replace_native_file_atomic(OsStr::new(name), bytes)
+        }
+
+        fn replace_native_file_atomic(
+            &mut self,
+            name: &OsStr,
+            bytes: &[u8],
+        ) -> Result<(), ProviderError> {
+            self.replace_file(name, bytes).map_err(modeled_replace)
         }
     }
 
@@ -235,13 +401,18 @@ mod linux {
         }
 
         fn release(self: Box<Self>) -> Result<(), ProviderError> {
-            // SAFETY: ownership of this descriptor is transferred here.
-            // Linux releases the descriptor even on close errors; do not retry.
-            if unsafe { libc::close(self.into_raw_fd()) } == 0 {
-                Ok(())
-            } else {
-                Err(modeled(io::Error::last_os_error()).into())
-            }
+            close(*self).map_err(|error| modeled(error).into())
+        }
+    }
+
+    pub(super) fn close(file: File) -> io::Result<()> {
+        let fd = file.into_raw_fd();
+        // SAFETY: ownership was transferred from File. On Linux close consumes
+        // the descriptor even when it reports an error; never retry it.
+        if unsafe { libc::close(fd) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
         }
     }
 }

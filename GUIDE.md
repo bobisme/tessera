@@ -768,6 +768,24 @@ can inspect that result or use its own `?` to return the error. A captured
 array view keeps its backing storage and logical layout; `compact` copies
 its logical elements into dense storage without changing the values.
 
+Scalar functions returning `Result` can declare pure `requires` and `ensures`
+predicates in a `spec`. A postcondition receives the actual `result`, including
+an `Err` returned by `?` or produced by scoped cleanup. To check a payload,
+call a pure predicate that matches the variants; use `isOk(result)` to guard
+a success-only check. Scalar coverage
+reports the `ok` and `err` counts reaching each `ensures` in `returned_variants`,
+so a run set that exercised only `Err` gives no evidence for its `Ok` branch.
+False predicates report a contract violation; an arithmetic or bounds failure
+in a predicate reports `predicate_evaluation`. These contracts run on the
+scalar interpreter.
+
+Use `quotientResult(n, d)` when integer division is a recoverable operation.
+It returns `Err("DivisionByZero")` for a zero divisor and `Err("Overflow")`
+for `-9223372036854775808` divided by `-1`. Plain `quotient` and checked failures
+in either argument still stop execution. A final `Err` from `main` exits with
+status 1; `run --json` reports the error, and effects already performed remain
+visible.
+
 Use `f()` to invoke a nullary helper. A bare `f` can be passed or bound as a
 function without running its body. An entry with no inputs needs the scalar
 signature `() → ResultType`, an explicit `main()` declaration, and empty input.
@@ -776,8 +794,7 @@ returning numeric/Boolean products and nominal variants with supported payloads.
 They preserve the order of checked operations and evaluate only the selected
 `match` arm. See the [nullary entry example](tests/fixtures/application/nullary-main.tes).
 Function values are resolved while lowering the graph; they
-aren't runtime inputs, outputs, or conditional results. Scoped resource borrows
-such as `withFile` are not yet executable.
+aren't runtime inputs, outputs, or conditional results.
 
 An unannotated pure scalar helper can specialize independently at each
 call. `tessera type` checks its [numeric and equality constraints](TYPES.md#generic-helpers-and-local-values)
@@ -1616,6 +1633,8 @@ respectively, and return `Result Unit IOError`. Closed readers produce
 compatibility spelling of `print`. Use `printOrFail` when the operation
 should stop execution on failure.
 
+### Read through a scoped cursor
+
 Use `fs.withFile` for a sequence of reads from one cursor:
 
 ```tessera
@@ -1634,6 +1653,35 @@ cursor. Nested scopes finish from the innermost out. If cleanup fails
 after a body failure, `run --json` keeps the primary failure and reports
 the additional failures in the ordered `cleanup` array. A release error
 after an otherwise successful callback becomes the result error.
+
+### Bind read access on the CLI
+
+On `run` or `inspect`, choose a root with `--fs-root=DIR` and grant each
+file separately with `--read=NAME`. Names are exact native paths relative
+to the root. The root alone allows no reads. Without a root there is no
+filesystem provider; these options enable whole-file and scoped reads,
+but never writes or renames. The file-to-text example reads at most 64 KiB.
+
+```sh
+tessera run examples/std-file-to-text.tes --args --stdout \
+  --fs-root=examples --read=day1.txt -- day1.txt </dev/null
+```
+
+Omit `--read=day1.txt` to see `Read(Denied)`, or omit both filesystem
+options to see `missing_provider` for `fs.read`. The directory provider
+uses the same confinement described below and fails to bind if the host
+does not support it.
+
+[`std-word-count-cli.tes`](examples/std-word-count-cli.tes) uses the same
+grants to print a sorted JSON table. It reads up to 8 MiB, lowercases
+the complete text with Unicode context, and splits on whitespace.
+Punctuation stays in the words. It rejects words longer than 64 Unicode
+scalars after lowercasing and rejects a 129th distinct word.
+
+```sh
+tessera run examples/std-word-count-cli.tes --args --stdout \
+  --fs-root=examples --read=day1.txt -- day1.txt </dev/null
+```
 
 ### Bind an OS directory in a Rust host
 
@@ -1662,6 +1710,46 @@ rename. It renames directory entries, which can move a directory and
 its subtree or replace a symlink itself; it never follows a symlink at
 either endpoint. Grant rename endpoints only when those entry changes
 are intended.
+
+### Write all bytes or replace a file durably
+
+The `writeAll` operation is available to Rust hosts as
+`tessera::modules::write_all(&mut writer, bytes)`. It loops on short
+writes, retries interruptions and returns `WriteAllError` on zero
+progress or any other write failure. `WriteAllError.written` counts the
+prefix accepted by the writer and `source` contains the I/O error.
+Flushing, syncing and closing are separate operations. Tessera's
+`withFile` currently lends read-only handles; use `replaceFileAtomic`
+for a durable write from Tessera.
+
+`std.fs.replaceFileAtomic(path, bytes)` takes a `String` or native `Path`
+and a `Bytes` value, returns `Result Unit IOError`, and has the
+`fs.write` effect. It needs an exact write grant for its
+destination in every policy. Bind an opted-in
+`DirectoryProvider::new(root)?.with_atomic_replacement()?` in Rust.
+Only direct children of the authorized root are accepted. This setup
+requires an fsync-capable directory handle on local Linux ext, XFS or
+Btrfs. Use a case-sensitive directory on trusted storage and keep other
+directory writers from changing reserved `.7317-` entries. The ordinary
+directory provider, `VirtualProvider`, and the current `World` text
+model fail preflight for this operation.
+
+Replacement writes an exclusive temporary file in the same directory,
+flushes, syncs and closes it, then renames it over the destination and
+syncs the directory. It installs a new file (initial permissions `0600`
+subject to umask) and does not copy the old file's metadata. A destination
+symlink is replaced as an entry. A failure before rename leaves the
+destination unchanged and attempts to remove any temporary. Running out
+of space or quota before rename returns `DiskFull`. An error
+`CommitDurabilityUnknown` means a post-rename directory sync failed or
+the rename reported an ambiguous I/O error. Reopen the destination to
+learn what is visible now; this does not establish what would survive
+power loss. The trusted Rust API `DirectoryProvider::replace_file` reports
+the primary phase and any secondary close or cleanup error.
+An open `withFile` cursor still reads its original file after replacement;
+a new open sees the replacement. When a callback propagates
+`CommitDurabilityUnknown`, any enclosing scope's cleanup error is secondary
+to that failure.
 
 To observe ordered effects from a Rust host, create an authorized
 [`observe::effects::EffectTrace`](notes/observability/collection.md#ordered-effects-and-simulation)
@@ -1701,8 +1789,9 @@ The ordered CPU interpreter supports these operations with explicit
 providers. Rust embedders can use `DirectoryProvider` (supported Linux
 kernels) or `VirtualProvider` for files, `StreamProvider::with_stdin` for
 an input reader, and `VirtualProvider::with_stdin` for in-memory input.
-The simulation world models bounded files with `TextFilesV1`; it has no
-stdin model. Native code generation does not support these operations.
+The simulation world models bounded files with `TextFilesV1` and standard
+input with `ProcessV1`. Native code generation does not support these
+operations.
 
 ### Bind CLI input and output
 
@@ -1716,8 +1805,7 @@ output to the process stdout. Each `print` writes a line before the CLI
 prints the final result. The launcher reads arguments from `INPUT`
 (or stdin for `-`). The argument file itself is not accessible through
 `std.io`. A top-level I/O `Err` gives a nonzero exit without
-rolling back earlier effects. OS filesystem bindings are only available
-through the Rust API. Native builds of these plans are unavailable.
+rolling back earlier effects. Native builds of these plans are unavailable.
 
 For ordinary numerical randomness, `tessera random system-seed` explicitly
 requests an OS seed and prints a reusable JSON key. Save the key to replay
@@ -1793,9 +1881,87 @@ timers through the world API. These are separate from entry arguments.
 Calling `advance_to_next_timer` jumps time and returns the due
 timers in stable order. `World` does not model the clock effects in
 `std.time`: preflight rejects them even in branches that would not run.
-There is no simulation CLI or native test runner integration for `World`.
 See [deterministic simulation](notes/language/systems.md#deterministic-simulation)
 for the execution model.
+
+### Run native simulation scenarios
+
+Place `sim "name"` declarations in the selected application source, next to
+its typed scalar `main`. Declarations are omitted from production builds.
+For example, when `main(path, replacement)` returns an I/O `Result`:
+
+```tessera
+sim "failed write preserves the prior contents"
+  seed 42
+  setup
+    sim.model("text-files/1")
+    sim.writeFile("config", "prior")
+    sim.grantWrite("config")
+  fault
+    next writeText("config") fails Unavailable
+  run
+    outcome ← main("config", "replacement")
+  expect
+    after writeText("config") sim.file("config") = "prior"
+    outcome = Err(Unavailable)
+    sim.file("config") = "prior"
+```
+
+```sh
+tessera sim app.tes --list
+tessera sim app.tes --only 'failed write preserves the prior contents' --json
+tessera test --sim app.tes --seeds 4 --faults 2 --schedules 2 --json
+```
+
+`setup` selects models with `sim.model(...)`. `files/1` provides durable,
+exact-key virtual files and writable handles; `process/1` provides virtual
+stdin, stdout, stderr and restart. The narrower `text-files/1`, `stdout/1`,
+`stderr/1`, `arguments/1`, `environment/1` and `random-system/1` models are
+also available. Grant each capability separately with `grantRead(path)`,
+`grantWrite(path)`, `grantStdin()`, `grantStdout()`, `grantStderr()`,
+`grantArgs()`, `grantEnv(name)` or `grantRandomSystem()`. Denied requests
+consume neither stream input nor fault occurrences. `writeFile`, `writeBytes`,
+`stdin`, `args`, `env` and `epoch` supply initial state. `limits(fuel, events, horizon)`
+overrides the defaults of 100,000 scalar instructions, 1,024 events and
+60 seconds of virtual time (the horizon is expressed in nanoseconds).
+The app never receives host providers or harness bindings. Call arguments
+are JSON-shaped literals with Tessera text escapes; the typed interpreter
+checks them against `main`.
+
+An ordered `run` can invoke `main` more than once and use
+`sim.timer(source, delay)`, `sim.advance()` and `sim.correctWall(timestamp)`.
+Use a quoted name on each additional `run` to declare another schedule.
+In `fault`, `at N` matches the Nth admitted occurrence. Prefix a rule with
+`optional` to make it selectable by a fault mask; required rules always arm.
+Add `task N` before `next` or `at N` to match a specific process epoch
+(the default is zero).
+In `expect`, use `always` for a state check after every application effect,
+or `after OPERATION` for one specific operation and resource.
+End-of-run checks also support `outcome is Ok`, `outcome is Err`,
+`sim.output(outcome)` for the rendered entry result, `sim.stdout()`,
+`sim.stderr()`, `sim.now()`, and `sim.wallNow()`. A missing file compares equal to `None`.
+
+`files/1` lets the harness bind the result of `sim.openTruncate(path)` and
+pass the binding's name as text to `sim.writeHandle(name, data)` and
+`sim.closeHandle(name)`. Opening commits truncation immediately; a failed
+write commits zero bytes. `sim.acknowledge(name)` stores a prior call or
+handle operation's I/O outcome in the harness. `sim.restart()` closes
+handles, discards pending timers and starts a new epoch at the next
+`main` call. Files, stream state and acknowledgments survive. With
+`process/1`, final assertions log check boundaries and each spends one event.
+See the [native F17 fixture](tests/fixtures/simulation/f17-read.tes) for
+the seven transition records of a failed preservation check.
+
+Exploration takes a Cartesian product of consecutive seeds, ascending
+optional-fault masks and declared schedules, up to 256 trials per case.
+The default runs the declared seed (or zero), mask zero and the first
+schedule. Exact coordinates can be selected with `--seed`, `--fault-mask`
+and `--schedule`. Schedules are explicit harness actions in this
+synchronous interpreter; they do not explore concurrent task interleavings.
+Reports include the source identity, model versions, budgets and exact
+coordinates. JSON also includes completed effect and process transitions.
+Exit status is 0 for passing trials, 1 for a failure, and 2 if there were
+only passing and budget-limited trials with at least one inconclusive result.
 
 ### Run untrusted scalar code
 

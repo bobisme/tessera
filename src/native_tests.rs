@@ -15,6 +15,7 @@ use tessera::{
 
 pub const USAGE: &str = concat!(
     "tessera test [--list] [PATH] [--json] [--seed N]",
+    "\n       tessera test --sim PATH [simulation options]",
     "\n       tessera test --integration [PATH] [--json] (--list | --grants FILE)",
     "\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]",
     "\n       tessera test --spec [PATH] [--only NAME] [--json]",
@@ -38,6 +39,9 @@ struct IntegrationConfiguration {
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
+    if args.first().is_some_and(|arg| arg == "--sim") {
+        return crate::simulation_cli::run(&args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == "--plan-symmetry") {
         return crate::plan_test_cli::symmetry(&args[1..]);
     }

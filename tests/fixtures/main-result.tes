@@ -1,0 +1,7 @@
+use std.io (printOrFail as print)
+
+main(divisor) : Int → Result Int String ←
+  _ ← print("before")
+  value ← quotientResult(12, divisor)?
+  _ ← print("after")
+  Ok(value)

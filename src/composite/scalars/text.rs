@@ -6,7 +6,8 @@ use super::tables::{self, TableOp};
 use icu_casemap::CaseMapper;
 use icu_locale_core::LanguageIdentifier;
 use icu_properties::{CodePointSetData, props::WhiteSpace};
-use std::{borrow::Cow, sync::Arc};
+use sha2::{Digest, Sha256};
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug)]
@@ -14,8 +15,10 @@ pub(crate) enum TextOp {
     Encode,
     Decode,
     DecodeLossy,
+    Sha256Hex,
     ToRunes,
     FromRunes,
+    RuneIds,
     Graphemes,
     Lower,
     Words,
@@ -43,8 +46,10 @@ impl TextOp {
             "encodeUtf8" => Self::Encode,
             "decodeUtf8" => Self::Decode,
             "decodeUtf8Lossy" => Self::DecodeLossy,
+            "sha256Hex" => Self::Sha256Hex,
             "toRunes" => Self::ToRunes,
             "fromRunes" => Self::FromRunes,
+            "runeIds" => Self::RuneIds,
             "graphemes" => Self::Graphemes,
             "unicodeLower" => Self::Lower,
             "unicodeWords" => Self::Words,
@@ -75,8 +80,10 @@ impl TextOp {
             Self::Encode => "encodeUtf8",
             Self::Decode => "decodeUtf8",
             Self::DecodeLossy => "decodeUtf8Lossy",
+            Self::Sha256Hex => "sha256Hex",
             Self::ToRunes => "toRunes",
             Self::FromRunes => "fromRunes",
+            Self::RuneIds => "runeIds",
             Self::Graphemes => "graphemes",
             Self::Lower => "unicodeLower",
             Self::Words => "unicodeWords",
@@ -105,7 +112,12 @@ impl TextOp {
             Self::Json(op) => op.arity(),
             Self::Table(op) => op.arity(),
             Self::Random(op) => op.arity(),
-            Self::Index | Self::GetOr | Self::Filter | Self::EqualEach | Self::SortBy => 2,
+            Self::Index
+            | Self::GetOr
+            | Self::Filter
+            | Self::EqualEach
+            | Self::SortBy
+            | Self::RuneIds => 2,
             _ => 1,
         }
     }
@@ -154,7 +166,7 @@ impl TextOp {
         }
         let valid = match self {
             Self::Index | Self::Slice => extras.all(Kind::integer),
-            Self::GetOr => extras.eq([&String]),
+            Self::GetOr | Self::RuneIds => extras.eq([&String]),
             Self::Filter => match extras.next() {
                 Some(Seq(el)) => **el == Bool,
                 Some(Dense(el, shape)) => **el == Bool && shape.len() == 1,
@@ -165,6 +177,7 @@ impl TextOp {
         if !valid {
             return Err(match self {
                 Self::GetOr => "utf8Or expects a String fallback".into(),
+                Self::RuneIds => "runeIds expects a String alphabet".into(),
                 Self::Filter => "filter expects a Seq Bool or Vec Bool mask".into(),
                 _ => format!("{} expects Int offsets", self.name()),
             });
@@ -173,8 +186,10 @@ impl TextOp {
             (Self::Encode, String) => Bytes,
             (Self::Decode, Bytes) => Kind::result(String, Utf8Error),
             (Self::DecodeLossy, Bytes) => String,
+            (Self::Sha256Hex, Bytes) => String,
             (Self::ToRunes, String) => Kind::seq(Rune),
             (Self::FromRunes, Seq(el)) if **el == Rune => String,
+            (Self::RuneIds, String) => Kind::result(Kind::seq(Kind::INT), Kind::INT),
             (Self::Graphemes | Self::Words, String) => Kind::seq(String),
             (Self::Lower, String) => String,
             (Self::Length, String | Bytes | Seq(_) | Dense(..) | Map(..) | Set(_)) => Kind::INT,
@@ -222,6 +237,7 @@ impl TextOp {
             (Self::DecodeLossy, Bytes(b)) => {
                 String(std::string::String::from_utf8_lossy(b).as_ref().into())
             }
+            (Self::Sha256Hex, Bytes(b)) => String(format!("{:x}", Sha256::digest(b)).into()),
             (Self::ToRunes, String(s)) => Seq(s.chars().map(Rune).collect()),
             (Self::FromRunes, Seq(rs)) => {
                 let runes = rs.iter().map(|value| match value {
@@ -229,6 +245,23 @@ impl TextOp {
                     _ => unreachable!("checked rune sequence"),
                 });
                 String(runes.collect::<std::string::String>().into())
+            }
+            (Self::RuneIds, String(text)) => {
+                let Some(String(alphabet)) = extra.next() else {
+                    unreachable!("checked String alphabet");
+                };
+                let mut ids = HashMap::new();
+                for (index, rune) in alphabet.chars().enumerate() {
+                    ids.entry(rune).or_insert(index as i64);
+                }
+                let tokens = text
+                    .chars()
+                    .enumerate()
+                    .map(|(offset, rune)| {
+                        ids.get(&rune).copied().map(Int).ok_or(Int(offset as i64))
+                    })
+                    .collect::<std::result::Result<_, _>>();
+                Result(tokens.map(|items| Seq(items).into()).map_err(Into::into))
             }
             (Self::Graphemes, String(s)) => {
                 Seq(s.graphemes(true).map(|s| String(s.into())).collect())

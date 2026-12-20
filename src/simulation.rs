@@ -2,6 +2,7 @@
 //! Identical configuration, inputs and harness calls give identical modeled
 //! state and choices. No application effect is forwarded to the host.
 
+use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -11,20 +12,31 @@ use std::{
 
 mod files;
 
+use files::Files;
 pub use files::WriteHandle;
 
 use crate::{
     ExecutionFailure, FailureClass,
     abi::providers::WallImport,
     modules::{
-        Capability, EffectBindings, EffectGrants, EffectProvider, IoError, Linked, OrderedPlan,
-        ProviderError, ReadOutput, ReadRequest, Timestamp, bounded_read,
+        Capability, DEFAULT_READ_LIMIT, EffectBindings, EffectGrants, EffectProvider, IoError,
+        Linked, OrderedPlan, ProviderError, ReadOutput, ReadRequest, Timestamp, bounded_read,
     },
     observe::effects::{Attempts, Clock, EffectTrace, Kind},
     random::{Distribution, Key, RandomError, SimulationStreams, VirtualSeedProvider},
 };
 
-use files::Files;
+pub mod native;
+
+pub(crate) struct ApplicationResult {
+    pub(crate) output: String,
+    pub(crate) result: Option<Result<(), ReturnedError>>,
+}
+
+pub(crate) struct ReturnedError {
+    pub(crate) display: String,
+    pub(crate) io: Option<IoError>,
+}
 
 /// Compile using only the supported interpreter; never select a native backend.
 pub fn compile(linked: &Linked) -> Result<OrderedPlan<'_>, ExecutionFailure> {
@@ -32,20 +44,29 @@ pub fn compile(linked: &Linked) -> Result<OrderedPlan<'_>, ExecutionFailure> {
 }
 
 /// Versioned models for the application's virtual effects.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum ProviderVersion {
+    #[serde(rename = "text-files/1")]
     TextFilesV1,
+    #[serde(rename = "stdout/1")]
     StdoutV1,
+    #[serde(rename = "random-system/1")]
     RandomSystemV1,
+    #[serde(rename = "virtual-wall/1")]
     VirtualWallV1,
+    #[serde(rename = "arguments/1")]
     ArgumentsV1,
+    #[serde(rename = "environment/1")]
     EnvironmentV1,
+    #[serde(rename = "stderr/1")]
     StderrV1,
+    #[serde(rename = "files/1")]
     FilesV1,
+    #[serde(rename = "process/1")]
     ProcessV1,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Budgets {
     /// One unit per evaluated scalar instruction, including pure instructions.
     pub fuel: usize,
@@ -56,7 +77,8 @@ pub struct Budgets {
     pub horizon: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Limit {
     Fuel { permitted: usize },
     Events { permitted: usize },
@@ -77,6 +99,7 @@ impl From<ExecutionFailure> for Stop {
     }
 }
 
+#[derive(Clone)]
 pub struct Config {
     pub providers: BTreeSet<ProviderVersion>,
     /// Reviewed import declaration; a simulation never loads its library.
@@ -129,7 +152,7 @@ pub enum ChoiceStream {
 }
 
 /// Stable identity used by a fault selector. Today only the root task runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct TaskId(pub u64);
 
 impl TaskId {
@@ -138,7 +161,8 @@ impl TaskId {
 
 /// A dispatched operation together with its exact modeled resource keys.
 /// Payloads such as contents, printed text and seed values are not recorded.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "kind", content = "resource", rename_all = "snake_case")]
 pub enum Operation {
     ReadText(String),
     WriteText(String),
@@ -168,16 +192,24 @@ pub struct FaultRule {
     pub error: IoError,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "error", rename_all = "snake_case")]
 pub enum OperationOutcome {
     Ok,
-    IoError(IoError),
+    IoError(#[serde(serialize_with = "serialize_io_error")] IoError),
     RandomError(RandomError),
     Aborted(FailureClass),
 }
 
+fn serialize_io_error<S: serde::Serializer>(
+    error: &IoError,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(error.code())
+}
+
 /// A completed operation boundary, retained even if an invariant then fails.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Transition {
     /// One-based event number. Non-effect events can leave gaps in the log.
     pub event: usize,
@@ -201,6 +233,31 @@ pub struct Acknowledgment {
 struct FaultSchedule {
     seen: usize,
     rules: BTreeMap<NonZeroUsize, IoError>,
+}
+
+fn supports_fault(operation: &Operation, error: IoError) -> bool {
+    matches!(
+        (operation, error),
+        (
+            Operation::ReadText(_) | Operation::Rename { .. },
+            IoError::NotFound
+        ) | (Operation::Stdout | Operation::Stderr, IoError::BrokenPipe)
+            | (
+                Operation::OpenTruncate(_) | Operation::WriteHandle(_) | Operation::WriteText(_),
+                IoError::DiskFull,
+            )
+            | (
+                Operation::ReadText(_)
+                    | Operation::WriteText(_)
+                    | Operation::Rename { .. }
+                    | Operation::OpenTruncate(_)
+                    | Operation::WriteHandle(_)
+                    | Operation::Stdin
+                    | Operation::Stdout
+                    | Operation::Stderr,
+                IoError::Unavailable,
+            )
+    )
 }
 
 type InvariantCheck = Box<dyn Fn(&World, &Transition) -> Result<(), String> + Send + Sync>;
@@ -342,27 +399,8 @@ impl World {
         };
         let mut faults = BTreeMap::<_, FaultSchedule>::new();
         for rule in rules {
-            match (&rule.operation, rule.error) {
-                (Operation::ReadText(_) | Operation::Rename { .. }, IoError::NotFound)
-                | (Operation::Stdout | Operation::Stderr, IoError::BrokenPipe)
-                | (
-                    Operation::OpenTruncate(_)
-                    | Operation::WriteHandle(_)
-                    | Operation::WriteText(_),
-                    IoError::DiskFull,
-                )
-                | (
-                    Operation::ReadText(_)
-                    | Operation::WriteText(_)
-                    | Operation::Rename { .. }
-                    | Operation::OpenTruncate(_)
-                    | Operation::WriteHandle(_)
-                    | Operation::Stdin
-                    | Operation::Stdout
-                    | Operation::Stderr,
-                    IoError::Unavailable,
-                ) => {}
-                _ => return Err(invalid("unsupported fault for the modeled operation").into()),
+            if !supports_fault(&rule.operation, rule.error) {
+                return Err(invalid("unsupported fault for the modeled operation").into());
             }
             let schedule = faults.entry((rule.task, rule.operation)).or_default();
             if schedule.rules.insert(rule.occurrence, rule.error).is_some() {
@@ -560,6 +598,16 @@ impl World {
         package: &EffectGrants,
         delegated: &EffectGrants,
     ) -> Outcome<(String, Vec<String>)> {
+        self.with_entry([operator, package, delegated], |bindings| {
+            plan.run_entry(raw, inspect, bindings)
+        })
+    }
+
+    fn with_entry<T>(
+        &mut self,
+        [operator, package, delegated]: [&EffectGrants; 3],
+        run: impl FnOnce(&mut EffectBindings<'_>) -> Result<T, ExecutionFailure>,
+    ) -> Outcome<T> {
         self.check_running()?;
         let mut trace = self.trace.take();
         let tick = self.tick;
@@ -569,10 +617,9 @@ impl World {
         if let Some(trace) = &mut trace {
             bindings = bindings.with_trace(trace).at_virtual_tick(tick);
         }
-        let result = plan.run_entry(raw, inspect, &mut bindings);
+        let result = run(&mut bindings);
         self.trace = trace;
-        // The typed limit came from this world, not from an application's
-        // independent ResourceLimit failure or its returned I/O error.
+        // A world limit is distinct from an application ResourceLimit failure.
         self.check_running()?;
         result.map_err(Stop::Failed)
     }
@@ -934,7 +981,10 @@ impl EffectProvider for WorldProvider<'_> {
             Capability::RandomSystem => ProviderVersion::RandomSystemV1,
             Capability::WallClock => ProviderVersion::VirtualWallV1,
             Capability::Stdin => ProviderVersion::ProcessV1,
-            Capability::ReadFile | Capability::MonotonicClock | Capability::Timer => return false,
+            Capability::ReadFile
+            | Capability::MonotonicClock
+            | Capability::Timer
+            | Capability::ReplaceFileAtomic => return false,
         };
         self.0.providers.contains(&version)
     }
@@ -993,11 +1043,15 @@ impl EffectProvider for WorldProvider<'_> {
         path: &str,
         attempts: Option<&mut Attempts<'_>>,
     ) -> Result<String, ProviderError> {
-        self.dispatch_io(Operation::ReadText(path.into()), attempts, |world| {
-            let bytes = world.files.bytes(path).ok_or(IoError::NotFound)?;
-            let text = std::str::from_utf8(bytes).map_err(|_| IoError::Unavailable)?;
-            Ok(text.into())
-        })
+        let ReadOutput::Text(text) = self.read_bounded_with_attempts(
+            path.as_ref(),
+            ReadRequest::Text(DEFAULT_READ_LIMIT),
+            attempts,
+        )?
+        else {
+            unreachable!("text read")
+        };
+        Ok(text)
     }
 
     fn supports_bounded_read(&self) -> bool {

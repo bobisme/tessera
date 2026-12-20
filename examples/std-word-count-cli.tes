@@ -1,0 +1,32 @@
+use std.cli (args)
+use std.collections as collections
+use std.fs (tryReadText)
+use std.io (print)
+use std.path (fromNative)
+use std.text (lower, words)
+
+type CountError ← Usage | Arguments(IOError) | Read(IOError) | WordTooLong | TooManyKeys | Write(IOError)
+
+increment(counts, word) : Map String Int × String → Result (Map String Int) CountError ←
+  if collections.containsKey(word, counts) then bump(counts, word) else insert(counts, word)
+
+bump(counts, word) : Map String Int × String → Result (Map String Int) CountError ←
+  Ok(collections.mapInsert(word, collections.mapGet(word, counts) + 1, counts))
+
+insert(counts, word) : Map String Int × String → Result (Map String Int) CountError ←
+  if length(counts) ≥ 128 then Err(TooManyKeys) else Ok(collections.mapInsert(word, 1, counts))
+
+countWord(counts, word) : Map String Int × String → Result (Map String Int) CountError ←
+  if length(word) > 64 then Err(WordTooLong) else increment(counts, word)
+
+count(text) : String → Result (Map String Int) CountError ←
+  text → lower → words → tryFold(countWord, collections.mapFromEntries([]))
+
+report(path) : Path → Result Unit CountError ←
+  text ← (tryReadText(path, 8388608) → mapErr(Read))?
+  counts ← count(text)?
+  counts → collections.serializeSorted → print → mapErr(Write)
+
+main() : () → Result Unit CountError ←
+  argv ← (args() → mapErr(Arguments))?
+  if length argv ≠ 1 then Err(Usage) else report(fromNative(argv[0]))

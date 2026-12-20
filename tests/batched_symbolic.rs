@@ -10,10 +10,10 @@ const BATCHED: &str = include_str!("../examples/batched-symbolic.tes");
 const MODEL: &str = "v=5,d=3,f=7";
 const CASES: [(usize, usize); 4] = [(1, 1), (1, 5), (2, 3), (3, 5)];
 
-fn parameter_count(context: usize) -> usize {
+fn parameter_count(context: usize, vocabulary: usize) -> usize {
     // Token and position embeddings, 32 head matrices, four feed-forward
     // matrices, and the final projection.
-    5 * 3 + context * 3 + 32 * 3 * 32 + 4 * 3 * 7 + 3 * 5
+    vocabulary * 3 + context * 3 + 32 * 3 * 32 + 4 * 3 * 7 + 3 * vocabulary
 }
 
 fn inputs(batch: usize, context: usize) -> Vec<f32> {
@@ -23,8 +23,12 @@ fn inputs(batch: usize, context: usize) -> Vec<f32> {
         .collect::<Vec<_>>();
     data.extend((0..tokens).map(|i| ((i * 3 + 1 + i / context) % 5) as f32));
     data.extend((0..tokens).map(|i| (i % context) as f32));
-    data.extend((0..parameter_count(context)).map(|i| ((i * 37 + 7) % 53) as f32 / 200. - 0.13));
+    data.extend(weights(context, 5));
     data
+}
+
+fn weights(context: usize, vocabulary: usize) -> impl Iterator<Item = f32> {
+    (0..parameter_count(context, vocabulary)).map(|i| ((i * 37 + 7) % 53) as f32 / 200. - 0.13)
 }
 
 fn numbers(text: &str) -> Vec<f64> {
@@ -70,6 +74,32 @@ fn close(actual: &[f64], expected: &[f64], tolerance: f64) {
 
 #[test]
 fn symbolic_batch_matches_independent_rank_two_sequences() {
+    for (batch, context) in CASES {
+        match_independent_rows(batch, context, 5, &inputs(batch, context));
+    }
+}
+
+#[test]
+fn shakespeare_python_windows_match_independent_rank_two_sequences() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/shakespeare-python.json")).unwrap();
+    let windows: Vec<Vec<u8>> = serde_json::from_value(fixture["windows"].clone()).unwrap();
+    assert_eq!(windows.len(), 4);
+    assert!(windows.iter().all(|window| window.len() == 65));
+    let mut data = Vec::new();
+    for shift in 0..=1 {
+        data.extend(
+            windows
+                .iter()
+                .flat_map(|window| window[shift..shift + 64].iter().copied().map(f32::from)),
+        );
+    }
+    data.extend((0..4).flat_map(|_| (0..64).map(|position| position as f32)));
+    data.extend(weights(64, 65));
+    match_independent_rows(4, 64, 65, &data);
+}
+
+fn match_independent_rows(batch: usize, context: usize, vocabulary: usize, data: &[f32]) {
     let batched = Program::parse(BATCHED).unwrap();
     let unbatched = Program::parse(
         &BATCHED
@@ -77,53 +107,51 @@ fn symbolic_batch_matches_independent_rank_two_sequences() {
             .replace("[batch,context,32]", "[context,32]"),
     )
     .unwrap();
-    for (batch, context) in CASES {
-        let data = inputs(batch, context);
-        let dims = format!("batch={batch},context={context},{MODEL}");
-        let reference = batched.run_array_json(&json!(data), &dims, true).unwrap();
-        let fast = batched.run_array_json(&json!(data), &dims, false).unwrap();
-        assert_eq!(fast["fields"], reference["fields"]);
-        assert_eq!(reference["fields"].as_array().unwrap().len(), 39);
-        let transposes = trace(&reference, "swapAxes");
-        let probabilities = trace(&reference, "causalSoftmax");
-        assert_eq!(transposes.len(), 8);
-        assert_eq!(probabilities.len(), 8);
-        let mut gradient_sum = vec![0.; parameter_count(context)];
-        let tokens = batch * context;
-        for sequence in 0..batch {
-            let mut separate = vec![];
-            for offset in [0, tokens, 2 * tokens] {
-                let start = offset + sequence * context;
-                separate.extend_from_slice(&data[start..start + context]);
-            }
-            separate.extend_from_slice(&data[3 * tokens..]);
-            let expected = unbatched
-                .run_array_json(
-                    &json!(separate),
-                    &format!("context={context},{MODEL}"),
-                    true,
-                )
-                .unwrap();
-            for (head, matrix) in trace(&expected, "swapAxes").iter().enumerate() {
-                let start = sequence * 32 * context;
-                assert_eq!(&transposes[head][start..start + 32 * context], matrix);
-            }
-            for (head, matrix) in trace(&expected, "causalSoftmax").iter().enumerate() {
-                let start = sequence * context * context;
-                let actual = &probabilities[head][start..start + context * context];
-                assert_eq!(actual, matrix);
-                for (row, values) in actual.chunks_exact(context).enumerate() {
-                    assert!(values[..=row].iter().all(|p| *p > 0.));
-                    assert!(values[row + 1..].iter().all(|p| *p == 0.));
-                }
-            }
-            for (sum, gradient) in gradient_sum.iter_mut().zip(outputs(&expected)) {
-                *sum += gradient;
+    let model = format!("v={vocabulary},d=3,f=7");
+    let dims = format!("batch={batch},context={context},{model}");
+    let reference = batched.run_array_json(&json!(data), &dims, true).unwrap();
+    let fast = batched.run_array_json(&json!(data), &dims, false).unwrap();
+    assert_eq!(fast["fields"], reference["fields"]);
+    assert_eq!(reference["fields"].as_array().unwrap().len(), 39);
+    let transposes = trace(&reference, "swapAxes");
+    let probabilities = trace(&reference, "causalSoftmax");
+    assert_eq!(transposes.len(), 8);
+    assert_eq!(probabilities.len(), 8);
+    let mut gradient_sum = vec![0.; parameter_count(context, vocabulary)];
+    let tokens = batch * context;
+    for sequence in 0..batch {
+        let mut separate = vec![];
+        for offset in [0, tokens, 2 * tokens] {
+            let start = offset + sequence * context;
+            separate.extend_from_slice(&data[start..start + context]);
+        }
+        separate.extend_from_slice(&data[3 * tokens..]);
+        let expected = unbatched
+            .run_array_json(
+                &json!(separate),
+                &format!("context={context},{model}"),
+                true,
+            )
+            .unwrap();
+        for (head, matrix) in trace(&expected, "swapAxes").iter().enumerate() {
+            let start = sequence * 32 * context;
+            assert_eq!(&transposes[head][start..start + 32 * context], matrix);
+        }
+        for (head, matrix) in trace(&expected, "causalSoftmax").iter().enumerate() {
+            let start = sequence * context * context;
+            let actual = &probabilities[head][start..start + context * context];
+            assert_eq!(actual, matrix);
+            for (row, values) in actual.chunks_exact(context).enumerate() {
+                assert!(values[..=row].iter().all(|p| *p > 0.));
+                assert!(values[row + 1..].iter().all(|p| *p == 0.));
             }
         }
-        close(&outputs(&reference), &gradient_sum, 1e-5);
-        assert!(gradient_sum.iter().any(|g| g.abs() > 1e-3));
+        for (sum, gradient) in gradient_sum.iter_mut().zip(outputs(&expected)) {
+            *sum += gradient;
+        }
     }
+    close(&outputs(&reference), &gradient_sum, 1e-5);
+    assert!(gradient_sum.iter().any(|g| g.abs() > 1e-3));
 }
 
 fn build(target: &str, executable: &Path) {

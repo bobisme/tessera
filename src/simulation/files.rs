@@ -65,6 +65,13 @@ impl Files {
     }
 
     pub(super) fn rename(&mut self, source: &str, destination: &str) -> Result<(), IoError> {
+        if source == destination {
+            return self
+                .names
+                .contains_key(source)
+                .then_some(())
+                .ok_or(IoError::NotFound);
+        }
         let id = self.names.remove(source).ok_or(IoError::NotFound)?;
         if let Some(displaced) = self.names.insert(destination.into(), id) {
             let file = self.contents.get_mut(&displaced).expect("linked file");

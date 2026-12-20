@@ -9,6 +9,7 @@ mod random_cli;
 mod restricted;
 mod roundtrip_cli;
 mod service;
+mod simulation_cli;
 mod terminal;
 mod trace_cli;
 mod worker;
@@ -1151,6 +1152,7 @@ const CODEC_USAGE: &str = "usage: tessera codec (encode|decode) PATH TYPE [INPUT
 fn execute(
     mut args: Vec<String>,
     native_args: Vec<std::ffi::OsString>,
+    read_flags: Vec<std::ffi::OsString>,
     json_failure: bool,
     trace_issue: &mut Option<&'static str>,
 ) -> Result<String, tessera::ExecutionFailure> {
@@ -1354,7 +1356,7 @@ fn execute(
     } else {
         None
     };
-    let grants = LaunchGrants::take(&mut args, native_args)?;
+    let grants = LaunchGrants::take(&mut args, native_args, read_flags)?;
     if args.first().is_some_and(|s| s == "build") {
         return build_native(&args, only.as_deref(), requested, json_failure);
     }
@@ -1412,9 +1414,10 @@ fn execute(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]"
     );
     let help = format!(
-        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       {}\n       tessera random --help",
+        "{help}\n       tessera effects PATH [--json]\n       tessera primitives [NAME] [--json]\n       {}\n       {}\n       {}\n       tessera random --help",
         native_tests::USAGE,
-        coverage_cli::USAGE
+        coverage_cli::USAGE,
+        simulation_cli::USAGE
     );
     let help = format!(
         "{help}\n       select a local definition in a file with --only NAME (run, inspect, plan, type, build, suggest, certify, spec, synth)\n       tessera synth FILE.tes --only NAME --write"
@@ -1434,7 +1437,7 @@ fn execute(
         restricted::USAGE
     );
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdin] [--stdout] [--stderr] [--args] [--env=NAME]... [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json] [-- ARG...]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--fs-root=DIR [--read=NAME]...] [--stdin] [--stdout] [--stderr] [--args] [--env=NAME]... [--random-system] [--crypto-entropy] [--clock-monotonic] [--clock-wall] [--timer] [--json] [-- ARG...]"
     );
     let help = [
         help.as_str(),
@@ -1543,6 +1546,8 @@ fn program_source(
 #[derive(Default)]
 struct LaunchGrants {
     stdin: bool,
+    fs_root: Option<std::path::PathBuf>,
+    reads: std::collections::BTreeSet<std::ffi::OsString>,
     stdout: bool,
     stderr: bool,
     args: Option<Vec<std::ffi::OsString>>,
@@ -1554,10 +1559,46 @@ struct LaunchGrants {
     timer: bool,
 }
 
+fn native_flag_value<'a>(
+    argument: &'a std::ffi::OsStr,
+    prefix: &str,
+) -> Option<&'a std::ffi::OsStr> {
+    debug_assert!(prefix.is_ascii());
+    let value = argument
+        .as_encoded_bytes()
+        .strip_prefix(prefix.as_bytes())?;
+    // SAFETY: `value` comes from this OsStr, split just after an ASCII prefix.
+    Some(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(value) })
+}
+
 impl LaunchGrants {
-    fn take(args: &mut Vec<String>, native_args: Vec<std::ffi::OsString>) -> Result<Self, String> {
+    fn take(
+        args: &mut Vec<String>,
+        native_args: Vec<std::ffi::OsString>,
+        read_flags: Vec<std::ffi::OsString>,
+    ) -> Result<Self, String> {
         let mut grants = Self::default();
         if matches!(args.first().map(String::as_str), Some("run" | "inspect")) {
+            for flag in read_flags {
+                if let Some(root) = native_flag_value(&flag, "--fs-root=") {
+                    if root.is_empty() {
+                        return Err("--fs-root=DIR requires a directory path".into());
+                    }
+                    if grants.fs_root.replace(root.into()).is_some() {
+                        return Err("duplicate flag --fs-root".into());
+                    }
+                } else if let Some(name) = native_flag_value(&flag, "--read=") {
+                    if name.is_empty() {
+                        return Err("--read=NAME requires an exact file name".into());
+                    }
+                    if !grants.reads.insert(name.to_owned()) {
+                        return Err(format!("duplicate read grant {name:?}"));
+                    }
+                }
+            }
+            if grants.fs_root.is_none() && !grants.reads.is_empty() {
+                return Err("--read=NAME requires --fs-root=DIR".into());
+            }
             let mut grant_args = false;
             while let Some(flag) = args.last() {
                 if let Some(name) = flag.strip_prefix("--env=") {
@@ -1600,6 +1641,7 @@ impl LaunchGrants {
     fn require_ordered_entry(&self) -> Result<(), tessera::ExecutionFailure> {
         for (requested, flag) in [
             (self.stdin, "--stdin"),
+            (self.fs_root.is_some(), "--fs-root=DIR"),
             (self.stdout, "--stdout"),
             (self.stderr, "--stderr"),
             (self.args.is_some(), "--args"),
@@ -1628,7 +1670,7 @@ fn launch_ordered(
     inspect: bool,
     requested: LaunchGrants,
 ) -> Result<String, tessera::ExecutionFailure> {
-    use tessera::modules::{EffectBindings, EffectGrants, StreamProvider};
+    use tessera::modules::{DirectoryProvider, EffectBindings, EffectGrants, StreamProvider};
 
     let mut provider = StreamProvider::new(requested.stdout.then(io::stdout));
     let mut grants = EffectGrants::default();
@@ -1641,6 +1683,14 @@ fn launch_ordered(
     }
     if requested.system_clock() {
         provider = provider.with_system_clock();
+    }
+    if let Some(root) = requested.fs_root {
+        let directory = DirectoryProvider::open_root(&root)
+            .map_err(|error| format!("--fs-root={root:?}: {error}"))?;
+        provider = provider.with_read_directory(directory);
+        for name in requested.reads {
+            grants = grants.read_native(name);
+        }
     }
     if requested.stdout {
         grants = grants.stdout();
@@ -2048,9 +2098,17 @@ fn main() -> ExitCode {
         .peek()
         .is_some_and(|cmd| cmd == "run" || cmd == "inspect");
     let mut args = Vec::new();
+    let mut read_flags = Vec::new();
     for argument in raw.by_ref() {
         if application_args && argument == "--" {
             break;
+        }
+        if application_args
+            && (native_flag_value(&argument, "--fs-root=").is_some()
+                || native_flag_value(&argument, "--read=").is_some())
+        {
+            read_flags.push(argument);
+            continue;
         }
         let Ok(argument) = argument.into_string() else {
             terminal::error("Tessera command arguments must be Unicode text");
@@ -2088,6 +2146,7 @@ fn main() -> ExitCode {
         Some("rename") => rename(&args[1..]),
         Some("check") => check(&args[1..]).map(|()| ExitCode::SUCCESS),
         Some("test") => native_tests::run(&args[1..]),
+        Some("sim") => simulation_cli::run(&args[1..]),
         Some("coverage") => coverage_cli::run(&args[1..], true),
         Some("migrate") => migration_cli::run(&args[1..]).map(|()| ExitCode::SUCCESS),
         Some("abi") => match &args[1..] {
@@ -2103,7 +2162,13 @@ fn main() -> ExitCode {
                 }),
             _ => Err("usage: tessera abi header".into()),
         },
-        _ => match execute(args, native_args, json_failure, &mut trace_issue) {
+        _ => match execute(
+            args,
+            native_args,
+            read_flags,
+            json_failure,
+            &mut trace_issue,
+        ) {
             Ok(text) => {
                 if !text.is_empty() {
                     use io::Write;

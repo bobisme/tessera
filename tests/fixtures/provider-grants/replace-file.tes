@@ -1,0 +1,6 @@
+use std.fs (replaceFileAtomic)
+
+main(path, bytes) : String × Bytes → Result Unit IOError
+  effects
+    fs.write
+  ← replaceFileAtomic(path, bytes)

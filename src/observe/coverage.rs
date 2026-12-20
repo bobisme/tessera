@@ -9,8 +9,8 @@ use std::{cmp::Ordering, collections::BTreeMap};
 
 mod scalar;
 pub use scalar::{
-    Arm, Branch, BranchKind, Condition, Expression, OrderedScalarCoverage, ScalarCoverage,
-    ScalarReport,
+    Arm, Branch, BranchKind, Condition, Expression, OrderedScalarCoverage, ResultVariants,
+    ScalarCoverage, ScalarReport,
 };
 pub(crate) use scalar::{ScalarEvent, StepShape};
 

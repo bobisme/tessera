@@ -1,0 +1,40 @@
+use std.io (print, printError, readBytes)
+
+main(limit)
+  : Int → ⟨input: Result Bytes IOError ∥ output: Result Unit IOError ∥ error: Result Unit IOError⟩
+  ←
+    input ← readBytes(limit)
+    output ← print("output")
+    error ← printError("error")
+    ⟨input: input ∥ output: output ∥ error: error⟩
+
+sim "stdin stdout and stderr stay virtual across restart"
+  setup
+    sim.model("process/1")
+    sim.stdin([65,255])
+    sim.grantStdin()
+    sim.grantStdout()
+    sim.grantStderr()
+  fault
+    task 1 next stderr() fails BrokenPipe
+  run
+    first ← main(2)
+    sim.restart()
+    second ← main(2)
+  expect
+    sim.output(first) = "⟨input: Ok([65, 255]), output: Ok(()), error: Ok(())⟩"
+    sim.output(second) = "⟨input: Ok([]), output: Ok(()), error: Err(BrokenPipe)⟩"
+    sim.stdout() = "output\noutput\n"
+    sim.stderr() = "error\n"
+
+sim "denied requests do not dispatch"
+  setup
+    sim.model("process/1")
+    sim.stdin("private")
+    sim.limits(100, 2, 0)
+  fault
+    next stdin() fails Unavailable
+  run
+    result ← main(10)
+  expect
+    sim.output(result) = "⟨input: Err(Denied), output: Err(Denied), error: Err(Denied)⟩"

@@ -449,6 +449,7 @@ impl Binary {
             Self::Mul => "multiply",
             Self::Div => "divide",
             Self::Quotient => "quotient",
+            Self::QuotientResult => "quotientResult",
             Self::Equal | Self::Unequal => "equality",
             Self::Less | Self::LessEqual | Self::Greater | Self::GreaterEqual => "order",
         }
@@ -478,11 +479,15 @@ impl Binary {
                 ))
             };
         }
-        if matches!(self, Self::Quotient) {
+        if matches!(self, Self::Quotient | Self::QuotientResult) {
             return if a.integer() && b.integer() {
-                Ok(Kind::INT)
+                Ok(if matches!(self, Self::QuotientResult) {
+                    Kind::result(Kind::INT, Kind::String)
+                } else {
+                    Kind::INT
+                })
             } else {
-                Err(format!("quotient needs integers, got {a} and {b}"))
+                Err(format!("{} needs integers, got {a} and {b}", self.name()))
             };
         }
         if !a.numeric() || !b.numeric() {
@@ -538,6 +543,10 @@ pub(crate) enum ScalarOp {
     ArrayCall(std::sync::Arc<super::arrays::ArrayCall>, Vec<usize>),
     Sum(Sum),
     Boundary(Block),
+    Contract {
+        predicate: Block,
+        result: Option<usize>,
+    },
     MapErrInput,
     MapErr {
         input: usize,
@@ -644,8 +653,13 @@ impl ScalarOp {
         Ok(Self::Constant(scalar, None))
     }
 
-    pub(crate) fn quotient(rhs: usize) -> Self {
-        Self::Binary(Binary::Quotient, rhs)
+    pub(crate) fn quotient(rhs: usize, recover: bool) -> Self {
+        let op = if recover {
+            Binary::QuotientResult
+        } else {
+            Binary::Quotient
+        };
+        Self::Binary(op, rhs)
     }
 
     pub(crate) fn comparison(token: &str, rhs: usize) -> Option<Self> {
@@ -677,6 +691,9 @@ impl ScalarOp {
             Self::Chain(links) => links,
             Self::Match(branch) => &branch.blocks,
             Self::Boundary(block)
+            | Self::Contract {
+                predicate: block, ..
+            }
             | Self::MapErr { mapper: block, .. }
             | Self::Map { body: block, .. }
             | Self::WithFile { body: block, .. }
@@ -699,6 +716,7 @@ impl ScalarOp {
             Self::Map { body, .. } => extra[0] = Some(body.result),
             Self::WithFile { body, .. } => extra[0] = Some(body.result),
             Self::TryFold { seed, body, .. } => extra = [Some(*seed), Some(body.result)],
+            Self::Contract { result, .. } => extra[0] = *result,
             Self::Repeat(repeat) => extra = [repeat.seed, Some(repeat.body.result)],
             _ => {}
         }
@@ -857,6 +875,15 @@ impl ScalarOp {
                 resources::with_file_kind(&slots[src], &slots[body.result])?
             }
             Self::ReadUpTo { .. } => resources::read_kind(&slots[src])?,
+            Self::Host(HostOp::ReplaceFileAtomic, args) => {
+                let bytes = args[0].expect("checked host arity");
+                slots[src].require_public("replaceFileAtomic")?;
+                slots[bytes].require_public("replaceFileAtomic")?;
+                if !matches!(slots[src], Kind::String | Kind::Path) || slots[bytes] != Kind::Bytes {
+                    return Err("replaceFileAtomic expects a String or Path and Bytes".into());
+                }
+                Kind::result(Kind::Unit, Kind::IoError)
+            }
             Self::Host(HostOp::Process(op), args) => {
                 op.kind([&slots[src], &slots[args[0].unwrap_or(0)]])?
             }
@@ -907,6 +934,14 @@ impl ScalarOp {
             }
             Self::Sum(op) => op.kind(&slots[src], slots)?,
             Self::Boundary(_) | Self::FoldState => slots[src].clone(),
+            Self::Contract { result, .. } => {
+                slots[src].require_bool(if result.is_some() {
+                    "ensures"
+                } else {
+                    "requires"
+                })?;
+                Kind::Unit
+            }
             Self::MapErrInput => {
                 slots[src].require_public("mapErr")?;
                 match &slots[src] {
@@ -1018,6 +1053,10 @@ impl ScalarOp {
             Self::ArrayCall(..) => "array_call",
             Self::Sum(op) => op.name(),
             Self::Boundary(_) => "result boundary",
+            Self::Contract {
+                result: Some(_), ..
+            } => "ensures",
+            Self::Contract { result: None, .. } => "requires",
             Self::MapErrInput | Self::MapItem | Self::FoldItem | Self::FoldState => {
                 "callback argument"
             }
@@ -1065,6 +1104,17 @@ pub(crate) struct Plan {
     folds: folding::Folds,
     lints: Vec<String>,
 }
+
+enum Input<'a> {
+    Launcher(&'a str),
+    Simulation(&'a [serde_json::Value]),
+}
+
+type Evaluated = (
+    String,
+    Vec<String>,
+    Option<Result<(), crate::simulation::ReturnedError>>,
+);
 
 struct Evaluation<'inputs, 'provider, 'grants> {
     inputs: &'inputs [Scalar],
@@ -1483,6 +1533,7 @@ impl Plan {
         } = parser::lower_scalars(
             &format!("{}{body}", "\n".repeat(line)),
             inputs.len(),
+            ret.trim(),
             hosts,
             linked,
             integration,
@@ -1625,7 +1676,11 @@ impl Plan {
                 }
             }
             let pair = match op {
-                ScalarOp::Binary(op, rhs) if !matches!(op, Binary::Quotient) => Some((src, *rhs)),
+                ScalarOp::Binary(op, rhs)
+                    if !matches!(op, Binary::Quotient | Binary::QuotientResult) =>
+                {
+                    Some((src, *rhs))
+                }
                 ScalarOp::Select { arms, .. } => Some((arms[0].result, arms[1].result)),
                 _ => None,
             };
@@ -1922,6 +1977,12 @@ impl Plan {
                     ScalarOp::Boundary(block) => {
                         write!(text, " = result boundary %{}", block.result).unwrap()
                     }
+                    ScalarOp::Contract { predicate, result } => {
+                        write!(text, " = {} %{}", step.op.name(), predicate.result).unwrap();
+                        if let Some(result) = result {
+                            write!(text, " (returned %{result})").unwrap();
+                        }
+                    }
                     ScalarOp::MapErr { mapper, .. } => {
                         write!(text, " = mapErr %{}, %{} (on Err)", step.src, mapper.result)
                             .unwrap()
@@ -1996,7 +2057,18 @@ impl Plan {
                 ScalarOp::Match(branch) => Some((BranchKind::MatchArm, branch.arms.len() - 1)),
                 _ => None,
             };
-            StepShape { expression, branch }
+            let result_clause = matches!(
+                step.op,
+                ScalarOp::Contract {
+                    result: Some(_),
+                    ..
+                }
+            );
+            StepShape {
+                expression,
+                branch,
+                result_clause,
+            }
         })
     }
 
@@ -2251,6 +2323,16 @@ impl Plan {
                                 provider.rename(path(step.src), path(args[0].unwrap())),
                                 |()| Scalar::Unit,
                             ),
+                            HostOp::ReplaceFileAtomic => {
+                                let Scalar::Bytes(bytes) = &values[args[0].unwrap()] else {
+                                    unreachable!("checked provider argument")
+                                };
+                                host_value(
+                                    *op,
+                                    provider.replace_file_atomic(path(step.src), bytes),
+                                    |()| Scalar::Unit,
+                                )
+                            }
                             HostOp::Time(_) | HostOp::Crypto(_) | HostOp::Process(_) => {
                                 unreachable!("specialized intrinsics dispatched above")
                             }
@@ -2277,6 +2359,46 @@ impl Plan {
             ScalarOp::ReadUpTo { scope } => return resources::eval_read(step, *scope, run),
             ScalarOp::Sum(op) => return op.eval(&values[step.src], values),
             ScalarOp::Boundary(block) => return self.eval_boundary::<RECORD>(block, run, record),
+            ScalarOp::Contract { predicate, result } => {
+                if RECORD && let Some(result) = result {
+                    let Scalar::Result(returned) = &run.values[*result] else {
+                        unreachable!("checked Result contract");
+                    };
+                    record(ScalarEvent::ResultClause(i, returned.is_ok()));
+                }
+                let failure = |class, message| {
+                    let mut failure = ExecutionFailure::new(class, step.op.name(), message);
+                    failure.declaration = step.origin.clone().map(Box::new);
+                    failure.call = step.call.clone().map(Box::new);
+                    failure
+                };
+                match self.evaluate_steps::<RECORD>(predicate.steps.clone(), run, record) {
+                    Ok(()) if run.values[predicate.result].boolean() => return Ok(Scalar::Unit),
+                    Ok(()) => {
+                        let (class, message) = if result.is_some() {
+                            (FailureClass::Postcondition, "postcondition was false")
+                        } else {
+                            (FailureClass::Precondition, "precondition was false")
+                        };
+                        return Err(failure(class, message.to_owned()).into());
+                    }
+                    Err(Exit::Failure(mut error))
+                        if !matches!(
+                            error.class,
+                            FailureClass::HostAbort | FailureClass::ResourceLimit
+                        ) =>
+                    {
+                        error.class = FailureClass::PredicateEvaluation;
+                        if let Some(clause) = &step.origin {
+                            let mut related = error.related.into_vec();
+                            related.push(clause.clone());
+                            error.related = related.into_boxed_slice();
+                        }
+                        return Err(error.into());
+                    }
+                    Err(exit) => return Err(exit),
+                }
+            }
             ScalarOp::MapErrInput
             | ScalarOp::MapItem
             | ScalarOp::FoldState
@@ -2446,8 +2568,11 @@ impl Plan {
             };
             if let Some(capability) = capability {
                 let support = if capability == Capability::ReadText
-                    && matches!(step.op, ScalarOp::Host(_, [Some(_), _]))
-                {
+                    && matches!(
+                        step.op,
+                        ScalarOp::Host(HostOp::ReadText | HostOp::TryReadText, [Some(_), _])
+                            | ScalarOp::Host(HostOp::ReadBytes | HostOp::TryReadBytes, _)
+                    ) {
                     bindings.preflight_bounded_read()
                 } else {
                     bindings.preflight(capability)
@@ -2470,7 +2595,31 @@ impl Plan {
         reference: bool,
         entry: bool,
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.run_evaluation::<false>(raw, inspect, provider, reference, entry, |_| {})
+        self.run_evaluation::<false>(
+            Input::Launcher(raw),
+            inspect,
+            provider,
+            reference,
+            entry,
+            |_| {},
+        )
+        .map(|(output, warnings, _)| (output, warnings))
+    }
+
+    pub(crate) fn run_simulation(
+        &self,
+        args: &[serde_json::Value],
+        provider: &mut EffectBindings<'_>,
+    ) -> Result<crate::simulation::ApplicationResult, ExecutionFailure> {
+        self.run_evaluation::<false>(
+            Input::Simulation(args),
+            false,
+            Some(provider),
+            false,
+            false,
+            |_| {},
+        )
+        .map(|(output, _, result)| crate::simulation::ApplicationResult { output, result })
     }
 
     pub(crate) fn run_recording(
@@ -2481,7 +2630,15 @@ impl Plan {
         reference: bool,
         record: impl FnMut(ScalarEvent),
     ) -> Result<(String, Vec<String>), ExecutionFailure> {
-        self.run_evaluation::<true>(raw, inspect, provider, reference, false, record)
+        self.run_evaluation::<true>(
+            Input::Launcher(raw),
+            inspect,
+            provider,
+            reference,
+            false,
+            record,
+        )
+        .map(|(output, warnings, _)| (output, warnings))
     }
 
     pub(crate) fn has_secret_data(&self) -> bool {
@@ -2521,13 +2678,13 @@ impl Plan {
     // The unobserved specialization does not construct events or call a sink.
     fn run_evaluation<const RECORD: bool>(
         &self,
-        raw: &str,
+        input: Input<'_>,
         inspect: bool,
         provider: Option<&mut EffectBindings<'_>>,
         reference: bool,
         entry: bool,
         mut record: impl FnMut(ScalarEvent),
-    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+    ) -> Result<Evaluated, ExecutionFailure> {
         if RECORD && self.has_secret_data() {
             return Err("recording cannot disclose Secret data".into());
         }
@@ -2545,7 +2702,12 @@ impl Plan {
         if RECORD {
             record(ScalarEvent::Admission(Progress::Enter(None)));
         }
-        let inputs = self.read_inputs(raw);
+        let inputs = match input {
+            Input::Launcher(raw) => self.read_inputs(raw),
+            Input::Simulation(args) => self
+                .parse_inputs(args, text::input)
+                .map_err(|message| self.input_failure(message)),
+        };
         if RECORD {
             record(ScalarEvent::Admission(Progress::Finished(
                 inputs.as_ref().err().map(|error| error.class),
@@ -2623,15 +2785,32 @@ impl Plan {
             self.structured.then_some(&self.result_layout),
             |id| run.values[*id].to_string(),
         ));
-        Ok((output, run.warnings))
+        let result = match (&input, &self.result_layout) {
+            (Input::Simulation(_), Layout::Leaf(id)) => match &run.values[*id] {
+                Scalar::Result(result) => Some(result.as_ref().map(|_| ()).map_err(|error| {
+                    crate::simulation::ReturnedError {
+                        display: error.to_string(),
+                        io: match error.as_ref() {
+                            Scalar::IoError(failure) => Some(failure.error),
+                            _ => None,
+                        },
+                    }
+                })),
+                _ => None,
+            },
+            _ => None,
+        };
+        Ok((output, run.warnings, result))
+    }
+
+    fn input_failure(&self, message: String) -> ExecutionFailure {
+        let mut failure = ExecutionFailure::new(FailureClass::Precondition, "input", message);
+        failure.declaration = self.signature.clone().map(Box::new);
+        failure
     }
 
     fn read_inputs(&self, raw: &str) -> Result<Vec<Scalar>, ExecutionFailure> {
-        let precondition = |message: String| {
-            let mut failure = ExecutionFailure::new(FailureClass::Precondition, "input", message);
-            failure.declaration = self.signature.clone().map(Box::new);
-            failure
-        };
+        let precondition = |message| self.input_failure(message);
         if self.inputs.iter().any(Kind::needs_interpreter) {
             let json = serde_json::from_str::<Vec<serde_json::Value>>(raw).map_err(|error| {
                 precondition(format!("expected a JSON argument array: {error}"))
@@ -2751,7 +2930,7 @@ impl Plan {
                     code.push_str("unreachable!(\"checked exhaustive match\")\n}");
                 }
                 ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Interpolate(_)
-                | ScalarOp::Sum(_) | ScalarOp::Boundary(_)
+                | ScalarOp::Sum(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. }
                 | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::Map { .. }
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
@@ -2827,6 +3006,7 @@ impl Plan {
                         | ScalarOp::Interpolate(_)
                         | ScalarOp::Sum(_)
                         | ScalarOp::Boundary(_)
+                        | ScalarOp::Contract { .. }
                         | ScalarOp::MapErrInput
                         | ScalarOp::MapErr { .. }
                         | ScalarOp::Map { .. }

@@ -36,6 +36,7 @@ pub enum Outcome {
     InvalidUtf8,
     NoProgress,
     Interrupted,
+    CommitDurabilityUnknown,
     BrokenPipe,
     InvalidText,
     InvalidName,
@@ -59,6 +60,9 @@ impl Outcome {
             Err(ProviderError::Modeled(IoError::InvalidUtf8(_))) => Self::InvalidUtf8,
             Err(ProviderError::Modeled(IoError::NoProgress)) => Self::NoProgress,
             Err(ProviderError::Modeled(IoError::Interrupted)) => Self::Interrupted,
+            Err(ProviderError::Modeled(IoError::CommitDurabilityUnknown)) => {
+                Self::CommitDurabilityUnknown
+            }
             Err(ProviderError::Modeled(IoError::BrokenPipe)) => Self::BrokenPipe,
             Err(ProviderError::Modeled(IoError::InvalidText)) => Self::InvalidText,
             Err(ProviderError::Modeled(IoError::InvalidName)) => Self::InvalidName,

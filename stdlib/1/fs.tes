@@ -27,3 +27,7 @@ pub tryWriteText(path, text) ← ?
 
 ## Rename a directory entry, returning a modeled I/O error as a value.
 pub tryRename(source, destination) ← ?
+
+## Atomically replace a file with bytes and sync the containing directory.
+## A failed directory sync returns CommitDurabilityUnknown after replacement.
+pub replaceFileAtomic(path, bytes) ← ?

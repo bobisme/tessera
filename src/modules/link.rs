@@ -144,6 +144,17 @@ impl OrderedPlan<'_> {
         self.execute(raw, inspect, bindings, false, true)
     }
 
+    pub(crate) fn run_simulation(
+        &self,
+        args: &[serde_json::Value],
+        bindings: &mut EffectBindings<'_>,
+    ) -> Result<crate::simulation::ApplicationResult, ExecutionFailure> {
+        self.check_disclosure(false)?;
+        self.with_bindings(bindings, |bindings| {
+            self.scalar.run_simulation(args, bindings)
+        })
+    }
+
     /// Traverse the typed source blocks directly, without the lowered schedule.
     pub fn reference(
         &self,
@@ -857,14 +868,15 @@ impl Project {
                 )
             };
             let product_input = def.product_input()?;
-            if linked_scalar {
-                if completions || def.spec.is_some() {
+            if scalar_signature {
+                if completions || (def.spec.is_some() && !def.has_result_contract()) {
                     return Err(format!(
                         "{}: linked scalar execution does not support contracts or completion analysis",
                         loc()
                     ));
                 }
-                if (target == &start || def.parameters.as_ref().is_some_and(Vec::is_empty))
+                if (target == &start
+                    || (linked_scalar && def.parameters.as_ref().is_some_and(Vec::is_empty)))
                     && def.signature_parts().is_none()
                 {
                     return Err(format!(
@@ -943,6 +955,7 @@ impl Project {
                     .iter()
                     .flatten()
                     .chain(&d.body)
+                    .chain(&d.clauses)
                     .any(|p| p.text.contains(&prefix))
             })
         {
@@ -973,6 +986,11 @@ impl Project {
             types.owners = ids
                 .iter()
                 .map(|(target, id)| (id.clone(), target.module.clone()))
+                .collect();
+            types.result_contracts = ids
+                .iter()
+                .filter(|(target, _)| signatures[*target].has_result_contract())
+                .map(|(_, id)| id.clone())
                 .collect();
             for target in order.iter().filter(|target| Some(*target) != order.last()) {
                 if host_op(target).is_some() {
@@ -1131,20 +1149,22 @@ impl Project {
                 );
             }
         }
-        for target in &order {
-            let def = &signatures[target];
-            if completions && def.is_hole() {
-                continue;
-            }
-            let helper = (Some(target) != order.last()).then(|| ids[target].as_str());
-            let clauses = def
-                .predicates(helper)
-                .map_err(|e| format!("{}: {e}", target.module.display()))?;
-            if !clauses.is_empty() && array_signature {
-                return Err("typed entry with helper contracts is unsupported".into());
-            }
-            for (c, text) in def.clauses.iter().zip(clauses) {
-                out.push(&target.module, c, &text);
+        if !scalar_signature {
+            for target in &order {
+                let def = &signatures[target];
+                if completions && def.is_hole() {
+                    continue;
+                }
+                let helper = (Some(target) != order.last()).then(|| ids[target].as_str());
+                let clauses = def
+                    .predicates(helper)
+                    .map_err(|e| format!("{}: {e}", target.module.display()))?;
+                if !clauses.is_empty() && array_signature {
+                    return Err("typed entry with helper contracts is unsupported".into());
+                }
+                for (c, text) in def.clauses.iter().zip(clauses) {
+                    out.push(&target.module, c, &text);
+                }
             }
         }
         for target in &order {
@@ -1185,6 +1205,16 @@ impl Project {
                 .unwrap_or_default();
             out.push(file, &def.name, &format!("{}{} ←", ids[target], params));
             let refs = &self.files[file].references[&def.name.text];
+            if scalar_signature {
+                for clause in &def.clauses {
+                    // Keep clauses at body indentation so subsequent lambda
+                    // bindings remain separate statements in the syntax tree.
+                    let indent = def.inline_body_indent().unwrap_or(def.body[0].start) + 1;
+                    out.push_indented_body(file, clause, indent, refs, |target| {
+                        ids[target].as_str()
+                    });
+                }
+            }
             for (i, part) in def.body.iter().enumerate() {
                 if scalar_signature {
                     // Keep relative indentation, including arms below an inline

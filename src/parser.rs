@@ -45,6 +45,7 @@ impl Operand {
 struct Definition<'a> {
     body: usize,
     parameters: Option<Vec<&'a str>>,
+    contracts: std::ops::Range<usize>,
 }
 
 type Actual = (Operand, SourceSpan);
@@ -176,6 +177,7 @@ struct Parser<'a> {
     array_expansions: Vec<ArrayExpansion>,
     array_failure: Option<crate::ExecutionFailure>,
     scalars: Option<usize>,
+    scalar_result: Option<&'a str>,
     scalar_ops: Vec<ScalarOp>,
     track_scalar_effects: bool,
     scalar_effects: usize,
@@ -278,11 +280,12 @@ pub(crate) fn lower_arrays<'a>(
     })
 }
 
-pub(crate) fn lower_scalars(
-    source: &str,
+pub(crate) fn lower_scalars<'a>(
+    source: &'a str,
     arity: usize,
-    hosts: Option<&BTreeMap<String, HostOp>>,
-    linked: &LinkedTypes,
+    result: &'a str,
+    hosts: Option<&'a BTreeMap<String, HostOp>>,
+    linked: &'a LinkedTypes,
     integration: bool,
 ) -> Result<ScalarLowering, String> {
     let (mut parser, header) = tokens(source, true, None, Some(arity))?;
@@ -291,13 +294,15 @@ pub(crate) fn lower_scalars(
     }
     parser.hosts = hosts;
     parser.linked_types = Some(linked);
+    parser.scalar_result = Some(result);
     parser.track_scalar_effects =
         hosts.is_some_and(|hosts| hosts.values().any(|op| op.effect().is_some()));
     if integration {
         parser.check_test_token_budget()?;
         parser.integration_calls_left = Some(crate::testing::MAX_NODES);
     }
-    parser.scalar_scoped = parser.tokens.iter().any(|(word, _)| *word == "?");
+    parser.scalar_scoped =
+        !linked.result_contracts.is_empty() || parser.tokens.iter().any(|(word, _)| *word == "?");
     parser.program()?;
     Ok(ScalarLowering {
         graph: parser.graph,
@@ -479,6 +484,7 @@ fn tokens(
         array_expansions: vec![],
         array_failure: None,
         scalars,
+        scalar_result: None,
         scalar_ops: vec![],
         track_scalar_effects: false,
         scalar_effects: 0,
@@ -1977,7 +1983,7 @@ impl<'a> Parser<'a> {
                 let input = self.pipeline()?;
                 self.expect(")")?;
                 self.scalar(input, ScalarOp::Unary(op), self.token_span(start))?
-            } else if self.scalars.is_some() && name == "quotient" {
+            } else if self.scalars.is_some() && matches!(name, "quotient" | "quotientResult") {
                 self.expect("(")?;
                 let left = self.pipeline()?;
                 self.expect(",")?;
@@ -1985,7 +1991,7 @@ impl<'a> Parser<'a> {
                 self.expect(")")?;
                 self.scalar(
                     left,
-                    ScalarOp::quotient(right.slot(line)?),
+                    ScalarOp::quotient(right.slot(line)?, name == "quotientResult"),
                     self.token_span(start),
                 )?
             } else if self.arrays.is_some() && name == "grad" && self.eat("(") {
@@ -2695,6 +2701,7 @@ impl<'a> Parser<'a> {
         let def = &self.defs[name];
         let start = def.body;
         let params = def.parameters.clone();
+        let contracts = def.contracts.clone();
         let specialization = self.specialization(Callee::Named(name), &args);
         let values: Vec<_> = args.into_iter().map(|(arg, _)| arg).collect();
         let input = match values.as_slice() {
@@ -2747,7 +2754,6 @@ impl<'a> Parser<'a> {
         let options = std::mem::take(&mut self.options);
         let argument_depth = std::mem::take(&mut self.argument_depth);
         let outer_propagation = std::mem::take(&mut self.scalar_propagates);
-        let body_start = self.graph.nodes.len();
         self.pos = start;
         self.limit = usize::MAX;
         let mut expansion = None;
@@ -2773,11 +2779,18 @@ impl<'a> Parser<'a> {
         } else {
             self.implicit = Some(self.restrict_functions(bound[0], Restriction::Callback)?);
         }
+        self.scalar_contracts(contracts.clone(), None)?;
+        let body_start = self.graph.nodes.len();
+        let arguments = (!contracts.is_empty()).then(|| self.names.clone());
         let mut result = self.body_expression(None)?;
         if let Some((_, ty)) = &typed {
             result = self.ascribe(result, ty, &site)?;
         }
         result = self.finish_scalar_boundary(body_start, result, &site, outer_propagation)?;
+        if let Some(arguments) = arguments {
+            self.names = arguments;
+            self.scalar_contracts(contracts, Some(result))?;
+        }
         if let (Some(origins), Some(expansion)) = (&mut self.graph.observation_origins, expansion) {
             origins.parent = origins.calls[expansion].parent;
         }
@@ -2842,9 +2855,19 @@ impl<'a> Parser<'a> {
             };
             self.expect("←")?;
             let explicit = params.iter().copied().chain(param).collect::<Vec<_>>();
+            let contract_start = self.pos;
+            if self
+                .linked_types
+                .is_some_and(|types| types.result_contracts.contains(name))
+            {
+                while matches!(self.current().0, "requires" | "ensures") {
+                    self.pos = self.row_end(self.pos);
+                }
+            }
             let definition = Definition {
                 body: self.pos,
                 parameters: has_parens.then(|| explicit.clone()),
+                contracts: contract_start..self.pos,
             };
             if primitive(name).is_some() || self.defs.insert(name, definition).is_some() {
                 return Err(format!(
@@ -2912,8 +2935,8 @@ impl<'a> Parser<'a> {
                 if let Some(p) = param {
                     self.graph.names.push((p.into(), header, slot.slot(line)?));
                 }
-                self.bind(param, slot)?;
-                self.named_body()?;
+                self.bind(param, slot);
+                self.named_body(entry)?;
                 self.end()?;
                 return Ok(());
             }
@@ -2935,8 +2958,8 @@ impl<'a> Parser<'a> {
             if let Some(p) = param {
                 self.graph.names.push((p.into(), header, 0));
             }
-            self.bind(param, Operand::Slot(0))?;
-            self.named_body()?;
+            self.bind(param, Operand::Slot(0));
+            self.named_body(entry)?;
         }
         self.end()?;
         Ok(())
@@ -3088,7 +3111,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn bind(&mut self, param: Option<&'a str>, arg: Operand) -> Result<(), String> {
+    fn bind(&mut self, param: Option<&'a str>, arg: Operand) {
         self.implicit = if let Some(p) = param {
             self.names.insert(p, arg);
             None
@@ -3097,10 +3120,6 @@ impl<'a> Parser<'a> {
         } else {
             Some(arg)
         };
-        while self.binding_head() {
-            self.binding()?;
-        }
-        Ok(())
     }
 
     fn binding(&mut self) -> Result<(), String> {
@@ -3136,8 +3155,66 @@ impl<'a> Parser<'a> {
         self.bind_pattern(pattern, id, line)
     }
 
-    fn named_body(&mut self) -> Result<(), String> {
-        let value = self.body_expression(None)?;
+    fn scalar_contracts(
+        &mut self,
+        range: std::ops::Range<usize>,
+        result: Option<Operand>,
+    ) -> Result<(), String> {
+        if range.is_empty() {
+            return Ok(());
+        }
+        let saved = self.pos;
+        if let Some(result) = result {
+            self.names.insert("result", result);
+        }
+        let outer = std::mem::take(&mut self.scalar_propagates);
+        self.pos = range.start;
+        while self.pos < range.end {
+            let post = self.current().0 == "ensures";
+            let span = self.token_span(self.pos);
+            let end = self.row_end(self.pos);
+            self.pos += 1;
+            if post != result.is_some() {
+                self.pos = end;
+                continue;
+            }
+            let predicate = self.lazy_block(|p| {
+                let value = p.until(end, Self::pipeline)?;
+                p.scalar_value(value, &span)
+            })?;
+            if self.scalar_propagates {
+                return Err(format!(
+                    "line {}: postfix ? cannot return from a contract predicate",
+                    span.line
+                ));
+            }
+            self.scalar(
+                Operand::Slot(predicate.result),
+                ScalarOp::Contract {
+                    predicate,
+                    result: result.map(|value| value.slot(span.line)).transpose()?,
+                },
+                span,
+            )?;
+        }
+        self.pos = saved;
+        self.scalar_propagates = outer;
+        Ok(())
+    }
+
+    fn named_body(&mut self, entry: &str) -> Result<(), String> {
+        let contracts = self.defs[entry].contracts.clone();
+        self.scalar_contracts(contracts.clone(), None)?;
+        let arguments = (!contracts.is_empty()).then(|| self.names.clone());
+        let body_start = self.graph.nodes.len();
+        let body_site = self.token_span(self.pos);
+        let mut value = self.body_expression(None)?;
+        if let Some(arguments) = arguments {
+            value = self.ascribe(value, self.scalar_result.unwrap(), &body_site)?;
+            value = self.finish_scalar_boundary(body_start, value, &body_site, false)?;
+            self.names = arguments;
+            self.scalar_contracts(contracts, Some(value))?;
+        }
         let layout = self.layout(value)?;
         self.graph.record_result = matches!(layout, Layout::Record(_));
         if let Layout::Record(fields) = &layout {

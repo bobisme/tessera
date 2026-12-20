@@ -12,7 +12,7 @@ pub enum NodeKind {
     Definition,
     Parameters,
     Signature,
-    /// An import, type, test or property declaration, with its tokens intact.
+    /// An import, type, test, property or sim declaration, with its tokens intact.
     Declaration,
     Effects,
     Spec,
@@ -418,6 +418,13 @@ impl Parser<'_> {
     fn starts_declaration(&self, index: usize) -> bool {
         match self.word(index) {
             "pub" | "use" | "type" | "test" | "property" => return true,
+            "sim"
+                if self.tokens.get(index + 1).is_some_and(|next| {
+                    next.kind == Kind::Text && next.line == self.tokens[index].line
+                }) =>
+            {
+                return true;
+            }
             _ if self.tokens[index].kind != Kind::Name => return false,
             _ => {}
         }
@@ -574,6 +581,9 @@ impl Parser<'_> {
             children.push(self.leaf());
         }
         if matches!(self.peek(), "use" | "type" | "test" | "property")
+            || self.peek() == "sim"
+                && self.pos + 1 < self.end
+                && self.tokens[self.pos + 1].kind == Kind::Text
             || self.peek() == "opaque" && self.peek_at(1) == "type"
         {
             self.end = lines.last().unwrap().end;

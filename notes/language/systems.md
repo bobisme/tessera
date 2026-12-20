@@ -513,6 +513,14 @@ Unsupported targets must identify the missing primitive before execution.
 
 ## Deterministic simulation
 
+Native `sim "name"` declarations run through `tessera sim PATH` or
+`tessera test --sim PATH`. See the [scenario syntax and command examples](../../GUIDE.md#run-native-simulation-scenarios).
+Each trial starts a fresh world. The harness's setup, named call results,
+assertions and schedule are separate from the application; application
+calls use the same ordered interpreter and grant checks as runtime entry
+execution. A returned `Err` is data for a harness assertion; a checked
+execution failure stops the trial.
+
 The Rust `simulation::World` runs the same typed scalar application through
 explicit, versioned text file, argument, environment and standard stream
 models. Missing models fail preflight even for untaken branches. No application operation falls back

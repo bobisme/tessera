@@ -22,6 +22,7 @@ pub enum Capability {
     WriteText,
     Rename,
     Stdin,
+    ReplaceFileAtomic,
     Stdout,
     Stderr,
     Arguments,
@@ -41,6 +42,7 @@ impl Capability {
             Self::WriteText => "fs.write",
             Self::Rename => "fs.rename",
             Self::Stdin => "io.stdin",
+            Self::ReplaceFileAtomic => "fs.replace_atomic",
             Self::Stdout => "io.stdout",
             Self::Stderr => "io.stderr",
             Self::Arguments => "cli.args",
@@ -202,6 +204,22 @@ pub trait EffectProvider {
         observe_mutation(attempts, || self.rename(source, destination))
     }
 
+    /// Replace one file atomically and sync both the data and the directory.
+    /// Do not advertise this capability for ordinary writes or a model that
+    /// does not implement this durability contract.
+    fn replace_file_atomic(&mut self, _path: &str, _bytes: &[u8]) -> Result<(), ProviderError> {
+        Err(missing(Capability::ReplaceFileAtomic).into())
+    }
+
+    fn replace_file_atomic_with_attempts(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        attempts: Option<&mut Attempts<'_>>,
+    ) -> Result<(), ProviderError> {
+        observe_mutation(attempts, || self.replace_file_atomic(path, bytes))
+    }
+
     fn print(&mut self, _text: &str) -> Result<(), ProviderError> {
         Err(missing(Capability::Stdout).into())
     }
@@ -265,6 +283,14 @@ pub trait EffectProvider {
             source.to_str().ok_or(IoError::InvalidText)?,
             destination.to_str().ok_or(IoError::InvalidText)?,
         )
+    }
+
+    fn replace_native_file_atomic(
+        &mut self,
+        path: &OsStr,
+        bytes: &[u8],
+    ) -> Result<(), ProviderError> {
+        self.replace_file_atomic(path.to_str().ok_or(IoError::InvalidText)?, bytes)
     }
 
     /// Return an ordinary numerical seed. The outer error stops execution;
@@ -624,6 +650,23 @@ impl<'a> EffectBindings<'a> {
         )
     }
 
+    pub(crate) fn replace_file_atomic(
+        &mut self,
+        path: &OsStr,
+        bytes: &[u8],
+    ) -> Result<(), ProviderError> {
+        self.dispatch(
+            Capability::ReplaceFileAtomic,
+            |grants| grants.writes.contains(path),
+            |provider, attempts| match path.to_str() {
+                Some(path) => provider.replace_file_atomic_with_attempts(path, bytes, attempts),
+                None => observe_mutation(attempts, || {
+                    provider.replace_native_file_atomic(path, bytes)
+                }),
+            },
+        )
+    }
+
     pub(crate) fn print(&mut self, text: &str) -> Result<(), ProviderError> {
         self.dispatch(
             Capability::Stdout,
@@ -836,6 +879,7 @@ pub struct StreamProvider<W> {
     stdin: Option<Box<dyn Read + Send>>,
     stdout: Option<W>,
     stderr: Option<Box<dyn Write>>,
+    read_directory: Option<super::DirectoryProvider>,
     args: Option<Vec<OsString>>,
     environment: bool,
     clock: Option<SystemClock>,
@@ -849,6 +893,7 @@ impl<W: Write> StreamProvider<W> {
             stdin: None,
             stdout,
             stderr: None,
+            read_directory: None,
             args: None,
             environment: false,
             clock: None,
@@ -864,6 +909,13 @@ impl<W: Write> StreamProvider<W> {
 
     pub fn with_stderr(mut self, stderr: impl Write + 'static) -> Self {
         self.stderr = Some(Box::new(stderr));
+        self
+    }
+
+    /// Bind read operations to an authorized directory. This does not enable
+    /// file writes or renames.
+    pub fn with_read_directory(mut self, directory: super::DirectoryProvider) -> Self {
+        self.read_directory = Some(directory);
         self
     }
 
@@ -907,10 +959,8 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
                 self.clock.is_some()
             }
-            Capability::ReadText
-            | Capability::ReadFile
-            | Capability::WriteText
-            | Capability::Rename => false,
+            Capability::ReadText | Capability::ReadFile => self.read_directory.is_some(),
+            Capability::WriteText | Capability::Rename | Capability::ReplaceFileAtomic => false,
         }
     }
 
@@ -942,6 +992,41 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
             .as_mut()
             .ok_or_else(|| missing(Capability::Stdout))?;
         write_line(stdout, text)
+    }
+
+    fn read_text(&mut self, path: &str) -> Result<String, ProviderError> {
+        self.read_native_text(OsStr::new(path))
+    }
+
+    fn read_native_text(&mut self, path: &OsStr) -> Result<String, ProviderError> {
+        self.read_directory
+            .as_mut()
+            .ok_or_else(|| missing(Capability::ReadText))?
+            .read_native_text(path)
+    }
+
+    fn supports_bounded_read(&self) -> bool {
+        self.read_directory
+            .as_ref()
+            .is_some_and(EffectProvider::supports_bounded_read)
+    }
+
+    fn read_bounded(
+        &mut self,
+        path: &OsStr,
+        request: ReadRequest,
+    ) -> Result<ReadOutput, ProviderError> {
+        self.read_directory
+            .as_mut()
+            .ok_or_else(|| missing(Capability::ReadText))?
+            .read_bounded(path, request)
+    }
+
+    fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
+        self.read_directory
+            .as_mut()
+            .ok_or_else(|| missing(Capability::ReadFile))?
+            .open_read(path)
     }
 
     fn print_error(&mut self, text: &str) -> Result<(), ProviderError> {
@@ -1115,6 +1200,7 @@ impl EffectProvider for VirtualProvider {
             | Capability::Stderr
             | Capability::Arguments
             | Capability::Environment => true,
+            Capability::ReplaceFileAtomic => false,
         }
     }
 
@@ -1251,6 +1337,7 @@ pub(crate) enum HostOp {
     ReadStdinBytes,
     TryWriteText,
     TryRename,
+    ReplaceFileAtomic,
     TryPrint,
     PrintError,
     SystemSeed,
@@ -1274,6 +1361,7 @@ impl HostOp {
             Self::TryReadText => "tryReadText",
             Self::TryWriteText => "tryWriteText",
             Self::TryRename => "tryRename",
+            Self::ReplaceFileAtomic => "replaceFileAtomic",
             Self::TryPrint => "tryPrint",
             Self::PrintError => "printError",
             Self::SystemSeed => "systemSeed",
@@ -1292,6 +1380,7 @@ impl HostOp {
             Self::ReadStdinText | Self::ReadStdinBytes => Capability::Stdin,
             Self::WriteText | Self::TryWriteText => Capability::WriteText,
             Self::Rename | Self::TryRename => Capability::Rename,
+            Self::ReplaceFileAtomic => Capability::ReplaceFileAtomic,
             Self::Print | Self::TryPrint | Self::PrintOrFail => Capability::Stdout,
             Self::PrintError => Capability::Stderr,
             Self::SystemSeed => Capability::RandomSystem,
@@ -1310,6 +1399,7 @@ impl HostOp {
                 | Self::ReadStdinBytes
                 | Self::TryWriteText
                 | Self::TryRename
+                | Self::ReplaceFileAtomic
                 | Self::TryPrint
                 | Self::Print
                 | Self::PrintError
@@ -1319,8 +1409,8 @@ impl HostOp {
 
     pub(crate) fn effect(self) -> Option<&'static str> {
         self.capability().map(|capability| match capability {
-            Capability::Rename => Capability::WriteText.name(),
             Capability::ReadFile => Capability::ReadText.name(),
+            Capability::Rename | Capability::ReplaceFileAtomic => Capability::WriteText.name(),
             capability => capability.name(),
         })
     }
@@ -1329,9 +1419,14 @@ impl HostOp {
         match self {
             Self::SystemSeed => 0,
             Self::WithFile => 3,
-            Self::ReadUpTo => 2,
-            Self::WriteText | Self::TryWriteText | Self::Rename | Self::TryRename => 2,
-            Self::ReadBytes | Self::TryReadBytes => 2,
+            Self::ReadUpTo
+            | Self::ReadBytes
+            | Self::TryReadBytes
+            | Self::WriteText
+            | Self::TryWriteText
+            | Self::Rename
+            | Self::TryRename
+            | Self::ReplaceFileAtomic => 2,
             Self::ReadText
             | Self::TryReadText
             | Self::ReadStdinText

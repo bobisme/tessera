@@ -1,0 +1,67 @@
+use std.fs (tryWriteText)
+use std.sim
+
+main(path, replacement)
+  : String × String → Result Unit IOError
+  ← tryWriteText(path, replacement)
+
+sim "independent axes"
+  seed 42
+  setup
+    sim.model("text-files/1")
+    sim.writeFile("guard", "unchanged \u{03bb}")
+    sim.grantWrite("out")
+  fault
+    optional next writeText("out") fails Unavailable
+  run "write first"
+    outcome ← main("out", "replacement")
+    sim.timer(1, 3)
+    sim.advance()
+  run "timer first"
+    sim.timer(1, 3)
+    sim.advance()
+    outcome ← main("out", "replacement")
+  expect
+    always sim.file("guard") = "unchanged λ"
+    sim.now() = 3
+
+sim "failed write preserves prior contents"
+  setup
+    sim.model("text-files/1")
+    sim.model("process/1")
+    sim.writeFile("out", "prior")
+    sim.grantWrite("out")
+  fault
+    next writeText("out") fails Unavailable
+  run
+    outcome ← main("out", "replacement")
+    sim.acknowledge("outcome")
+    sim.restart()
+  expect
+    after writeText("out") sim.file("out") = "prior"
+    outcome = Err(Unavailable)
+    sim.acknowledged("outcome") = "Unavailable"
+    sim.file("out") = "prior"
+
+sim "known violation before the second write"
+  setup
+    sim.model("text-files/1")
+    sim.writeFile("out", "prior")
+    sim.grantWrite("out")
+  run
+    first ← main("out", "replacement")
+    second ← main("out", "prior")
+  expect
+    always sim.file("out") = "prior"
+
+sim "horizon is inconclusive"
+  setup
+    sim.model("text-files/1")
+    sim.grantWrite("out")
+    sim.limits(100, 10, 2)
+  run
+    sim.timer(1, 3)
+    sim.advance()
+    outcome ← main("out", "replacement")
+  expect
+    outcome is Ok

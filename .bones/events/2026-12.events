@@ -2738,3 +2738,20 @@
 1797798738225839	tessera-i5b	itc:AQ		item.move	bn-1wl6	{"state":"doing"}	blake3:QTzLui7Fhqq7obRW-JZf37qgtokLO1Irer8r4GxWaXc
 1797798738240370	tessera-i5b	itc:AQ		item.assign	bn-1wl6	{"action":"assign","agent":"tessera-i5b"}	blake3:RvTI0ZN6EnFM2c_V04JjsmaiuSNPsW-Oq0hYHzNIsxI
 1797798789536831	tessera-i5b	itc:AQ		item.move	bn-1wl6	{"reason":"Independent ordered Serde oracle, 20 minimized regressions and 512 structured/byte inputs passed on combined snapshot. Verified exact numerical tokens, paths and offsets, bytes versus text and demand-driven limits.","state":"done"}	blake3:WA0N_9mhwY5c_guy7FUxCm7MPRB7raTDArleJ9CsaEU
+1797798518623641	tessera-i5b/sub-e3e	itc:AQ		item.move	bn-8yrn	{"state":"doing"}	blake3:wWhk-hFTbrAiVN_zAmWqVilS3PVeoEYcl5citEQkqf4
+1797798518634754	tessera-i5b/sub-e3e	itc:AQ		item.assign	bn-8yrn	{"action":"assign","agent":"tessera-i5b/sub-e3e"}	blake3:bb-_Yk7Z1ibZsgBuC6PRHz4043fY8S8HWX-swkhf0zs
+1797798469775543	tessera-i5b/sub-tuj	itc:AQ		item.move	bn-12l0	{"state":"doing"}	blake3:xI6ONHc7OywNnkDkVZ5G793h1SJRPuMUJHGso1mCWTQ
+1797798469937607	tessera-i5b/sub-tuj	itc:AQ		item.assign	bn-12l0	{"action":"assign","agent":"tessera-i5b/sub-tuj"}	blake3:TH30FckJXxljLbFMAF0ibb0bGuIkeZsN9Ocmvt9oEP4
+1797798898882972	tessera-i5b	itc:AQ		item.move	bn-35ha	{"state":"doing"}	blake3:qSJMyzzZ-BUKwj8x8mHGJKhKGuu851RecXT48dWiBcA
+1797798898887182	tessera-i5b	itc:AQ		item.assign	bn-35ha	{"action":"assign","agent":"tessera-i5b"}	blake3:sBkF67q8YzGMDl38ybhEocyd4kr-mzAVunP4E6xlzfY
+1797798908691480	tessera-i5b	itc:AQ		item.move	bn-69q9	{"state":"doing"}	blake3:urs8k3KiGiTW3RbjPOSxy_rxkX_VlytPP6X4QiJ-v9I
+1797798908698888	tessera-i5b	itc:AQ		item.assign	bn-69q9	{"action":"assign","agent":"tessera-i5b"}	blake3:xitdxuwrgUkMKukTGU7vcdXjfFzUgXFcRNa_r83M4UA
+1797799013611478	tessera-i5b	itc:AQ		item.move	bn-2g6u	{"state":"doing"}	blake3:MpwcohrSHrth6erE1fPjGPBCpaR4_47553r66XbEZB8
+1797799013618251	tessera-i5b	itc:AQ		item.assign	bn-2g6u	{"action":"assign","agent":"tessera-i5b"}	blake3:fqqIaxk3NRoSKr_XhX3g5z_qg84MwaQmPvrVc9vgvqQ
+1797799042230668	tessera-i5b	itc:AQ		item.move	bn-8yrn	{"reason":"Verified atomic Linux replacement, exact grants, pre-rename disk full and post-rename durability uncertainty with scoped cleanup. Combined host suite: 1071 passed.","state":"done"}	blake3:Ed7vvW2wHNw4L3XJR7xF9c6o3obGWOP-VZlh65bkxZY
+1797799042238317	tessera-i5b	itc:AQ		item.move	bn-b5e6	{"reason":"auto-completed: all children of bn-b5e6 are done","state":"done"}	blake3:dMWfD0zicihhl1CZF0BOkaO45xix5qQbMCIFKxBORU8
+1797799047486917	tessera-i5b	itc:AQ		item.move	bn-12l0	{"reason":"Checked actual returned variants after cleanup, prior effects, explicit recovery, coverage and bridge diagnostics. Combined host suite and strict Clippy passed.","state":"done"}	blake3:YXyM9Z_GsRLH3Xs0ZtiAKLstNc-Pr2VQKMUmcsLvHUA
+1797799047496577	tessera-i5b	itc:AQ		item.move	bn-lwh1	{"reason":"auto-completed: all children of bn-lwh1 are done","state":"done"}	blake3:EOUch-h3j8kSHqVrvCXf1erI46egWWxyZ-Nwwu5J1pU
+1797799056317076	tessera-i5b	itc:AQ		item.move	bn-35ha	{"reason":"Verified bounded loader, pinned edition, training-only vocabulary, imported windows and Python parity on actual corpus. Host integration tests and Clippy passed.","state":"done"}	blake3:wXk1xzmblkevMixFxYzlRDst2u6wxGiR5HGtuPwdhJE
+1797799063586423	tessera-i5b	itc:AQ		item.move	bn-69q9	{"reason":"Verified restricted root and exact read grants, non-Unicode paths, scoped reads, stdin independence and virtual versus native output. Combined host suite and strict Clippy passed.","state":"done"}	blake3:vk7w6JWhS7nW1q9YSYpzSOHyqmdk4d7oUKz4JDkhFLc
+1797799132532667	tessera-i5b	itc:AQ		item.move	bn-2g6u	{"reason":"Verified same-entry isolated virtual execution, independent coordinates, transition assertions, all seven F17 boundaries, and distinct application errors and budget limits. Locked suite and strict Clippy passed.","state":"done"}	blake3:cYtnG9mLjawI6QRUqIXzeNLALNjKGQcJVKv53pWu_0U

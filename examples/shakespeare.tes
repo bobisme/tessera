@@ -1,0 +1,83 @@
+use std.fs (tryReadBytes)
+use std.random as random
+pub use std.random (Key)
+
+pub type CorpusError ← Read(IOError) | WrongEdition | Decode(Utf8Error) | UnseenValidation(Int) | EmptyPrompt | UnseenPrompt(Int) | ShortTraining | NegativeStep | WrongRowCount | InvalidOffset(Int)
+pub type Corpus ← ⟨alphabet: String ∥ train: Seq Int ∥ validation: Seq Int⟩
+pub type Row ← ⟨tokens: Seq Int ∥ labels: Seq Int ∥ positions: Seq Int⟩
+pub type Batch ← ⟨offsets: Seq Int ∥ rows: Seq Row⟩
+
+## Prepare strictly decoded text, using the training prefix to assign IDs.
+pub prepare(text) : String → Result Corpus CorpusError ←
+  n ← length(text)
+  split ← quotient(9 × n, 10)
+  training ← slice(0, split, text)
+  alphabet ← training → toRunes → distinct → sort → fromRunes
+  ids ← runeIds(alphabet, text) → mapErr(offset ↦ UnseenValidation(offset - split))?
+  Ok(⟨alphabet: alphabet ∥ train: slice(0, split, ids) ∥ validation: slice(split, n, ids)⟩)
+
+## Verify the pinned edition on the original bytes before decoding.
+pub verifiedCorpus(bytes) : Bytes → Result Corpus CorpusError ←
+  exact ← sha256Hex(bytes) = "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"
+  edition ← (if exact then Ok(()) else Err(WrongEdition))?
+  text ← (decodeUtf8(bytes) → mapErr(Decode))?
+  prepare(text)
+
+## Read at most the pinned edition's byte length, with one EOF probe.
+pub loadVerifiedCorpus(path)
+  : String → Result Corpus CorpusError
+  effects
+    fs.read
+  ←
+    bytes ← (tryReadBytes(path, 1115394) → mapErr(Read))?
+    verifiedCorpus(bytes)
+
+pub encodePrompt(alphabet, prompt) : String × String → Result (Seq Int) CorpusError ←
+  if length(prompt) = 0 then Err(EmptyPrompt) else runeIds(alphabet, prompt) → mapErr(UnseenPrompt)
+
+positions() : () → Seq Int ←
+  [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+    16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+    32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+    48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+
+rowAt(train, offset) : Seq Int × Int → Row ←
+  window ← slice(offset, offset + 65, train)
+  ⟨tokens: slice(0, 64, window) ∥ labels: slice(1, 65, window) ∥ positions: positions()⟩
+
+checkOffset(upper, offset) : Int × Int → Result Int CorpusError ←
+  if 0 ≤ offset < upper then Ok(upper) else Err(InvalidOffset(offset))
+
+rowsAt(train, offsets) : Seq Int × Seq Int → Batch ←
+  rows ← [rowAt(train,offsets[0]),rowAt(train,offsets[1]),rowAt(train,offsets[2]),rowAt(train,offsets[3])]
+  ⟨offsets: offsets ∥ rows: rows⟩
+
+## Import four starts in row order, for example from the Python driver.
+pub batchFromOffsets(train, offsets) : Seq Int × Seq Int → Result Batch CorpusError ←
+  upper ← length(train) - 64
+  size ← (if upper ≤ 0 then Err(ShortTraining) else Ok(()))?
+  count ← (if length(offsets) ≠ 4 then Err(WrongRowCount) else Ok(()))?
+  checked ← tryFold(checkOffset, upper, offsets)?
+  Ok(rowsAt(train, offsets))
+
+draw(stepKey, upper, row) : Key × Int × Int → Int ←
+  random.uniformInt(random.derive(stepKey, row), 0, upper)
+
+## Reproduce windows/1 at an absolute step, using row labels 0 through 3.
+pub batchAt(train, root, step) : Seq Int × Key × Int → Result Batch CorpusError ←
+  upper ← length(train) - 64
+  size ← (if upper ≤ 0 then Err(ShortTraining) else Ok(()))?
+  validStep ← (if step < 0 then Err(NegativeStep) else Ok(()))?
+  stepKey ← random.derive(random.derive(root, "batch"), step)
+  offsets ← [draw(stepKey,upper,0),draw(stepKey,upper,1),draw(stepKey,upper,2),draw(stepKey,upper,3)]
+  Ok(rowsAt(train, offsets))
+
+main(path, prompt, root, step)
+  : String × String × Key × Int → Result ⟨alphabet: String ∥ trainLength: Int ∥ validationLength: Int ∥ prompt: Seq Int ∥ batch: Batch⟩ CorpusError
+  effects
+    fs.read
+  ←
+    corpus ← loadVerifiedCorpus(path)?
+    promptIds ← encodePrompt(corpus.alphabet, prompt)?
+    batch ← batchAt(corpus.train, root, step)?
+    Ok(⟨alphabet: corpus.alphabet ∥ trainLength: length(corpus.train) ∥ validationLength: length(corpus.validation) ∥ prompt: promptIds ∥ batch: batch⟩)

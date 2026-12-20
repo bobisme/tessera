@@ -1,8 +1,13 @@
 use std::{
     io::Write,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
-use tessera::{FailureClass, composite::Program};
+use tessera::{
+    FailureClass,
+    composite::Program,
+    modules::Project,
+    observe::{CapturePolicy, Classification, Grant::Metadata, coverage::ScalarCoverage},
+};
 
 #[test]
 fn parallel_sum_keeps_original_checked_integer_prefixes() {
@@ -394,6 +399,221 @@ fn cli_reports_returned_err_and_keeps_holes_distinct() {
         .unwrap();
     let error: serde_json::Value = serde_json::from_slice(&hole.stderr).unwrap();
     assert_eq!(error["class"], "missing_implementation", "{error}");
+}
+
+#[test]
+fn named_checked_recovery_preserves_the_boundary_between_err_and_failure() {
+    let recovered = Program::parse(
+        "f : Int × Int → Int\n\
+         f(n, d) ← match quotientResult(n, d)\n  Ok(value) → value\n  Err(_) → 99",
+    )
+    .unwrap();
+    for (input, expected) in [
+        ("12 3", "4"),
+        ("12 0", "99"),
+        ("-9223372036854775808 -1", "99"),
+    ] {
+        assert_eq!(
+            recovered.run_scalars(input, false).unwrap().0,
+            format!("⟨result: {expected}⟩")
+        );
+    }
+    let modeled =
+        Program::parse("f : Int × Int → Result Int String\nf(n, d) ← quotientResult(n, d)")
+            .unwrap();
+    for (input, expected) in [
+        ("12 0", "Err(\"DivisionByZero\")"),
+        ("-9223372036854775808 -1", "Err(\"Overflow\")"),
+    ] {
+        assert_eq!(
+            modeled.run_scalars(input, false).unwrap().0,
+            format!("⟨result: {expected}⟩")
+        );
+    }
+    let checked =
+        Program::parse("f : Int → Result Int String\nf(d) ← quotientResult(quotient(12, d), 1)")
+            .unwrap();
+    let error = checked.run_scalars("0", false).unwrap_err();
+    assert_eq!(error.class, FailureClass::Arithmetic);
+    assert_eq!(error.operation.as_deref(), Some("quotient"));
+}
+
+fn run_result_fixture(path: &str, input: &[u8], stdout: bool) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["run", path, "-", "--json"])
+        .args(stdout.then_some("--stdout"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn main_exit_reports_the_result_without_rolling_back_prior_effects() {
+    let path = "tests/fixtures/main-result.tes";
+    let good = run_result_fixture(path, b"3", true);
+    assert!(good.status.success(), "{good:?}");
+    assert_eq!(good.stdout, "before\nafter\n⟨result: Ok(4)⟩\n".as_bytes());
+
+    let bad = run_result_fixture(path, b"0", true);
+    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
+    assert_eq!(bad.stdout, b"before\n");
+    let error: serde_json::Value = serde_json::from_slice(&bad.stderr).unwrap();
+    assert_eq!(error["class"], "returned_error", "{error}");
+    assert_eq!(error["operation"], "result", "{error}");
+    assert_eq!(error["message"], "entry returned Err(\"DivisionByZero\")");
+}
+
+#[test]
+fn launcher_checks_ensures_against_the_actual_result_variant() {
+    let path = "tests/fixtures/result-contracts.tes";
+    let good = run_result_fixture(path, b"6", true);
+    assert!(good.status.success(), "{good:?}");
+    assert_eq!(good.stdout, "before\n⟨result: Ok(2)⟩\n".as_bytes());
+
+    for (input, class, declaration) in [
+        (b"-1".as_slice(), "precondition", 10),
+        (b"0".as_slice(), "returned_error", 8),
+        (b"1".as_slice(), "postcondition", 11),
+        (b"4".as_slice(), "predicate_evaluation", 12),
+        (b"5".as_slice(), "postcondition", 11),
+    ] {
+        let out = run_result_fixture(path, input, true);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["class"], class, "{error}");
+        assert_eq!(error["declaration"]["line"], declaration, "{error}");
+        assert_eq!(
+            out.stdout,
+            if input == b"-1" {
+                b"".as_slice()
+            } else {
+                b"before\n"
+            }
+        );
+    }
+}
+
+#[test]
+fn a_helper_checks_its_propagated_err_before_returning_to_the_caller() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    std::fs::write(
+        &path,
+        "checked(n) : Int → Result Int String\n  \
+         spec\n    ensures isOk(result)\n  \
+         ←\n    value ← quotientResult(12, n)?\n    Ok(value)\n\
+         main(n) : Int → Int ←\n  \
+           match checked(n)\n    Ok(value) → value\n    Err(_) → 99\n",
+    )
+    .unwrap();
+    let path = path.to_str().unwrap();
+    let success = run_result_fixture(path, b"3", false);
+    assert!(
+        success.status.success(),
+        "{}",
+        String::from_utf8_lossy(&success.stderr)
+    );
+    let failure = run_result_fixture(path, b"0", false);
+    assert_eq!(failure.status.code(), Some(1));
+    let failure: serde_json::Value = serde_json::from_slice(&failure.stderr).unwrap();
+    assert_eq!(failure["class"], "postcondition", "{failure}");
+    assert_eq!(failure["declaration"]["line"], 3, "{failure}");
+    assert_eq!(failure["call"]["line"], 8, "{failure}");
+}
+
+#[test]
+fn result_contracts_check_ranked_helper_outputs_and_reject_native_builds() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    std::fs::write(
+        &path,
+        r#"dot(x,y) : Vec Int n × Vec Int n → Int ← sum(x × y)
+main(x,y) : Seq Int × Seq Int → Result Int String
+  spec
+    ensures isOk(result)
+  ← quotientResult(dot(stack(x), stack(y)), 1)
+"#,
+    )
+    .unwrap();
+    let linked = Project::load(path.to_str().unwrap())
+        .unwrap()
+        .link()
+        .unwrap();
+    let program = linked.composite_program().unwrap();
+    assert_eq!(
+        program.run_scalar_entry("[[1,2],[3,4]]").unwrap().0,
+        "⟨result: Ok(11)⟩"
+    );
+    let failure = program.run_scalar_entry("[[1,2],[3]]").unwrap_err();
+    assert_eq!(failure.class, FailureClass::Precondition);
+    assert_eq!(failure.operation.as_deref(), Some("array_call_shape"));
+
+    let binary = dir.path().join("native");
+    let build = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .args(["build", "--json"])
+        .arg(path)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert_eq!(build.status.code(), Some(1), "{build:?}");
+    let failure: serde_json::Value = serde_json::from_slice(&build.stderr).unwrap();
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("CPU interpreter"),
+        "{failure}"
+    );
+    assert!(!binary.exists());
+}
+
+#[test]
+fn scalar_coverage_counts_the_variants_that_reach_each_ensures() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.tes");
+    std::fs::write(
+        &path,
+        "main(n) : Int → Result Int String\n  \
+         spec\n    ensures if isOk(result) then n > 0 else true\n  \
+         ←\n    _ ← quotient(10, n)\n    quotientResult(12, n - 1)",
+    )
+    .unwrap();
+    let program = Project::load(path.to_str().unwrap())
+        .unwrap()
+        .link()
+        .unwrap()
+        .composite_program()
+        .unwrap();
+    let grant = CapturePolicy::new(Metadata, Metadata, Metadata, Metadata);
+    let mut coverage = ScalarCoverage::new(&program, grant, Classification::Public).unwrap();
+    let coverage_counts = |report: tessera::observe::coverage::ScalarReport<'_>| {
+        let counts = report
+            .expression_sites
+            .iter()
+            .find_map(|site| site.returned_variants.as_ref())
+            .unwrap();
+        (counts.ok.value, counts.err.value)
+    };
+    assert_eq!(coverage_counts(coverage.report()), (0, 0));
+    assert_eq!(
+        coverage.run("0").unwrap_err().class,
+        FailureClass::Arithmetic
+    );
+    assert_eq!(coverage_counts(coverage.report()), (0, 0));
+    coverage.run("1").unwrap();
+    assert_eq!(coverage_counts(coverage.report()), (0, 1));
+    coverage.run("2").unwrap();
+    assert_eq!(coverage_counts(coverage.report()), (1, 1));
+    assert_eq!(
+        coverage.run("-1").unwrap_err().class,
+        FailureClass::Postcondition
+    );
+    assert_eq!(coverage_counts(coverage.report()), (2, 1));
 }
 
 #[test]

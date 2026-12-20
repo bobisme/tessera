@@ -62,6 +62,11 @@ unfinished word across chunks and report the original decoding offset. Case mapp
 with context must agree with the whole-text policy. Bound the table and
 maximum word length separately; streaming alone cannot bound distinct keys.
 
+The [whole-file CLI](../../examples/std-word-count-cli.tes) and the
+[file-to-text CLI](../../examples/std-file-to-text.tes) are executable
+examples. Their [regressions](../../tests/file_cli.rs) compare virtual
+effects with CLI launches under exact read grants.
+
 ## 3. A JSON parser
 
 ```tessera

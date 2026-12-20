@@ -127,9 +127,18 @@ impl<'a> NativeSource<'a> {
             } else {
                 Some(first)
             };
-            let Some(head) = head.filter(|t| matches!(text(source, t), "test" | "property")) else {
+            let Some(head) =
+                head.filter(|t| matches!(text(source, t), "test" | "property" | "sim"))
+            else {
                 continue;
             };
+            if text(source, head) == "sim"
+                && !tokens
+                    .get(start + if head == first { 1 } else { 2 })
+                    .is_some_and(|title| title.line == head.line && title.kind == Kind::Text)
+            {
+                continue;
+            }
             // Contextual keywords: `test(xs) ← …` and `property ← …`
             // remain legal ordinary definitions.
             let tail = &source[head.span.end..];
@@ -209,10 +218,27 @@ impl<'a> NativeSource<'a> {
 /// Keep original line numbers while removing native declarations and their docs.
 pub fn production_source(source: &str) -> Cow<'_, str> {
     // Keep legacy frontends' common, test-free path allocation free.
-    if !source.contains("test") && !source.contains("property") {
+    if !source.contains("test") && !source.contains("property") && !source.contains("sim") {
         return Cow::Borrowed(source);
     }
     NativeSource::new(source).production()
+}
+
+pub(crate) fn simulation_regions(source: &str) -> impl Iterator<Item = (usize, &str)> {
+    let native = NativeSource::new(source);
+    native.regions.into_iter().filter_map(move |region| {
+        let tokens = &native.scan.tokens[region.tokens];
+        let head = if text(source, &tokens[0]) == "pub" {
+            &tokens[1]
+        } else {
+            &tokens[0]
+        };
+        (text(source, head) == "sim").then(|| {
+            let start = &tokens[0];
+            let end = tokens.last().unwrap().span.end;
+            (start.line + 1, &source[start.span.start..end])
+        })
+    })
 }
 
 /// The shared tree retains native suites as token sequences. Check their
@@ -260,7 +286,16 @@ pub(super) fn declarations<'a>(
     let mut ids = BTreeSet::new();
     let mut declarations = Vec::new();
     for region in &native.regions {
-        let code: Vec<_> = tokens[region.tokens.clone()]
+        let declaration_tokens = &tokens[region.tokens.clone()];
+        let head = if text(source, &declaration_tokens[0]) == "pub" {
+            &declaration_tokens[1]
+        } else {
+            &declaration_tokens[0]
+        };
+        if text(source, head) == "sim" {
+            continue;
+        }
+        let code: Vec<_> = declaration_tokens
             .iter()
             .filter(|t| t.kind != Kind::Comment)
             .cloned()

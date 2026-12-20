@@ -26,6 +26,13 @@ pub(super) struct VectorSignature {
 }
 
 impl Definition {
+    pub(super) fn has_result_contract(&self) -> bool {
+        self.spec.is_some()
+            && self
+                .signature_parts()
+                .is_some_and(|(_, result)| result.split_whitespace().next() == Some("Result"))
+    }
+
     /// Normalize only integer vectors accepted by the scalar shape checker.
     /// Keep the declaration's symbolic length local to the declaration.
     pub(super) fn integer_vector(&self) -> Result<Option<VectorSignature>, String> {
@@ -221,23 +228,27 @@ impl Definition {
                     ContractBinding::Result
                 } else if let Some(binding) = names.get(text) {
                     binding.clone()
-                } else if matches!(
-                    text,
-                    "length"
-                        | "sum"
-                        | "mean"
-                        | "count"
-                        | "positive"
-                        | "nonnegative"
-                        | "nonempty"
-                        | "nondecreasing"
-                        | "nonincreasing"
-                        | "distinct"
-                        | "smallestOf"
-                        | "largestOf"
-                        | "permutationOf"
-                        | "submultisetOf"
-                ) || (i == 1 && text != "result" && word(i + 1) == Some("("))
+                } else if (self.has_result_contract()
+                    && (matches!(text, "if" | "then" | "else" | "and" | "or")
+                        || super::stdlib::PRELUDE.contains(&text)))
+                    || matches!(
+                        text,
+                        "length"
+                            | "sum"
+                            | "mean"
+                            | "count"
+                            | "positive"
+                            | "nonnegative"
+                            | "nonempty"
+                            | "nondecreasing"
+                            | "nonincreasing"
+                            | "distinct"
+                            | "smallestOf"
+                            | "largestOf"
+                            | "permutationOf"
+                            | "submultisetOf"
+                    )
+                    || (i == 1 && text != "result" && word(i + 1) == Some("("))
                 {
                     continue;
                 } else {

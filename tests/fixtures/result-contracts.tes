@@ -1,0 +1,16 @@
+use std.io (printOrFail as print)
+
+valid(value, divisor) : Result Int String × Int → Bool ←
+  match value
+    Ok(quotient) → quotient × divisor = 12
+    Err(reason) → reason = "DivisionByZero"
+
+main(divisor) : Int → Result Int String
+  spec
+    requires divisor ≥ 0
+    ensures valid(result, divisor)
+    ensures if isOk(result) then quotient(12, divisor - 4) > 0 else true
+  ←
+    _ ← print("before")
+    value ← quotientResult(12, divisor)?
+    if divisor = 1 then Err("unexpected") else Ok(value)

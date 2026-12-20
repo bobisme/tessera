@@ -30,7 +30,7 @@ struct Manifest {
 
 /// A validated manifest for substituting a provider for the ordered
 /// interpreter's `std.time.wallNow`. Parsing does not approve native code.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct WallImport {
     manifest: Hash,
     library: Hash,

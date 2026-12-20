@@ -437,6 +437,30 @@ Case and line breaks are preserved. Omit `--tf32` for F32 training.
 Resume with the same precision. Generation recomputes the batch with the
 prompt in the first window and padding in the other three.
 
+For CPU-only corpus preparation and batches, use
+[`examples/shakespeare.tes`](examples/shakespeare.tes) with an explicitly
+provisioned copy of that edition. The Linux launcher grants read access to
+the named file relative to the specified directory. Tessera reads it
+through `std.fs.tryReadBytes` with a limit of 1,115,394 bytes.
+
+```bash
+cargo build --offline --bin tessera --example shakespeare_file
+target/debug/examples/shakespeare_file /path/to tinyshakespeare.txt $'ROMEO:\n' 9001 17
+python3 -B tests/shakespeare_parity.py \
+    target/debug/tessera target/debug/examples/shakespeare_file /path/to/tinyshakespeare.txt
+cargo test --offline --test shakespeare --test batched_symbolic
+```
+
+The Tessera entry checks the byte digest, decodes UTF-8 strictly, splits
+at `floor(9n/10)` Unicode scalars, and assigns IDs by sorting only the
+training alphabet. It rejects an empty prompt or the first rune missing
+from that alphabet in validation or the prompt. `batchAt` reproduces
+`windows/1` starts at an absolute step. `batchFromOffsets` accepts starts
+from Python and produces four rows of 64 tokens, shifted labels, and
+positions that restart at zero. The parity check compares the full corpus
+encoding and both batch paths; the model tests compare attention and
+gradients against four independent sequences.
+
 For other batch and context sizes, use the standalone
 [symbolic batch graph](ARRAYS.md#real-arrays-and-contractions). Build it
 with `--target cuda-tree` and supply the matching input tensors and

@@ -1,0 +1,23 @@
+## Inspect a virtual file from a native scenario.
+pub file(path) ← ?
+
+## Inspect captured virtual standard output from a native scenario.
+pub stdout() ← ?
+
+## Inspect captured virtual standard error from a native scenario.
+pub stderr() ← ?
+
+## Inspect the current virtual process epoch.
+pub task() ← ?
+
+## Inspect the externally retained acknowledgment for a run binding.
+pub acknowledged(binding) ← ?
+
+## Inspect the virtual monotonic nanosecond tick from a native scenario.
+pub now() ← ?
+
+## Inspect signed virtual wall nanoseconds from a native scenario.
+pub wallNow() ← ?
+
+## Inspect the rendered result of an application call in a native scenario.
+pub output(result) ← ?

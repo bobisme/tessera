@@ -17,6 +17,7 @@ pub enum IoError {
     InvalidUtf8(usize),
     NoProgress,
     Interrupted,
+    CommitDurabilityUnknown,
     BrokenPipe,
     InvalidText,
     InvalidName,
@@ -36,6 +37,7 @@ impl IoError {
             Self::InvalidUtf8(_) => "invalid_utf8",
             Self::NoProgress => "no_progress",
             Self::Interrupted => "interrupted",
+            Self::CommitDurabilityUnknown => "commit_durability_unknown",
             Self::BrokenPipe => "broken_pipe",
             Self::InvalidText => "invalid_text",
             Self::InvalidName => "invalid_name",
@@ -644,6 +646,7 @@ pub(crate) enum Binary {
     Mul,
     Div,
     Quotient,
+    QuotientResult,
     Equal,
     Unequal,
     Less,
@@ -681,6 +684,13 @@ impl Binary {
         }
         let zero = || "division by zero".into();
         match (result, left, right) {
+            (Kind::Result(..), Int(x), Int(y)) if matches!(self, Self::QuotientResult) => {
+                Ok(match x.checked_div(y) {
+                    Some(value) => Scalar::ok(Int(value)),
+                    None if y == 0 => Scalar::Result(Err(String("DivisionByZero".into()).into())),
+                    None => Scalar::Result(Err(String("Overflow".into()).into())),
+                })
+            }
             (Kind::INT, Int(x), Int(y)) => match self {
                 Self::Add => x.checked_add(y),
                 Self::Sub => x.checked_sub(y),

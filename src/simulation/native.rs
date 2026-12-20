@@ -1,0 +1,485 @@
+//! Native scenarios use the ordered entry interpreter with a fresh virtual
+//! world per trial. Trial coordinates are independent: changing one axis
+//! does not reseed another or consume application choices.
+
+use super::*;
+use crate::modules::Project;
+use serde_json::Value;
+use std::path::Path;
+
+mod parse;
+
+const DEFAULT_BUDGETS: Budgets = Budgets {
+    fuel: 100_000,
+    events: 1_024,
+    horizon: 60_000_000_000,
+};
+const MAX_TRIALS: usize = 256;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Axis<T> {
+    First(NonZeroUsize),
+    Exact(T),
+}
+
+impl<T> Default for Axis<T> {
+    fn default() -> Self {
+        Self::First(NonZeroUsize::MIN)
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Exploration {
+    pub seeds: Axis<u64>,
+    pub faults: Axis<u64>,
+    pub schedules: Axis<usize>,
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    pub schema: u32,
+    pub source_id: String,
+    pub cases: Vec<CaseReport>,
+}
+
+#[derive(Serialize)]
+pub struct CaseReport {
+    pub name: String,
+    pub line: usize,
+    pub models: BTreeSet<ProviderVersion>,
+    pub budgets: Budgets,
+    pub trials: Vec<Trial>,
+}
+
+#[derive(Serialize)]
+pub struct Trial {
+    pub seed: u64,
+    pub fault_mask: u64,
+    pub schedule: usize,
+    pub schedule_name: String,
+    pub fuel: usize,
+    pub events: usize,
+    pub tick: u64,
+    pub transitions: Vec<Transition>,
+    #[serde(flatten)]
+    pub outcome: Verdict,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Verdict {
+    Passed,
+    Failed { failure: ExecutionFailure },
+    Inconclusive { limit: Limit },
+}
+
+struct Case {
+    name: String,
+    line: usize,
+    config: Config,
+    grants: EffectGrants,
+    faults: Vec<ScriptedFault>,
+    schedules: Vec<Schedule>,
+    assertions: Vec<Assertion>,
+    invariants: Vec<StateAssertion>,
+}
+
+struct ScriptedFault {
+    rule: FaultRule,
+    optional_bit: Option<u32>,
+}
+
+struct Schedule {
+    name: String,
+    actions: Vec<Action>,
+}
+
+enum Action {
+    Entry {
+        binding: String,
+        args: Vec<Value>,
+    },
+    Timer {
+        source: u64,
+        delay: i64,
+    },
+    Advance,
+    CorrectWall(i64),
+    Restart,
+    OpenTruncate {
+        binding: String,
+        path: String,
+    },
+    WriteHandle {
+        binding: String,
+        handle: String,
+        bytes: Vec<u8>,
+    },
+    CloseHandle {
+        binding: String,
+        handle: String,
+    },
+    Acknowledge(String),
+}
+
+impl Action {
+    fn binding(&self) -> Option<&str> {
+        match self {
+            Self::Entry { binding, .. }
+            | Self::OpenTruncate { binding, .. }
+            | Self::WriteHandle { binding, .. }
+            | Self::CloseHandle { binding, .. } => Some(binding),
+            _ => None,
+        }
+    }
+}
+
+struct Assertion {
+    line: usize,
+    check: Check,
+}
+
+enum Check {
+    State(StateCheck),
+    Output {
+        binding: String,
+        expected: String,
+    },
+    Result {
+        binding: String,
+        expected: Result<(), Option<String>>,
+    },
+}
+
+#[derive(Clone)]
+struct StateAssertion {
+    line: usize,
+    after: Option<Operation>,
+    check: StateCheck,
+}
+
+#[derive(Clone)]
+enum StateCheck {
+    File {
+        path: String,
+        expected: Option<String>,
+    },
+    Stdout(String),
+    Stderr(String),
+    Now(u64),
+    WallNow(i64),
+    Task(u64),
+    Acknowledgment {
+        label: String,
+        expected: String,
+    },
+}
+
+impl StateCheck {
+    fn passes(&self, world: &World) -> bool {
+        match self {
+            Self::File { path, expected } => world.file(path) == expected.as_deref(),
+            Self::Stdout(expected) => world.stdout() == expected,
+            Self::Stderr(expected) => world.stderr() == expected,
+            Self::Now(expected) => world.now() == *expected,
+            Self::WallNow(expected) => world.wall_now() == i128::from(*expected),
+            Self::Task(expected) => world.task().0 == *expected,
+            Self::Acknowledgment { label, expected } => world
+                .acknowledgments()
+                .iter()
+                .rev()
+                .find(|ack| &ack.label == label)
+                .is_some_and(|ack| match ack.result {
+                    Ok(()) => expected == "Ok",
+                    Err(error) => expected == &error.to_string(),
+                }),
+        }
+    }
+}
+
+struct Coordinates {
+    seeds: Vec<u64>,
+    faults: Vec<u64>,
+    schedules: Vec<usize>,
+}
+
+impl Exploration {
+    fn coordinates(self, case: &Case) -> Result<Coordinates, String> {
+        let invalid = |detail| format!("simulation {:?}: {detail}", case.name);
+        let seeds = match self.seeds {
+            Axis::Exact(seed) => vec![seed],
+            Axis::First(count) if count.get() <= MAX_TRIALS => (0..count.get())
+                .map(|offset| {
+                    case.config
+                        .seed
+                        .checked_add(offset as u64)
+                        .ok_or_else(|| invalid("seed range overflows u64"))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            Axis::First(_) => return Err(invalid("exploration exceeds 256 trials per case")),
+        };
+        let masks = 1u64
+            << case
+                .faults
+                .iter()
+                .filter(|fault| fault.optional_bit.is_some())
+                .count();
+        let faults = match self.faults {
+            Axis::Exact(mask) if mask < masks => vec![mask],
+            Axis::Exact(_) => {
+                return Err(invalid("fault mask refers to an undeclared optional fault"));
+            }
+            Axis::First(count) => {
+                (0..(count.get().min(MAX_TRIALS + 1) as u64).min(masks)).collect()
+            }
+        };
+        let schedules = match self.schedules {
+            Axis::Exact(schedule) if schedule < case.schedules.len() => vec![schedule],
+            Axis::Exact(_) => return Err(invalid("schedule index is out of range")),
+            Axis::First(count) => (0..count.get().min(case.schedules.len())).collect(),
+        };
+        if schedules.len() > MAX_TRIALS / seeds.len() / faults.len() {
+            return Err(invalid("exploration exceeds 256 trials per case"));
+        }
+        Ok(Coordinates {
+            seeds,
+            faults,
+            schedules,
+        })
+    }
+}
+
+/// Discover scenarios in the selected entry source without running the app.
+pub fn list(path: &Path) -> Result<Vec<String>, String> {
+    Ok(load(path)?.1.into_iter().map(|case| case.name).collect())
+}
+
+/// Parse all scenarios and compile the selected application once before
+/// running any trial. No file outside the virtual world is used at runtime.
+pub fn run(path: &Path, only: Option<&str>, exploration: Exploration) -> Result<Report, String> {
+    let (project, mut cases) = load(path)?;
+    if let Some(name) = only {
+        cases.retain(|case| case.name == name);
+    }
+    if cases.is_empty() {
+        return Err("no matching native simulation case".into());
+    }
+    let coordinates = cases
+        .iter()
+        .map(|case| exploration.coordinates(case))
+        .collect::<Result<Vec<_>, _>>()?;
+    let linked = project.link_entry(None, true)?;
+    let plan = compile(&linked).map_err(|failure| failure.to_string())?;
+    let cases = cases
+        .into_iter()
+        .zip(coordinates)
+        .map(|(case, coordinates)| case.explore(&plan, coordinates))
+        .collect();
+    Ok(Report {
+        schema: 1,
+        source_id: project.source_snapshot().to_hex().to_string(),
+        cases,
+    })
+}
+
+fn load(path: &Path) -> Result<(Project, Vec<Case>), String> {
+    let project = Project::load_with_sources(path, None, true)?;
+    let file = &project.workspace.entry;
+    let source = project
+        .loaded_sources
+        .as_ref()
+        .and_then(|sources| sources.get(file))
+        .ok_or_else(|| format!("{}: no simulation source", file.display()))?;
+    let cases = parse::cases(file, source)?;
+    Ok((project, cases))
+}
+
+impl Case {
+    fn explore(self, plan: &OrderedPlan<'_>, coordinates: Coordinates) -> CaseReport {
+        let mut trials = Vec::new();
+        for seed in coordinates.seeds {
+            for &fault_mask in &coordinates.faults {
+                for &schedule in &coordinates.schedules {
+                    let mut config = self.config.clone();
+                    config.seed = seed;
+                    let mut world = World::new(config);
+                    let result =
+                        self.exercise(plan, &mut world, fault_mask, &self.schedules[schedule]);
+                    let outcome = match result {
+                        Ok(()) => Verdict::Passed,
+                        Err(Stop::Failed(failure)) => Verdict::Failed { failure },
+                        Err(Stop::Inconclusive(limit)) => Verdict::Inconclusive { limit },
+                    };
+                    trials.push(Trial {
+                        seed,
+                        fault_mask,
+                        schedule,
+                        schedule_name: self.schedules[schedule].name.clone(),
+                        fuel: world.fuel,
+                        events: world.events,
+                        tick: world.now(),
+                        transitions: world.transitions,
+                        outcome,
+                    });
+                }
+            }
+        }
+        CaseReport {
+            name: self.name,
+            line: self.line,
+            models: self.config.providers,
+            budgets: self.config.budgets,
+            trials,
+        }
+    }
+
+    fn exercise(
+        &self,
+        plan: &OrderedPlan<'_>,
+        world: &mut World,
+        mask: u64,
+        schedule: &Schedule,
+    ) -> Outcome<()> {
+        world.arm_faults(
+            self.faults
+                .iter()
+                .filter(|fault| fault.optional_bit.is_none_or(|bit| mask & (1 << bit) != 0))
+                .map(|fault| fault.rule.clone()),
+        )?;
+        for invariant in &self.invariants {
+            let invariant = invariant.clone();
+            world.register_invariant(
+                format!("line {}", invariant.line),
+                move |world, transition| {
+                    if invariant
+                        .after
+                        .as_ref()
+                        .is_none_or(|op| op == &transition.operation)
+                        && !invariant.check.passes(world)
+                    {
+                        return Err("transition assertion was false".into());
+                    }
+                    Ok(())
+                },
+            );
+        }
+        let mut results = BTreeMap::new();
+        let mut handles = BTreeMap::new();
+        for action in &schedule.actions {
+            match action {
+                Action::Entry { binding, args } => {
+                    let result = world.with_entry([&self.grants; 3], |bindings| {
+                        plan.run_simulation(args, bindings)
+                    })?;
+                    results.insert(binding.as_str(), result);
+                }
+                Action::Timer { source, delay } => {
+                    world.schedule_timer(*source, *delay)?;
+                }
+                Action::Advance => {
+                    world.advance_to_next_timer()?;
+                }
+                Action::CorrectWall(timestamp) => world.correct_wall(*timestamp)?,
+                Action::Restart => {
+                    world.restart()?;
+                }
+                Action::OpenTruncate { binding, path } => {
+                    let opened = world.open_truncate(path, [&self.grants; 3])?;
+                    let result = opened.as_ref().map(|_| ()).map_err(|&error| error);
+                    if let Ok(handle) = opened {
+                        handles.insert(binding.as_str(), handle);
+                    }
+                    results.insert(binding.as_str(), io_result(result));
+                }
+                Action::WriteHandle {
+                    binding,
+                    handle,
+                    bytes,
+                } => {
+                    let handle = opened_handle(&handles, handle)?;
+                    let result = world.write_handle(handle, bytes)?;
+                    results.insert(binding.as_str(), io_result(result));
+                }
+                Action::CloseHandle { binding, handle } => {
+                    let handle = opened_handle(&handles, handle)?;
+                    let result = world.close_handle(handle)?;
+                    results.insert(binding.as_str(), io_result(result));
+                }
+                Action::Acknowledge(binding) => {
+                    let result = match &results[binding.as_str()].result {
+                        Some(Ok(())) => Ok(()),
+                        Some(Err(ReturnedError {
+                            io: Some(error), ..
+                        })) => Err(*error),
+                        _ => {
+                            return Err(ExecutionFailure::new(
+                                FailureClass::Precondition,
+                                "simulation.acknowledge",
+                                "acknowledge requires an I/O result",
+                            )
+                            .into());
+                        }
+                    };
+                    world.acknowledge(binding, result)?;
+                }
+            }
+        }
+        for assertion in &self.assertions {
+            let passed = match &assertion.check {
+                Check::State(check) => check.passes(world),
+                Check::Output { binding, expected } => {
+                    &results[binding.as_str()].output == expected
+                }
+                Check::Result { binding, expected } => {
+                    match (&results[binding.as_str()].result, expected) {
+                        (Some(Ok(())), Ok(())) | (Some(Err(_)), Err(None)) => true,
+                        (Some(Err(actual)), Err(Some(expected))) => &actual.display == expected,
+                        _ => false,
+                    }
+                }
+            };
+            if world.providers().contains(&ProviderVersion::ProcessV1) {
+                world.expect(format!("line {}", assertion.line), |_| {
+                    passed
+                        .then_some(())
+                        .ok_or_else(|| "scenario assertion was false".into())
+                })?;
+            } else if !passed {
+                return Err(ExecutionFailure::new(
+                    FailureClass::Postcondition,
+                    "simulation.expect",
+                    format!("line {}: scenario assertion was false", assertion.line),
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn io_result(result: Result<(), IoError>) -> ApplicationResult {
+    ApplicationResult {
+        output: match result {
+            Ok(()) => "Ok(())".into(),
+            Err(error) => format!("Err({error})"),
+        },
+        result: Some(result.map_err(|error| ReturnedError {
+            display: error.to_string(),
+            io: Some(error),
+        })),
+    }
+}
+
+fn opened_handle<'a>(
+    handles: &'a BTreeMap<&str, WriteHandle>,
+    binding: &str,
+) -> Outcome<&'a WriteHandle> {
+    handles.get(binding).ok_or_else(|| {
+        ExecutionFailure::new(
+            FailureClass::Precondition,
+            "simulation.handle",
+            format!("scenario binding {binding} did not open a handle"),
+        )
+        .into()
+    })
+}

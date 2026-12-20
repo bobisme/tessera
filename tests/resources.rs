@@ -193,6 +193,7 @@ struct Script {
     fail_read: Option<&'static str>,
     fail_join: bool,
     fail_release: bool,
+    fail_print: Option<&'static str>,
     cancel_after_read: Option<&'static str>,
 }
 
@@ -207,7 +208,7 @@ struct ScriptedProvider(Rc<RefCell<State>>);
 
 impl EffectProvider for ScriptedProvider {
     fn supports(&self, capability: Capability) -> bool {
-        capability == Capability::ReadFile
+        matches!(capability, Capability::ReadFile | Capability::Stdout)
     }
 
     fn before_step(&mut self) -> Result<(), ExecutionFailure> {
@@ -234,6 +235,16 @@ impl EffectProvider for ScriptedProvider {
             path: path.into(),
             pending: None,
         }))
+    }
+
+    fn print(&mut self, text: &str) -> Result<(), ProviderError> {
+        let mut state = self.0.borrow_mut();
+        if state.script.fail_print == Some(text) {
+            Err(IoError::Denied.into())
+        } else {
+            state.events.push(format!("printed:{text}"));
+            Ok(())
+        }
     }
 }
 
@@ -299,7 +310,7 @@ fn run_script(
     let (_dir, entry) = fixture(source);
     let linked = Project::load(&entry).unwrap().link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
-    let grants = EffectGrants::default().read("outer").read("inner");
+    let grants = EffectGrants::default().read("outer").read("inner").stdout();
     let state = Rc::new(RefCell::new(State {
         script,
         ..State::default()
@@ -341,6 +352,110 @@ fn scope_joins_before_releasing_on_normal_return_and_reports_a_primary_release_e
             assert_eq!(outcome.unwrap(), "⟨result: Ok([7])⟩");
         }
     }
+}
+
+#[test]
+fn outer_ensures_checks_the_result_after_cleanup_and_print_failures_unwind() {
+    let source = r#"use std.fs as fs
+use std.io (printOrFail)
+
+main(path) : String → Result Bytes IOError
+  spec
+    ensures isOk(result)
+  ←
+    _ ← printOrFail("before")
+    bytes ← fs.withFile(path, ReadOnly, file ↦ readAndPrint(file))?
+    _ ← printOrFail("after")
+    Ok(bytes)
+
+readAndPrint(file) ←
+  data ← fs.readUpTo(2, file)?
+  _ ← printOrFail("inside")
+  Ok(data)
+"#;
+    let (outcome, events, _) = run_script(source, Script::default());
+    assert_eq!(outcome.unwrap(), "⟨result: Ok([7])⟩");
+    assert_eq!(
+        events,
+        [
+            "printed:before",
+            "outer:open",
+            "outer:read",
+            "printed:inside",
+            "outer:complete",
+            "outer:join",
+            "outer:release",
+            "printed:after",
+        ],
+    );
+
+    let (outcome, events, _) = run_script(
+        source,
+        Script {
+            fail_release: true,
+            ..Script::default()
+        },
+    );
+    let failure = outcome.unwrap_err();
+    assert_eq!(failure.class, FailureClass::Postcondition);
+    assert_eq!(failure.operation.as_deref(), Some("ensures"));
+    assert_eq!(failure.declaration.unwrap().line, 6);
+    assert_eq!(
+        events,
+        [
+            "printed:before",
+            "outer:open",
+            "outer:read",
+            "printed:inside",
+            "outer:complete",
+            "outer:join",
+            "outer:release",
+        ],
+    );
+
+    let accepts_err = source.replace("ensures isOk(result)", "ensures not(isOk(result))");
+    let (outcome, _, _) = run_script(
+        &accepts_err,
+        Script {
+            fail_join: true,
+            fail_release: true,
+            ..Script::default()
+        },
+    );
+    let failure = outcome.unwrap_err();
+    assert_eq!(failure.class, FailureClass::HostOperation);
+    assert_eq!(failure.operation.as_deref(), Some("withFile.join"));
+    assert_eq!(
+        failure.cleanup()[0].operation.as_deref(),
+        Some("withFile.release")
+    );
+
+    let (outcome, events, _) = run_script(
+        source,
+        Script {
+            fail_print: Some("inside"),
+            fail_release: true,
+            ..Script::default()
+        },
+    );
+    let failure = outcome.unwrap_err();
+    assert_eq!(failure.class, FailureClass::HostOperation);
+    assert_eq!(failure.operation.as_deref(), Some("printOrFail"));
+    assert_eq!(
+        failure.cleanup()[0].operation.as_deref(),
+        Some("withFile.release")
+    );
+    assert_eq!(
+        events,
+        [
+            "printed:before",
+            "outer:open",
+            "outer:read",
+            "outer:complete",
+            "outer:join",
+            "outer:release"
+        ],
+    );
 }
 
 #[test]

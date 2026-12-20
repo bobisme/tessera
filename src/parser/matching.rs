@@ -16,7 +16,7 @@ impl<'a> Parser<'a> {
         start
     }
 
-    fn row_end(&self, at: usize) -> usize {
+    pub(super) fn row_end(&self, at: usize) -> usize {
         let line = self.tokens[at].1;
         at + self.tokens[at..self.limit.min(self.tokens.len())]
             .iter()
@@ -24,7 +24,7 @@ impl<'a> Parser<'a> {
             .count()
     }
 
-    fn until<T>(
+    pub(super) fn until<T>(
         &mut self,
         limit: usize,
         parse: impl FnOnce(&mut Self) -> Result<T, String>,

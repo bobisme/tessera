@@ -422,3 +422,13 @@ a directory-sync error means **commit durability unknown**; never claim
 the old file is intact. Require explicit model support for atomic rename
 and durability. Test every boundary with a restarted reader and distinguish
 ordinary restart from power loss.
+
+The Rust `modules::write_all` implementation reports the accepted byte
+prefix on failure, separately from flush, sync and close. The ordered
+interpreter exposes `std.fs.replaceFileAtomic(path, bytes)` through a
+separately opted-in directory provider. Virtual text files do not claim
+this capability. See the [command guide](../../GUIDE.md#write-all-bytes-or-replace-a-file-durably)
+for the supported hosts and result semantics. The Linux boundary tests
+exercise real staging files, rename and sync, and read back through a
+new process after each injected failure. They do not cut power or
+establish how a particular device honors flush barriers.
