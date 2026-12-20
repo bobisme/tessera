@@ -33,6 +33,52 @@ fn copy_with_models(budgets: Budgets) -> Config {
 }
 
 #[test]
+fn unmodeled_time_effects_fail_preflight_even_in_an_untaken_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    let grants = EffectGrants::default()
+        .write("data")
+        .monotonic_clock()
+        .wall_clock()
+        .timer();
+    for (operation, effect) in [
+        ("_ ← clock.monotonicNow()", "time.monotonic"),
+        ("_ ← clock.wallNow()", "time.wall"),
+        ("_ ← clock.sleep(clock.nanoseconds(0))", "time.timer"),
+    ] {
+        std::fs::write(
+            &entry,
+            format!(
+                concat!(
+                    "use std.fs (writeText)\nuse std.time as clock\n",
+                    "readClock(unused) ←\n  {}\n  ()\n",
+                    "main(enabled) : Bool → Unit ←\n",
+                    "  _ ← writeText(\"data\", \"changed\")\n",
+                    "  if enabled then readClock(enabled) else ()\n"
+                ),
+                operation
+            ),
+        )
+        .unwrap();
+        let linked = Project::load(entry.to_str().unwrap())
+            .unwrap()
+            .link()
+            .unwrap();
+        let plan = simulation::compile(&linked).unwrap();
+        let mut world = World::new(copy_with_models(Budgets { fuel: 0, ..BUDGETS }));
+        let Err(Stop::Failed(failure)) =
+            world.run(&plan, "false", false, &grants, &grants, &grants)
+        else {
+            panic!("missing {effect} should fail before evaluating even one step");
+        };
+        assert_eq!(failure.class, FailureClass::MissingProvider);
+        assert_eq!(failure.operation.as_deref(), Some(effect));
+        assert_eq!(world.file("data"), Some("virtual λ"));
+        assert_eq!(world.now(), 0);
+    }
+}
+
+#[test]
 fn virtual_rename_requires_both_grants_and_reserves_an_event_before_moving() {
     let linked = Project::load("tests/fixtures/provider-grants/rename.tes")
         .unwrap()

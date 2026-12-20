@@ -553,9 +553,12 @@ impl Project {
                 behavior: Behavior::default(),
                 active_lambdas: BTreeSet::new(),
             };
-            if let Some(effect) = stdlib::host_effect(&file.module.file, name) {
-                let cause = analysis.cause(&definition.name, None);
-                analysis.behavior.effects.insert(effect, cause);
+            if let Some(op) = stdlib::host_op(&file.module.file, name) {
+                analysis.primitive(op.name(), &definition.name);
+                if let Some(effect) = op.effect() {
+                    let cause = analysis.cause(&definition.name, None);
+                    analysis.behavior.effects.insert(effect, cause);
+                }
             }
             let mut locals = definition
                 .parameters

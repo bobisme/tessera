@@ -1554,14 +1554,16 @@ impl<'a> Parser<'a> {
             return self.expand(name, args, site);
         }
         if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
-            let second = args
-                .get(1)
-                .map(|(arg, span)| arg.slot(span.line))
-                .transpose()?;
-            // Nullary provider calls have no data operand. Slot zero anchors
-            // the step in the scalar plan; the provider ignores its value.
-            let input = args.first().map_or(Operand::Slot(0), |arg| arg.0);
-            return self.scalar(input, ScalarOp::Host(op, second), site);
+            // Application has already evaluated explicit arguments in order
+            // and placed the flowing operand last. Zero-argument operations
+            // use the graph's root slot without consuming it as an argument.
+            let mut args = args.into_iter();
+            let first = args.next().map_or(Operand::Slot(0), |(arg, _)| arg);
+            let mut extra = [None; 2];
+            for (slot, (arg, span)) in extra.iter_mut().zip(args) {
+                *slot = Some(arg.slot(span.line)?);
+            }
+            return self.scalar(first, ScalarOp::Host(op, extra), site);
         }
         if self.scalars.is_some() {
             if let Some(op) = TextOp::named(name) {

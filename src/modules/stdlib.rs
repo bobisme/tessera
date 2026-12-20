@@ -1,6 +1,6 @@
 //! The toolchain owns these sources. Their URI-shaped identities cannot
 //! collide with the canonical, absolute paths of user packages.
-use super::{HostOp, Package};
+use super::{HostOp, Package, TimeOp};
 use std::path::{Path, PathBuf};
 
 pub const EDITION: &str = "1";
@@ -41,6 +41,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
         "test.tes" => Some(include_str!("../../stdlib/1/test.tes")),
         "text.tes" => Some(include_str!("../../stdlib/1/text.tes")),
+        "time.tes" => Some(include_str!("../../stdlib/1/time.tes")),
         "valueOps.tes" => Some(include_str!("../../stdlib/1/valueOps.tes")),
         _ => None,
     }
@@ -54,11 +55,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
     }
 }
 
-/// Only toolchain-owned host declarations can introduce operational effects.
-pub(super) fn host_effect(file: &Path, name: &str) -> Option<&'static str> {
-    host_op(file, name).map(HostOp::effect)
-}
-
+/// Only toolchain-owned declarations can introduce these intrinsics.
 pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
     match (file.strip_prefix(root()).ok()?.to_str()?, name) {
         ("fs.tes", "readText") => Some(HostOp::ReadText),
@@ -70,6 +67,7 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         ("fs.tes", "tryRename") => Some(HostOp::TryRename),
         ("io.tes", "tryPrint") => Some(HostOp::TryPrint),
         ("random.tes", "systemSeed") => Some(HostOp::SystemSeed),
+        ("time.tes", name) => TimeOp::named(name).map(HostOp::Time),
         _ => None,
     }
 }
@@ -101,10 +99,12 @@ pub const PRELUDE: &[&str] = &[
     "Bool",
     "Byte",
     "Bytes",
+    "Duration",
     "Err",
     "F32",
     "F64",
     "Int",
+    "Instant",
     "Map",
     "Matrix",
     "None",
@@ -118,6 +118,7 @@ pub const PRELUDE: &[&str] = &[
     "Set",
     "Some",
     "String",
+    "Timestamp",
     "UInt8",
     "Unit",
     "Utf8Error",

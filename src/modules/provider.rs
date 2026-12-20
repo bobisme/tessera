@@ -1,4 +1,5 @@
 //! Explicit host dispatch for the ordered scalar interpreter.
+use super::{Duration, Instant, Timestamp, VirtualClock, time::SystemClock};
 use crate::random::{Key, RandomError, VirtualSeedProvider};
 use crate::{ExecutionFailure, FailureClass};
 use serde::Deserialize;
@@ -16,6 +17,9 @@ pub enum Capability {
     Rename,
     Stdout,
     RandomSystem,
+    MonotonicClock,
+    WallClock,
+    Timer,
 }
 
 impl Capability {
@@ -26,6 +30,9 @@ impl Capability {
             Self::Rename => "fs.rename",
             Self::Stdout => "io.stdout",
             Self::RandomSystem => "random.system",
+            Self::MonotonicClock => "time.monotonic",
+            Self::WallClock => "time.wall",
+            Self::Timer => "time.timer",
         }
     }
 }
@@ -45,7 +52,8 @@ impl From<IoError> for ProviderError {
 /// Trusted implementations advertise which operations they support. Support
 /// is independent of the rights with which the launcher binds the provider.
 pub trait EffectProvider {
-    /// A side-effect-free declaration, stable for the duration of a run.
+    /// A side-effect-free declaration, stable for a run. A provider that
+    /// supports `Timer` implements both relative and absolute waits.
     fn supports(&self, capability: Capability) -> bool;
 
     /// Meter an instruction before evaluation, including pure instructions.
@@ -81,6 +89,23 @@ pub trait EffectProvider {
     fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
         Err(missing(Capability::RandomSystem))
     }
+
+    fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
+        Err(missing(Capability::MonotonicClock).into())
+    }
+
+    fn wall_now(&mut self) -> Result<Timestamp, ProviderError> {
+        Err(missing(Capability::WallClock).into())
+    }
+
+    fn sleep(&mut self, _duration: Duration) -> Result<(), ProviderError> {
+        Err(missing(Capability::Timer).into())
+    }
+
+    /// Wait in the instant's monotonic domain, failing for foreign instants.
+    fn sleep_until(&mut self, _deadline: &Instant) -> Result<(), ProviderError> {
+        Err(missing(Capability::Timer).into())
+    }
 }
 
 impl From<ExecutionFailure> for ProviderError {
@@ -98,6 +123,9 @@ pub struct EffectGrants {
     writes: BTreeSet<String>,
     stdout: bool,
     random_system: bool,
+    monotonic_clock: bool,
+    wall_clock: bool,
+    timer: bool,
 }
 
 impl EffectGrants {
@@ -118,6 +146,21 @@ impl EffectGrants {
 
     pub fn random_system(mut self) -> Self {
         self.random_system = true;
+        self
+    }
+
+    pub fn monotonic_clock(mut self) -> Self {
+        self.monotonic_clock = true;
+        self
+    }
+
+    pub fn wall_clock(mut self) -> Self {
+        self.wall_clock = true;
+        self
+    }
+
+    pub fn timer(mut self) -> Self {
+        self.timer = true;
         self
     }
 }
@@ -215,6 +258,27 @@ impl<'a> EffectBindings<'a> {
         }
         self.provider.system_seed().map(|seed| seed.map(Key::new))
     }
+
+    pub(crate) fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
+        self.authorize(|grants| grants.monotonic_clock)?;
+        self.provider.monotonic_now()
+    }
+
+    pub(crate) fn wall_now(&mut self) -> Result<Timestamp, ProviderError> {
+        self.authorize(|grants| grants.wall_clock)?;
+        self.provider.wall_now()
+    }
+
+    pub(crate) fn sleep(&mut self, duration: Duration) -> Result<(), ProviderError> {
+        self.authorize(|grants| grants.timer)?;
+        duration.for_sleep()?;
+        self.provider.sleep(duration)
+    }
+
+    pub(crate) fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
+        self.authorize(|grants| grants.timer)?;
+        self.provider.sleep_until(deadline)
+    }
 }
 
 /// OS-backed source for ordinary numerical seeds. Entropy failure becomes
@@ -251,9 +315,11 @@ fn missing(capability: Capability) -> ExecutionFailure {
     failure
 }
 
-/// The launcher explicitly supplies the writer used for language output.
+/// The launcher supplies the writer and can independently bind system time
+/// and the numerical seed provider.
 pub struct StreamProvider<W> {
     stdout: Option<W>,
+    clock: Option<SystemClock>,
     seeds: Option<OsSeedProvider>,
 }
 
@@ -261,12 +327,18 @@ impl<W: Write> StreamProvider<W> {
     pub fn new(stdout: Option<W>) -> Self {
         Self {
             stdout,
+            clock: None,
             seeds: None,
         }
     }
 
     pub fn with_os_seeds(mut self) -> Self {
         self.seeds = Some(OsSeedProvider);
+        self
+    }
+
+    pub fn with_system_clock(mut self) -> Self {
+        self.clock = Some(SystemClock::default());
         self
     }
 }
@@ -276,7 +348,10 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
         match capability {
             Capability::Stdout => self.stdout.is_some(),
             Capability::RandomSystem => self.seeds.is_some(),
-            _ => false,
+            Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
+                self.clock.is_some()
+            }
+            Capability::ReadText | Capability::WriteText | Capability::Rename => false,
         }
     }
 
@@ -299,6 +374,37 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
                     .into()
             })
     }
+
+    fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
+        Ok(self
+            .clock
+            .as_mut()
+            .ok_or_else(|| missing(Capability::MonotonicClock))?
+            .monotonic_now()?)
+    }
+
+    fn wall_now(&mut self) -> Result<Timestamp, ProviderError> {
+        self.clock
+            .as_ref()
+            .ok_or_else(|| missing(Capability::WallClock))?;
+        Ok(SystemClock::wall_now()?)
+    }
+
+    fn sleep(&mut self, duration: Duration) -> Result<(), ProviderError> {
+        self.clock
+            .as_ref()
+            .ok_or_else(|| missing(Capability::Timer))?;
+        std::thread::sleep(duration.for_sleep()?);
+        Ok(())
+    }
+
+    fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
+        Ok(self
+            .clock
+            .as_mut()
+            .ok_or_else(|| missing(Capability::Timer))?
+            .sleep_until(deadline)?)
+    }
 }
 
 /// Deterministic in-memory file and stdout implementation. It never
@@ -308,6 +414,7 @@ pub struct VirtualProvider {
     files: BTreeMap<String, String>,
     stdout: String,
     seeds: Option<VirtualSeedProvider>,
+    clock: Option<VirtualClock>,
 }
 
 impl VirtualProvider {
@@ -328,12 +435,26 @@ impl VirtualProvider {
     pub fn stdout(&self) -> &str {
         &self.stdout
     }
+
+    pub fn with_clock(mut self, clock: VirtualClock) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    fn clock(&mut self, capability: Capability) -> Result<&mut VirtualClock, ProviderError> {
+        self.clock
+            .as_mut()
+            .ok_or_else(|| missing(capability).into())
+    }
 }
 
 impl EffectProvider for VirtualProvider {
     fn supports(&self, capability: Capability) -> bool {
         match capability {
             Capability::RandomSystem => self.seeds.is_some(),
+            Capability::MonotonicClock | Capability::WallClock | Capability::Timer => {
+                self.clock.is_some()
+            }
             Capability::ReadText
             | Capability::WriteText
             | Capability::Rename
@@ -371,6 +492,22 @@ impl EffectProvider for VirtualProvider {
         self.stdout.push('\n');
         Ok(())
     }
+
+    fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
+        Ok(self.clock(Capability::MonotonicClock)?.monotonic_now())
+    }
+
+    fn wall_now(&mut self) -> Result<Timestamp, ProviderError> {
+        Ok(self.clock(Capability::WallClock)?.wall_now()?)
+    }
+
+    fn sleep(&mut self, duration: Duration) -> Result<(), ProviderError> {
+        Ok(self.clock(Capability::Timer)?.sleep(duration)?)
+    }
+
+    fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
+        Ok(self.clock(Capability::Timer)?.sleep_until(deadline)?)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -384,6 +521,7 @@ pub(crate) enum HostOp {
     TryRename,
     TryPrint,
     SystemSeed,
+    Time(TimeOp),
 }
 
 impl HostOp {
@@ -398,17 +536,19 @@ impl HostOp {
             Self::TryRename => "tryRename",
             Self::TryPrint => "tryPrint",
             Self::SystemSeed => "systemSeed",
+            Self::Time(op) => op.name(),
         }
     }
 
-    pub(crate) fn capability(self) -> Capability {
-        match self {
+    pub(crate) fn capability(self) -> Option<Capability> {
+        Some(match self {
             Self::ReadText | Self::TryReadText => Capability::ReadText,
             Self::WriteText | Self::TryWriteText => Capability::WriteText,
             Self::Rename | Self::TryRename => Capability::Rename,
             Self::Print | Self::TryPrint => Capability::Stdout,
             Self::SystemSeed => Capability::RandomSystem,
-        }
+            Self::Time(op) => return op.capability(),
+        })
     }
 
     pub(crate) fn returns_result(self) -> bool {
@@ -422,11 +562,11 @@ impl HostOp {
         )
     }
 
-    pub(crate) fn effect(self) -> &'static str {
-        match self.capability() {
+    pub(crate) fn effect(self) -> Option<&'static str> {
+        self.capability().map(|capability| match capability {
             Capability::Rename => Capability::WriteText.name(),
             capability => capability.name(),
-        }
+        })
     }
 
     pub(crate) fn arity(self) -> usize {
@@ -434,6 +574,54 @@ impl HostOp {
             Self::SystemSeed => 0,
             Self::WriteText | Self::TryWriteText | Self::Rename | Self::TryRename => 2,
             Self::ReadText | Self::TryReadText | Self::Print | Self::TryPrint => 1,
+            Self::Time(op) => op.arity(),
         }
     }
+}
+
+macro_rules! time_ops {
+    ($($variant:ident, $name:literal, $arity:literal, $cap:expr;)*) => {
+        #[derive(Clone, Copy, Debug)]
+        pub(crate) enum TimeOp { $($variant),* }
+
+        impl TimeOp {
+            pub(super) fn named(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$variant),)*
+                    _ => None,
+                }
+            }
+
+            pub(crate) fn name(self) -> &'static str {
+                match self { $(Self::$variant => $name,)* }
+            }
+
+            fn arity(self) -> usize {
+                match self { $(Self::$variant => $arity,)* }
+            }
+
+            fn capability(self) -> Option<Capability> {
+                match self { $(Self::$variant => $cap,)* }
+            }
+        }
+    };
+}
+
+time_ops! {
+    Nanoseconds, "nanoseconds", 1, None;
+    Milliseconds, "milliseconds", 1, None;
+    Seconds, "seconds", 1, None;
+    AsNanoseconds, "asNanoseconds", 1, None;
+    AddDuration, "addDuration", 2, None;
+    SubtractDuration, "subtractDuration", 2, None;
+    After, "after", 2, None;
+    Since, "since", 2, None;
+    Reached, "reached", 2, None;
+    FromUnixNanoseconds, "fromUnixNanoseconds", 1, None;
+    UnixNanoseconds, "unixNanoseconds", 1, None;
+    FormatTimestamp, "formatTimestamp", 3, None;
+    MonotonicNow, "monotonicNow", 0, Some(Capability::MonotonicClock);
+    WallNow, "wallNow", 0, Some(Capability::WallClock);
+    Sleep, "sleep", 1, Some(Capability::Timer);
+    SleepUntil, "sleepUntil", 1, Some(Capability::Timer);
 }

@@ -27,11 +27,15 @@ pub use link::OrderedPlan;
 mod directory_provider;
 mod provider;
 pub use directory_provider::DirectoryProvider;
-pub(crate) use provider::HostOp;
 pub use provider::{
     Capability, EffectBindings, EffectGrants, EffectProvider, IoError, OsSeedProvider,
     ProviderError, StreamProvider, VirtualProvider,
 };
+pub(crate) use provider::{HostOp, TimeOp};
+mod time;
+pub use time::VirtualClock;
+pub(crate) mod time_values;
+pub use time_values::{ClockDomain, Duration, Instant, Timestamp};
 mod resolve;
 mod stdlib;
 mod syntax;

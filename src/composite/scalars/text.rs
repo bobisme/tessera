@@ -407,6 +407,13 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
                 "{kind} must be constructed inside a Tessera program"
             ));
         }
+        Kind::Duration => value
+            .as_i64()
+            .map(|n| Scalar::Duration(crate::modules::Duration::from_nanos(n))),
+        Kind::Timestamp => value
+            .as_i64()
+            .map(|n| Scalar::Timestamp(crate::modules::Timestamp::from_unix_nanos(n))),
+        Kind::Instant => return Err("instants cannot be supplied as external arguments".into()),
         Kind::Unit if value.is_null() => Some(Scalar::Unit),
         Kind::Unit => None,
         kind if value.is_number() || value.is_boolean() => {

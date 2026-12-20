@@ -26,7 +26,7 @@ fn catalogue_has_unique_overloads_and_matches_cli() {
     for p in PRIMITIVES {
         assert!(overloads.insert((p.name, p.arity)));
         assert_eq!(p.arguments.len(), p.arity);
-        assert!(p.targets.contains(&"cpu"));
+        assert!(p.targets.contains(&"cpu") || p.targets == ["interpreter"]);
         assert!(!p.signature.is_empty() && !p.shape.is_empty());
     }
     for name in tessera::modules::PRELUDE {

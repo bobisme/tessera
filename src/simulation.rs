@@ -571,6 +571,7 @@ impl EffectProvider for WorldProvider<'_> {
             }
             Capability::Stdout => ProviderVersion::StdoutV1,
             Capability::RandomSystem => ProviderVersion::RandomSystemV1,
+            Capability::MonotonicClock | Capability::WallClock | Capability::Timer => return false,
         };
         self.0.providers.contains(&version)
     }

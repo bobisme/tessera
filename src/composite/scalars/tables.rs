@@ -136,7 +136,7 @@ impl TableOp {
             }
             (Self::MapEntries, Map(key, value)) => entries_kind(key, value),
             (Self::SetItems, Set(key)) => Seq(key.clone()),
-            (Self::SerializeSorted, Map(..) | Set(_)) if !value.contains_nominal() => String,
+            (Self::SerializeSorted, Map(..) | Set(_)) if json_compatible(value) => String,
             (Self::ContainsKey, Map(key, _) | Set(key)) => {
                 check("key", key, extra.next().expect("checked arity"))?;
                 Bool
@@ -311,6 +311,9 @@ fn sorted_json(value: &Scalar) -> Value {
         RandomKey(key) => json!(key.0.as_ref()),
         SeedResult(Ok(key)) => json!({"ok": key.0.as_ref()}),
         SeedResult(Err(error)) => json!({"err": error}),
+        Duration(value) => json!(value.as_nanos()),
+        Timestamp(value) => json!(value.unix_nanos()),
+        Instant(_) => unreachable!("instants do not have a JSON representation"),
         Map(entries) => Value::Array(
             entries
                 .sorted()
@@ -327,5 +330,16 @@ fn sorted_json(value: &Scalar) -> Value {
                 .map(|(key, ())| sorted_json(&Scalar::from(key)))
                 .collect(),
         ),
+    }
+}
+
+fn json_compatible(kind: &Kind) -> bool {
+    match kind {
+        Kind::Instant | Kind::Nominal(_) => false,
+        Kind::Map(key, value) => json_compatible(key) && json_compatible(value),
+        Kind::Seq(item) | Kind::Set(item) | Kind::Dense(item, _) => json_compatible(item),
+        Kind::Tuple(items) => items.iter().all(json_compatible),
+        Kind::Record(fields) => fields.iter().all(|(_, kind)| json_compatible(kind)),
+        _ => true,
     }
 }

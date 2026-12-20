@@ -1,7 +1,7 @@
 //! Type-check scalar slots lowered by the pipeline parser.
 use super::{Graph, Op, parser, stages::Stage, types};
 use crate::modules::variants::{Constructor, LinkedTypes};
-use crate::modules::{Capability, EffectBindings, HostOp, ProviderError};
+use crate::modules::{Capability, EffectBindings, HostOp, ProviderError, time_values};
 use crate::observe::{
     Progress,
     coverage::{BranchKind, ScalarEvent, StepShape},
@@ -25,6 +25,7 @@ mod runtime;
 mod table_storage;
 mod tables;
 mod text;
+mod time;
 pub use runtime::IoError;
 pub(crate) use runtime::Unary;
 use runtime::{Binary, Kind, Scalar};
@@ -68,6 +69,9 @@ impl Kind {
             {
                 Self::SeedResult
             }
+            "Duration" => Self::Duration,
+            "Instant" => Self::Instant,
+            "Timestamp" => Self::Timestamp,
             ty if ty.split_whitespace().eq(["Result", "String", "Utf8Error"]) => Self::Utf8Result,
             ty if ty.split_whitespace().eq(["Result", "String", "IOError"]) => Self::IoTextResult,
             ty if ty.split_whitespace().eq(["Result", "Unit", "IOError"]) => Self::IoUnitResult,
@@ -414,7 +418,7 @@ pub(crate) enum ScalarOp {
     Binary(Binary, usize),
     Text(TextOp, [Option<usize>; 2]),
     Interpolate(Vec<Interpolation>),
-    Host(HostOp, Option<usize>),
+    Host(HostOp, [Option<usize>; 2]),
     Select { arms: [Block; 2], lazy: bool },
     Logical { rhs: Block, and: bool },
     Chain(Vec<Block>),
@@ -508,7 +512,7 @@ impl ScalarOp {
         match self {
             Self::Binary(_, rhs) => extra[0] = Some(*rhs),
             Self::Text(_, args) => extra = *args,
-            Self::Host(_, rhs) => extra[0] = *rhs,
+            Self::Host(_, args) => extra = *args,
             Self::Select { arms, .. } => extra = arms.each_ref().map(|arm| Some(arm.result)),
             Self::Logical { rhs, .. } => extra[0] = Some(rhs.result),
             _ => {}
@@ -574,6 +578,9 @@ impl ScalarOp {
             Self::Constant(Scalar::IoUnitResult(_), _) => Kind::IoUnitResult,
             Self::Constant(Scalar::RandomKey(_), _) => Kind::RandomKey,
             Self::Constant(Scalar::SeedResult(_), _) => Kind::SeedResult,
+            Self::Constant(Scalar::Duration(_), _) => Kind::Duration,
+            Self::Constant(Scalar::Instant(_), _) => Kind::Instant,
+            Self::Constant(Scalar::Timestamp(_), _) => Kind::Timestamp,
             Self::Collection(ref elements) => collections::literal_kind(elements, slots, hint)?,
             Self::Product(ref layout, _) => {
                 Kind::from_layout(layout, |&id| Some(slots[id].clone())).unwrap()
@@ -645,17 +652,19 @@ impl ScalarOp {
                 Kind::String
             }
             Self::Host(HostOp::SystemSeed, _) => Kind::SeedResult,
-            Self::Host(op, rhs) => {
-                slots[src].require_public(op.name())?;
-                if let Some(rhs) = rhs {
-                    slots[rhs].require_public(op.name())?;
-                }
-                if slots[src] != Kind::String || rhs.is_some_and(|id| slots[id] != Kind::String) {
-                    return Err(format!("{} expects String arguments", op.name()));
+            Self::Host(HostOp::Time(op), args) => op.kind(
+                std::iter::once(&slots[src]).chain(args.into_iter().flatten().map(|i| &slots[i])),
+            )?,
+            Self::Host(op, args) => {
+                for id in std::iter::once(src).chain(args.into_iter().flatten()) {
+                    slots[id].require_public(op.name())?;
+                    if slots[id] != Kind::String {
+                        return Err(format!("{} expects String arguments", op.name()));
+                    }
                 }
                 match (op.capability(), op.returns_result()) {
-                    (Capability::ReadText, false) => Kind::String,
-                    (Capability::ReadText, true) => Kind::IoTextResult,
+                    (Some(Capability::ReadText), false) => Kind::String,
+                    (Some(Capability::ReadText), true) => Kind::IoTextResult,
                     (_, false) => Kind::Unit,
                     (_, true) => Kind::IoUnitResult,
                 }
@@ -918,6 +927,25 @@ fn collection_contexts(
 }
 
 impl Plan {
+    pub(crate) fn primitive_plan(&self) -> serde_json::Value {
+        crate::catalogue::slot_catalogue(
+            self.steps
+                .iter()
+                .enumerate()
+                .map(|(i, step)| (step.line, self.primitive(i))),
+        )
+    }
+
+    pub(crate) fn first_intrinsic(&self) -> &'static str {
+        self.steps
+            .iter()
+            .find_map(|step| match step.op {
+                ScalarOp::Host(op, _) => Some(op.name()),
+                _ => None,
+            })
+            .unwrap_or("a reachable standard-library operation")
+    }
+
     pub(super) fn primitive(&self, index: usize) -> Option<&'static crate::catalogue::Primitive> {
         let op = &self.steps[index].op;
         match op {
@@ -1287,15 +1315,17 @@ impl Plan {
                             write!(text, " %{id}").unwrap();
                         }
                     }
-                    ScalarOp::Host(op, rhs) => {
+                    ScalarOp::Host(op, args) => {
                         write!(text, " = {}", op.name()).unwrap();
                         if op.arity() != 0 {
                             write!(text, " %{}", step.src).unwrap();
+                            for arg in args.iter().flatten() {
+                                write!(text, ", %{arg}").unwrap();
+                            }
                         }
-                        if let Some(rhs) = rhs {
-                            write!(text, ", %{rhs}").unwrap();
+                        if let Some(effect) = op.effect() {
+                            write!(text, " [{effect}]").unwrap();
                         }
-                        write!(text, " [{}]", op.effect()).unwrap();
                     }
                     _ => {}
                 }
@@ -1470,40 +1500,54 @@ impl Plan {
                 }
                 Ok(Scalar::String(text.into()))
             }
-            ScalarOp::Host(op, rhs) => {
+            ScalarOp::Host(op, args) => {
                 let text = |id: usize| match &values[id] {
                     Scalar::String(text) => text.as_ref(),
                     _ => unreachable!("checked provider argument"),
                 };
-                let provider = run.provider.as_deref_mut().expect("explicit provider");
-                let value = match op {
-                    HostOp::SystemSeed => provider
-                        .system_seed()
-                        .map(|outcome| Scalar::SeedResult(outcome.map(Into::into))),
-                    HostOp::ReadText | HostOp::TryReadText => host_value(
+                let value = if let HostOp::Time(time) = op {
+                    let [second, third] = args.map(|id| &values[id.unwrap_or(0)]);
+                    host_value(
                         *op,
-                        provider.read_text(text(step.src)).map(Into::into),
-                        Scalar::String,
-                        Scalar::IoTextResult,
-                    ),
-                    HostOp::Print | HostOp::TryPrint => host_value(
-                        *op,
-                        provider.print(text(step.src)),
-                        |()| Scalar::Unit,
-                        Scalar::IoUnitResult,
-                    ),
-                    HostOp::WriteText | HostOp::TryWriteText => host_value(
-                        *op,
-                        provider.write_text(text(step.src), text(rhs.unwrap())),
-                        |()| Scalar::Unit,
-                        Scalar::IoUnitResult,
-                    ),
-                    HostOp::Rename | HostOp::TryRename => host_value(
-                        *op,
-                        provider.rename(text(step.src), text(rhs.unwrap())),
-                        |()| Scalar::Unit,
-                        Scalar::IoUnitResult,
-                    ),
+                        time.apply(
+                            [&values[step.src], second, third],
+                            run.provider.as_deref_mut(),
+                        ),
+                        |value| value,
+                        |_| unreachable!("time operations return bare values"),
+                    )
+                } else {
+                    let provider = run.provider.as_deref_mut().expect("explicit provider");
+                    match op {
+                        HostOp::SystemSeed => provider
+                            .system_seed()
+                            .map(|outcome| Scalar::SeedResult(outcome.map(Into::into))),
+                        HostOp::ReadText | HostOp::TryReadText => host_value(
+                            *op,
+                            provider.read_text(text(step.src)).map(Into::into),
+                            Scalar::String,
+                            Scalar::IoTextResult,
+                        ),
+                        HostOp::Print | HostOp::TryPrint => host_value(
+                            *op,
+                            provider.print(text(step.src)),
+                            |()| Scalar::Unit,
+                            Scalar::IoUnitResult,
+                        ),
+                        HostOp::WriteText | HostOp::TryWriteText => host_value(
+                            *op,
+                            provider.write_text(text(step.src), text(args[0].unwrap())),
+                            |()| Scalar::Unit,
+                            Scalar::IoUnitResult,
+                        ),
+                        HostOp::Rename | HostOp::TryRename => host_value(
+                            *op,
+                            provider.rename(text(step.src), text(args[0].unwrap())),
+                            |()| Scalar::Unit,
+                            Scalar::IoUnitResult,
+                        ),
+                        HostOp::Time(_) => unreachable!("time intrinsics dispatched above"),
+                    }
                 };
                 Ok(value.map_err(|mut failure| {
                     failure.operation.get_or_insert_with(|| op.name().into());
@@ -1635,8 +1679,10 @@ impl Plan {
 
     pub(crate) fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         for step in &self.steps {
-            if let ScalarOp::Host(op, _) = step.op {
-                bindings.preflight(op.capability()).map_err(|mut failure| {
+            if let ScalarOp::Host(op, _) = step.op
+                && let Some(capability) = op.capability()
+            {
+                bindings.preflight(capability).map_err(|mut failure| {
                     failure.declaration = step.origin.clone().map(Box::new);
                     failure.call = step.call.clone().map(Box::new);
                     failure
@@ -1923,7 +1969,7 @@ impl Plan {
                 .any(Kind::needs_interpreter)
         {
             return Err(
-                "text, collection, nominal values and match require the CPU interpreter; native kernels are unavailable".into(),
+                "text, collection, nominal and time values and match require the CPU interpreter; native kernels are unavailable".into(),
             );
         }
         let mut code =
@@ -1943,6 +1989,8 @@ impl Plan {
         )
         .unwrap();
         code.push_str(include_str!("scalars/table_storage.rs"));
+        code.push_str("\n}\nmod time_values {\n");
+        code.push_str(include_str!("../modules/time_values.rs"));
         code.push_str("\n}\nmod scalar {\n");
         code.push_str(include_str!("scalars/runtime.rs"));
         code.push_str("\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n");

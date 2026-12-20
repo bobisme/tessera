@@ -1411,8 +1411,9 @@ stops the world; earlier effects stay committed.
 The Rust harness supplies arguments, environment, wall time and virtual
 timers through the world API. These are separate from entry arguments.
 Calling `advance_to_next_timer` jumps time and returns the due
-timers in stable order. The synchronous interpreter does not yet suspend
-on timers, and there is no simulation CLI or native test runner integration.
+timers in stable order. `World` does not model the clock effects in
+`std.time`: preflight rejects them even in branches that would not run.
+There is no simulation CLI or native test runner integration for `World`.
 See [deterministic simulation](notes/language/systems.md#deterministic-simulation)
 for the execution model.
 
@@ -1434,7 +1435,8 @@ sends arguments for execution.
 
 The interpreter receives no host capability grants. File and output operations
 return the usual modeled denial; language `print` does not write to the
-launcher. The launcher emits only the final result on success. `--json` reports
+launcher. Clock reads and waits fail preflight because the worker has no
+clock provider. The launcher emits only the final result on success. `--json` reports
 failures on stderr with a stable class and, when available, the operation.
 
 Restricted runs require x86-64 Linux with glibc and a kernel that supports
@@ -1445,6 +1447,69 @@ limit. Source and arguments are limited to 64 KiB each, and a reply to 256 KiB.
 Byte, wall-time and reported CPU quota failures are `resource_limit`. An
 abrupt exit without a report (including some allocation or stack failures)
 is `host_abort`. No partial result is returned.
+
+### Clocks, durations and deadlines
+
+Edition 1 provides `std.time`. Its three types are distinct:
+
+| Type | Construction and operations |
+| --- | --- |
+| `Duration` | `nanoseconds(Int)`, `milliseconds(Int)`, `seconds(Int)`, `asNanoseconds(Duration)`, `addDuration`, `subtractDuration` |
+| `Instant` | `monotonicNow()`, `after(start, delay)`, `since(later, earlier)`, `reached(now, deadline)` |
+| `Timestamp` | `wallNow()`, `fromUnixNanoseconds(Int)`, `unixNanoseconds(Timestamp)`, `formatTimestamp(timestamp, zone, rules)` |
+
+Durations are signed 64-bit nanoseconds; `seconds(1)` equals
+`milliseconds(1000)`. Conversions and arithmetic that exceed the signed
+range fail. `sleep(delay)` rejects negative durations; zero is allowed.
+`after` and `since` accept signed offsets and differences. `since`,
+`reached`, and `sleepUntil(deadline)` reject instants from another clock
+domain. An instant is opaque and cannot be supplied as external input.
+JSON arguments of type `Duration` and `Timestamp` are signed integer
+nanoseconds; timestamps count from the Unix epoch without leap seconds.
+
+```tessera
+use std.time as t
+
+main() : () → Bool ←
+  start ← t.monotonicNow()
+  deadline ← t.after(start, t.milliseconds(10))
+  _ ← t.sleepUntil(deadline)
+  t.reached(t.monotonicNow(), deadline)
+```
+
+Run with `tessera run PATH --clock-monotonic --timer </dev/null`. `reached` tests
+`now ≥ deadline` in the monotonic domain, so wall-clock corrections do
+not affect expiry. `tessera plan PATH --primitives` shows signatures,
+effects and simulation support for the time operations used by a plan.
+
+| Effect | CLI grant (`run` or `inspect`) | `[grants]` key |
+| --- | --- | --- |
+| `time.monotonic` | `--clock-monotonic` | `monotonic_clock = true` |
+| `time.wall` | `--clock-wall` | `wall_clock = true` |
+| `time.timer` | `--timer` | `timer = true` |
+
+Any clock flag binds the system clock provider; each flag grants only
+its named effect. Clock flags can be combined with `--random-system`
+and `--stdout`; none of these flags grants another provider's effects.
+Without a clock provider, possible clock calls fail
+preflight. With a provider but without a grant, a dispatched clock call
+fails with `host_operation` (`Denied`). Package and delegated ceilings
+apply to each grant independently. Rust embedders can use
+`.monotonic_clock()`, `.wall_clock()`, and `.timer()` on `EffectGrants`
+and bind either `StreamProvider::with_system_clock()` or
+`VirtualProvider::with_clock(VirtualClock::new(epoch))`. The virtual
+provider advances time synchronously instead of sleeping on the host.
+The system timer blocks the interpreter thread.
+
+`formatTimestamp` is pure and always takes a zone and a rule version:
+`formatTimestamp(stamp, "UTC", "fixed-offset-v1")` prints an ISO-style
+date with nine fractional digits. The pinned proleptic Gregorian rules
+also accept fixed offsets such as `"+05:30"`; named IANA zones,
+daylight-saving transitions and leap seconds are not supported. Pure
+time operations need no clock grants. Time operations currently run in
+the ordered interpreter; native kernels do not execute them. Integration
+suites can use pure time operations, but their virtual file and output
+provider does not bind clocks.
 
 ## Format source
 

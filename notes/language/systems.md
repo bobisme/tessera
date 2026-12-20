@@ -437,7 +437,12 @@ Unsupported targets must identify the missing primitive before execution.
   time. `Duration` uses checked signed integer nanoseconds. Reject negative
   sleeps and cross-domain subtraction. `1s = 1000ms`. A wall clock
   correction cannot expire a monotonic deadline. Formatting dates requires
-  explicit zone and versioned rules.
+  explicit zone and versioned rules. Edition 1 implements this in
+  [`std.time`](../../stdlib/1/time.tes) with independent monotonic, wall
+  and timer grants. The virtual provider advances time synchronously;
+  the system provider waits on the interpreter thread. Formatting uses
+  versioned Gregorian rules for UTC and fixed offsets. See
+  [clocks, durations and deadlines](../../GUIDE.md#clocks-durations-and-deadlines).
 * The [pure word counter](../../examples/std-word-count.tes) can consume
   already-decoded text. A file-based caller must supply the filesystem and
   output capabilities separately.

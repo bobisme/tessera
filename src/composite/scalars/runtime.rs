@@ -1,6 +1,7 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
 use super::random::{KeyValue, RandomError};
 use super::table_storage::{Key, Table};
+use super::time_values::{Duration, Instant, Timestamp};
 use std::{cmp::Ordering, fmt, sync::Arc};
 
 /// Expected operation errors. No OS diagnostics or target data escape here.
@@ -67,6 +68,9 @@ pub(super) enum Kind {
     RandomKey,
     SeedResult,
     Secret(Arc<Kind>),
+    Duration,
+    Instant,
+    Timestamp,
 }
 
 impl Kind {
@@ -100,6 +104,9 @@ impl Kind {
                 | Self::RandomKey
                 | Self::SeedResult
                 | Self::Secret(_)
+                | Self::Duration
+                | Self::Instant
+                | Self::Timestamp
         )
     }
 
@@ -113,17 +120,6 @@ impl Kind {
             Self::Map(key, value) => key.is_secret() || value.is_secret(),
             Self::Tuple(items) => items.iter().any(Self::is_secret),
             Self::Record(fields) => fields.iter().any(|(_, kind)| kind.is_secret()),
-            _ => false,
-        }
-    }
-
-    pub(super) fn contains_nominal(&self) -> bool {
-        match self {
-            Self::Nominal(_) => true,
-            Self::Seq(element) | Self::Set(element) => element.contains_nominal(),
-            Self::Map(key, value) => key.contains_nominal() || value.contains_nominal(),
-            Self::Tuple(items) => items.iter().any(Self::contains_nominal),
-            Self::Record(fields) => fields.iter().any(|(_, ty)| ty.contains_nominal()),
             _ => false,
         }
     }
@@ -183,6 +179,9 @@ impl fmt::Display for Kind {
             Self::RandomKey => f.write_str("RandomKey"),
             Self::SeedResult => f.write_str("Result RandomKey RandomSeedError"),
             Self::Secret(inner) => write!(f, "Secret {}", inner.type_argument()),
+            Self::Duration => f.write_str("Duration"),
+            Self::Instant => f.write_str("Instant"),
+            Self::Timestamp => f.write_str("Timestamp"),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
         }
@@ -211,6 +210,9 @@ pub(crate) enum Scalar {
     IoUnitResult(Result<(), IoError>),
     RandomKey(KeyValue),
     SeedResult(Result<KeyValue, RandomError>),
+    Duration(Duration),
+    Instant(Instant),
+    Timestamp(Timestamp),
     Tuple(Arc<[Scalar]>),
     Record(Arc<[(String, Scalar)]>),
     Variant(Nominal, Arc<str>, Arc<[Scalar]>),
@@ -294,6 +296,9 @@ impl fmt::Display for Scalar {
             Self::RandomKey(key) => key.fmt(f),
             Self::SeedResult(Ok(key)) => write!(f, "Ok({key})"),
             Self::SeedResult(Err(error)) => write!(f, "Err({error:?})"),
+            Self::Duration(duration) => write!(f, "Duration({}ns)", duration.as_nanos()),
+            Self::Instant(_) => f.write_str("Instant"),
+            Self::Timestamp(timestamp) => write!(f, "Timestamp({}ns)", timestamp.unix_nanos()),
             Self::Tuple(items) => write_tuple(f, items.iter()),
             Self::Record(fields) => write_record(f, fields.iter().map(|(k, v)| (k.as_str(), v))),
             Self::Variant(id, _, _) if id.opaque => {

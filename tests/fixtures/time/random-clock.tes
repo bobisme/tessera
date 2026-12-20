@@ -1,0 +1,18 @@
+use std.random (systemSeed)
+use std.time as clock
+use std.io (print)
+
+main()
+  : () → ⟨seeded: Bool ∥ reached: Bool ∥ wall: Timestamp⟩
+  effects
+    io.stdout
+    random.system
+    time.monotonic
+    time.timer
+    time.wall
+  ←
+    _ ← print("started")
+    start ← clock.monotonicNow()
+    seeded ← isOk(systemSeed())
+    _ ← clock.sleepUntil(start)
+    ⟨seeded: seeded ∥ reached: clock.reached(clock.monotonicNow(), start) ∥ wall: clock.wallNow()⟩

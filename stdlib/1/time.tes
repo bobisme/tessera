@@ -1,0 +1,47 @@
+## Construct a signed duration from nanoseconds.
+pub nanoseconds(value) : Int → Duration ← ?
+
+## Convert milliseconds to signed nanoseconds, checking overflow.
+pub milliseconds(value) : Int → Duration ← ?
+
+## Convert seconds to signed nanoseconds, checking overflow.
+pub seconds(value) : Int → Duration ← ?
+
+## Return the exact signed nanosecond count.
+pub asNanoseconds(value) : Duration → Int ← ?
+
+## Add two signed durations with overflow checking.
+pub addDuration(left, right) : Duration × Duration → Duration ← ?
+
+## Subtract the right duration from the left with overflow checking.
+pub subtractDuration(left, right) : Duration × Duration → Duration ← ?
+
+## Offset an instant in its own monotonic domain by a signed duration.
+pub after(start, delay) : Instant × Duration → Instant ← ?
+
+## Return later minus earlier; both must be in the same monotonic domain.
+pub since(later, earlier) : Instant × Instant → Duration ← ?
+
+## Test whether now is at or beyond a deadline in the same clock domain.
+pub reached(now, deadline) : Instant × Instant → Bool ← ?
+
+## Construct a timestamp from signed Unix nanoseconds, with no leap seconds.
+pub fromUnixNanoseconds(value) : Int → Timestamp ← ?
+
+## Return signed Unix nanoseconds.
+pub unixNanoseconds(value) : Timestamp → Int ← ?
+
+## Format in UTC or an explicit ±HH:MM offset using fixed-offset-v1 rules.
+pub formatTimestamp(value, zone, rules) : Timestamp × String × String → String ← ?
+
+## Read the provider's monotonic clock in its own domain.
+pub monotonicNow() : () → Instant ← ?
+
+## Read the provider's wall clock as a Unix timestamp.
+pub wallNow() : () → Timestamp ← ?
+
+## Suspend for a nonnegative duration using the timer capability.
+pub sleep(delay) : Duration → Unit ← ?
+
+## Wait until a deadline in the provider's own monotonic clock domain.
+pub sleepUntil(deadline) : Instant → Unit ← ?

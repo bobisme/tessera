@@ -2582,3 +2582,6 @@
 1797795306890183	tessera-dni	itc:AQ		item.move	bn-8f8	{"state":"doing"}	blake3:Hj4AClIAtPq83x18gxrGX1QJH0JnN42G-z-AILIofyo
 1797795306893947	tessera-dni	itc:AQ		item.assign	bn-8f8	{"action":"assign","agent":"tessera-dni"}	blake3:G1Tk-E32W8LPT4nUUsvJSB07JIrz_BejYIefO4e_fPE
 1797795587724736	tessera-dni	itc:AQ		item.move	bn-8f8	{"reason":"Paired schedules cover all first questions for four equal layers. Verified exact depth 5 with 13 schedules and depth 33 at width 16. Lean conditional_lower, 65 release tests and corruption unit test passed.","state":"done"}	blake3:UmTc6ca-x07OTbvwDyECdasvc7jZDb1l0S4oIJNUd5Q
+1797793938033527	tessera-i5b/sub-hgy	itc:AQ		item.move	bn-2g4n	{"state":"doing"}	blake3:MGzpS5hRVvzNdPu9LFpWlbDmvVGYsaXtOPH5J7ub4lI
+1797793938040542	tessera-i5b/sub-hgy	itc:AQ		item.assign	bn-2g4n	{"action":"assign","agent":"tessera-i5b/sub-hgy"}	blake3:WaniTjAui5Ky0nVPcm1_Swwca1fh2c2DeYYa8BCVe3s
+1797795887338664	tessera-i5b	itc:AQ		item.move	bn-2g4n	{"reason":"Checked clock domain enforcement, signed conversions, grant separation and compatibility with random seeds and secret types. Full post-integration suite passed, 842 passing, 84 ignored; Clippy clean.","state":"done"}	blake3:HRZkNPuwt68FRUxRBRnoUGw--NVsGITQv_S8-ZYehCk

@@ -930,9 +930,12 @@ fn build_native(
         return Err(unsupported(format!("unknown build target: {target}")));
     }
     let linked = program_source(source, only, requested, json_failure)?;
-    if linked.ordered_plan()?.is_some() {
-        return Err(unsupported(
-            "ordered host effects are supported only in the provider-backed interpreter".into(),
+    if let Some(plan) = linked.ordered_plan()? {
+        let operation = plan.first_intrinsic();
+        return Err(ExecutionFailure::unsupported_target(
+            operation,
+            &target,
+            format!("{operation} requires the ordered interpreter"),
         ));
     }
     let graph = linked
@@ -1282,16 +1285,7 @@ fn execute(
     } else {
         None
     };
-    let mut host = HostOptions::default();
-    if matches!(args.first().map(String::as_str), Some("run" | "inspect")) {
-        while let Some("--stdout" | "--random-system") = args.last().map(String::as_str) {
-            match args.pop().as_deref() {
-                Some("--stdout") if !host.stdout => host.stdout = true,
-                Some("--random-system") if !host.random_system => host.random_system = true,
-                _ => return Err("duplicate host option".into()),
-            }
-        }
-    }
+    let grants = LaunchGrants::take(&mut args)?;
     if args.first().is_some_and(|s| s == "build") {
         return build_native(&args, only.as_deref(), requested, json_failure);
     }
@@ -1300,7 +1294,7 @@ fn execute(
         && flag == "--dims"
         && rest.len() <= 1
     {
-        host.require_ordered_entry()?;
+        grants.require_ordered_entry()?;
         let linked = program_source(path, only.as_deref(), requested, json_failure)?;
         if linked.ordered_plan()?.is_some() {
             return Err("--dims requires an array signature".into());
@@ -1371,7 +1365,7 @@ fn execute(
         restricted::USAGE
     );
     let help = format!(
-        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--random-system] [--json]"
+        "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain | --primitives]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--random-system] [--clock-monotonic] [--clock-wall] [--timer] [--json]"
     );
     let help = [
         help.as_str(),
@@ -1423,7 +1417,14 @@ fn execute(
             .map_err(|_| "could not format dictionary".into());
     }
     let linked = program_source(path, only.as_deref(), requested, json_failure)?;
-    execute_source(&args, usage, &linked, trace_out.as_ref(), trace_issue, host)
+    execute_source(
+        &args,
+        usage,
+        &linked,
+        trace_out.as_ref(),
+        trace_issue,
+        grants,
+    )
 }
 
 fn report_warnings(project: &tessera::modules::Project) {
@@ -1467,21 +1468,55 @@ fn program_source(
     project.link_entry_with_failure(only, file.is_dir() || file.ends_with("tessera.toml"))
 }
 
-#[derive(Clone, Copy, Default)]
-struct HostOptions {
+#[derive(Default)]
+struct LaunchGrants {
     stdout: bool,
     random_system: bool,
+    monotonic: bool,
+    wall: bool,
+    timer: bool,
 }
 
-impl HostOptions {
-    fn require_ordered_entry(self) -> Result<(), tessera::ExecutionFailure> {
-        if self.stdout {
-            return Err("--stdout requires an ordered host-effect entry".into());
+impl LaunchGrants {
+    fn take(args: &mut Vec<String>) -> Result<Self, String> {
+        let mut grants = Self::default();
+        if matches!(args.first().map(String::as_str), Some("run" | "inspect")) {
+            while let Some(flag) = args.last() {
+                let enabled = match flag.as_str() {
+                    "--stdout" => &mut grants.stdout,
+                    "--random-system" => &mut grants.random_system,
+                    "--clock-monotonic" => &mut grants.monotonic,
+                    "--clock-wall" => &mut grants.wall,
+                    "--timer" => &mut grants.timer,
+                    _ => break,
+                };
+                if *enabled {
+                    return Err(format!("duplicate flag {flag}"));
+                }
+                *enabled = true;
+                args.pop();
+            }
         }
-        if self.random_system {
-            return Err("--random-system requires an ordered host-effect entry".into());
+        Ok(grants)
+    }
+
+    fn require_ordered_entry(&self) -> Result<(), tessera::ExecutionFailure> {
+        for (requested, flag) in [
+            (self.stdout, "--stdout"),
+            (self.random_system, "--random-system"),
+            (self.monotonic, "--clock-monotonic"),
+            (self.wall, "--clock-wall"),
+            (self.timer, "--timer"),
+        ] {
+            if requested {
+                return Err(format!("{flag} requires an ordered host-effect entry").into());
+            }
         }
         Ok(())
+    }
+
+    fn system_clock(&self) -> bool {
+        self.monotonic || self.wall || self.timer
     }
 }
 
@@ -1489,18 +1524,30 @@ fn launch_ordered(
     plan: &tessera::modules::OrderedPlan<'_>,
     input: &str,
     inspect: bool,
-    host: HostOptions,
+    requested: LaunchGrants,
 ) -> Result<String, tessera::ExecutionFailure> {
     use tessera::modules::{EffectBindings, EffectGrants, StreamProvider};
 
-    let mut provider = StreamProvider::new(host.stdout.then(io::stdout));
+    let mut provider = StreamProvider::new(requested.stdout.then(io::stdout));
     let mut grants = EffectGrants::default();
-    if host.stdout {
+    if requested.stdout {
         grants = grants.stdout();
     }
-    if host.random_system {
+    if requested.random_system {
         provider = provider.with_os_seeds();
         grants = grants.random_system();
+    }
+    if requested.system_clock() {
+        provider = provider.with_system_clock();
+    }
+    if requested.monotonic {
+        grants = grants.monotonic_clock();
+    }
+    if requested.wall {
+        grants = grants.wall_clock();
+    }
+    if requested.timer {
+        grants = grants.timer();
     }
     // The CLI launches a local task with its operator's ceiling. The plan
     // further restricts it using the linked package manifests.
@@ -1526,7 +1573,7 @@ fn execute_source(
     linked: &tessera::modules::Linked,
     trace_out: Option<&trace_cli::Destination>,
     trace_issue: &mut Option<&'static str>,
-    host: HostOptions,
+    grants: LaunchGrants,
 ) -> Result<String, tessera::ExecutionFailure> {
     let source = &linked.source;
     let diagnostic = |e| linked.diagnostic(e);
@@ -1534,20 +1581,21 @@ fn execute_source(
     if let Some(plan) = linked.ordered_plan()? {
         return match (args[0].as_str(), args.get(2).map(String::as_str)) {
             ("plan", None | Some("--explain")) => Ok(plan.explain()),
+            ("plan", Some("--primitives")) => Ok(plan.primitive_plan().to_string()),
             (cmd @ ("run" | "inspect"), input) => {
                 if trace_out.is_some() {
                     return Err(trace_cli::UNSUPPORTED.into());
                 }
-                launch_ordered(&plan, input.unwrap_or("-"), cmd == "inspect", host)
+                launch_ordered(&plan, input.unwrap_or("-"), cmd == "inspect", grants)
             }
             _ => Err(tessera::ExecutionFailure::unsupported_target(
                 &args[0],
                 "provider",
-                "ordered host effects support only run, inspect, or plan --explain",
+                "ordered standard-library operations support only run, inspect, or plan --explain",
             )),
         };
     }
-    host.require_ordered_entry()?;
+    grants.require_ordered_entry()?;
     if linked.requires_linked_scalars()
         || !tessera::report_header(source) && tessera::composite::Program::uses_extensions(source)
     {

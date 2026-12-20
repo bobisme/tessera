@@ -25,7 +25,7 @@ pub struct Primitive {
 
 impl Primitive {
     pub fn describe(&self) -> String {
-        format!(
+        let text = format!(
             "{} : {}\nArguments: {}\nShape: {}. Empty: {}. Ties: {}.\nChecked failures: {}. Targets: {}.\n{}",
             self.name,
             self.signature,
@@ -40,7 +40,16 @@ impl Primitive {
             },
             self.targets.join(", "),
             self.laws.join(" ")
-        )
+        );
+        if self.effects.is_empty() {
+            text
+        } else {
+            format!(
+                "{text}\nEffects: {}. Simulation: {}.",
+                self.effects.join(", "),
+                self.simulation
+            )
+        }
     }
 }
 
@@ -60,6 +69,16 @@ macro_rules! entry {
             glyphs: $glyphs, signature: $ty, shape: $shape, ties: $ties,
             empty: $empty, effects: &[], failures: $fail, laws: &[$law],
             targets: $targets, simulation: "pure", lower: $lower,
+        }
+    }
+}
+
+macro_rules! time_entry {
+    ($name:literal, [$($arg:literal),*], $ty:literal, $fail:expr, $law:literal, $effects:expr, $simulation:literal) => {
+        Primitive {
+            effects: $effects,
+            simulation: $simulation,
+            ..entry!($name, [$($arg),*], &[], $ty, "scalar", NA, "not applicable", $fail, $law, &["interpreter"], None)
         }
     }
 }
@@ -163,6 +182,22 @@ pub static PRIMITIVES: &[Primitive] = &[
     entry!("some", ["value"], &[], "T → Option T", "one payload", NA, "an empty value is present", &[], "Wrap a present value.", CPU, None),
     entry!("getOr", ["option","fallback"], &[], "(Option T, T) → T", "payload shape", NA, "none selects fallback", &[], "Return the payload when present.", CPU, None),
     entry!("none", [], &[], "() → Option T", "no payload", NA, "absent", &[], "Construct an absent value.", CPU, None),
+    time_entry!("nanoseconds", ["value"], "Int → Duration", &[], "Construct signed nanoseconds.", &[], "pure"),
+    time_entry!("milliseconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1ms = 1,000,000ns.", &[], "pure"),
+    time_entry!("seconds", ["value"], "Int → Duration", &["arithmetic"], "Convert using 1s = 1,000ms.", &[], "pure"),
+    time_entry!("asNanoseconds", ["value"], "Duration → Int", &[], "Return the exact signed count.", &[], "pure"),
+    time_entry!("addDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration addition.", &[], "pure"),
+    time_entry!("subtractDuration", ["left","right"], "Duration × Duration → Duration", &["arithmetic"], "Checked duration subtraction.", &[], "pure"),
+    time_entry!("after", ["start","delay"], "Instant × Duration → Instant", &["arithmetic"], "Offset in the same monotonic domain.", &[], "pure"),
+    time_entry!("since", ["later","earlier"], "Instant × Instant → Duration", &["precondition","arithmetic"], "Signed difference; reject different clock domains.", &[], "pure"),
+    time_entry!("reached", ["now","deadline"], "Instant × Instant → Bool", &["precondition"], "True at or after the deadline in the same clock domain.", &[], "pure"),
+    time_entry!("fromUnixNanoseconds", ["value"], "Int → Timestamp", &[], "Construct a timestamp relative to the Unix epoch.", &[], "pure"),
+    time_entry!("unixNanoseconds", ["value"], "Timestamp → Int", &[], "Return the signed count relative to the Unix epoch.", &[], "pure"),
+    time_entry!("formatTimestamp", ["value","zone","rules"], "Timestamp × String × String → String", &["precondition"], "Format with an explicit zone and the pinned fixed-offset-v1 rules.", &[], "pure"),
+    time_entry!("monotonicNow", [], "() → Instant", &["missing_provider","host_operation","host_abort","arithmetic"], "Read a monotonic clock in its own domain.", &["time.monotonic"], "virtual clock"),
+    time_entry!("wallNow", [], "() → Timestamp", &["missing_provider","host_operation","arithmetic"], "Read signed Unix nanoseconds from the bound wall clock.", &["time.wall"], "virtual clock"),
+    time_entry!("sleep", ["delay"], "Duration → Unit", &["missing_provider","host_operation","precondition","arithmetic"], "Require a nonnegative duration and the timer grant.", &["time.timer"], "virtual clock"),
+    time_entry!("sleepUntil", ["deadline"], "Instant → Unit", &["missing_provider","host_operation","precondition","host_abort","arithmetic"], "Wait until a deadline in the provider's monotonic domain.", &["time.timer"], "virtual clock"),
 ];
 
 pub fn find(name: &str) -> impl Iterator<Item = &'static Primitive> + '_ {
@@ -217,12 +252,21 @@ impl Graph {
         &self,
         lookup: impl Fn(usize, &crate::Node) -> Option<&'static Primitive>,
     ) -> Value {
-        let slots = self
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(i, node)| json!({"slot":i+1,"line":node.line,"primitive":lookup(i,node)}))
-            .collect::<Vec<_>>();
-        json!({"schema_version":1,"edition":EDITION,"slots":slots})
+        slot_catalogue(
+            self.nodes
+                .iter()
+                .enumerate()
+                .map(|(i, node)| (node.line, lookup(i, node))),
+        )
     }
+}
+
+pub(crate) fn slot_catalogue(
+    slots: impl Iterator<Item = (usize, Option<&'static Primitive>)>,
+) -> Value {
+    let slots = slots
+        .enumerate()
+        .map(|(i, (line, primitive))| json!({"slot":i+1,"line":line,"primitive":primitive}))
+        .collect::<Vec<_>>();
+    json!({"schema_version":1,"edition":EDITION,"slots":slots})
 }

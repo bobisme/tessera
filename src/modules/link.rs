@@ -104,6 +104,14 @@ impl OrderedPlan<'_> {
             .map_err(|failure| self.linked.execution_failure(failure))
     }
 
+    pub fn primitive_plan(&self) -> serde_json::Value {
+        self.scalar.primitive_plan()
+    }
+
+    pub fn first_intrinsic(&self) -> &'static str {
+        self.scalar.first_intrinsic()
+    }
+
     /// Check all possible operations before reading launcher input or dispatching.
     pub fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         self.scalar
@@ -196,7 +204,7 @@ impl Linked {
         }
     }
 
-    /// Compile a provider-backed entry. Other entries use their existing
+    /// Compile an ordered interpreter entry. Other entries use their existing
     /// integer, array or scalar execution paths.
     pub fn ordered_plan(&self) -> Result<Option<OrderedPlan<'_>>, String> {
         if self.hosts.is_empty() {

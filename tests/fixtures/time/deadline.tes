@@ -1,0 +1,16 @@
+use std as stdlib
+
+main(enabled)
+  : Bool → ⟨early: Bool ∥ due: Bool ∥ elapsed: Int ∥ wall: String⟩
+  effects
+    time.monotonic
+    time.wall
+    time.timer
+  ←
+    start ← stdlib.time.monotonicNow()
+    deadline ← stdlib.time.after(start, stdlib.time.seconds(1))
+    wall ← if enabled then stdlib.time.wallNow() else stdlib.time.fromUnixNanoseconds(0)
+    early ← stdlib.time.reached(stdlib.time.monotonicNow(), deadline)
+    _ ← stdlib.time.sleepUntil(deadline)
+    finish ← stdlib.time.monotonicNow()
+    ⟨early: early ∥ due: stdlib.time.reached(finish, deadline) ∥ elapsed: stdlib.time.asNanoseconds(stdlib.time.since(finish, start)) ∥ wall: stdlib.time.formatTimestamp(wall, "UTC", "fixed-offset-v1")⟩
