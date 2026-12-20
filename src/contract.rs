@@ -558,12 +558,25 @@ impl Graph {
     }
 
     pub(crate) fn admit_checked(&self, xs: &[i64]) -> Result<(), ExecutionFailure> {
-        for c in &self.contracts {
-            if c.output.is_none()
-                && let Some(mut failure) = c.precondition_failure(xs)
-            {
-                failure.declaration = self.span(c.line).map(Box::new);
-                return Err(failure);
+        self.admit_recording(xs, |_, _| {})
+    }
+
+    pub(crate) fn admit_recording(
+        &self,
+        xs: &[i64],
+        mut record: impl FnMut(usize, Option<FailureClass>),
+    ) -> Result<(), ExecutionFailure> {
+        for (id, c) in self.contracts.iter().enumerate() {
+            if c.output.is_none() {
+                let failure = c.precondition_failure(xs);
+                record(
+                    crate::observe::clause_work_id(self.nodes.len(), id),
+                    failure.as_ref().map(|failure| failure.class),
+                );
+                if let Some(mut failure) = failure {
+                    failure.declaration = self.span(c.line).map(Box::new);
+                    return Err(failure);
+                }
             }
         }
         Ok(())

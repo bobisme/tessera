@@ -97,7 +97,14 @@ joining to source sites. The CLI checks the embedded inventory only.
 The reader accepts up to 16 MiB, 100,000 events and 250,000 links.
 `MetadataCapture` produces authorized integer-graph records with an
 `untimed` clock domain (v1.1). Ticks must be zero; queries leave duration and
-clock totals absent. `encode` is a wire codec and assumes its inputs and
+clock totals absent. `MetadataRecorder` attaches to one actual execution
+(v1.2). Its aggregate `ADMISSION` event uses zero work, invocation and
+attempt IDs and does not contribute to the attempt count. Node and clause
+attempts carry one completion each, with stable codes for checked failure
+classes and `UNKNOWN_FAILURE` when there is no specific observation class.
+Read these recordings with a reader that supports v1.2 admission events.
+Termination is stored in the trailer, independently of dropped events.
+`encode` is a wire codec and assumes its inputs and
 destination are already authorized. `events check` reports structural
 evidence and returns generic errors for malformed files; it does not grant
 access to an artifact.

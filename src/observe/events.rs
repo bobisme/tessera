@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod capture;
 mod wire;
-pub use capture::{MetadataCapture, OperationOutcome};
+pub use capture::{MetadataCapture, MetadataRecorder, OperationOutcome, Recording};
 pub use wire::{MAX_BYTES, decode, encode};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -119,6 +119,8 @@ pub mod code {
         pub const ATTEMPT: u32 = 4;
         pub const ENQUEUE: u32 = 5;
         pub const RESULT: u32 = 6;
+        /// Aggregate checked integer input admission (no work or invocation).
+        pub const ADMISSION: u32 = 7;
     }
     pub mod role {
         pub const BEGIN: u32 = 1;
@@ -134,6 +136,12 @@ pub mod code {
         pub const FAILED: u32 = 3;
         pub const TIMEOUT: u32 = 4;
         pub const ACCEPTED: u32 = 5;
+        pub const ARITHMETIC: u32 = 6;
+        pub const BOUNDS: u32 = 7;
+        pub const PREDICATE_EVALUATION: u32 = 8;
+        pub const PRECONDITION: u32 = 9;
+        pub const POSTCONDITION: u32 = 10;
+        pub const UNKNOWN_FAILURE: u32 = 11;
     }
 }
 
@@ -251,6 +259,20 @@ pub struct Intervals {
 
 use code::{kind as k, outcome as o, role as r};
 
+fn failed(outcome: u32) -> bool {
+    matches!(
+        outcome,
+        o::FAILED
+            | o::TIMEOUT
+            | o::ARITHMETIC
+            | o::BOUNDS
+            | o::PREDICATE_EVALUATION
+            | o::PRECONDITION
+            | o::POSTCONDITION
+            | o::UNKNOWN_FAILURE
+    )
+}
+
 fn compatible(event: &Event, role: u32, prior: &Event) -> bool {
     let same = event.invocation == prior.invocation && event.work == prior.work;
     match role {
@@ -265,7 +287,7 @@ fn compatible(event: &Event, role: u32, prior: &Event) -> bool {
             prior.kind == k::ATTEMPT
                 && event.kind == k::ATTEMPT
                 && same
-                && matches!(prior.outcome, o::TIMEOUT | o::FAILED)
+                && failed(prior.outcome)
                 && prior.attempt.checked_add(1) == Some(event.attempt)
         }
         r::LAUNCH => {
@@ -305,23 +327,39 @@ impl Run {
         let mut attempts = BTreeSet::new();
         let mut results = BTreeSet::new();
         let mut invocations = BTreeMap::new();
+        let mut admission = None;
         for (i, e) in self.events.iter().enumerate() {
             let id = e.id;
             if id.sequence == 0 || indices.insert(id, i).is_some() {
                 return Err("invalid or duplicate event ID");
             }
-            if h.producers.get(&id.producer) != Some(&e.clock)
-                || !h.work.contains_key(&e.work)
-                || e.invocation == 0
-            {
+            if h.producers.get(&id.producer) != Some(&e.clock) {
                 return Err("event outside header inventory");
             }
             h.check_tick(e)?;
-            if invocations
-                .insert(e.invocation, e.work)
-                .is_some_and(|work| work != e.work)
-            {
-                return Err("invocation changed work");
+            if e.kind == k::ADMISSION {
+                if admission.is_some()
+                    || e.work != 0
+                    || e.invocation != 0
+                    || e.attempt != 0
+                    || !e.links.is_empty()
+                {
+                    return Err("invalid admission event");
+                }
+                admission = Some(e.outcome);
+                if h.minor < 2 {
+                    issues.insert("admission requires event schema 1.2");
+                }
+            } else {
+                if !h.work.contains_key(&e.work) || e.invocation == 0 {
+                    return Err("event outside header inventory");
+                }
+                if invocations
+                    .insert(e.invocation, e.work)
+                    .is_some_and(|work| work != e.work)
+                {
+                    return Err("invocation changed work");
+                }
             }
             let mut previous = 0;
             if let Some(prev) = last.insert(id.producer, id) {
@@ -337,7 +375,7 @@ impl Run {
                 connect(indices[&prev], i);
             }
             report.gaps.add(id.sequence - previous - 1);
-            let terminal = matches!(e.outcome, o::OK | o::FAILED | o::TIMEOUT);
+            let terminal = e.outcome == o::OK || failed(e.outcome);
             let valid = match e.kind {
                 k::BEGIN => {
                     open.insert(id);
@@ -363,6 +401,7 @@ impl Run {
                     report.results.add(1);
                     terminal
                 }
+                k::ADMISSION => terminal,
                 _ => {
                     issues.insert("unknown event kind");
                     false
@@ -473,6 +512,9 @@ impl Run {
         }
         if let Some(t) = &self.trailer {
             report.application = Some(t.application);
+            if admission.is_some_and(failed) && matches!(t.application, Application::Ok) {
+                issues.insert("successful application after rejected admission");
+            }
             if !t.collection_complete {
                 issues.insert("collection incomplete");
             }

@@ -1,7 +1,7 @@
 use super::*;
 
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
-const MAX_EVENTS: usize = 100_000;
+pub(super) const MAX_EVENTS: usize = 100_000;
 const MAX_LINKS: usize = 250_000;
 
 fn put(mut n: u64, out: &mut Vec<u8>) {

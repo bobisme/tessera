@@ -550,11 +550,28 @@ impl Graph {
         input: Vec<i64>,
         optimize: bool,
     ) -> Result<Vec<Value>, ExecutionFailure> {
-        self.admit_checked(&input)?;
-        let values = self.body_checked(input, optimize)?;
-        for c in &self.contracts {
+        self.execute_recording(input, optimize, |_, _| {})
+    }
+
+    // Work 0 represents admission as a whole and never denotes a node.
+    fn execute_recording(
+        &self,
+        input: Vec<i64>,
+        optimize: bool,
+        mut record: impl FnMut(usize, Option<FailureClass>),
+    ) -> Result<Vec<Value>, ExecutionFailure> {
+        let admission = self.admit_recording(&input, &mut record);
+        record(0, admission.as_ref().err().map(|failure| failure.class));
+        admission?;
+        let values = self.body_recording(input, optimize, &mut record)?;
+        for (id, c) in self.contracts.iter().enumerate() {
             if c.output.is_some() {
-                self.check_postcondition(c, &values)?;
+                let result = self.check_postcondition(c, &values);
+                record(
+                    observe::clause_work_id(self.nodes.len(), id),
+                    result.as_ref().err().map(|failure| failure.class),
+                );
+                result?;
             }
         }
         Ok(values)
@@ -570,15 +587,30 @@ impl Graph {
         input: Vec<i64>,
         optimize: bool,
     ) -> Result<Vec<Value>, ExecutionFailure> {
+        self.body_recording(input, optimize, |_, _| {})
+    }
+
+    fn body_recording(
+        &self,
+        input: Vec<i64>,
+        optimize: bool,
+        mut record: impl FnMut(usize, Option<FailureClass>),
+    ) -> Result<Vec<Value>, ExecutionFailure> {
         let choices = optimize.then(|| self.prefix_choices());
         let mut values = vec![Value::Vector(input)];
         for (i, node) in self.nodes.iter().enumerate() {
-            if let Some(choice) = choices.as_ref().and_then(|all| all[i]) {
-                values.push(choice.apply(&values[node.source]));
-                continue;
-            }
-            let value = self.execute_node(node, &values, optimize)?;
-            values.push(value);
+            let (optimized, result) = if let Some(choice) = choices.as_ref().and_then(|all| all[i])
+            {
+                (true, Ok(choice.apply(&values[node.source])))
+            } else {
+                let optimized = optimize && node.optimized_work().is_some();
+                (optimized, self.execute_node(node, &values, optimized))
+            };
+            record(
+                observe::node_work_id(i + 1, optimized),
+                result.as_ref().err().map(|failure| failure.class),
+            );
+            values.push(result?);
         }
         Ok(values)
     }
@@ -595,17 +627,17 @@ impl Graph {
         &self,
         node: &Node,
         values: &[Value],
-        optimize: bool,
+        optimized_variant: bool,
     ) -> Result<Value, ExecutionFailure> {
         let result = match &node.op {
             Op::Test(op) => op.apply(values),
-            Op::SelectRank(rank) if optimize => {
+            Op::SelectRank(rank) if optimized_variant => {
                 let Value::Vector(xs) = &values[node.source] else {
                     unreachable!("integer rank input")
                 };
                 Op::select_rank(*rank, xs, true)
             }
-            Op::Indexed(_) if optimize && node.optimized_work().is_some() => {
+            Op::Indexed(_) if optimized_variant => {
                 let Value::Vector(xs) = &values[node.source] else {
                     unreachable!("typed indexed input")
                 };

@@ -1,9 +1,61 @@
 use std::{fs, path::Path, process::Command};
+use tessera::observe::events::code::{kind as k, outcome as o};
 use tessera::observe::{
     CapturePolicy, Classification, ContractKind, Dictionary, Grant, Location, MatchKind, Mode,
     Policy, Rename, WorkKind,
-    events::{self, Application, MetadataCapture, OperationOutcome},
+    events::{self, Application, MetadataCapture, MetadataRecorder, OperationOutcome, Recording},
 };
+
+fn metadata_grant() -> CapturePolicy {
+    CapturePolicy::new(
+        Grant::Metadata,
+        Grant::Metadata,
+        Grant::Metadata,
+        Grant::Metadata,
+    )
+}
+
+fn record(
+    graph: &tessera::Graph,
+    mode: Mode,
+    input: Vec<i64>,
+    capacity: usize,
+) -> (
+    Result<tessera::RunOutput, tessera::ExecutionFailure>,
+    Recording,
+) {
+    MetadataRecorder::new(
+        graph,
+        mode,
+        metadata_grant(),
+        Classification::Public,
+        capacity,
+    )
+    .unwrap()
+    .run_with(input, ToString::to_string)
+}
+
+fn event_rows(recording: &Recording) -> Vec<(u32, u32, u32)> {
+    recording
+        .events
+        .iter()
+        .map(|event| (event.kind, event.work, event.outcome))
+        .collect()
+}
+
+fn validate_recording(recording: &Recording) -> events::Report {
+    recording
+        .header
+        .check_dictionary(&recording.dictionary)
+        .unwrap();
+    let bytes = events::encode(
+        &recording.header,
+        &recording.events,
+        Some(&recording.trailer),
+    )
+    .unwrap();
+    events::decode(&bytes).unwrap().validate().unwrap()
+}
 
 fn local(path: &Path, text: &str) -> Dictionary {
     fs::write(path, text).unwrap();
@@ -37,6 +89,247 @@ fn day1_inventory_distinguishes_dispatch_from_graph_slots() {
             .unwrap();
         assert!(take.selected);
         assert_eq!(take.kind, WorkKind::Interpret);
+    }
+}
+
+#[test]
+fn day1_records_completions_from_the_selected_execution() {
+    let graph = tessera::parse(include_str!("../examples/day1.tes")).unwrap();
+    let admitted = (k::ADMISSION, 0, o::OK);
+    for (mode, second, fifth) in [(Mode::Reference, 3, 9), (Mode::Optimized, 4, 10)] {
+        let input = vec![1, 2, 3];
+        let ordinary = graph
+            .run_output(input.clone(), mode == Mode::Reference)
+            .unwrap();
+        let (output, recording) = record(&graph, mode, input, 64);
+        let output = output.unwrap();
+        assert!(output.trace.is_empty());
+        assert_eq!(output.fields, ordinary.fields);
+        assert_eq!(output.to_string(), "⟨most: 6, least: 6⟩");
+        assert_eq!(
+            event_rows(&recording),
+            [admitted]
+                .into_iter()
+                .chain([1, second, 5, 7, fifth, 11, 13].map(|id| (k::ATTEMPT, id, o::OK)))
+                .collect::<Vec<_>>()
+        );
+        let report = validate_recording(&recording);
+        assert!(report.complete);
+        assert_eq!(report.attempts.value, 7);
+        assert!(matches!(report.application, Some(Application::Ok)));
+
+        let input = vec![1, 1, 2];
+        let ordinary = graph
+            .run_with_failure(input.clone(), mode == Mode::Reference, ToString::to_string)
+            .err()
+            .unwrap();
+        let (output, recording) = record(&graph, mode, input, 64);
+        assert_eq!(output.err().unwrap(), ordinary);
+        assert_eq!(ordinary.class, tessera::FailureClass::Bounds);
+        assert_eq!(
+            ordinary.message,
+            "line 3: take 3 requires length ≥ 3, got 2 (from %2)"
+        );
+        assert_eq!(
+            event_rows(&recording),
+            [
+                admitted,
+                (k::ATTEMPT, 1, o::OK),
+                (k::ATTEMPT, second, o::OK),
+                (k::ATTEMPT, 5, o::BOUNDS),
+            ]
+        );
+        let report = validate_recording(&recording);
+        assert!(report.complete);
+        assert_eq!(report.attempts.value, 3);
+        assert!(matches!(report.application, Some(Application::Failed)));
+    }
+}
+
+#[test]
+fn rejected_admission_cannot_support_a_successful_run_or_an_older_schema() {
+    let graph = tessera::parse("requires input nonempty\nf(xs) ← sum xs").unwrap();
+    let (_, mut recording) = record(&graph, Mode::Reference, vec![], 8);
+    assert!(validate_recording(&recording).complete);
+    recording.trailer.application = Application::Ok;
+    assert!(!validate_recording(&recording).complete);
+    recording.trailer.application = Application::Failed;
+    recording.header.minor = 1;
+    assert!(!validate_recording(&recording).complete);
+}
+
+#[test]
+fn recorder_stops_at_the_first_rejected_clause() {
+    let graph = tessera::parse(
+        "requires input nonempty\n\
+         requires input length ≥ 2\n\
+         ensures result length = input\n\
+         ensures result nondecreasing\n\
+         ensures result nonempty\n\
+         f(xs) ← xs → reverse\n",
+    )
+    .unwrap();
+    let (result, rejected) = record(&graph, Mode::Optimized, vec![1], 64);
+    assert_eq!(
+        result.err().unwrap().class,
+        tessera::FailureClass::Precondition
+    );
+    assert_eq!(
+        event_rows(&rejected),
+        [
+            (k::ATTEMPT, 3, o::OK),
+            (k::ATTEMPT, 4, o::PRECONDITION),
+            (k::ADMISSION, 0, o::PRECONDITION),
+        ]
+    );
+    assert!(validate_recording(&rejected).complete);
+    let (result, rejected) = record(&graph, Mode::Optimized, vec![1, 2], 64);
+    assert_eq!(
+        result.err().unwrap().class,
+        tessera::FailureClass::Postcondition
+    );
+    assert_eq!(
+        event_rows(&rejected),
+        [
+            (k::ATTEMPT, 3, o::OK),
+            (k::ATTEMPT, 4, o::OK),
+            (k::ADMISSION, 0, o::OK),
+            (k::ATTEMPT, 1, o::OK),
+            (k::ATTEMPT, 5, o::OK),
+            (k::ATTEMPT, 6, o::POSTCONDITION),
+        ]
+    );
+    assert!(validate_recording(&rejected).complete);
+    let (result, accepted) = record(&graph, Mode::Optimized, vec![2, 1], 64);
+    assert!(result.is_ok());
+    assert_eq!(event_rows(&accepted).last(), Some(&(k::ATTEMPT, 7, o::OK)));
+    assert!(validate_recording(&accepted).complete);
+}
+
+#[test]
+fn exhausted_recording_keeps_the_prefix_and_independent_application_failure() {
+    let graph = tessera::parse(include_str!("../examples/day1.tes")).unwrap();
+    for capacity in [0, 2] {
+        let (result, recording) = record(&graph, Mode::Reference, vec![1, 1, 2], capacity);
+        assert_eq!(result.err().unwrap().class, tessera::FailureClass::Bounds);
+        let expected = [(k::ADMISSION, 0, o::OK), (k::ATTEMPT, 1, o::OK)];
+        assert_eq!(event_rows(&recording), expected[..capacity]);
+        assert_eq!(recording.trailer.sequences[&1].value, 4);
+        assert_eq!(
+            recording.trailer.loss["integer_metadata"].value,
+            4 - capacity as u64
+        );
+        let report = validate_recording(&recording);
+        assert!(!report.complete);
+        assert!(matches!(report.application, Some(Application::Failed)));
+    }
+}
+
+#[test]
+fn recorder_reports_specialized_indexed_and_rank_work() {
+    for (source, input, specialized) in [
+        (
+            "ensures result pair-distance-of input\nf(xs) ← ∑i,j (xs[i] - xs[j])²\n",
+            vec![1, 2, 3],
+            WorkKind::LinearDistance,
+        ),
+        (
+            "f(xs) ← xs → selectRank(1/2, lower)\n",
+            vec![1, 2, 3],
+            WorkKind::PartitionRank,
+        ),
+    ] {
+        let graph = tessera::parse(source).unwrap();
+        for (mode, kind) in [
+            (Mode::Optimized, specialized),
+            (Mode::Reference, WorkKind::Interpret),
+        ] {
+            let (result, recording) = record(&graph, mode, input.clone(), 64);
+            assert_eq!(
+                result.unwrap().fields,
+                graph
+                    .run_output(input.clone(), mode == Mode::Reference)
+                    .unwrap()
+                    .fields
+            );
+            let attempt = &recording.events[1];
+            assert_eq!(attempt.kind, k::ATTEMPT);
+            assert_eq!(attempt.outcome, o::OK);
+            let work = recording
+                .dictionary
+                .work
+                .iter()
+                .find(|w| w.id == attempt.work as usize)
+                .unwrap();
+            assert!(work.selected);
+            assert_eq!(work.kind, kind);
+        }
+        if specialized == WorkKind::LinearDistance {
+            let (result, recording) = record(&graph, Mode::Optimized, vec![0, i64::MAX], 64);
+            assert_eq!(
+                result.err().unwrap().class,
+                tessera::FailureClass::Arithmetic
+            );
+            assert_eq!(
+                event_rows(&recording),
+                [(k::ADMISSION, 0, o::OK), (k::ATTEMPT, 2, o::ARITHMETIC)]
+            );
+            assert!(validate_recording(&recording).complete);
+        }
+    }
+}
+
+#[test]
+fn attached_recorder_withholds_restricted_metadata_and_omits_private_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private-input-ry83");
+    let sentinel = "-713456789038282111";
+    fs::write(&path, sentinel).unwrap();
+    let input: i64 = fs::read_to_string(path).unwrap().parse().unwrap();
+    let graph =
+        tessera::parse("# private-source-fk59\nensures result positive\nf(xs) ← xs → product\n")
+            .unwrap();
+    for (policy, classification) in [
+        (CapturePolicy::default(), Classification::Public),
+        (metadata_grant(), Classification::Secret),
+        (metadata_grant(), Classification::Unknown),
+    ] {
+        let refused = MetadataRecorder::new(&graph, Mode::Optimized, policy, classification, 64);
+        assert_eq!(refused.err().unwrap(), "observation withheld by policy");
+    }
+    // The caller authorizes the fact of rejection, but raw and derived
+    // application values stay private even with that metadata grant.
+    let (result, recording) = record(&graph, Mode::Optimized, vec![input, 2], 64);
+    let derived = (input * 2).to_string();
+    assert!(result.err().unwrap().message.contains(&derived));
+    assert_eq!(
+        event_rows(&recording).last(),
+        Some(&(k::ATTEMPT, 3, o::POSTCONDITION))
+    );
+    assert!(validate_recording(&recording).complete);
+    for bytes in [
+        serde_json::to_vec(&recording.dictionary).unwrap(),
+        serde_json::to_vec(&recording.events).unwrap(),
+        events::encode(
+            &recording.header,
+            &recording.events,
+            Some(&recording.trailer),
+        )
+        .unwrap(),
+    ] {
+        for forbidden in [
+            sentinel,
+            &derived,
+            "private-input-ry83",
+            "private-source-fk59",
+            "got ",
+        ] {
+            assert!(
+                !bytes
+                    .windows(forbidden.len())
+                    .any(|bytes| bytes == forbidden.as_bytes())
+            );
+        }
     }
 }
 

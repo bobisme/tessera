@@ -153,6 +153,14 @@ pub struct Work {
     pub selected: bool,
 }
 
+pub(crate) fn node_work_id(slot: usize, optimized: bool) -> usize {
+    2 * slot - 1 + usize::from(optimized)
+}
+
+pub(crate) fn clause_work_id(nodes: usize, clause: usize) -> usize {
+    2 * nodes + clause + 1
+}
+
 #[derive(Default)]
 pub(crate) struct Origins {
     pub(crate) synthetic: bool,
@@ -350,7 +358,7 @@ impl Dictionary {
                 None => node.optimized_work(),
             };
             dictionary.work.push(Work {
-                id: 2 * slot - 1,
+                id: node_work_id(slot, false),
                 kind: WorkKind::Interpret,
                 operations: vec![slot],
                 contract: None,
@@ -358,7 +366,7 @@ impl Dictionary {
             });
             if let Some(kind) = optimized {
                 dictionary.work.push(Work {
-                    id: 2 * slot,
+                    id: node_work_id(slot, true),
                     kind,
                     operations: vec![slot],
                     contract: None,
@@ -386,7 +394,7 @@ impl Dictionary {
             });
             if !helper {
                 dictionary.work.push(Work {
-                    id: 2 * graph.nodes.len() + id + 1,
+                    id: clause_work_id(graph.nodes.len(), id),
                     kind: if post {
                         WorkKind::CheckEnsures
                     } else {

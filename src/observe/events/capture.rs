@@ -1,6 +1,6 @@
 use super::{Application, Clock, Count, Domain, Event, Header, Id, Trailer, code};
 use crate::{
-    Graph,
+    ExecutionFailure, FailureClass, Graph, RunOutput, Value,
     observe::{CapturePolicy, Classification, Dictionary, Mode, opaque_id},
 };
 
@@ -91,6 +91,16 @@ impl MetadataCapture {
         work: u32,
         outcome: OperationOutcome,
     ) -> Result<Event, &'static str> {
+        self.work_event(
+            work,
+            match outcome {
+                OperationOutcome::Ok => code::outcome::OK,
+                OperationOutcome::Failed => code::outcome::FAILED,
+            },
+        )
+    }
+
+    fn work_event(&mut self, work: u32, outcome: u32) -> Result<Event, &'static str> {
         let inventory = &self.dictionary.work;
         let index = inventory
             .binary_search_by_key(&(work as usize), |work| work.id)
@@ -100,36 +110,48 @@ impl MetadataCapture {
         if self.completed[index] {
             return Err("event work already completed");
         }
+        let event = self.event(code::kind::ATTEMPT, work, 1, outcome)?;
+        self.completed[index] = true;
+        Ok(event)
+    }
+
+    fn event(
+        &mut self,
+        kind: u32,
+        work: u32,
+        attempt: u32,
+        outcome: u32,
+    ) -> Result<Event, &'static str> {
         self.sequence = self
             .sequence
             .checked_add(1)
             .ok_or("event sequence overflow")?;
-        self.completed[index] = true;
         Ok(Event {
             id: Id {
                 producer: PRODUCER,
                 sequence: self.sequence,
             },
-            kind: code::kind::ATTEMPT,
+            kind,
             invocation: work,
             work,
-            attempt: 1,
+            attempt,
             clock: CLOCK,
             tick: 0,
             links: Vec::new(),
-            outcome: match outcome {
-                OperationOutcome::Ok => code::outcome::OK,
-                OperationOutcome::Failed => code::outcome::FAILED,
-            },
+            outcome,
         })
     }
 
     pub fn finish(self, application: Application, dropped: Count) -> Trailer {
+        Self::trailer(self.sequence, application, dropped)
+    }
+
+    fn trailer(sequence: u64, application: Application, dropped: Count) -> Trailer {
         Trailer {
             sequences: [(
                 PRODUCER,
                 Count {
-                    value: self.sequence,
+                    value: sequence,
                     overflow: false,
                 },
             )]
@@ -137,6 +159,117 @@ impl MetadataCapture {
             loss: [(CHANNEL.into(), dropped)].into(),
             collection_complete: dropped.value == 0 && !dropped.overflow,
             application,
+        }
+    }
+}
+
+/// A caller-owned, single-run buffer bound to the graph and mode used to
+/// build its authorized inventory. Full buffers retain their earliest events.
+pub struct MetadataRecorder<'g> {
+    graph: &'g Graph,
+    capture: MetadataCapture,
+    events: Vec<Event>,
+    limit: usize,
+    dropped: Count,
+    producer_failed: bool,
+}
+
+/// The metadata from one graph execution. Inspect `trailer.collection_complete`
+/// separately from the application result; the event list may be a prefix.
+pub struct Recording {
+    pub dictionary: Dictionary,
+    pub header: Header,
+    pub events: Vec<Event>,
+    pub trailer: Trailer,
+}
+
+impl<'g> MetadataRecorder<'g> {
+    /// The classification covers the static inventory and all runtime metadata,
+    /// including information that controls the existence and outcome of attempts.
+    /// Authorization is checked before building the inventory or allocating the
+    /// buffer. The event limit may be zero; it excludes the dictionary and
+    /// trailer, and is capped by the wire reader's event limit.
+    pub fn new(
+        graph: &'g Graph,
+        mode: Mode,
+        policy: CapturePolicy,
+        classification: Classification,
+        event_capacity: usize,
+    ) -> Result<Self, String> {
+        let mut capture = MetadataCapture::new(graph, mode, policy, classification)?;
+        capture.header.minor = 2;
+        let limit = event_capacity
+            .min(super::wire::MAX_EVENTS)
+            .min(capture.dictionary.work.len() + 1);
+        let mut events = Vec::new();
+        events
+            .try_reserve_exact(limit)
+            .map_err(|_| "observation buffer unavailable")?;
+        Ok(Self {
+            graph,
+            capture,
+            events,
+            limit,
+            dropped: Count::default(),
+            producer_failed: false,
+        })
+    }
+
+    /// Runs the bound graph once. The recording is returned for both success
+    /// and checked failure. Application fields and diagnostics are separate
+    /// from the recording. Reference mode does not collect display values.
+    pub fn run_with<T>(
+        mut self,
+        input: Vec<i64>,
+        encode: impl Fn(&Value) -> T,
+    ) -> (Result<RunOutput<T>, ExecutionFailure>, Recording) {
+        let graph = self.graph;
+        let optimize = self.capture.dictionary.specialization.mode == Mode::Optimized;
+        let values = graph.execute_recording(input, optimize, |work, failure| {
+            self.record(work, failure);
+        });
+        let application = if values.is_ok() {
+            Application::Ok
+        } else {
+            Application::Failed
+        };
+        let mut trailer =
+            MetadataCapture::trailer(self.capture.sequence, application, self.dropped);
+        trailer.collection_complete &= !self.producer_failed;
+        let recording = Recording {
+            dictionary: self.capture.dictionary,
+            header: self.capture.header,
+            events: self.events,
+            trailer,
+        };
+        let output = values.map(|values| RunOutput {
+            trace: Vec::new(),
+            fields: graph.encode_fields(&values, encode),
+        });
+        (output, recording)
+    }
+
+    fn record(&mut self, work: usize, failure: Option<FailureClass>) {
+        use code::outcome::*;
+        let outcome = match failure {
+            None => OK,
+            Some(FailureClass::Arithmetic) => ARITHMETIC,
+            Some(FailureClass::Bounds) => BOUNDS,
+            Some(FailureClass::PredicateEvaluation) => PREDICATE_EVALUATION,
+            Some(FailureClass::Precondition) => PRECONDITION,
+            Some(FailureClass::Postcondition) => POSTCONDITION,
+            Some(_) => UNKNOWN_FAILURE,
+        };
+        let event = if work == 0 {
+            self.capture.event(code::kind::ADMISSION, 0, 0, outcome)
+        } else {
+            // MetadataCapture already checked the entire work inventory.
+            self.capture.work_event(work as u32, outcome)
+        };
+        match event {
+            Ok(event) if self.events.len() < self.limit => self.events.push(event),
+            Ok(_) => self.dropped.add(1),
+            Err(_) => self.producer_failed = true,
         }
     }
 }

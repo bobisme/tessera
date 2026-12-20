@@ -35,8 +35,8 @@ The statistics example returns mean 3 and variance 2. Its reference slots
 include the centered vector and squares. `plan` reports no eligible prefix
 rewrite. The fused variance example in the design is hypothetical.
 The successful `day1` inspection returns two products of 6. Both failing
-commands report line 3, `take 3` with length 2 from `%2`. Neither prints
-the completed prefix.
+commands report line 3, `take 3` with length 2 from `%2`. Use the Rust
+recorder below to retain the completed prefix.
 
 In [Graph::run_with](../../src/lib.rs), `inspect` disables optimization
 and formats values only after `execute` succeeds. Calling it to explain a
@@ -86,16 +86,48 @@ source authorization, only the opaque inventory is built; source origins and
 fingerprints are never computed. The CLI flags are explicit local requests;
 `--dictionary-source` asserts that the whole loaded source closure is public.
 
-`events::MetadataCapture` is the policy-bound producer for the integer graph.
-It requires authorization for operation presence, outcomes, counts and run
-termination before building the dictionary and header. Include data that
-controls those fields in their classification. A sensitive or unknown region
-is withheld as a whole. The producer takes selected work IDs and typed
-outcomes; its event records carry neither elapsed time nor caller-provided
-strings. Application I/O permissions and diagnostics are separate.
+`events::MetadataRecorder` is the policy-bound recorder for the checked integer
+graph. It requires authorization for operation presence, outcomes, counts and
+run termination before building the dictionary and allocating its event
+buffer. Classify the whole metadata view, including data that controls these
+fields. A sensitive or unknown view is withheld as a whole; the caller can
+still run the graph through its ordinary API. Application I/O permissions
+and diagnostics are separate.
 
-This API produces records for a caller to buffer or encode. There is no
-automatic Graph recorder, query index, or external exporter in this slice.
+```rust
+use tessera::observe::{CapturePolicy, Classification, Grant, Mode, events};
+
+let source = std::fs::read_to_string("examples/day1.tes").unwrap();
+let graph = tessera::parse(&source).unwrap();
+let grant = Grant::Metadata; // public fixture; hosted callers supply independent grants
+let policy = CapturePolicy::new(grant, grant, grant, grant);
+let recorder = events::MetadataRecorder::new(
+    &graph, Mode::Reference, policy, Classification::Public, 64,
+).unwrap();
+let (result, evidence) = recorder.run_with(vec![1, 1, 2], ToString::to_string);
+assert!(result.is_err()); // the application's original typed failure
+assert!(evidence.trailer.collection_complete);
+assert_eq!(evidence.events.len(), 4); // admission, %1 OK, %2 OK, %3 bounds failure
+let bytes = events::encode(&evidence.header, &evidence.events, Some(&evidence.trailer)).unwrap();
+```
+
+Use `Mode::Optimized` to observe the ordinary CPU dispatch. The record
+contains only the chosen physical work, including optimized prefix producers
+and the separately executed strict `take`. `Mode::Reference` selects the
+reference evaluator without collecting `inspect` values. Match event work
+IDs to the returned dictionary. Preconditions appear as attempts before
+the aggregate admission event. Postconditions run only after the body
+succeeds. A checked failure retains earlier completions and stops collecting
+attempts where the application stopped.
+
+The recorder is single-use and retains the earliest events up to the supplied
+capacity (capped at 100,000 events, excluding inventory and trailer). A full
+buffer reports dropped events and incomplete collection; it still reports
+whether the application succeeded. Recording collects no values, file paths,
+diagnostic text, or timings and has no sink I/O. The caller owns the returned
+dictionary and may encode the recording for a separately authorized sink.
+Panic or process abort does not produce a sealed recording. The CLI writer,
+coverage queries, and performance measurements are separate milestones.
 
 ## Proposed first milestone
 
@@ -103,12 +135,8 @@ automatic Graph recorder, query index, or external exporter in this slice.
    with line precision, slot origins and selected work IDs. Record source
    snapshot identity under policy. An input slot is not an executed node.
    Upgrade to module and expression origins as the parser exposes them.
-2. Add an optional bounded recorder owned by the caller, surviving an
-   `Err`. Select a no-op implementation for ordinary calls. Record admission,
-   actual node attempts and outcomes, postconditions and run termination.
-   Cover early returns and optimized `continue` paths in `Graph::body`.
-   Use explicit error classes at the failure site; fall back to `unknown`
-   rather than parsing or copying diagnostic text.
+2. Use the optional bounded Rust recorder above to retain admission, actual
+   checked graph work, clauses and termination across an application `Err`.
 3. Prototype `tessera run FILE INPUT --trace-out PATH` for that executor
    alone. Write one local, owner-only versioned JSON artifact with static
    dictionary, events and trailer. Refuse unsupported modes before launch.
