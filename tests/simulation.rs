@@ -1,9 +1,15 @@
-use std::{num::NonZeroU32, path::Path};
+use std::{
+    num::{NonZeroU32, NonZeroUsize},
+    path::Path,
+};
 use tessera::{
     FailureClass,
-    modules::{EffectGrants, Linked, Project},
+    modules::{EffectGrants, IoError, Linked, Project},
     random::{Key, RandomError},
-    simulation::{self, Budgets, ChoiceStream, Config, Limit, ProviderVersion, Stop, World},
+    simulation::{
+        self, Budgets, ChoiceStream, Config, FaultRule, Limit, Operation, OperationOutcome,
+        ProviderVersion, Stop, TaskId, World,
+    },
 };
 
 const SECOND: i64 = 1_000_000_000;
@@ -238,6 +244,7 @@ fn entry_budgets_stop_before_dispatch_and_pure_work_consumes_fuel() {
     );
     assert_eq!(short.file("copy"), Some("virtual λ"));
     assert_eq!(short.stdout(), "");
+    assert_eq!(short.transitions().len(), 2);
     let mut exact = World::new(copy_with_models(Budgets {
         events: 3,
         ..BUDGETS
@@ -336,6 +343,9 @@ fn system_seed_requires_an_explicit_model_and_all_grants() {
         world.system_seed(&allowed, &allowed, &allowed),
         Err(Stop::Inconclusive(Limit::Events { permitted: 1 })),
     );
+    assert_eq!(world.transitions().len(), 1);
+    assert_eq!(world.transitions()[0].operation, Operation::SystemSeed);
+    assert_eq!(world.transitions()[0].outcome, OperationOutcome::Ok);
 }
 
 #[test]
@@ -416,4 +426,224 @@ fn folded_branches_charge_the_same_source_fuel_with_or_without_inspection() {
         assert_eq!(run(fuel, false), run(fuel, true), "fuel = {fuel}");
     }
     assert_eq!(run(20, false), (Ok(()), "after\n".into()));
+}
+
+#[test]
+fn armed_faults_match_only_admitted_occurrences_and_ignore_diagnostics() {
+    let linked = Project::load("tests/fixtures/simulation/faults.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = simulation::compile(&linked).unwrap();
+    let grants = EffectGrants::default()
+        .read("config")
+        .write("config")
+        .write("other");
+    let denied = EffectGrants::default();
+    let second = NonZeroUsize::new(2).unwrap();
+    let failed_write = FaultRule {
+        task: TaskId::ROOT,
+        operation: Operation::WriteText("config".into()),
+        occurrence: second,
+        error: IoError::Unavailable,
+    };
+    let exercise = |inspect| {
+        let mut config = Config::new(
+            0,
+            Budgets {
+                events: 6,
+                fuel: 500,
+                ..BUDGETS
+            },
+        );
+        config.providers.insert(ProviderVersion::TextFilesV1);
+        let mut world = World::new(config);
+        world
+            .run(
+                &plan,
+                r#"[false,"config","version=1"]"#,
+                inspect,
+                &grants,
+                &grants,
+                &grants,
+            )
+            .unwrap();
+        world
+            .arm_faults([
+                FaultRule {
+                    task: TaskId(9),
+                    occurrence: NonZeroUsize::MIN,
+                    ..failed_write.clone()
+                },
+                FaultRule {
+                    operation: Operation::ReadText("config".into()),
+                    occurrence: NonZeroUsize::MIN,
+                    error: IoError::NotFound,
+                    ..failed_write.clone()
+                },
+                failed_write.clone(),
+            ])
+            .unwrap();
+        world.register_invariant(
+            "failed replacement preserves config",
+            |world, transition| {
+                if transition.operation == Operation::WriteText("config".into())
+                    && transition.outcome == OperationOutcome::IoError(IoError::Unavailable)
+                    && world.file("config") != Some("version=2")
+                {
+                    return Err("failed replacement changed the file".into());
+                }
+                Ok(())
+            },
+        );
+        let run = |world: &mut World, raw, delegated| {
+            world
+                .run(&plan, raw, inspect, &grants, &grants, delegated)
+                .unwrap()
+                .0
+        };
+        assert!(
+            run(&mut world, r#"[true,"config","never"]"#, &denied)
+                .ends_with("⟨read: Err(Denied), write: Err(Denied)⟩")
+        );
+        assert!(
+            run(&mut world, r#"[false,"other","other"]"#, &grants)
+                .ends_with("⟨read: Ok(\"skipped\"), write: Ok(())⟩")
+        );
+        assert!(
+            run(&mut world, r#"[false,"config","version=2"]"#, &grants)
+                .ends_with("⟨read: Ok(\"skipped\"), write: Ok(())⟩")
+        );
+        // A rejected replacement cannot erase or reset the armed script.
+        let Err(Stop::Failed(error)) =
+            world.arm_faults([failed_write.clone(), failed_write.clone()])
+        else {
+            panic!("duplicate selectors should be rejected");
+        };
+        assert_eq!(error.class, FailureClass::Precondition);
+        if inspect {
+            for index in 0..50 {
+                world
+                    .diagnostic_choice(index, NonZeroU32::new(100).unwrap())
+                    .unwrap();
+            }
+        }
+        assert!(
+            run(&mut world, r#"[true,"config","version=3"]"#, &grants)
+                .ends_with("⟨read: Err(NotFound), write: Err(Unavailable)⟩")
+        );
+        assert_eq!(world.file("config"), Some("version=2"));
+        assert!(
+            run(&mut world, r#"[false,"config","version=4"]"#, &grants)
+                .ends_with("⟨read: Ok(\"skipped\"), write: Ok(())⟩")
+        );
+        assert_eq!(world.file("config"), Some("version=4"));
+        world.transitions().to_vec()
+    };
+    let transitions = exercise(false);
+    assert_eq!(transitions, exercise(true));
+    assert_eq!(transitions.len(), 6);
+    for (index, transition) in transitions.iter().enumerate() {
+        assert_eq!(transition.event, index + 1);
+        assert_eq!(transition.task, TaskId::ROOT);
+        assert_eq!(transition.tick, 0);
+        let (operation, outcome, fault) = match index {
+            1 => (
+                Operation::WriteText("other".into()),
+                OperationOutcome::Ok,
+                None,
+            ),
+            3 => (
+                Operation::ReadText("config".into()),
+                OperationOutcome::IoError(IoError::NotFound),
+                Some(NonZeroUsize::MIN),
+            ),
+            4 => (
+                Operation::WriteText("config".into()),
+                OperationOutcome::IoError(IoError::Unavailable),
+                Some(second),
+            ),
+            _ => (
+                Operation::WriteText("config".into()),
+                OperationOutcome::Ok,
+                None,
+            ),
+        };
+        assert_eq!(
+            (&transition.operation, transition.outcome, transition.fault),
+            (&operation, outcome, fault)
+        );
+    }
+}
+
+#[test]
+fn invariant_violation_stops_after_committing_the_offending_operation() {
+    let linked = Project::load(COPY).unwrap().link().unwrap();
+    let plan = simulation::compile(&linked).unwrap();
+    let grants = EffectGrants::default().read("data").write("copy").stdout();
+    let mut config = copy_with_models(BUDGETS);
+    config.files.insert("copy".into(), "previous".into());
+    let mut world = World::new(config);
+    // Plant a known violation: the fixture replaces the protected file.
+    world.register_invariant("protected file", |world, transition| {
+        if world.file("copy") == Some("previous") {
+            return Ok(());
+        }
+        assert_eq!(transition.outcome, OperationOutcome::Ok);
+        assert_eq!(world.transitions().last(), Some(transition));
+        Err("replacement was forbidden".into())
+    });
+    let Err(Stop::Failed(error)) =
+        world.run(&plan, r#"[true,"data"]"#, false, &grants, &grants, &grants)
+    else {
+        panic!("an invariant must stop the run before stdout");
+    };
+    assert_eq!(error.class, FailureClass::Postcondition);
+    assert_eq!(error.operation.as_deref(), Some("simulation.invariant"));
+    assert_eq!(
+        error.message,
+        "protected file at event 2: replacement was forbidden"
+    );
+    assert_eq!(world.file("copy"), Some("virtual λ"));
+    assert_eq!(world.stdout(), "");
+    assert_eq!(world.transitions().len(), 2);
+    assert_eq!(world.correct_wall(1), Err(Stop::Failed(error)));
+}
+
+#[test]
+fn modeled_failures_also_run_the_invariant_before_returning_to_the_entry() {
+    let linked = Project::load("tests/fixtures/simulation/faults.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = simulation::compile(&linked).unwrap();
+    let grants = EffectGrants::default().read("data").write("data");
+    let mut world = World::new(copy_with_models(BUDGETS));
+    world
+        .arm_faults([FaultRule {
+            task: TaskId::ROOT,
+            operation: Operation::ReadText("data".into()),
+            occurrence: NonZeroUsize::MIN,
+            error: IoError::Unavailable,
+        }])
+        .unwrap();
+    world.register_invariant("reads are available", |_, transition| {
+        if transition.outcome == OperationOutcome::IoError(IoError::Unavailable) {
+            return Err("request was unavailable".into());
+        }
+        Ok(())
+    });
+    let Err(Stop::Failed(error)) = world.run(
+        &plan,
+        r#"[true,"data","replacement"]"#,
+        false,
+        &grants,
+        &grants,
+        &grants,
+    ) else {
+        panic!("modeled read error should violate the invariant");
+    };
+    assert_eq!(error.class, FailureClass::Postcondition);
+    assert_eq!(world.transitions().len(), 1);
+    assert_eq!(world.file("data"), Some("virtual λ"));
 }

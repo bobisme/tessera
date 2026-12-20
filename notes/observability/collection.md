@@ -121,6 +121,73 @@ That CLI writes its requested local file synchronously after evaluation.
 The in-memory flight ring is not a salvage or replay file. Panic, process
 exit and device/array execution are outside the checked-failure guarantee.
 
+## Passive binding summaries
+
+`tessera::observe::values::Capture` is an opt-in Rust interface for
+authored standalone sources on the checked integer CPU interpreter.
+For example, with `training(xs) ←` and a local `loss ← sum xs`, request
+`training.loss`:
+
+```rust
+use tessera::observe::{
+    CapturePolicy, Classification::Public, Grant, Mode,
+    values::{Authorization, Budget, Capture, Request, Summary, ValueGrants},
+};
+
+let source = "training(xs) ←\n  loss ← sum xs\n  loss\n";
+// This fixture and the data controlling presence are public. In a hosted
+// integration supply each participant's real grants and classifications.
+let source_grant = Grant::Source;
+let authority = Authorization::new(
+    CapturePolicy::new(source_grant, source_grant, source_grant, source_grant),
+    Public, Public, Public,
+    ValueGrants { application: true, host: true, requester: true, destination: true },
+);
+let capture = Capture::new(
+    source, Mode::Optimized, authority,
+    &[Request { selector: "training.loss", summary: Summary::Scalar }],
+    Budget { scan_bytes: 0, copy_bytes: 8 },
+).unwrap();
+let (application, report) = capture.run_with(vec![2, 4], ToString::to_string);
+assert!(application.is_ok());
+assert_eq!(report.cost.copied_bytes, 8);
+```
+
+- Resolve exact `definition.binding` names against the source revision and
+  selected execution mode held by the capture. `build_id()` identifies this
+  plan. Parameters, result labels and generated names are not local bindings.
+  A missing or ambiguous name is a setup error indexed by request position.
+  A helper expanded for different operands can be ambiguous; a reused
+  expansion for the same operand is one selection.
+- Requests never add a use or rerun a computation. An authored binding in a
+  helper that was never expanded is `eliminated`. If the selected plan
+  substitutes a prefix for the full value, or a product has no single
+  runtime value, report `not_materialized`. On a checked failure, later
+  runtime selections remain `not_reached`. An unused expression in a
+  checked, eager body can still fail as it does without collection.
+- Source identity and presence must be public and permitted before
+  resolving names. A value and everything controlling its presence and
+  summary must be classified by the trusted host; only public values
+  with all four value grants are summarized. Otherwise resolved rows are
+  `withheld`, independent of what the run did. The report contains neither
+  source names nor application diagnostics.
+- Each invocation has a fresh byte budget for scanning and copying payloads.
+  A nonempty vector min/max charges the entire input buffer, plus both
+  returned scalars. A scalar charges its copied width; an empty vector reports
+  `empty`. If either charge would exceed the remaining budget, report
+  `budget_exceeded` without scanning or copying. Values are considered in
+  execution order, then request order for the same slot. At most 128 rows
+  are admitted. Copies in the caller, its output encoder and exports lie
+  outside this budget. Passive materialization is forbidden and the
+  materialization charge is always zero.
+
+This API returns a local report alongside the ordinary application result.
+It has no provider or sink handle and does not support linked packages,
+ordered effects, general array or device execution, or a diagnostic
+materialization mode. It does not modify `--trace-out` or its metadata-only
+artifact format. A caller must separately authorize any subsequent
+disclosure of a report.
+
 ## Measurement plan
 
 Compare an unchanged baseline, compiled-out build, enabled counters,
@@ -188,8 +255,7 @@ latencies(snapshot) ←
 The checked integer prototype's [trace query and `std.observe`
 projection](events.md#checking-a-local-json-trace) expose physical work
 and checked clause attempts, outcome classes and completeness. That
-projection does not yet include effect retries, invocation durations,
-release/shape groups, or cross-run queries.
+projection does not include effect retries or invocation durations.
 
 The retry fixture in [events](events.md) contributes one failed attempt;
 it gives no final logical failure count. Report counts and missingness
@@ -206,6 +272,86 @@ Separate incompatible clocks, units, targets and precision policies.
 Compare matched populations; benchmark the same inputs and force each
 eligible variant before attributing latency to a change. Never silently
 drop withheld groups or imply they have count zero.
+
+### Comparing release profiles
+
+```sh
+tessera trace compare baseline.json candidate.json
+```
+
+This command compares two private, owner-only JSON manifests supplied by
+a timing harness and prints a JSON report. It does not execute a program,
+measure durations, convert clocks, or read `run --trace-out` artifacts.
+By naming the files, the local caller authorizes the disclosed metadata
+on stdout. A hosted caller can use `observe::profile::Profile::read`
+and `Profile::compare`; the capture policy and public classification
+must cover the entire manifest, including names, IDs, timings and the
+data that controls their presence.
+
+Version 1 manifests contain:
+
+- `version: 1`, a `release` label, and an optional
+  `controlled_protocol` label described below.
+- `withheld_groups`: `{"kind":"known","count":0}` when no groups are
+  withheld, a positive count if disclosure permits it, or
+  `{"kind":"unknown"}`. This is independent of missing calls inside
+  disclosed groups. Omit a withheld group's identity and its calls.
+- `groups`: each has a `key` with `workload`, `target`, `shape`,
+  `precision`, `path`, `sampling` and `clock`. Include the machine and
+  concurrency configuration in `target` and distinguish fallback paths
+  from the primary path. Sampling is `{"kind":"census"}` or
+  `{"kind":"sampled","rule":"fixed-cohort-v1"}`; a rule identifies the
+  complete selection policy, including seed/phase when applicable.
+  The clock has `kind` (`host_monotonic`, `device` or `virtual`),
+  `domain` (a harness label for a compatible time base) and `unit`.
+  Labels match exactly; use different labels for incompatible clocks
+  even when both report the same unit. A virtual-clock quantile reports
+  virtual time in its declared units.
+- Each group also has `eligible_inventory_complete` and `calls`, with
+  one record for each disclosed eligible call, even if there is no
+  duration. `id` is an unsigned 64-bit integer local to the group; reuse
+  an ID across releases only for the same input and trial. Do not use
+  independent run-local trace sequence numbers. `timing` is
+  `{"kind":"complete","duration":12}` (unsigned 64-bit elapsed units)
+  or a `kind` of `unsampled`, `lost`, `incomplete`, `withheld`, or
+  `unknown`. Use `lost` for a known collection drop, `incomplete` when
+  the call lacks a valid end-to-end measurement, and `unknown` when its
+  missing timing cannot be classified. Mark the inventory incomplete if
+  eligible calls may be missing from the list or if their IDs cannot be
+  disclosed. Include the attempt/outcome selection in the workload
+  identity if it affects eligibility.
+
+See the [baseline](../../tests/fixtures/release-profiles/baseline.json)
+and [candidate](../../tests/fixtures/release-profiles/candidate.json)
+fixtures for inputs with sampling, loss and withholding. Copy the fixtures
+to private files (mode `0600`) before passing them to the command. Duplicate
+groups or IDs and undeclared fields are rejected. Each file is limited to
+16 MiB and each label to 128 bytes.
+
+The report lists the union of disclosed keys. A `null` side means no
+disclosed group at that key. Per-side quantiles describe available timings
+only; use `matched` for comparisons. That row pairs the eligible ID
+intersection at an identical key and calculates both sets of quantiles
+on exactly the same IDs with complete timings on both sides. Both the
+side and matched summaries give a `known_eligible` lower bound and a
+`complete` count. `eligible` is `null` when the inventory is incomplete.
+`missing` counts known eligible calls (or pairs) without a complete
+timing; the side summaries distinguish reasons. Absent groups and
+unknown totals do not become zero. Quantiles use nearest ranks without
+interpolation; `p99` requires at least 10,000 complete observations in
+the reported population, and all quantiles are `null` for no observations.
+
+Treat comparisons as descriptive. For attribution, run a controlled
+experiment with the same inputs and conditions, forcing each eligible
+variant. Put the same nonempty `controlled_protocol` identifier on both
+files to attest that they were produced by this paired experiment, and
+keep its protocol and raw timing data separately. Only profiles with
+matching attestations, known zero withheld groups, and identical complete,
+nonempty census populations in every disclosed group report
+`controlled_rerun_reported`; otherwise the report says
+`controlled_rerun_required`. The comparison cannot verify how the
+harness ran, whether omitted variants exist, or whether any observed
+difference is caused by the release.
 
 ## Authorized export
 

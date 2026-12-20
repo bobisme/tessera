@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "release": "A",
+  "withheld_groups": {"kind": "known", "count": 0},
+  "groups": [
+    {
+      "key": {
+        "workload": "matmul",
+        "target": "cpu-single",
+        "shape": "64x128",
+        "precision": "f32-strict",
+        "path": "fused",
+        "sampling": {"kind": "sampled", "rule": "fixed-cohort-v1"},
+        "clock": {"kind": "host_monotonic", "domain": "harness-v1", "unit": "ns"}
+      },
+      "eligible_inventory_complete": true,
+      "calls": [
+        {"id": 1, "timing": {"kind": "complete", "duration": 10}},
+        {"id": 2, "timing": {"kind": "complete", "duration": 20}},
+        {"id": 3, "timing": {"kind": "complete", "duration": 1000}},
+        {"id": 4, "timing": {"kind": "unsampled"}},
+        {"id": 5, "timing": {"kind": "lost"}},
+        {"id": 6, "timing": {"kind": "complete", "duration": 900}},
+        {"id": 7, "timing": {"kind": "complete", "duration": 800}}
+      ]
+    }
+  ]
+}

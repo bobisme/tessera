@@ -78,7 +78,9 @@ or call in a capture request, for example mapping the loss binding to
 `training.loss`. Bind the selector against a specific build. Report an
 ambiguous or missing selector before launch. No new `observe` keyword.
 Do not insert a use into the application graph or require a user to
-maintain logging statements.
+maintain logging statements. The [checked integer binding summary API](collection.md#passive-binding-summaries)
+implements this for authored local bindings and budgeted scalar/vector
+summaries.
 
 | Case | Decision |
 |---|---|

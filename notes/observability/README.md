@@ -121,6 +121,11 @@ program, supply a separate readable copy through a file provider and grant
 that exact key at each application authority. `std.fs.readText` remains an
 `fs.read` effect. No application can read the collector through its output grant.
 
+For an explicitly public local binding, see the
+[passive binding summary API](collection.md#passive-binding-summaries).
+It uses separate value grants and reports unavailable summaries through
+the Rust interface.
+
 ```rust
 use tessera::observe::{CapturePolicy, Classification, Grant, Mode, events};
 

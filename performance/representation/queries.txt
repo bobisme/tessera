@@ -1,0 +1,8 @@
+8
+4 -2 4 0 4 -2 7 1
+tail 0 6 1 4
+tail 0 6 3 3
+contrast 0 6 2 8 0 4
+contrast 1 1 3 6 -2 0
+contrast 1 3 2 8 4 7
+contrast 0 2 3 7 8 10

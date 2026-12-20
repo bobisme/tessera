@@ -4,13 +4,13 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroUsize},
 };
 
 use crate::{
     ExecutionFailure, FailureClass,
     modules::{
-        Capability, EffectBindings, EffectGrants, EffectProvider, Linked, OrderedPlan,
+        Capability, EffectBindings, EffectGrants, EffectProvider, IoError, Linked, OrderedPlan,
         ProviderError, VirtualProvider,
     },
     random::{Distribution, Key, RandomError, SimulationStreams},
@@ -103,6 +103,85 @@ pub enum ChoiceStream {
     Application,
 }
 
+/// Stable identity used by a fault selector. Today only the root task runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TaskId(pub u64);
+
+impl TaskId {
+    pub const ROOT: Self = Self(0);
+}
+
+/// A dispatched operation together with its exact modeled resource keys.
+/// Payloads such as contents, printed text and seed values are not recorded.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Operation {
+    ReadText(String),
+    WriteText(String),
+    Rename { source: String, destination: String },
+    Stdout,
+    SystemSeed,
+}
+
+/// Override one admitted I/O request with an expected operation error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FaultRule {
+    pub task: TaskId,
+    pub operation: Operation,
+    /// One-based among requests for this operation and task since arming.
+    pub occurrence: NonZeroUsize,
+    pub error: IoError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationOutcome {
+    Ok,
+    IoError(IoError),
+    RandomError(RandomError),
+    Aborted(FailureClass),
+}
+
+/// A completed operation boundary, retained even if an invariant then fails.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transition {
+    /// One-based event number. Non-effect events can leave gaps in the log.
+    pub event: usize,
+    pub tick: u64,
+    pub task: TaskId,
+    pub operation: Operation,
+    pub outcome: OperationOutcome,
+    /// Present only if a scripted fault fired at this occurrence.
+    pub fault: Option<NonZeroUsize>,
+}
+
+#[derive(Default)]
+struct FaultSchedule {
+    seen: usize,
+    rules: BTreeMap<NonZeroUsize, IoError>,
+}
+
+type InvariantCheck = Box<dyn Fn(&World, &Transition) -> Result<(), String> + Send + Sync>;
+
+struct Invariant {
+    name: String,
+    check: InvariantCheck,
+}
+
+struct Violation {
+    name: String,
+    event: usize,
+    detail: String,
+}
+
+impl Violation {
+    fn failure(&self) -> ExecutionFailure {
+        ExecutionFailure::new(
+            FailureClass::Postcondition,
+            "simulation.invariant",
+            format!("{} at event {}: {}", self.name, self.event, self.detail),
+        )
+    }
+}
+
 /// Owns all state for one simulated run. The harness controls when timers
 /// may advance; the interpreter currently executes a synchronous entry.
 pub struct World {
@@ -119,6 +198,10 @@ pub struct World {
     fuel: usize,
     events: usize,
     limit: Option<Limit>,
+    faults: BTreeMap<(TaskId, Operation), FaultSchedule>,
+    transitions: Vec<Transition>,
+    invariants: Vec<Invariant>,
+    violation: Option<Violation>,
 }
 
 impl World {
@@ -147,7 +230,60 @@ impl World {
             fuel: 0,
             events: 0,
             limit: None,
+            faults: BTreeMap::new(),
+            transitions: Vec::new(),
+            invariants: Vec::new(),
+            violation: None,
         }
+    }
+
+    /// Replace the active script and start occurrence counts at zero. Call
+    /// after setup; prior requests cannot satisfy the new script. A rejected
+    /// script leaves the active script and its counters intact.
+    pub fn arm_faults(&mut self, rules: impl IntoIterator<Item = FaultRule>) -> Outcome<()> {
+        self.check_running()?;
+        let invalid = |message| {
+            ExecutionFailure::new(FailureClass::Precondition, "simulation.fault", message)
+        };
+        let mut faults = BTreeMap::<_, FaultSchedule>::new();
+        for rule in rules {
+            match (&rule.operation, rule.error) {
+                (Operation::ReadText(_) | Operation::Rename { .. }, IoError::NotFound)
+                | (
+                    Operation::ReadText(_)
+                    | Operation::WriteText(_)
+                    | Operation::Rename { .. }
+                    | Operation::Stdout,
+                    IoError::Unavailable,
+                ) => {}
+                _ => return Err(invalid("unsupported fault for the modeled operation").into()),
+            }
+            let schedule = faults.entry((rule.task, rule.operation)).or_default();
+            if schedule.rules.insert(rule.occurrence, rule.error).is_some() {
+                return Err(invalid("duplicate fault selector").into());
+            }
+        }
+        self.faults = faults;
+        Ok(())
+    }
+
+    /// Check committed state after each dispatched effect, including modeled
+    /// errors, in registration order. Checks should depend only on modeled
+    /// data. The first violation halts the world without rolling back effects.
+    pub fn register_invariant(
+        &mut self,
+        name: impl Into<String>,
+        check: impl Fn(&World, &Transition) -> Result<(), String> + Send + Sync + 'static,
+    ) {
+        self.invariants.push(Invariant {
+            name: name.into(),
+            check: Box::new(check),
+        });
+    }
+
+    /// Dispatched effects in commit order, including modeled errors.
+    pub fn transitions(&self) -> &[Transition] {
+        &self.transitions
     }
 
     pub fn run(
@@ -159,13 +295,13 @@ impl World {
         package: &EffectGrants,
         delegated: &EffectGrants,
     ) -> Outcome<(String, Vec<String>)> {
-        self.check_limit()?;
-        let mut provider = WorldProvider(self);
+        self.check_running()?;
+        let mut provider = WorldProvider(self, TaskId::ROOT);
         let mut bindings = EffectBindings::new(&mut provider, operator, package, delegated);
         let result = plan.run_entry(raw, inspect, &mut bindings);
         // The typed limit came from this world, not from an application's
         // independent ResourceLimit failure or its returned I/O error.
-        self.check_limit()?;
+        self.check_running()?;
         result.map_err(Stop::Failed)
     }
 
@@ -177,10 +313,10 @@ impl World {
         package: &EffectGrants,
         delegated: &EffectGrants,
     ) -> Outcome<Result<Key, RandomError>> {
-        self.check_limit()?;
-        let mut provider = WorldProvider(self);
+        self.check_running()?;
+        let mut provider = WorldProvider(self, TaskId::ROOT);
         let result = EffectBindings::new(&mut provider, operator, package, delegated).system_seed();
-        self.check_limit()?;
+        self.check_running()?;
         result.map_err(Stop::Failed)
     }
 
@@ -225,7 +361,7 @@ impl World {
     }
 
     pub fn schedule_timer(&mut self, source: u64, delay_ns: i64) -> Outcome<Timer> {
-        self.check_limit()?;
+        self.check_running()?;
         let invalid = |message| ExecutionFailure::new(FailureClass::Precondition, "timer", message);
         let delay = u64::try_from(delay_ns).map_err(|_| invalid("negative timer delay"))?;
         let tick = self
@@ -250,7 +386,7 @@ impl World {
     /// When no work is runnable, jump to the next pending tick and admit
     /// its entire timer batch in stable order. Budget rejection is atomic.
     pub fn advance_to_next_timer(&mut self) -> Outcome<Vec<Timer>> {
-        self.check_limit()?;
+        self.check_running()?;
         let Some(first) = self.timers.first() else {
             return Ok(Vec::new());
         };
@@ -297,7 +433,10 @@ impl World {
         choose(&self.streams.diagnostics, index, alternatives)
     }
 
-    fn check_limit(&self) -> Outcome<()> {
+    fn check_running(&self) -> Outcome<()> {
+        if let Some(violation) = &self.violation {
+            return Err(violation.failure().into());
+        }
         self.limit
             .map_or(Ok(()), |limit| Err(Stop::Inconclusive(limit)))
     }
@@ -308,7 +447,7 @@ impl World {
     }
 
     fn charge_events(&mut self, count: usize) -> Outcome<()> {
-        self.check_limit()?;
+        self.check_running()?;
         if count > self.budgets.events - self.events {
             return Err(self.exhaust(Limit::Events {
                 permitted: self.budgets.events,
@@ -319,13 +458,44 @@ impl World {
     }
 
     fn charge_fuel(&mut self) -> Outcome<()> {
-        self.check_limit()?;
+        self.check_running()?;
         if self.fuel == self.budgets.fuel {
             return Err(self.exhaust(Limit::Fuel {
                 permitted: self.budgets.fuel,
             }));
         }
         self.fuel += 1;
+        Ok(())
+    }
+
+    fn record_operation(
+        &mut self,
+        task: TaskId,
+        operation: Operation,
+        outcome: OperationOutcome,
+        fault: Option<NonZeroUsize>,
+    ) -> Result<(), ExecutionFailure> {
+        self.transitions.push(Transition {
+            event: self.events,
+            tick: self.tick,
+            task,
+            operation,
+            outcome,
+            fault,
+        });
+        let transition = self.transitions.last().expect("just recorded an operation");
+        for invariant in &self.invariants {
+            if let Err(detail) = (invariant.check)(self, transition) {
+                let violation = Violation {
+                    name: invariant.name.clone(),
+                    event: transition.event,
+                    detail,
+                };
+                let failure = violation.failure();
+                self.violation = Some(violation);
+                return Err(failure);
+            }
+        }
         Ok(())
     }
 }
@@ -344,7 +514,43 @@ fn choose(key: &Key, index: u64, alternatives: NonZeroU32) -> Outcome<u32> {
 }
 
 /// Dispatch is closed over the world's models. There is no fallback provider.
-struct WorldProvider<'a>(&'a mut World);
+struct WorldProvider<'a>(&'a mut World, TaskId);
+
+impl WorldProvider<'_> {
+    fn dispatch_io<T>(
+        &mut self,
+        operation: Operation,
+        apply: impl FnOnce(&mut VirtualProvider) -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError> {
+        let Self(world, task) = self;
+        world.charge_events(1).map_err(interpreter_stop)?;
+        let key = (*task, operation);
+        let fault = world.faults.get_mut(&key).and_then(|schedule| {
+            schedule.seen += 1;
+            let occurrence = NonZeroUsize::new(schedule.seen).expect("admitted occurrence");
+            schedule
+                .rules
+                .remove(&occurrence)
+                .map(|error| (occurrence, error))
+        });
+        let result = match fault {
+            Some((_, error)) => Err(error.into()),
+            None => apply(&mut world.virtual_provider),
+        };
+        let outcome = match &result {
+            Ok(_) => OperationOutcome::Ok,
+            Err(ProviderError::Modeled(error)) => OperationOutcome::IoError(*error),
+            Err(ProviderError::Abort(error)) => OperationOutcome::Aborted(error.class),
+        };
+        world.record_operation(
+            key.0,
+            key.1,
+            outcome,
+            fault.map(|(occurrence, _)| occurrence),
+        )?;
+        result
+    }
+}
 
 fn interpreter_stop(stop: Stop) -> ExecutionFailure {
     match stop {
@@ -379,26 +585,40 @@ impl EffectProvider for WorldProvider<'_> {
 
     fn system_seed(&mut self) -> Result<Result<u64, RandomError>, ExecutionFailure> {
         self.0.charge_events(1).map_err(interpreter_stop)?;
-        self.0.virtual_provider.system_seed()
+        let result = self.0.virtual_provider.system_seed();
+        let outcome = match &result {
+            Ok(Ok(_)) => OperationOutcome::Ok,
+            Ok(Err(error)) => OperationOutcome::RandomError(*error),
+            Err(error) => OperationOutcome::Aborted(error.class),
+        };
+        self.0
+            .record_operation(self.1, Operation::SystemSeed, outcome, None)?;
+        result
     }
 
     fn read_text(&mut self, path: &str) -> Result<String, ProviderError> {
-        self.0.charge_events(1).map_err(interpreter_stop)?;
-        self.0.virtual_provider.read_text(path)
+        self.dispatch_io(Operation::ReadText(path.into()), |provider| {
+            provider.read_text(path)
+        })
     }
 
     fn write_text(&mut self, path: &str, text: &str) -> Result<(), ProviderError> {
-        self.0.charge_events(1).map_err(interpreter_stop)?;
-        self.0.virtual_provider.write_text(path, text)
+        self.dispatch_io(Operation::WriteText(path.into()), |provider| {
+            provider.write_text(path, text)
+        })
     }
 
     fn print(&mut self, text: &str) -> Result<(), ProviderError> {
-        self.0.charge_events(1).map_err(interpreter_stop)?;
-        self.0.virtual_provider.print(text)
+        self.dispatch_io(Operation::Stdout, |provider| provider.print(text))
     }
 
     fn rename(&mut self, source: &str, destination: &str) -> Result<(), ProviderError> {
-        self.0.charge_events(1).map_err(interpreter_stop)?;
-        self.0.virtual_provider.rename(source, destination)
+        self.dispatch_io(
+            Operation::Rename {
+                source: source.into(),
+                destination: destination.into(),
+            },
+            |provider| provider.rename(source, destination),
+        )
     }
 }

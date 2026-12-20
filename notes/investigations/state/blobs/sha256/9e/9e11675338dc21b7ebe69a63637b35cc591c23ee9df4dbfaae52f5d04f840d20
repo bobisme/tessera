@@ -1,0 +1,15 @@
+{
+  "schema_version": "inv.ingest.v1",
+  "command_id": "bn-2f2h-holdout-2-single.tsv",
+  "actor": "agent:tessera-i5b",
+  "case_id": "case-1d7",
+  "source": {
+    "title": "holdout-2-single.tsv",
+    "producer": "Tessera representation trial"
+  },
+  "extract_text": true,
+  "content": {
+    "kind": "stdin",
+    "name": "holdout-2-single.tsv"
+  }
+}

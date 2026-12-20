@@ -1354,30 +1354,37 @@ impl Plan {
             }
         }
         .map_err(|e| {
-            let class = match step.op {
-                ScalarOp::Unary(Unary::Assert) => FailureClass::Diagnostic,
-                ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
-                ScalarOp::Text(TextOp::ErrorOffset, _) => FailureClass::Precondition,
-                ScalarOp::Collection(_)
-                | ScalarOp::Ascribe(_)
-                | ScalarOp::Text(
-                    TextOp::Stack
-                    | TextOp::Filter
-                    | TextOp::EqualEach
-                    | TextOp::SortBy
-                    | TextOp::Table(tables::TableOp::MapGet | tables::TableOp::MapInsert),
-                    _,
-                ) => FailureClass::Precondition,
-                ScalarOp::Binary(op, _) if op.is_order() => FailureClass::Precondition,
-                _ => FailureClass::Arithmetic,
-            };
-            let mut failure = ExecutionFailure::new(class, step.op.name(), e);
+            let mut failure = ExecutionFailure::new(step.op.failure_class(), step.op.name(), e);
             failure.declaration = step.origin.clone().map(Box::new);
             failure.call = step.call.clone().map(Box::new);
             failure
         })
     }
+}
 
+impl ScalarOp {
+    fn failure_class(&self) -> FailureClass {
+        match self {
+            ScalarOp::Unary(Unary::Assert) => FailureClass::Diagnostic,
+            ScalarOp::Text(op, _) if op.bounds() => FailureClass::Bounds,
+            ScalarOp::Text(TextOp::ErrorOffset, _) => FailureClass::Precondition,
+            ScalarOp::Collection(_)
+            | ScalarOp::Ascribe(_)
+            | ScalarOp::Text(
+                TextOp::Stack
+                | TextOp::Filter
+                | TextOp::EqualEach
+                | TextOp::SortBy
+                | TextOp::Table(tables::TableOp::MapGet | tables::TableOp::MapInsert),
+                _,
+            ) => FailureClass::Precondition,
+            ScalarOp::Binary(op, _) if op.is_order() => FailureClass::Precondition,
+            _ => FailureClass::Arithmetic,
+        }
+    }
+}
+
+impl Plan {
     pub(super) fn run(
         &self,
         raw: &str,
@@ -1558,12 +1565,14 @@ impl Plan {
             .collect()
     }
 
-    fn rust_steps(&self, range: Range<usize>, code: &mut String) {
+    fn rust_steps(&self, range: Range<usize>, code: &mut String, sites: &super::native::Sites<'_>) {
         for i in self.block_steps(range) {
             let step = &self.steps[i];
             let src = step.src;
             let line = step.line;
             let kind = &self.slots[i + 1];
+            let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
+            let class = step.op.failure_class();
             write!(code, "let v{} = ", i + 1).unwrap();
             if let Some(value) = self.folds.value(i + 1) {
                 writeln!(code, "Scalar::{value:?};").unwrap();
@@ -1574,23 +1583,23 @@ impl Plan {
                 ScalarOp::Constant(Scalar::F32(x), _) => write!(code, "Scalar::F32({x:?}f32)").unwrap(),
                 ScalarOp::Constant(x, _) => write!(code, "Scalar::{x:?}").unwrap(),
                 ScalarOp::Unary(op) => write!(
-                    code, "Unary::{op:?}.apply(v{src}.clone()).map_err(|e| format!(\"line {line}: {{e}}\"))?"
+                    code, "Unary::{op:?}.apply(v{src}.clone()).map_err(|e| {site}.fail(FailureClass::{class:?}, format!(\"line {line}: {{e}}\")))?"
                 ).unwrap(),
                 ScalarOp::Binary(op, rhs) => write!(
-                    code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), Kind::{kind:?}, |x| warnings.push(warn({line}, x))).map_err(|e| format!(\"line {line}: {{e}}\"))?"
+                    code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), Kind::{kind:?}, |x| warnings.push(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, format!(\"line {line}: {{e}}\")))?"
                 ).unwrap(),
                 ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Collection(_) | ScalarOp::Product(..) | ScalarOp::Field(_)
                 | ScalarOp::Construct(..) | ScalarOp::Ascribe(_) => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], .. } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
-                    self.rust_steps(yes.steps.clone(), code);
+                    self.rust_steps(yes.steps.clone(), code, sites);
                     writeln!(code, "v{}.clone()\n}} else {{", yes.result).unwrap();
-                    self.rust_steps(no.steps.clone(), code);
+                    self.rust_steps(no.steps.clone(), code, sites);
                     write!(code, "v{}.clone()\n}}", no.result).unwrap();
                 }
                 ScalarOp::Logical { rhs, and } => {
                     writeln!(code, "if v{src}.boolean() == {and} {{").unwrap();
-                    self.rust_steps(rhs.steps.clone(), code);
+                    self.rust_steps(rhs.steps.clone(), code, sites);
                     write!(code, "v{}.clone()\n}} else {{ v{src}.clone() }}", rhs.result).unwrap();
                 }
                 ScalarOp::Chain(links) => {
@@ -1598,7 +1607,7 @@ impl Plan {
                     let mut previous = src;
                     for link in links {
                         writeln!(code, "if !v{previous}.boolean() {{ break 'chain{i} Scalar::Bool(false); }}").unwrap();
-                        self.rust_steps(link.steps.clone(), code);
+                        self.rust_steps(link.steps.clone(), code, sites);
                         previous = link.result;
                     }
                     write!(code, "v{previous}.clone()\n}}").unwrap();
@@ -1608,7 +1617,7 @@ impl Plan {
         }
     }
 
-    pub(super) fn rust(&self) -> Result<String, String> {
+    pub(super) fn rust(&self, sites: &super::native::Sites<'_>) -> Result<String, String> {
         if self
             .steps
             .iter()
@@ -1623,20 +1632,27 @@ impl Plan {
                 "text, collection and nominal values require the CPU interpreter; native kernels are unavailable".into(),
             );
         }
-        let mut code = String::from(
-            "#![allow(dead_code, unused_imports, unused_mut, unused_variables)]\nmod table_storage {\n",
-        );
+        let mut code =
+            String::from("#![allow(dead_code, unused_imports, unused_mut, unused_variables)]\n");
+        super::native::runtime(&mut code);
+        let site = sites.site("input", self.signature.clone(), None);
+        writeln!(
+            code,
+            "const INPUT_SITE: Site = {site};\nmod table_storage {{"
+        )
+        .unwrap();
         code.push_str(include_str!("scalars/table_storage.rs"));
         code.push_str("\n}\nmod scalar {\n");
         code.push_str(include_str!("scalars/runtime.rs"));
+        code.push_str("\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n");
         code.push_str(
-            "\npub fn kernel_with_warnings(raw: &str) -> Result<(String, Vec<String>), String> {\n",
+            "\npub fn run(raw: &str) -> Result<(String, Vec<String>), NativeFailure> {\n",
         );
         code.push_str("let words = raw.split_whitespace().collect::<Vec<_>>();\n");
         let n = self.inputs.len();
-        writeln!(code, "if words.len() != {n} {{ return Err(format!(\"expected {n} scalar arguments, got {{}}\", words.len())); }}").unwrap();
+        writeln!(code, "if words.len() != {n} {{ return Err(INPUT_SITE.fail(FailureClass::Precondition, format!(\"expected {n} scalar arguments, got {{}}\", words.len()))); }}").unwrap();
         for (i, kind) in self.inputs.iter().enumerate() {
-            writeln!(code, "let arg{i} = input(Kind::{kind:?}, words[{i}]).map_err(|e| format!(\"argument {}: {{e}}\"))?;", i + 1).unwrap();
+            writeln!(code, "let arg{i} = input(Kind::{kind:?}, words[{i}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, format!(\"argument {}: {{e}}\")))?;", i + 1).unwrap();
         }
         if self.inputs.is_empty() {
             code.push_str("let v0 = Scalar::Unit;\n");
@@ -1644,7 +1660,7 @@ impl Plan {
             code.push_str("let v0 = arg0.clone();\n");
         }
         code.push_str("let mut warnings = Vec::new();\n");
-        self.rust_steps(0..self.steps.len(), &mut code);
+        self.rust_steps(0..self.steps.len(), &mut code, sites);
         let fields = crate::products::render_outputs(
             &self.outputs,
             self.structured.then_some(&self.result_layout),
@@ -1653,21 +1669,23 @@ impl Plan {
         writeln!(code, "Ok((format!({:?}), warnings))\n}}\n}}", fields).unwrap();
         code.push_str(
             r#"
-pub use scalar::kernel_with_warnings;
+pub fn kernel_with_warnings(raw: &str) -> Result<(String, Vec<String>), String> {
+    scalar::run(raw).map_err(|e| e.to_string())
+}
 pub fn kernel(raw: &str) -> Option<String> {
     kernel_with_warnings(raw).ok().map(|(output, _)| output)
 }
-fn main() -> Result<(), String> {
-    if std::env::args_os().len() != 1 {
-        return Err("scalar kernels take arguments from stdin".into());
-    }
-    let raw = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
-    let (output, warnings) = kernel_with_warnings(&raw)?;
-    for warning in warnings {
-        eprintln!("warning: {warning}");
-    }
-    println!("{output}");
-    Ok(())
+fn main() -> std::process::ExitCode {
+    native_main(|args| {
+        if !args.is_empty() {
+            return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "scalar kernels take arguments from stdin"));
+        }
+        let (output, warnings) = scalar::run(&native_stdin()?)?;
+        for warning in warnings {
+            eprintln!("warning: {warning}");
+        }
+        Ok(output)
+    })
 }
 "#,
         );

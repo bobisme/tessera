@@ -33,7 +33,7 @@ struct ModuleEntry {
 impl RevisionView {
     fn parse(source: &str) -> Result<Self, String> {
         if !modules::has_interface(source) {
-            let graph = crate::parse_graph(source, None, true)?;
+            let graph = crate::parse_graph(source, None, Some(Default::default()))?;
             let dictionary = Dictionary::for_revision(&graph, source)?;
             return Ok(Self {
                 graph,
@@ -75,7 +75,7 @@ impl RevisionView {
         } else {
             project.link_entry(None, false)?
         };
-        let graph = crate::parse_graph(&linked.source, None, true)
+        let graph = crate::parse_graph(&linked.source, None, Some(Default::default()))
             .map_err(|error| linked.diagnostic(error))?;
         let dictionary = Dictionary::for_linked_revision(&graph, source, entry, &linked)?;
         let holes = graph

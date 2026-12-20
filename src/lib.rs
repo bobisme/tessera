@@ -45,13 +45,13 @@ pub fn parse(source: &str) -> Result<Graph, String> {
 }
 
 fn parse_calls(source: &str, calls: Option<&mut Vec<parser::ModuleCall>>) -> Result<Graph, String> {
-    parse_graph(source, calls, false)
+    parse_graph(source, calls, None)
 }
 
 fn parse_graph(
     source: &str,
     calls: Option<&mut Vec<parser::ModuleCall>>,
-    observe: bool,
+    origins: Option<observe::Origins>,
 ) -> Result<Graph, String> {
     let source = &source::strip(&modules::production_source(source))?;
     // General indexed programs still belong to the composite frontend.
@@ -65,7 +65,7 @@ fn parse_graph(
         return Err("indexed operations require a composite plan or scalar report".into());
     }
     if let Some(normalized) = inference::spec::equations(source)? {
-        let mut graph = parser::lower_integer(&normalized, calls, observe)?;
+        let mut graph = parser::lower_integer(&normalized, calls, origins)?;
         graph.report_goals()?;
         // Keep diagnostics and re-emitted candidates in the author's notation.
         for (clause, (i, line)) in graph.contracts.iter_mut().zip(
@@ -83,7 +83,7 @@ fn parse_graph(
         }
         Ok(graph)
     } else {
-        parser::lower_integer(source, calls, observe)
+        parser::lower_integer(source, calls, origins)
     }
 }
 
@@ -535,7 +535,9 @@ impl Graph {
             call_span: self.call_span.clone(),
             helper_depth: 0,
         });
-        if let Some(origins) = &mut self.observation_origins {
+        if let Some(origins) = &mut self.observation_origins
+            && !origins.bindings_only
+        {
             origins.slots.push(origins.parent);
         }
         Ok(self.nodes.len())
@@ -556,7 +558,7 @@ impl Graph {
         input: Vec<i64>,
         optimize: bool,
     ) -> Result<Vec<Value>, ExecutionFailure> {
-        self.execute_observed::<false>(input, optimize, |_, _| {})
+        self.execute_observed::<false, false>(input, optimize, |_, _| {}, |_, _| {})
     }
 
     fn execute_recording(
@@ -565,15 +567,25 @@ impl Graph {
         optimize: bool,
         record: impl FnMut(usize, observe::Progress),
     ) -> Result<Vec<Value>, ExecutionFailure> {
-        self.execute_observed::<true>(input, optimize, record)
+        self.execute_observed::<true, false>(input, optimize, record, |_, _| {})
+    }
+
+    fn execute_with_values(
+        &self,
+        input: Vec<i64>,
+        optimize: bool,
+        visit: impl FnMut(usize, Option<&Value>),
+    ) -> Result<Vec<Value>, ExecutionFailure> {
+        self.execute_observed::<false, true>(input, optimize, |_, _| {}, visit)
     }
 
     // Work 0 represents admission as a whole and never denotes a node.
-    fn execute_observed<const OBSERVE: bool>(
+    fn execute_observed<const OBSERVE: bool, const VALUES: bool>(
         &self,
         input: Vec<i64>,
         optimize: bool,
         mut record: impl FnMut(usize, observe::Progress),
+        visit: impl FnMut(usize, Option<&Value>),
     ) -> Result<Vec<Value>, ExecutionFailure> {
         use observe::Progress::*;
         if OBSERVE {
@@ -590,7 +602,7 @@ impl Graph {
         if OBSERVE {
             record(0, BodyEnter);
         }
-        let body = self.body_recording::<OBSERVE>(input, optimize, &mut record);
+        let body = self.body_recording::<OBSERVE, VALUES>(input, optimize, &mut record, visit);
         if OBSERVE {
             record(
                 0,
@@ -626,17 +638,21 @@ impl Graph {
         input: Vec<i64>,
         optimize: bool,
     ) -> Result<Vec<Value>, ExecutionFailure> {
-        self.body_recording::<false>(input, optimize, |_, _| {})
+        self.body_recording::<false, false>(input, optimize, |_, _| {}, |_, _| {})
     }
 
-    fn body_recording<const OBSERVE: bool>(
+    fn body_recording<const OBSERVE: bool, const VALUES: bool>(
         &self,
         input: Vec<i64>,
         optimize: bool,
         mut record: impl FnMut(usize, observe::Progress),
+        mut visit: impl FnMut(usize, Option<&Value>),
     ) -> Result<Vec<Value>, ExecutionFailure> {
         let choices = optimize.then(|| self.prefix_choices());
         let mut values = vec![Value::Vector(input)];
+        if VALUES {
+            visit(0, Some(&values[0]));
+        }
         for (i, node) in self.nodes.iter().enumerate() {
             let choice = choices.as_ref().and_then(|all| all[i]);
             let optimized = choice.is_some() || (optimize && node.optimized_work().is_some());
@@ -665,7 +681,13 @@ impl Graph {
                     observe::Progress::Finished(result.as_ref().err().map(|failure| failure.class)),
                 );
             }
-            values.push(result?);
+            let value = result?;
+            if VALUES {
+                // A selected prefix producer holds a substitute for its
+                // consumer; it is not the value of the authored binding.
+                visit(i + 1, choice.is_none().then_some(&value));
+            }
+            values.push(value);
         }
         Ok(values)
     }

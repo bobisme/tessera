@@ -1,0 +1,97 @@
+arm	min_ns	median_ns	max_ns
+# tail-cold n=32768 q=1 window_visits=422 workers=1 guard=direct bits=10 index_bytes=62040 index_buffers=21
+simple	1546	1565	1592
+tuned	893	897	945
+guarded	895	901	965
+validate	1	1	1
+range_guard	1144	1219	1237
+forced	965652	968281	976132
+pack	1533	1570	1603
+resident	109	109	111
+build	968729	970175	980961
+# tail-few n=32768 q=16 window_visits=107299 workers=1 guard=direct bits=10 index_bytes=62040 index_buffers=21
+simple	682145	683798	688911
+tuned	164938	165215	165790
+guarded	165089	165735	166508
+validate	11	11	12
+range_guard	1207	1219	1235
+forced	970664	983067	994044
+pack	1550	1555	1563
+resident	1578	1598	1616
+build	960714	964536	969838
+# tail-medium n=32768 q=96 window_visits=702665 workers=1 guard=direct bits=10 index_bytes=62040 index_buffers=21
+simple	4476279	4493635	4508568
+tuned	1039133	1044279	1050950
+guarded	1033474	1037319	1043388
+validate	60	60	61
+range_guard	1195	1214	1225
+forced	975857	997740	1004430
+pack	1563	1569	1574
+resident	10499	10572	10631
+build	940777	947374	961114
+# tail-many n=32768 q=384 window_visits=3034113 workers=1 guard=index bits=10 index_bytes=62040 index_buffers=21
+simple	19303770	19339103	19385442
+tuned	4325562	4330010	4599415
+guarded	1043209	1054085	1068536
+validate	212	213	220
+range_guard	1186	1190	1234
+forced	1040735	1045432	1056198
+pack	1557	1563	1573
+resident	44108	44443	44669
+build	940530	949297	960080
+# tail-short n=32768 q=384 window_visits=18369 workers=1 guard=direct bits=10 index_bytes=62040 index_buffers=21
+simple	61793	62398	64011
+tuned	57688	59464	61035
+guarded	53163	53254	58361
+validate	216	221	226
+range_guard	1212	1230	1235
+forced	1038351	1054094	1071771
+pack	1555	1567	1600
+resident	43773	44218	45919
+build	948165	956040	962099
+# contrast-few n=65536 q=24 window_visits=764630 workers=1 guard=direct bits=12 index_bytes=148176 index_buffers=25
+simple	34995	35088	35351
+tuned	28378	28434	28482
+guarded	28271	28322	28512
+validate	22	22	23
+range_guard	1916	1939	1986
+forced	2320839	2332086	2391535
+pack	2596	2616	2672
+resident	1695	1717	1736
+build	2313158	2322432	2340849
+# contrast-medium n=65536 q=256 window_visits=8386727 workers=1 guard=index bits=12 index_bytes=148176 index_buffers=25
+simple	382969	384219	385215
+tuned	327200	327879	328622
+guarded	2354460	2373938	2390995
+validate	237	238	240
+range_guard	1929	1965	2086
+forced	2368420	2375932	2434439
+pack	2606	2620	2669
+resident	24018	24652	26280
+build	2327820	2330693	2347780
+# contrast-many n=65536 q=2048 window_visits=67769289 workers=1 guard=index bits=12 index_bytes=148176 index_buffers=25
+simple	3094513	3109004	3206581
+tuned	2676785	2682934	2697705
+guarded	2544275	2556142	2592758
+validate	1836	1841	1845
+range_guard	1930	1946	1982
+forced	2540019	2555592	2590765
+pack	2588	2609	2634
+resident	204258	209829	212714
+build	2359427	2376954	2394439
+# contrast-small-domain n=65536 q=256 window_visits=8386727 workers=1 guard=index bits=4 index_bytes=49392 index_buffers=9
+simple	358266	373900	487484
+tuned	305711	308602	346394
+guarded	636677	660897	685443
+validate	212	219	227
+range_guard	1840	2012	2304
+forced	636730	654063	665550
+pack	2468	2543	3019
+resident	5426	5751	6929
+build	621902	629504	634829
+# contrast-outlier n=65536 q=256 window_visits=8386727 workers=1 guard=direct bits=0 index_bytes=0 index_buffers=0
+simple	354470	361143	362539
+tuned	303876	307892	309236
+guarded	306305	309570	311064
+validate	226	227	229
+range_guard	1856	1867	1894

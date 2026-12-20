@@ -521,6 +521,7 @@ pub main(w,x,y) : Matrix F32 3 2 × Vec F32 q × Vec F32 2 → ⟨a: Matrix F32 
     );
     let output = cli(root, &["run", "app.tes", "--json"], bad);
     let failure: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(failure["class"], "bounds");
     assert_eq!(failure["operation"], "array_call_shape");
     assert_eq!(failure["declaration"]["line"], 1);
     assert_eq!(failure["call"]["line"], 4);
@@ -532,8 +533,9 @@ pub main(w,x,y) : Matrix F32 3 2 × Vec F32 q × Vec F32 2 → ⟨a: Matrix F32 
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let output = {
+    let run_kernel = |args: &[&str]| {
         let mut kernel = Command::new(root.join("kernel"))
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -547,6 +549,28 @@ pub main(w,x,y) : Matrix F32 3 2 × Vec F32 q × Vec F32 2 → ⟨a: Matrix F32 
             .unwrap();
         kernel.wait_with_output().unwrap()
     };
+    let output = run_kernel(&[]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("3 conflicts with 2"));
+
+    let output = run_kernel(&["--json"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let generated: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    for key in [
+        "class",
+        "operation",
+        "counts",
+        "declaration",
+        "call",
+        "related",
+    ] {
+        assert_eq!(generated[key], failure[key], "{key}");
+    }
+    assert!(
+        generated["message"]
+            .as_str()
+            .unwrap()
+            .contains("3 conflicts with 2")
+    );
 }

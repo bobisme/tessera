@@ -13,7 +13,15 @@ use tessera::{
     testing::{MutationStatus, Report, Status},
 };
 
-pub const USAGE: &str = "tessera test [--list] [PATH] [--json] [--seed N]\n       tessera test --integration [PATH] [--json] (--list | --grants FILE)\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]\n       tessera test --spec [PATH] [--only NAME] [--json]\n       tessera test --mutate [PATH] [--json]\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]";
+pub const USAGE: &str = concat!(
+    "tessera test [--list] [PATH] [--json] [--seed N]",
+    "\n       tessera test --integration [PATH] [--json] (--list | --grants FILE)",
+    "\n       tessera test --ci [PATH] [--json] [--seed N] [--prove | --require-proof REPORT.json]",
+    "\n       tessera test --spec [PATH] [--only NAME] [--json]",
+    "\n       tessera test --mutate [PATH] [--json]",
+    "\n       tessera test --roundtrip [--seed N] [--draws N] [--save-private FILE]",
+    "\n       tessera test --doc [PATH] [--json] [--publish FILE --grant-destination FILE [--grant-source-links]]"
+);
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +32,9 @@ struct IntegrationConfiguration {
 }
 
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
+    if args.first().is_some_and(|arg| arg == "--roundtrip") {
+        return crate::roundtrip_cli::run(&args[1..]);
+    }
     if args.iter().any(|arg| arg == "--coverage") {
         return crate::coverage_cli::run(args, false);
     }

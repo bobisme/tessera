@@ -1,0 +1,5 @@
+training(xs) ←
+  loss ← sum xs
+  bad ← loss ÷ (loss - loss)
+  later ← product xs
+  loss

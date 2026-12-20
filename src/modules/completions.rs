@@ -75,7 +75,7 @@ impl Project {
             return Err("the selected definition has no reachable holes".into());
         }
         let linked = self.lower(start, reachable, false, true)?;
-        let graph = crate::parser::lower_integer(&linked.source, None, false)
+        let graph = crate::parser::lower_integer(&linked.source, None, None)
             .map_err(|e| linked.diagnostic(e))?;
         graph.admit(input).map_err(|e| linked.diagnostic(e))?;
         let slot = graph

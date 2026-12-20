@@ -81,6 +81,8 @@ The same reasoning applies to arrays of records. A particle simulation might rea
 
 The language design matters here. Exposing a stable address, byte layout, or mutable alias for every value would constrain all these choices. Give programmers explicit ways to request a concrete representation where they need one. Elsewhere, preserve the freedom to reuse a dead buffer, keep a compressed value compressed, or change layouts.
 
+The [held-out slice-index trial](../performance/representation.md) measures that tradeoff for an immutable wavelet matrix. It charges range discovery, packing and construction and shows where the build loses to direct Rust, even when resident queries are cheap.
+
 ### Use laws to unlock parallel work
 
 An associative combine operation permits a tree reduction that preserves leaf order. Commutativity permits further reordering. An identity handles empty partitions. An efficient inverse can make a rolling aggregate cheap to update. These are useful even for user-defined operations if the compiler can see the implementation and establish the relevant laws.

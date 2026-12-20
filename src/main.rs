@@ -5,6 +5,7 @@ mod coverage_cli;
 mod migration_cli;
 mod native_tests;
 mod random_cli;
+mod roundtrip_cli;
 mod service;
 mod terminal;
 mod trace_cli;
@@ -952,9 +953,9 @@ fn build_native(
         if !json_failure {
             eprintln!("Selected {plan:?} for {} training elements", xs.len());
         }
-        graph.rust_for(plan)?
+        graph.linked_rust_for(plan, &linked)?
     } else {
-        graph.rust()?
+        graph.linked_rust_for(tessera::composite::NativePlan::Auto, &linked)?
     };
     let dest = std::path::Path::new(dest);
     let parent = dest
@@ -1309,7 +1310,7 @@ fn execute(
             )
             .map_err(|failure| linked.execution_failure(failure));
         }
-        let xs = read_input(rest.first().map_or("-", String::as_str))?;
+        let xs = read_input_checked(rest.first().map_or("-", String::as_str))?;
         return program
             .run_dims_with_failure(&xs, dims, cmd == "inspect")
             .map_err(|failure| linked.execution_failure(failure));
@@ -1359,15 +1360,17 @@ fn execute(
     let help = format!(
         "{help}\n       tessera plan INTEGER.tes [--explain | --json | --costs]\n       tessera plan (SCALAR.tes|HOST_EFFECTS.tes) [--explain]\n       tessera (run|inspect) HOST_EFFECTS.tes [INPUT|-] [--stdout] [--json]"
     );
-    let help = format!(
-        "{help}\n       {}\n       {}\n       {}\n       {}\n       {}\n       {}",
+    let help = [
+        help.as_str(),
         trace_cli::RUN_USAGE,
         trace_cli::CHECK_USAGE,
         trace_cli::QUERY_USAGE,
+        trace_cli::COMPARE_USAGE,
         trace_cli::EXPORT_USAGE,
         trace_cli::LAST_USAGE,
-        trace_cli::EXPLAIN_USAGE
-    );
+        trace_cli::EXPLAIN_USAGE,
+    ]
+    .join("\n       ");
     let usage = help.as_str();
     if !(2..=3).contains(&args.len())
         || !matches!(
@@ -1573,7 +1576,7 @@ fn execute_source(
                     .map_err(|failure| linked.execution_failure(failure))
             }
             (cmd @ ("run" | "inspect"), _) => mixed
-                .run_with_failure(&read_input(arg.unwrap_or("-"))?, cmd == "inspect")
+                .run_with_failure(&read_input_checked(arg.unwrap_or("-"))?, cmd == "inspect")
                 .map_err(|failure| linked.execution_failure(failure)),
             _ => Err("unsupported command for composite graph".into()),
         };
@@ -1639,7 +1642,7 @@ fn execute_source(
         };
     }
     let file = args.get(2).map(String::as_str).unwrap_or("-");
-    let input = read_input(file)?;
+    let input = read_input_checked(file)?;
     let result = match trace_out {
         Some(destination) => trace_cli::run(&graph, input, destination, trace_issue),
         None => graph.run_with_failure(input, args[0] == "inspect", ToString::to_string),
@@ -1655,18 +1658,19 @@ fn real_input(
     dims: &str,
     inspect: bool,
 ) -> Result<String, tessera::ExecutionFailure> {
-    let raw = if file == "-" {
-        io::read_to_string(io::stdin())
-    } else {
-        fs::read_to_string(file)
-    }
-    .map_err(|e| format!("input {file}: {e}"))?;
+    use tessera::{ExecutionFailure, FailureClass};
+    let raw = read_raw_input(file)?;
     if p.f32_inputs() {
         let xs = raw
             .split_whitespace()
             .map(|s| {
-                s.parse::<f32>()
-                    .map_err(|_| format!("expected F32, got '{s}'"))
+                s.parse::<f32>().map_err(|_| {
+                    ExecutionFailure::new(
+                        FailureClass::Precondition,
+                        "input",
+                        format!("expected F32, got '{s}'"),
+                    )
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
         return p.run_f32_with_failure(&xs, dims, inspect);
@@ -1674,26 +1678,48 @@ fn real_input(
     let xs = raw
         .split_whitespace()
         .map(|s| {
-            s.parse::<f64>()
-                .map_err(|_| format!("expected Real, got '{s}'"))
+            s.parse::<f64>().map_err(|_| {
+                ExecutionFailure::new(
+                    FailureClass::Precondition,
+                    "input",
+                    format!("expected Real, got '{s}'"),
+                )
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     p.run_real_with_failure(&xs, dims, inspect)
 }
 fn read_input(file: &str) -> Result<Vec<i64>, String> {
-    let raw = match file {
+    read_input_checked(file).map_err(|error| error.to_string())
+}
+
+fn read_raw_input(file: &str) -> Result<String, tessera::ExecutionFailure> {
+    match file {
         "-" => io::read_to_string(io::stdin()),
         path => fs::read_to_string(path),
     }
-    .map_err(|e| format!("input {file}: {e}"))?;
+    .map_err(|e| {
+        tessera::ExecutionFailure::new(
+            tessera::FailureClass::HostOperation,
+            "input",
+            format!("input {file}: {e}"),
+        )
+    })
+}
+
+fn read_input_checked(file: &str) -> Result<Vec<i64>, tessera::ExecutionFailure> {
+    use tessera::{ExecutionFailure, FailureClass};
+    let raw = read_raw_input(file)?;
     let mut input = Vec::new();
     for (i, line) in raw.lines().enumerate() {
         for word in line.split_whitespace() {
-            input.push(
-                word.parse().map_err(|_| {
-                    format!("input {file} line {}: expected i64, got '{word}'", i + 1)
-                })?,
-            );
+            input.push(word.parse().map_err(|_| {
+                ExecutionFailure::new(
+                    FailureClass::Precondition,
+                    "input",
+                    format!("input {file} line {}: expected i64, got '{word}'", i + 1),
+                )
+            })?);
         }
     }
     Ok(input)

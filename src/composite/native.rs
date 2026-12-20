@@ -4,15 +4,69 @@ use super::*;
 use std::collections::HashSet;
 
 const DRIVER: &str = r#"
-fn main() {
-    let input=std::io::read_to_string(std::io::stdin()).expect("stdin");
-    let xs=input.split_whitespace().map(|x|x.parse::<i64>()).collect::<Result<Vec<_>,_>>();
-    match xs.ok().and_then(|v|kernel(&v)) {
-        Some(out)=>println!("{out}"),
-        None=>{eprintln!("invalid input or checked evaluation failed");std::process::exit(1)}
-    }
+fn main() -> std::process::ExitCode {
+    native_main(|args| {
+        if !args.is_empty() {
+            return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "integer kernels take arguments from stdin"));
+        }
+        let input = native_stdin()?;
+        let xs = input.split_whitespace().map(str::parse::<i64>).collect::<Result<Vec<_>, _>>()
+            .map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e.to_string()))?;
+        match kernel(&xs) {
+            Some(out) => Ok(out),
+            None => checked_failure(&xs),
+        }
+    })
 }
 "#;
+
+pub(super) struct Sites<'a>(pub(super) Option<&'a crate::modules::Linked>);
+
+impl Sites<'_> {
+    pub(super) fn site(
+        &self,
+        operation: &str,
+        declaration: Option<SourceSpan>,
+        call: Option<SourceSpan>,
+    ) -> String {
+        let failure = ExecutionFailure {
+            declaration: declaration.map(Box::new),
+            call: call.map(Box::new),
+            ..ExecutionFailure::new(FailureClass::Diagnostic, operation, "")
+        };
+        self.failure_site(failure)
+    }
+
+    pub(super) fn failure_site(&self, failure: ExecutionFailure) -> String {
+        let encode = |span: Option<Box<SourceSpan>>| {
+            span.map(|span| serde_json::to_string(&span).expect("source span serialization"))
+                .unwrap_or_default()
+        };
+        let failure = match self.0 {
+            Some(linked) => linked.execution_failure(failure),
+            None => failure,
+        };
+        let operation = failure
+            .operation
+            .as_deref()
+            .expect("native failure operation");
+        let related = if failure.related.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(&failure.related).expect("related source span serialization")
+        };
+        format!(
+            "Site{{operation:{operation:?},declaration:{:?},call:{:?},related:{related:?}}}",
+            encode(failure.declaration),
+            encode(failure.call),
+        )
+    }
+}
+
+pub(super) fn runtime(code: &mut String) {
+    code.push_str(include_str!("../failure_class.rs"));
+    code.push_str(include_str!("native_failure.rs"));
+}
 
 fn vector(t: Ty) -> bool {
     matches!(t, Ty::Vector | Ty::Reals)
@@ -134,24 +188,62 @@ if use{src} {{for &x in v{src}.iter() {{
         self.rust_for(NativePlan::Auto)
     }
     pub fn rust_for(&self, choice: NativePlan) -> Result<String, String> {
+        self.rust_with_sites(choice, Sites(None))
+    }
+
+    pub fn linked_rust_for(
+        &self,
+        choice: NativePlan,
+        linked: &crate::modules::Linked,
+    ) -> Result<String, String> {
+        self.rust_with_sites(choice, Sites(Some(linked)))
+    }
+
+    fn rust_with_sites(&self, choice: NativePlan, sites: Sites<'_>) -> Result<String, String> {
         if let Some(p) = &self.scalars {
-            return p.rust();
+            return p.rust(&sites);
         }
         if let Some(p) = &self.arrays {
-            return Ok(p.rust(choice != NativePlan::Materialized));
+            return Ok(p.rust(choice != NativePlan::Materialized, &sites));
         }
+        let mut code =
+            String::from("#![allow(unused_variables,unused_parens,unused_mut,dead_code)]\n");
+        runtime(&mut code);
+        let input = sites.site("input", self.graph.span(1), None);
+        writeln!(code, "const INPUT_SITE: Site = {input};").unwrap();
+        self.vector_kernel(&mut code, choice, None)?;
+        self.vector_kernel(&mut code, NativePlan::Materialized, Some(&sites))?;
+        code.push_str(DRIVER);
+        Ok(code)
+    }
+
+    fn vector_kernel(
+        &self,
+        out: &mut String,
+        choice: NativePlan,
+        sites: Option<&Sites<'_>>,
+    ) -> Result<(), String> {
         let structural = self.graph.output_layout.is_some();
         let choice = if structural {
             NativePlan::Materialized
         } else {
             choice
         };
-        let lazy = !structural && self.fuse_reals();
-        let mut code =
-            String::from("#![allow(unused_variables,unused_parens,unused_mut,dead_code)]\n");
+        let typed = sites.is_some();
+        let lazy = !typed && !structural && self.fuse_reals();
+        let mut code = String::new();
         code.push_str(include_str!("runtime.rs"));
         code.push_str(include_str!("prefix.rs"));
-        if choice == NativePlan::Materialized {
+        if typed {
+            code.push_str("\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\npub fn run(v0:&[i64])->Result<String,NativeFailure>{");
+            if let Some(n) = self.input.len {
+                writeln!(code, "if v0.len()!={n}{{return Err(INPUT_SITE.fail(FailureClass::Precondition,format!(\"expected length {n}, got {{}}\",v0.len())).with_counts(\"elements\",v0.len(),{n}))}}").unwrap();
+            }
+            if let Some((lo, hi)) = self.input.range {
+                let msg = format!("expected {} elements in {lo}..{hi}", self.input.element());
+                writeln!(code, "if v0.iter().any(|x|!({lo}i64..={hi}i64).contains(x)){{return Err(INPUT_SITE.fail(FailureClass::Precondition,{msg:?}))}}").unwrap();
+            }
+        } else if choice == NativePlan::Materialized {
             code.push_str("\npub fn kernel(v0:&[i64])->Option<String>{");
         } else if choice == NativePlan::Auto
             && let Some(c) = &self.circuit
@@ -175,7 +267,11 @@ if use{src} {{for &x in v{src}.iter() {{
         }
         code.push_str("\nlet len0=v0.len();\n");
         let mut summaries = HashSet::new();
-        let distinct = self.schedule.cardinalities(&self.graph);
+        let distinct = if typed {
+            Vec::new()
+        } else {
+            self.schedule.cardinalities(&self.graph)
+        };
         for (i, node) in self.graph.nodes.iter().enumerate() {
             let id = i + 1;
             if distinct
@@ -189,7 +285,11 @@ if use{src} {{for &x in v{src}.iter() {{
                 continue;
             }
             let a = node.source;
-            let route = self.schedule.routes[i];
+            let route = if typed {
+                Route::Plain
+            } else {
+                self.schedule.routes[i]
+            };
             if matches!(route, Route::Skip) {
                 continue;
             }
@@ -277,8 +377,12 @@ if use{src} {{for &x in v{src}.iter() {{
                 (Op::Sort, _) => format!("adaptive_sort(&v{a})"),
                 (Op::Reverse, _) => format!("v{a}.iter().rev().copied().collect::<Vec<_>>()"),
                 (Op::Take(k), _) => format!("v{a}.get(..{k})?.to_vec()"),
-                (Op::SelectRank(_), _) => {
-                    unreachable!("rank selection is a standard graph operation")
+                (Op::SelectRank(rank), _) => {
+                    let crate::quantile::Rank { p, q, upper } = rank;
+                    let adjust = usize::from(!upper);
+                    format!(
+                        "{{if len{a}==0{{return None}}let mut v=v{a}.to_vec();let at=(len{a} as u128*{p}-{adjust})/{q};*v.select_nth_unstable(at as usize).1}}"
+                    )
                 }
                 (Op::Frequencies, _) => format!("histogram(&v{a})"),
                 (Op::KeysByCount { descending }, _) => {
@@ -288,7 +392,47 @@ if use{src} {{for &x in v{src}.iter() {{
                     )
                 }
             };
-            writeln!(code, "let v{id}={expr};").unwrap();
+            if let Some(sites) = sites {
+                let site = sites.site(
+                    node.op.operation(),
+                    node.operation_span
+                        .clone()
+                        .or_else(|| self.graph.span(node.line)),
+                    node.call_span.clone(),
+                );
+                match node.op {
+                    Op::Take(k) => writeln!(code, "if len{a}<{k}{{return Err({site}.fail(FailureClass::Bounds,format!(\"take {k} requires length ≥ {k}, got {{}}\",len{a})).with_counts(\"elements\",len{a},{k}))}}"),
+                    Op::SelectRank(_) => writeln!(code, "if len{a}==0{{return Err({site}.fail(FailureClass::Bounds,\"rank selection requires nonempty input\").with_counts(\"elements\",0,1))}}"),
+                    Op::Binary(_, b) if a != b && vector(self.graph.ty(a)) && vector(self.graph.ty(b)) => writeln!(code, "if len{a}!=len{b}{{return Err({site}.fail(FailureClass::Bounds,format!(\"incompatible lengths {{}} and {{}}\",len{a},len{b})).with_counts(\"elements\",len{b},len{a}))}}"),
+                    _ => Ok(()),
+                }.unwrap();
+                let message = match node.op {
+                    Op::Stage(s) => format!("{} overflow (i64)", s.label()),
+                    Op::Sum if node.ty == Ty::Real => "non-finite result".into(),
+                    Op::Sum => "sum overflow (i64)".into(),
+                    Op::Product => "product overflow (i64)".into(),
+                    Op::Abs => "absolute value overflow".into(),
+                    Op::Indexed(_) => "indexed sum overflow (i64)".into(),
+                    _ => format!("{} failed", node.op.operation()),
+                };
+                if matches!(
+                    node.op,
+                    Op::Stage(_)
+                        | Op::Indexed(_)
+                        | Op::Binary(..)
+                        | Op::Abs
+                        | Op::Sum
+                        | Op::Product
+                        | Op::Take(_)
+                        | Op::SelectRank(_)
+                ) {
+                    writeln!(code, "let v{id}=(|| -> Option<_>{{Some({expr})}})().ok_or_else(||{site}.fail(FailureClass::Arithmetic,{message:?}))?;").unwrap();
+                } else {
+                    writeln!(code, "let v{id}={expr};").unwrap();
+                }
+            } else {
+                writeln!(code, "let v{id}={expr};").unwrap();
+            }
             if node.ty == Ty::Reals && lazy {
                 let Op::Binary(_, r) = node.op else {
                     unreachable!()
@@ -302,6 +446,15 @@ if use{src} {{for &x in v{src}.iter() {{
             } else if vector(node.ty) {
                 writeln!(code, "let len{id}=v{id}.len();").unwrap();
             }
+        }
+        if typed {
+            writeln!(code, "Ok(format!({:?}))\n}}", self.output_format()).unwrap();
+            writeln!(
+                out,
+                "mod checked_runtime{{{code}}}\nuse checked_runtime::run as checked_failure;"
+            )
+            .unwrap();
+            return Ok(());
         }
         writeln!(code, "Some(format!({:?}))\n}}", self.output_format()).unwrap();
         let guard = self.input.guard();
@@ -319,8 +472,8 @@ if use{src} {{for &x in v{src}.iter() {{
                 "mod inner{{\n{code}\n}}\npub fn kernel(xs:&[i64])->Option<String>{{{entry}{guard}inner::kernel(xs)}}\n"
             );
         }
-        code.push_str(DRIVER);
-        Ok(code)
+        out.push_str(&code);
+        Ok(())
     }
     pub(super) fn output_format(&self) -> String {
         crate::products::render_outputs(

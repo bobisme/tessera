@@ -74,7 +74,7 @@ impl Engine {
         let limit = parameter(p, "maxCandidates", 8, 32)? as usize;
         let deadline = start + Duration::from_millis(parameter(p, "budgetMs", 5000, 60000)?);
         self.get(id)?;
-        let original = &self.revisions[&id].graph;
+        let original = self.revisions[&id].graph()?;
         let before = original.search_cost();
         let mut report = json!({"revision":id,"status":"unchanged","objective":objective,
             "before":cost(before,None),"generated":0,"proofAttempts":0,"trials":[]});

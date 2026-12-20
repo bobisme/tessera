@@ -159,6 +159,15 @@ f(b, i, r, s, flag, u) ←
             assert!(!out.status.success(), "{input}");
             assert!(text(&out.stderr).contains(message), "{}", text(&out.stderr));
         }
+        let cli = run(tessera().args(["run", "--json"]).arg(&file), input);
+        let native = run(Command::new(&executable).arg("--json"), input);
+        assert!(!cli.status.success() && !native.status.success(), "{input}");
+        let cli: serde_json::Value = serde_json::from_slice(&cli.stderr).unwrap();
+        let native: serde_json::Value = serde_json::from_slice(&native.stderr).unwrap();
+        for key in ["class", "operation", "counts", "declaration", "call"] {
+            assert_eq!(native[key], cli[key], "{input}");
+        }
+        assert!(native["message"].as_str().unwrap().contains(message));
     }
 }
 

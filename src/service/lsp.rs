@@ -480,9 +480,15 @@ impl Server {
                 return diagnostics(uri, version, issues);
             }
         }
-        match self.engine.parse(previous, doc.source.clone(), None) {
+        match self.engine.parse_graph(previous, doc.source.clone(), None) {
             Ok(id) => {
-                let analysis = self.engine.get(id).unwrap().graph.analyze_static();
+                let analysis = self
+                    .engine
+                    .get(id)
+                    .unwrap()
+                    .graph()
+                    .unwrap()
+                    .analyze_static();
                 if analysis.safety == Safety::Impossible || analysis.unresolved > 0 {
                     issues.push(issue(
                         &doc.source,
@@ -967,7 +973,7 @@ impl Server {
                 let summary = doc.summary.as_deref().unwrap_or("");
                 let body = if doc.valid {
                     let id = doc.last.unwrap();
-                    let g = &self.engine.get(id)?.graph;
+                    let g = self.engine.get(id)?.graph()?;
                     format!(
                         "{summary}{}Revision {id}\n{}{}{}",
                         if summary.is_empty() { "" } else { "\n\n" },
@@ -1177,7 +1183,7 @@ impl Server {
                 }) {
                     return Ok(json!([]));
                 }
-                let graph = &self.engine.get(doc.last.unwrap())?.graph;
+                let graph = self.engine.get(doc.last.unwrap())?.graph()?;
                 let Ok(s) = graph.suggest() else {
                     return Ok(json!([]));
                 };

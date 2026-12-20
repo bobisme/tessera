@@ -4,6 +4,7 @@ use super::*;
 use crate::{ExecutionFailure, FailureClass, SourceSpan, parser::ArrayCallEvent};
 use stages::Stage;
 include!("arrays/runtime.rs");
+include!("arrays/failure.rs");
 
 pub(super) fn checked_volume(shape: &[usize]) -> Result<usize, String> {
     volume(shape)
@@ -11,23 +12,10 @@ pub(super) fn checked_volume(shape: &[usize]) -> Result<usize, String> {
 
 impl TensorFailure {
     fn execution(self, operation: &str) -> ExecutionFailure {
-        match self {
-            Self::Overflow => ExecutionFailure::new(
-                FailureClass::Arithmetic,
-                operation,
-                "array element count overflow",
-            ),
-            Self::Limit(count) => {
-                ExecutionFailure::new(FailureClass::ResourceLimit, operation, self.to_string())
-                    .with_counts("elements", count, LIMIT)
-            }
-            Self::Arithmetic(message) => {
-                ExecutionFailure::new(FailureClass::Arithmetic, operation, message)
-            }
-            Self::Bounds(message) => {
-                ExecutionFailure::new(FailureClass::Bounds, operation, message)
-            }
-            Self::Invalid(message) => message.into(),
+        let failure = ExecutionFailure::new(self.class(), operation, self.to_string());
+        match self.counts() {
+            Some((observed, permitted)) => failure.with_counts("elements", observed, permitted),
+            None => failure,
         }
     }
 }
@@ -101,7 +89,7 @@ impl Step {
         axes: &Shape,
         env: &Bindings,
         extent: &impl Fn(usize, usize) -> usize,
-    ) -> ResultOf<Vec<usize>> {
+    ) -> TensorResult<Vec<usize>> {
         let axes = axes.iter().map(String::as_str).collect::<Vec<_>>();
         if self.reshape_axes.is_empty() {
             x.reshape_dimensions(&axes, env)
@@ -109,6 +97,26 @@ impl Step {
             let local = calls::runtime_bindings(&self.reshape_axes, extent, env);
             x.reshape_dimensions(&axes, &local)
         }
+    }
+
+    fn operation(&self) -> &str {
+        match self.op {
+            Argument(_) => "input",
+            Literal(_) => "literal",
+            Binary("+", _) => "add",
+            Binary("-", _) => "subtract",
+            Binary("*", _) => "multiply",
+            Binary("/", _) => "divide",
+            _ => self.primitive().expect("array step has a primitive").name,
+        }
+    }
+
+    fn failure(&self, error: TensorFailure) -> ExecutionFailure {
+        let mut failure = error.execution(self.operation());
+        failure.message = format!("line {}: {failure}", self.line);
+        failure.declaration = self.origin.clone().map(Box::new);
+        failure.call = self.call.clone().map(Box::new);
+        failure
     }
 
     fn primitive(&self) -> Option<&'static crate::catalogue::Primitive> {
@@ -519,6 +527,12 @@ fn infer(
     Ok(d)
 }
 impl Plan {
+    fn input_failure(&self, operation: &str, error: TensorFailure) -> ExecutionFailure {
+        let mut failure = error.execution(operation);
+        failure.declaration = self.signature.clone().map(Box::new);
+        failure
+    }
+
     pub fn parse(source: &str) -> Result<(Graph, Self), ExecutionFailure> {
         let (line, name, sig) = types::signature(source).ok_or("missing array signature")?;
         let mut signatures = BTreeMap::new();
@@ -984,6 +998,84 @@ impl Plan {
         ));
         Ok(out)
     }
+
+    fn run_json<T: Element + serde::Serialize>(
+        &self,
+        xs: &[T],
+        dims: &str,
+        inspect: bool,
+    ) -> Result<serde_json::Value, ExecutionFailure> {
+        use crate::products::Layout;
+        use serde_json::{Value, json};
+
+        fn tensor<T: Element + serde::Serialize>(
+            value: &Tensor<T>,
+            axis: usize,
+            offset: usize,
+        ) -> Value {
+            if value.data.is_empty() {
+                return Value::Array(vec![]);
+            }
+            match value.shape.get(axis) {
+                None => json!(value.data[offset]),
+                Some(n) => Value::Array(
+                    (0..*n)
+                        .map(|i| tensor(value, axis + 1, offset + i * value.strides[axis]))
+                        .collect(),
+                ),
+            }
+        }
+
+        fn product(layout: &Layout<usize>, leaf: &impl Fn(usize) -> Value) -> Value {
+            match layout {
+                Layout::Leaf(i) => leaf(*i),
+                Layout::Record(fields) => Value::Object(
+                    fields
+                        .iter()
+                        .map(|(key, child)| (key.clone(), product(child, leaf)))
+                        .collect(),
+                ),
+                Layout::Tuple(items) => {
+                    Value::Array(items.iter().map(|child| product(child, leaf)).collect())
+                }
+            }
+        }
+
+        let (slots, _) = self.execute_slots(xs, dims, !inspect, false)?;
+        let leaf = |i| tensor(&slots[i], 0, 0);
+        let fields: Vec<_> = match &self.result_layout {
+            Layout::Record(fields) if self.structured => fields
+                .iter()
+                .map(|(key, field)| (key.clone(), product(field, &leaf)))
+                .collect(),
+            layout if self.structured => vec![("result".into(), product(layout, &leaf))],
+            _ => self
+                .outputs
+                .iter()
+                .map(|(key, i)| (key.clone(), leaf(*i)))
+                .collect(),
+        };
+        let trace: Vec<_> = if inspect {
+            slots
+                .iter()
+                .enumerate()
+                .map(|(i, slot)| {
+                    let expression = self
+                        .steps
+                        .get(i.wrapping_sub(1))
+                        .map_or("input", Step::operation);
+                    json!({
+                        "expression":expression,
+                        "type":format!("{}{:?}", T::NAME, slot.shape),
+                        "value":slot.to_string(),
+                    })
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        Ok(json!({"fields":fields,"trace":trace}))
+    }
     fn execute_slots<T: Element>(
         &self,
         xs: &[T],
@@ -993,7 +1085,10 @@ impl Plan {
     ) -> Result<(Vec<Tensor<T>>, String), ExecutionFailure> {
         if self.inputs[0].real != (T::NAME != "Int") || self.inputs[0].single != (T::NAME == "F32")
         {
-            return Err("array input element type mismatch".into());
+            return Err(self.input_failure(
+                "input",
+                TensorFailure::precondition("array input element type mismatch"),
+            ));
         }
         fn refs(s: &Shape) -> Vec<&str> {
             s.iter().map(String::as_str).collect()
@@ -1008,15 +1103,11 @@ impl Plan {
             xs.len(),
             dims,
         )
-        .map_err(|error| {
-            let mut failure = error.execution("input_shape");
-            failure.declaration = self.signature.clone().map(Box::new);
-            failure
-        })?;
+        .map_err(|error| self.input_failure("input_shape", error))?;
         let mut pos = 0;
         let mut input =
             |i: usize| Tensor::input(xs, &mut pos, &axes[i], &env, self.inputs[i].range);
-        let mut slots = vec![input(0)?];
+        let mut slots = vec![input(0).map_err(|error| self.input_failure("input", error))?];
         let mut gradients = BTreeMap::new();
         let mut out = String::new();
         if trace {
@@ -1034,58 +1125,49 @@ impl Plan {
             let result = match &step.op {
                 Grad(loss) => {
                     let adj = match gradients.entry(*loss) {
-                        std::collections::btree_map::Entry::Vacant(e) => e.insert(reverse(
-                            &slots.iter().collect::<Vec<_>>(),
-                            &self.targets(*loss),
-                            &self.rules(*loss),
-                            fast,
-                            trace.then_some(&mut out),
-                        )?),
+                        std::collections::btree_map::Entry::Vacant(e) => e.insert(
+                            reverse(
+                                &slots.iter().collect::<Vec<_>>(),
+                                &self.targets(*loss),
+                                &self.rules(*loss),
+                                fast,
+                                trace.then_some(&mut out),
+                            )
+                            .map_err(|error| {
+                                let origin = error
+                                    .backward_slot()
+                                    .map_or(step, |slot| &self.steps[slot - 1]);
+                                origin.failure(error)
+                            })?,
+                        ),
                         std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                     };
-                    adj.get(step.src, x).map_err(Into::into)
+                    adj.get(step.src, x)
                 }
-                Argument(i) => input(*i).map_err(Into::into),
-                Embedding(i) => x.embedding(&slots[*i]).map_err(Into::into),
-                CrossEntropy(i) => x.row_loss(Some(&slots[*i])).map_err(Into::into),
-                Causal => x.row_loss(None).map_err(Into::into),
-                Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]).map_err(Into::into),
-                Normalize(i, layer) => x.normalize(*i, *layer).map_err(Into::into),
-                Attention(k, v) => x
-                    .attention(&slots[*k], &slots[*v], fast)
-                    .map_err(Into::into),
-                Contract(labels, out, b) => x
-                    .contract(b.map(|i| &slots[i]), &refs(labels), out, fast)
-                    .map_err(Into::into),
-                Swap(a, b) => x.swap(*a, *b, fast).map_err(Into::into),
-                Reduce(k) => x.reduce(*k, fast).map_err(Into::into),
-                Matmul(b) => x.matmul(&slots[*b], fast).map_err(Into::into),
-                Binary(op, b) => x.binary_checked(&slots[*b], op).map_err(|e| {
-                    let operation = match *op {
-                        "+" => "add",
-                        "-" => "subtract",
-                        "*" => "multiply",
-                        "/" => "divide",
-                        _ => unreachable!(),
-                    };
-                    e.execution(operation)
-                }),
-                Unary(op) => x.unary_checked(op).map_err(|e| e.execution(op)),
-                Sum => x.sum_checked().map_err(|e| e.execution("sum")),
-                Length => x.length().map_err(Into::into),
-                Flatten => x.reshape(vec![x.data.len()]).map_err(Into::into),
+                Argument(i) => Ok(input(*i).map_err(|error| self.input_failure("input", error))?),
+                Embedding(i) => x.embedding(&slots[*i]),
+                CrossEntropy(i) => x.row_loss(Some(&slots[*i])),
+                Causal => x.row_loss(None),
+                Literal(x) => Tensor::new(vec![], vec![T::from_real(*x)]),
+                Normalize(i, layer) => x.normalize(*i, *layer),
+                Attention(k, v) => x.attention(&slots[*k], &slots[*v], fast),
+                Contract(labels, out, b) => {
+                    x.contract(b.map(|i| &slots[i]), &refs(labels), out, fast)
+                }
+                Swap(a, b) => x.swap(*a, *b, fast),
+                Reduce(k) => x.reduce(*k, fast),
+                Matmul(b) => x.matmul(&slots[*b], fast),
+                Binary(op, b) => x.binary_checked(&slots[*b], op),
+                Unary(op) => x.unary_checked(op),
+                Sum => x.sum_checked(),
+                Length => x.length(),
+                Flatten => x.reshape(vec![x.data.len()]),
                 Reshape(d) => step
                     .reshape_shape(x, d, &env, &extent)
-                    .and_then(|shape| x.reshape(shape))
-                    .map_err(Into::into),
+                    .and_then(|shape| x.reshape(shape)),
                 Transpose => unreachable!(),
             };
-            let v = result.map_err(|mut e: ExecutionFailure| {
-                e.message = format!("line {}: {e}", step.line);
-                e.declaration = step.origin.clone().map(Box::new);
-                e.call = step.call.clone().map(Box::new);
-                e
-            })?;
+            let v = result.map_err(|e| step.failure(e))?;
             if trace {
                 writeln!(out, "%{} : {}{:?} = {v}", slots.len(), T::NAME, v.shape).unwrap()
             }
@@ -1115,8 +1197,12 @@ impl Plan {
 }
 
 impl Plan {
-    pub fn rust(&self, fast: bool) -> String {
-        let mut code = String::from("#![allow(dead_code,unused_variables)]\nmod array_runtime{\n");
+    pub(super) fn rust(&self, fast: bool, sites: &super::native::Sites<'_>) -> String {
+        let mut code = String::from("#![allow(dead_code,unused_variables)]\n");
+        super::native::runtime(&mut code);
+        let input_site = sites.site("input", self.signature.clone(), None);
+        let shape_site = sites.site("input_shape", self.signature.clone(), None);
+        writeln!(code, "const INPUT_SITE: Site = {input_site};\nmod array_runtime {{\nuse super::{{FailureClass, INPUT_SITE, NativeFailure, Site}};\nconst SHAPE_SITE: Site = {shape_site};").unwrap();
         let elem = if self.inputs[0].single {
             "f32"
         } else if self.inputs[0].real {
@@ -1126,6 +1212,22 @@ impl Plan {
         };
         writeln!(code, "pub type Scalar={elem};").unwrap();
         code.push_str(include_str!("arrays/runtime.rs"));
+        code.push_str(include_str!("arrays/failure.rs"));
+        code.push_str(
+            r#"
+fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> NativeFailure {
+    let message = match line {
+        Some(line) => format!("line {line}: {error}"),
+        None => error.to_string(),
+    };
+    let failure = site.fail(error.class(), message);
+    match error.counts() {
+        Some((observed, permitted)) => failure.with_counts("elements", observed, permitted),
+        None => failure,
+    }
+}
+"#,
+        );
         if self.steps.iter().any(|s| matches!(s.op, Grad(_))) {
             code.push_str(include_str!("arrays/reverse.rs"));
         }
@@ -1135,27 +1237,31 @@ impl Plan {
             .map(|i| format!("&{:?}", i.shape))
             .collect::<Vec<_>>()
             .join(",");
-        writeln!(code,"pub fn run(xs:&[Scalar],dims:&str)->ResultOf<String>{{let env=bind(&[{dims}],xs.len(),dims)?;let mut pos=0;").unwrap();
+        writeln!(code,"pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{{let env=bind_checked(&[{dims}],xs.len(),dims).map_err(|e|tensor_failure(e,SHAPE_SITE,None))?;let mut pos=0;").unwrap();
         for (i, input) in self.inputs.iter().enumerate() {
             writeln!(
                 code,
-                "let v{i}=Tensor::input(xs,&mut pos,&{:?},&env,{:?})?;",
+                "let v{i}=Tensor::input(xs,&mut pos,&{:?},&env,{:?}).map_err(|e|tensor_failure(e,INPUT_SITE,None))?;",
                 input.shape, input.range
             )
             .unwrap();
         }
         let mut generated = std::collections::BTreeSet::new();
-        for (i, s) in self.steps.iter().enumerate() {
+        let step_site = |s: &Step| sites.site(s.operation(), s.origin.clone(), s.call.clone());
+        for (i, step) in self.execution_boundaries() {
             if let Some(checks) = self.guards.get(&i) {
                 for check in checks {
-                    check.rust(&mut code);
+                    check.rust(&mut code, sites);
                 }
             }
+            let Some(s) = step else { break };
             if fast && let Some(slot) = s.shared_forward {
                 writeln!(code, "let v{}=v{slot}.clone();", i + 1).unwrap();
                 continue;
             }
             let x = format!("v{}", s.src);
+            let site = step_site(s);
+            let line = s.line;
             let expr = match &s.op {
                 Grad(loss) => {
                     if generated.insert(*loss) {
@@ -1169,14 +1275,19 @@ impl Plan {
                             .map(|(src, line, rule)| format!("({src},{line},Rule::{rule:?})"))
                             .collect::<Vec<_>>()
                             .join(",");
+                        let origins = self.steps[..*loss]
+                            .iter()
+                            .map(|s| format!("({}, {})", step_site(s), s.line))
+                            .collect::<Vec<_>>()
+                            .join(",");
                         writeln!(
                             code,
-                            "let adj{loss}=reverse(&[{refs}],&{:?},&[{rules}],{fast},None)?;",
+                            "let adj{loss}=reverse(&[{refs}],&{:?},&[{rules}],{fast},None).map_err(|e|{{let (site,line)=e.backward_slot().map_or(({site},{line}),|slot|[{origins}][slot-1]);tensor_failure(e,site,Some(line))}})?;",
                             self.targets(*loss)
                         )
                         .unwrap();
                     }
-                    writeln!(code, "let v{}=adj{loss}.get({},&{x})?;", i + 1, s.src).unwrap();
+                    writeln!(code, "let v{}=adj{loss}.get({},&{x}).map_err(|e|tensor_failure(e,{site},Some({line})))?;", i + 1, s.src).unwrap();
                     continue;
                 }
                 Argument(_) => continue,
@@ -1186,7 +1297,7 @@ impl Plan {
                 Literal(x) => {
                     writeln!(
                         code,
-                        "let v{}=Tensor::new(vec![],vec![{x:?}f64 as Scalar])?;",
+                        "let v{}=Tensor::new(vec![],vec![{x:?}f64 as Scalar]).map_err(|e|tensor_failure(e,{site},Some({line})))?;",
                         i + 1
                     )
                     .unwrap();
@@ -1201,9 +1312,9 @@ impl Plan {
                 Swap(a, b) => format!("swap({a},{b},{fast})"),
                 Reduce(k) => format!("reduce({k},{fast})"),
                 Matmul(b) => format!("matmul(&v{b},{fast})"),
-                Binary(op, b) => format!("binary(&v{b},{op:?})"),
-                Unary(op) => format!("unary({op:?})"),
-                Sum => "sum()".into(),
+                Binary(op, b) => format!("binary_checked(&v{b},{op:?})"),
+                Unary(op) => format!("unary_checked({op:?})"),
+                Sum => "sum_checked()".into(),
                 Length => "length()".into(),
                 Flatten => format!("reshape(vec![{x}.data.len()])"),
                 Reshape(d) if !s.reshape_axes.is_empty() => {
@@ -1215,16 +1326,10 @@ impl Plan {
             };
             writeln!(
                 code,
-                "let v{}={x}.{expr}.map_err(|e|format!(\"line {}: {{e}}\"))?;",
-                i + 1,
-                s.line
+                "let v{}={x}.{expr}.map_err(|e|tensor_failure(e,{site},Some({line})))?;",
+                i + 1
             )
             .unwrap();
-        }
-        if let Some(checks) = self.guards.get(&self.steps.len()) {
-            for check in checks {
-                check.rust(&mut code);
-            }
         }
         let result = crate::products::render_outputs(
             &self.outputs,
@@ -1235,13 +1340,19 @@ impl Plan {
         code.push_str(r#"
 use array_runtime::Scalar;
 pub fn kernel(xs:&[Scalar])->Option<String>{array_runtime::run(xs,"").ok()}
-pub fn kernel_dims(xs:&[Scalar],dims:&str)->Result<String,String>{array_runtime::run(xs,dims)}
-fn main()->Result<(),String>{
-    let args=std::env::args().skip(1).collect::<Vec<_>>();
-    let dims=match args.as_slice(){[]=>"",[flag,d] if flag=="--dims"=>d,_=>return Err("expected --dims m=2,n=3".into())};
-    let raw=std::io::read_to_string(std::io::stdin()).map_err(|e|e.to_string())?;
-    let xs=raw.split_whitespace().map(|w|w.parse::<Scalar>()).collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-    println!("{}",kernel_dims(&xs,dims)?);Ok(())
+pub fn kernel_dims(xs:&[Scalar],dims:&str)->Result<String,String>{array_runtime::run(xs,dims).map_err(|e|e.to_string())}
+fn main()->std::process::ExitCode{
+    native_main(|args| {
+        let dims = match args {
+            [] => "",
+            [flag, d] if flag == "--dims" => d,
+            _ => return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "expected --dims m=2,n=3")),
+        };
+        let raw = native_stdin()?;
+        let xs = raw.split_whitespace().map(str::parse::<Scalar>).collect::<Result<Vec<_>,_>>()
+            .map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e.to_string()))?;
+        array_runtime::run(&xs, dims)
+    })
 }
 "#);
         code
@@ -1272,6 +1383,39 @@ impl Program {
                 .collect(),
         ))
     }
+
+    /// Parse the tensor subset supported by the source-based execution service.
+    pub fn parse_array(source: &str) -> Result<Option<Self>, String> {
+        let code = crate::source::strip(source)?;
+        if !recognized(&code) || super::scalars::recognized(&code) {
+            return Ok(None);
+        }
+        Self::parse(source).map(Some)
+    }
+
+    /// Run a typed tensor plan on a flat row-major JSON input.
+    pub fn run_array_json(
+        &self,
+        input: &serde_json::Value,
+        dims: &str,
+        inspect: bool,
+    ) -> Result<serde_json::Value, ExecutionFailure> {
+        let plan = self.arrays.as_ref().ok_or("expected array signature")?;
+        let invalid = |error: serde_json::Error| {
+            plan.input_failure("input", TensorFailure::precondition(error.to_string()))
+        };
+        if self.f32_inputs() {
+            let xs: Vec<f32> = serde_json::from_value(input.clone()).map_err(invalid)?;
+            plan.run_json(&xs, dims, inspect)
+        } else if self.real_inputs() {
+            let xs: Vec<f64> = serde_json::from_value(input.clone()).map_err(invalid)?;
+            plan.run_json(&xs, dims, inspect)
+        } else {
+            let xs: Vec<i64> = serde_json::from_value(input.clone()).map_err(invalid)?;
+            plan.run_json(&xs, dims, inspect)
+        }
+    }
+
     pub fn primitive_plan(&self) -> serde_json::Value {
         if let Some(plan) = &self.scalars {
             return self.graph.slot_catalogue(|i, _| plan.primitive(i));

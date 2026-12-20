@@ -3,11 +3,14 @@
 use std::{collections::BTreeMap, fmt, rc::Rc};
 type Bindings = BTreeMap<String, usize>;
 type ResultOf<T> = Result<T, String>;
+type TensorResult<T> = Result<T, TensorFailure>;
 const LIMIT: usize = 16_777_216;
 
-fn guard_extents(left: usize, right: usize, detail: &str) -> ResultOf<()> {
+fn guard_extents(left: usize, right: usize, detail: &str) -> TensorResult<()> {
     if left != right {
-        return Err(format!("{detail}: {left} conflicts with {right}"));
+        return Err(TensorFailure::bounds(format!(
+            "{detail}: {left} conflicts with {right}"
+        )));
     }
     Ok(())
 }
@@ -17,29 +20,62 @@ enum TensorFailure {
     Overflow,
     Limit(usize),
     Arithmetic(String),
-    Bounds(&'static str),
-    Invalid(String),
+    Bounds(String),
+    Precondition(String),
+    InputCount {
+        observed: usize,
+        expected: usize,
+    },
+    UnsupportedDerivative,
+    Backward {
+        slot: usize,
+        line: usize,
+        failure: Box<Self>,
+    },
 }
 
 impl fmt::Display for TensorFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Overflow | Self::Limit(_) => f.write_str("array exceeds element limit"),
-            Self::Arithmetic(message) | Self::Invalid(message) => f.write_str(message),
-            Self::Bounds(message) => f.write_str(message),
+            Self::Overflow => f.write_str("array element count overflow"),
+            Self::Limit(_) => f.write_str("array exceeds element limit"),
+            Self::Arithmetic(message) | Self::Bounds(message) | Self::Precondition(message) => {
+                f.write_str(message)
+            }
+            Self::UnsupportedDerivative => {
+                f.write_str("higher-order differentiation is unsupported")
+            }
+            Self::InputCount { observed, expected } => {
+                write!(f, "expected {expected} elements, got {observed}")
+            }
+            Self::Backward {
+                slot,
+                line,
+                failure,
+            } => {
+                write!(f, "backward line {line} (%{slot}): {failure}")
+            }
         }
     }
 }
 
-impl From<String> for TensorFailure {
-    fn from(message: String) -> Self {
-        Self::Invalid(message)
+impl From<TensorFailure> for String {
+    fn from(failure: TensorFailure) -> Self {
+        failure.to_string()
     }
 }
 
-impl From<&str> for TensorFailure {
-    fn from(message: &str) -> Self {
-        Self::from(message.to_owned())
+impl TensorFailure {
+    fn arithmetic(message: impl Into<String>) -> Self {
+        Self::Arithmetic(message.into())
+    }
+
+    fn bounds(message: impl Into<String>) -> Self {
+        Self::Bounds(message.into())
+    }
+
+    fn precondition(message: impl Into<String>) -> Self {
+        Self::Precondition(message.into())
     }
 }
 
@@ -58,13 +94,13 @@ fn volume(d: &[usize]) -> ResultOf<usize> {
     volume_checked(d).map_err(|failure| failure.to_string())
 }
 
-fn resolve(axes: &[&str], env: &Bindings) -> ResultOf<Vec<usize>> {
+fn resolve(axes: &[&str], env: &Bindings) -> TensorResult<Vec<usize>> {
     axes.iter()
         .map(|s| {
             s.parse()
                 .ok()
                 .or_else(|| env.get(*s).copied())
-                .ok_or_else(|| format!("unbound dimension {s}"))
+                .ok_or_else(|| TensorFailure::precondition(format!("unbound dimension {s}")))
         })
         .collect()
 }
@@ -82,13 +118,21 @@ fn bind_checked(
     let mut env = Bindings::new();
     if !bindings.is_empty() {
         for pair in bindings.split(',') {
-            let (k, v) = pair.split_once('=').ok_or("expected --dims m=2,n=3")?;
+            let (k, v) = pair
+                .split_once('=')
+                .ok_or_else(|| TensorFailure::precondition("expected --dims m=2,n=3"))?;
             if k.parse::<usize>().is_ok() || !inputs.iter().any(|d| d.contains(&k)) {
-                return Err(format!("unknown dimension {k}").into());
+                return Err(TensorFailure::precondition(format!(
+                    "unknown dimension {k}"
+                )));
             }
-            let v = v.parse().map_err(|_| format!("invalid dimension {k}"))?;
+            let v = v
+                .parse()
+                .map_err(|_| TensorFailure::precondition(format!("invalid dimension {k}")))?;
             if env.insert(k.to_owned(), v).is_some() {
-                return Err(format!("duplicate dimension {k}").into());
+                return Err(TensorFailure::precondition(format!(
+                    "duplicate dimension {k}"
+                )));
             }
         }
     }
@@ -104,7 +148,9 @@ fn bind_checked(
                 known.push(k)
             } else {
                 if variable || missing.is_some_and(|m| m != s) {
-                    return Err("ambiguous shape: supply --dims name=value,...".into());
+                    return Err(TensorFailure::precondition(
+                        "ambiguous shape: supply --dims name=value,...",
+                    ));
                 }
                 missing = Some(s);
                 variable = true;
@@ -115,10 +161,14 @@ fn bind_checked(
     }
     if let Some(s) = missing {
         if coeff == 0 {
-            return Err(format!("ambiguous empty shape: supply --dims {s}=...").into());
+            return Err(TensorFailure::precondition(format!(
+                "ambiguous empty shape: supply --dims {s}=..."
+            )));
         }
         if count < fixed || !(count - fixed).is_multiple_of(coeff) {
-            return Err(format!("input length {count} cannot satisfy dimension {s}").into());
+            return Err(TensorFailure::precondition(format!(
+                "input length {count} cannot satisfy dimension {s}"
+            )));
         }
         env.insert(s.to_string(), (count - fixed) / coeff);
     }
@@ -126,7 +176,10 @@ fn bind_checked(
         volume_checked(&resolve(d, &env)?).map(|k| n + k)
     })?;
     if count != expected {
-        return Err(format!("expected {expected} elements, got {count}").into());
+        return Err(TensorFailure::InputCount {
+            observed: count,
+            expected,
+        });
     }
     Ok(env)
 }
@@ -148,7 +201,7 @@ trait Element: Copy + Default + fmt::Display {
     }
     const NAME: &'static str;
     fn from_length(n: usize) -> Self;
-    fn validate(xs: &[Self], range: Option<(i64, i64)>) -> ResultOf<()>;
+    fn validate(xs: &[Self], range: Option<(i64, i64)>) -> TensorResult<()>;
     fn checked_add(self, b: Self) -> Option<Self>;
     fn checked_sub(self, b: Self) -> Option<Self>;
     fn checked_mul(self, b: Self) -> Option<Self>;
@@ -160,18 +213,20 @@ trait Element: Copy + Default + fmt::Display {
     }
     fn checked_abs(self) -> Option<Self>;
     fn signum(self) -> Self;
-    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> ResultOf<Tensor<Self>>;
+    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> TensorResult<Tensor<Self>>;
 }
 impl Element for i64 {
     const NAME: &'static str = "Int";
     fn from_length(n: usize) -> Self {
         n as i64
     }
-    fn validate(xs: &[Self], range: Option<(i64, i64)>) -> ResultOf<()> {
+    fn validate(xs: &[Self], range: Option<(i64, i64)>) -> TensorResult<()> {
         if let Some((l, h)) = range
             && xs.iter().any(|x| !(l..=h).contains(x))
         {
-            return Err(format!("input outside [{l}, {h}]"));
+            return Err(TensorFailure::precondition(format!(
+                "input outside [{l}, {h}]"
+            )));
         }
         Ok(())
     }
@@ -190,7 +245,7 @@ impl Element for i64 {
     fn signum(self) -> Self {
         self.signum()
     }
-    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> ResultOf<Tensor<Self>> {
+    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> TensorResult<Tensor<Self>> {
         a.integer_product(b, fast)
     }
 }
@@ -200,17 +255,17 @@ fn finite(x: f64) -> Option<f64> {
 fn finite32(x: f32) -> Option<f32> {
     x.is_finite().then_some(x)
 }
-fn token(x: f64, limit: usize) -> ResultOf<usize> {
+fn token(x: f64, limit: usize) -> TensorResult<usize> {
     if x.fract() != 0. || x < 0. || x >= limit as f64 {
-        return Err("invalid token ID".into());
+        return Err(TensorFailure::bounds("invalid token ID"));
     }
     Ok(x as usize)
 }
 impl<T: Element> Tensor<T> {
-    fn embedding(&self, ids: &Self) -> ResultOf<Self> {
+    fn embedding(&self, ids: &Self) -> TensorResult<Self> {
         let width = self.shape[1];
         let shape = vec![ids.data.len(), width];
-        let mut data = Vec::with_capacity(volume(&shape)?);
+        let mut data = Vec::with_capacity(volume_checked(&shape)?);
         for id in ids.values() {
             let row = token(id.real(), self.shape[0])?;
             for j in 0..width {
@@ -219,7 +274,7 @@ impl<T: Element> Tensor<T> {
         }
         Self::new(shape, data)
     }
-    fn probabilities(&self, row: usize, len: usize) -> ResultOf<(Vec<f32>, f32, f32)> {
+    fn probabilities(&self, row: usize, len: usize) -> TensorResult<(Vec<f32>, f32, f32)> {
         let start = row * self.shape.last().unwrap();
         let mut p = (0..len)
             .map(|j| self.data[self.offset(start + j)].real() as f32)
@@ -228,7 +283,7 @@ impl<T: Element> Tensor<T> {
             .iter()
             .copied()
             .reduce(f32::max)
-            .ok_or("empty class axis")?;
+            .ok_or_else(|| TensorFailure::bounds("empty class axis"))?;
         let mut total = 0f32;
         for x in &mut p {
             *x = (*x - max).exp();
@@ -239,21 +294,25 @@ impl<T: Element> Tensor<T> {
         }
         Ok((p, max, total.ln()))
     }
-    fn row_loss(&self, labels: Option<&Self>) -> ResultOf<Self> {
+    fn row_loss(&self, labels: Option<&Self>) -> TensorResult<Self> {
         let (dims, last) = self.shape.split_at(self.shape.len() - 1);
-        let (rows, width) = (volume(dims)?, last[0]);
+        let (rows, width) = (volume_checked(dims)?, last[0]);
         let shape = if labels.is_some() {
             vec![rows]
         } else {
             self.shape.clone()
         };
-        let mut data = vec![T::default(); volume(&shape)?];
+        let mut data = vec![T::default(); volume_checked(&shape)?];
         for r in 0..rows {
             if let Some(ids) = labels {
                 let label = token(ids.data[ids.offset(r)].real(), width)?;
                 let (_, max, log) = self.probabilities(r, width)?;
                 let value = max - self.data[self.offset(r * width + label)].real() as f32 + log;
-                data[r] = T::from_real(finite32(value).ok_or("non-finite cross entropy")? as f64);
+                data[r] = T::from_real(
+                    finite32(value)
+                        .ok_or_else(|| TensorFailure::arithmetic("non-finite cross entropy"))?
+                        as f64,
+                );
             } else {
                 let (p, _, _) = self.probabilities(r, r % width + 1)?;
                 for (j, x) in p.into_iter().enumerate() {
@@ -275,11 +334,11 @@ impl Element for f32 {
     fn real(self) -> f64 {
         self as f64
     }
-    fn validate(xs: &[Self], _: Option<(i64, i64)>) -> ResultOf<()> {
+    fn validate(xs: &[Self], _: Option<(i64, i64)>) -> TensorResult<()> {
         if xs.iter().all(|x| x.is_finite()) {
             Ok(())
         } else {
-            Err("non-finite F32 input".into())
+            Err(TensorFailure::precondition("non-finite F32 input"))
         }
     }
     fn checked_add(self, b: Self) -> Option<Self> {
@@ -303,12 +362,12 @@ impl Element for f32 {
     fn signum(self) -> Self {
         if self == 0. { 0. } else { self.signum() }
     }
-    fn product(a: &Tensor<Self>, b: &Tensor<Self>, _: bool) -> ResultOf<Tensor<Self>> {
+    fn product(a: &Tensor<Self>, b: &Tensor<Self>, _: bool) -> TensorResult<Tensor<Self>> {
         let h = a.shape.len() - 2;
         let (m, k, n) = (a.shape[h], a.shape[h + 1], b.shape[h + 1]);
         let mut shape = a.shape.clone();
         shape[h + 1] = n;
-        let mut data = vec![0.; volume(&shape)?];
+        let mut data = vec![0.; volume_checked(&shape)?];
         if k > 0 {
             for (p, x) in data.iter_mut().enumerate() {
                 let batch = p / (m * n);
@@ -318,7 +377,7 @@ impl Element for f32 {
                     *x += a.data[left + j * a.strides[h + 1]] * b.data[right + j * b.strides[h]];
                 }
                 if !x.is_finite() {
-                    return Err("non-finite matrix product".into());
+                    return Err(TensorFailure::arithmetic("non-finite matrix product"));
                 }
             }
         }
@@ -336,11 +395,11 @@ impl Element for f64 {
     fn from_length(n: usize) -> Self {
         n as f64
     }
-    fn validate(xs: &[Self], _: Option<(i64, i64)>) -> ResultOf<()> {
+    fn validate(xs: &[Self], _: Option<(i64, i64)>) -> TensorResult<()> {
         if xs.iter().all(|x| x.is_finite()) {
             Ok(())
         } else {
-            Err("non-finite Real input".into())
+            Err(TensorFailure::precondition("non-finite Real input"))
         }
     }
     fn checked_add(self, b: Self) -> Option<Self> {
@@ -358,16 +417,16 @@ impl Element for f64 {
     fn signum(self) -> Self {
         if self == 0.0 { 0.0 } else { self.signum() }
     }
-    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> ResultOf<Tensor<Self>> {
+    fn product(a: &Tensor<Self>, b: &Tensor<Self>, fast: bool) -> TensorResult<Tensor<Self>> {
         let axis = a.shape.len() - 2;
         let (m, k, n) = (a.shape[axis], a.shape[axis + 1], b.shape[axis + 1]);
         let mut d = a.shape.clone();
         d[axis + 1] = n;
-        let mut out = vec![0.; volume(&d)?];
+        let mut out = vec![0.; volume_checked(&d)?];
         if k == 0 || out.is_empty() {
             return Tensor::new(d, out);
         }
-        for batch in 0..volume(&d[..axis])? {
+        for batch in 0..volume_checked(&d[..axis])? {
             let left = a.offset(batch * m * k);
             let right = b.offset(batch * k * n);
             if fast && a.strides[axis..] == [k, 1] && b.strides[axis..] == [n, 1] {
@@ -382,7 +441,7 @@ impl Element for f64 {
                     }
                 }
                 if block.iter().any(|v| !v.is_finite()) {
-                    return Err("non-finite matrix product".into());
+                    return Err(TensorFailure::arithmetic("non-finite matrix product"));
                 }
                 continue;
             }
@@ -401,14 +460,16 @@ impl Element for f64 {
                         }
                     }
                     if dst.iter().any(|v| !v.is_finite()) {
-                        return Err("non-finite matrix product".into());
+                        return Err(TensorFailure::arithmetic("non-finite matrix product"));
                     }
                 } else {
                     for (j, v) in dst.iter_mut().enumerate() {
                         for t in 0..k {
                             let x = a.data[row + t * a.strides[axis + 1]];
                             let y = b.data[right + t * b.strides[axis] + j * b.strides[axis + 1]];
-                            *v = finite(*v + x * y).ok_or("non-finite matrix product")?;
+                            *v = finite(*v + x * y).ok_or_else(|| {
+                                TensorFailure::arithmetic("non-finite matrix product")
+                            })?;
                         }
                     }
                 }
@@ -474,12 +535,12 @@ fn dense_product(a: &[i64], b: &[i64], dst: &mut [i64], k: usize, n: usize, _nar
     }
 }
 impl<T: Element> Tensor<T> {
-    fn new(shape: Vec<usize>, data: Vec<T>) -> ResultOf<Self> {
-        if volume(&shape)? != data.len() {
-            return Err(format!(
+    fn new(shape: Vec<usize>, data: Vec<T>) -> TensorResult<Self> {
+        if volume_checked(&shape)? != data.len() {
+            return Err(TensorFailure::bounds(format!(
                 "shape {shape:?} incompatible with {} elements",
                 data.len()
-            ));
+            )));
         }
         Ok(Self {
             strides: strides(&shape),
@@ -493,10 +554,12 @@ impl<T: Element> Tensor<T> {
         d: &[&str],
         env: &Bindings,
         range: Option<(i64, i64)>,
-    ) -> ResultOf<Self> {
+    ) -> TensorResult<Self> {
         let shape = resolve(d, env)?;
-        let end = *start + volume(&shape)?;
-        let slice = xs.get(*start..end).ok_or("missing array data")?;
+        let end = *start + volume_checked(&shape)?;
+        let slice = xs
+            .get(*start..end)
+            .ok_or_else(|| TensorFailure::precondition("missing array data"))?;
         T::validate(slice, range)?;
         *start = end;
         Self::new(shape, slice.to_vec())
@@ -513,9 +576,9 @@ impl<T: Element> Tensor<T> {
         let dense = self.strides == strides(&self.shape);
         (0..self.data.len()).map(move |i| self.data[if dense { i } else { self.offset(i) }])
     }
-    fn reshape(&self, d: Vec<usize>) -> ResultOf<Self> {
-        if volume(&d)? != self.data.len() {
-            return Err("reshape changes element count".into());
+    fn reshape(&self, d: Vec<usize>) -> TensorResult<Self> {
+        if volume_checked(&d)? != self.data.len() {
+            return Err(TensorFailure::bounds("reshape changes element count"));
         }
         if self.strides == strides(&self.shape) {
             Ok(Self {
@@ -528,10 +591,10 @@ impl<T: Element> Tensor<T> {
         }
     }
     #[allow(dead_code)] // Called by generated code.
-    fn reshape_named(&self, axes: &[&str], env: &Bindings) -> ResultOf<Self> {
+    fn reshape_named(&self, axes: &[&str], env: &Bindings) -> TensorResult<Self> {
         self.reshape(self.reshape_dimensions(axes, env)?)
     }
-    fn reshape_dimensions(&self, axes: &[&str], env: &Bindings) -> ResultOf<Vec<usize>> {
+    fn reshape_dimensions(&self, axes: &[&str], env: &Bindings) -> TensorResult<Vec<usize>> {
         let mut d = resolve(
             &axes
                 .iter()
@@ -540,15 +603,15 @@ impl<T: Element> Tensor<T> {
             env,
         )?;
         if let Some(i) = axes.iter().position(|&s| s == "_") {
-            let divisor = volume(&d)?;
+            let divisor = volume_checked(&d)?;
             if divisor == 0 || !self.data.len().is_multiple_of(divisor) {
-                return Err("cannot infer reshape dimension".into());
+                return Err(TensorFailure::bounds("cannot infer reshape dimension"));
             }
             d[i] = self.data.len() / divisor;
         }
         Ok(d)
     }
-    fn swap(&self, a: usize, b: usize, fast: bool) -> ResultOf<Self> {
+    fn swap(&self, a: usize, b: usize, fast: bool) -> TensorResult<Self> {
         let mut out = self.clone();
         out.shape.swap(a, b);
         out.strides.swap(a, b);
@@ -558,14 +621,9 @@ impl<T: Element> Tensor<T> {
             Self::new(out.shape.clone(), out.values().collect())
         }
     }
-    fn length(&self) -> ResultOf<Self> {
+    fn length(&self) -> TensorResult<Self> {
         // The element limit keeps all vector lengths exact even in F32.
         Self::new(vec![], vec![T::from_length(self.shape[0])])
-    }
-
-    #[allow(dead_code)] // Called by generated code.
-    fn unary(&self, op: &str) -> ResultOf<Self> {
-        self.unary_checked(op).map_err(|e| e.to_string())
     }
 
     fn unary_checked(&self, op: &str) -> Result<Self, TensorFailure> {
@@ -584,10 +642,7 @@ impl<T: Element> Tensor<T> {
                 TensorFailure::Arithmetic(format!("{op} overflow or invalid argument"))
             })?);
         }
-        Ok(Self::new(self.shape.clone(), data)?)
-    }
-    fn binary(&self, r: &Self, op: &str) -> ResultOf<Self> {
-        self.binary_checked(r, op).map_err(|e| e.to_string())
+        Self::new(self.shape.clone(), data)
     }
 
     fn binary_checked(&self, r: &Self, op: &str) -> Result<Self, TensorFailure> {
@@ -608,7 +663,7 @@ impl<T: Element> Tensor<T> {
                 }
                 let i = j + pad;
                 if d[i] != 1 && d[i] != k {
-                    return Err(TensorFailure::Bounds("broadcast mismatch"));
+                    return Err(TensorFailure::bounds("broadcast mismatch"));
                 }
                 d[i] = k;
                 steps[i] = v.strides[j];
@@ -646,11 +701,7 @@ impl<T: Element> Tensor<T> {
                 TensorFailure::Arithmetic("elementwise overflow or division by zero".into())
             })?);
         }
-        Ok(Self::new(d, data)?)
-    }
-    #[allow(dead_code)] // Called by generated code.
-    fn sum(&self) -> ResultOf<Self> {
-        self.sum_checked().map_err(|e| e.to_string())
+        Self::new(d, data)
     }
 
     fn sum_checked(&self) -> Result<Self, TensorFailure> {
@@ -658,17 +709,17 @@ impl<T: Element> Tensor<T> {
             .values()
             .try_fold(T::default(), T::checked_add)
             .ok_or_else(|| TensorFailure::Arithmetic("sum overflow".into()))?;
-        Ok(Self::new(vec![], vec![s])?)
+        Self::new(vec![], vec![s])
     }
-    fn reduce(&self, axis: usize, fast: bool) -> ResultOf<Self> {
+    fn reduce(&self, axis: usize, fast: bool) -> TensorResult<Self> {
         let mut d = self.shape.clone();
         let k = d.remove(axis);
         let mut steps = self.strides.clone();
         let stride = steps.remove(axis);
-        let n = volume(&d)?;
+        let n = volume_checked(&d)?;
         let mut out = vec![T::default(); n];
         if fast && self.strides == strides(&self.shape) && k > 0 && n > 0 {
-            let inner = volume(&self.shape[axis + 1..])?;
+            let inner = volume_checked(&self.shape[axis + 1..])?;
             for (block, acc) in self
                 .data
                 .chunks_exact(k * inner)
@@ -676,7 +727,9 @@ impl<T: Element> Tensor<T> {
             {
                 for row in block.chunks_exact(inner) {
                     for (v, &x) in acc.iter_mut().zip(row) {
-                        *v = v.checked_add(x).ok_or("axis sum overflow")?;
+                        *v = v
+                            .checked_add(x)
+                            .ok_or_else(|| TensorFailure::arithmetic("axis sum overflow"))?;
                     }
                 }
             }
@@ -691,7 +744,7 @@ impl<T: Element> Tensor<T> {
                 for j in 0..k {
                     *v = v
                         .checked_add(self.data[base + j * stride])
-                        .ok_or("axis sum overflow")?;
+                        .ok_or_else(|| TensorFailure::arithmetic("axis sum overflow"))?;
                 }
             }
         }
@@ -699,7 +752,7 @@ impl<T: Element> Tensor<T> {
     }
     // Center around the first element so constant rows normalize to exact
     // zero. Reject overflowing row statistics even if their inverse is zero.
-    fn layer32(&self, row: usize) -> ResultOf<(Vec<f32>, f32)> {
+    fn layer32(&self, row: usize) -> TensorResult<(Vec<f32>, f32)> {
         let width = self.shape[1];
         let first = self.data[self.offset(row * width)].real() as f32;
         let mut values = (0..width)
@@ -711,17 +764,19 @@ impl<T: Element> Tensor<T> {
             *x -= mean;
             sum += *x * *x;
         }
-        let variance = finite32(sum).ok_or("non-finite layerNorm statistics")? / width as f32;
+        let variance = finite32(sum)
+            .ok_or_else(|| TensorFailure::arithmetic("non-finite layerNorm statistics"))?
+            / width as f32;
         let inv = 1.0 / (variance + 1e-5).sqrt();
         for x in &mut values {
             *x *= inv;
         }
         Ok((values, inv))
     }
-    fn normalize(&self, axis: usize, layer: bool) -> ResultOf<Self> {
+    fn normalize(&self, axis: usize, layer: bool) -> TensorResult<Self> {
         let width = self.shape[axis];
         if width == 0 {
-            return Err("normalization needs a nonempty axis".into());
+            return Err(TensorFailure::bounds("normalization needs a nonempty axis"));
         }
         if T::NAME == "F32" {
             let mut data = Vec::with_capacity(self.data.len());
@@ -737,7 +792,7 @@ impl<T: Element> Tensor<T> {
         }
         let mut data = self.values().collect::<Vec<_>>();
         if !data.is_empty() {
-            let inner = volume(&self.shape[axis + 1..])?;
+            let inner = volume_checked(&self.shape[axis + 1..])?;
             let mut row = vec![0.; width];
             for block in data.chunks_exact_mut(width * inner) {
                 for j in 0..inner {
@@ -758,7 +813,7 @@ impl<T: Element> Tensor<T> {
         Self::new(self.shape.clone(), data)
     }
 
-    fn attention(&self, key: &Self, value: &Self, fast: bool) -> ResultOf<Self> {
+    fn attention(&self, key: &Self, value: &Self, fast: bool) -> TensorResult<Self> {
         let a = self.shape.len() - 2;
         let (q, d, k, n) = (
             self.shape[a],
@@ -767,28 +822,31 @@ impl<T: Element> Tensor<T> {
             value.shape[a + 1],
         );
         if d == 0 || k == 0 {
-            return Err("attention needs nonempty depth and keys".into());
+            return Err(TensorFailure::bounds(
+                "attention needs nonempty depth and keys",
+            ));
         }
         let mut shape = self.shape.clone();
         shape[a + 1] = k;
         // Apply the same logical intermediate size check in both schedules.
-        volume(&shape)?;
+        volume_checked(&shape)?;
         shape[a + 1] = n;
+        let result_len = volume_checked(&shape)?;
         let scale = (d as f64).sqrt();
         if !fast {
             let scores = self.matmul(&key.swap(a, a + 1, false)?, false)?;
             let divisor = Self::new(vec![], vec![T::from_real(scale)])?;
             return scores
-                .binary(&divisor, "/")?
+                .binary_checked(&divisor, "/")?
                 .normalize(a + 1, false)?
                 .matmul(value, false);
         }
-        let mut result = vec![T::default(); volume(&shape)?];
+        let mut result = vec![T::default(); result_len];
         if q == 0 || shape[..a].contains(&0) {
             return Self::new(shape, result);
         }
         let mut scores = vec![0.; k];
-        for batch in 0..volume(&shape[..a])? {
+        for batch in 0..volume_checked(&shape[..a])? {
             let qb = self.offset(batch * q * d);
             let kb = key.offset(batch * k * d);
             let vb = if n == 0 {
@@ -814,7 +872,9 @@ impl<T: Element> Tensor<T> {
                                 * key.data[base + h * key.strides[a + 1]].real();
                         }
                     }
-                    *s = finite(dot).ok_or("non-finite matrix product")? / scale;
+                    *s = finite(dot)
+                        .ok_or_else(|| TensorFailure::arithmetic("non-finite matrix product"))?
+                        / scale;
                 }
                 softmax(&mut scores);
                 if n == 0 {
@@ -837,13 +897,13 @@ impl<T: Element> Tensor<T> {
                     }
                 }
                 if dst.iter().any(|x| !x.real().is_finite()) {
-                    return Err("non-finite matrix product".into());
+                    return Err(TensorFailure::arithmetic("non-finite matrix product"));
                 }
             }
         }
         Self::new(shape, result)
     }
-    fn matmul(&self, r: &Self, fast: bool) -> ResultOf<Self> {
+    fn matmul(&self, r: &Self, fast: bool) -> TensorResult<Self> {
         T::product(self, r, fast)
     }
 }
@@ -903,22 +963,30 @@ fn layout<D: Clone + Eq>(
     labels: &[&str],
     shapes: &[&[D]],
     out: &str,
-) -> ResultOf<(Vec<u8>, Vec<D>)> {
+) -> TensorResult<(Vec<u8>, Vec<D>)> {
     let mut keys = out.as_bytes().to_vec();
     for (i, key) in keys.iter().enumerate() {
         if keys[..i].contains(key) || !labels.iter().any(|s| s.as_bytes().contains(key)) {
-            return Err("einsum output labels must be unique and present in inputs".into());
+            return Err(TensorFailure::bounds(
+                "einsum output labels must be unique and present in inputs",
+            ));
         }
     }
     let mut dims = vec![None; keys.len()];
     for (s, d) in labels.iter().zip(shapes) {
         if s.len() != d.len() {
-            return Err(format!("einsum labels {s} do not match rank {}", d.len()));
+            return Err(TensorFailure::bounds(format!(
+                "einsum labels {s} do not match rank {}",
+                d.len()
+            )));
         }
         for (c, k) in s.bytes().zip(*d) {
             if let Some(i) = keys.iter().position(|&x| x == c) {
                 if dims[i].as_ref().is_some_and(|v| v != k) {
-                    return Err(format!("einsum dimension mismatch for {}", c as char));
+                    return Err(TensorFailure::bounds(format!(
+                        "einsum dimension mismatch for {}",
+                        c as char
+                    )));
                 }
                 dims[i] = Some(k.clone());
             } else {
@@ -930,7 +998,13 @@ fn layout<D: Clone + Eq>(
     Ok((keys, dims.into_iter().flatten().collect()))
 }
 impl<T: Element> Tensor<T> {
-    fn contract(&self, r: Option<&Self>, labels: &[&str], out: &str, fast: bool) -> ResultOf<Self> {
+    fn contract(
+        &self,
+        r: Option<&Self>,
+        labels: &[&str],
+        out: &str,
+        fast: bool,
+    ) -> TensorResult<Self> {
         let mut operands = vec![self];
         operands.extend(r);
         let shapes = operands
@@ -945,11 +1019,11 @@ impl<T: Element> Tensor<T> {
             }
         }
         let (shape, red) = d.split_at(out.len());
-        let mut data = vec![T::default(); volume(shape)?];
+        let mut data = vec![T::default(); volume_checked(shape)?];
         if data.is_empty() || red.contains(&0) {
             return Self::new(shape.to_vec(), data);
         }
-        let terms = volume(red)?;
+        let terms = volume_checked(red)?;
         let mut coord = vec![0; keys.len()];
         let mut pos = [0usize, 0];
         let dot = r.filter(|_| fast && red.len() == 1 && steps[out.len()] == [1, 1]);
@@ -959,8 +1033,12 @@ impl<T: Element> Tensor<T> {
                 let rhs = &y.data[pos[1]..pos[1] + terms];
                 for (&a, &b) in lhs.iter().zip(rhs) {
                     *acc = acc
-                        .checked_add(a.checked_mul(b).ok_or("einsum product overflow")?)
-                        .ok_or("einsum sum overflow")?;
+                        .checked_add(
+                            a.checked_mul(b).ok_or_else(|| {
+                                TensorFailure::arithmetic("einsum product overflow")
+                            })?,
+                        )
+                        .ok_or_else(|| TensorFailure::arithmetic("einsum sum overflow"))?;
                 }
                 advance(&mut coord[..out.len()], shape, &steps, &mut pos);
                 continue;
@@ -969,14 +1047,15 @@ impl<T: Element> Tensor<T> {
                 let x = self.data[pos[0]];
                 let term = if let Some(y) = r {
                     x.checked_mul(y.data[pos[1]])
-                        .ok_or("einsum product overflow")?
+                        .ok_or_else(|| TensorFailure::arithmetic("einsum product overflow"))?
                 } else {
                     x
                 };
                 *acc = if red.is_empty() {
                     term
                 } else {
-                    acc.checked_add(term).ok_or("einsum sum overflow")?
+                    acc.checked_add(term)
+                        .ok_or_else(|| TensorFailure::arithmetic("einsum sum overflow"))?
                 };
                 advance(&mut coord, &d, &steps, &mut pos);
             }
@@ -1001,18 +1080,18 @@ fn advance(coord: &mut [usize], d: &[usize], steps: &[[usize; 2]], pos: &mut [us
     }
 }
 impl Tensor<i64> {
-    fn integer_product(&self, r: &Self, fast: bool) -> ResultOf<Self> {
+    fn integer_product(&self, r: &Self, fast: bool) -> TensorResult<Self> {
         let a = self.shape.len() - 2;
         if r.shape.len() != a + 2
             || self.shape[..a] != r.shape[..a]
             || self.shape[a + 1] != r.shape[a]
         {
-            return Err("matmul dimension mismatch".into());
+            return Err(TensorFailure::bounds("matmul dimension mismatch"));
         }
         let (m, k, n) = (self.shape[a], self.shape[a + 1], r.shape[a + 1]);
         let mut d = self.shape.clone();
         d[a + 1] = n;
-        let mut out = vec![0i64; volume(&d)?];
+        let mut out = vec![0i64; volume_checked(&d)?];
         if out.is_empty() || k == 0 {
             return Self::new(d, out);
         }
@@ -1024,7 +1103,7 @@ impl Tensor<i64> {
         };
         let bounded =
             fast && lmax.saturating_mul(rmax).saturating_mul(k as u128) <= i64::MAX as u128;
-        for batch in 0..volume(&d[..a])? {
+        for batch in 0..volume_checked(&d[..a])? {
             let left = self.offset(batch * m * k);
             let right = r.offset(batch * k * n);
             if bounded && self.strides[a..] == [k, 1] && r.strides[a..] == [n, 1] && m >= 4 {
@@ -1056,8 +1135,10 @@ impl Tensor<i64> {
                             let x = self.data[row + t * self.strides[a + 1]];
                             let y = r.data[right + t * r.strides[a] + j * r.strides[a + 1]];
                             *v = v
-                                .checked_add(x.checked_mul(y).ok_or("matmul product overflow")?)
-                                .ok_or("matmul sum overflow")?;
+                                .checked_add(x.checked_mul(y).ok_or_else(|| {
+                                    TensorFailure::arithmetic("matmul product overflow")
+                                })?)
+                                .ok_or_else(|| TensorFailure::arithmetic("matmul sum overflow"))?;
                         }
                     }
                 }

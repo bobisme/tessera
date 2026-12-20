@@ -335,18 +335,19 @@ impl Engine {
             search.as_object_mut().unwrap().remove("head");
             search.as_object_mut().unwrap().remove("text");
             let winner = self.get(id)?;
+            let graph = winner.graph()?;
             let mut response = json!({"status":"done","spec":job.spec(),"additions":job.additions,
                 "revision":id,"head":id,"baseline":base,"text":winner.source,
-                "evidence":{"scope":winner.graph.contract_scope(),"checker":"Lean 4.36.0","model":"list"},
+                "evidence":{"scope":graph.contract_scope(),"checker":"Lean 4.36.0","model":"list"},
                 "optimization":search});
             if job.export {
                 response["certificate"] = json!(format!(
                     "import StableTop\n{}",
-                    winner.graph.checked_certificate()?
+                    graph.checked_certificate()?
                 ));
                 if id != base {
                     response["equivalenceCertificate"] =
-                        json!(winner.graph.pair_certificate(&self.get(base)?.graph)?);
+                        json!(graph.pair_certificate(self.get(base)?.graph()?)?);
                 }
             }
             if id != base {

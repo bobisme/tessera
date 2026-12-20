@@ -1,6 +1,6 @@
 use std::{fmt::Write as _, io, path::Path, process::ExitCode};
 use tessera::observe::events::{Recording, write_trace};
-use tessera::observe::{CapturePolicy, Classification, Grant, Mode, export, query};
+use tessera::observe::{CapturePolicy, Classification, Grant, Mode, export, profile, query};
 use tessera::{ExecutionFailure, Graph, RunOutput};
 
 #[cfg(unix)]
@@ -11,6 +11,7 @@ pub const RUN_USAGE: &str =
     "usage: tessera run PROGRAM.tes [INPUT|-] [--trace-out PATH | --trace-history]";
 pub const CHECK_USAGE: &str = "usage: tessera trace check FILE [--salvage]";
 pub const QUERY_USAGE: &str = "usage: tessera trace query FILE [--salvage] [--tessera]";
+pub const COMPARE_USAGE: &str = "usage: tessera trace compare BASELINE.json CANDIDATE.json";
 pub const EXPORT_USAGE: &str = "usage: tessera trace export FILE --to PATH [--events] [--salvage]";
 pub const EXPLAIN_USAGE: &str = "usage: tessera explain --run PROGRAM.tes [INPUT|-] [--json] [--source] [--reconstruct] [--only NAME]";
 pub const LAST_USAGE: &str = "usage: tessera trace last [--tessera]";
@@ -106,6 +107,11 @@ pub fn dispatch(args: &[String]) -> Result<String, &'static str> {
         };
         return query_view(&read_last()?, false, tessera);
     }
+    if let [verb, rest @ ..] = args
+        && verb == "compare"
+    {
+        return compare_local(rest);
+    }
     if args.first().is_some_and(|verb| verb == "query") {
         let [_, path, flags @ ..] = args else {
             return Err(QUERY_USAGE);
@@ -131,6 +137,28 @@ pub fn dispatch(args: &[String]) -> Result<String, &'static str> {
     let bytes = read_private(Path::new(path))?;
     let report = tessera::observe::events::check_trace(&bytes, salvage)?;
     serde_json::to_string_pretty(&report).map_err(|_| "cannot encode trace report")
+}
+
+fn compare_local(args: &[String]) -> Result<String, &'static str> {
+    let [baseline, candidate] = args else {
+        return Err(COMPARE_USAGE);
+    };
+    let read = |path: &str| {
+        if path.is_empty() || path.starts_with('-') {
+            return Err(COMPARE_USAGE);
+        }
+        // Naming a private local profile authorizes its metadata on stdout.
+        let bytes = read_private(Path::new(path))?;
+        profile::Profile::read(
+            &bytes,
+            local_policy(Grant::Metadata),
+            Classification::Public,
+        )
+    };
+    let baseline = read(baseline)?;
+    let candidate = read(candidate)?;
+    serde_json::to_string_pretty(&baseline.compare(&candidate))
+        .map_err(|_| "cannot encode release profile comparison")
 }
 
 fn export_local(args: &[String]) -> Result<(), &'static str> {

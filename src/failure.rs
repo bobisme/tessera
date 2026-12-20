@@ -1,21 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::{fmt, path::PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FailureClass {
-    UnsupportedTarget,
-    ResourceLimit,
-    Arithmetic,
-    Bounds,
-    PredicateEvaluation,
-    Precondition,
-    Postcondition,
-    HostAbort,
-    MissingImplementation,
-    MissingProvider,
-    HostOperation,
-    Diagnostic,
+include!("failure_class.rs");
+define_failure_class! {
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
 }
 
 /// One-based line and zero-based, half-open UTF-8 byte columns.

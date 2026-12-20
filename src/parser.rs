@@ -112,15 +112,15 @@ pub(crate) fn lower(
     composite: bool,
     calls: Option<&mut Vec<ModuleCall>>,
 ) -> Result<Graph, String> {
-    Ok(lower_with_calls(source, composite, None, None, calls, false, None)?.graph)
+    Ok(lower_with_calls(source, composite, None, None, calls, None, None)?.graph)
 }
 
 pub(crate) fn lower_integer(
     source: &str,
     calls: Option<&mut Vec<ModuleCall>>,
-    observe: bool,
+    origins: Option<crate::observe::Origins>,
 ) -> Result<Graph, String> {
-    Ok(lower_with_calls(source, false, None, None, calls, observe, None)?.graph)
+    Ok(lower_with_calls(source, false, None, None, calls, origins, None)?.graph)
 }
 
 pub(crate) fn lower_arrays<'a>(
@@ -172,12 +172,12 @@ fn lower_with_calls<'a>(
     arrays: Option<usize>,
     scalars: Option<usize>,
     calls: Option<&mut Vec<ModuleCall>>,
-    observe: bool,
+    origins: Option<crate::observe::Origins>,
     hosts: Option<&'a BTreeMap<String, HostOp>>,
 ) -> Result<Parser<'a>, String> {
     let (mut parser, header) = tokens(source, composite, arrays, scalars)?;
     parser.hosts = hosts;
-    parser.graph.observation_origins = observe.then(crate::observe::Origins::default);
+    parser.graph.observation_origins = origins;
     if composite && !header.is_empty() {
         return Err("contracts are not supported for composite programs".into());
     }
@@ -673,7 +673,13 @@ impl<'a> Parser<'a> {
     }
 
     fn observed_span(&self, start: usize, fallback: SourceSpan) -> SourceSpan {
-        if self.graph.observation_origins.is_some() && start < self.pos {
+        if self
+            .graph
+            .observation_origins
+            .as_ref()
+            .is_some_and(|origins| !origins.bindings_only)
+            && start < self.pos
+        {
             let mut span = self.token_span(start);
             let end = self.token_span(self.pos - 1);
             if span.line == end.line {
@@ -1574,7 +1580,9 @@ impl<'a> Parser<'a> {
             let mut scope = self.scope;
             loop {
                 if let Some(&(id, expansion)) = self.calls.get(&(scope, name, arg)) {
-                    if let Some(origins) = &mut self.graph.observation_origins {
+                    if let Some(origins) = &mut self.graph.observation_origins
+                        && !origins.bindings_only
+                    {
                         origins.call(site, expansion);
                     }
                     return Ok(id);
@@ -1617,8 +1625,12 @@ impl<'a> Parser<'a> {
         self.active.push(name);
         let mut expansion = None;
         if let Some(origins) = &mut self.graph.observation_origins {
-            expansion = Some(origins.call(site.clone(), None));
-            origins.parent = expansion;
+            if origins.bindings_only {
+                origins.expanded_definitions.insert(name.into());
+            } else {
+                expansion = Some(origins.call(site.clone(), None));
+                origins.parent = expansion;
+            }
         }
         let previous_call = self.graph.call_span.replace(site.clone());
         let header = self.tokens[start - 1].1;
@@ -1653,8 +1665,8 @@ impl<'a> Parser<'a> {
         if let Some((_, ty)) = &typed {
             result = self.ascribe(result, ty, &site)?;
         }
-        if let Some(origins) = &mut self.graph.observation_origins {
-            origins.parent = origins.calls[expansion.unwrap()].parent;
+        if let (Some(origins), Some(expansion)) = (&mut self.graph.observation_origins, expansion) {
+            origins.parent = origins.calls[expansion].parent;
         }
         self.graph.call_span = previous_call;
         self.end()?;
@@ -1773,6 +1785,11 @@ impl<'a> Parser<'a> {
             self.pos = end + 1;
         };
         self.active.push(entry);
+        if let Some(origins) = &mut self.graph.observation_origins
+            && origins.bindings_only
+        {
+            origins.expanded_definitions.insert(entry.into());
+        }
         if let Some(arity) = self.arrays.or(self.scalars) {
             if arity != usize::from(param.is_some()) + params.len() {
                 let kind = if self.scalars.is_some() {
@@ -1907,6 +1924,18 @@ impl<'a> Parser<'a> {
                 self.names.insert(name, value);
                 if let Operand::Slot(slot) = value {
                     self.graph.names.push((name.into(), line, slot));
+                }
+                if let Some(origins) = &mut self.graph.observation_origins
+                    && origins.bindings_only
+                {
+                    origins.bindings.push(crate::observe::values::Binding {
+                        owner: self.active.last().unwrap().to_string(),
+                        name: name.into(),
+                        slot: match value {
+                            Operand::Slot(slot) => Some(slot),
+                            Operand::Product(_) => None,
+                        },
+                    });
                 }
                 Ok(())
             }

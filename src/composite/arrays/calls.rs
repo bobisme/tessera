@@ -261,16 +261,25 @@ impl Guard {
     pub fn check(&self, extent: &impl Fn(usize, usize) -> usize) -> Result<(), ExecutionFailure> {
         let left = self.left.value(extent);
         let right = self.right.value(extent);
-        guard_extents(left, right, &self.detail).map_err(|message| {
-            self.origin
-                .failure("array_call_shape", message, &self.related)
+        guard_extents(left, right, &self.detail).map_err(|error| {
+            let mut failure =
+                self.origin
+                    .failure("array_call_shape", error.to_string(), &self.related);
+            failure.class = error.class();
+            failure
         })
     }
 
-    pub fn rust(&self, code: &mut String) {
+    pub fn rust(&self, code: &mut String, sites: &super::super::native::Sites<'_>) {
+        let site = sites.failure_site(self.origin.failure(
+            "array_call_shape",
+            String::new(),
+            &self.related,
+        ));
+        let line = self.origin.call.line;
         writeln!(
             code,
-            "guard_extents({},{},{:?})?;",
+            "guard_extents({},{},{:?}).map_err(|e|tensor_failure(e,{site},Some({line})))?;",
             self.left.rust(),
             self.right.rust(),
             self.detail

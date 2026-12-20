@@ -1,0 +1,5 @@
+{
+  "version": "local-roundtrip/1",
+  "classification": "reviewed_public",
+  "input": { "json": "escaped_text" }
+}

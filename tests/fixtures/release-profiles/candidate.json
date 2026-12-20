@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "release": "B",
+  "withheld_groups": {"kind": "unknown"},
+  "groups": [
+    {
+      "key": {
+        "workload": "matmul",
+        "target": "cpu-single",
+        "shape": "64x128",
+        "precision": "f32-strict",
+        "path": "fused",
+        "sampling": {"kind": "sampled", "rule": "fixed-cohort-v1"},
+        "clock": {"kind": "host_monotonic", "domain": "harness-v1", "unit": "ns"}
+      },
+      "eligible_inventory_complete": false,
+      "calls": [
+        {"id": 8, "timing": {"kind": "unknown"}},
+        {"id": 1, "timing": {"kind": "complete", "duration": 50}},
+        {"id": 2, "timing": {"kind": "complete", "duration": 30}},
+        {"id": 3, "timing": {"kind": "withheld"}},
+        {"id": 4, "timing": {"kind": "unsampled"}},
+        {"id": 5, "timing": {"kind": "lost"}},
+        {"id": 6, "timing": {"kind": "incomplete"}}
+      ]
+    },
+    {
+      "key": {
+        "workload": "matmul",
+        "target": "cpu-single",
+        "shape": "64x128",
+        "precision": "f32-strict",
+        "path": "fallback",
+        "sampling": {"kind": "sampled", "rule": "fixed-cohort-v1"},
+        "clock": {"kind": "host_monotonic", "domain": "harness-v1", "unit": "ns"}
+      },
+      "eligible_inventory_complete": true,
+      "calls": [
+        {"id": 1, "timing": {"kind": "complete", "duration": 300}}
+      ]
+    }
+  ]
+}

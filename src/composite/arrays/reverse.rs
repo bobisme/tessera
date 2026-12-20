@@ -38,7 +38,7 @@ struct Adjoints {
     fast: bool,
 }
 impl Adjoints {
-    fn add(&mut self, id: usize, i: usize, x: f64) -> ResultOf<()> {
+    fn add(&mut self, id: usize, i: usize, x: f64) -> TensorResult<()> {
         if self.active[id] {
             let slot = &mut self.data[id].as_mut().unwrap()[i];
             let sum = if self.single {
@@ -46,11 +46,11 @@ impl Adjoints {
             } else {
                 *slot + x
             };
-            *slot = finite(sum).ok_or("non-finite gradient")?;
+            *slot = finite(sum).ok_or_else(|| TensorFailure::arithmetic("non-finite gradient"))?;
         }
         Ok(())
     }
-    fn get<T: Element>(&self, id: usize, x: &Tensor<T>) -> ResultOf<Tensor<T>> {
+    fn get<T: Element>(&self, id: usize, x: &Tensor<T>) -> TensorResult<Tensor<T>> {
         let data = match &self.data[id] {
             Some(v) => v.iter().copied().map(T::from_real).collect(),
             None => vec![T::default(); x.data.len()],
@@ -64,7 +64,7 @@ fn reverse<T: Element>(
     rules: &[(usize, usize, Rule<'_>)],
     fast: bool,
     mut trace: Option<&mut String>,
-) -> ResultOf<Adjoints> {
+) -> TensorResult<Adjoints> {
     let loss = rules.len();
     let mut active = vec![false; slots.len()];
     for &id in targets {
@@ -100,7 +100,11 @@ fn reverse<T: Element>(
             }
         }
         adj.pull(slots, src, dst, op, &g)
-            .map_err(|e| format!("backward line {line} (%{dst}): {e}"))?;
+            .map_err(|failure| TensorFailure::Backward {
+                slot: dst,
+                line,
+                failure: Box::new(failure),
+            })?;
     }
     Ok(adj)
 }
@@ -141,12 +145,12 @@ impl Adjoints {
         dst: usize,
         op: Rule<'_>,
         g: &[f64],
-    ) -> ResultOf<()> {
+    ) -> TensorResult<()> {
         use Rule::*;
         let (x, y) = (slots[a], slots[dst]);
         match op {
             Input | Constant => (),
-            Gradient => return Err("higher-order differentiation is unsupported".into()),
+            Gradient => return Err(TensorFailure::UnsupportedDerivative),
             Embedding(ids) => {
                 for (r, id) in slots[ids].values().enumerate() {
                     let row = token(id.real(), x.shape[0])?;
@@ -186,7 +190,7 @@ impl Adjoints {
             }
             Causal | Normalize(1, false) if self.single => {
                 let width = *x.shape.last().unwrap();
-                for r in 0..volume(&x.shape[..x.shape.len() - 1])? {
+                for r in 0..volume_checked(&x.shape[..x.shape.len() - 1])? {
                     let start = r * width;
                     let mut dot = 0f32;
                     let visible = if matches!(op, Causal) {
@@ -232,7 +236,7 @@ impl Adjoints {
                 }
             }
             Reduce(i) => {
-                let inner = volume(&x.shape[i + 1..])?;
+                let inner = volume_checked(&x.shape[i + 1..])?;
                 for j in 0..x.data.len() {
                     self.add(a, j, g[j / (inner * x.shape[i]) * inner + j % inner])?
                 }
@@ -245,7 +249,11 @@ impl Adjoints {
                         "sqrt" if u != 0. => v / (2. * y.primal(i)),
                         "abs" if u != 0. => v * u.signum(),
                         "sign" if u != 0. => 0.,
-                        _ => return Err(format!("{name} derivative undefined at zero")),
+                        _ => {
+                            return Err(TensorFailure::arithmetic(format!(
+                                "{name} derivative undefined at zero"
+                            )));
+                        }
                     };
                     self.add(a, i, dx)?;
                 }
@@ -272,7 +280,7 @@ impl Adjoints {
             }
             Normalize(axis, layer) => {
                 let n = x.shape[axis];
-                let inner = volume(&x.shape[axis + 1..])?;
+                let inner = volume_checked(&x.shape[axis + 1..])?;
                 if g.is_empty() {
                     return Ok(());
                 }
@@ -340,7 +348,7 @@ impl Adjoints {
                 if g.is_empty() || d.contains(&0) {
                     return Ok(());
                 }
-                let terms = volume(&d[out.len()..])?;
+                let terms = volume_checked(&d[out.len()..])?;
                 let mut coord = vec![0; d.len()];
                 let mut pos = [0; 2];
                 let read_left = x.reader();
@@ -368,7 +376,7 @@ impl Adjoints {
         slots: &[&Tensor<T>],
         ids: [usize; 3],
         g: &[f64],
-    ) -> ResultOf<()> {
+    ) -> TensorResult<()> {
         if g.is_empty() {
             return Ok(());
         }

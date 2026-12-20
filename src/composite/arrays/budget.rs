@@ -121,20 +121,23 @@ impl Plan {
             xs.len(),
             dims,
         )
-        .map_err(|e| e.execution("input_shape"))?;
+        .map_err(|error| self.input_failure("input_shape", error))?;
         let mut pos = 0usize;
         let mut input = |i: usize| -> Result<Slot<T>, ExecutionFailure> {
-            let shape = resolve(&axes[i], &env)?;
+            let shape = resolve(&axes[i], &env)
+                .map_err(|error| self.input_failure("input_shape", error))?;
             let end = pos
                 .checked_add(volume_checked(&shape).map_err(|e| e.execution("input_shape"))?)
                 .ok_or("input size overflow")?;
             let slice = xs.get(pos..end).ok_or("missing array data")?;
-            T::validate(slice, self.inputs[i].range)?;
+            T::validate(slice, self.inputs[i].range)
+                .map_err(|error| self.input_failure("input", error))?;
             let (mut data, lease) = budget.buffer(&shape)?;
             data.extend_from_slice(slice);
             pos = end;
             Ok(Slot {
-                tensor: Tensor::new(shape, data)?,
+                tensor: Tensor::new(shape, data)
+                    .map_err(|error| self.input_failure("input", error))?,
                 lease,
             })
         };
@@ -149,6 +152,7 @@ impl Plan {
             }
             let src = &slots[step.src];
             let x = &src.tensor;
+            let failure = |error: TensorFailure| error.execution(step.operation());
             let next = (|| -> Result<Slot<T>, ExecutionFailure> {
                 let (tensor, lease) = match &step.op {
                     Argument(i) => return input(*i),
@@ -174,22 +178,24 @@ impl Plan {
                             lease,
                         )
                     }
-                    Swap(a, b) => (x.swap(*a, *b, true)?, src.lease.clone()),
+                    Swap(a, b) => (x.swap(*a, *b, true).map_err(failure)?, src.lease.clone()),
                     Flatten | Reshape(_) => {
                         let shape = if let Reshape(d) = &step.op {
-                            step.reshape_shape(x, d, &env, &extent)?
+                            step.reshape_shape(x, d, &env, &extent).map_err(failure)?
                         } else {
                             vec![x.data.len()]
                         };
-                        if volume(&shape)? != x.data.len() {
-                            return Err("reshape changes element count".into());
+                        if volume_checked(&shape).map_err(failure)? != x.data.len() {
+                            return Err(failure(TensorFailure::bounds(
+                                "reshape changes element count",
+                            )));
                         }
                         if x.strides == strides(&x.shape) {
-                            (x.reshape(shape)?, src.lease.clone())
+                            (x.reshape(shape).map_err(failure)?, src.lease.clone())
                         } else {
                             let (mut data, lease) = budget.buffer(&shape)?;
                             data.extend(x.values());
-                            (Tensor::new(shape, data)?, lease)
+                            (Tensor::new(shape, data).map_err(failure)?, lease)
                         }
                     }
                     Literal(_) | Length | Sum => {
@@ -210,7 +216,7 @@ impl Plan {
                         };
                         let (mut data, lease) = budget.buffer(&[])?;
                         data.push(value);
-                        (Tensor::new(vec![], data)?, lease)
+                        (Tensor::new(vec![], data).map_err(failure)?, lease)
                     }
                     _ => unreachable!("preflight"),
                 };

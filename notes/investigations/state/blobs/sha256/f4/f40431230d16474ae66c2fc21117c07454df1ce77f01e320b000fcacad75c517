@@ -1,0 +1,49 @@
+arm	min_ns	median_ns	max_ns
+# tail-cold n=32768 q=1 window_visits=12040 workers=4 guard=direct bits=10 index_bytes=62040 index_buffers=21
+simple	71211	77499	100807
+tuned	30731	32721	34849
+forced	967053	977740	997600
+resident	10083	10433	11360
+# tail-few n=32768 q=16 window_visits=129809 workers=4 guard=direct bits=10 index_bytes=62040 index_buffers=21
+simple	253591	285323	340456
+tuned	74977	86985	94321
+forced	991385	1005281	1125432
+resident	24227	25258	29048
+# tail-medium n=32768 q=96 window_visits=800179 workers=4 guard=direct bits=10 index_bytes=62040 index_buffers=21
+simple	1462959	1488247	2446768
+tuned	349777	368880	448966
+forced	998541	1003008	1072102
+resident	29208	30652	34535
+# tail-many n=32768 q=384 window_visits=3241985 workers=4 guard=index bits=10 index_bytes=62040 index_buffers=21
+simple	5363362	5388591	7949451
+tuned	1213284	1234155	2382342
+forced	1019763	1024300	1038661
+resident	42138	47636	60982
+# tail-short n=32768 q=384 window_visits=18497 workers=4 guard=direct bits=10 index_bytes=62040 index_buffers=21
+simple	44309	47477	55283
+tuned	42555	46723	58914
+forced	1024580	1041346	1161036
+resident	39094	44374	51298
+# contrast-few n=65536 q=24 window_visits=779035 workers=4 guard=direct bits=12 index_bytes=148176 index_buffers=25
+simple	39381	43504	53290
+tuned	37832	38939	49308
+forced	2361370	2406848	2631827
+resident	24860	27271	32446
+# contrast-medium n=65536 q=256 window_visits=9111826 workers=4 guard=index bits=12 index_bytes=148176 index_buffers=25
+simple	137553	140605	163520
+tuned	118138	136611	170724
+forced	2358215	2380810	2490664
+resident	33580	35968	44197
+# contrast-many n=65536 q=2048 window_visits=69096924 workers=4 guard=index bits=12 index_bytes=148176 index_buffers=25
+simple	848335	851871	1189368
+tuned	719326	730423	1037870
+forced	2457775	2521090	2625837
+resident	75859	87435	117851
+# contrast-small-domain n=65536 q=256 window_visits=9111826 workers=4 guard=index bits=4 index_bytes=49392 index_buffers=9
+simple	134677	143176	176933
+tuned	117240	118893	147422
+forced	737303	751164	853047
+resident	25816	27710	29242
+# contrast-outlier n=65536 q=256 window_visits=9111826 workers=4 guard=direct bits=0 index_bytes=0 index_buffers=0
+simple	134291	161088	195658
+tuned	117808	125871	151924

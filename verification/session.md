@@ -57,7 +57,7 @@ and `unit` in `counts`. Source spans refer to the revision text: a one-based
 
 ## Semantic methods
 
-All methods have the `tessera/` prefix. `revision` refers to an immutable program. For an open editor buffer, substitute `uri` and optionally the expected `version`. URIs never trigger file reads. Programs use the standard `tessera::parse` graph, including the certified pair-distance expression. General indexed and composite report commands remain separate CLI operations.
+All methods have the `tessera/` prefix. `revision` refers to an immutable program. For an open editor buffer, substitute `uri` and optionally the expected `version`. URIs never trigger file reads. Programs use the standard `tessera::parse` graph, including the certified pair-distance expression. General indexed and composite report commands remain separate CLI operations. `serve` can also open standalone tensor source as a revision for CPU execution. Tensor revisions support `open`, `edit`, `run`, `release` and `close`; certification and plan comparison require a list-model graph.
 
 | Method | Parameters | Result or effect |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `view` | `revision`, optional `view` (`graph`, `pipeline`, `glyph`) | Read-only, source-linked view of the typed integer graph, with sharing and checked requirements. |
 | `prepareViewEdit` | `revision`, `snapshot`, `operation`, `value`, optional `inputs`, `selection` | Review a single operation parameter edit against an exact snapshot. |
 | `applyViewEdit` | `revision`, `review` | Apply that review once to its original base, creating an unchecked child. |
-| `run` | `revision`, `input`, optional `inspect`, optional `target` (`cpu`) | Execute with runtime contracts. |
+| `run` | `revision`, `input`, optional `inspect`, optional `target` (`cpu`), optional tensor `dims` (e.g. `"m=2,n=3"`) | Execute with runtime checks. Tensor inputs are flat row-major arrays of numbers in parameter order; tensor fields are nested in logical axis order. |
 | `suggest` | `revision` | Inferred promises, possible requirements and remaining conditions. |
 | `check` | `revision` | Analysis and eligible local Lean claims. Reuse and change counts compare successive `check` requests in this process. |
 | `certify` | `revision`, `scope` | Check a concrete theorem or return evidence already earned for this revision. |
@@ -85,6 +85,11 @@ All methods have the `tessera/` prefix. `revision` refers to an immutable progra
 | `promote` | `revision`, `expectedHead`, optional `preserve:"equivalent"` | Move this family's head if the old head still matches and the checks below pass. |
 | `release` | `revision` | Drop a non-head snapshot. Children remain usable; parent IDs can refer to released snapshots. |
 | `close` | `revision` | Drop the entire revision family. Editor families use `didClose`. |
+
+On a checked failure, `run` returns error `-32000` with the structured
+failure in `error.data`. It uses the same class, operation, counts and
+source-span fields as [CPU CLI failures](../GUIDE.md). Source supplied as
+RPC text has line and byte columns but no file path.
 
 ### Source-linked views
 

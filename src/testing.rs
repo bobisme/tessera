@@ -19,6 +19,7 @@ mod mutation;
 pub use mutation::{MutationCounts, MutationReport, MutationResult, MutationSite, MutationStatus};
 pub mod coverage;
 pub(crate) mod property;
+pub mod roundtrip;
 mod spec;
 pub use spec::{CheckedFailures, GuaranteeTrials, SpecReport};
 

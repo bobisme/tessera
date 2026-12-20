@@ -5,7 +5,9 @@ pub mod coverage;
 pub mod events;
 pub mod export;
 pub mod output;
+pub mod profile;
 pub mod query;
+pub mod values;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Progress {
@@ -183,10 +185,13 @@ pub(crate) fn clause_work_id(nodes: usize, clause: usize) -> usize {
 
 #[derive(Default)]
 pub(crate) struct Origins {
+    pub(crate) bindings_only: bool,
     pub(crate) synthetic: bool,
     pub(crate) parent: Option<usize>,
     pub(crate) slots: Vec<Option<usize>>,
     pub(crate) calls: Vec<InlineCall>,
+    pub(crate) bindings: Vec<values::Binding>,
+    pub(crate) expanded_definitions: std::collections::HashSet<String>,
 }
 
 pub(crate) struct InlineCall {
@@ -322,13 +327,7 @@ fn lower_graph(
     sources: Option<source::Builder>,
     mode: Mode,
 ) -> Result<LoadedGraph, String> {
-    if !crate::report_header(&linked.source)
-        && crate::composite::Program::uses_extensions(&linked.source)
-    {
-        return Err("dictionary requires the integer graph interpreter".into());
-    }
-    let graph = parse_graph(&linked.source, None, sources.is_some())
-        .map_err(|_| "dictionary unavailable for this integer graph")?;
+    let graph = lower_integer_source(&linked.source, sources.as_ref().map(|_| Origins::default()))?;
     let paths = sources
         .as_ref()
         .map_or_else(Vec::new, source::Builder::paths);
@@ -338,6 +337,14 @@ fn lower_graph(
         dictionary,
         paths,
     })
+}
+
+fn lower_integer_source(source: &str, origins: Option<Origins>) -> Result<Graph, String> {
+    if !crate::report_header(source) && crate::composite::Program::uses_extensions(source) {
+        return Err("dictionary requires the integer graph interpreter".into());
+    }
+    parse_graph(source, None, origins)
+        .map_err(|_| "dictionary unavailable for this integer graph".into())
 }
 
 impl Dictionary {

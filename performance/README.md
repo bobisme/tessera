@@ -8,6 +8,8 @@
 
 **[Held-out discovery benchmark: 48 interpreter cases against specialized Rust](discovery/README.md)**
 
+**[Wavelet matrices on held-out slice queries](representation.md)**
+
 **[Spikes 79–88: optional GPU compilation and CPU/GPU crossover](gpu/README.md)**
 
 **[Spikes 62–66: shape-polymorphic matrix products](arrays/README.md)**

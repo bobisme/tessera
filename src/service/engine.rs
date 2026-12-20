@@ -38,7 +38,7 @@ fn claims(graph: &Graph) -> BTreeSet<tessera::verification::Claim> {
 
 pub(super) struct Revision {
     pub source: String,
-    pub graph: Graph,
+    body: Body,
     root: u64,
     parent: Option<u64>,
     shared: usize,
@@ -48,10 +48,23 @@ pub(super) struct Revision {
     equivalent_to: Option<(u64, Vec<String>)>,
 }
 
+enum Body {
+    Graph(Box<Graph>),
+    Array(Box<tessera::composite::Program>),
+}
+
 impl Revision {
+    pub(super) fn graph(&self) -> Result<&Graph> {
+        match &self.body {
+            Body::Graph(graph) => Ok(graph),
+            Body::Array(_) => Err(Error::params("method requires a list-model graph revision")),
+        }
+    }
+
     fn verify(&mut self, backend: &mut LeanBackend, scope: &str) -> Result<Value> {
+        let graph = self.graph()?;
         let reused = match scope {
-            s if s == self.graph.contract_scope() => self.contract_checked,
+            s if s == graph.contract_scope() => self.contract_checked,
             "graph" => self.graph_checked,
             _ => {
                 return Err(Error::params(
@@ -61,10 +74,10 @@ impl Revision {
         };
         if !reused {
             let verdict = if scope != "graph" {
-                backend.verify_contract(&self.graph)
+                backend.verify_contract(graph)
             } else {
                 backend
-                    .certify_graph(&self.graph)
+                    .certify_graph(graph)
                     .map(|_| ())
                     .map_err(|e| e.to_string())
             };
@@ -115,12 +128,21 @@ impl Engine {
 
     pub fn describe(&self, id: u64) -> Result<Value> {
         let r = self.get(id)?;
+        if matches!(r.body, Body::Array(_)) {
+            return Ok(
+                json!({"revision":id,"parent":r.parent,"head":self.heads[&r.root],
+                "sharedNodes":0,"graphCertified":false,"selectionCertified":false,
+                "quantileCertified":false,"reportCertified":false,"executionModel":"tensor",
+                "prefixRewrites":0}),
+            );
+        }
+        let graph = r.graph()?;
         Ok(
             json!({"revision":id,"parent":r.parent,"head":self.heads[&r.root],
-            "sharedNodes":r.shared,"graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && r.graph.contract_scope()=="selection",
-            "quantileCertified":r.contract_checked && r.graph.is_quantile(),
-            "reportCertified":r.contract_checked && r.graph.is_report(),
-            "signature":r.graph.signature().trim(),"prefixRewrites":r.graph.obligations().len()}),
+            "sharedNodes":r.shared,"graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && graph.contract_scope()=="selection",
+            "quantileCertified":r.contract_checked && graph.is_quantile(),
+            "reportCertified":r.contract_checked && graph.is_report(),
+            "signature":graph.signature().trim(),"prefixRewrites":graph.obligations().len()}),
         )
     }
 
@@ -128,7 +150,17 @@ impl Engine {
         &mut self,
         parent: Option<u64>,
         source: String,
-        mut graph: Graph,
+        graph: Graph,
+        scope: Option<&str>,
+    ) -> Result<u64> {
+        self.insert_body(parent, source, Body::Graph(Box::new(graph)), scope)
+    }
+
+    fn insert_body(
+        &mut self,
+        parent: Option<u64>,
+        source: String,
+        mut body: Body,
         scope: Option<&str>,
     ) -> Result<u64> {
         const MAX_REVISIONS: usize = 1024;
@@ -146,13 +178,17 @@ impl Engine {
         let id = self.next;
         let (root, shared) = if let Some(p) = parent {
             let old = self.get(p)?;
-            (old.root, graph.share_unchanged(&old.graph))
+            let shared = match (&mut body, &old.body) {
+                (Body::Graph(graph), Body::Graph(previous)) => graph.share_unchanged(previous),
+                _ => 0,
+            };
+            (old.root, shared)
         } else {
             (id, 0)
         };
         let mut r = Revision {
             source,
-            graph,
+            body,
             root,
             parent,
             shared,
@@ -171,6 +207,18 @@ impl Engine {
     }
 
     pub fn parse(
+        &mut self,
+        parent: Option<u64>,
+        source: String,
+        scope: Option<&str>,
+    ) -> Result<u64> {
+        if let Some(array) = tessera::composite::Program::parse_array(&source)? {
+            return self.insert_body(parent, source, Body::Array(Box::new(array)), scope);
+        }
+        self.parse_graph(parent, source, scope)
+    }
+
+    pub(super) fn parse_graph(
         &mut self,
         parent: Option<u64>,
         source: String,
@@ -197,7 +245,7 @@ impl Engine {
     }
 
     fn equivalent(&mut self, id: u64, against: u64, export: bool) -> Result<Value> {
-        let reference = &self.get(against)?.graph;
+        let reference = self.get(against)?.graph()?;
         let candidate = self.get(id)?;
         let unknown = |reason: String| json!({"revision":id,"against":against,"status":"inconclusive","reason":reason});
         let cached = candidate
@@ -208,7 +256,7 @@ impl Engine {
         let deps = if let Some((_, deps)) = cached {
             deps.clone()
         } else {
-            let body = match candidate.graph.pair_request(reference) {
+            let body = match candidate.graph()?.pair_request(reference) {
                 Ok(body) => body,
                 Err(reason) => return Ok(unknown(reason)),
             };
@@ -226,8 +274,8 @@ impl Engine {
         if export {
             result["certificate"] = json!(
                 self.get(id)?
-                    .graph
-                    .pair_certificate(&self.get(against)?.graph)?
+                    .graph()?
+                    .pair_certificate(self.get(against)?.graph()?)?
             );
         }
         Ok(result)
@@ -333,7 +381,61 @@ impl Engine {
         }
         let id = number(p, "revision")?;
         let r = self.get(id)?;
-        let graph = &r.graph;
+        match method {
+            "tessera/run" => {
+                if p.get("target").is_some() {
+                    let target = text(p, "target")?;
+                    if target != "cpu" {
+                        return Err(Error::execution(
+                            -32000,
+                            ExecutionFailure::unsupported_target(
+                                "run",
+                                target,
+                                format!("unsupported service execution target: {target}"),
+                            ),
+                        ));
+                    }
+                }
+                let inspect = match p.get("inspect") {
+                    None => false,
+                    Some(Value::Bool(b)) => *b,
+                    _ => return Err(Error::params("expected boolean inspect")),
+                };
+                if let Body::Array(array) = &r.body {
+                    let dims = p
+                        .get("dims")
+                        .map(|_| text(p, "dims"))
+                        .transpose()?
+                        .unwrap_or("");
+                    let mut run = array
+                        .run_array_json(&p["input"], dims, inspect)
+                        .map_err(|failure| Error::execution(-32000, failure))?;
+                    run["revision"] = json!(id);
+                    return Ok(run);
+                }
+                let xs = input(&p["input"])?;
+                let out = r
+                    .graph()?
+                    .run_with_failure(xs, inspect, |field| json!(field))
+                    .map_err(|failure| Error::execution(-32000, failure))?;
+                let trace = out
+                    .trace
+                    .iter()
+                    .map(|t| json!({"expression":t.expression,"type":t.ty,"value":t.value}))
+                    .collect::<Vec<_>>();
+                return Ok(json!({"revision":id,"fields":out.fields,"trace":trace}));
+            }
+            "tessera/release" => {
+                self.forget(id)?;
+                return Ok(Value::Null);
+            }
+            "tessera/close" => {
+                self.close(id)?;
+                return Ok(Value::Null);
+            }
+            _ => {}
+        }
+        let graph = r.graph()?;
         match method {
             "tessera/inspectGraph" => {
                 let mut info = self.describe(id)?;
@@ -349,36 +451,6 @@ impl Engine {
                 info["plan"] = json!(graph.plan(false));
                 info["primitivePlan"] = graph.primitive_plan();
                 Ok(info)
-            }
-            "tessera/run" => {
-                if p.get("target").is_some() {
-                    let target = text(p, "target")?;
-                    if target != "cpu" {
-                        return Err(Error::execution(
-                            -32000,
-                            ExecutionFailure::unsupported_target(
-                                "run",
-                                target,
-                                format!("unsupported service execution target: {target}"),
-                            ),
-                        ));
-                    }
-                }
-                let xs = input(&p["input"])?;
-                let inspect = match p.get("inspect") {
-                    None => false,
-                    Some(Value::Bool(b)) => *b,
-                    _ => return Err(Error::params("expected boolean inspect")),
-                };
-                let out = graph
-                    .run_with_failure(xs, inspect, |field| json!(field))
-                    .map_err(|failure| Error::execution(-32000, failure))?;
-                let trace = out
-                    .trace
-                    .iter()
-                    .map(|t| json!({"expression":t.expression,"type":t.ty,"value":t.value}))
-                    .collect::<Vec<_>>();
-                Ok(json!({"revision":id,"fields":out.fields,"trace":trace}))
             }
             "tessera/suggest" => {
                 let s = graph.suggest()?;
@@ -400,7 +472,7 @@ impl Engine {
                 let a = graph.analyze();
                 let report = self
                     .claims
-                    .check(&self.revisions[&id].graph)
+                    .check(self.revisions[&id].graph()?)
                     .map_err(|e| Error::new(-32010, e))?;
                 Ok(
                     json!({"revision":id,"checkSequence":report.revision,"checked":report.checked,
@@ -424,7 +496,7 @@ impl Engine {
                 Ok(result)
             }
             "tessera/explainInvalidation" => {
-                let old = &self.get(number(p, "against")?)?.graph;
+                let old = self.get(number(p, "against")?)?.graph()?;
                 let before = claims(old);
                 let after = claims(graph);
                 Ok(json!({"revision":id,
@@ -432,9 +504,9 @@ impl Engine {
                     "added":after.difference(&before).map(ToString::to_string).collect::<Vec<_>>(),
                     "retained":before.intersection(&after).map(ToString::to_string).collect::<Vec<_>>(),
                     "contractReview":graph.preserve(old).err(),
-                    "graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && r.graph.contract_scope()=="selection",
-                    "quantileCertified":r.contract_checked && r.graph.is_quantile(),
-                    "reportCertified":r.contract_checked && r.graph.is_report()}))
+                    "graphCertified":r.graph_checked,"selectionCertified":r.contract_checked && graph.contract_scope()=="selection",
+                    "quantileCertified":r.contract_checked && graph.is_quantile(),
+                    "reportCertified":r.contract_checked && graph.is_report()}))
             }
             "tessera/equivalent" => {
                 let export = match p.get("export") {
@@ -445,7 +517,7 @@ impl Engine {
                 self.equivalent(id, number(p, "against")?, export)
             }
             "tessera/comparePlans" => {
-                let old = &self.get(number(p, "against")?)?.graph;
+                let old = self.get(number(p, "against")?)?.graph()?;
                 let cost = |g: &Graph| {
                     let c = g.rank_cost();
                     json!({"fullRankings":c.full,"boundedEntries":c.bounded_entries,"rewrites":g.obligations().len()})
@@ -473,7 +545,7 @@ impl Engine {
                     ));
                 }
                 let old = self.get(head)?;
-                graph.preserve(&old.graph)?;
+                graph.preserve(old.graph()?)?;
                 let analysis = graph.analyze();
                 if !r.graph_checked
                     || ((old.contract_checked || !analysis.contracts.is_empty())
@@ -508,14 +580,6 @@ impl Engine {
                     result["equivalence"] = proof;
                 }
                 Ok(result)
-            }
-            "tessera/release" => {
-                self.forget(id)?;
-                Ok(Value::Null)
-            }
-            "tessera/close" => {
-                self.close(id)?;
-                Ok(Value::Null)
             }
             _ => unreachable!(),
         }

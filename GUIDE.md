@@ -65,6 +65,20 @@ target/analyze-report < examples/stats.txt
 # ⟨count: 5, mean: 3, variance: 2, distance: 100, largest: [5, 4, 3]⟩
 ```
 
+Pass `--json` to `tessera run` or to a generated CPU executable to get a
+single failure object on stderr and a nonzero exit. For example:
+
+```sh
+cargo run -- build examples/trace.tes -o target/trace
+printf '1 2\n' | target/trace --dims n=2 --json
+```
+
+For checked failures the object includes `class`, `operation` and `message`,
+plus `counts`, `declaration`, `call` and `related` where available. Counts include a
+`unit`, `observed` and `permitted` value. Source spans use one-based lines
+and zero-based, half-open UTF-8 byte columns. A successful run retains its
+usual output format. CUDA executables do not use this failure protocol.
+
 On a terminal, Tessera uses aligned fields, colored headings and text glyphs. Set `NO_COLOR=1` for the same layout without color, or `TERM=dumb` for plain output. Pipes and redirected streams stay plain. `plan --lean`, `suggest --header` and `synth --source` always emit undecorated source.
 
 ## Generate a program from a contract
@@ -879,6 +893,34 @@ integration properties, `std.test` intrinsics, nominal constructors,
 ranked array programs, OS providers, or named simulation worlds. See the
 [runnable fixture](tests/fixtures/native-integration/).
 
+### Check local data round trips
+
+```sh
+tessera test --roundtrip --seed 71 --draws 256 --save-private campaign.json
+tessera case roundtrip replay campaign.json 0
+# After reviewing the selected input for public disclosure:
+tessera case roundtrip promote campaign.json 0 --reviewed-public --to regression.json
+tessera case roundtrip check regression.json
+```
+
+This campaign runs built-in pure CPU programs with synthetic byte sequences,
+Unicode scalars, and fixed JSON argument examples. It independently checks exact
+decoded values, encoded bytes, rune round trips, UTF-8 error byte offsets, and
+typed input preconditions. It takes no Tessera source or sample data. The defaults
+are seed 0 and 256 draws; draws must be between 1 and 4096. The JSON report gives
+semantic-feature hit counts, retained cases, distinct reproduced mismatches and
+unreproduced mismatches. A mismatch exits nonzero. Feature counts can overlap and
+are not a source-code coverage percentage.
+
+The report contains no seed or case values. `--save-private` creates an owner-only
+file on Unix, without overwriting any existing path. Replay checks the recorded
+original and, for a mismatch, its reduced input; indices are zero-based in
+retention order. Before promotion, inspect the selected case in the private
+file and confirm that its original or reduced input is safe to publish.
+`--reviewed-public` records that decision. Promotion exports only the selected
+input and schema information to a new file. After fixing a mismatch, run `check`
+on the promoted fixture to verify that it passes its oracle.
+
 ### Check whether tests catch a mutation
 
 ```sh
@@ -1307,6 +1349,20 @@ collection entries). Provider preflight and the existing grant checks
 still apply.
 Inspect committed effects with `world.file(key)` and `world.stdout()`.
 
+To inject a fault, finish setup and call `world.arm_faults` with
+`simulation::FaultRule` values. Each rule names an operation and its exact
+resource (for example `Operation::WriteText("config".into())`), the task
+(`TaskId::ROOT` for a synchronous entry), a one-based occurrence since arming,
+and the modeled `modules::IoError`. A write fault returns `Unavailable`
+without replacing or creating the file. A read fault can return `NotFound`
+even for an existing file. A `try*` operation returns the injected error as
+an ordinary `Result`; the corresponding bare operation fails execution.
+`world.transitions()` shows dispatched operations in order, including their
+modeled outcomes and whether a fault fired. `world.register_invariant`
+takes a named read-only check of the world and most recent transition.
+A failed check stops the world at that boundary; the logged transition
+and its effects remain visible.
+
 For deterministic numerical system seeds from Rust, select
 `ProviderVersion::RandomSystemV1` and call
 `world.system_seed(&operator, &package, &delegated)`. All three must grant
@@ -1429,6 +1485,12 @@ static plan facts and a completeness summary. Use
 `tessera trace query failed.json --tessera | tessera run examples/trace-query.tes -`
 to query the typed snapshot with `std.observe`. Both read the saved trace
 without running the original program again.
+
+Use `tessera trace compare BASELINE.json CANDIDATE.json` to compare
+release latency from private [timing harness manifests](notes/observability/collection.md#comparing-release-profiles).
+The JSON reports matched quantiles and eligible, complete and missing
+populations by configuration and clock. `run --trace-out` produces
+untimed artifacts; it does not produce these manifests.
 
 Use `tessera trace export failed.json --to handoff.json` to create a
 metadata-only JSON export at an explicitly authorized, new local path.

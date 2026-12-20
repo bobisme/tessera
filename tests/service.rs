@@ -354,6 +354,194 @@ fn execution_failures_expose_class_counts_and_span_without_parsing_messages() {
 }
 
 #[test]
+fn native_cpu_cli_and_service_report_the_same_failure_sites() {
+    let mut client = Client::start("serve", false);
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.tes");
+    let input_file = dir.path().join("input");
+    let max = i64::MAX;
+    let cases = [
+        (
+            "f(xs) ← xs → frequencies → keysByCount(desc) → take 3 → sum\n",
+            json!([7, 7, 9]),
+            "",
+            "bounds",
+            "take",
+            1,
+            json!({"unit":"elements","observed":2,"permitted":3}),
+        ),
+        (
+            "checked(x) ← sum x\nf(xs) ← ⟨first: checked xs ∥ later: xs → take 9⟩\n",
+            json!([max, 1]),
+            "",
+            "arithmetic",
+            "sum",
+            1,
+            Value::Null,
+        ),
+        (
+            "f : Matrix Int m k × Matrix Int k n → Matrix Int m n\nf(a,b) ← a @ b\n",
+            json!([max, 2]),
+            "m=1,k=1,n=1",
+            "arithmetic",
+            "matmul",
+            2,
+            Value::Null,
+        ),
+        (
+            "f : Matrix Int m k × Matrix Int k n → Matrix Int m n\nf(a,b) ← a @ b\n",
+            json!([1]),
+            "m=1,k=1,n=1",
+            "precondition",
+            "input_shape",
+            1,
+            json!({"unit":"elements","observed":1,"permitted":2}),
+        ),
+        (
+            "f : Matrix Int n 2 → Vec Int n\nf(a) ← a → sumAxis 1\n",
+            json!([max, 1]),
+            "n=1",
+            "arithmetic",
+            "sumAxis",
+            2,
+            Value::Null,
+        ),
+        (
+            "f : Matrix Real n 1 → Real\nf(a) ← sum (a → softmax 0)\n",
+            json!([]),
+            "n=0",
+            "bounds",
+            "softmax",
+            2,
+            Value::Null,
+        ),
+        (
+            "f : Vec Real n → Vec Real n\nf(x) ←\n  loss ← x → abs → sum\n  grad(loss,x)\n",
+            json!([0]),
+            "n=1",
+            "arithmetic",
+            "abs",
+            3,
+            Value::Null,
+        ),
+        (
+            "f : Matrix Int m k × Matrix Int k n → Matrix Int m n\nf(a,b) ← a @ b\n",
+            json!([]),
+            "m=5000,k=0,n=5000",
+            "resource_limit",
+            "matmul",
+            2,
+            json!({"unit":"elements","observed":25_000_000,"permitted":16_777_216}),
+        ),
+    ];
+    for (i, (source, input, dims, class, operation, line, counts)) in cases.into_iter().enumerate()
+    {
+        std::fs::write(&entry, source).unwrap();
+        let data = input
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        std::fs::write(&input_file, &data).unwrap();
+        let exe = dir.path().join(format!("native-{i}"));
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_tessera"));
+        let build = cli
+            .args(["build"])
+            .arg(&entry)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{source}: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+
+        let dims_arg = if dims.is_empty() {
+            &[][..]
+        } else {
+            &["--dims", dims][..]
+        };
+        let cli = Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .args(["run", "--json"])
+            .arg(&entry)
+            .arg(&input_file)
+            .args(dims_arg)
+            .output()
+            .unwrap();
+        let native = Command::new(&exe)
+            .arg("--json")
+            .args(dims_arg)
+            .stdin(std::fs::File::open(&input_file).unwrap())
+            .output()
+            .unwrap();
+        let decode = |out: std::process::Output| {
+            assert!(!out.status.success(), "{source}: {:?}", out);
+            assert!(out.stdout.is_empty(), "{source}: {:?}", out);
+            serde_json::from_slice::<Value>(&out.stderr).unwrap_or_else(|e| {
+                panic!("{source}: {e}: {}", String::from_utf8_lossy(&out.stderr))
+            })
+        };
+        let cli = decode(cli);
+        let native = decode(native);
+        let revision = client.call("tessera/open", json!({"text":source}))["revision"].clone();
+        let reply = client.rpc(
+            "tessera/run",
+            json!({"revision":revision,"input":input,"dims":dims}),
+        );
+        assert_eq!(reply["error"]["code"], -32000, "{reply}");
+        let rpc = &reply["error"]["data"];
+        for failure in [&cli, &native, rpc] {
+            assert_eq!(failure["class"], class, "{source}: {failure}");
+            assert_eq!(failure["operation"], operation, "{source}: {failure}");
+            assert_eq!(failure["counts"], counts, "{source}: {failure}");
+            assert_eq!(failure["declaration"]["line"], line, "{source}: {failure}");
+        }
+        for key in ["declaration", "call"] {
+            assert_eq!(cli[key], native[key], "{source}");
+            let mut span = native[key].clone();
+            if let Some(fields) = span.as_object_mut() {
+                fields.remove("file");
+            }
+            assert_eq!(span, rpc[key], "{source}");
+        }
+        client.call("tessera/close", json!({"revision":revision}));
+    }
+    client.finish();
+}
+
+#[test]
+fn tensor_service_runs_and_edits_without_list_proof_claims() {
+    let mut client = Client::start("serve", false);
+    let source = include_str!("../examples/matmul.tes");
+    let opened = client.call("tessera/open", json!({"text":source}));
+    assert_eq!(opened["executionModel"], "tensor");
+    assert_eq!(opened["graphCertified"], false);
+    let revision = opened["revision"].clone();
+    let result = client.call(
+        "tessera/run",
+        json!({"revision":revision,"input":[2,3,4,5],"dims":"m=1,k=2,n=1","inspect":true}),
+    );
+    assert_eq!(result["fields"], json!([["result", [[23]]]]));
+    assert_eq!(result["trace"].as_array().unwrap().len(), 3);
+    assert_eq!(result["trace"][2]["expression"], "matmul");
+    assert_eq!(
+        client.rpc(
+            "tessera/certify",
+            json!({"revision":revision,"scope":"graph"})
+        )["error"]["code"],
+        -32602,
+    );
+    let edited = client.call("tessera/edit", json!({"revision":revision,"text":source}));
+    assert_eq!(edited["parent"], revision);
+    client.call("tessera/release", json!({"revision":edited["revision"]}));
+    client.finish();
+}
+
+#[test]
 fn revision_quota_returns_structured_counts_and_allows_retry() {
     let mut client = Client::start("serve", false);
     let source = json!({"text":"f(xs) ← xs"});
