@@ -8,6 +8,8 @@ use std::ops::Range;
 mod collections;
 mod keys;
 mod runtime;
+mod table_storage;
+mod tables;
 mod text;
 pub(crate) use runtime::Unary;
 use runtime::{Binary, Kind, Scalar};
@@ -81,7 +83,8 @@ impl Kind {
             || match (self, actual) {
                 (&Self::INT, Self::Int(_)) => true,
                 (Self::Int(Some((lo, hi))), Self::Int(Some((a, b)))) => a >= lo && b <= hi,
-                (Self::Seq(a), Self::Seq(b)) => a.accepts(b),
+                (Self::Seq(a), Self::Seq(b)) | (Self::Set(a), Self::Set(b)) => a.accepts(b),
+                (Self::Map(k, v), Self::Map(a, b)) => k.accepts(a) && v.accepts(b),
                 (Self::Tuple(a), Self::Tuple(b)) => {
                     a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a.accepts(b))
                 }
@@ -111,6 +114,10 @@ impl Kind {
             }
             (Self::Int(_), Self::Int(_)) => Some(Self::INT),
             (Self::Seq(a), Self::Seq(b)) => Some(Self::seq(a.common(b)?)),
+            (Self::Set(a), Self::Set(b)) => Some(Self::Set(a.common(b)?.into())),
+            (Self::Map(k, v), Self::Map(a, b)) => {
+                Some(Self::Map(k.common(a)?.into(), v.common(b)?.into()))
+            }
             (Self::Tuple(a), Self::Tuple(b)) if a.len() == b.len() => Some(Self::Tuple(
                 a.iter()
                     .zip(b.iter())
@@ -448,7 +455,12 @@ impl ScalarOp {
             Self::Constant(Scalar::String(_), _) => Kind::String,
             Self::Constant(Scalar::Bytes(_), _) => Kind::Bytes,
             Self::Constant(
-                Scalar::Seq(_) | Scalar::Dense { .. } | Scalar::Record(_) | Scalar::Tuple(_),
+                Scalar::Seq(_)
+                | Scalar::Map(_)
+                | Scalar::Set(_)
+                | Scalar::Dense { .. }
+                | Scalar::Record(_)
+                | Scalar::Tuple(_),
                 _,
             ) => {
                 unreachable!("collection literal has its own operation")
@@ -544,23 +556,23 @@ pub(crate) fn recognized(source: &str) -> bool {
                         word,
                         "stack" | "filter" | "equalEach" | "sortBy" | "distinct"
                     ) || Binary::comparison(word).is_some()
+                        || tables::TableOp::named(word)
+                            .is_some_and(|op| op != tables::TableOp::Frequencies)
                 }))
     })
 }
 
 pub(crate) fn signature(sig: &str) -> bool {
-    sig.split_once('→').is_some_and(|(args, ret)| {
-        let explicit_seq = source::scan(sig)
+    sig.split_once('→').is_some_and(|(args, _)| {
+        let explicit_collection = source::scan(sig)
             .tokens
             .iter()
-            .any(|t| &sig[t.span.clone()] == "Seq");
-        // An existing ranked program keeps its array backend. Mixed Seq and
-        // dense signatures use the interpreter's JSON argument convention.
+            .any(|t| matches!(&sig[t.span.clone()], "Seq" | "Map" | "Set"));
+        // An existing ranked program keeps its array backend. Mixed collection
+        // and dense signatures use the interpreter's JSON argument convention.
         args.trim() == "()"
             || products::split(args, '×').all(|arg| match Kind::parse(arg) {
-                Some(Kind::Dense(..)) => {
-                    explicit_seq || Kind::parse(ret).is_some_and(|k| matches!(k, Kind::Seq(_)))
-                }
+                Some(Kind::Dense(..)) => explicit_collection,
                 Some(_) => true,
                 None => false,
             })
@@ -618,12 +630,16 @@ fn collection_contexts(steps: &[Step], hints: &mut [Option<Kind>]) {
                 }
             }
             ScalarOp::Select { arms, .. }
-                if matches!(hint, Some(Kind::Seq(_) | Kind::Dense(..))) =>
+                if matches!(
+                    hint,
+                    Some(Kind::Seq(_) | Kind::Dense(..) | Kind::Map(..) | Kind::Set(_))
+                ) =>
             {
                 set(arms[0].result, hint.clone());
                 set(arms[1].result, hint);
             }
             ScalarOp::Text(TextOp::FromRunes, _) => set(step.src, Some(Kind::seq(Kind::Rune))),
+            ScalarOp::Text(TextOp::Table(op), _) => set(step.src, op.input_hint(hint.as_ref())),
             ScalarOp::Text(TextOp::Stack, _) if matches!(hint, Some(Kind::Dense(..))) => {
                 set(
                     step.src,
@@ -669,9 +685,12 @@ impl Plan {
         } else {
             products::split(args, '×')
                 .map(|arg| {
-                    Kind::parse(arg).ok_or_else(|| format!("expected scalar input type, got {arg}"))
+                    let kind = Kind::parse(arg)
+                        .ok_or_else(|| format!("expected scalar input type, got {arg}"))?;
+                    kind.check_table_keys()?;
+                    Ok(kind)
                 })
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, String>>()?
         };
         let body = source.split_inclusive('\n').skip(line).collect::<String>();
         let scanned = source::scan(&body);
@@ -798,6 +817,10 @@ impl Plan {
                 ));
                 return false;
             };
+            if let Err(e) = expected.check_table_keys() {
+                error = Some(e);
+                return false;
+            }
             if expected == Kind::F32
                 && slots[*id] != Kind::F32
                 && let Err(e) = specialize_f32(*id, &uses, &mut steps, &mut slots)
@@ -1005,7 +1028,11 @@ impl Plan {
                     ScalarOp::Text(TextOp::ErrorOffset, _) => FailureClass::Precondition,
                     ScalarOp::Collection(_)
                     | ScalarOp::Text(
-                        TextOp::Stack | TextOp::Filter | TextOp::EqualEach | TextOp::SortBy,
+                        TextOp::Stack
+                        | TextOp::Filter
+                        | TextOp::EqualEach
+                        | TextOp::SortBy
+                        | TextOp::Table(tables::TableOp::MapGet | tables::TableOp::MapInsert),
                         _,
                     ) => FailureClass::Precondition,
                     ScalarOp::Binary(op, _) if op.is_order() => FailureClass::Precondition,
@@ -1154,8 +1181,10 @@ impl Plan {
             );
         }
         let mut code = String::from(
-            "#![allow(dead_code, unused_imports, unused_mut, unused_variables)]\nmod scalar {\n",
+            "#![allow(dead_code, unused_imports, unused_mut, unused_variables)]\nmod table_storage {\n",
         );
+        code.push_str(include_str!("scalars/table_storage.rs"));
+        code.push_str("\n}\nmod scalar {\n");
         code.push_str(include_str!("scalars/runtime.rs"));
         code.push_str(
             "\npub fn kernel_with_warnings(raw: &str) -> Result<(String, Vec<String>), String> {\n",

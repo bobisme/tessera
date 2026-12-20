@@ -1,0 +1,8 @@
+pub tables(text, words) : String × Seq String → ⟨counts: Map Rune Int ∥ tokens: Map String Int ∥ equal: Bool ∥ original: Seq (String, Int) ∥ replaced: Seq (String, Int) ∥ moved: Seq (String, Int) ∥ sameSet: Bool ∥ items: Seq String ∥ sorted: String ∥ sortedItems: String⟩ ←
+  a ← mapFromEntries([("b",1),("a",2)])
+  b ← mapFromEntries([("a",2),("b",0),("b",1)])
+  replaced ← a → mapInsert("b", 3)
+  moved ← replaced → mapRemove("b") → mapInsert("b", 3)
+  first ← setFromItems(["b","a","b"])
+  second ← first → setInsert("b") → setRemove("b") → setInsert("b")
+  ⟨counts: frequencies(text) ∥ tokens: words → frequencies ∥ equal: a = b ∥ original: mapEntries(a) ∥ replaced: mapEntries(replaced) ∥ moved: mapEntries(moved) ∥ sameSet: first = second ∥ items: setItems(second) ∥ sorted: serializeSorted(a) ∥ sortedItems: serializeSorted(first)⟩

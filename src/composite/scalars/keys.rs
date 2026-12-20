@@ -1,18 +1,5 @@
 use super::runtime::{Kind, Scalar};
-use std::sync::Arc;
-
-/// Table keys contain only immutable values with exact typed identity.
-/// Keep Eq and Hash derived over the same representation.
-#[derive(PartialEq, Eq, Hash)]
-pub(super) enum Key {
-    Int(i64),
-    Bool(bool),
-    Rune(char),
-    String(Arc<str>),
-    Bytes(Arc<[u8]>),
-    Tuple(Vec<Key>),
-    Record(Vec<(String, Key)>),
-}
+pub(super) use super::table_storage::Key;
 
 impl Kind {
     pub(super) fn hashable(&self) -> bool {
@@ -21,6 +8,30 @@ impl Kind {
             Self::Tuple(items) => items.iter().all(Self::hashable),
             Self::Record(fields) => fields.iter().all(|(_, kind)| kind.hashable()),
             _ => false,
+        }
+    }
+
+    pub(super) fn require_hashable(&self) -> Result<(), String> {
+        if self.hashable() {
+            Ok(())
+        } else {
+            Err(format!("{self} is not a hashable key"))
+        }
+    }
+
+    pub(super) fn check_table_keys(&self) -> Result<(), String> {
+        match self {
+            Self::Map(key, value) => {
+                key.require_hashable()?;
+                value.check_table_keys()
+            }
+            Self::Set(key) => key.require_hashable(),
+            Self::Seq(el) => el.check_table_keys(),
+            Self::Tuple(items) => items.iter().try_for_each(Self::check_table_keys),
+            Self::Record(fields) => fields
+                .iter()
+                .try_for_each(|(_, kind)| kind.check_table_keys()),
+            _ => Ok(()),
         }
     }
 }

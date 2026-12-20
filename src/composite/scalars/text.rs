@@ -1,5 +1,6 @@
 use super::collections;
 use super::runtime::{Kind, Scalar};
+use super::tables::{self, TableOp};
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -23,6 +24,7 @@ pub(crate) enum TextOp {
     IsOk,
     GetOr,
     ErrorOffset,
+    Table(TableOp),
 }
 
 impl TextOp {
@@ -45,7 +47,7 @@ impl TextOp {
             "isOk" => Self::IsOk,
             "utf8Or" => Self::GetOr,
             "utf8ErrorOffset" => Self::ErrorOffset,
-            _ => return None,
+            _ => Self::Table(TableOp::named(name)?),
         })
     }
 
@@ -69,12 +71,14 @@ impl TextOp {
             Self::IsOk => "isOk",
             Self::GetOr => "utf8Or",
             Self::ErrorOffset => "utf8ErrorOffset",
+            Self::Table(op) => op.name(),
         }
     }
 
     pub(crate) fn arity(self) -> usize {
         match self {
             Self::Slice => 3,
+            Self::Table(op) => op.arity(),
             Self::Index | Self::GetOr | Self::Filter | Self::EqualEach | Self::SortBy => 2,
             _ => 1,
         }
@@ -92,6 +96,7 @@ impl TextOp {
     ) -> Result<Kind, String> {
         use Kind::*;
         match self {
+            Self::Table(op) => return op.kind(value, extras),
             Self::EqualEach => {
                 return collections::mask_kind(extras.next().expect("checked arity"), value, false);
             }
@@ -107,9 +112,7 @@ impl TextOp {
                     item
                 };
                 if matches!(self, Self::Distinct) {
-                    if !key.hashable() {
-                        return Err(format!("{key} is not a hashable key"));
-                    }
+                    key.require_hashable()?;
                     return Ok(value.with_dynamic_length());
                 }
                 if !key.ordered() {
@@ -145,7 +148,7 @@ impl TextOp {
             (Self::ToRunes, String) => Kind::seq(Rune),
             (Self::FromRunes, Seq(el)) if **el == Rune => String,
             (Self::Graphemes, String) => Kind::seq(String),
-            (Self::Length, String | Bytes | Seq(_) | Dense(..)) => Kind::INT,
+            (Self::Length, String | Bytes | Seq(_) | Dense(..) | Map(..) | Set(_)) => Kind::INT,
             (Self::Index, String) => Rune,
             (Self::Index, Bytes) => Kind::BYTE,
             (Self::Index, Seq(_) | Dense(..)) => value.element().expect("collection element"),
@@ -200,6 +203,9 @@ impl TextOp {
             (Self::Length, Bytes(b)) => Int(b.len() as i64),
             (Self::Length, Seq(xs)) => Int(xs.len() as i64),
             (Self::Length, Dense { shape, .. }) => Int(shape[0] as i64),
+            (Self::Length, Map(entries)) => Int(entries.len() as i64),
+            (Self::Length, Set(items)) => Int(items.len() as i64),
+            (Self::Table(op), _) => op.apply(value, extra, kind)?,
             (Self::Stack, _) => collections::stack(value, kind)?,
             (Self::Filter, _) => {
                 collections::filter(&extra.next().expect("checked filter mask"), value)?
@@ -308,6 +314,8 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
                 .map(Scalar::Seq);
         }
         Kind::Dense(el, shape) => return collections::dense_input(el, shape, value),
+        Kind::Map(key, item) => return tables::map_input(key, item, value),
+        Kind::Set(key) => return tables::set_input(key, value),
         Kind::Tuple(kinds) => {
             let items = value
                 .as_array()

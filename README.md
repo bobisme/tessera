@@ -94,6 +94,7 @@ These features run in the current toolchain. Support varies by program kind: int
 - Sorting, reversing and taking a checked prefix with `sort`, `reverse` and `take N`.
 - Filtering positive integers with `positive`.
 - Ordered frequency tables with `frequencies` and the `Counts` type.
+- [Insertion-ordered maps and sets](TYPES.md#maps-sets-and-text-frequencies), including Unicode rune frequencies and explicit sorted JSON.
 - Ascending and descending frequency rankings with first-appearance tie breaking.
 - [Fractional rank selection](GUIDE.md#synthesize-an-order-statistic), including lower and upper medians.
 - Prefix sums with `scanSum` and sums of fixed-width rows with `rowSum`.

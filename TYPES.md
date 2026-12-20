@@ -194,8 +194,47 @@ The collection and product operations here use the CPU interpreter
 with JSON arguments; write tuples as JSON arrays and records as JSON
 objects with exactly the declared fields. Record order comes from the
 type. Use literal dense extents or independent `_` extents. Generated
-native kernels, nominal variant comparisons, `Map` and `Set` are outside
-these operations.
+native kernels and nominal variant comparisons are outside these operations.
+
+### Maps, sets and text frequencies
+
+`Map K V` and `Set K` use the same hashable keys as `distinct`. Parenthesize
+compound type arguments where needed, for example `Map (Int, String) (Seq Int)`.
+Maps and sets compare by contents, regardless of insertion order. Iteration
+follows insertion order: replacement keeps its position, and removal followed
+by insertion appends. Updates return new values.
+
+| Operation | Result |
+|---|---|
+| `mapFromEntries(entries)` | Build a map from a sequence of `(key, value)` pairs. Duplicates keep the first position and last value. |
+| `m → mapInsert(key, value)` / `m → mapRemove(key)` | Insert, replace or remove a map entry. Removing an absent key has no effect. |
+| `m → mapGet(key)` / `mapEntries(m)` | Look up a value (checked failure if absent) or return a sequence of entries in insertion order. |
+| `setFromItems(items)` | Build a set from a sequence or vector. Duplicate keys keep their first position. |
+| `s → setInsert(key)` / `s → setRemove(key)` / `setItems(s)` | Insert or remove a key, or return a sequence of keys in insertion order. |
+| `t → containsKey(key)` / `length(t)` | Test membership or count entries in a map or set. |
+
+Map inputs use JSON `[[key, value], ...]`; set inputs use `[key, ...]`.
+For example, a function with a single `Map String Int` argument reads
+`[[["b",1],["a",2]]]`. Empty constructors such as `mapFromEntries([])`
+need a type context.
+
+In this interpreter, `frequencies(text)` counts Unicode scalars and returns
+`Map Rune Int` in first-appearance order, without normalization. For
+example, `mapEntries(frequencies("βaβ"))` returns `[('β', 2), ('a', 1)]`.
+`frequencies` also counts hashable elements of a sequence or vector;
+`Seq String` counts entire strings. The integer-vector pipeline's
+`Counts` and `keysByCount` keep their existing behavior.
+
+Use `serializeSorted(t)` for compact JSON text with explicitly sorted
+keys, including nested maps and sets. Maps encode as arrays of `[key, value]`
+pairs; sets encode as arrays of keys. Keys sort numerically for integers,
+`false` before `true` for booleans, in scalar order for runes and strings,
+and lexicographically for bytes, tuples and the fields of a record in
+declaration order. Record values encode as JSON objects, dense values as
+`{"shape":[...],"cells":[...]}` (row-major), and UTF-8 results as
+`{"ok":...}` or `{"byteOffset":...}`. The text omits type tags and is not a
+general-purpose round-trip format. Ordinary display and iteration keep
+insertion order.
 
 ### Scalar control flow
 

@@ -1,4 +1,5 @@
 //! Scalar operations shared by the evaluator and standalone Rust kernels.
+use super::table_storage::{Key, Table};
 use std::{cmp::Ordering, fmt, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,6 +13,8 @@ pub(super) enum Kind {
     String,
     Bytes,
     Seq(Arc<Kind>),
+    Map(Arc<Kind>, Arc<Kind>),
+    Set(Arc<Kind>),
     Dense(Arc<Kind>, Arc<[Option<usize>]>),
     Tuple(Arc<[Kind]>),
     Record(Arc<[(String, Kind)]>),
@@ -37,11 +40,22 @@ impl Kind {
                 | Self::String
                 | Self::Bytes
                 | Self::Seq(_)
+                | Self::Map(..)
+                | Self::Set(_)
                 | Self::Dense(..)
                 | Self::Tuple(_)
                 | Self::Record(_)
                 | Self::Utf8Result
         )
+    }
+
+    fn type_argument(&self) -> String {
+        match self {
+            Self::Seq(_) | Self::Map(..) | Self::Set(_) | Self::Dense(..) | Self::Utf8Result => {
+                format!("({self})")
+            }
+            _ => self.to_string(),
+        }
     }
 }
 
@@ -58,10 +72,11 @@ impl fmt::Display for Kind {
             Self::Rune => f.write_str("Rune"),
             Self::String => f.write_str("String"),
             Self::Bytes => f.write_str("Bytes"),
-            Self::Seq(el) => match el.as_ref() {
-                Self::Seq(_) | Self::Dense(..) | Self::Utf8Result => write!(f, "Seq ({el})"),
-                _ => write!(f, "Seq {el}"),
-            },
+            Self::Seq(el) => write!(f, "Seq {}", el.type_argument()),
+            Self::Map(key, value) => {
+                write!(f, "Map {} {}", key.type_argument(), value.type_argument())
+            }
+            Self::Set(key) => write!(f, "Set {}", key.type_argument()),
             Self::Dense(el, shape) => {
                 let extent = |n: &Option<usize>| n.map_or_else(|| "_".into(), |n| n.to_string());
                 match shape.as_ref() {
@@ -92,6 +107,8 @@ pub(crate) enum Scalar {
     String(Arc<str>),
     Bytes(Arc<[u8]>),
     Seq(Arc<[Scalar]>),
+    Map(Arc<Table<Scalar>>),
+    Set(Arc<Table<()>>),
     Dense {
         shape: Arc<[usize]>,
         cells: Arc<[Scalar]>,
@@ -127,6 +144,25 @@ impl Scalar {
     }
 }
 
+impl From<&Key> for Scalar {
+    fn from(key: &Key) -> Self {
+        match key {
+            Key::Int(x) => Self::Int(*x),
+            Key::Bool(x) => Self::Bool(*x),
+            Key::Rune(x) => Self::Rune(*x),
+            Key::String(x) => Self::String(x.clone()),
+            Key::Bytes(x) => Self::Bytes(x.clone()),
+            Key::Tuple(items) => Self::Tuple(items.iter().map(Self::from).collect()),
+            Key::Record(fields) => Self::Record(
+                fields
+                    .iter()
+                    .map(|(name, key)| (name.clone(), Self::from(key)))
+                    .collect(),
+            ),
+        }
+    }
+}
+
 impl fmt::Display for Scalar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -139,6 +175,16 @@ impl fmt::Display for Scalar {
             Self::String(x) => write!(f, "{x:?}"),
             Self::Bytes(x) => write!(f, "{x:?}"),
             Self::Seq(xs) => write_list(f, xs.iter(), |f, v| v.fmt(f)),
+            Self::Map(entries) => {
+                f.write_str("Map ")?;
+                write_list(f, entries.iter(), |f, (key, value)| {
+                    write!(f, "({}, {value})", Self::from(key))
+                })
+            }
+            Self::Set(items) => {
+                f.write_str("Set ")?;
+                write_list(f, items.iter(), |f, (key, ())| Self::from(key).fmt(f))
+            }
             Self::Dense { shape, cells } => write_dense(f, shape, &mut cells.iter()),
             Self::Utf8Result(Ok(x)) => write!(f, "Ok({x:?})"),
             Self::Utf8Result(Err(offset)) => write!(f, "Err(Utf8Error(byteOffset: {offset}))"),

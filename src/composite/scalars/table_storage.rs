@@ -1,0 +1,114 @@
+use std::{collections::HashMap, sync::Arc};
+
+/// Immutable exact key identity. Ordering is used only when explicitly sorting.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum Key {
+    Int(i64),
+    Bool(bool),
+    Rune(char),
+    String(Arc<str>),
+    Bytes(Arc<[u8]>),
+    Tuple(Vec<Key>),
+    Record(Vec<(String, Key)>),
+}
+
+/// The hash index is only for lookup; iteration always follows `entries`.
+#[derive(Clone, Debug)]
+pub(crate) struct Table<V> {
+    positions: HashMap<Arc<Key>, usize>,
+    entries: Vec<(Arc<Key>, V)>,
+}
+
+impl<V> Default for Table<V> {
+    fn default() -> Self {
+        Self {
+            positions: HashMap::new(),
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<V: PartialEq> PartialEq for Table<V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len()
+            && self
+                .iter()
+                .all(|(key, value)| other.get(key) == Some(value))
+    }
+}
+
+impl<V> Table<V> {
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&Key, &V)> {
+        self.entries
+            .iter()
+            .map(|(key, value)| (key.as_ref(), value))
+    }
+
+    pub(super) fn sorted(&self) -> Vec<(&Key, &V)> {
+        let mut entries: Vec<_> = self.iter().collect();
+        entries.sort_unstable_by_key(|(key, _)| *key);
+        entries
+    }
+
+    pub(super) fn get(&self, key: &Key) -> Option<&V> {
+        self.positions.get(key).map(|&i| &self.entries[i].1)
+    }
+
+    pub(super) fn get_or_insert(&mut self, key: Key, value: V) -> &mut V {
+        let key = Arc::new(key);
+        let position = self
+            .positions
+            .entry(key.clone())
+            .or_insert(self.entries.len());
+        if *position == self.entries.len() {
+            self.entries.push((key, value));
+        }
+        &mut self.entries[*position].1
+    }
+
+    pub(super) fn insert(&mut self, key: Key, value: V) {
+        if let Some(&i) = self.positions.get(&key) {
+            self.entries[i].1 = value;
+        } else {
+            self.get_or_insert(key, value);
+        }
+    }
+
+    pub(super) fn remove(&mut self, key: &Key) {
+        if let Some(i) = self.positions.remove(key) {
+            self.entries.remove(i);
+            for (key, _) in &self.entries[i..] {
+                *self.positions.get_mut(key).expect("indexed entry") -= 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn independent_hash_seeds_and_insertions_do_not_affect_equality_or_sorting() {
+        let mut left = Table::default();
+        let mut right = Table::default();
+        left.insert(Key::Int(7), "seven");
+        left.insert(Key::Int(1), "one");
+        right.insert(Key::Int(1), "one");
+        right.insert(Key::Int(7), "seven");
+        assert_eq!(left, right);
+        assert!(!left.iter().eq(right.iter()));
+        assert_eq!(left.sorted(), right.sorted());
+        left.insert(Key::Int(7), "changed");
+        assert_ne!(left, right);
+        assert_eq!(left.iter().next(), Some((&Key::Int(7), &"changed")));
+        left.remove(&Key::Int(7));
+        left.insert(Key::Int(7), "seven");
+        assert_eq!(left, right);
+        assert!(left.iter().eq(right.iter()));
+    }
+}

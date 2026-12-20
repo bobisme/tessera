@@ -89,6 +89,13 @@ pub(crate) fn tuple(values: impl Iterator<Item = String>) -> String {
 
 /// Split only at a delimiter outside nested products and refinements.
 pub(crate) fn split(text: &str, delimiter: char) -> impl Iterator<Item = &str> {
+    split_where(text, move |c| c == delimiter)
+}
+
+pub(crate) fn split_where(
+    text: &str,
+    mut delimiter: impl FnMut(char) -> bool,
+) -> impl Iterator<Item = &str> {
     let mut depth = 0usize;
     text.split(move |c| match c {
         '(' | '⟨' | '[' => {
@@ -99,7 +106,7 @@ pub(crate) fn split(text: &str, delimiter: char) -> impl Iterator<Item = &str> {
             depth = depth.saturating_sub(1);
             false
         }
-        _ => depth == 0 && c == delimiter,
+        _ => depth == 0 && delimiter(c),
     })
     .map(str::trim)
 }

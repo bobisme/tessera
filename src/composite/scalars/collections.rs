@@ -13,8 +13,18 @@ impl Kind {
     pub(super) fn parse_collection(text: &str, depth: usize) -> Option<Self> {
         let (head, tail) = text.split_once(char::is_whitespace)?;
         let tail = tail.trim();
-        if head == "Seq" {
-            return Some(Self::seq(Self::parse_at(tail, depth + 1)?));
+        match head {
+            "Seq" => return Some(Self::seq(Self::parse_at(tail, depth + 1)?)),
+            "Set" => return Some(Self::Set(Self::parse_at(tail, depth + 1)?.into())),
+            "Map" => {
+                let key = crate::products::split_where(tail, char::is_whitespace).next()?;
+                let value = &tail[key.len()..];
+                return Some(Self::Map(
+                    Self::parse_at(key, depth + 1)?.into(),
+                    Self::parse_at(value, depth + 1)?.into(),
+                ));
+            }
+            _ => {}
         }
         let (el, dims) = tail.split_once(char::is_whitespace)?;
         let el = Self::parse_at(el, depth + 1)?;
@@ -212,6 +222,9 @@ pub(super) fn check_value(value: &Scalar, expected: &Kind) -> Result<(), String>
         (Scalar::Seq(items), Kind::Seq(el)) if el.needs_interpreter() => {
             items.iter().try_for_each(|item| check_value(item, el))
         }
+        (Scalar::Map(entries), Kind::Map(_, el)) if el.needs_interpreter() => entries
+            .iter()
+            .try_for_each(|(_, item)| check_value(item, el)),
         (Scalar::Tuple(items), Kind::Tuple(kinds)) => items
             .iter()
             .zip(kinds.iter())
@@ -317,7 +330,7 @@ pub(super) fn mask(
     })
 }
 
-fn linear_items(value: &Scalar) -> &[Scalar] {
+pub(super) fn linear_items(value: &Scalar) -> &[Scalar] {
     match value {
         Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items,
         _ => unreachable!("checked linear collection"),

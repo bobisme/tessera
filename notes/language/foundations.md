@@ -146,6 +146,9 @@ canonical order matters. Equal keys must hash identically within a table;
 never persist an implementation hash as identity. Test two insertion
 orders for equal contents and distinct iteration orders.
 
+See [executable maps, sets and text frequencies](../../TYPES.md#maps-sets-and-text-frequencies)
+for the CPU interpreter's constructors, updates, iteration and sorted JSON encoding.
+
 ## Functions and shapes
 
 ### Application
