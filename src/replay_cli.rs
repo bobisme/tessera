@@ -7,11 +7,15 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-use tessera::replay::{self, Eligibility, MAX_BYTES, Mode, Recording, Report};
+use tessera::replay::{self, Eligibility, MAX_BYTES, MinimizeRefusal, Mode, Recording, Report};
+
+mod regression;
+pub use regression::{APPLY_USAGE, PROPOSE_USAGE};
 
 pub const USAGE: &str = "tessera replay RECORDING [--experiment [SOURCE.tes]] [--json]";
 pub const CHECK_USAGE: &str = "tessera replay check RECORDING [--json]";
 pub const RECORD_USAGE: &str = "tessera replay record PUBLIC_FIXTURE.json RECORDING";
+pub const MINIMIZE_USAGE: &str = "tessera replay minimize RECORDING NEW_RECORDING [--json]";
 
 fn read(path: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
@@ -24,7 +28,9 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     if args == ["--help"] {
-        println!("{USAGE}\n{CHECK_USAGE}\n{RECORD_USAGE}");
+        println!(
+            "{USAGE}\n{CHECK_USAGE}\n{RECORD_USAGE}\n{MINIMIZE_USAGE}\n{PROPOSE_USAGE}\n{APPLY_USAGE}"
+        );
         return Ok(ExitCode::SUCCESS);
     }
     if let ["record", fixture, destination] = args.as_slice() {
@@ -44,10 +50,48 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let (args, json) = args
         .strip_suffix(&["--json"])
         .map_or((args.as_slice(), false), |args| (args, true));
+    if matches!(args, ["propose" | "apply", _, ..]) {
+        return regression::run(args, json);
+    }
     if let ["check", path] = args {
         let status =
             Recording::decode(&read(path)?).and_then(|recording| replay::check(&recording));
         return Ok(print_check(status, json));
+    }
+    if let ["minimize", path, destination] = args {
+        let result = Recording::decode(&read(path)?)
+            .map_err(|_| MinimizeRefusal::InsufficientRecording)
+            .and_then(|recording| replay::minimize(&recording));
+        let (report, evidence) = match result {
+            Ok(value) => value,
+            Err(refusal) => {
+                print_status(refusal, json);
+                return Ok(ExitCode::FAILURE);
+            }
+        };
+        publish(Path::new(destination), &evidence)
+            .map_err(|error| format!("cannot publish minimized recording: {error}"))?;
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string(&report).map_err(|error| error.to_string())?
+            );
+        } else {
+            let result = if report.locally_minimal {
+                "locally minimal"
+            } else {
+                "attempt limit reached"
+            };
+            println!(
+                "{}: {} → {} events, {} reductions in {} trials ({result})",
+                report.obligation,
+                report.original_events,
+                report.minimized_events,
+                report.accepted,
+                report.attempts,
+            );
+        }
+        return Ok(ExitCode::SUCCESS);
     }
     let (path, mode, source) = match args {
         [path] => (*path, Mode::Strict, None),
@@ -55,7 +99,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         [path, "--experiment", source] => (*path, Mode::Experiment, Some(*source)),
         _ => {
             return Err(format!(
-                "usage: {USAGE}\n       {CHECK_USAGE}\n       {RECORD_USAGE}"
+                "usage: {USAGE}\n       {CHECK_USAGE}\n       {RECORD_USAGE}\n       {MINIMIZE_USAGE}\n       {PROPOSE_USAGE}\n       {APPLY_USAGE}"
             ));
         }
     };
@@ -130,6 +174,14 @@ fn label(value: &impl serde::Serialize) -> String {
         .to_owned()
 }
 
+fn print_status(status: impl serde::Serialize, json: bool) {
+    if json {
+        println!("{}", json!({"schema": 1, "status": status}));
+    } else {
+        println!("{}", label(&status));
+    }
+}
+
 fn print_check(status: Result<usize, Eligibility>, json: bool) -> ExitCode {
     let (eligibility, events) = match status {
         Ok(events) => (Eligibility::Complete, Some(events)),
@@ -152,8 +204,15 @@ fn print_check(status: Result<usize, Eligibility>, json: bool) -> ExitCode {
     }
 }
 
-#[cfg(unix)]
 fn publish(path: &Path, recording: &Recording) -> io::Result<()> {
+    publish_with(path, |writer| Ok(serde_json::to_writer(writer, recording)?))
+}
+
+#[cfg(unix)]
+fn publish_with(
+    path: &Path,
+    write: impl FnOnce(&mut io::BufWriter<&mut File>) -> io::Result<()>,
+) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let parent = path
@@ -167,7 +226,7 @@ fn publish(path: &Path, recording: &Recording) -> io::Result<()> {
         .tempfile_in(parent)?;
     file.as_file().set_permissions(permissions)?;
     let mut writer = io::BufWriter::new(file.as_file_mut());
-    serde_json::to_writer(&mut writer, recording)?;
+    write(&mut writer)?;
     writer.flush()?;
     writer.get_ref().sync_all()?;
     drop(writer);
@@ -176,7 +235,10 @@ fn publish(path: &Path, recording: &Recording) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn publish(_path: &Path, _recording: &Recording) -> io::Result<()> {
+fn publish_with(
+    _path: &Path,
+    _write: impl FnOnce(&mut io::BufWriter<&mut File>) -> io::Result<()>,
+) -> io::Result<()> {
     Err(io::Error::other(
         "private recording publication requires Unix",
     ))

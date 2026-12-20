@@ -1,6 +1,6 @@
 //! The toolchain owns these sources. Their URI-shaped identities cannot
 //! collide with the canonical, absolute paths of user packages.
-use super::{CryptoOp, HostOp, Package, ProcessOp, TimeOp};
+use super::{ChannelOp, CryptoOp, HostOp, Package, ProcessOp, TaskOp, TimeOp};
 use std::path::{Path, PathBuf};
 
 pub const EDITION: &str = "1";
@@ -45,6 +45,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "random.tes" => Some(include_str!("../../stdlib/1/random.tes")),
         "sim.tes" => Some(include_str!("../../stdlib/1/sim.tes")),
         "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
+        "task.tes" => Some(include_str!("../../stdlib/1/task.tes")),
         "test.tes" => Some(include_str!("../../stdlib/1/test.tes")),
         "text.tes" => Some(include_str!("../../stdlib/1/text.tes")),
         "time.tes" => Some(include_str!("../../stdlib/1/time.tes")),
@@ -92,6 +93,9 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
         ("random.tes", "systemSeed") => Some(HostOp::SystemSeed),
         ("crypto.tes", name) => CryptoOp::named(name).map(HostOp::Crypto),
         ("time.tes", name) => TimeOp::named(name).map(HostOp::Time),
+        ("task.tes", name) => TaskOp::named(name)
+            .map(HostOp::Task)
+            .or_else(|| ChannelOp::named(name).map(HostOp::Channel)),
         _ => None,
     }
 }

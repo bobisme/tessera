@@ -1,0 +1,3 @@
+use std.fs (tryWriteText)
+
+main(path, replacement) : String × String → Result Unit IOError ← tryWriteText(path, replacement)

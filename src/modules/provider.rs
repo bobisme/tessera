@@ -36,6 +36,28 @@ pub enum Capability {
 }
 
 impl Capability {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        [
+            Self::ReadText,
+            Self::ReadFile,
+            Self::WriteText,
+            Self::Rename,
+            Self::Stdin,
+            Self::ReplaceFileAtomic,
+            Self::Stdout,
+            Self::Stderr,
+            Self::Arguments,
+            Self::Environment,
+            Self::RandomSystem,
+            Self::CryptoEntropy,
+            Self::MonotonicClock,
+            Self::WallClock,
+            Self::Timer,
+        ]
+        .into_iter()
+        .find(|capability| capability.name() == name)
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::ReadText => "fs.read",
@@ -492,6 +514,7 @@ pub struct EffectBindings<'a> {
     trace: Option<&'a mut EffectTrace>,
     virtual_tick: Option<u64>,
     replay_site: usize,
+    task_ceiling: Option<BTreeSet<Capability>>,
 }
 
 impl<'a> EffectBindings<'a> {
@@ -508,6 +531,7 @@ impl<'a> EffectBindings<'a> {
             trace: None,
             virtual_tick: None,
             replay_site: 0,
+            task_ceiling: None,
         }
     }
 
@@ -533,7 +557,15 @@ impl<'a> EffectBindings<'a> {
             trace: self.trace.as_deref_mut(),
             virtual_tick: self.virtual_tick,
             replay_site: self.replay_site,
+            task_ceiling: self.task_ceiling.clone(),
         }
+    }
+
+    pub(crate) fn replace_task_ceiling(
+        &mut self,
+        ceiling: Option<BTreeSet<Capability>>,
+    ) -> Option<BTreeSet<Capability>> {
+        std::mem::replace(&mut self.task_ceiling, ceiling)
     }
 
     pub(crate) fn preflight(&self, capability: Capability) -> Result<(), ExecutionFailure> {
@@ -565,6 +597,20 @@ impl<'a> EffectBindings<'a> {
             .into_iter()
             .chain(self.restrictions)
             .all(predicate)
+    }
+
+    pub(crate) fn task_allows(&self, capability: Capability) -> bool {
+        self.task_ceiling
+            .as_ref()
+            .is_none_or(|ceiling| ceiling.contains(&capability))
+    }
+
+    pub(crate) fn require_task_timer(&self) -> Result<(), ProviderError> {
+        if self.task_allows(Capability::Timer) && self.allows(|grants| grants.timer) {
+            Ok(())
+        } else {
+            Err(IoError::Denied.into())
+        }
     }
 
     pub(crate) fn before_step(&mut self) -> Result<(), ExecutionFailure> {
@@ -694,14 +740,18 @@ impl<'a> EffectBindings<'a> {
     ) -> Result<T, ProviderError> {
         // The handle already carries the capability authorized at open.
         // In particular, cleanup must not run through a fresh grant check.
-        self.dispatch_effect(
-            Capability::ReadFile,
-            |_| true,
-            |_, attempts| match attempts {
-                Some(attempts) => attempts.io(invoke, false),
-                None => invoke(),
-            },
-        )
+        let attempts = self
+            .trace
+            .as_deref_mut()
+            .and_then(|trace| trace.call(Capability::ReadFile, self.virtual_tick));
+        match attempts {
+            Some(mut attempts) => {
+                let result = attempts.io(invoke, false);
+                attempts.finish(Outcome::provider(&result));
+                result
+            }
+            None => invoke(),
+        }
     }
 
     pub(crate) fn write_text(&mut self, path: &OsStr, text: &str) -> Result<(), ProviderError> {
@@ -816,7 +866,7 @@ impl<'a> EffectBindings<'a> {
             Option<&mut Attempts<'_>>,
         ) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
-        let allowed = self.allows(allows);
+        let allowed = self.task_allows(capability) && self.allows(allows);
         let mut attempts = self
             .trace
             .as_deref_mut()
@@ -839,7 +889,8 @@ impl<'a> EffectBindings<'a> {
     pub fn system_seed(&mut self) -> Result<Result<Key, RandomError>, ExecutionFailure> {
         let request = self.replay_before(Capability::RandomSystem, ())?;
         let supported = self.preflight(Capability::RandomSystem);
-        let allowed = self.allows(|grants| grants.random_system);
+        let allowed = self.task_allows(Capability::RandomSystem)
+            && self.allows(|grants| grants.random_system);
         let mut attempts = self
             .trace
             .as_deref_mut()
@@ -893,7 +944,9 @@ impl<'a> EffectBindings<'a> {
             .provider
             .os_entropy()
             .ok_or_else(|| missing(Capability::CryptoEntropy))?;
-        if !self.allows(|grants| grants.crypto_entropy) {
+        if !self.task_allows(Capability::CryptoEntropy)
+            || !self.allows(|grants| grants.crypto_entropy)
+        {
             return Ok(Err(EntropyError::Denied));
         }
         Ok(invoke(provider))
@@ -1457,6 +1510,8 @@ pub(crate) enum HostOp {
     SystemSeed,
     Crypto(CryptoOp),
     Time(TimeOp),
+    Task(TaskOp),
+    Channel(ChannelOp),
     Process(ProcessOp),
 }
 
@@ -1482,6 +1537,8 @@ impl HostOp {
             Self::SystemSeed => "systemSeed",
             Self::Crypto(op) => op.name(),
             Self::Time(op) => op.name(),
+            Self::Task(op) => op.name(),
+            Self::Channel(op) => op.name(),
             Self::Process(op) => op.name(),
         }
     }
@@ -1502,6 +1559,8 @@ impl HostOp {
             Self::SystemSeed => Capability::RandomSystem,
             Self::Crypto(op) => return op.capability(),
             Self::Time(op) => return op.capability(),
+            Self::Task(op) => return op.capability(),
+            Self::Channel(op) => return op.capability(),
             Self::Process(op) => return op.capability(),
         })
     }
@@ -1524,6 +1583,9 @@ impl HostOp {
     }
 
     pub(crate) fn effect(self) -> Option<&'static str> {
+        if matches!(self, Self::Task(_) | Self::Channel(_)) {
+            return Some("task.schedule");
+        }
         self.capability().map(|capability| match capability {
             Capability::ReadFile => Capability::ReadText.name(),
             Capability::Rename | Capability::ReplaceFileAtomic => Capability::WriteText.name(),
@@ -1554,6 +1616,8 @@ impl HostOp {
             | Self::PrintError => 1,
             Self::Crypto(op) => op.arity(),
             Self::Time(op) => op.arity(),
+            Self::Task(op) => op.arity(),
+            Self::Channel(op) => op.arity(),
             Self::Process(op) => op.arity(),
         }
     }
@@ -1597,6 +1661,37 @@ macro_rules! host_ops {
             }
         }
     };
+}
+
+host_ops! { TaskOp {
+    Scope, "scope", 1, None;
+    Spawn, "spawn", 2, None;
+    Join, "join", 1, None;
+    Cancel, "cancel", 1, None;
+    Yield, "yield", 0, None;
+} }
+
+host_ops! { ChannelOp {
+    Channel, "channel", 2, None;
+    Send, "send", 2, None;
+    Receive, "receive", 1, None;
+    CloseSend, "closeSend", 1, None;
+    CloseReceive, "closeReceive", 1, None;
+    FileChannel, "fileChannel", 1, None;
+    OpenFile, "openFile", 1, Some(Capability::ReadFile);
+    ReadFile, "readFile", 2, Some(Capability::ReadFile);
+    JoinUntil, "joinUntil", 2, Some(Capability::Timer);
+    ReceiveUntil, "receiveUntil", 2, Some(Capability::Timer);
+    DrainUntil, "drainUntil", 2, Some(Capability::Timer);
+} }
+
+impl ChannelOp {
+    pub(crate) fn timed(self) -> bool {
+        matches!(
+            self,
+            Self::JoinUntil | Self::ReceiveUntil | Self::DrainUntil
+        )
+    }
 }
 
 host_ops! { CryptoOp {

@@ -40,7 +40,7 @@ pub(super) fn read_kind(count: &Kind) -> Result<Kind, String> {
     Ok(Kind::result(Kind::Bytes, Kind::IoError))
 }
 
-fn at(step: &Step, operation: &str, mut failure: ExecutionFailure) -> ExecutionFailure {
+pub(super) fn at(step: &Step, operation: &str, mut failure: ExecutionFailure) -> ExecutionFailure {
     failure.operation.get_or_insert_with(|| operation.into());
     failure.declaration = failure
         .declaration
@@ -70,6 +70,29 @@ pub(super) fn locate_modeled(value: &mut Scalar, step: &Step, operation: &str) {
     }
 }
 
+pub(super) fn attach_modeled_cleanup(
+    value: &mut Scalar,
+    step: &Step,
+    operation: &str,
+    failures: impl IntoIterator<Item = ExecutionFailure>,
+) {
+    locate_modeled(value, step, operation);
+    let Scalar::Result(Err(error)) = value else {
+        unreachable!("checked modeled error");
+    };
+    let Scalar::IoError(io) = Arc::make_mut(error) else {
+        unreachable!("checked IO error");
+    };
+    let primary = Arc::make_mut(io.diagnostic.as_mut().expect("located modeled error"));
+    for failure in failures {
+        primary.push_cleanup(failure);
+    }
+}
+
+pub(super) fn is_modeled_error(value: &Scalar) -> bool {
+    matches!(value, Scalar::Result(Err(error)) if matches!(error.as_ref(), Scalar::IoError(_)))
+}
+
 pub(super) fn provider_error(
     step: &Step,
     operation: &str,
@@ -82,6 +105,17 @@ pub(super) fn provider_error(
         })
         .into()))),
         ProviderError::Abort(failure) => Err(at(step, operation, failure).into()),
+    }
+}
+
+pub(super) fn cleanup_failure(
+    step: &Step,
+    operation: &str,
+    error: ProviderError,
+) -> ExecutionFailure {
+    match error {
+        ProviderError::Modeled(error) => modeled(step, operation, error),
+        ProviderError::Abort(failure) => at(step, operation, failure),
     }
 }
 
@@ -104,21 +138,14 @@ fn add_cleanup(
             failure.push_cleanup(secondary);
             Err(Exit::Failure(failure))
         }
+        Err(Exit::Cancelled) => Err(Exit::Failure(secondary)),
         Ok(mut value @ Scalar::Result(Err(_))) => {
             let operation = if matches!(step.op, super::ScalarOp::WithFile { .. }) {
                 "withFile.callback"
             } else {
                 step.op.name()
             };
-            locate_modeled(&mut value, step, operation);
-            let Scalar::Result(Err(error)) = &mut value else {
-                unreachable!()
-            };
-            let Scalar::IoError(io) = Arc::make_mut(error) else {
-                unreachable!("checked withFile error")
-            };
-            Arc::make_mut(io.diagnostic.as_mut().expect("located modeled error"))
-                .push_cleanup(secondary);
+            attach_modeled_cleanup(&mut value, step, operation, [secondary]);
             Ok(value)
         }
         _ => unreachable!("checked withFile result"),

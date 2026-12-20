@@ -1,0 +1,22 @@
+use std.task as task
+use std.io (printOrFail as print)
+
+expected(unit) : Unit → Result Int String ←
+  _ ← print("joined")
+  Err("expected")
+
+cancelled(unit) : Unit → Int ←
+  _ ← print("cancelled child ran")
+  0
+
+drain(unit) : Unit → Unit ← print("drained")
+
+run(unit) : Unit → Option (Result Int String) ←
+  rejected ← task.spawn(cancelled, ["io.stdout"])
+  _ ← task.cancel(rejected)
+  _ ← task.join(rejected)
+  accepted ← task.spawn(expected, ["io.stdout"])
+  _ ← task.spawn(drain, ["io.stdout"])
+  task.join(accepted)
+
+main() : () → Option (Result Int String) ← task.scope(run)

@@ -155,3 +155,58 @@ review of the diff before writing source. Return `missing_oracle`,
 copy a private payload into a test. A permitted synthetic replacement must
 reproduce the same failure before being suggested. Preserve original and
 minimized evidence separately, subject to retention.
+
+## Minimize an F17 recording
+
+```sh
+tessera replay minimize incident.replay minimized.replay --json
+tessera replay minimized.replay
+```
+
+The minimizer first matches the original recording in strict replay. It
+then runs each candidate in a fresh virtual world and retains the candidate
+only if the same entry, preservation obligation, disk-full acknowledgment,
+and post-restart check reproduce. The recovery read, failed write and
+restart stay in the scenario. The F17 adapter can omit the diagnostic read
+and optional harness preamble, remove fault selectors, shorten timer delays,
+and shrink a `version=N` replacement while keeping distinct nonempty versions.
+A preamble timer and its delivery are removed together. Other recording
+families require their own executable failure oracle and reduction rules.
+
+The result is a new replayable recording with private file permissions;
+the original is kept intact. `locally_minimal` means every supported
+single reduction on the final candidate was tried. It makes no global
+minimality claim. If the 256-trial bound intervenes, the best confirmed
+candidate is saved with `locally_minimal: false`.
+
+## Propose and review a synthetic regression
+
+Provide standalone, approved-to-share reproductions of the affected and
+repaired implementation. For the F17 preservation oracle, each synthetic
+source must expose `main(path, replacement)` returning `Result Unit IOError`.
+The faulted run uses the `files/1` `writeText` fault and checks the typed
+disk-full result, acknowledgment, and retained file across restart. The
+success run checks that the repaired entry replaces the file across restart.
+The [replay fixtures](../../tests/fixtures/replay/) include example sources.
+
+An explicit oracle approval file for these two synthetic inputs is:
+
+```json
+{"schema":1,"classification":"synthetic","oracle":"preserve_previous_after_disk_full"}
+```
+
+```sh
+tessera replay propose incident.replay affected.tes repaired.tes --oracle approval.json
+tessera replay apply incident.replay affected.tes repaired.tes regression.tes \
+  --oracle approval.json --review REVIEW_ID
+tessera sim regression.tes
+```
+
+`propose` first confirms the recorded failure in strict replay, then runs the
+native simulations on the supplied synthetic sources. It emits the additive
+diff and review ID only after the same obligation fails on the affected
+source, passes on the repaired source with the fault exercised, and the
+separate successful replacement passes. No incident payload goes into the
+diff. `apply` verifies the checks again and requires the review ID for the
+same source snapshots and diff. It writes a new standalone source file and
+refuses an existing destination.

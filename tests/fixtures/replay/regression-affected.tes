@@ -1,0 +1,6 @@
+use std.fs (tryRename, tryWriteText)
+
+main(path, replacement) : String × String → Result Unit IOError
+  ←
+    discarded ← tryRename("empty.tmp", path)?
+    tryWriteText(path, replacement)

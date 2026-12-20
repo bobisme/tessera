@@ -309,6 +309,30 @@ fn run_cases(
     })
 }
 
+pub(crate) enum RestrictedCaseError {
+    Invalid,
+    SecretDependent,
+}
+
+/// Verify a standalone proposal in memory, using embedded imports and the
+/// same parser and fresh-world trial driver as `tessera sim`.
+pub(crate) fn run_restricted(source: &str, only: &str) -> Result<Trial, RestrictedCaseError> {
+    use RestrictedCaseError::{Invalid, SecretDependent};
+
+    let project = Project::from_restricted_source(source.to_owned()).map_err(|_| Invalid)?;
+    let case = parse::cases(&project.workspace.entry, source)
+        .map_err(|_| Invalid)?
+        .into_iter()
+        .find(|case| case.name == only)
+        .ok_or(Invalid)?;
+    let linked = project.link_entry(None, true).map_err(|_| Invalid)?;
+    let plan = compile(&linked).map_err(|_| Invalid)?;
+    if plan.scalar_plan().has_secret_data() {
+        return Err(SecretDependent);
+    }
+    Ok(case.run_trial(&plan, case.config.seed, 0, 0, None))
+}
+
 fn load(path: &Path) -> Result<(Project, Vec<Case>), String> {
     let project = Project::load_with_sources(path, None, true)?;
     let file = &project.workspace.entry;

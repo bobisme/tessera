@@ -35,6 +35,28 @@ and attaches subsequent failures in spawn order. Concurrent failure order
 can vary with scheduling. Record which task won; do not claim sequential
 equivalence for a race.
 
+The CPU scalar interpreter supports `std.task`:
+
+```tessera
+use std.task as task
+
+work(unit) : Unit → Option Int ←
+  child ← task.spawn(unit ↦ 6 × 7, [])
+  task.join(child)
+
+main() : () → Option Int ← task.scope(work)
+```
+
+`scope` runs a callback with `Unit` and owns its children. `spawn` queues a
+callback, taking a list of capability names to delegate. The list can only
+reduce the parent's rights; file keys and launcher/package grants still
+apply. `join` consumes a ticket once and returns `Some(value)` or `None`
+if the child was cancelled. `cancel` requests cancellation without consuming
+the ticket. Scope exit finishes any unjoined task; a checked failure cancels
+remaining work. A returned `Err` is an ordinary child value. The interpreter
+starts ready tasks in spawn order at `yield`, a waiting `join`, or scope exit,
+and does not interrupt pure operations between scheduling points.
+
 ```tessera
 serve(listener) ←
   taskScope(scope ↦ runWorkers(scope, listener, 4, 16))
@@ -69,6 +91,54 @@ must dispose of A. A pair of tasks waiting on each other's empty channels
 with no pending event is a simulated deadlock. The [virtual scheduler](systems.md#deterministic-simulation)
 records task paths, handoffs and timer decisions. No promise of identical
 interleaving on a native host.
+
+In the scalar interpreter, `task.channel(capacity, sample)` returns
+`sender` and `receiver` fields. The sample determines the message type.
+Calls to `task.send(sender, value)` wait for capacity, return `Ok(())`
+on commitment, and return `Err(value)` when the endpoint closes before
+commitment. `task.receive(receiver)` waits for a message and returns
+`Some(value)`, or `None` once it reaches the end. `task.closeSend(sender)`
+lets receivers drain the backlog. `task.closeReceive(receiver)` drops
+buffered messages and wakes blocked senders. Capturing a receiver directly
+in a spawned callback assigns that receiver to the child. Its cancellation
+or exit closes reception. The owning scope closes remaining channels on
+exit. Endpoint references cannot escape the scope.
+
+Place potentially blocking operations in the scope body or directly in
+a spawned callback's statement list (including its final expression).
+A blocked child retries only the pending send or receive when it wakes.
+If no child can make progress, the scope reports a checked failure and
+cancels its parked work. Use `task.fileChannel(capacity)` for owned read
+handles, `task.openFile(path)` to acquire one, and `task.readFile(file,
+count)` to read it. Sending transfers the handle: after the call completes,
+use the received handle or the `Err` payload, never the original alias.
+Closing reception joins and releases queued files. The scope joins
+outstanding work and releases other owned files in reverse acquisition
+order. The file loan from `withFile` cannot be moved or captured by `spawn`.
+The virtual scheduler does not yet admit `std.task` programs.
+
+The CPU interpreter exposes absolute monotonic deadlines to scope owners:
+
+* `joinUntil(ticket, deadline)` consumes the ticket whether it joins a
+  completed child or cancels and joins it at the deadline.
+* `receiveUntil(receiver, deadline)` distinguishes an expired wait from
+  the end of a drained queue. Waiting does not own or cancel producers.
+* `drainUntil(receiver, deadline)` closes sends, collects the bounded
+  backlog in committed order up to the deadline, and closes reception.
+  Blocked producers recover their unsent values. Drain handles ordinary
+  data; use `receiveUntil` for individual file handle transfers.
+
+These calls return `⟨value, timedOut, tied⟩`. `tied` records observing both
+alternatives ready at the deadline tick for `inspect` and callers.
+Join and receive prefer the ready outcome; draining prefers the deadline
+when there is still buffered work. The current interpreter switches at a
+child's direct `yield()` or blocking channel operation. The clock is checked
+after each turn; a synchronous provider call or an uninterruptible pure
+operation may finish after the deadline, but a late result does not win.
+Timed runs require both monotonic
+clock and timer grants. Serialize requests or responses that share a
+connection through one FIFO; use separate bounded queues for independent
+connections.
 
 ## Foreign interfaces
 

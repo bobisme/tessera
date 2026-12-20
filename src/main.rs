@@ -1452,6 +1452,9 @@ fn execute(
         replay_cli::USAGE,
         replay_cli::CHECK_USAGE,
         replay_cli::RECORD_USAGE,
+        replay_cli::MINIMIZE_USAGE,
+        replay_cli::PROPOSE_USAGE,
+        replay_cli::APPLY_USAGE,
     ]
     .join("\n       ");
     let usage = help.as_str();

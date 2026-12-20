@@ -96,4 +96,8 @@ impl Ordering {
             self.successors[step]
         })
     }
+
+    pub(super) fn contains(&self, range: &Range<usize>) -> bool {
+        self.heads.contains_key(&(range.start, range.end))
+    }
 }

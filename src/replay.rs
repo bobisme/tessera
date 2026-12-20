@@ -6,8 +6,11 @@ use serde_json::Value;
 use std::{collections::BTreeSet, io};
 
 mod execute;
+mod regression;
 use crate::ExecutionFailure;
+pub use execute::minimize::{MinimizeRefusal, MinimizeReport, minimize};
 pub use execute::{Difference, Divergence, Report, Scenario, check, record, reexecute};
+pub use regression::{Proposal, RegressionRefusal, propose, reviewed_source};
 
 pub(crate) trait Channel {
     fn active(&self) -> bool {

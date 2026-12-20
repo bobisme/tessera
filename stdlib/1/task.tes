@@ -1,0 +1,47 @@
+## Execute a Unit-accepting callback and finish all of its children before returning.
+pub scope(body) ← ?
+
+## Schedule a Unit-accepting callback. Rights are selected by capability name.
+pub spawn(body, rights) ← ?
+
+## Consume a child ticket. Cancelled children return None.
+pub join(ticket) ← ?
+
+## Request cancellation; the ticket can still be joined.
+pub cancel(ticket) ← ?
+
+## Give the next ready sibling a turn and check cancellation.
+pub yield() ← ?
+
+## Create a scope-owned FIFO. The sample fixes the message type.
+pub channel(capacity, sample) ← ?
+
+## Wait for capacity. If the channel closes, return the unsent value as Err.
+pub send(sender, value) ← ?
+
+## Wait for a message. A closed, drained queue returns None.
+pub receive(receiver) ← ?
+
+## Close the sending endpoint so receivers can drain the queue.
+pub closeSend(sender) ← ?
+
+## Close the receiving endpoint and discard buffered messages.
+pub closeReceive(receiver) ← ?
+
+## Allocate a FIFO for moving owned read handles.
+pub fileChannel(capacity) ← ?
+
+## Acquire an owned read handle. Its task scope joins and releases it.
+pub openFile(path) ← ?
+
+## Read from an owned handle. A successful send invalidates the sender's handle.
+pub readFile(file, count) ← ?
+
+## Wait for a child or deadline; cancel and join a losing child.
+pub joinUntil(ticket, deadline) ← ?
+
+## Wait for a FIFO item, drained end, or absolute monotonic deadline.
+pub receiveUntil(receiver, deadline) ← ?
+
+## Stop intake and drain buffered ordinary values before the deadline.
+pub drainUntil(receiver, deadline) ← ?

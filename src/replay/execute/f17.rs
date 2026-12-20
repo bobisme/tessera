@@ -1,4 +1,4 @@
-use super::{Channel, Fault, FaultError, FaultOperation, Observation, Policy, Request};
+use super::{Channel, Fault, Observation, Policy, Request};
 use crate::{
     ExecutionFailure, FailureClass,
     modules::{IoError, OrderedPlan},
@@ -7,8 +7,11 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod preamble;
+
 pub(super) const CHECK: &str = "harness.check_preservation";
 pub(super) const OBLIGATION: &str = "preserve_previous_after_disk_full";
+pub(super) const OPEN: &str = "fs.open_truncate";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,18 +19,28 @@ pub(super) struct Fixture {
     pub path: String,
     replacement: String,
     pub faults: Vec<Fault>,
+    #[serde(default = "diagnostic_read")]
+    diagnostic_read: bool,
+    #[serde(default)]
+    preamble: Vec<preamble::Step>,
+}
+
+fn diagnostic_read() -> bool {
+    true
 }
 
 impl Fixture {
     pub(super) fn has_required_inputs(&self, previous: &str) -> bool {
-        !previous.is_empty()
-            && !self.replacement.is_empty()
-            && previous != self.replacement
-            && self.faults.iter().any(|fault| {
-                matches!(&fault.operation, FaultOperation::WriteHandle(path) if path == &self.path)
-                    && matches!(fault.error, FaultError::DiskFull)
-                    && fault.occurrence.get() == 1
-            })
+        !previous.is_empty() && !self.replacement.is_empty() && previous != self.replacement
+    }
+
+    pub(super) fn expected_events(&self) -> usize {
+        6 + usize::from(self.diagnostic_read)
+            + self
+                .preamble
+                .iter()
+                .map(preamble::Step::event_count)
+                .sum::<usize>()
     }
 }
 
@@ -103,21 +116,20 @@ pub(super) fn run(
         .file_bytes(path)
         .expect("validated initial file")
         .to_vec();
-    run_read(&mut world, plan, policy, raw, path, channel)?;
+    for step in &fixture.preamble {
+        step.run(&mut world, channel)?;
+    }
+    if fixture.diagnostic_read {
+        run_read(&mut world, plan, policy, raw, path, channel)?;
+    }
 
-    let writer = boundary(
-        channel,
-        &mut world,
-        "fs.open_truncate",
-        json!([path]),
-        |world| {
-            let handle = world
-                .open_truncate(path, policy.grants())?
-                .map_err(|_| error("fs.open_truncate", "configuration writer did not open"))?;
-            let id = handle.replay_id();
-            Ok((handle, json!({"handle": id})))
-        },
-    )?;
+    let writer = boundary(channel, &mut world, OPEN, json!([path]), |world| {
+        let handle = world
+            .open_truncate(path, policy.grants())?
+            .map_err(|_| error(OPEN, "configuration writer did not open"))?;
+        let id = handle.replay_id();
+        Ok((handle, json!({"handle": id})))
+    })?;
     let result = boundary(
         channel,
         &mut world,
@@ -161,19 +173,18 @@ pub(super) fn run(
     run_read(&mut world, plan, policy, raw, path, channel)?;
 
     boundary(channel, &mut world, CHECK, json!([OBLIGATION]), |world| {
-        if !world.acknowledgments().iter().any(|ack| {
+        let triggered = world.acknowledgments().iter().any(|ack| {
             ack.label == "updateConfig" && ack.task.0 == 0 && ack.result == Err(IoError::DiskFull)
-        }) {
-            return Err(error(CHECK, "missing disk-full acknowledgment"));
-        }
+        });
         let result = world.expect(OBLIGATION, |world| {
-            if world.file_bytes(path) == Some(previous.as_slice()) {
+            if !triggered || world.file_bytes(path) == Some(previous.as_slice()) {
                 Ok(())
             } else {
                 Err("previous configuration missing after restart".into())
             }
         });
         match result {
+            Ok(()) if !triggered => Ok((false, json!({"triggered": false}))),
             Ok(()) => Ok((false, json!({"preserved": true}))),
             Err(Stop::Failed(ref failure)) if failure.class == FailureClass::Postcondition => {
                 Ok((true, json!({"preserved": false, "failure": OBLIGATION})))

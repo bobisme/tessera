@@ -249,6 +249,17 @@ impl Linked {
 
     pub(crate) fn simulation_plan(&self) -> Result<OrderedPlan<'_>, ExecutionFailure> {
         let source = crate::source::strip(&self.source).map_err(|e| self.diagnostic(e))?;
+        if self
+            .hosts
+            .values()
+            .any(|op| matches!(op, HostOp::Task(_) | HostOp::Channel(_)))
+        {
+            return Err(ExecutionFailure::unsupported_target(
+                "std.task",
+                "simulation",
+                "simulation does not yet record runnable task choices and task-local effects",
+            ));
+        }
         if self.hosts.is_empty() && !self.requires_linked_scalars() && !scalars::recognized(&source)
         {
             return Err(ExecutionFailure::unsupported_target(

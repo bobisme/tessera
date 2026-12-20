@@ -11,6 +11,7 @@ use std::{
 };
 
 mod files;
+pub mod minimize;
 
 use files::Files;
 pub use files::WriteHandle;

@@ -259,6 +259,8 @@ impl Plan {
                 files: Default::default(),
                 reference: false,
                 worker: true,
+                tasks: Default::default(),
+                task_checkpoint: None,
             };
             let mut output = Vec::with_capacity(chunk.len());
             for value in chunk {

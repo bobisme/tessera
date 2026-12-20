@@ -740,6 +740,13 @@ impl Project {
                     let cause = analysis.cause(&definition.name, None);
                     analysis.behavior.effects.insert(effect, cause);
                 }
+                if matches!(
+                    op,
+                    super::HostOp::Task(super::TaskOp::Scope | super::TaskOp::Spawn)
+                ) {
+                    let cause = analysis.cause(&definition.name, None);
+                    analysis.behavior.callbacks.insert((0, 1), cause);
+                }
                 if matches!(op, super::HostOp::WithFile) {
                     let cause = analysis.cause(&definition.name, None);
                     analysis.behavior.callbacks.insert((2, 1), cause);

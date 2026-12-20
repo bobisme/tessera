@@ -327,6 +327,9 @@ pub(super) fn sorted_json(value: &Scalar) -> Value {
         Timestamp(value) => json!(value.unix_nanos()),
         Instant(_) => unreachable!("instants do not have a JSON representation"),
         Stream(_) => unreachable!("streams do not have a JSON representation"),
+        Task(..) | Sender(_) | Receiver(_) | OwnedFile(..) => {
+            unreachable!("task handles do not have a JSON representation")
+        }
         Transition { stop, state } => {
             json!({ if *stop { "Stop" } else { "Continue" }: sorted_json(state) })
         }

@@ -1,0 +1,4 @@
+use std.fs (tryWriteText)
+
+main(path, replacement) : String × String → Result Unit IOError
+  ← tryWriteText(path, if replacement = "" then replacement else "version=1")

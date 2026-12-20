@@ -18,6 +18,7 @@ use std::{
 };
 
 mod f17;
+pub(super) mod minimize;
 
 const TEXT_FILES: &str = "text-files/1";
 const STDOUT: &str = "stdout/1";
@@ -207,7 +208,9 @@ fn prepare<T>(
                 .files
                 .get(&incident.path)
                 .ok_or(Eligibility::Withheld)?;
-            if initial.budgets.events < 7 || !incident.has_required_inputs(previous) {
+            if initial.budgets.events < incident.expected_events()
+                || !incident.has_required_inputs(previous)
+            {
                 return Err(Eligibility::Invalid);
             }
             (incident.faults.as_slice(), Some(incident))
@@ -355,8 +358,10 @@ impl Report {
 fn admit(recording: &Recording, mode: Mode) -> Result<Verified<'_>, Eligibility> {
     let verified = recording.verify(&Identity::current(), &supported_models(), mode)?;
     let complete = if verified.inputs.choices.is_object() {
+        let fixture: f17::Fixture =
+            decode_required(&verified.inputs.choices, &["path", "replacement", "faults"])?;
         let observations = verified.observations();
-        observations.len() == 7
+        observations.len() == fixture.expected_events()
             && observations
                 .last()
                 .is_some_and(|last| last.request.site == f17::CHECK)
@@ -441,7 +446,14 @@ pub fn reexecute(recording: &Recording, replacement: Option<&str>, mode: Mode) -
         total: Some(total),
         first_divergence: comparator.divergence,
         failure: failure.then_some(f17::OBLIGATION),
-        first_destructive_event: failure.then_some(2),
+        first_destructive_event: if failure {
+            verified
+                .observations()
+                .position(|event| event.request.site == f17::OPEN)
+                .map(|index| index + 1)
+        } else {
+            None
+        },
     }
 }
 

@@ -2,8 +2,8 @@ use std::{cell::RefCell, ffi::OsStr, fs, path::PathBuf, rc::Rc};
 use tessera::{
     ExecutionFailure, FailureClass,
     modules::{
-        Capability, EffectBindings, EffectGrants, EffectProvider, IoError, Project, ProviderError,
-        ScopedFile, VirtualProvider,
+        Capability, Duration, EffectBindings, EffectGrants, EffectProvider, Instant, IoError,
+        Project, ProviderError, ScopedFile, Timestamp, VirtualClock, VirtualProvider,
     },
 };
 
@@ -136,6 +136,158 @@ main(path) : String → Result (Seq (Result Bytes IOError)) IOError ←
 }
 
 #[test]
+fn scoped_file_loans_cannot_be_captured_by_spawn_or_become_channel_messages() {
+    for (body, expected) in [
+        ("spawnRead", "spawn cannot capture a scoped file borrow"),
+        ("sendLoan", "scoped file borrow"),
+    ] {
+        let source = format!(
+            r#"use std.fs as fs
+use std.task as task
+readLoan(file, unit) ← fs.readUpTo(1, file)
+spawnRead(file, unit) ←
+  _ ← task.spawn(readLoan(file), ["fs.readFile"])
+  Ok([])
+sendLoan(file, unit) ←
+  fifo ← task.fileChannel(1)
+  _ ← task.send(fifo.sender, file)
+  Ok([])
+borrow(file) ← task.scope({body}(file))
+main(path) : String → Result Bytes IOError ← fs.withFile(path, ReadOnly, borrow)
+"#
+        );
+        let (_dir, entry) = fixture(&source);
+        let linked = Project::load(entry).unwrap().link().unwrap();
+        let error = linked.ordered_plan().err().expect("file loan accepted");
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn cancelling_receiver_releases_committed_file_once_and_returns_the_pending_file() {
+    let source = r#"use std.task as task
+produce(sender, path, unit) ←
+  a ← task.openFile(path)?
+  _ ← discard(task.send(sender, a))
+  b ← task.openFile("inner")?
+  sent ← task.send(sender, b)
+  match sent
+    Ok(_) → Ok(0)
+    Err(unsent) →
+      bytes ← task.readFile(unsent, 1)?
+      Ok(length(bytes))
+consume(receiver, unit) ←
+  _ ← task.receive(receiver)
+  ()
+run(path, unit) ←
+  fifo ← task.fileChannel(1)
+  producer ← task.spawn(produce(fifo.sender, path), ["fs.readFile"])
+  consumer ← task.spawn(consume(fifo.receiver), [])
+  _ ← task.yield()
+  _ ← task.cancel(consumer)
+  task.join(producer)
+main(path) : String → Option (Result Int IOError) ← task.scope(run(path))
+"#;
+    let (outcome, events, _) = run_script(source, Script::default());
+    assert_eq!(outcome.unwrap(), "⟨result: Some(Ok(1))⟩");
+    assert_eq!(
+        events,
+        [
+            "outer:open",
+            "inner:open",
+            "outer:join",
+            "outer:release",
+            "inner:read",
+            "inner:complete",
+            "inner:join",
+            "inner:release"
+        ]
+    );
+}
+
+#[test]
+fn a_file_moved_through_the_queue_cannot_be_read_through_the_old_alias() {
+    let source = r#"use std.task as task
+run(path, unit) ←
+  fifo ← task.fileChannel(1)
+  file ← task.openFile(path)?
+  _ ← discard(task.send(fifo.sender, file))
+  _ ← task.receive(fifo.receiver)
+  task.readFile(file, 1)
+main(path) : String → Result Bytes IOError ← task.scope(run(path))
+"#;
+    let (outcome, events, _) = run_script(source, Script::default());
+    let failure = outcome.unwrap_err();
+    assert_eq!(failure.class, FailureClass::Precondition);
+    assert!(
+        failure.message.contains("owned file has moved"),
+        "{failure}"
+    );
+    assert_eq!(events, ["outer:open", "outer:join", "outer:release"]);
+}
+
+#[test]
+fn task_cleanup_preserves_a_propagated_file_error_and_its_release_failure() {
+    let source = r#"use std.task as task
+run(path, unit) ←
+  file ← task.openFile(path)?
+  bytes ← task.readFile(file, 1)?
+  Ok(bytes)
+main(path) : String → Result Bytes IOError ← task.scope(run(path))
+"#;
+    let script = Script {
+        fail_read: Some("outer"),
+        fail_release: true,
+        ..Script::default()
+    };
+    let (outcome, events, _) = run_script(source, script);
+    let failure = outcome.unwrap_err();
+    assert_eq!(failure.operation.as_deref(), Some("readFile"));
+    assert_eq!(failure.cleanup().len(), 1);
+    assert_eq!(
+        failure.cleanup()[0].operation.as_deref(),
+        Some("task.file.release")
+    );
+    assert_eq!(
+        events,
+        ["outer:open", "outer:read", "outer:join", "outer:release"]
+    );
+}
+
+#[test]
+fn deadline_cancellation_joins_outstanding_io_before_releasing_the_losers_file() {
+    let source = r#"use std.task as task
+use std.time as clock
+worker(path, unit) ←
+  file ← task.openFile(path)?
+  bytes ← task.readFile(file, 1)?
+  _ ← clock.sleep(clock.nanoseconds(5))
+  _ ← task.yield()
+  Ok(bytes)
+run(path, unit) ←
+  start ← clock.monotonicNow()
+  ticket ← task.spawn(worker(path), ["fs.readFile", "time.timer"])
+  task.joinUntil(ticket, clock.after(start, clock.nanoseconds(5)))
+main(path) : String → ⟨value: Option (Result Bytes IOError) ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run(path))
+"#;
+    let (outcome, events, _) = run_script(source, Script::default());
+    assert_eq!(
+        outcome.unwrap(),
+        "⟨result: ⟨value: None ∥ timedOut: true ∥ tied: false⟩⟩"
+    );
+    assert_eq!(
+        events,
+        [
+            "outer:open",
+            "outer:read",
+            "outer:complete",
+            "outer:join",
+            "outer:release"
+        ]
+    );
+}
+
+#[test]
 fn scoped_reads_do_not_fall_back_to_a_text_only_provider() {
     struct TextOnly;
     impl EffectProvider for TextOnly {
@@ -209,11 +361,35 @@ struct State {
     script: Script,
 }
 
-struct ScriptedProvider(Rc<RefCell<State>>);
+struct ScriptedProvider(Rc<RefCell<State>>, VirtualClock);
+
+impl ScriptedProvider {
+    fn new(state: Rc<RefCell<State>>) -> Self {
+        Self(state, VirtualClock::new(Timestamp::from_unix_nanos(0)))
+    }
+}
 
 impl EffectProvider for ScriptedProvider {
     fn supports(&self, capability: Capability) -> bool {
-        matches!(capability, Capability::ReadFile | Capability::Stdout)
+        matches!(
+            capability,
+            Capability::ReadFile
+                | Capability::Stdout
+                | Capability::MonotonicClock
+                | Capability::Timer
+        )
+    }
+
+    fn monotonic_now(&mut self) -> Result<Instant, ProviderError> {
+        Ok(self.1.monotonic_now())
+    }
+
+    fn sleep(&mut self, delay: Duration) -> Result<(), ProviderError> {
+        Ok(self.1.sleep(delay)?)
+    }
+
+    fn sleep_until(&mut self, deadline: &Instant) -> Result<(), ProviderError> {
+        Ok(self.1.sleep_until(deadline)?)
     }
 
     fn before_step(&mut self) -> Result<(), ExecutionFailure> {
@@ -315,12 +491,17 @@ fn run_script(
     let (_dir, entry) = fixture(source);
     let linked = Project::load(&entry).unwrap().link().unwrap();
     let plan = linked.ordered_plan().unwrap().unwrap();
-    let grants = EffectGrants::default().read("outer").read("inner").stdout();
+    let grants = EffectGrants::default()
+        .read("outer")
+        .read("inner")
+        .stdout()
+        .monotonic_clock()
+        .timer();
     let state = Rc::new(RefCell::new(State {
         script,
         ..State::default()
     }));
-    let mut provider = ScriptedProvider(state.clone());
+    let mut provider = ScriptedProvider::new(state.clone());
     let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
     let outcome = plan
         .run_entry(r#"["outer"]"#, false, &mut bindings)
@@ -367,7 +548,7 @@ fn owned_file_streams_acquire_only_on_pull_and_release_after_a_partial_read() {
         let grants = EffectGrants::default().read("outer");
         for reference in [false, true] {
             let state = Rc::new(RefCell::new(State::default()));
-            let mut provider = ScriptedProvider(state.clone());
+            let mut provider = ScriptedProvider::new(state.clone());
             let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
             let (value, _) = if reference {
                 plan.reference(raw, false, &mut bindings)

@@ -1,7 +1,9 @@
 //! Type-check scalar slots lowered by the pipeline parser.
 use super::{Graph, Op, parser, stages::Stage, types};
 use crate::modules::variants::{Constructor, LinkedTypes};
-use crate::modules::{Capability, EffectBindings, HostOp, ProviderError, ScopedFile, time_values};
+use crate::modules::{
+    Capability, ChannelOp, EffectBindings, HostOp, ProviderError, ScopedFile, TaskOp, time_values,
+};
 use crate::observe::{
     Progress,
     coverage::{BranchKind, ScalarEvent, StepShape},
@@ -36,6 +38,7 @@ mod streams;
 pub(crate) use streams::{Region as StreamRegion, StreamOp};
 mod table_storage;
 mod tables;
+mod tasks;
 mod text;
 mod time;
 pub(crate) use repetition::{Repeat, Repetition};
@@ -540,6 +543,8 @@ pub(crate) enum ScalarOp {
     Text(TextOp, [Option<usize>; 2]),
     Interpolate(Vec<Interpolation>),
     Host(HostOp, [Option<usize>; 2]),
+    Task(TaskOp, Option<Block>),
+    Channel(ChannelOp, Option<usize>),
     WithFile {
         scope: usize,
         body: Block,
@@ -594,6 +599,9 @@ pub(crate) enum ScalarOp {
 
 impl ScalarOp {
     pub(crate) fn effect(&self) -> Option<&'static str> {
+        if matches!(self, Self::Task(..) | Self::Channel(..)) {
+            return Some("task.schedule");
+        }
         match self {
             Self::Host(host, _) => host.effect(),
             Self::WithFile { .. } | Self::ReadUpTo { .. } => Some(Capability::ReadText.name()),
@@ -698,6 +706,7 @@ impl ScalarOp {
             Self::Logical { rhs, .. } => std::slice::from_ref(rhs),
             Self::Chain(links) => links,
             Self::Match(branch) => &branch.blocks,
+            Self::Task(_, body) => body.as_slice(),
             Self::Boundary(block)
             | Self::Contract {
                 predicate: block, ..
@@ -720,6 +729,8 @@ impl ScalarOp {
             Self::Binary(_, rhs) => extra[0] = Some(*rhs),
             Self::Text(_, args) => extra = *args,
             Self::Host(_, args) => extra = *args,
+            Self::Task(_, body) => extra[0] = body.as_ref().map(|body| body.result),
+            Self::Channel(_, arg) => extra[0] = *arg,
             Self::Select { arms, .. } => extra = arms.each_ref().map(|arm| Some(arm.result)),
             Self::Logical { rhs, .. } => extra[0] = Some(rhs.result),
             Self::Sum(Sum::GetOr(fallback)) => extra[0] = Some(*fallback),
@@ -789,6 +800,10 @@ impl ScalarOp {
                 | Scalar::Stream(_)
                 | Scalar::SecretBytes(_)
                 | Scalar::SigningKey(_)
+                | Scalar::Task(..)
+                | Scalar::Sender(_)
+                | Scalar::Receiver(_)
+                | Scalar::OwnedFile(..)
                 | Scalar::Variant(..)
                 | Scalar::JsonBuffer(_)
                 | Scalar::Transition { .. },
@@ -840,6 +855,9 @@ impl ScalarOp {
             Self::Binary(op, rhs) => {
                 slots[src].require_public(op.name())?;
                 slots[rhs].require_public(op.name())?;
+                if slots[src].contains_task() || slots[rhs].contains_task() {
+                    return Err("task tickets cannot be compared".into());
+                }
                 op.kind(&slots[src], &slots[rhs])?
             }
             Self::Text(op, args) => {
@@ -884,6 +902,10 @@ impl ScalarOp {
             Self::Host(HostOp::Time(op), args) => op.kind(
                 std::iter::once(&slots[src]).chain(args.into_iter().flatten().map(|i| &slots[i])),
             )?,
+            Self::Task(op, ref body) => {
+                op.kind(&slots[src], body.as_ref().map(|body| &slots[body.result]))?
+            }
+            Self::Channel(op, arg) => op.kind(&slots[src], arg.map(|arg| &slots[arg]))?,
             Self::WithFile { ref body, .. } => {
                 resources::with_file_kind(&slots[src], &slots[body.result])?
             }
@@ -1062,6 +1084,8 @@ impl ScalarOp {
             Self::Text(op, _) => op.name(),
             Self::Interpolate(_) => "interpolation",
             Self::Host(op, _) => op.name(),
+            Self::Task(op, _) => op.name(),
+            Self::Channel(op, _) => op.name(),
             Self::WithFile { .. } => "withFile",
             Self::ReadUpTo { .. } => "readUpTo",
             Self::ArrayCall(..) => "array_call",
@@ -1139,6 +1163,8 @@ struct Evaluation<'inputs, 'provider, 'grants> {
     provider: Option<&'provider mut EffectBindings<'grants>>,
     files: BTreeMap<usize, Box<dyn ScopedFile>>,
     reference: bool,
+    tasks: tasks::Tasks,
+    task_checkpoint: Option<usize>,
     worker: bool,
 }
 
@@ -1158,6 +1184,9 @@ impl Evaluation<'_, '_, '_> {
 enum Exit {
     Failure(ExecutionFailure),
     Return(Scalar),
+    Cancelled,
+    Blocked(crate::task::Wait),
+    Yielded,
 }
 
 impl From<ExecutionFailure> for Exit {
@@ -1170,7 +1199,7 @@ impl Exit {
     fn failure_class(&self) -> Option<FailureClass> {
         match self {
             Self::Failure(failure) => Some(failure.class),
-            Self::Return(_) => None,
+            Self::Return(_) | Self::Cancelled | Self::Blocked(_) | Self::Yielded => None,
         }
     }
 }
@@ -1401,6 +1430,8 @@ fn collection_contexts(
                 }
             }
             ScalarOp::Boundary(block) => set(block.result, hint),
+            ScalarOp::Task(TaskOp::Scope, Some(block)) => set(block.result, hint),
+            ScalarOp::Task(TaskOp::Spawn, _) => set(step.src, Some(Kind::seq(Kind::String))),
             ScalarOp::WithFile { body, .. } => set(body.result, hint),
             ScalarOp::MapErr { mapper, .. } => {
                 if let Some(Kind::Result(_, error)) = hint {
@@ -1464,6 +1495,8 @@ impl Plan {
             .iter()
             .find_map(|step| match step.op {
                 ScalarOp::Host(op, _) => Some(op.name()),
+                ScalarOp::Task(op, _) => Some(op.name()),
+                ScalarOp::Channel(op, _) => Some(op.name()),
                 ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } => Some(step.op.name()),
                 ScalarOp::Stream(StreamOp::File { .. }) => Some(step.op.name()),
                 _ => None,
@@ -1649,6 +1682,11 @@ impl Plan {
                 line,
                 ..
             } = current[0];
+            if let ScalarOp::Task(TaskOp::Spawn, Some(body)) = op
+                && streams::captures_stream(body, &previous[body.steps.clone()], &slots)
+            {
+                return Err(format!("line {line}: spawn cannot capture a Stream"));
+            }
             // The body contains the specialized invocation and all its
             // possible branches, but excludes already evaluated captures.
             if let ScalarOp::Map {
@@ -1951,6 +1989,19 @@ impl Plan {
                         .unwrap();
                     }
                     ScalarOp::Chain(_) => text.push_str(" = comparison chain (short-circuit)"),
+                    ScalarOp::Task(op, body) => {
+                        write!(text, " = {} [task.schedule]", op.name()).unwrap();
+                        if let Some(body) = body {
+                            write!(text, " (callback result %{})", body.result).unwrap();
+                        }
+                    }
+                    ScalarOp::Channel(op, arg) => {
+                        write!(text, " = {} %{}", op.name(), step.src).unwrap();
+                        if let Some(arg) = arg {
+                            write!(text, ", %{arg}").unwrap();
+                        }
+                        text.push_str(" [task.schedule]");
+                    }
                     ScalarOp::Match(branch) => {
                         write!(
                             text,
@@ -2154,7 +2205,20 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<(), Exit> {
-        let order = self.ordering.as_ref().filter(|_| !run.reference);
+        self.evaluate_steps_from::<RECORD>(range, None, run, record)
+    }
+
+    fn evaluate_steps_from<const RECORD: bool>(
+        &self,
+        range: Range<usize>,
+        mut checkpoint: Option<&mut usize>,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<(), Exit> {
+        let order = self
+            .ordering
+            .as_ref()
+            .filter(|order| !run.reference && order.contains(&range));
         let allow_folding = !RECORD
             && !run.reference
             && run.output.is_none()
@@ -2166,7 +2230,12 @@ impl Plan {
         let planned = order
             .into_iter()
             .flat_map(|order| order.steps(range.clone()));
-        for i in planned.chain(reference.into_iter().flatten()) {
+        let start = checkpoint.as_deref().copied().unwrap_or(range.start);
+        for i in planned
+            .chain(reference.into_iter().flatten())
+            .skip_while(|&i| i < start)
+        {
+            run.tasks.check_cancelled()?;
             // Observers and the fuel meter visit the selected block that a
             // folded control would otherwise elide.
             if allow_folding && let Some(value) = self.folds.value(i + 1) {
@@ -2176,7 +2245,13 @@ impl Plan {
             if RECORD {
                 record(ScalarEvent::Expression(i, Progress::Enter(None)));
             }
+            let previous =
+                std::mem::replace(&mut run.task_checkpoint, checkpoint.as_ref().map(|_| i));
             let result = self.evaluate_step::<RECORD>(i, run, record);
+            run.task_checkpoint = previous;
+            if let Some(checkpoint) = checkpoint.as_deref_mut() {
+                *checkpoint = i;
+            }
             if RECORD {
                 record(ScalarEvent::Expression(
                     i,
@@ -2412,7 +2487,11 @@ impl Plan {
                                     |()| Scalar::Unit,
                                 )
                             }
-                            HostOp::Time(_) | HostOp::Crypto(_) | HostOp::Process(_) => {
+                            HostOp::Time(_)
+                            | HostOp::Crypto(_)
+                            | HostOp::Task(_)
+                            | HostOp::Channel(_)
+                            | HostOp::Process(_) => {
                                 unreachable!("specialized intrinsics dispatched above")
                             }
                             HostOp::WithFile | HostOp::ReadUpTo | HostOp::StreamFile => {
@@ -2431,6 +2510,12 @@ impl Plan {
                     resources::locate_modeled(&mut scalar, step, op.name());
                 }
                 Ok(scalar)
+            }
+            ScalarOp::Task(op, body) => {
+                return self.eval_task::<RECORD>(*op, body.as_ref(), step, run, record);
+            }
+            ScalarOp::Channel(op, arg) => {
+                return self.eval_channel::<RECORD>(i, *op, *arg, run, record);
             }
             ScalarOp::WithFile { scope, body } => {
                 return self.eval_file_scope::<RECORD>(step, *scope, body, run, record);
@@ -2642,6 +2727,7 @@ impl Plan {
     fn required_capability(step: &Step) -> Option<Capability> {
         match step.op {
             ScalarOp::Host(op, _) => op.capability(),
+            ScalarOp::Channel(op, _) => HostOp::Channel(op).capability(),
             ScalarOp::WithFile { .. }
             | ScalarOp::ReadUpTo { .. }
             | ScalarOp::Stream(StreamOp::File { .. }) => Some(Capability::ReadFile),
@@ -2651,6 +2737,13 @@ impl Plan {
 
     pub(crate) fn preflight(&self, bindings: &EffectBindings<'_>) -> Result<(), ExecutionFailure> {
         for step in &self.steps {
+            if let ScalarOp::Channel(op, _) = step.op
+                && op.timed()
+            {
+                bindings
+                    .preflight(Capability::MonotonicClock)
+                    .map_err(|failure| resources::at(step, op.name(), failure))?;
+            }
             if let Some(capability) = Self::required_capability(step) {
                 let support = if capability == Capability::ReadText
                     && matches!(
@@ -2844,6 +2937,8 @@ impl Plan {
             provider,
             files: BTreeMap::new(),
             reference,
+            tasks: tasks::Tasks::default(),
+            task_checkpoint: None,
             worker: false,
         };
         if RECORD {
@@ -2858,6 +2953,9 @@ impl Plan {
         match body {
             Ok(()) => {}
             Err(Exit::Failure(failure)) => return Err(failure),
+            Err(Exit::Cancelled) => unreachable!("root execution cannot be cancelled"),
+            Err(Exit::Blocked(_)) => unreachable!("root execution is not resumable"),
+            Err(Exit::Yielded) => unreachable!("root execution cannot yield a task frame"),
             Err(Exit::Return(value)) => {
                 let Layout::Leaf(id) = self.result_layout else {
                     unreachable!("checked Result return");
@@ -3065,7 +3163,7 @@ impl Plan {
                     code.push_str("unreachable!(\"checked exhaustive match\")\n}");
                 }
                 ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Interpolate(_)
-                | ScalarOp::Sum(_) | ScalarOp::Stream(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. }
+                | ScalarOp::Task(..) | ScalarOp::Channel(..) | ScalarOp::Sum(_) | ScalarOp::Stream(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. }
                 | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::Map { .. }
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
                 | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
@@ -3138,6 +3236,10 @@ impl Plan {
                 matches!(
                     step.op,
                     ScalarOp::Host(..)
+                        | ScalarOp::Task(..)
+                        | ScalarOp::Channel(..)
+                        | ScalarOp::WithFile { .. }
+                        | ScalarOp::ReadUpTo { .. }
                         | ScalarOp::Interpolate(_)
                         | ScalarOp::Sum(_)
                         | ScalarOp::Boundary(_)

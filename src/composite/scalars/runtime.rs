@@ -120,6 +120,10 @@ pub(crate) enum Kind {
     Duration,
     Instant,
     Timestamp,
+    Task(Arc<Kind>),
+    Sender(Arc<Kind>),
+    Receiver(Arc<Kind>),
+    OwnedFile,
     Transition(Arc<Kind>),
     NativeString,
     Path,
@@ -164,6 +168,10 @@ impl Kind {
                 | Self::Duration
                 | Self::Instant
                 | Self::Timestamp
+                | Self::Task(_)
+                | Self::Sender(_)
+                | Self::Receiver(_)
+                | Self::OwnedFile
                 | Self::Transition(_)
                 | Self::NativeString
                 | Self::Path
@@ -265,6 +273,10 @@ impl fmt::Display for Kind {
             Self::Duration => f.write_str("Duration"),
             Self::Instant => f.write_str("Instant"),
             Self::Timestamp => f.write_str("Timestamp"),
+            Self::Task(result) => write!(f, "Task {}", result.type_argument()),
+            Self::Sender(item) => write!(f, "Sender {}", item.type_argument()),
+            Self::Receiver(item) => write!(f, "Receiver {}", item.type_argument()),
+            Self::OwnedFile => f.write_str("OwnedFile"),
             Self::Transition(state) => write!(f, "Transition {}", state.type_argument()),
             Self::NativeString => f.write_str("NativeString"),
             Self::Path => f.write_str("Path"),
@@ -304,6 +316,10 @@ pub(crate) enum Scalar {
     Duration(Duration),
     Instant(Instant),
     Timestamp(Timestamp),
+    Task(u64, usize),
+    Sender(u64),
+    Receiver(u64),
+    OwnedFile(u64, u64),
     NativeString(Arc<OsStr>),
     Path(Arc<OsStr>),
     Tuple(Arc<[Scalar]>),
@@ -462,6 +478,10 @@ impl fmt::Display for Scalar {
             Self::Duration(duration) => write!(f, "Duration({}ns)", duration.as_nanos()),
             Self::Instant(_) => f.write_str("Instant"),
             Self::Timestamp(timestamp) => write!(f, "Timestamp({}ns)", timestamp.unix_nanos()),
+            Self::Task(..) => f.write_str("<task>"),
+            Self::Sender(_) => f.write_str("<sender>"),
+            Self::Receiver(_) => f.write_str("<receiver>"),
+            Self::OwnedFile(..) => f.write_str("<owned file>"),
             Self::NativeString(_) => f.write_str("<native string>"),
             Self::Path(_) => f.write_str("<path>"),
             Self::Tuple(items) => write_tuple(f, items.iter()),

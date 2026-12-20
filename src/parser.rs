@@ -4,8 +4,8 @@ use super::composite::scalars::{
 };
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
-use crate::modules::HostOp;
 use crate::modules::variants::LinkedTypes;
+use crate::modules::{HostOp, TaskOp};
 #[cfg(test)]
 use crate::parse;
 use crate::products::Layout;
@@ -2655,6 +2655,17 @@ impl<'a> Parser<'a> {
             }
         }
         if let Some(&op) = self.hosts.and_then(|hosts| hosts.get(name)) {
+            if let HostOp::Task(op) = op {
+                return self.task_call(op, args, site, start);
+            }
+            if let HostOp::Channel(op) = op {
+                let first = self.scalar_value(args[0].0, &site)?;
+                let second = args
+                    .get(1)
+                    .map(|(value, span)| self.scalar_value(*value, span)?.slot(span.line))
+                    .transpose()?;
+                return self.scalar(first, ScalarOp::Channel(op, second), site);
+            }
             if matches!(op, HostOp::WithFile | HostOp::ReadUpTo | HostOp::StreamFile) {
                 return self.scoped_file_call(op, args, site, start);
             }
@@ -2726,6 +2737,36 @@ impl<'a> Parser<'a> {
             primitive(name).expect("resolved primitive"),
             site,
         )
+    }
+
+    fn task_call(
+        &mut self,
+        op: TaskOp,
+        args: Vec<Actual>,
+        site: SourceSpan,
+        start: usize,
+    ) -> Result<Operand, String> {
+        let input = match op {
+            TaskOp::Scope | TaskOp::Yield => Operand::Slot(0),
+            TaskOp::Spawn => self.scalar_value(args[1].0, &site)?,
+            TaskOp::Join | TaskOp::Cancel => self.scalar_value(args[0].0, &site)?,
+        };
+        let block = if matches!(op, TaskOp::Scope | TaskOp::Spawn) {
+            let (callback, callback_site) = args[0].clone();
+            if matches!(op, TaskOp::Spawn) && self.borrows_file(callback) {
+                return Err(format!(
+                    "line {}: spawn cannot capture a scoped file borrow",
+                    callback_site.line
+                ));
+            }
+            Some(self.lazy_block(|p| {
+                let unit = p.scalar(Operand::Slot(0), ScalarOp::unit(), site.clone())?;
+                p.invoke_sum_callback(callback, &[unit], start, callback_site)
+            })?)
+        } else {
+            None
+        };
+        self.scalar(input, ScalarOp::Task(op, block), site)
     }
 
     fn map_array(
