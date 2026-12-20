@@ -69,11 +69,12 @@ fn main() -> Result<(), String> {
     );
     eprintln!("A {:?} B {:?}", fa.coefficients(), fb.coefficients());
     let (pa, pb) = (a.pairs(), b.pairs());
+    let routing = args.get(3).is_some_and(|s| s == "routing");
     let prepared = args.get(3).is_some_and(|s| s == "prepared");
     let groups = prepared || args.get(3).is_some_and(|s| s == "groups");
     let mut arms: BTreeMap<&str, Vec<&Factor>> = BTreeMap::new();
     let (base, control, added);
-    if groups {
+    if groups || routing {
         base = mixed(&[])?;
         control = mixed(&[1, 7])?;
         added = mixed(&[13, 14])?;
@@ -83,7 +84,7 @@ fn main() -> Result<(), String> {
         arms.insert("first", added.iter().take(1).collect());
         arms.insert("fallback", added.iter().chain([&unit]).collect());
     }
-    let indexes = if prepared {
+    let indexes = if prepared || routing {
         Some([
             prepare("unit", &[&unit])?,
             prepare("fallback", &arms["fallback"])?,
@@ -91,7 +92,28 @@ fn main() -> Result<(), String> {
     } else {
         None
     };
-    let names: &[&str] = if prepared {
+    let routers = if routing {
+        let index = &indexes.as_ref().unwrap()[1];
+        let cold = index.router();
+        let mut learned = index.router();
+        let mut elapsed = 0;
+        for line in include_str!("../performance/groups/first.txt").lines() {
+            let p = Program::parse(line)?;
+            let start = Instant::now();
+            learned.learn(&p)?;
+            elapsed += start.elapsed().as_nanos();
+        }
+        eprintln!("training {elapsed} ns");
+        for (f, n) in learned.ranking() {
+            eprintln!("{:?} hits {n}", f.coefficients());
+        }
+        Some((cold, learned))
+    } else {
+        None
+    };
+    let names: &[&str] = if routing {
+        &["unit", "fallback", "screen", "rank", "both"]
+    } else if prepared {
         &["unit", "fallback"]
     } else if groups {
         &[
@@ -119,10 +141,19 @@ fn main() -> Result<(), String> {
                         "B" => &[&fb],
                         "AB" => &[&fa, &fb],
                         "BA" => &[&fb, &fa],
+                        "screen" | "rank" | "both" => arms["fallback"].as_slice(),
                         _ => arms[arm].as_slice(),
                     };
                     let oracle = |xs: &[i64]| p.reference(xs).map(|v| v[0]);
-                    let r = if reuse {
+                    let r = if let Some((cold, learned)) = &routers {
+                        match arm {
+                            "screen" => cold.discover(budget, oracle)?,
+                            "rank" => learned.ranked(budget, oracle)?,
+                            "both" => learned.discover(budget, oracle)?,
+                            _ => indexes.as_ref().unwrap()[usize::from(arm == "fallback")]
+                                .discover(budget, oracle)?,
+                        }
+                    } else if reuse {
                         indexes.as_ref().unwrap()[usize::from(arm == "fallback")]
                             .discover(budget, oracle)?
                     } else {
@@ -137,7 +168,7 @@ fn main() -> Result<(), String> {
                 let (n, law, fit) = result;
                 assert!(n <= budget);
                 let mut times = [vec![], vec![]];
-                for round in 0..if prepared { 11 } else { 1 } {
+                for round in 0..if prepared || routing { 11 } else { 1 } {
                     for j in 0..if prepared { 2 } else { 1 } {
                         let i = (round + j) % 2;
                         let start = Instant::now();

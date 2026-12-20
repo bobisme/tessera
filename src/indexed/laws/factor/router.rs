@@ -78,6 +78,24 @@ impl FactorRouter<'_, '_> {
         budget: usize,
         read: impl FnMut(&[i64]) -> Result<i64, String>,
     ) -> Result<FactorSearch, String> {
+        self.search(budget, read, true)
+    }
+
+    /// Use the learned order without introducing a singleton question.
+    pub fn ranked(
+        &self,
+        budget: usize,
+        read: impl FnMut(&[i64]) -> Result<i64, String>,
+    ) -> Result<FactorSearch, String> {
+        self.search(budget, read, false)
+    }
+
+    fn search(
+        &self,
+        budget: usize,
+        read: impl FnMut(&[i64]) -> Result<i64, String>,
+        screen: bool,
+    ) -> Result<FactorSearch, String> {
         let mut obs = Observations {
             read,
             budget,
@@ -96,7 +114,8 @@ impl FactorRouter<'_, '_> {
             let d = self.diagonal[i];
             // With a tight budget, let the current family fit first if
             // the extra question would crowd out its validation probes.
-            if opening.is_none()
+            if screen
+                && opening.is_none()
                 && d.abs() != 1
                 && (budget > factor.required(self.index.degree)
                     || system.queries.iter().any(|x| x == &[1]))
