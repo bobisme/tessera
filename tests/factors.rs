@@ -1,6 +1,53 @@
 use tessera::indexed::{Factor, FactorIndex, LawBook, Program};
 
 #[test]
+fn one_grid_serves_both_families_and_general_fallback() {
+    let load = |s| LawBook::load(s).unwrap().common_factor().unwrap();
+    let a = load(include_str!("../performance/factors/a.json"));
+    let b = load(include_str!("../performance/factors/b.json"));
+    let unit = Factor::unit();
+    let index = FactorIndex::shared(&[&a, &b, &unit], 6).unwrap();
+    let mut opening = None;
+    for (i, source) in include_str!("../performance/factors/first.txt")
+        .lines()
+        .enumerate()
+    {
+        let p = Program::parse(source).unwrap();
+        let cost = if i < 12 { 11 } else { 18 };
+        for policy in 0..3 {
+            let mut trace = vec![];
+            let oracle = |xs: &[i64]| {
+                assert!(!trace.contains(&xs.to_vec()));
+                trace.push(xs.to_vec());
+                p.reference(xs).map(|v| v[0])
+            };
+            let result = match policy {
+                0 => index.discover(cost, oracle),
+                1 => index.fixed(cost, oracle),
+                _ => index.adaptive(cost, oracle),
+            }
+            .unwrap();
+            assert_eq!(result.observations, cost);
+            assert_eq!(trace.len(), cost);
+            assert_eq!(
+                opening.get_or_insert_with(|| trace[..9].to_vec()),
+                &trace[..9]
+            );
+            assert!(result.fit.unwrap().law.matches(&p));
+        }
+    }
+    for budget in 0..=18 {
+        let r = index.adaptive(budget, |_| Ok(0)).unwrap();
+        assert!(r.observations <= budget);
+        assert_eq!(r.fit.is_some(), budget >= 11);
+    }
+    assert_eq!(
+        index.adaptive(11, |_| Err("stop".into())).unwrap_err(),
+        "stop"
+    );
+}
+
+#[test]
 fn learned_order_is_advisory_and_opening_is_charged_once() {
     let load = |s| LawBook::load(s).unwrap().common_factor().unwrap();
     let a = load(include_str!("../performance/factors/a.json"));

@@ -2,6 +2,7 @@
 use super::*;
 mod families;
 mod router;
+mod shared;
 pub use families::FactorFamily;
 pub use router::FactorRouter;
 
@@ -267,56 +268,88 @@ impl Factor {
     }
 
     fn prepare(&self, degree: usize) -> Result<Option<System>, String> {
-        let d = self.0.len() - 1;
+        let mut builder = Builder::new(self, degree);
+        for xs in grid() {
+            if let Some((k, row)) = builder.reduce(&xs)? {
+                builder.rows[k] = Some(row);
+                builder.queries.push(xs);
+                if builder.full() {
+                    break;
+                }
+            }
+        }
+        Ok(builder.finish())
+    }
+}
+
+struct Builder<'a> {
+    factor: &'a Factor,
+    keys: Vec<(usize, usize)>,
+    rows: Vec<Option<Vec<i128>>>,
+    queries: Vec<Vec<i64>>,
+}
+impl<'a> Builder<'a> {
+    fn new(factor: &'a Factor, degree: usize) -> Self {
+        let d = factor.0.len() - 1;
         let keys = (0..=degree - d)
             .flat_map(|n| (0..=n / 2).map(move |i| (i, n - i)))
             .collect::<Vec<_>>();
         let n = keys.len();
-        let mut rows: Vec<Option<Vec<i128>>> = vec![None; n];
-        let mut queries = vec![];
-        let values = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5];
-        'grid: for (end, &y) in values.iter().enumerate() {
-            for &x in &values[..=end] {
-                let xs = if x == y { vec![x] } else { vec![x, y] };
-                let moment = |k: usize| {
-                    xs.iter()
-                        .map(|&v| i128::from(v).pow(k as u32))
-                        .sum::<i128>()
-                };
-                let mut row = vec![];
-                for &(i, j) in &keys {
-                    let mut v = 0;
-                    for (a, b) in orbit(i, j) {
-                        for (k, &w) in self.0.iter().enumerate() {
-                            v += i128::from(w) * moment(a + d - k) * moment(b + k);
-                        }
-                    }
-                    row.push(v);
-                }
-                // Track the RHS as a linear combination of observations,
-                // so dependent rows cost no oracle calls.
-                row.resize(2 * n, 0);
-                row[n + queries.len()] = 1;
-                for k in 0..n {
-                    if row[k] == 0 {
-                        continue;
-                    }
-                    if let Some(base) = &rows[k] {
-                        eliminate(&mut row, base, k).ok_or("elimination overflow")?;
-                    } else {
-                        rows[k] = Some(row);
-                        queries.push(xs);
-                        if queries.len() == n {
-                            break 'grid;
-                        }
-                        break;
-                    }
+        Self {
+            factor,
+            keys,
+            rows: vec![None; n],
+            queries: vec![],
+        }
+    }
+    fn full(&self) -> bool {
+        self.queries.len() == self.keys.len()
+    }
+    fn reduce(&self, xs: &[i64]) -> Result<Option<(usize, Vec<i128>)>, String> {
+        let d = self.factor.0.len() - 1;
+        let n = self.keys.len();
+        let moment = |k: usize| {
+            xs.iter()
+                .map(|&v| i128::from(v).pow(k as u32))
+                .sum::<i128>()
+        };
+        let mut row = vec![];
+        for &(i, j) in &self.keys {
+            let mut v = 0;
+            for (a, b) in orbit(i, j) {
+                for (k, &w) in self.factor.0.iter().enumerate() {
+                    v += i128::from(w) * moment(a + d - k) * moment(b + k);
                 }
             }
+            row.push(v);
         }
-        if queries.len() != n {
-            return Ok(None);
+        // Track the RHS as a linear combination of observations,
+        // so dependent rows cost no oracle calls.
+        row.resize(2 * n, 0);
+        row[n + self.queries.len()] = 1;
+        for k in 0..n {
+            if row[k] == 0 {
+                continue;
+            }
+            if let Some(base) = &self.rows[k] {
+                eliminate(&mut row, base, k).ok_or("elimination overflow")?;
+            } else {
+                return Ok(Some((k, row)));
+            }
         }
+        Ok(None)
+    }
+    fn finish(self) -> Option<System> {
+        if !self.full() {
+            return None;
+        }
+        let Self {
+            rows,
+            keys,
+            queries,
+            ..
+        } = self;
+        let n = keys.len();
         let rows = rows
             .into_iter()
             .enumerate()
@@ -335,14 +368,42 @@ impl Factor {
                 }
             })
             .collect();
-        Ok(Some(System {
+        Some(System {
             queries,
             keys,
             rows,
-        }))
+        })
+    }
+}
+
+impl Factor {
+    fn solve<F: FnMut(&[i64]) -> Result<i64, String>>(
+        &self,
+        system: &System,
+        obs: &mut Observations<F>,
+    ) -> Result<Option<FactorFit>, String> {
+        let Some(fit) = self.interpolate(system, obs)? else {
+            return Ok(None);
+        };
+        for xs in [&[1, -3, 2][..], &[2, 2, -1, 0]] {
+            if obs.cache.len() == obs.budget && !obs.cache.contains_key(xs) {
+                return Ok(None);
+            }
+            if fit.law.predict(xs) != Some(obs.get(xs)?) {
+                return Ok(None);
+            }
+        }
+        if obs
+            .cache
+            .iter()
+            .any(|(xs, &y)| fit.law.predict(xs) != Some(y.into()))
+        {
+            return Ok(None);
+        }
+        Ok(Some(fit))
     }
 
-    fn solve<F: FnMut(&[i64]) -> Result<i64, String>>(
+    fn interpolate<F: FnMut(&[i64]) -> Result<i64, String>>(
         &self,
         system: &System,
         obs: &mut Observations<F>,
@@ -378,27 +439,21 @@ impl Factor {
         let Some(law) = self.expand(&q) else {
             return Ok(None);
         };
-        for xs in [&[1, -3, 2][..], &[2, 2, -1, 0]] {
-            if obs.cache.len() == obs.budget && !obs.cache.contains_key(xs) {
-                return Ok(None);
-            }
-            if law.predict(xs) != Some(obs.get(xs)?) {
-                return Ok(None);
-            }
-        }
-        if obs
-            .cache
-            .iter()
-            .any(|(xs, &y)| law.predict(xs) != Some(y.into()))
-        {
-            return Ok(None);
-        }
         Ok(Some(FactorFit {
             law,
             factor: self.clone(),
             quotient: q,
         }))
     }
+}
+
+fn grid() -> impl Iterator<Item = Vec<i64>> {
+    const VALUES: [i64; 11] = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5];
+    VALUES.into_iter().enumerate().flat_map(|(end, y)| {
+        VALUES[..=end]
+            .iter()
+            .map(move |&x| if x == y { vec![x] } else { vec![x, y] })
+    })
 }
 
 impl FactorFit {
