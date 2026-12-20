@@ -1,6 +1,8 @@
-requires input positive-count ≥ 4
-requires input distinct-count ≥ 4
-fours(xs) ←
-  ⟨ all: xs → sort → take 4
-    gains: xs → positive → sort → take 4
-    unique: xs → frequencies → keysByCount(desc) → sort → take 4 ⟩
+pub fours(xs)
+  spec
+    requires xs positive-count ≥ 4
+    requires xs distinct-count ≥ 4
+  ←
+    ⟨ all: xs → sort → take 4
+      gains: xs → positive → sort → take 4
+      unique: xs → frequencies → keysByCount(desc) → sort → take 4 ⟩

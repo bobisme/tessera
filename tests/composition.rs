@@ -8,7 +8,7 @@ const SORT: &str = include_str!("../examples/sort.tes");
 fn cli_emits_portable_source() {
     for extra in [
         None,
-        Some("ordered=examples/sort.tes"),
+        Some("ordered=examples/helpers/ordered.tes"),
         Some("bad=examples/smallest-pair.spec"),
     ] {
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"));
@@ -18,9 +18,9 @@ fn cli_emits_portable_source() {
             "--source",
             "--no-lean",
             "--use",
-            "ordered=examples/sort.tes",
+            "ordered=examples/helpers/ordered.tes",
             "--use",
-            "first=examples/first-three.spec",
+            "first=examples/helpers/first.tes",
         ]);
         if let Some(arg) = extra {
             cmd.args(["--use", arg]);

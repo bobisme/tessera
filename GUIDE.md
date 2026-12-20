@@ -225,15 +225,15 @@ f(xs) ←
 
 ### Compose reusable helpers
 
-Give `synth` an [existing sort](examples/sort.tes) and a [header for sorted inputs](examples/first-three.spec):
+Give `synth` a [sort](examples/helpers/ordered.tes) and a [prefix operation for sorted inputs](examples/helpers/first.tes):
 
 ```sh
 cargo run -- synth examples/smallest-three.spec \
-  --use ordered=examples/sort.tes --use first=examples/first-three.spec \
+  --use ordered=examples/helpers/ordered.tes --use first=examples/helpers/first.tes \
   --input examples/prefixes.txt
 ```
 
-Tessera synthesizes `first` from its header and discovers this call order:
+Tessera checks each public definition and discovers this call order:
 
 ```tessera
 ordered(xs) ← xs → sort
@@ -243,9 +243,11 @@ f(xs) ← xs → ordered → first
 
 `requires first.input nondecreasing` applies to the argument of `first`. Sorting satisfies that requirement, so the caller can still pass unsorted data. In `ensures first.result smallest-of input`, `input` also refers to the helper's argument. Tessera checks these clauses at compile time. The planner can still combine the sort and take across the calls.
 
-Add `--source` to emit a standalone file with the entry contract, scoped contracts and selected definitions. You can pass that file to another `--use`. Each helper is optional during search, but every supplied file must pass validation. See [search limits and measurements](verification/README.md#spike-12-composition).
+Add `--source` to emit a standalone file with the entry contract, scoped contracts and selected definitions. Each `--use` file or package must export one implemented definition. Search aliases do not add imports to your module. `--write` refuses candidates that need helper edits. See [search limits and measurements](verification/README.md#spike-12-composition).
 
 ### Learn helpers from programs
+
+`--learn DIR` scans public implementations in the directory's `.tes` files, ordered by defining file and name. Re-exporting the same definition does not add another example. Private definitions and holes are excluded.
 
 ```sh
 cargo run -q -- learn corpus/learning

@@ -240,6 +240,57 @@ fn explicit_entries_and_standalone_main() {
 const SMALLEST: &str = "pub smallest(items)\n  spec\n    requires length items ≥ 3\n    ensures length result = 3\n    ensures nondecreasing result\n    ensures smallestOf(result, items)\n  ← ";
 
 #[test]
+fn search_uses_only_checked_exports_and_never_inserts_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let goal = format!("{SMALLEST}?");
+    fs::write(root.join("goal.tes"), &goal).unwrap();
+    let helper = root.join("helper.tes");
+    let sort = include_str!("../examples/helpers/ordered.tes");
+    fs::write(
+        root.join("first.tes"),
+        include_str!("../examples/helpers/first.tes"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("api.tes"),
+        "pub use helper (ascending as ordered)",
+    )
+    .unwrap();
+    let args = [
+        "synth",
+        "goal.tes",
+        "--no-lean",
+        "--use",
+        "first=first.tes",
+        "--use",
+        "ordered=helper.tes",
+    ];
+    for (source, why) in [
+        (sort.replace("pub ", ""), "exactly one"),
+        (format!("{sort}\npub other(xs) ← xs"), "exactly one"),
+        (sort.replace("xs → sort", "?"), "no implementation"),
+        (sort.replace("xs → sort", "ascending xs"), "recursive"),
+        (
+            sort.replace("xs → sort", "xs → reverse"),
+            "cannot establish",
+        ),
+    ] {
+        fs::write(&helper, source).unwrap();
+        let e = cli(root, &args).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+    fs::write(&helper, sort).unwrap();
+    let mut through_api = args;
+    through_api[6] = "ordered=api.tes";
+    let source = cli(root, &[through_api.as_slice(), &["--source"]].concat()).unwrap();
+    assert!(source.contains("xs → ordered → first"), "{source}");
+    let e = cli(root, &[args.as_slice(), &["--write"]].concat()).unwrap_err();
+    assert!(e.contains("self-contained"), "{e}");
+    assert_eq!(fs::read_to_string(root.join("goal.tes")).unwrap(), goal);
+}
+
+#[test]
 fn scoped_operands_are_resolved_before_backend_selection() {
     use tessera::modules::ContractBinding::*;
     let tmp = tempfile::tempdir().unwrap();

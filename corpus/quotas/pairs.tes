@@ -1,6 +1,8 @@
-requires input positive-count ≥ 2
-requires input distinct-count ≥ 2
-pairs(xs) ←
-  ⟨ all: xs → sort → take 2
-    gains: xs → positive → sort → take 2
-    unique: xs → frequencies → keysByCount(desc) → sort → take 2 ⟩
+pub pairs(xs)
+  spec
+    requires xs positive-count ≥ 2
+    requires xs distinct-count ≥ 2
+  ←
+    ⟨ all: xs → sort → take 2
+      gains: xs → positive → sort → take 2
+      unique: xs → frequencies → keysByCount(desc) → sort → take 2 ⟩

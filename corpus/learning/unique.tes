@@ -1,2 +1,4 @@
-requires input distinct-count ≥ 3
-unique(xs) ← xs → frequencies → keysByCount(desc) → sort → take 3
+pub unique(xs)
+  spec
+    requires xs distinct-count ≥ 3
+  ← xs → frequencies → keysByCount(desc) → sort → take 3

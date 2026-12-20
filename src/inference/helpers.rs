@@ -104,10 +104,16 @@ impl Graph {
     }
 
     pub(crate) fn validate_component(&self) -> Result<(), String> {
+        self.validate_promises(true)
+    }
+
+    // Corpus programs can have checked failures after a reusable prefix
+    // (e.g. an overflowing product). Each extracted helper must still be total.
+    pub(crate) fn validate_promises(&self, require_total: bool) -> Result<(), String> {
         let mut state = State::new();
         state.assume(self)?;
         state.propagate(self)?;
-        if let Some(guard) = state.guards.first() {
+        if require_total && let Some(guard) = state.guards.first() {
             return Err(format!("unresolved condition: {guard}"));
         }
         if let Some(c) = self

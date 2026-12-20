@@ -298,10 +298,23 @@ fn discover(dir: &str) -> Result<(usize, tessera::Discovery), String> {
     if paths.is_empty() {
         return Err(format!("{dir}: no .tes programs found"));
     }
-    let graphs = paths
-        .iter()
-        .map(|p| load(p.to_str().ok_or("expected UTF-8 program path")?))
-        .collect::<Result<Vec<_>, String>>()?;
+    let mut graphs = std::collections::BTreeMap::new();
+    for path in paths {
+        let project = tessera::modules::Project::interface(&path)?;
+        for target in project.public_definitions() {
+            if project.definition(&target).is_some_and(|d| d.is_hole())
+                || graphs.contains_key(&target)
+            {
+                continue;
+            }
+            let graph = project.learning_graph(&target)?;
+            graphs.insert(target, graph);
+        }
+    }
+    let graphs: Vec<_> = graphs.into_values().collect();
+    if graphs.is_empty() {
+        return Err(format!("{dir}: no implemented public definitions"));
+    }
     Ok((
         graphs.len(),
         tessera::learn(&graphs).map_err(|e| format!("{dir}: {e}"))?,
@@ -473,9 +486,41 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
         Some(dir) => discover(dir)?.1.library()?,
         None => tessera::Library::default(),
     };
+    let mut stages = vec![];
     for (name, file) in imports {
+        let path = std::path::Path::new(file);
+        if path.extension().is_some_and(|ext| ext == "template") {
+            let source = read_text(file)?;
+            if !source.contains("(k, xs)") {
+                return Err(format!("{file}: expected a learned template"));
+            }
+            stages.push((
+                path.canonicalize().map_err(|e| format!("{file}: {e}"))?,
+                name,
+                file,
+                source,
+            ));
+            continue;
+        }
+        let project = tessera::modules::Project::interface(path)?;
+        let exports = project.public_definitions();
+        if exports.len() != 1 {
+            return Err(format!(
+                "{file}: --use requires exactly one public definition; found {}",
+                exports.len()
+            ));
+        }
+        let target = exports.into_iter().next().unwrap();
+        let def = project
+            .definition(&target)
+            .ok_or("missing exported helper")?;
+        let linked = project.link_definition(&target.module, def)?;
+        stages.push((target.module, name, file, linked.source));
+    }
+    stages.sort();
+    for (_, name, file, source) in stages {
         library
-            .add(name, &read_text(file)?)
+            .add(name, &source)
             .map_err(|e| format!("{name} ({file}): {e}"))?;
     }
     let snapshot = if write {

@@ -1,2 +1,4 @@
-requires input positive-count ≥ 3
-shortlist(xs) ← xs → positive → sort → take 3
+pub shortlist(xs)
+  spec
+    requires xs positive-count ≥ 3
+  ← xs → positive → sort → take 3

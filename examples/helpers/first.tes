@@ -1,0 +1,8 @@
+pub firstThree(xs)
+  spec
+    requires length xs ≥ 3
+    requires nondecreasing xs
+    ensures length result = 3
+    ensures smallestOf(result, xs)
+    ensures nondecreasing result
+  ← xs → take 3

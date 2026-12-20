@@ -1,6 +1,8 @@
-requires input positive-count ≥ 3
-requires input distinct-count ≥ 3
-triples(xs) ←
-  ⟨ all: xs → sort → take 3
-    gains: xs → positive → sort → take 3
-    unique: xs → frequencies → keysByCount(desc) → sort → take 3 ⟩
+pub triples(xs)
+  spec
+    requires xs positive-count ≥ 3
+    requires xs distinct-count ≥ 3
+  ←
+    ⟨ all: xs → sort → take 3
+      gains: xs → positive → sort → take 3
+      unique: xs → frequencies → keysByCount(desc) → sort → take 3 ⟩

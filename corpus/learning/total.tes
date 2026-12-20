@@ -1,2 +1,4 @@
-requires input length ≥ 3
-total(xs) ← xs → sort → take 3 → sum
+pub total(xs)
+  spec
+    requires length xs ≥ 3
+  ← xs → sort → take 3 → sum

@@ -52,6 +52,28 @@ impl Linked {
 }
 
 impl Project {
+    /// Re-exports keep their defining module and declaration identity.
+    pub fn public_definitions(&self) -> BTreeSet<Target> {
+        self.files[&self.workspace.entry]
+            .bindings
+            .values()
+            .filter(|b| b.public && b.target.definition.is_some())
+            .map(|b| b.target.clone())
+            .collect()
+    }
+
+    pub fn learning_graph(&self, target: &Target) -> Result<crate::Graph, String> {
+        let def = self
+            .definition(target)
+            .ok_or("missing learning definition")?;
+        let linked = self.link_definition(&target.module, def)?;
+        let graph = crate::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+        graph
+            .validate_promises(false)
+            .map_err(|e| format!("{}:{}: {e}", target.module.display(), def.name.text))?;
+        Ok(graph)
+    }
+
     pub fn definition(&self, target: &Target) -> Option<&Definition> {
         let name = target.definition.as_ref()?;
         self.files
