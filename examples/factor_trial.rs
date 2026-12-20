@@ -4,6 +4,45 @@ use std::{
 };
 use tessera::indexed::{Factor, LawBook, Program};
 
+fn mixed(extra: &[usize]) -> Result<Vec<Factor>, String> {
+    let mut shapes = Vec::new();
+    for text in [
+        include_str!("../performance/factors/a.json"),
+        include_str!("../performance/factors/b.json"),
+        include_str!("../performance/laws/book.json"),
+        include_str!("../performance/composition/book-b.json"),
+    ] {
+        let (_, entries): (u32, Vec<serde_json::Value>) = serde_json::from_str(text).unwrap();
+        shapes.extend(entries);
+    }
+    shapes.sort_by_key(|s| s.to_string());
+    let mut book = LawBook::load(&serde_json::to_string(&(1, shapes)).unwrap())?;
+    for &case in extra {
+        let source = include_str!("../performance/factors/first.txt")
+            .lines()
+            .nth(case - 1)
+            .unwrap();
+        let p = Program::parse(source)?;
+        let fit = Factor::unit()
+            .discover(6, 18, |xs| p.reference(xs).map(|v| v[0]))?
+            .fit
+            .unwrap();
+        assert!(book.learn(&fit.law, &p)?);
+    }
+    assert!(book.common_factor().is_none());
+    let start = Instant::now();
+    let groups = book.factor_families();
+    eprintln!("extra {extra:?}, {} ns", start.elapsed().as_nanos());
+    for g in &groups {
+        eprintln!("  {:?} entries {:?}", g.factor.coefficients(), g.members);
+    }
+    Ok(groups
+        .into_iter()
+        .map(|g| g.factor)
+        .filter(|f| f.coefficients().len() <= 7)
+        .collect())
+}
+
 fn main() -> Result<(), String> {
     let args = env::args().collect::<Vec<_>>();
     let out = Path::new(&args[2]);
@@ -17,12 +56,32 @@ fn main() -> Result<(), String> {
     );
     eprintln!("A {:?} B {:?}", fa.coefficients(), fb.coefficients());
     let (pa, pb) = (a.pairs(), b.pairs());
+    let groups = args.get(3).is_some_and(|s| s == "groups");
+    let mut arms: BTreeMap<&str, Vec<&Factor>> = BTreeMap::new();
+    let (base, control, added);
+    if groups {
+        base = mixed(&[])?;
+        control = mixed(&[1, 7])?;
+        added = mixed(&[13, 14])?;
+        arms.insert("base", base.iter().collect());
+        arms.insert("control", control.iter().collect());
+        arms.insert("added", added.iter().collect());
+        arms.insert("first", added.iter().take(1).collect());
+        arms.insert("fallback", added.iter().chain([&unit]).collect());
+    }
+    let names = if groups {
+        &[
+            "AB", "unit", "base", "control", "added", "first", "fallback",
+        ]
+    } else {
+        &["pairA", "pairB", "unit", "A", "B", "AB", "BA"]
+    };
     println!("case\tarm\tbudget\tobservations\tsearch_ns\tstatus\tlean_ms\tformula");
     for (id, line) in fs::read_to_string(&args[1]).unwrap().lines().enumerate() {
         let p = Program::parse(line)?;
         let mut seen = BTreeMap::new();
         for budget in [11, 16, 24] {
-            for arm in ["pairA", "pairB", "unit", "A", "B", "AB", "BA"] {
+            for &arm in names {
                 let run = || {
                     if arm.starts_with("pair") {
                         let index = if arm == "pairA" { &pa } else { &pb };
@@ -34,7 +93,8 @@ fn main() -> Result<(), String> {
                         "A" => &[&fa],
                         "B" => &[&fb],
                         "AB" => &[&fa, &fb],
-                        _ => &[&fb, &fa],
+                        "BA" => &[&fb, &fa],
+                        _ => arms[arm].as_slice(),
                     };
                     let r = Factor::discover_any(factors, 6, budget, |xs| {
                         p.reference(xs).map(|v| v[0])
