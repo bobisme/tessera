@@ -2070,3 +2070,7 @@
 1797725626224769	tessera-i5b	itc:AQ		item.update	bn-19qv	{"field":"urgency","value":"default"}	blake3:N7QqnT7lTS7lWfDPpk_jda_gjOx3hnugsrLeuRZnRCI
 1797725626226193	tessera-i5b	itc:AQ		item.update	bn-2jke	{"field":"urgency","value":"default"}	blake3:KLbmUGEp_k8D7Ugoahq9j9ZBZwxa5sTfDruHy4mFoOk
 1797725626227519	tessera-i5b	itc:AQ		item.update	bn-1rnz	{"field":"urgency","value":"default"}	blake3:Rlp8pajy7-XCYzMSSbvyFlpK0LP15YgFITY0ZIB2IUQ
+1797725663751874	tessera-dni	itc:AQ		item.create	bn-1lh8	{"kind":"task","title":"Infer overlapping factor families in a mixed book and measure label-free reuse on fresh targets"}	blake3:mkPEb-E8Uv2Z_ME7iApKfsW-50CcM1LuLUPAHBjwffc
+1797725676231907	tessera-dni	itc:AQ		item.move	bn-1lh8	{"state":"doing"}	blake3:UU-32aaHi-0K1wdIZm2449qnEbVVKpPyYokJr0Hkb3c
+1797725676238987	tessera-dni	itc:AQ		item.assign	bn-1lh8	{"action":"assign","agent":"tessera-dni"}	blake3:_pr9XHyGNUFio3Y6dAAvaznJZoXIib1diHDfiqCCjew
+1797725961806875	tessera-dni	itc:AQ		item.move	bn-1lh8	{"reason":"Unlabelled pooled laws matched hand groups on 12/24; adding two relevant mixed laws solved 18/24 at 16, equal-size control 12/24. Fallback 24/24 at 24, with higher miss time. All 42 Lean checks passed.","state":"done"}	blake3:nYacFlEmQR1ahPip_D8npYOH8VEIP0_qOmXGZwE7lAs

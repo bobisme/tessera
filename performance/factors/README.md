@@ -1,5 +1,7 @@
 # Learning a common factor from expanded formulas
 
+Follow-up: [finding overlapping families](../groups/README.md) removes the need to group the training examples by hand.
+
 Tessera recovered `(x−y)²` and `x²+3xy+y²` from two small collections of verified moment formulas. Trying both learned factors in either order solved **12 of 12** generated mixed-degree problems from those families within 13 observations. Neither learned factor worked on the six problems from a third family. A general polynomial fit recovered all 18 with 18 observations each.
 
 ## What the learner saw
