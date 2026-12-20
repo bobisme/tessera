@@ -500,15 +500,14 @@ mod tests {
             let src = std::fs::read_to_string(&path).unwrap();
             let once = format(&src).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             if crate::modules::has_interface(&src) {
-                let header = |text: &str| {
-                    crate::modules::parse(&path, text)
-                        .unwrap()
-                        .select_spec(None, false)
-                        .unwrap()
-                        .header()
-                        .unwrap()
-                };
-                assert_eq!(header(&src), header(&once), "{}", path.display());
+                let module = crate::modules::parse(&path, &src).unwrap();
+                if module.definitions.iter().any(|def| def.spec.is_some()) {
+                    let formatted = crate::modules::parse(&path, &once).unwrap();
+                    let header = |module: &crate::modules::Module| {
+                        module.select_spec(None, false).unwrap().header().unwrap()
+                    };
+                    assert_eq!(header(&module), header(&formatted), "{}", path.display());
+                }
             }
             assert_eq!(
                 format(&once).unwrap(),

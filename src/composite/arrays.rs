@@ -27,6 +27,7 @@ pub(crate) enum ArrayOp {
     Binary(&'static str, usize),
     Unary(&'static str),
     Sum,
+    Length,
 }
 use ArrayOp::*;
 struct Input {
@@ -61,6 +62,7 @@ impl Step {
             }
             Attention(k, v) => Rule::Attention(*k, *v),
             Sum => Rule::Sum,
+            Length => Rule::Constant,
             Transpose => unreachable!(),
         }
     }
@@ -319,6 +321,12 @@ fn infer(op: &mut ArrayOp, a: &Shape, slots: &[Shape], inputs: &[Input]) -> Resu
         Binary(_, b) => d = broadcast(a, &slots[*b])?,
         Unary(_) => (),
         Sum => d.clear(),
+        Length => {
+            if rank != 1 {
+                return Err("length requires a vector".into());
+            }
+            d.clear();
+        }
         Flatten => {
             d = vec![if let Ok(nums) = a
                 .iter()
@@ -436,6 +444,7 @@ impl Plan {
             let mut op = match node.op {
                 Op::Stage(Stage::Array(i)) => ops[i].clone(),
                 Op::Sum => Sum,
+                Op::Length => Length,
                 Op::Binary(crate::Binary::Add, b) => Binary("+", b),
                 Op::Binary(crate::Binary::Sub, b) => Binary("-", b),
                 Op::Binary(crate::Binary::Mul, b) => Binary("*", b),
@@ -769,6 +778,7 @@ impl Plan {
                 Binary(op, b) => x.binary(&slots[*b], op),
                 Unary(op) => x.unary(op),
                 Sum => x.sum(),
+                Length => x.length(),
                 Flatten => x.reshape(vec![x.data.len()]),
                 Reshape(d) => x.reshape_named(&refs(d), &env),
                 Transpose => unreachable!(),
@@ -864,6 +874,7 @@ impl Plan {
                 Binary(op, b) => format!("binary(&v{b},{op:?})"),
                 Unary(op) => format!("unary({op:?})"),
                 Sum => "sum()".into(),
+                Length => "length()".into(),
                 Flatten => format!("reshape(vec![{x}.data.len()])"),
                 Reshape(d) => format!("reshape_named(&{d:?},&env)"),
                 Transpose => unreachable!(),

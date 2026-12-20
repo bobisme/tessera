@@ -1,5 +1,5 @@
-## Sum the elements with the same checked arithmetic as the prelude reduction.
+## Sum in logical order with the prelude's checked arithmetic; an empty input sums to zero in the input element type.
 pub total(xs) ← xs → sum
 
-## Count the elements in the input vector.
+## Count the elements in a vector: Int in the integer-vector frontend, or the element type in rank-aware code.
 pub size(xs) ← xs → length

@@ -288,6 +288,168 @@ fn edition_prelude_and_embedded_std_resolve_offline() {
 }
 
 #[test]
+fn standard_statistics_share_reductions_and_keep_cpu_precision() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let program = include_str!("../examples/std-stats.tes");
+    fs::write(root.join("stats.tes"), program).unwrap();
+    fs::write(root.join("stats32.tes"), program.replace("F64", "F32")).unwrap();
+    fs::write(root.join("input"), "1 2 3 4 5").unwrap();
+    for (file, ty, root_two) in [
+        ("stats.tes", "Real", "1.4142135623730951"),
+        ("stats32.tes", "F32", "1.4142135"),
+    ] {
+        let report = format!("⟨sum: 15, count: 5, mean: 3, variance: 2, stddev: {root_two}⟩");
+        assert_eq!(cli(root, &["run", file, "input"]).unwrap().trim(), report);
+        let plan = cli(root, &["plan", file]).unwrap();
+        // One input sum, one count, one mean and one variance are used across
+        // the record fields and within the calls to variance and stddev.
+        assert_eq!(plan.matches("= Sum %").count(), 2, "{plan}");
+        assert_eq!(plan.matches("= Length %0").count(), 1, "{plan}");
+        for step in [
+            format!("%3 : {ty} = %1 / %2"),
+            format!("%4 : Vec {ty} n = %0 - %3"),
+            format!("%7 : {ty} = %6 / %2"),
+            format!("%8 : {ty} = Unary(\"sqrt\") %7"),
+        ] {
+            assert!(plan.contains(&step), "{plan}");
+        }
+        assert_eq!(plan.matches(" / ").count(), 2, "{plan}");
+        assert!(
+            cli(root, &["check", file, "--no-lean"])
+                .unwrap()
+                .contains("type checked")
+        );
+        let binary = format!("native-{file}");
+        cli(root, &["build", file, "--target", "cpu", "-o", &binary]).unwrap();
+        let native = |input: &str| {
+            std::process::Command::new(root.join(&binary))
+                .stdin(fs::File::open(root.join(input)).unwrap())
+                .output()
+                .unwrap()
+        };
+        let out = native("input");
+        assert!(out.status.success(), "{:?}", out.stderr);
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), report);
+        fs::write(root.join("empty"), "").unwrap();
+        let out = native("empty");
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("division by zero")
+        );
+        let gpu = cli(
+            root,
+            &["build", file, "--target", "cuda", "-o", "report-gpu"],
+        )
+        .unwrap_err();
+        assert!(gpu.contains("length requires --target cpu"), "{gpu}");
+    }
+
+    fs::write(root.join("rounding"), "16777216 1 -16777216").unwrap();
+    let double = cli(root, &["run", "stats.tes", "rounding"]).unwrap();
+    let single = cli(root, &["run", "stats32.tes", "rounding"]).unwrap();
+    assert!(
+        double.contains("sum: 1, count: 3, mean: 0.3333333333333333"),
+        "{double}"
+    );
+    assert!(single.contains("sum: 0, count: 3, mean: 0"), "{single}");
+}
+
+#[test]
+fn standard_statistics_check_empty_and_integer_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("empty"), "").unwrap();
+    fs::write(root.join("singleton"), "-3.5").unwrap();
+    for (function, result) in [("mean", "-3.5"), ("variance", "0"), ("stddev", "0")] {
+        fs::write(
+            root.join("one.tes"),
+            format!("use std.stats ({function})\nmain(xs) : Vec F64 n → F64 ← {function} xs"),
+        )
+        .unwrap();
+        let err = cli(root, &["run", "one.tes", "empty"]).unwrap_err();
+        assert!(
+            err.contains("stats.tes") && err.contains("division by zero"),
+            "{err}"
+        );
+        assert_eq!(
+            cli(root, &["run", "one.tes", "singleton"]).unwrap().trim(),
+            format!("⟨result: {result}⟩")
+        );
+    }
+
+    fs::write(
+        root.join("int.tes"),
+        "use std.stats (mean, variance)\nmain(xs) ← ⟨mean: mean xs ∥ variance: variance xs⟩",
+    )
+    .unwrap();
+    fs::write(root.join("integers"), "1 2").unwrap();
+    assert_eq!(
+        cli(root, &["run", "int.tes", "integers"]).unwrap().trim(),
+        "⟨mean: 1.5, variance: 0.25⟩"
+    );
+    fs::write(root.join("overflow"), "9223372036854775807 1").unwrap();
+    let err = cli(root, &["run", "int.tes", "overflow"]).unwrap_err();
+    assert!(err.contains("sum overflow"), "{err}");
+    let err = cli(root, &["run", "int.tes", "empty"]).unwrap_err();
+    assert!(err.contains("division by zero"), "{err}");
+
+    fs::write(
+        root.join("reductions.tes"),
+        "use std.array as a\nmain(xs) : Vec F32 n → ⟨sum: F32 ∥ count: F32⟩ ← ⟨sum: a.sum xs ∥ count: a.length xs⟩",
+    )
+    .unwrap();
+    assert_eq!(
+        cli(root, &["run", "reductions.tes", "empty"])
+            .unwrap()
+            .trim(),
+        "⟨sum: 0, count: 0⟩"
+    );
+    fs::write(
+        root.join("roots.tes"),
+        "use std.math (sqrt as root)\nmain(xs) : Vec F32 n → Vec F32 n ← root xs",
+    )
+    .unwrap();
+    fs::write(root.join("squares"), "4 9").unwrap();
+    assert_eq!(
+        cli(root, &["run", "roots.tes", "squares"]).unwrap().trim(),
+        "⟨result: [2, 3]⟩"
+    );
+    let err = cli(root, &["run", "roots.tes", "singleton"]).unwrap_err();
+    assert!(err.contains("sqrt overflow or invalid argument"), "{err}");
+
+    fs::write(
+        root.join("api.tes"),
+        "pub use std.stats (mean, variance, stddev)\npub use std.math (sqrt as root, square)",
+    )
+    .unwrap();
+    let report = cli(root, &["exports", "api.tes", "--json"]).unwrap();
+    let exports: Vec<serde_json::Value> = serde_json::from_str(&report).unwrap();
+    for (name, source) in [
+        ("mean", "stats.tes"),
+        ("variance", "stats.tes"),
+        ("stddev", "stats.tes"),
+        ("root", "math/numeric.tes"),
+        ("square", "math/numeric.tes"),
+    ] {
+        let export = exports.iter().find(|row| row["name"] == name).unwrap();
+        let origin = format!("tessera-std:/{}/1/{source}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(export["origin"]["module"], origin);
+        if name != "square" {
+            assert!(
+                export["docs"].as_array().unwrap().iter().any(|d| {
+                    let text = d["text"].as_str().unwrap();
+                    text.contains("F32") && text.contains("F64")
+                }),
+                "{export}"
+            );
+        }
+    }
+}
+
+#[test]
 fn std_roots_and_conflicting_import_bindings_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let pkg = package(dir.path(), "app", "");

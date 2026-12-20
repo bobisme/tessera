@@ -104,6 +104,8 @@ enum Op {
 impl Op {
     fn output(&self, actual: Ty, graph: &Graph) -> Result<Ty, String> {
         let (expected, result) = match self {
+            // Rank-aware numeric types and shapes are validated by the array plan.
+            Self::Stage(composite::stages::Stage::Array(_)) => return Ok(Ty::Vector),
             Self::Stage(_) => (Ty::Vector, Ty::Vector),
             Self::Indexed(_) => (Ty::Vector, Ty::Int),
             Self::Frequencies => (Ty::Vector, Ty::Counts),

@@ -1,0 +1,7 @@
+## Square a number or each element of an array in its input type.
+## Checked integer overflow and nonfinite floating-point results fail.
+pub square(x) ← x²
+
+## Square root of a nonnegative floating-point scalar or each array element.
+## Preserves F32 or Real (F64) precision; negative arguments fail.
+pub root(x) ← x → sqrt

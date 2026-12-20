@@ -1,0 +1,5 @@
+use std.array as array
+use std.stats (mean, variance, stddev)
+
+main(xs) : Vec F64 n → ⟨sum: F64 ∥ count: F64 ∥ mean: F64 ∥ variance: F64 ∥ stddev: F64⟩ ←
+  ⟨sum: array.sum xs ∥ count: array.length xs ∥ mean: mean xs ∥ variance: variance xs ∥ stddev: stddev xs⟩

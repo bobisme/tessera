@@ -847,8 +847,13 @@ pub(crate) fn body_references(
         .iter()
         .flat_map(|part| lex(&part.text, part.line, part.start))
         .collect();
-    for t in signature.iter().flatten() {
-        if lower(t) && !builtin(t.text) && !params.contains_key(t.text) {
+    let mut signature = signature.iter().flatten().peekable();
+    while let Some(t) = signature.next() {
+        if lower(t)
+            && !builtin(t.text)
+            && !params.contains_key(t.text)
+            && !signature.peek().is_some_and(|next| next.text == ":")
+        {
             params.insert(t.text, locals.len());
             locals.push(Symbol {
                 name: t.text.into(),

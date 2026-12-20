@@ -77,7 +77,8 @@ at the shadowing declaration. A conflicting explicit import (including
 one introduced by `(*)`) must use a non-conflicting alias or be qualified.
 
 The toolchain embeds the standard library as Tessera source. Edition `1`
-starts with `std.array`'s `sum` and `length` wrappers:
+ships `std.array` (`sum`, `length`), `std.math` (`square`, `sqrt`) and
+`std.stats` (`mean`, `variance`, `stddev`):
 
 ```tessera
 use std.array (sum as total)
@@ -99,6 +100,25 @@ with a read-only content provider for the `tessera-std` scheme can load
 it with the request `tessera/stdSource`, parameters `{"uri":"…"}` and
 a source-string result.
 
+The executable wrappers require no host capabilities. The irreducible
+operations in these modules are:
+
+| Primitive | Inputs and result on CPU | Failure and target behavior |
+|---|---|---|
+| `sum` | Vector or rank-aware array → scalar of the element type, folded in logical order | Empty sum is zero; integer overflow or a nonfinite sum fails. GPU support depends on the whole graph. |
+| `length` | Vector → `Int` in the integer-vector frontend, or a scalar of the element type in the rank-aware frontend | Empty length is zero. The rank-aware size limit keeps the conversion exact even in `F32`. Rank-aware lowering is CPU-only. |
+| `sqrt` | Floating-point scalar or array → same shape and precision | Negative inputs fail. GPU support depends on the whole graph. |
+| Arithmetic | Numeric scalars and arrays; scalar broadcast for statistics | Checked `Int`, finite `Real` or `F32`. Integer-vector division returns `Real`; rank-aware floating-point division preserves precision. Division by zero fails. |
+
+These primitives are deterministic given their inputs and require no
+simulation provider; no native simulation suite runs them today. The
+standard statistics apply them directly: the mean divides by length,
+population variance reuses that mean and divides the sum of squared
+deviations by length, and standard deviation takes the square root.
+An empty vector fails in the mean, and an overflowing or nonfinite
+intermediate is an error. See [the CPU example](../../examples/std-stats.tes)
+for the floating-point entry signature.
+
 | Modules | Tessera responsibility | Host boundary |
 |---|---|---|
 | `array`, `math`, `stats`, `linalg`, `nn` | Compose pure functions, document shapes, failures and precision | Checked kernels, device dispatch and specialized math |
@@ -108,7 +128,7 @@ a source-string result.
 | `test`, `sim`, `observe` | Assertions, generators, models and typed queries | Test runner, event store and simulator |
 | `net`, `http`, `task` | Protocol and structured concurrency interfaces | Future transports and scheduler |
 
-Start with `stats` in Tessera and one file-to-text program. Expose each
+The next host-interface slice is one file-to-text program. Expose each
 runtime primitive with a typed signature, effects, supported targets and a
 simulation status. No hidden host calls inside apparently pure wrappers.
 Unsupported targets must identify the missing primitive before execution.

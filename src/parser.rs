@@ -590,6 +590,11 @@ impl<'a> Parser<'a> {
         if let Some(op) = primitive(name) {
             return self.graph.push(arg, op, line);
         }
+        if name == "sqrt" && self.arrays.is_none() && !self.defs.contains_key(name) {
+            return Err(format!(
+                "line {line}: sqrt requires an F32 or Real array entry signature"
+            ));
+        }
         if self.active.contains(&name) {
             return Err(format!("line {line}: recursive call to {name}"));
         }

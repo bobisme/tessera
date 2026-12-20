@@ -1,0 +1,1 @@
+pub use self.numeric (root as sqrt, square)

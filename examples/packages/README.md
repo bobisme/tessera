@@ -136,9 +136,39 @@ sources are available. Set `TESSERA_CACHE` to choose the cache directory.
 Only regular `.tes` files and manifests are materialized. There is no
 checkout, installation step or submodule initialization.
 
-## Remaining package work
+## Toolchain standard modules
 
-`std` is reserved for toolchain modules; this checkout does not supply
-them yet. Packages currently use explicit paths or Git URLs. Registry
-discovery and publishing are outside this workflow. For a historical
-checkout, keep its compiler, manifests and lockfile together.
+The edition 1 toolchain embeds `std.array`, `std.math` and `std.stats`.
+They work in standalone files and packages without a manifest dependency,
+lockfile entry or fetch. The local `stats` package above illustrates package
+mechanics; `std.stats` is available wherever Tessera is installed.
+
+```sh
+tessera run examples/std-stats.tes examples/stats.txt
+tessera inspect examples/std-stats.tes examples/stats.txt
+```
+
+The [program](../std-stats.tes) reports `⟨sum: 15, count: 5, mean: 3, variance: 2, stddev: 1.4142135623730951⟩`.
+The trace shares the input sum, count, mean and variance across the
+requested outputs. `variance` and `stddev` are population statistics:
+they divide by the number of elements, so both return zero on a singleton.
+All three statistics fail on empty input when the mean divides by zero.
+The variance uses two-pass squared deviations and can still fail if an
+intermediate result overflows.
+
+In the integer-vector frontend, `mean` and `variance` start with a checked
+`Int` sum, then return `Real` (F64). Use a `Vec Real n`, `Vec F64 n` or
+`Vec F32 n` entry signature for floating-point inputs and all three
+statistics, including `stddev`. The reductions, arithmetic and square
+root use the precision selected by that signature. The rank-aware
+`length` returns the count in the input element type, exactly within
+the array size limit. Floating-point statistics currently run on CPU.
+
+Use `use std.array (sum as total)` or `use std.math as math` and
+`math.sqrt`: selective imports that overlap a prelude name need an alias.
+`tessera modules examples/std-stats.tes --json` lists the embedded modules
+and their defining source URIs.
+
+Other packages currently use explicit paths or Git URLs. Registry discovery
+and publishing are outside this workflow. For a historical checkout, keep its
+compiler, manifests and lockfile together.

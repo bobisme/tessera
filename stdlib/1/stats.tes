@@ -1,0 +1,17 @@
+use super.array as array
+use super.math as math
+
+## Arithmetic mean of a nonempty vector.
+## An integer vector uses a checked Int sum and returns Real (F64).
+## A floating-point vector returns the caller's F32 or Real (F64).
+pub mean(xs) ← array.sum xs ÷ array.length xs
+
+## Population variance of a nonempty vector: sum of squared deviations divided by its length.
+## Returns Real (F64) for an integer vector, or preserves F32 or Real (F64) for floating-point inputs.
+pub variance(xs) ←
+  deviations ← xs - mean xs
+  array.sum (math.square deviations) ÷ array.length xs
+
+## Population standard deviation of a nonempty floating-point vector.
+## Preserves F32 or Real (F64) precision.
+pub stddev(xs) ← math.sqrt (variance xs)

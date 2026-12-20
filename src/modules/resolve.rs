@@ -199,7 +199,13 @@ impl Project {
 
     pub fn check_order(&self) -> Vec<(&PathBuf, &Resolved)> {
         let src = &self.workspace.packages[&self.workspace.root].source;
-        let mut files = self.files.iter().collect::<Vec<_>>();
+        // Embedded generic wrappers are checked at their use sites, where the
+        // caller chooses the numeric type. They have no standalone Int entry.
+        let mut files = self
+            .files
+            .iter()
+            .filter(|(_, resolved)| resolved.package_root != stdlib::root())
+            .collect::<Vec<_>>();
         files.sort_by_cached_key(|(path, _)| match path.strip_prefix(src) {
             Ok(relative) => (
                 false,

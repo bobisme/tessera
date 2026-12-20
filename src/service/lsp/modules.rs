@@ -216,7 +216,8 @@ impl Server {
                 .map(|s| s.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let ty = if signature.is_empty() {
+            let embedded = tessera::modules::std_source(&target.module).is_some();
+            let ty = if signature.is_empty() && !embedded {
                 project
                     .link_definition(&target.module, def)
                     .ok()

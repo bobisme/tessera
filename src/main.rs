@@ -784,7 +784,7 @@ fn build_native(args: &[String], only: Option<&str>) -> Result<String, String> {
         if profile.is_some() {
             return Err("--train supports only CPU builds".into());
         }
-        graph.gpu_rust(&target)?
+        graph.gpu_rust(&target).map_err(|e| linked.diagnostic(e))?
     } else if let Some(file) = profile {
         if graph.real_inputs() {
             return Err("training requires integer inputs".into());
@@ -994,14 +994,16 @@ fn execute() -> Result<String, String> {
                 rest.first().map_or("-", String::as_str),
                 dims,
                 cmd == "inspect",
-            );
+            )
+            .map_err(|e| linked.diagnostic(e));
         }
         let xs = read_input(rest.first().map_or("-", String::as_str))?;
         return if cmd == "inspect" {
             program.inspect_dims(&xs, dims)
         } else {
             program.run_dims(&xs, dims)
-        };
+        }
+        .map_err(|e| linked.diagnostic(e));
     }
     if let [cmd, path] = args.as_slice()
         && cmd == "type"
@@ -1101,7 +1103,7 @@ fn execute_source(
             ("plan", Some("--ptx-tree")) => mixed.ptx(true),
             ("plan", Some("--lean")) => tessera::composite::Program::algebra(&[mixed]),
             (cmd @ ("run" | "inspect"), _) if mixed.real_inputs() => {
-                real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect")
+                real_input(&mixed, arg.unwrap_or("-"), "", cmd == "inspect").map_err(&diagnostic)
             }
             ("run", _) => mixed
                 .run(&read_input(arg.unwrap_or("-"))?)

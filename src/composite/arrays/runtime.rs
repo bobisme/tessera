@@ -96,6 +96,7 @@ trait Element: Copy + Default + fmt::Display {
         unreachable!("Real operation on integer array")
     }
     const NAME: &'static str;
+    fn from_length(n: usize) -> Self;
     fn validate(xs: &[Self], range: Option<(i64, i64)>) -> ResultOf<()>;
     fn checked_add(self, b: Self) -> Option<Self>;
     fn checked_sub(self, b: Self) -> Option<Self>;
@@ -112,6 +113,9 @@ trait Element: Copy + Default + fmt::Display {
 }
 impl Element for i64 {
     const NAME: &'static str = "Int";
+    fn from_length(n: usize) -> Self {
+        n as i64
+    }
     fn validate(xs: &[Self], range: Option<(i64, i64)>) -> ResultOf<()> {
         if let Some((l, h)) = range
             && xs.iter().any(|x| !(l..=h).contains(x))
@@ -211,6 +215,9 @@ impl<T: Element> Tensor<T> {
 }
 impl Element for f32 {
     const NAME: &'static str = "F32";
+    fn from_length(n: usize) -> Self {
+        n as f32
+    }
     fn from_real(x: f64) -> Self {
         x as f32
     }
@@ -275,6 +282,9 @@ impl Element for f64 {
         self
     }
     const NAME: &'static str = "Real";
+    fn from_length(n: usize) -> Self {
+        n as f64
+    }
     fn validate(xs: &[Self], _: Option<(i64, i64)>) -> ResultOf<()> {
         if xs.iter().all(|x| x.is_finite()) {
             Ok(())
@@ -493,6 +503,11 @@ impl<T: Element> Tensor<T> {
             Self::new(out.shape.clone(), out.values().collect())
         }
     }
+    fn length(&self) -> ResultOf<Self> {
+        // The element limit keeps all vector lengths exact even in F32.
+        Self::new(vec![], vec![T::from_length(self.shape[0])])
+    }
+
     fn unary(&self, op: &str) -> ResultOf<Self> {
         let vals = self.values().map(|v| match op {
             "exp" => finite(v.real().exp()).map(T::from_real),

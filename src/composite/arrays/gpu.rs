@@ -84,6 +84,9 @@ fn unsupported(line: usize) -> String {
 }
 impl Plan {
     fn gpu_kernel(&self, tree: bool) -> ResultOf<Kernel> {
+        if let Some(step) = self.steps.iter().find(|s| matches!(s.op, Length)) {
+            return Err(format!("line {}: length requires --target cpu", step.line));
+        }
         if !self.inputs[0].real {
             return Err("GPU requires F32 or Real arrays".into());
         }
