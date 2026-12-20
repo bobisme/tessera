@@ -1,6 +1,177 @@
 //! Translate scoped declarations to the vector checker's predicate vocabulary.
 //! Unsupported forms must stop lowering before any guarantees can be lost.
-use super::{Definition, Module};
+use super::{Definition, Fragment, Module};
+use std::collections::BTreeMap;
+
+#[derive(Debug, serde::Serialize)]
+pub struct ContractReference {
+    pub site: Fragment,
+    pub binding: ContractBinding,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContractBinding {
+    Parameter(usize),
+    Dimension,
+    Result,
+    Field,
+}
+
+impl Definition {
+    /// Resolve declaration-local operands before asking a particular backend
+    /// to interpret the predicate. Predicate operators have no value binding.
+    pub fn contract_references(&self) -> Result<Vec<ContractReference>, String> {
+        let mut names = BTreeMap::new();
+        let mut fields = std::collections::BTreeSet::new();
+        let mut refs = vec![];
+        if self.spec.is_none() {
+            return Ok(refs);
+        }
+        for (i, p) in self.parameters.iter().flatten().enumerate() {
+            if p.text == "result" {
+                return Err("parameter collides with contract result".into());
+            }
+            names.insert(p.text.as_str(), ContractBinding::Parameter(i));
+        }
+        if self.parameters.is_none() {
+            names.insert("input", ContractBinding::Parameter(0));
+        }
+        let mut output = false;
+        for part in &self.signature {
+            let tokens = crate::source::scan(&part.text).tokens;
+            for (i, t) in tokens.iter().enumerate() {
+                let name = &part.text[t.span.clone()];
+                if name == "→" {
+                    output = true;
+                    continue;
+                }
+                if t.kind != crate::source::Kind::Name {
+                    continue;
+                }
+                if tokens
+                    .get(i + 1)
+                    .is_some_and(|n| &part.text[n.span.clone()] == ":")
+                {
+                    if output {
+                        fields.insert(name);
+                    }
+                    continue;
+                }
+                if !name.starts_with(char::is_lowercase) {
+                    continue;
+                }
+                if output {
+                    if !matches!(names.get(name), Some(ContractBinding::Dimension)) {
+                        return Err(format!(
+                            "line {}: unbound output dimension '{name}'",
+                            part.line + 1
+                        ));
+                    }
+                } else if name == "result"
+                    || matches!(names.get(name), Some(ContractBinding::Parameter(_)))
+                {
+                    return Err(format!(
+                        "line {}: dimension '{name}' collides with a parameter or result",
+                        part.line + 1
+                    ));
+                } else {
+                    names.insert(name, ContractBinding::Dimension);
+                }
+            }
+        }
+        for clause in &self.clauses {
+            let tokens = crate::source::scan(&clause.text).tokens;
+            let word = |i: usize| tokens.get(i).map(|t| &clause.text[t.span.clone()]);
+            let post = word(0) == Some("ensures");
+            // A hyphenated predicate is one operator between operands.
+            // Do not swallow names next to subtraction (e.g. `n - typo`).
+            let op = clause.text.split_whitespace().nth(2).filter(|s| {
+                matches!(
+                    *s,
+                    "positive-count"
+                        | "distinct-count"
+                        | "frequency-nonincreasing"
+                        | "frequency-nondecreasing"
+                        | "ties-by-first-occurrence"
+                        | "smallest-of"
+                        | "largest-of"
+                        | "permutation-of"
+                        | "submultiset-of"
+                        | "most-frequent-of"
+                        | "least-frequent-of"
+                        | "sum-of"
+                        | "count-of"
+                        | "sum-of-squares-of"
+                        | "product-of"
+                        | "mean-of"
+                        | "population-variance-of"
+                )
+            });
+            let op_range = op.and_then(|s| {
+                let start = clause.text.find(s)?;
+                Some(start..start + s.len())
+            });
+            for (i, t) in tokens.iter().enumerate().skip(1) {
+                if t.kind != crate::source::Kind::Name {
+                    continue;
+                }
+                if op_range.as_ref().is_some_and(|r| r.contains(&t.column)) {
+                    continue;
+                }
+                let text = word(i).unwrap();
+                let binding = if word(i - 1) == Some(".") {
+                    if i < 2
+                        || word(i - 2) != Some("result")
+                        || !post
+                        || (!self.signature.is_empty() && !fields.contains(text))
+                    {
+                        return Err(format!(
+                            "line {}: unknown result field '{text}'",
+                            clause.line + 1
+                        ));
+                    }
+                    ContractBinding::Field
+                } else if post && text == "result" {
+                    ContractBinding::Result
+                } else if let Some(binding) = names.get(text) {
+                    binding.clone()
+                } else if matches!(
+                    text,
+                    "length"
+                        | "positive"
+                        | "nonnegative"
+                        | "nonempty"
+                        | "nondecreasing"
+                        | "nonincreasing"
+                        | "distinct"
+                        | "smallestOf"
+                        | "largestOf"
+                        | "permutationOf"
+                        | "submultisetOf"
+                ) || (i == 1 && text != "result" && word(i + 1) == Some("("))
+                {
+                    continue;
+                } else {
+                    return Err(format!(
+                        "line {}: out-of-scope contract name '{text}'",
+                        clause.line + 1
+                    ));
+                };
+                refs.push(ContractReference {
+                    site: Fragment {
+                        text: text.into(),
+                        line: clause.line,
+                        start: clause.start + t.column,
+                        end: clause.start + t.column + text.len(),
+                    },
+                    binding,
+                });
+            }
+        }
+        Ok(refs)
+    }
+}
 
 impl Module {
     pub fn select_spec(&self, only: Option<&str>, synthesis: bool) -> Result<&Definition, String> {
@@ -91,6 +262,7 @@ impl Definition {
         Ok(())
     }
     pub fn header(&self) -> Result<String, String> {
+        self.contract_references()?;
         self.predicates(None).map(|lines| lines.join("\n"))
     }
 

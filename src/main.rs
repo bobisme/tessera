@@ -59,10 +59,15 @@ fn check_sources(
                 source == &project.workspace.entry && entry.is_some_and(|d| d.name == def.name);
             if def.is_hole() {
                 if def.spec.is_some() {
-                    let header = def.header().map_err(|e| format!("{label}: {e}"))?;
-                    let verdict =
-                        tessera::specification(&header).map_err(|e| format!("{label}: {e}"))?;
-                    println!("{label}: specification {verdict:?}; implementation missing");
+                    match def
+                        .header()
+                        .and_then(|header| tessera::specification(&header))
+                    {
+                        Ok(verdict) => {
+                            println!("{label}: specification {verdict:?}; implementation missing")
+                        }
+                        Err(e) => incomplete.push(format!("{label}: unchecked specification: {e}")),
+                    }
                 }
                 incomplete.push(format!("{label}: unresolved hole"));
                 continue;

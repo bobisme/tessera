@@ -22,6 +22,7 @@ pub struct Binding {
 
 #[derive(Debug, Serialize)]
 pub struct Resolved {
+    pub contracts: BTreeMap<String, Vec<super::ContractReference>>,
     pub module: Module,
     pub bindings: BTreeMap<String, Binding>,
     pub references: BTreeMap<String, Vec<Reference>>,
@@ -230,6 +231,7 @@ impl Project {
         };
         let module = parse(file, &text)?;
         let mut resolved = Resolved {
+            contracts: BTreeMap::new(),
             module,
             bindings: BTreeMap::new(),
             references: BTreeMap::new(),
@@ -254,6 +256,12 @@ impl Project {
             }
         }
         for def in &resolved.module.definitions {
+            let refs = def
+                .contract_references()
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+            if !refs.is_empty() {
+                resolved.contracts.insert(def.name.text.clone(), refs);
+            }
             let mut refs = vec![];
             for path in crate::names::body_references(def) {
                 let mut site = path[0].clone();

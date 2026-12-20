@@ -240,6 +240,53 @@ fn explicit_entries_and_standalone_main() {
 const SMALLEST: &str = "pub smallest(items)\n  spec\n    requires length items ≥ 3\n    ensures length result = 3\n    ensures nondecreasing result\n    ensures smallestOf(result, items)\n  ← ";
 
 #[test]
+fn scoped_operands_are_resolved_before_backend_selection() {
+    use tessera::modules::ContractBinding::*;
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("pairs.tes");
+    let src = "pub pair(α, β) : Vec Int m × Vec Int n → ⟨left: Vec Int m ∥ right: Vec Int n⟩\n  spec\n    requires m ≥ n\n    ensures same(result.right, β, α)\n  ← ?\nmain(x) ← pair(x, x)";
+    fs::write(&file, src).unwrap();
+    let project = Project::load(&file).unwrap();
+    let refs = &project.files[&project.workspace.entry].contracts["pair"];
+    assert!(matches!(
+        refs.iter()
+            .map(|r| &r.binding)
+            .collect::<Vec<_>>()
+            .as_slice(),
+        [
+            Dimension,
+            Dimension,
+            Result,
+            Field,
+            Parameter(1),
+            Parameter(0)
+        ]
+    ));
+    for r in refs {
+        assert_eq!(
+            &src.lines().nth(r.site.line).unwrap()[r.site.start..r.site.end],
+            r.site.text
+        );
+    }
+    let err = cli(tmp.path(), &["check", "pairs.tes", "--no-lean"]).unwrap_err();
+    assert!(
+        err.contains("unchecked specification") && err.contains("conditional on"),
+        "{err}"
+    );
+    for (from, to, why) in [
+        ("m ≥ n", "result ≥ n", "out-of-scope"),
+        ("m ≥ n", "m - missing ≥ n", "out-of-scope"),
+        ("result.right", "result.missing", "unknown result field"),
+        ("Int n⟩", "Int k⟩", "unbound output dimension"),
+        ("Int m ×", "Int β ×", "collides"),
+    ] {
+        fs::write(&file, src.replace(from, to)).unwrap();
+        let e = Project::load(&file).err().unwrap();
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+#[test]
 fn choose_contract_or_hole_and_check_scope() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
