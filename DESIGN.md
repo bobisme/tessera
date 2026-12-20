@@ -182,6 +182,13 @@ agree and their difference is zero. Choosing orders independently permits
 graph edits. This is analysis of possible completions; ordinary execution
 still rejects reachable holes.
 
+The current [`completions` command](GUIDE.md#compare-possible-completions-of-a-caller)
+checks scalar integer outputs on one concrete input. Each hypothetical
+return is bound to the resolved declaration and its argument value. This
+keeps inlined calls correlated even if their arguments occupy different
+graph slots. The analysis reports whether its search was exhaustive and
+assumes successful returns from the holes.
+
 **Proposed workflow:**
 
 ```sh

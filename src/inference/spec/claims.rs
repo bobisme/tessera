@@ -6,6 +6,7 @@ use serde_json::json;
 
 mod selection;
 pub use selection::SelectionSearch;
+pub(crate) use selection::candidates as result_candidates;
 pub(crate) use selection::determination_claims;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

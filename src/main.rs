@@ -716,6 +716,34 @@ fn synth(args: &[String]) -> Result<ExitCode, String> {
 
 const SPEC_USAGE: &str = "usage: tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]";
 
+fn completions(args: &[String]) -> Result<ExitCode, String> {
+    const USAGE: &str =
+        "usage: tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-";
+    if args == ["--help"] {
+        println!("{USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut args = args.to_vec();
+    let only = take_only(&mut args)?.ok_or(USAGE)?;
+    let [path, select, field, input_flag, input] = args.as_slice() else {
+        return Err(USAGE.into());
+    };
+    if select != "--select" || input_flag != "--input" || path == "-" && input == "-" {
+        return Err(USAGE.into());
+    }
+    let project = if path == "-" {
+        tessera::modules::Project::from_stdin(read_text(path)?)?
+    } else {
+        tessera::modules::Project::load(path)?
+    };
+    let report = project.analyze_completions(&only, field, &read_input(input)?)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
 fn spec_json(
     path: &str,
     only: Option<&str>,
@@ -1241,7 +1269,7 @@ fn execute(
         let linked = program_source(path, only.as_deref(), requested, json_failure)?;
         return tessera::types::describe(&linked.source).map_err(|e| linked.diagnostic(e).into());
     }
-    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
+    let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
         "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera (serve|lsp)"
     );
@@ -1659,6 +1687,7 @@ fn main() -> ExitCode {
         Some("learn") => learn(&env::args().skip(2).collect::<Vec<_>>()),
         Some("synth") => synth(&env::args().skip(2).collect::<Vec<_>>()),
         Some("spec") => spec(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("completions") => completions(&args[1..]),
         Some("fmt") => fmt(&env::args().skip(2).collect::<Vec<_>>()),
         Some("rename") => rename(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check") => {

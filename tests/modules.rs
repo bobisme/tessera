@@ -1336,6 +1336,132 @@ fn no_silent_execution_of_contracts_or_holes() {
 }
 
 #[test]
+fn completions_share_resolved_holes_across_aliases_and_graph_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let hole = include_str!("../examples/specs/tie_order.tes");
+    let original = include_str!("../examples/specs/tie-gap.tes");
+    let input = include_str!("../examples/specs/tie-gap.txt");
+    let source = root.join("app.tes");
+    fs::write(root.join("values"), input).unwrap();
+    fs::write(root.join("tie_order.tes"), hole).unwrap();
+    fs::write(root.join("fresh.tes"), hole).unwrap();
+    fs::write(
+        root.join("bridge.tes"),
+        "pub use tie_order (tieOrder as order)\n",
+    )
+    .unwrap();
+    let aliased = original
+        .replace("\n\nmost", "\nuse bridge as forwarded\n\nmost")
+        .replace("xs → tieOrder", "xs → forwarded.order");
+    let inlined = "use tie_order (tieOrder)\nuse bridge as forwarded\nmain(xs) ←\n  \
+                   first ← tieOrder(xs) → frequencies → keysByCount(desc) → take 3 → product\n  \
+                   second ← xs → reverse → reverse → forwarded.order → frequencies → keysByCount(asc) → take 3 → product\n  \
+                   first - second\n";
+    let analyze = || -> serde_json::Value {
+        let report = cli(
+            root,
+            &[
+                "completions",
+                "app.tes",
+                "--only",
+                "main",
+                "--select",
+                "result",
+                "--input",
+                "values",
+            ],
+        )
+        .unwrap();
+        serde_json::from_str(&report).unwrap()
+    };
+    for program in [
+        original,
+        &aliased,
+        inlined,
+        &tessera::format::format(inlined).unwrap(),
+    ] {
+        fs::write(&source, program).unwrap();
+        let report = analyze();
+        assert_eq!(report["status"], "determined", "{report}");
+        assert_eq!(report["exhaustive"], true, "{report}");
+        assert_eq!(report["successful_paths"], 24, "{report}");
+        assert_eq!(report["min"]["value"], 0, "{report}");
+        assert_eq!(report["max"]["value"], 0, "{report}");
+        assert_eq!(report["max"]["choices"].as_array().unwrap().len(), 1);
+    }
+    // One declaration can return different results on different arguments.
+    fs::write(&source, inlined.replace("reverse → reverse", "reverse")).unwrap();
+    let report = analyze();
+    assert_eq!(report["status"], "ambiguous", "{report}");
+    assert_eq!(report["dependencies"].as_array().unwrap().len(), 1);
+    assert_eq!(report["max"]["value"], 75, "{report}");
+    assert_eq!(report["max"]["choices"].as_array().unwrap().len(), 2);
+
+    let independent = inlined
+        .replace("use bridge as forwarded", "use fresh as forwarded")
+        .replace("forwarded.order", "forwarded.tieOrder");
+    fs::write(&source, independent).unwrap();
+    let report = analyze();
+    assert_eq!(report["status"], "ambiguous", "{report}");
+    assert_eq!(report["exhaustive"], true, "{report}");
+    assert_eq!(report["successful_paths"], 576, "{report}");
+    assert_eq!(report["max"]["value"], 75, "{report}");
+    assert_eq!(report["max"]["choices"].as_array().unwrap().len(), 2);
+
+    for args in [
+        vec!["run", "app.tes", "values"],
+        vec!["build", "app.tes", "-o", "unresolved"],
+    ] {
+        assert!(cli(root, &args).unwrap_err().contains("no implementation"));
+    }
+    assert!(!root.join("unresolved").exists());
+    fs::write(&source, inlined).unwrap();
+    fs::write(
+        root.join("tie_order.tes"),
+        hole.replace("  ← ?", "    ensures nondecreasing result\n  ← ?"),
+    )
+    .unwrap();
+    let report = analyze();
+    assert_eq!(report["successful_paths"], 1, "{report}");
+    cli(root, &["synth", "tie_order.tes", "--write", "--no-lean"]).unwrap();
+    assert_eq!(
+        cli(root, &["run", "app.tes", "values"]).unwrap().trim(),
+        "⟨result: 0⟩"
+    );
+}
+
+#[test]
+fn completion_search_needs_a_witness_and_exhaustive_agreement() {
+    use tessera::modules::CompletionStatus;
+    let hole = include_str!("../examples/specs/tie_order.tes");
+    let caller = "\nmain(xs) ← tieOrder(xs) → take 3 → length\n";
+    let analyze = |source: String, input: &[i64]| {
+        Project::from_stdin(source)
+            .unwrap()
+            .analyze_completions("main", "result", input)
+            .unwrap()
+    };
+    let failure = analyze(format!("{hole}{caller}"), &[2, 3]);
+    assert_eq!(failure.status, CompletionStatus::Inconclusive);
+    assert_eq!(failure.successful_paths, 0);
+    assert!(failure.checked_failure.unwrap().contains("take 3"));
+
+    let inconsistent = hole.replace("  ← ?", "    ensures length result = 1\n  ← ?");
+    let empty = analyze(format!("{inconsistent}{caller}"), &[2, 3]);
+    assert_eq!(empty.status, CompletionStatus::Inconclusive);
+    assert_eq!(empty.successful_paths, 0);
+    assert!(empty.exhaustive);
+    assert!(empty.min.is_none());
+
+    let bounded = analyze(format!("{hole}{caller}"), &[1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(bounded.status, CompletionStatus::Inconclusive);
+    assert!(bounded.successful_paths > 0);
+    assert!(!bounded.exhaustive);
+    assert!(bounded.search_limit.is_some());
+}
+
+#[test]
 fn public_interface_tracks_aliases_and_keeps_private_holes_conditional() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

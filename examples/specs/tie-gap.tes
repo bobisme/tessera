@@ -1,0 +1,6 @@
+use tie_order (tieOrder)
+
+most(xs) ← tieOrder(xs) → frequencies → keysByCount(desc) → take 3 → product
+least(xs) ← xs → tieOrder → frequencies → keysByCount(asc) → take 3 → product
+
+main(xs) ← most(xs) - least(xs)

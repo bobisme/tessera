@@ -53,6 +53,7 @@ pub struct Linked {
     origins: Vec<LinkedOrigin>,
     standalone: Option<PathBuf>,
     pub(crate) entry_name: Option<String>,
+    pub(super) completion_sites: BTreeMap<usize, Target>,
 }
 
 impl Linked {
@@ -63,6 +64,7 @@ impl Linked {
             origins: vec![],
             standalone: Some(file.into()),
             entry_name: None,
+            completion_sites: BTreeMap::new(),
         }
     }
     pub(super) fn push(&mut self, file: &std::path::Path, fragment: &Fragment, text: &str) {
@@ -420,7 +422,7 @@ impl Project {
                 return Err(failure);
             }
         }
-        Ok(self.lower(start, reachable, true)?)
+        Ok(self.lower(start, reachable, true, false)?)
     }
 
     pub fn reachable(&self, start: &Target) -> BTreeSet<Target> {
@@ -441,11 +443,12 @@ impl Project {
         reachable
     }
 
-    fn lower(
+    pub(super) fn lower(
         &self,
         start: Target,
         mut reachable: BTreeSet<Target>,
         check_helpers: bool,
+        completions: bool,
     ) -> Result<Linked, String> {
         let entry = start.module.clone();
         let signatures = reachable
@@ -482,6 +485,22 @@ impl Project {
                 )
             };
             let product_input = def.product_input()?;
+            if completions
+                && (!def.is_hole() && !def.signature.is_empty()
+                    || target != &start && !def.is_hole() && def.spec.is_some()
+                    || def
+                        .effects
+                        .as_ref()
+                        .is_some_and(|effects| !effects.is_empty()))
+            {
+                return Err(format!(
+                    "{}: completion analysis requires pure untyped integer-vector bodies and uncontracted implemented helpers",
+                    loc()
+                ));
+            }
+            if completions && def.is_hole() && target != &start {
+                continue;
+            }
             if product_input && target == &start && !scalar_signature {
                 return Err(format!(
                     "{}: product parameters require a call within a checked integer-vector entry",
@@ -560,6 +579,7 @@ impl Project {
             source: String::new(),
             origins: vec![],
             entry_name,
+            completion_sites: BTreeMap::new(),
         };
         if array_signature {
             let signature = if let Some(sig) = main.integer_vector()? {
@@ -580,6 +600,9 @@ impl Project {
         }
         for target in &order {
             let def = &signatures[target];
+            if completions && def.is_hole() {
+                continue;
+            }
             let helper = (Some(target) != order.last()).then(|| ids[target].as_str());
             let clauses = def
                 .predicates(helper)
@@ -594,6 +617,15 @@ impl Project {
         for target in &order {
             let file = &target.module;
             let def = &signatures[target];
+            if completions && def.is_hole() {
+                // This generated reverse node supplies the vector type only.
+                // The completion evaluator intercepts it by its unique line.
+                let id = &ids[target];
+                out.push(file, &def.name, &format!("{id}({id}Arg) ←"));
+                out.completion_sites.insert(out.lines() + 1, target.clone());
+                out.push(file, &def.body[0], &format!("  {id}Arg → reverse"));
+                continue;
+            }
             let params = def
                 .parameters
                 .as_ref()
@@ -612,6 +644,9 @@ impl Project {
             for part in &def.body {
                 out.push_body(file, part, refs, |target| ids[target].as_str());
             }
+        }
+        if completions {
+            return Ok(out);
         }
         let typed_helpers: Vec<_> = order
             .iter()
@@ -647,7 +682,7 @@ impl Project {
                 // specialization at this call site.
                 let product = def.product_input()?;
                 if check_helpers && !product {
-                    self.lower(t.clone(), self.reachable(t), false)?;
+                    self.lower(t.clone(), self.reachable(t), false, false)?;
                 }
                 let (input, result) = if product {
                     let (input, result) =

@@ -531,6 +531,36 @@ The header allows any two input entries in sorted order. It leaves open which en
 
 Only `Complete` exits successfully. The other outcomes include `Ambiguous`, `No valid output` for an admitted input, and `Inconclusive` when [the rules and search](verification/README.md#spike-9-specification-completeness) cannot decide. `check` separately examines whether a program keeps its promises on return. A complete specification can have a broken implementation.
 
+### Compare possible completions of a caller
+
+```sh
+cargo run -- completions examples/specs/tie-gap.tes --only main --select result --input examples/specs/tie-gap.txt
+```
+
+On `[2, 3, 5, 7]` all counts tie. The `tieOrder` hole permits any
+permutation. The most- and least-frequent rankings both use that
+permutation to break ties, so their products agree for all 24 choices.
+The JSON reports `determined`, with both `min.value` and `max.value`
+equal to `0`. If the two branches call separate hole declarations with
+the same contract, the result can be `75` (`105 − 30`).
+
+The analysis uses one return per resolved declaration and equal argument.
+Imports, aliases, and inlining a caller do not create fresh declarations.
+The `min` and `max` witnesses list the chosen arguments and returns;
+their values are extrema of the examined successful paths. `ambiguous`
+requires two different witnessed values. `determined` requires a
+nonempty exhaustive search with no observed checked caller failures;
+otherwise, without a disagreement, the result is `inconclusive`.
+
+This is a bounded check on one input for scalar integer selections from
+untyped integer-vector callers with unary vector holes. It assumes the
+holes return successfully and satisfy their declared contracts at the
+observed calls; it does not establish a program realizing the choices on
+all inputs. Implemented helpers with signatures or contracts are outside
+this analysis. `run` and `build` still reject reachable holes. `synth
+--only NAME --write` fills a single declaration, so every alias and call
+to it uses the same implementation.
+
 ### Repair an ambiguous specification
 
 ```sh

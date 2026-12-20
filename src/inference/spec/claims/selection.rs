@@ -275,7 +275,7 @@ fn examine(
     Ok(Case { claim, exact })
 }
 
-fn candidates(
+pub(crate) fn candidates(
     g: &Graph,
     name: &str,
     ty: crate::Ty,
