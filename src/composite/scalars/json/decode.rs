@@ -214,7 +214,12 @@ impl<'a> Reader<'a> {
                     return Ok(text.into());
                 }
                 b'\\' => text.push(self.escape(start)?),
-                0..=0x1f => return Err(Error::new(self.offset, "syntax")),
+                0..=0x1f => {
+                    return Err(Error::new(self.offset, "syntax").with_detail(
+                        self.offset + 1,
+                        r"control character (\u0000-\u001F) found while parsing a string",
+                    ));
+                }
                 _ => {
                     let ch = self.scalar(Some(start))?;
                     self.offset += ch.len_utf8();
@@ -246,22 +251,28 @@ impl<'a> Reader<'a> {
 
     fn unicode_escape(&mut self, start: usize, escape: usize) -> Parsed<char> {
         let first = self.hex_quad(start)?;
-        let invalid = || Error::new(escape, "invalidScalar");
+        let invalid =
+            |offset, message| Error::new(escape, "invalidScalar").with_detail(offset, message);
+        let lone = "lone leading surrogate in hex escape";
         if let Some(ch) = char::from_u32(first) {
             return Ok(ch);
         }
         if first >= 0xdc00 {
-            return Err(invalid());
+            return Err(invalid(self.offset, lone));
         }
         for expected in *b"\\u" {
             self.check_boundary()?;
             if !self.eat_token(start, |b| b == expected)? {
-                return Err(invalid());
+                return Err(if self.offset == self.bytes.len() {
+                    invalid(self.offset, "EOF while parsing a string")
+                } else {
+                    invalid(self.offset + 1, "unexpected end of hex escape")
+                });
             }
         }
         let second = self.hex_quad(start)?;
         if !(0xdc00..=0xdfff).contains(&second) {
-            return Err(invalid());
+            return Err(invalid(self.offset, lone));
         }
         let scalar = 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00);
         Ok(char::from_u32(scalar).expect("valid surrogate pair"))

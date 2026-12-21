@@ -72,6 +72,67 @@ fn success(result: &Output) {
 }
 
 #[test]
+fn stock_text_build_uses_rustc_without_cargo() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = tool_path(dir.path(), "rustc-only", false);
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .unwrap();
+    success(&sysroot);
+    let sysroot = String::from_utf8(sysroot.stdout).unwrap();
+    symlink(
+        Path::new(sysroot.trim()).join("bin/rustc"),
+        path.join("rustc"),
+    )
+    .unwrap();
+
+    let source = dir.path().join("text.tes");
+    let binary = dir.path().join("stock");
+    fs::write(
+        &source,
+        include_str!("../performance/native-ir/fixtures/text.tes"),
+    )
+    .unwrap();
+    let built = Command::new(TESSERA)
+        .arg("build")
+        .arg(&source)
+        .args(["--backend", "rust", "--dependency-inventory", "-o"])
+        .arg(&binary)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    success(&built);
+    let inventory: serde_json::Value = serde_json::from_slice(&built.stdout).unwrap();
+    assert_eq!(
+        inventory["runtime_components"],
+        serde_json::json!([
+            "array_view",
+            "checked_stdio",
+            "scalar_driver",
+            "scalar_text_input",
+            "scalar_values"
+        ])
+    );
+
+    let actual = call(Command::new(&binary).arg("--json"), &path, r#"["\ud800"]"#);
+    let expected = call(
+        Command::new(TESSERA).arg("run").arg(source).arg("--json"),
+        &path,
+        r#"["\ud800"]"#,
+    );
+    assert_eq!(actual.status.code(), Some(1));
+    assert_eq!(
+        (actual.status, actual.stdout),
+        (expected.status, expected.stdout)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&actual.stderr).unwrap(),
+        serde_json::from_slice::<serde_json::Value>(&expected.stderr).unwrap()
+    );
+}
+
+#[test]
 fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

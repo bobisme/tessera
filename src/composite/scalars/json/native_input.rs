@@ -33,9 +33,25 @@ struct Reader<'a> {
     at: usize,
     unique_fields: bool,
     remaining_nodes: usize,
+    token_detail: Option<(usize, &'static str)>,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn new(raw: &'a str, unique_fields: bool, nodes: usize) -> Self {
+        Self {
+            raw: raw.as_bytes(),
+            at: 0,
+            unique_fields,
+            remaining_nodes: nodes,
+            token_detail: None,
+        }
+    }
+
+    fn document(&mut self) -> Option<Value> {
+        let value = self.value(0)?;
+        self.peek().is_none().then_some(value)
+    }
+
     fn peek(&mut self) -> Option<u8> {
         while self
             .raw
@@ -60,7 +76,13 @@ impl Reader<'_> {
             bytes: self.raw.len(),
             token_bytes: self.raw.len(),
         };
-        let (next, spelling) = super::decode::token(self.raw, self.at, limits, false).ok()?;
+        let (next, spelling) = match super::decode::token(self.raw, self.at, limits, false) {
+            Ok(token) => token,
+            Err(error) => {
+                self.token_detail = error.detail;
+                return None;
+            }
+        };
         self.at = next;
         Some(spelling)
     }
@@ -142,14 +164,7 @@ pub(crate) fn parse(raw: &str, unique_fields: bool) -> Option<Value> {
 }
 
 pub(crate) fn parse_bounded(raw: &str, unique_fields: bool, nodes: usize) -> Option<Value> {
-    let mut reader = Reader {
-        raw: raw.as_bytes(),
-        at: 0,
-        unique_fields,
-        remaining_nodes: nodes,
-    };
-    let value = reader.value(0)?;
-    reader.peek().is_none().then_some(value)
+    Reader::new(raw, unique_fields, nodes).document()
 }
 
 // Scalar input decoding is also selected for older non-symbolic launchers.
@@ -158,25 +173,57 @@ macro_rules! typed_arguments {
         mod typed {
             use super::super::super::runtime::{Kind, Scalar, dense_volume, input, pack};
             use super::super::super::table_storage::{Key, Table};
-            use super::{Value, parse};
+            use super::{Reader, Value};
             use std::sync::Arc;
 
-            pub(crate) fn parse_arguments(raw: &str, count: usize) -> Result<Vec<Value>, String> {
-                let values = match parse(raw, false) {
+            pub(crate) struct ArgumentError {
+                pub(crate) message: String,
+                pub(crate) detail: Option<String>,
+            }
+
+            impl From<String> for ArgumentError {
+                fn from(message: String) -> Self {
+                    Self {
+                        message,
+                        detail: None,
+                    }
+                }
+            }
+
+            pub(crate) fn parse_arguments(
+                raw: &str,
+                count: usize,
+            ) -> Result<Vec<Value>, ArgumentError> {
+                let mut reader = Reader::new(raw, false, usize::MAX);
+                let values = match reader.document() {
                     Some(Value::Array(values)) => values,
-                    _ => return Err("expected a JSON argument array".into()),
+                    _ => {
+                        let message = "expected a JSON argument array".to_owned();
+                        let detail = reader.token_detail.map(|(consumed, reason)| {
+                            // JSON diagnostics count bytes (not characters), and
+                            // a consumed newline leaves the next column at zero.
+                            let mut lines =
+                                raw.as_bytes()[..consumed].rsplit(|&byte| byte == b'\n');
+                            let column = lines.next().unwrap().len();
+                            let line = 1 + lines.count();
+                            format!("{message}: {reason} at line {line} column {column}")
+                        });
+                        return Err(ArgumentError { message, detail });
+                    }
                 };
                 if values.len() != count {
-                    return Err(format!(
-                        "expected {count} scalar arguments, got {}",
-                        values.len()
-                    ));
+                    return Err(
+                        format!("expected {count} scalar arguments, got {}", values.len()).into(),
+                    );
                 }
                 Ok(values)
             }
 
-            pub(crate) fn arguments(raw: &str, kinds: &[Kind]) -> Result<Vec<Scalar>, String> {
-                decode_arguments(&parse_arguments(raw, kinds.len())?, kinds)
+            pub(crate) fn arguments(
+                raw: &str,
+                kinds: &[Kind],
+            ) -> Result<Vec<Scalar>, ArgumentError> {
+                decode_arguments(&parse_arguments(raw, kinds.len())?, kinds).map_err(Into::into)
             }
 
             pub(crate) fn decode_arguments(
@@ -347,6 +394,6 @@ macro_rules! typed_arguments {
             }
         }
 
-        pub(crate) use typed::{arguments, decode_arguments, parse_arguments};
+        pub(crate) use typed::{ArgumentError, arguments, decode_arguments, parse_arguments};
     };
 }

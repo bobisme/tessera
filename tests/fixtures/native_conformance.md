@@ -4,9 +4,25 @@
 frozen failure traces, and explicit build refusals. Each admitted case runs
 from identical source and input in the interpreter, production Rust, Cranelift
 and LLVM. The gate compares exit codes, exact stdout and full structured
-diagnostics (JSON object key order is immaterial). Already-tracked stock Rust
-diagnostic differences are exact expected JSON under `bn-2sq4`; a change or
-resolution fails the gate.
+diagnostics (JSON object key order is immaterial). All three executables use
+the same comparison; there are no stock Rust diagnostic exceptions.
+
+### Stock Rust compatibility (`bn-2sq4`)
+
+Rebuild a stock executable to get the aligned `--json` diagnostics. Tools
+that consume the earlier JSON may see different messages and source fields:
+vector sum and array arithmetic now report authored locations; invalid
+vector words report the input line without a source declaration; unescaped
+string controls and invalid surrogate pairs include a reason and byte
+location; invalid UTF-8 in scalar stdin is a diagnostic
+with no `operation`. The ordinary stderr text is unchanged for these cases.
+
+Stock standalone scalar builds keep their existing rustc-only path and
+runtime inventory. The standalone JSON lexer supplies the reason and
+position itself. Other rejected JSON syntax can still produce the generic
+argument-array diagnostic when the standalone parser has no matching detail.
+
+### Run and replay
 
 Seed 734 generates the original scalar, vector, array and matrix inputs,
 plus varied array lengths and rectangular and empty matrix dimensions. Text

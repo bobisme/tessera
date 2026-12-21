@@ -4504,7 +4504,11 @@ fn main() -> std::process::ExitCode {
         if !args.is_empty() {
             return Err(INPUT_SITE.fail(FailureClass::Diagnostic, "scalar kernels take arguments from stdin"));
         }
-        let (output, warnings) = scalar::run(&native_stdin()?)?;
+        let raw = std::io::read_to_string(std::io::stdin()).map_err(|error| {
+            NativeFailure::new(FailureClass::Diagnostic, "", error.to_string())
+                .with_json_message(format!("input -: {error}"))
+        })?;
+        let (output, warnings) = scalar::run(&raw)?;
         for warning in warnings {
             eprintln!("warning: {warning}");
         }
@@ -4519,6 +4523,17 @@ fn main() -> std::process::ExitCode {
     fn rust_input(&self, code: &mut String, output_kinds: &[String]) {
         let n = self.inputs.len();
         if self.inputs.iter().any(Kind::needs_interpreter) {
+            code.push_str(
+                r#"
+let argument_failure = |error: json::ArgumentError| {
+    let failure = INPUT_SITE.fail(FailureClass::Precondition, error.message);
+    match error.detail {
+        Some(detail) => failure.with_json_message(detail),
+        None => failure,
+    }
+};
+"#,
+            );
             if let Some(entry) = &self.extent_signature {
                 code.push_str(
                     "let admission = |e: String| INPUT_SITE.fail(FailureClass::Precondition, e);\n",
@@ -4534,7 +4549,11 @@ fn main() -> std::process::ExitCode {
                     .map(Kind::rust)
                     .collect::<Vec<_>>()
                     .join(", ");
-                writeln!(code, "let values = json::arguments(raw, &[{kinds}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e))?;").unwrap();
+                writeln!(
+                    code,
+                    "let values = json::arguments(raw, &[{kinds}]).map_err(argument_failure)?;"
+                )
+                .unwrap();
             }
             writeln!(
                 code,

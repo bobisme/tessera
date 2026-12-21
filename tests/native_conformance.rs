@@ -51,14 +51,17 @@ fn version(tool: &str, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn invoke(program: &Path, prefix: &[&str], case: &Value) -> Output {
+fn invoke(program: &Path, prefix: &[&str], case: &Value, json: bool) -> Output {
     let mut command = Command::new(program);
     let args = case["args"]
         .as_array()
         .unwrap()
         .iter()
         .map(|arg| arg.as_str().unwrap());
-    command.args(prefix).args(args).arg("--json");
+    command.args(prefix).args(args);
+    if json {
+        command.arg("--json");
+    }
     let bytes;
     let input = if let Some(text) = case["input"].as_str() {
         text.as_bytes()
@@ -291,7 +294,12 @@ fn four_way_native_conformance() {
             .collect();
         for (index, case) in fixture["cases"].as_array().unwrap().iter().enumerate() {
             let label = format!("{name} row {index} {case}");
-            let expected = invoke(Path::new(TESSERA), &["run", source.to_str().unwrap()], case);
+            let expected = invoke(
+                Path::new(TESSERA),
+                &["run", source.to_str().unwrap()],
+                case,
+                true,
+            );
             if !case["trace"].is_null() {
                 assert_trace(&expected, &case["trace"], &source, &label);
             }
@@ -312,30 +320,17 @@ fn four_way_native_conformance() {
                 .into_iter()
                 .zip(&executables)
             {
-                let actual = invoke(exe, &[], case);
-                if backend == "stock-rust" && !case["stock_diagnostic"].is_null() {
-                    assert_eq!(
-                        expected.status.code(),
-                        actual.status.code(),
-                        "{name} row {index}"
-                    );
-                    assert_eq!(expected.stdout, actual.stdout, "{name} row {index}");
-                    let recorded = recorded_diagnostic(&case["stock_diagnostic"], &source);
-                    let got: serde_json::Value = serde_json::from_slice(&actual.stderr).unwrap();
-                    assert_eq!(
-                        got, recorded,
-                        "{name} row {index}: recorded stock disagreement changed"
-                    );
-                    assert!(
-                        compare(&expected, &actual, name).is_some(),
-                        "{name} row {index}: remove resolved stock exception"
-                    );
-                    continue;
-                }
+                let actual = invoke(exe, &[], case, true);
                 if let Some(mismatch) = compare(&expected, &actual, &format!("{backend}: {label}"))
                 {
                     discrepancies.push(mismatch);
                 }
+            }
+            if let Some(stderr) = case["stock_plain_stderr"].as_str() {
+                let stock = invoke(&executables[0], &[], case, false);
+                assert_eq!(stock.status.code(), Some(1), "{label}");
+                assert!(stock.stdout.is_empty(), "{label}");
+                assert_eq!(stock.stderr, stderr.as_bytes(), "{label}");
             }
         }
     }
@@ -348,6 +343,7 @@ fn four_way_native_conformance() {
                 Path::new(TESSERA),
                 &["run", file.to_str().unwrap()],
                 &json!({"args": [], "input": "7"}),
+                true,
             );
             success(&interpreted, "toByte interpreter control");
         }
@@ -355,9 +351,13 @@ fn four_way_native_conformance() {
             let stock = root.join(format!("{name}-stock"));
             build(&file, &stock, "rust", &runtime, &requirement);
             for case in cases {
-                let interpreted =
-                    invoke(Path::new(TESSERA), &["run", file.to_str().unwrap()], case);
-                let actual = invoke(&stock, &[], case);
+                let interpreted = invoke(
+                    Path::new(TESSERA),
+                    &["run", file.to_str().unwrap()],
+                    case,
+                    true,
+                );
+                let actual = invoke(&stock, &[], case, true);
                 assert_trace(&interpreted, &case["trace"], &file, name);
                 assert_trace(&actual, &case["trace"], &file, name);
             }

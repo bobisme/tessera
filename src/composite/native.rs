@@ -11,7 +11,16 @@ fn main() -> std::process::ExitCode {
         }
         let input = native_stdin()?;
         let xs = input.split_whitespace().map(str::parse::<i64>).collect::<Result<Vec<_>, _>>()
-            .map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e.to_string()))?;
+            .map_err(|error| {
+                let (line, word) = input.lines().enumerate()
+                    .find_map(|(index, line)| {
+                        line.split_whitespace().find(|word| word.parse::<i64>().is_err())
+                            .map(|word| (index + 1, word))
+                    })
+                    .expect("failed integer input contains a rejected word");
+                NativeFailure::new(FailureClass::Precondition, "input", error.to_string())
+                    .with_json_message(format!("input - line {line}: expected i64, got '{word}'"))
+            })?;
         match kernel(&xs) {
             Some(out) => Ok(out),
             None => checked_failure(&xs),
@@ -560,7 +569,14 @@ if use{src} {{for &x in v{src}.iter() {{
                         | Op::Take(_)
                         | Op::SelectRank(_)
                 ) {
-                    writeln!(code, "let v{id}=(|| -> Option<_>{{Some({expr})}})().ok_or_else(||{site}.fail(FailureClass::Arithmetic,{message:?}))?;").unwrap();
+                    let diagnostic = if node.op == Op::Sum && node.ty != Ty::Real {
+                        let prefix = sites.line_prefix(node.line);
+                        let suffix = format!(" (from %{a})");
+                        format!(".with_json_message_affixes({prefix:?},{suffix:?})")
+                    } else {
+                        String::new()
+                    };
+                    writeln!(code, "let v{id}=(|| -> Option<_>{{Some({expr})}})().ok_or_else(||{site}.fail(FailureClass::Arithmetic,{message:?}){diagnostic})?;").unwrap();
                 } else {
                     writeln!(code, "let v{id}={expr};").unwrap();
                 }

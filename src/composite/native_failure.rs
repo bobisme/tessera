@@ -1,5 +1,5 @@
-// Included in native executables, which link only std. Source spans are
-// serialized at build time; only runtime messages and counts need encoding.
+// This shared diagnostic renderer needs only std. Source spans are serialized
+// at build time; only runtime messages and counts need encoding.
 define_failure_class!();
 
 #[derive(Clone, Copy, Debug)]
@@ -27,6 +27,7 @@ impl Site {
             site: self,
             class,
             message: message.into(),
+            json_message: None,
             display_line: None,
             counts: None,
             cleanup: Vec::new(),
@@ -41,6 +42,7 @@ pub struct NativeFailure {
     site: Site,
     pub(crate) class: FailureClass,
     message: String,
+    json_message: Option<Box<str>>,
     display_line: Option<usize>,
     counts: Option<(&'static str, usize, usize)>,
     cleanup: Vec<NativeFailure>,
@@ -119,6 +121,18 @@ impl NativeFailure {
         self
     }
 
+    #[cold]
+    fn with_json_message(mut self, message: impl Into<Box<str>>) -> Self {
+        self.json_message = Some(message.into());
+        self
+    }
+
+    #[cold]
+    fn with_json_message_affixes(self, prefix: &str, suffix: &str) -> Self {
+        let message = format!("{prefix}{}{suffix}", self.message);
+        self.with_json_message(message)
+    }
+
     #[allow(dead_code)] // Used by scalar kernels' plain-text diagnostics.
     fn with_display_line(mut self, line: usize) -> Self {
         self.display_line = Some(line);
@@ -150,11 +164,16 @@ impl NativeFailure {
     pub fn json(&self) -> String {
         use std::fmt::Write;
         let class = self.class.as_str();
-        let mut out = format!(
-            "{{\"class\":\"{class}\",\"operation\":{},\"message\":{}",
-            json_string(self.site.operation),
-            json_string(&self.message),
-        );
+        let mut out = format!("{{\"class\":\"{class}\"");
+        if !self.site.operation.is_empty() {
+            write!(out, ",\"operation\":{}", json_string(self.site.operation)).unwrap();
+        }
+        write!(
+            out,
+            ",\"message\":{}",
+            json_string(self.json_message.as_deref().unwrap_or(&self.message)),
+        )
+        .unwrap();
         for (key, span) in [
             ("declaration", self.site.declaration),
             ("call", self.site.call),

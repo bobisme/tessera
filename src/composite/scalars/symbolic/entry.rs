@@ -58,7 +58,7 @@ impl Entry {
     pub(in crate::composite::scalars) fn native_input(&self) -> String {
         use std::fmt::Write;
         let mut code = format!(
-            "let args = json::parse_arguments(raw, {}).map_err(admission)?;\nlet mut dims = json::Dimensions::new();\n",
+            "let args = json::parse_arguments(raw, {}).map_err(argument_failure)?;\nlet mut dims = json::Dimensions::new();\n",
             self.arguments.len()
         );
         for (index, pattern) in self.arguments.iter().enumerate() {

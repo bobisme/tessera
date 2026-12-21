@@ -104,7 +104,7 @@ pub(super) fn include_json(
     }
     if input {
         artifact.rust.push_str(
-            "pub(crate) use native_input::{arguments, decode_arguments, parse_arguments};\n",
+            "pub(crate) use native_input::{ArgumentError, arguments, decode_arguments, parse_arguments};\n",
         );
     }
     if extents {
