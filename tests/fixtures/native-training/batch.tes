@@ -1,0 +1,4 @@
+type Batch ← ⟨ids: Vec Int n ∥ samples: (Matrix F32 n 2, Vec Bool n) ∥ labels: Vec String n⟩
+
+main(batch) : Batch → (Batch, Vec Int _, Vec String _, F32) ←
+  (batch, filter(batch.samples.1, batch.ids), filter(batch.samples.1, batch.labels), toF32(length(batch.ids)))

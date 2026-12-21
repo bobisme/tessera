@@ -1247,11 +1247,74 @@ key order and number spelling and reports a returned `Err` with exit status 1.
 launcher JSON can have less detailed diagnostics than `tessera run`.
 
 This build path rejects provider and task operations, streams, composite
-contracts, entry-bound symbolic extents, `parMap`, `parSum`, Unicode
+contracts, `parMap`, `parSum`, Unicode
 lowercasing, normalization and grapheme segmentation, byte-search and chunk
 storage primitives, sorted JSON serialization, crypto/random operations, and
 `Secret` values. Host-bound information flow policies apply to the embedded
 interpreter.
+
+### Compile heterogeneous array products and grouped CPU training
+
+A pure scalar entry can accept a JSON product containing dense `Int`, `F32`,
+`Bool` and text vectors or matrices. Named `Nat` extents are bound across
+arguments and nested fields before the entry runs. An empty outer axis can
+use another field as a witness for its hidden dimensions. The binary checks
+declared result shapes against the same bindings, even for empty results.
+Conversions between numeric types still have to be explicit.
+
+```sh
+fixtures=tests/fixtures/native-training
+tessera build "$fixtures/batch.tes" -o target/batch
+target/batch < tests/fixtures/heterogeneous-products/full.json
+target/batch --json < tests/fixtures/heterogeneous-products/bad-extent.json
+```
+
+For grouped training, compile a forward array program and a build-time
+[group declaration](tests/fixtures/native-training/group.json):
+
+```sh
+tessera build "$fixtures/train.tes" -o target/train \
+  --grouped-training "$fixtures/group.json" --numerical-policy cpu-grouped-v1 \
+  --dependency-inventory > target/train-deps.json
+target/train < "$fixtures/request.json" > target/training-result.json
+```
+
+The group declaration maps entry inputs by name using ordered `[field, child]`
+pairs. A child is an input name or another list of pairs. `objective` names a
+scalar floating result (`result` for an unnamed return); `parameters` lists
+paths to leaves or subrecords to optimize. Optional `ties` list sets of leaf
+paths that share a weight; the first leaf in group declaration order owns the
+shared state. Grouped training supports homogeneous ranked `F32` or `Real`
+entries accepted by the CPU grouped-gradient checker, with default AdamW
+options. It rejects discrete ID parameters, maps inside a gradient request,
+and entries that already calculate `grad`. `--train INPUT` is a separate
+integer planning option.
+
+`cpu-grouped-v1` selects the existing optimized CPU grouped-gradient schedule
+and AdamW semantics. The entry fixes the storage precision; checked
+intermediates and accumulation use each CPU kernel's existing rules
+(including some widened intermediates for `F32`). Tied contributions follow
+the reference reverse order and round at input precision. Progress numbers
+round-trip in their entry precision. Checkpoints use integer float bit
+patterns. This policy does not promise parity with GPU schedules or bitwise
+agreement across platforms, Rust versions or math libraries.
+
+The executable reads one JSON object with a complete `initial` group and a
+list of `batches` containing only unselected leaves. A tensor is
+`{"shape":[...],"values":[...]}` with flat row-major values. A successful
+run returns pre-update losses and nested gradients in `steps`, and a final
+`checkpoint` containing the weights, moments and absolute committed step.
+To resume, send the returned `checkpoint` alongside `initial` and the
+remaining `batches`; `initial` still supplies the schema and concrete shape
+witnesses. Restore validates the recipe, version, shape, step and payload.
+The binary emits no partial result on a failed batch, backward pass or update.
+The caller stores checkpoints and chooses publication boundaries; requests
+and results are buffered in memory.
+
+The binary needs only the loader and system libraries listed in its inventory.
+Neither the `.tes` file nor group declaration is needed at runtime. The
+inventory records `numerical_policy` and `checkpoint_transport: "json_stdio"`.
+This launcher has no corpus reader, sampler, validation or generation driver.
 
 ### Inventory a standalone CPU binary
 

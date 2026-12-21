@@ -1011,6 +1011,8 @@ fn build_native(
         .position(|arg| arg == "--require-first-failure")
         .map(|i| args.remove(i))
         .is_some();
+    let grouped_training = training_option(&mut args, "--grouped-training")?;
+    let numerical_policy = training_option(&mut args, "--numerical-policy")?;
     let target = if let Some(i) = args.iter().position(|a| a == "--target") {
         if i + 1 >= args.len() {
             return Err("missing target".into());
@@ -1027,7 +1029,7 @@ fn build_native(
     };
     let [_, source, flag, dest] = args else {
         return Err(
-            "usage: tessera build PROGRAM.tes -o OUTPUT [--dependency-inventory] [--require-first-failure] [--train INPUT]"
+            "usage: tessera build PROGRAM.tes -o OUTPUT [--dependency-inventory] [--require-first-failure] [--train INPUT | --grouped-training CONFIG --numerical-policy cpu-grouped-v1]"
                 .into(),
         );
     };
@@ -1037,6 +1039,22 @@ fn build_native(
     let unsupported = |message| ExecutionFailure::unsupported_target("build", &target, message);
     if !matches!(target.as_str(), "cpu" | "cuda" | "cuda-tree" | "cublas") {
         return Err(unsupported(format!("unknown build target: {target}")));
+    }
+    if grouped_training.is_some() {
+        if target != "cpu" || profile.is_some() {
+            return Err(unsupported(
+                "--grouped-training requires CPU and cannot be combined with --train".into(),
+            ));
+        }
+        if numerical_policy.as_deref() != Some("cpu-grouped-v1") {
+            return Err(unsupported(
+                "--grouped-training requires --numerical-policy cpu-grouped-v1".into(),
+            ));
+        }
+    } else if numerical_policy.is_some() {
+        return Err(unsupported(
+            "--numerical-policy requires --grouped-training".into(),
+        ));
     }
     if inventory && (target != "cpu" || !cfg!(target_os = "linux")) {
         return Err(unsupported(
@@ -1060,7 +1078,13 @@ fn build_native(
     let graph = linked
         .composite_program_with_failure()
         .map_err(|e| linked.execution_failure(e))?;
-    let (code, components) = if target != "cpu" {
+    let (code, components) = if let Some(config) = grouped_training {
+        let config = fs::read_to_string(&config).map_err(|e| format!("{config}: {e}"))?;
+        let artifact = graph
+            .linked_cpu_training_artifact(&config, &linked)
+            .map_err(|e| linked.execution_failure(e))?;
+        (artifact.rust, artifact.runtime_components)
+    } else if target != "cpu" {
         if profile.is_some() {
             return Err(unsupported("--train supports only CPU builds".into()));
         }
@@ -1125,13 +1149,31 @@ fn build_native(
         return Err(message.into());
     }
     let output = if inventory {
-        native_inventory::report(&bin, dest, &components)?
+        native_inventory::report(&bin, dest, &components, numerical_policy.as_deref())?
     } else {
         format!("Built {}", dest.display())
     };
     // Publish only the finished, inspected binary. Never overwrite an existing file.
     fs::hard_link(&bin, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     Ok(output)
+}
+
+fn training_option(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
+    let Some(i) = args.iter().position(|arg| arg == flag) else {
+        return Ok(None);
+    };
+    args.remove(i);
+    if args
+        .get(i)
+        .is_none_or(|arg| arg.is_empty() || arg.starts_with('-'))
+    {
+        return Err(format!("expected a value after {flag}"));
+    }
+    let value = args.remove(i);
+    if args.iter().any(|arg| arg == flag) {
+        return Err(format!("duplicate {flag}"));
+    }
+    Ok(Some(value))
 }
 
 const REFERENCE_USAGE: &str =
@@ -1574,7 +1616,7 @@ fn execute(
     }
     let usage = "usage: tessera (run|inspect) PROGRAM.tes [INPUT|-] [--json]\n       tessera plan PROGRAM.tes [--lean | --certificate]\n       tessera certify PROGRAM.tes [--fresh]\n       tessera suggest PROGRAM.tes [--header]\n       tessera spec FILE.tes|- [--only NAME] [--repair | --json [(--field NAME | --select EXPR) [--input FILE|-]]]\n       tessera completions FILE.tes|- --only CALLER --select FIELD --input FILE|-\n       tessera learn DIR [--source NAME | --lean NAME] [--no-lean | --fresh]\n       tessera synth FILE.tes|- [--only NAME] [--write] [--learn DIR] [--use NAME=FILE]... [--enumerate | --no-joint] [--source] [--input FILE|-] [--no-lean | --fresh] [--certify | --certificate] [--branch-proofs]\n       tessera check PROGRAM.tes [--input FILE] [--against REFERENCE.tes] [--find-failure] [--no-lean | --fresh] [--explain-reuse]";
     let help = format!(
-        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--dependency-inventory] [--require-first-failure] [--train INPUT] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
+        "{usage}\n       tessera type PROGRAM.tes\n       tessera (run|inspect) ARRAY.tes [INPUT|-] --dims m=2,n=3\n       tessera build PROGRAM.tes [--target cpu|cuda|cuda-tree|cublas] -o OUTPUT [--dependency-inventory] [--require-first-failure] [--train INPUT] [--json]\n       tessera build PROGRAM.tes -o OUTPUT --grouped-training CONFIG --numerical-policy cpu-grouped-v1 [--dependency-inventory] [--json]\n       tessera plan MIXED.tes --rust|--ptx|--ptx-tree\n       tessera plan ARRAY.tes --rust-observed\n       tessera plan INDEXED.tes --safety < INPUT\n       tessera fmt [--check] (FILE... | -)\n       tessera rename FILE (NAME | LINE:COLUMN) NEW\n       tessera serve [--observe]\n       tessera lsp"
     );
     let help = format!(
         "{help}\n       tessera modules PATH [--json]\n       tessera exports PATH [--json] [--expanded]\n       {}\n       {REFERENCE_USAGE}\n       tessera prelude [--json]\n       tessera fetch [PATH] [--locked] [--offline]\n       tessera update ALIAS [PATH]",

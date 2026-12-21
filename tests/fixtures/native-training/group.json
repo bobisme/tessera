@@ -1,0 +1,9 @@
+{
+  "inputs": [
+    ["batch", [["features", "x"], ["labels", "y"]]],
+    ["model", [["head", [["weight", "w"], ["alias", "alias"]]]]]
+  ],
+  "objective": "result",
+  "parameters": [["model", "head"]],
+  "ties": [[["model", "head", "weight"], ["model", "head", "alias"]]]
+}

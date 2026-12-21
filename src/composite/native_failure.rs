@@ -52,6 +52,11 @@ impl NativeFailure {
         self
     }
 
+    pub fn with_message_prefix(mut self, prefix: &str) -> Self {
+        self.message.insert_str(0, prefix);
+        self
+    }
+
     #[allow(dead_code)] // Used by scalar kernels' plain-text diagnostics.
     fn with_display_line(mut self, line: usize) -> Self {
         self.display_line = Some(line);

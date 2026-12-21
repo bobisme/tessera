@@ -5,6 +5,7 @@ pub(crate) fn report(
     binary: &Path,
     destination: &Path,
     components: &BTreeSet<&str>,
+    numerical_policy: Option<&str>,
 ) -> Result<String, String> {
     let output = Command::new("readelf")
         .env("LC_ALL", "C")
@@ -36,7 +37,7 @@ pub(crate) fn report(
             system_libraries.insert(library);
         }
     }
-    serde_json::to_string_pretty(&serde_json::json!({
+    let mut report = serde_json::json!({
         "version": 1,
         "artifact": destination,
         "target": "cpu",
@@ -48,6 +49,10 @@ pub(crate) fn report(
         "system_libraries": system_libraries,
         "external_services": [],
         "storage": [],
-    }))
-    .map_err(|error| format!("dependency inventory: {error}"))
+    });
+    if let Some(policy) = numerical_policy {
+        report["numerical_policy"] = policy.into();
+        report["checkpoint_transport"] = "json_stdio".into();
+    }
+    serde_json::to_string_pretty(&report).map_err(|error| format!("dependency inventory: {error}"))
 }

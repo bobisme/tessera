@@ -1,0 +1,3 @@
+fit(w, x) : Vec Real 1 × Vec Real 1 → Real ←
+  magnitude ← abs w
+  sum (magnitude × x)

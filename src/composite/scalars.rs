@@ -3872,12 +3872,6 @@ impl Plan {
             );
         }
         let json_inputs = self.inputs.iter().any(Kind::needs_interpreter);
-        if self.extent_signature.is_some() {
-            return Err(
-                "entry-bound symbolic extents are not available in standalone scalar CPU builds"
-                    .into(),
-            );
-        }
         if self
             .inputs
             .iter()
@@ -3947,7 +3941,12 @@ impl Plan {
             .steps
             .iter()
             .any(|step| matches!(step.op, ScalarOp::Text(TextOp::Json(_), _)));
-        native_values::include_json(&mut artifact, json_primitives, json_inputs);
+        native_values::include_json(
+            &mut artifact,
+            json_primitives,
+            json_inputs,
+            self.extent_signature.is_some(),
+        );
         let code = &mut artifact.rust;
         let site = sites.site("input", self.signature.clone(), None);
         writeln!(
@@ -4002,15 +4001,37 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             "\npub fn run(raw: &str) -> Result<(String, Vec<String>), NativeFailure> {\n",
         );
         let n = self.inputs.len();
+        let output_kinds = self.extent_signature.as_ref().map_or_else(
+            || self.output_kinds.iter().map(Kind::rust).collect(),
+            |entry| entry.native_outputs(&self.result_layout),
+        );
         if json_inputs {
-            let kinds = self
-                .inputs
-                .iter()
-                .map(Kind::rust)
-                .collect::<Vec<_>>()
-                .join(", ");
-            writeln!(code, "let values = json::arguments(raw, &[{kinds}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e))?;\nlet [{}]: [Scalar; {n}] = values.try_into().expect(\"checked argument count\");",
-                (0..n).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(", ")).unwrap();
+            if let Some(entry) = &self.extent_signature {
+                code.push_str(
+                    "let admission = |e: String| INPUT_SITE.fail(FailureClass::Precondition, e);\n",
+                );
+                code.push_str(&entry.native_input());
+                for (i, kind) in output_kinds.iter().enumerate() {
+                    writeln!(code, "let output_kind_{i} = {kind};").unwrap();
+                }
+            } else {
+                let kinds = self
+                    .inputs
+                    .iter()
+                    .map(Kind::rust)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(code, "let values = json::arguments(raw, &[{kinds}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e))?;").unwrap();
+            }
+            writeln!(
+                code,
+                "let [{}]: [Scalar; {n}] = values.try_into().expect(\"checked argument count\");",
+                (0..n)
+                    .map(|i| format!("arg{i}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+            .unwrap();
         } else {
             code.push_str("let words = raw.split_whitespace().collect::<Vec<_>>();\n");
             writeln!(code, "if words.len() != {n} {{ return Err(INPUT_SITE.fail(FailureClass::Precondition, format!(\"expected {n} scalar arguments, got {{}}\", words.len()))); }}").unwrap();
@@ -4055,9 +4076,14 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             writeln!(code, "v{id}.clone()\n}};").unwrap();
         }
         let site = sites.site("result", self.signature.clone(), None);
-        for ((name, id), kind) in self.outputs.iter().zip(&self.output_kinds) {
+        for (i, ((name, id), kind)) in self.outputs.iter().zip(output_kinds).enumerate() {
             let prefix = format!("{name}: ");
-            writeln!(code, "check_value(&v{id}, &{}).map_err(|e| {site}.fail(FailureClass::Postcondition, format!(\"{{}}{{e}}\", {prefix:?})))?;", kind.rust()).unwrap();
+            let kind = if self.extent_signature.is_some() {
+                format!("output_kind_{i}")
+            } else {
+                kind
+            };
+            writeln!(code, "check_value(&v{id}, &{kind}).map_err(|e| {site}.fail(FailureClass::Postcondition, format!(\"{{}}{{e}}\", {prefix:?})))?;").unwrap();
         }
         if let Some(id) = entry_result {
             writeln!(code, "if let Scalar::Result(Err(error)) = &v{id} {{ return Err({site}.fail(FailureClass::ReturnedError, format!(\"entry returned Err({{error}})\"))); }}").unwrap();

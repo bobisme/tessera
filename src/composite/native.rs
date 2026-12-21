@@ -23,6 +23,14 @@ fn main() -> std::process::ExitCode {
 pub(super) struct Sites<'a>(pub(super) Option<&'a crate::modules::Linked>);
 
 impl Sites<'_> {
+    pub(super) fn line_prefix(&self, line: usize) -> String {
+        let prefix = format!("line {line}: ");
+        match self.0 {
+            Some(linked) => linked.diagnostic(prefix),
+            None => prefix,
+        }
+    }
+
     pub(super) fn site(
         &self,
         operation: &str,

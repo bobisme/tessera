@@ -55,6 +55,46 @@ pub(in crate::composite::scalars) struct Entry {
 }
 
 impl Entry {
+    pub(in crate::composite::scalars) fn native_input(&self) -> String {
+        use std::fmt::Write;
+        let mut code = format!(
+            "let args = json::parse_arguments(raw, {}).map_err(admission)?;\nlet mut dims = json::Dimensions::new();\n",
+            self.arguments.len()
+        );
+        for (index, pattern) in self.arguments.iter().enumerate() {
+            emit_observations(
+                pattern,
+                &format!("args.get({index})"),
+                &format!("argument {}", index + 1),
+                &mut code,
+            );
+        }
+        let kinds = self
+            .arguments
+            .iter()
+            .map(native_kind)
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            code,
+            "let values = json::decode_arguments(&args, &[{kinds}]).map_err(admission)?;"
+        )
+        .unwrap();
+        code
+    }
+
+    pub(in crate::composite::scalars) fn native_outputs<T>(
+        &self,
+        layout: &Layout<T>,
+    ) -> Vec<String> {
+        let mut kinds = Vec::new();
+        assert!(layout.matches_subtrees(&self.result, &mut |_, subtree| {
+            kinds.push(native_kind(subtree));
+            true
+        }));
+        kinds
+    }
+
     pub(in crate::composite::scalars) fn parse(
         args: &str,
         result: &str,
@@ -136,6 +176,80 @@ impl Entry {
             )?;
         }
         Ok(dimensions)
+    }
+}
+
+fn native_kind(pattern: &Pattern) -> String {
+    match pattern {
+        Layout::Leaf(Leaf::Concrete(kind)) => kind.rust(),
+        Layout::Leaf(Leaf::Dense(element, axes)) => {
+            let Leaf::Concrete(element) = element.as_ref() else {
+                unreachable!("entry element type was resolved")
+            };
+            let axes = axes
+                .iter()
+                .map(|axis| match axis {
+                    Axis::Fixed(n) => format!("Some({n})"),
+                    Axis::Wildcard => "None".into(),
+                    Axis::Symbol(name) => {
+                        format!("Some(json::extent(&dims, {name:?}).map_err(admission)?)")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Kind::Dense(({}).into(), [{axes}].into())", element.rust())
+        }
+        Layout::Tuple(items) => {
+            let items = items.iter().map(native_kind).collect::<Vec<_>>().join(", ");
+            format!("Kind::Tuple(vec![{items}].into())")
+        }
+        Layout::Record(fields) => {
+            let fields = fields
+                .iter()
+                .map(|(name, child)| format!("({name:?}.into(), {})", native_kind(child)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Kind::Record(vec![{fields}].into())")
+        }
+        _ => unreachable!("entry requires concrete element types"),
+    }
+}
+
+fn emit_observations(pattern: &Pattern, value: &str, origin: &str, code: &mut String) {
+    use std::fmt::Write;
+    match pattern {
+        Layout::Leaf(Leaf::Dense(_, axes)) => {
+            let names = axes
+                .iter()
+                .map(|axis| match axis {
+                    Axis::Symbol(name) => format!("Some({name:?})"),
+                    _ => "None".into(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(code, "json::observe_dims({value}, &[{names}], {origin:?}, &mut dims).map_err(admission)?;").unwrap();
+        }
+        Layout::Tuple(items) => {
+            for (i, child) in items.iter().enumerate() {
+                emit_observations(
+                    child,
+                    &format!("{value}.and_then(|v| v.items()?.get({i}))"),
+                    &format!("{origin}.{i}"),
+                    code,
+                );
+            }
+        }
+        Layout::Record(fields) => {
+            for (key, child) in fields {
+                emit_observations(
+                    child,
+                    &format!("{value}.and_then(|v| v.field({key:?}))"),
+                    &format!("{origin}.{key}"),
+                    code,
+                );
+            }
+        }
+        Layout::Leaf(_) => {}
     }
 }
 

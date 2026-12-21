@@ -3,6 +3,7 @@ use super::*;
 use crate::products::Layout;
 
 mod adamw;
+mod native_training;
 pub use adamw::{AdamWCheckpoint, AdamWOptions, GroupedAdamW};
 
 /// A scheme for grouping the named inputs of an array entry. Record fields
@@ -431,98 +432,14 @@ impl<'p> GroupedProgram<'p> {
                 )),
             ));
         }
-        let mut env = Bindings::new();
-        let mut products = Vec::new();
-        for (i, (tensor, input)) in ordered.iter().zip(&plan.inputs).enumerate() {
-            let name = &plan.input_names[i];
-            let invalid =
-                |message| plan.input_failure("input_shape", TensorFailure::precondition(message));
-            if tensor.shape.len() != input.shape.len() {
-                return Err(invalid(format!(
-                    "{name}: expected rank {}, got {}",
-                    input.shape.len(),
-                    tensor.shape.len()
-                )));
-            }
-            for (axis, &actual) in input.shape.iter().zip(&tensor.shape) {
-                if axis.contains('*') {
-                    products.push((name.as_str(), axis.as_str(), actual));
-                    continue;
-                }
-                let expected = match axis.parse::<usize>() {
-                    Ok(n) => n,
-                    Err(_) => *env.entry(axis.clone()).or_insert(actual),
-                };
-                if actual != expected {
-                    return Err(invalid(format!(
-                        "{name}: extent {axis} is {actual}, expected {expected}"
-                    )));
-                }
-            }
-        }
-        while !products.is_empty() {
-            let count = products.len();
-            let mut pending = Vec::new();
-            for (name, axis, actual) in products {
-                let failure = |error| plan.input_failure("input_shape", error);
-                let mut known = Vec::new();
-                let mut missing = Vec::new();
-                for factor in axis.split('*') {
-                    if let Some(value) = factor.parse().ok().or_else(|| env.get(factor).copied()) {
-                        known.push(value);
-                    } else {
-                        missing.push(factor);
-                    }
-                }
-                let product = volume_checked(&known).map_err(failure)?;
-                match missing.as_slice() {
-                    [] if actual == product => (),
-                    [] => {
-                        return Err(failure(TensorFailure::precondition(format!(
-                            "{name}: extent {axis} is {actual}, expected {product}"
-                        ))));
-                    }
-                    &[factor] if product != 0 => {
-                        if !actual.is_multiple_of(product) {
-                            return Err(failure(TensorFailure::precondition(format!(
-                                "{name}: extent {axis} is {actual}, not divisible by {product}"
-                            ))));
-                        }
-                        env.insert(factor.into(), actual / product);
-                    }
-                    _ => pending.push((name, axis, actual)),
-                }
-            }
-            if pending.len() == count {
-                let (name, axis, _) = pending[0];
-                return Err(plan.input_failure(
-                    "input_shape",
-                    TensorFailure::precondition(format!("{name}: ambiguous extent {axis}")),
-                ));
-            }
-            products = pending;
-        }
-        for (i, &root) in self.roots.iter().enumerate() {
-            if i != root {
-                let (a, b) = (&ordered[i], &ordered[root]);
-                let same_view = a.shares_storage(b)
-                    && a.base_offset() == b.base_offset()
-                    && a.strides() == b.strides();
-                if a.shape != b.shape
-                    || (!same_view && !a.values().zip(b.values()).all(|(a, b)| a.same_value(b)))
-                {
-                    return Err(plan.input_failure(
-                        "input_group",
-                        TensorFailure::precondition(format!(
-                            "tied inputs {} and {} must have identical shapes and values",
-                            plan.input_names[root], plan.input_names[i]
-                        )),
-                    ));
-                }
-                ordered[i] = ordered[root].clone();
-            }
-        }
-        Ok(env)
+        let inputs = plan.input_names.iter().map(String::as_str).zip(
+            plan.inputs
+                .iter()
+                .map(|input| input.shape.iter().map(String::as_str)),
+        );
+        bind_group(ordered, inputs, &self.roots, |operation, error| {
+            plan.input_failure(operation, error)
+        })
     }
 
     fn execute<T: Element>(
@@ -539,6 +456,8 @@ impl<'p> GroupedProgram<'p> {
             .map(|(slots, _)| slots)
     }
 }
+
+include!("groups/bind.rs");
 
 fn enumerate_leaves(node: &Layout<usize>, path: &mut Vec<String>, slots: &mut Vec<GradientSlot>) {
     match node {

@@ -1730,7 +1730,7 @@ impl Plan {
             .push_str("#![allow(dead_code,unused_variables)]\n");
         artifact.checked_stdio();
         artifact.array_view();
-        self.rust_module(&mut artifact, fast, sites, observed, None);
+        self.rust_module(&mut artifact, fast, sites, observed, None, None);
         if observed {
             artifact.rust.push_str(
                 "pub use array_runtime::{ArrayFallback,ArrayGuard,ArrayPath,ArrayPrecision,ArrayRecord,ArrayRecorder,ArraySite};\n\
@@ -1767,6 +1767,7 @@ fn main()->std::process::ExitCode{
         sites: &super::native::Sites<'_>,
         observed: bool,
         embedded: Option<(usize, &str)>,
+        grouped: Option<&GroupedGradient<'_, '_>>,
     ) {
         let module = embedded.map_or("array_runtime".into(), |(id, _)| format!("array_call_{id}"));
         writeln!(artifact.rust, "mod {module} {{").unwrap();
@@ -1841,7 +1842,7 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
 }
 "#,
         );
-        if self.steps.iter().any(|s| matches!(s.op, Grad(_))) {
+        if grouped.is_some() || self.steps.iter().any(|s| matches!(s.op, Grad(_))) {
             artifact.include("array_reverse_mode", &[include_str!("arrays/reverse.rs")]);
         }
         let code = &mut artifact.rust;
@@ -1872,6 +1873,11 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             for (i, input) in self.inputs.iter().enumerate() {
                 writeln!(code, "let cells: Vec<Scalar> = cells{i}.iter().map(|cell| match cell {{ Value::{variant}(number) => *number, _ => unreachable!(\"checked dense element\") }}).collect();\nlet v{i} = Scalar::validate(&cells, {:?}).and_then(|()| Tensor::new(shape{i}.to_vec(),cells)).map_err(|e|tensor_failure(e,INPUT_SITE,None))?;", input.range).unwrap();
             }
+        } else if grouped.is_some() {
+            code.push_str("fn evaluate(ordered: Vec<Tensor<Scalar>>) -> Result<(Scalar, Vec<Tensor<Scalar>>), NativeFailure> {\nlet (env, ordered) = admit(ordered)?;\n");
+            for i in 0..self.inputs.len() {
+                writeln!(code, "let v{i}=ordered[{i}].clone();").unwrap();
+            }
         } else if observed {
             code.push_str(
                 "pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{run_recorded(xs,dims,&mut ())}\n\
@@ -1882,7 +1888,7 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
         } else {
             code.push_str("pub fn run(xs:&[Scalar],dims:&str)->Result<String,NativeFailure>{\n");
         }
-        if embedded.is_none() {
+        if embedded.is_none() && grouped.is_none() {
             let bind = measured(
                 ArraySite::Bind,
                 ArrayPath::Direct,
@@ -1959,7 +1965,16 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             let site = step_site(s);
             let line = s.line;
             let at_step = |expr| measured(ArraySite::Step(slot), s.op.initial_path(), expr);
-            let typed = |expr| format!("{expr}.map_err(|e|tensor_failure(e,{site},Some({line})))");
+            let typed = |expr| {
+                if grouped.is_some() {
+                    let prefix = sites.line_prefix(line);
+                    format!(
+                        "{expr}.map_err(|e|tensor_failure(e,{site},None).with_message_prefix({prefix:?}))"
+                    )
+                } else {
+                    format!("{expr}.map_err(|e|tensor_failure(e,{site},Some({line})))")
+                }
+            };
             let expr = match &s.op {
                 Grad(loss) => {
                     if generated.insert(*loss) {
@@ -2046,6 +2061,11 @@ fn tensor_failure(error: TensorFailure, site: Site, line: Option<usize>) -> Nati
             };
             let work = at_step(typed(expr));
             writeln!(code, "let v{slot}={work}?;").unwrap();
+        }
+        if let Some(request) = grouped {
+            request.emit_reverse(code, sites, fast);
+            code.push_str("}\n");
+            return;
         }
         let result = if embedded.is_some() {
             scalars::rust_product(&self.result_layout, "Value", |&id| {

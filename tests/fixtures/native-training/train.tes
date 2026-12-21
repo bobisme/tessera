@@ -1,0 +1,3 @@
+fit(x, y, w, alias) : Matrix F32 n d × Matrix F32 n 1 × Matrix F32 d 1 × Matrix F32 d 1 → F32 ←
+  prediction ← x @ (w + alias)
+  sum ((prediction - y)²)

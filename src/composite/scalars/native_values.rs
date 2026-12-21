@@ -15,7 +15,12 @@ pub(super) fn supports_text(op: TextOp) -> bool {
     }
 }
 
-pub(super) fn include_json(artifact: &mut CpuArtifact, primitives: bool, input: bool) {
+pub(super) fn include_json(
+    artifact: &mut CpuArtifact,
+    primitives: bool,
+    input: bool,
+    extents: bool,
+) {
     artifact
         .rust
         .push_str("\nuse scalar as runtime;\nmod json {\n");
@@ -48,8 +53,14 @@ pub(super) fn include_json(artifact: &mut CpuArtifact, primitives: bool, input: 
             &[
                 "\nmod native_input {\n",
                 include_str!("json/native_input.rs"),
-                "\n}\npub(crate) use native_input::arguments;\n",
+                "\ntyped_arguments!();\n}\npub(crate) use native_input::{arguments, decode_arguments, parse_arguments};\n",
             ],
+        );
+    }
+    if extents {
+        artifact.include(
+            "scalar_symbolic_extents",
+            &[include_str!("json/native_extents.rs")],
         );
     }
     artifact.rust.push_str("\n}\n");

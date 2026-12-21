@@ -72,6 +72,7 @@ proofs and compatible, stale and selectively reused CI receipts. See
 |---|---|---|
 | CPU numerical vector/report | Checked stdin/stdout protocol; vector helpers selected by the lowered operations and checked fallbacks | Linux ELF: selected components, loader path and direct system libraries; no external service or persistent storage |
 | CPU scalar and ranked array | Scalar or array runtime as needed, with conditional text input, scalar-to-array bridge and reverse-mode support | Same Linux ELF inventory |
+| CPU grouped training | Native forward and reverse code, grouped shape admission, AdamW, and JSON launcher | Same Linux ELF inventory, plus `cpu-grouped-v1` and `json_stdio`; checkpoints are stored by the caller |
 | CPU pure scalar application | Native branches, guarded matches, ordered loops and lexical callbacks; conditional JSON input, ordered maps/sets and `std.json` primitives | Same Linux ELF inventory |
 | CPU provider-backed entry | Unsupported by standalone `build`; run with interpreter and explicit grants | No native artifact or inventory |
 | `cuda`, `cuda-tree`, `cublas` | Existing GPU build paths | `--dependency-inventory` is unsupported |
@@ -537,8 +538,8 @@ unsupported for parameterized variants.
 
 | Feature | CPU interpreter | Native CPU | CUDA lowering |
 |---|---|---|---|
-| JSON entry products with `Int` IDs, `F32` embeddings, `Bool` masks and text labels | Supported | Supported for pure scalar entries without entry-bound named extents | Unsupported |
-| Named extents spanning record and tuple fields, including empty arrays with known inner extents | Checked at input admission; declared output shapes checked at return | Unsupported for these entries | Unsupported for these entries |
+| JSON entry products with `Int` IDs, `F32` embeddings, `Bool` masks and text labels | Supported | Supported for pure scalar entries | Unsupported |
+| Named extents spanning record and tuple fields, including empty arrays with known inner extents | Checked at input admission; declared output shapes checked at return | Same admission and output checks | Unsupported for these entries |
 | Implicit arithmetic conversion between `F32` and typed `Int` or `Real` | Rejected during typing | — | — |
 
 The [batch fixtures](../../tests/fixtures/heterogeneous-products/) cover a
@@ -546,6 +547,23 @@ nonempty batch, an empty batch, and a mismatched mask that fails before the
 entry's stdout effect. `cargo test --test heterogeneous_products` also
 checks a precision error and an output mismatch hidden by an empty outer
 axis. This CPU path does not require CUDA.
+
+## Grouped training deployment
+
+| Feature | CPU reference | Native CPU | CUDA lowering |
+|---|---|---|---|
+| Nested groups and tied gradients for ranked floating entries | Grouped host API | Build-time group declaration, native forward and reverse calls; explicit `cpu-grouped-v1` | This launcher is unsupported |
+| Default AdamW and checkpoint resume | Grouped host API | JSON stdio, versioned exact-bit state; the caller persists checkpoints | This checkpoint protocol is unsupported |
+| Full Shakespeare driver (corpus loading, sampling, validation and generation) | Rust CPU example driver | Not supplied by grouped training launcher | Separate GPU driver |
+
+Run `cargo test --locked --offline --test native_training` for the
+[fixtures](../../tests/fixtures/native-training/). It compares heterogeneous
+results and failure spans, as well as grouped losses, gradient leaves and
+exact resumed state, using binaries deployed without their build files. On
+x86-64 glibc Linux with bubblewrap and namespaces, add
+`isolated_training_and_heterogeneous_apps -- --ignored` to run in a restricted
+filesystem with only the inventoried libraries. See the
+[build and protocol guide](../../GUIDE.md#compile-heterogeneous-array-products-and-grouped-cpu-training).
 
 ## Provider contracts
 

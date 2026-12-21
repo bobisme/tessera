@@ -69,6 +69,54 @@ impl Adjoints<'_> {
         Tensor::new(x.shape.clone(), data)
     }
 }
+
+impl<'a> Adjoints<'a> {
+    fn seed<T: Element>(
+        slots: &[&Tensor<T>],
+        loss: usize,
+        active: Vec<bool>,
+        fast: bool,
+        input_roots: &'a [usize],
+    ) -> Self {
+        let mut adj = Self {
+            input_roots,
+            single: T::NAME == "F32",
+            active,
+            fast,
+            data: vec![None; slots.len()],
+        };
+        let root = adj.root(loss);
+        adj.data[root] = Some(vec![1.]);
+        adj
+    }
+
+    #[inline]
+    fn pull_step<T: Element>(
+        &mut self,
+        slots: &[&Tensor<T>],
+        src: usize,
+        dst: usize,
+        op: Rule<'_>,
+        trace: Option<(&mut String, usize)>,
+    ) -> TensorResult<()> {
+        let Some(g) = self.data[dst].take() else {
+            return Ok(());
+        };
+        if let Some((text, loss)) = trace {
+            text.push_str(&format!(
+                "  d%{loss}/d%{dst} : Real{:?} = {g:?} ({op:?})\n",
+                slots[dst].shape
+            ));
+        }
+        for j in op.sources(src).into_iter().flatten() {
+            if self.active[j] {
+                let j = self.root(j);
+                self.data[j].get_or_insert_with(|| vec![0.; slots[j].len()]);
+            }
+        }
+        self.pull(slots, src, dst, op, &g)
+    }
+}
 fn reverse<T: Element>(
     slots: &[&Tensor<T>],
     targets: &[usize],
@@ -95,41 +143,24 @@ fn reverse_with_ties<'a, T: Element>(
     for (i, &(src, _, op)) in rules.iter().enumerate() {
         active[i + 1] |= op.sources(src).into_iter().flatten().any(|j| active[j]);
     }
-    let mut adj = Adjoints {
-        input_roots,
-        single: T::NAME == "F32",
-        active,
-        fast,
-        data: vec![None; slots.len()],
-    };
-    let loss_root = adj.root(loss);
-    adj.data[loss_root] = Some(vec![1.]);
+    let mut adj = Adjoints::seed(slots, loss, active, fast, input_roots);
     for (i, &(src, line, op)) in rules.iter().enumerate().rev() {
         let dst = i + 1;
         if !adj.active[dst] || matches!(op, Rule::Input) {
             continue;
         }
-        let Some(g) = adj.data[dst].take() else {
-            continue;
-        };
-        if let Some(text) = trace.as_deref_mut() {
-            text.push_str(&format!(
-                "  d%{loss}/d%{dst} : Real{:?} = {g:?} ({op:?})\n",
-                slots[dst].shape
-            ));
-        }
-        for j in op.sources(src).into_iter().flatten() {
-            if adj.active[j] {
-                let j = adj.root(j);
-                adj.data[j].get_or_insert_with(|| vec![0.; slots[j].len()]);
-            }
-        }
-        adj.pull(slots, src, dst, op, &g)
-            .map_err(|failure| TensorFailure::Backward {
-                slot: dst,
-                line,
-                failure: Box::new(failure),
-            })?;
+        adj.pull_step(
+            slots,
+            src,
+            dst,
+            op,
+            trace.as_deref_mut().map(|text| (text, loss)),
+        )
+        .map_err(|failure| TensorFailure::Backward {
+            slot: dst,
+            line,
+            failure: Box::new(failure),
+        })?;
     }
     Ok(adj)
 }
@@ -156,6 +187,7 @@ fn broadcast_index(mut i: usize, out: &[usize], arg: &[usize]) -> usize {
     pos
 }
 impl Adjoints<'_> {
+    #[inline]
     fn pull<T: Element>(
         &mut self,
         slots: &[&Tensor<T>],
@@ -258,7 +290,11 @@ impl Adjoints<'_> {
                     let inner = volume_checked(&x.shape[axis + 1..])?;
                     let block = y.shape[axis] * inner;
                     for (i, &v) in g.iter().enumerate() {
-                        self.add(a, (i / block * x.shape[axis] + start) * inner + i % block, v)?;
+                        self.add(
+                            a,
+                            (i / block * x.shape[axis] + start) * inner + i % block,
+                            v,
+                        )?;
                     }
                 }
             }
