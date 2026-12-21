@@ -40,3 +40,10 @@ bubblewrap and unprivileged namespaces. `just distributed-release` additionally
 needs its private PostgreSQL fixtures and server tools. Running these reference
 gates does not establish that either explicit native emitter supports those
 workflows or adapters.
+
+The [host workflow adapter](../../runtime/native_workflow/README.md) accepts
+verified pure `(Int, Int) → Int` kernels. The host binds the program and
+codec identities and opens a journal. Run `native_workflow_adapter` to
+check commit, duplicate events, recovery and checked failures on emitted
+objects. This boundary is separate from CLI profile admission. It cannot
+resume an effectful program or dispatch its commands.

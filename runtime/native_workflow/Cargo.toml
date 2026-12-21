@@ -1,0 +1,13 @@
+[package]
+name = "tessera-native-workflow-adapter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+durable-sqlite = ["tessera/durable-sqlite"]
+durable-postgres = ["tessera/durable-postgres"]
+
+[dependencies]
+tessera = { path = "../..", default-features = false }
