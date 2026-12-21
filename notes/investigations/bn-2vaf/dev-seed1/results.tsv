@@ -1,0 +1,1981 @@
+case	family	arm	budget	observations	rejected	search_us	status	lean_ms	formula
+1	trees	cold	6	2	0	7	none	-	-
+1	trees	bookA	6	6	11	25	none	-	-
+1	trees	bookB	6	6	0	6	none	-	-
+1	trees	short	6	2	0	1090	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short9	6	3	1	1409	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short3	6	6	3	1982	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	cold	11	11	2	11	none	-	-
+1	trees	bookA	11	11	13	23	none	-	-
+1	trees	bookB	11	11	2	6	none	-	-
+1	trees	short	11	2	0	1040	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short9	11	3	1	1333	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short3	11	6	3	1965	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	cold	16	16	4	9	none	-	-
+1	trees	bookA	16	16	15	18	none	-	-
+1	trees	bookB	16	16	4	7	none	-	-
+1	trees	short	16	2	0	1481	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short9	16	3	1	1351	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short3	16	6	3	2045	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	cold	24	24	5	28	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	bookA	24	24	16	32	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	bookB	24	24	5	13	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short	24	2	0	1254	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short9	24	3	1	1384	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short3	24	6	3	2034	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	cold	64	24	5	24	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	bookA	64	24	16	30	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	bookB	64	24	5	13	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short	64	2	0	1059	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short9	64	3	1	1343	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+1	trees	short3	64	6	3	1995	pass	936	-1·S0·S1 + 1·S1·S2 + 2·S1·S3 + -1·S1·S4 + 1·S2·S2 + 2·S2·S3
+2	trees	cold	6	2	0	1	none	-	-
+2	trees	bookA	6	6	0	4	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	bookB	6	6	0	19	none	-	-
+2	trees	short	6	2	0	1362	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short9	6	3	1	1418	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short3	6	6	3	2113	none	-	-
+2	trees	cold	11	11	2	12	none	-	-
+2	trees	bookA	11	6	0	6	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	bookB	11	11	2	9	none	-	-
+2	trees	short	11	2	0	1054	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short9	11	3	1	1388	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short3	11	7	3	2106	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	cold	16	16	4	14	none	-	-
+2	trees	bookA	16	6	0	4	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	bookB	16	16	4	11	none	-	-
+2	trees	short	16	2	0	1636	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short9	16	3	1	1370	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short3	16	7	3	2100	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	cold	24	24	5	24	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	bookA	24	6	0	5	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	bookB	24	24	5	17	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short	24	2	0	1019	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short9	24	3	1	1360	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short3	24	7	3	2087	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	cold	64	24	5	12	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	bookA	64	6	0	2	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	bookB	64	24	5	11	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short	64	2	0	1155	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short9	64	3	1	1389	pass	955	-1·S2·S2 + 3·S2·S3
+2	trees	short3	64	7	3	2387	pass	955	-1·S2·S2 + 3·S2·S3
+3	trees	cold	6	2	0	4	none	-	-
+3	trees	bookA	6	6	11	19	none	-	-
+3	trees	bookB	6	6	0	6	none	-	-
+3	trees	short	6	3	1	4056	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short9	6	4	2	2510	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short3	6	6	4	2601	none	-	-
+3	trees	cold	11	11	2	14	none	-	-
+3	trees	bookA	11	11	13	31	none	-	-
+3	trees	bookB	11	11	2	19	none	-	-
+3	trees	short	11	3	1	4293	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short9	11	4	2	2364	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short3	11	7	4	2146	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	cold	16	16	4	19	none	-	-
+3	trees	bookA	16	16	15	26	none	-	-
+3	trees	bookB	16	16	4	10	none	-	-
+3	trees	short	16	3	1	4026	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short9	16	4	2	2358	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short3	16	7	4	2141	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	cold	24	24	6	18	none	-	-
+3	trees	bookA	24	24	17	33	none	-	-
+3	trees	bookB	24	24	6	14	none	-	-
+3	trees	short	24	3	1	4004	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short9	24	4	2	2358	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short3	24	7	4	2164	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	cold	64	45	9	65	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	bookA	64	45	20	61	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	bookB	64	45	9	37	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short	64	3	1	4043	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short9	64	4	2	2341	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+3	trees	short3	64	7	4	2127	pass	1583	2·S1·S2 + -3·S2·S3 + -1·S2·S4 + 1·S2·S5 + 1·S2·S6 + -2·S3·S4 + 1·S3·S5 + -1·S3·S6 + -1·S4·S5
+4	trees	cold	6	2	0	4	none	-	-
+4	trees	bookA	6	6	11	19	none	-	-
+4	trees	bookB	6	6	0	5	none	-	-
+4	trees	short	6	2	0	1132	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short9	6	3	1	1431	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short3	6	6	3	1799	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	cold	11	11	2	11	none	-	-
+4	trees	bookA	11	11	13	22	none	-	-
+4	trees	bookB	11	11	2	7	none	-	-
+4	trees	short	11	2	0	1072	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short9	11	3	1	1378	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short3	11	6	3	1807	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	cold	16	16	4	9	none	-	-
+4	trees	bookA	16	16	15	18	none	-	-
+4	trees	bookB	16	16	4	7	none	-	-
+4	trees	short	16	2	0	1072	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short9	16	3	1	1389	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short3	16	6	3	3055	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	cold	24	24	6	19	none	-	-
+4	trees	bookA	24	24	17	25	none	-	-
+4	trees	bookB	24	24	6	10	none	-	-
+4	trees	short	24	2	0	1075	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short9	24	3	1	1385	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short3	24	6	3	1795	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	cold	64	52	10	60	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	bookA	64	52	21	59	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	bookB	64	52	10	37	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short	64	2	0	1077	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short9	64	3	1	1419	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+4	trees	short3	64	6	3	1839	pass	990	-1·S1·S4 + 1·S2·S3 + 1·S2·S4 + -1·S4·S5 + 1·S5·S5
+5	trees	cold	6	2	0	2	none	-	-
+5	trees	bookA	6	6	11	18	pass	802	1·S2·S3
+5	trees	bookB	6	6	0	19	none	-	-
+5	trees	short	6	2	0	1276	pass	802	1·S2·S3
+5	trees	short9	6	2	0	752	pass	802	1·S2·S3
+5	trees	short3	6	4	0	902	pass	802	1·S2·S3
+5	trees	cold	11	9	0	7	pass	802	1·S2·S3
+5	trees	bookA	11	9	0	9	pass	802	1·S2·S3
+5	trees	bookB	11	9	0	3	pass	802	1·S2·S3
+5	trees	short	11	2	0	1000	pass	802	1·S2·S3
+5	trees	short9	11	2	0	743	pass	802	1·S2·S3
+5	trees	short3	11	4	0	894	pass	802	1·S2·S3
+5	trees	cold	16	9	0	3	pass	802	1·S2·S3
+5	trees	bookA	16	9	0	5	pass	802	1·S2·S3
+5	trees	bookB	16	9	0	2	pass	802	1·S2·S3
+5	trees	short	16	2	0	999	pass	802	1·S2·S3
+5	trees	short9	16	2	0	739	pass	802	1·S2·S3
+5	trees	short3	16	4	0	894	pass	802	1·S2·S3
+5	trees	cold	24	9	0	2	pass	802	1·S2·S3
+5	trees	bookA	24	9	0	5	pass	802	1·S2·S3
+5	trees	bookB	24	9	0	2	pass	802	1·S2·S3
+5	trees	short	24	2	0	995	pass	802	1·S2·S3
+5	trees	short9	24	2	0	741	pass	802	1·S2·S3
+5	trees	short3	24	4	0	896	pass	802	1·S2·S3
+5	trees	cold	64	9	0	2	pass	802	1·S2·S3
+5	trees	bookA	64	9	0	4	pass	802	1·S2·S3
+5	trees	bookB	64	9	0	2	pass	802	1·S2·S3
+5	trees	short	64	2	0	997	pass	802	1·S2·S3
+5	trees	short9	64	2	0	741	pass	802	1·S2·S3
+5	trees	short3	64	4	0	890	pass	802	1·S2·S3
+6	trees	cold	6	2	0	3	none	-	-
+6	trees	bookA	6	6	0	3	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	bookB	6	6	0	16	none	-	-
+6	trees	short	6	2	0	1115	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short9	6	2	0	713	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short3	6	4	1	968	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	cold	11	11	2	8	none	-	-
+6	trees	bookA	11	6	0	5	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	bookB	11	11	2	7	none	-	-
+6	trees	short	11	2	0	1050	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short9	11	2	0	713	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short3	11	4	1	1002	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	cold	16	16	4	10	none	-	-
+6	trees	bookA	16	6	0	3	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	bookB	16	16	4	9	none	-	-
+6	trees	short	16	2	0	1158	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short9	16	2	0	859	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short3	16	4	1	1233	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	cold	24	24	6	31	none	-	-
+6	trees	bookA	24	6	0	8	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	bookB	24	24	6	19	none	-	-
+6	trees	short	24	2	0	1412	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short9	24	2	0	735	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short3	24	4	1	1052	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	cold	64	28	6	22	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	bookA	64	6	0	4	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	bookB	64	28	6	18	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short	64	2	0	1083	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short9	64	2	0	751	pass	1050	1·S1·S1 + 1·S2·S4
+6	trees	short3	64	4	1	1008	pass	1050	1·S1·S1 + 1·S2·S4
+7	trees	cold	6	2	0	3	none	-	-
+7	trees	bookA	6	6	11	22	none	-	-
+7	trees	bookB	6	6	0	7	none	-	-
+7	trees	short	6	6	2	8020	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short9	6	5	3	4485	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short3	6	6	5	2173	none	-	-
+7	trees	cold	11	11	2	14	none	-	-
+7	trees	bookA	11	11	13	26	none	-	-
+7	trees	bookB	11	11	2	9	none	-	-
+7	trees	short	11	6	2	7179	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short9	11	5	3	4446	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short3	11	11	8	4322	none	-	-
+7	trees	cold	16	16	4	23	none	-	-
+7	trees	bookA	16	16	15	37	none	-	-
+7	trees	bookB	16	16	4	13	none	-	-
+7	trees	short	16	6	2	7238	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short9	16	5	3	4577	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short3	16	12	8	4087	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	cold	24	24	6	34	none	-	-
+7	trees	bookA	24	24	17	37	none	-	-
+7	trees	bookB	24	24	6	18	none	-	-
+7	trees	short	24	6	2	7184	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short9	24	5	3	4425	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short3	24	12	8	3421	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	cold	64	45	9	62	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	bookA	64	45	20	62	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	bookB	64	45	9	43	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short	64	6	2	7186	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short9	64	5	3	4421	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+7	trees	short3	64	12	8	3416	pass	2123	-1·S0·S7 + -2·S1·S4 + 7·S1·S5 + -7·S1·S6 + 3·S1·S7 + 2·S2·S3 + -4·S2·S4 + -2·S2·S5 + 2·S2·S6 + 1·S3·S3 + -2·S3·S4 + -2·S3·S5 + 1·S4·S5
+8	trees	cold	6	2	0	2	none	-	-
+8	trees	bookA	6	6	0	4	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	bookB	6	6	0	16	none	-	-
+8	trees	short	6	2	0	1218	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short9	6	2	0	725	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short3	6	6	3	1947	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	cold	11	9	0	8	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	bookA	11	6	0	8	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	bookB	11	9	0	4	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short	11	2	0	1077	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short9	11	2	0	696	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short3	11	6	3	1891	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	cold	16	9	0	6	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	bookA	16	6	0	5	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	bookB	16	9	0	4	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short	16	2	0	1108	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short9	16	2	0	707	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short3	16	6	3	1822	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	cold	24	9	0	6	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	bookA	24	6	0	4	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	bookB	24	9	0	4	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short	24	2	0	1044	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short9	24	2	0	689	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short3	24	6	3	3142	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	cold	64	9	0	7	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	bookA	64	6	0	5	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	bookB	64	9	0	3	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short	64	2	0	1047	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short9	64	2	0	692	pass	842	1·S0·S5 + 2·S1·S4
+8	trees	short3	64	6	3	1860	pass	842	1·S0·S5 + 2·S1·S4
+9	trees	cold	6	2	0	5	none	-	-
+9	trees	bookA	6	6	11	20	none	-	-
+9	trees	bookB	6	6	0	5	none	-	-
+9	trees	short	6	3	1	4866	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short9	6	4	2	2590	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short3	6	6	5	2231	none	-	-
+9	trees	cold	11	11	2	12	none	-	-
+9	trees	bookA	11	11	13	25	none	-	-
+9	trees	bookB	11	11	2	7	none	-	-
+9	trees	short	11	3	1	4784	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short9	11	4	2	2524	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short3	11	8	5	2791	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	cold	16	16	4	20	none	-	-
+9	trees	bookA	16	16	15	29	none	-	-
+9	trees	bookB	16	16	4	10	none	-	-
+9	trees	short	16	3	1	4783	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short9	16	4	2	2502	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short3	16	8	5	2562	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	cold	24	24	6	19	none	-	-
+9	trees	bookA	24	24	17	27	none	-	-
+9	trees	bookB	24	24	6	14	none	-	-
+9	trees	short	24	3	1	4799	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short9	24	4	2	2650	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short3	24	8	5	2466	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	cold	64	33	7	43	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	bookA	64	33	18	44	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	bookB	64	33	7	21	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short	64	3	1	4868	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short9	64	4	2	2445	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+9	trees	short3	64	8	5	2856	pass	927	2·S1·S5 + 2·S2·S5 + 1·S3·S3 + 4·S3·S4
+10	trees	cold	6	2	0	14	none	-	-
+10	trees	bookA	6	6	11	25	none	-	-
+10	trees	bookB	6	6	0	8	none	-	-
+10	trees	short	6	4	2	8928	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short9	6	5	3	5695	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short3	6	6	5	2067	none	-	-
+10	trees	cold	11	11	2	15	none	-	-
+10	trees	bookA	11	11	13	27	none	-	-
+10	trees	bookB	11	11	2	10	none	-	-
+10	trees	short	11	4	2	9083	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short9	11	5	3	4204	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short3	11	9	6	2680	WRONG	-	-1·S0·S2 + 1·S1·S3 + -1·S1·S6 + 1·S1·S7 + -1·S2·S3 + 2·S2·S4 + 1·S2·S5 + -1·S2·S8 + 2·S3·S3 + 1·S3·S5 + -2·S3·S6 + 5·S4·S5 + 2·S4·S6 + 1·S5·S5
+10	trees	cold	16	16	4	23	none	-	-
+10	trees	bookA	16	16	15	30	none	-	-
+10	trees	bookB	16	16	4	14	none	-	-
+10	trees	short	16	4	2	8121	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short9	16	5	3	4242	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short3	16	9	6	2713	WRONG	-	-1·S0·S2 + 1·S1·S3 + -1·S1·S6 + 1·S1·S7 + -1·S2·S3 + 2·S2·S4 + 1·S2·S5 + -1·S2·S8 + 2·S3·S3 + 1·S3·S5 + -2·S3·S6 + 5·S4·S5 + 2·S4·S6 + 1·S5·S5
+10	trees	cold	24	24	6	34	none	-	-
+10	trees	bookA	24	24	17	38	none	-	-
+10	trees	bookB	24	24	6	19	none	-	-
+10	trees	short	24	4	2	8219	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short9	24	5	3	4253	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short3	24	9	6	2944	WRONG	-	-1·S0·S2 + 1·S1·S3 + -1·S1·S6 + 1·S1·S7 + -1·S2·S3 + 2·S2·S4 + 1·S2·S5 + -1·S2·S8 + 2·S3·S3 + 1·S3·S5 + -2·S3·S6 + 5·S4·S5 + 2·S4·S6 + 1·S5·S5
+10	trees	cold	64	52	10	114	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	bookA	64	52	21	96	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	bookB	64	52	10	64	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short	64	4	2	8825	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short9	64	5	3	4522	pass	1600	-1·S0·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S2·S4 + -1·S2·S8 + 1·S3·S3 + 2·S3·S5 + -3·S3·S6 + 1·S3·S7 + 6·S4·S5 + 2·S4·S6
+10	trees	short3	64	9	6	3037	WRONG	-	-1·S0·S2 + 1·S1·S3 + -1·S1·S6 + 1·S1·S7 + -1·S2·S3 + 2·S2·S4 + 1·S2·S5 + -1·S2·S8 + 2·S3·S3 + 1·S3·S5 + -2·S3·S6 + 5·S4·S5 + 2·S4·S6 + 1·S5·S5
+11	trees	cold	6	2	0	6	none	-	-
+11	trees	bookA	6	6	11	22	none	-	-
+11	trees	bookB	6	6	0	6	none	-	-
+11	trees	short	6	3	1	4397	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short9	6	5	3	4165	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short3	6	6	5	2340	none	-	-
+11	trees	cold	11	11	2	13	none	-	-
+11	trees	bookA	11	11	13	24	none	-	-
+11	trees	bookB	11	11	2	7	none	-	-
+11	trees	short	11	3	1	4225	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short9	11	5	3	4241	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short3	11	8	5	2855	WRONG	-	1·S1·S4 + -1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S2·S3 + -3·S2·S5 + 1·S3·S3 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -1·S3·S7 + -3·S4·S4 + 2·S4·S5 + 2·S4·S6
+11	trees	cold	16	16	4	21	none	-	-
+11	trees	bookA	16	16	15	28	none	-	-
+11	trees	bookB	16	16	4	10	none	-	-
+11	trees	short	16	3	1	4479	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short9	16	5	3	4618	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short3	16	8	5	2799	WRONG	-	1·S1·S4 + -1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S2·S3 + -3·S2·S5 + 1·S3·S3 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -1·S3·S7 + -3·S4·S4 + 2·S4·S5 + 2·S4·S6
+11	trees	cold	24	24	6	29	none	-	-
+11	trees	bookA	24	24	17	32	none	-	-
+11	trees	bookB	24	24	6	14	none	-	-
+11	trees	short	24	3	1	4765	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short9	24	5	3	4254	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short3	24	8	5	2676	WRONG	-	1·S1·S4 + -1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S2·S3 + -3·S2·S5 + 1·S3·S3 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -1·S3·S7 + -3·S4·S4 + 2·S4·S5 + 2·S4·S6
+11	trees	cold	64	52	10	82	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	bookA	64	52	21	71	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	bookB	64	52	10	43	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short	64	3	1	4093	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short9	64	5	3	3954	pass	1169	-4·S2·S5 + -2·S3·S4 + 2·S3·S5 + -3·S4·S4 + 3·S4·S5 + 2·S4·S6 + -1·S5·S5
+11	trees	short3	64	8	5	2637	WRONG	-	1·S1·S4 + -1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S2·S3 + -3·S2·S5 + 1·S3·S3 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -1·S3·S7 + -3·S4·S4 + 2·S4·S5 + 2·S4·S6
+12	trees	cold	6	2	0	2	none	-	-
+12	trees	bookA	6	6	11	17	none	-	-
+12	trees	bookB	6	6	0	5	none	-	-
+12	trees	short	6	3	1	3169	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short9	6	5	3	5397	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short3	6	6	5	2852	none	-	-
+12	trees	cold	11	11	2	14	none	-	-
+12	trees	bookA	11	11	13	30	none	-	-
+12	trees	bookB	11	11	2	10	none	-	-
+12	trees	short	11	3	1	3850	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short9	11	5	3	4221	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short3	11	8	5	2629	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	cold	16	16	4	22	none	-	-
+12	trees	bookA	16	16	15	29	none	-	-
+12	trees	bookB	16	16	4	11	none	-	-
+12	trees	short	16	3	1	3420	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short9	16	5	3	5453	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short3	16	8	5	3220	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	cold	24	24	6	37	none	-	-
+12	trees	bookA	24	24	17	47	none	-	-
+12	trees	bookB	24	24	6	22	none	-	-
+12	trees	short	24	3	1	3546	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short9	24	5	3	4481	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short3	24	8	5	2665	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	cold	64	39	8	69	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	bookA	64	39	19	54	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	bookB	64	39	8	28	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short	64	3	1	3175	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short9	64	5	3	4471	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+12	trees	short3	64	8	5	2433	pass	882	1·S1·S3 + 1·S2·S2 + 1·S2·S3 + -6·S4·S4
+13	powers	cold	6	2	0	4	none	-	-
+13	powers	bookA	6	6	12	19	none	-	-
+13	powers	bookB	6	6	0	4	none	-	-
+13	powers	short	6	4	2	8162	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short9	6	6	4	6248	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short3	6	6	5	2168	none	-	-
+13	powers	cold	11	11	2	11	none	-	-
+13	powers	bookA	11	11	14	22	none	-	-
+13	powers	bookB	11	11	2	6	none	-	-
+13	powers	short	11	4	2	8164	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short9	11	6	4	6177	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short3	11	11	9	3458	none	-	-
+13	powers	cold	16	16	4	18	none	-	-
+13	powers	bookA	16	16	16	29	none	-	-
+13	powers	bookB	16	16	4	8	none	-	-
+13	powers	short	16	4	2	8534	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short9	16	6	4	6361	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short3	16	12	9	3334	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	cold	24	24	6	27	none	-	-
+13	powers	bookA	24	24	18	30	none	-	-
+13	powers	bookB	24	24	6	11	none	-	-
+13	powers	short	24	4	2	8221	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short9	24	6	4	5982	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short3	24	12	9	3329	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	cold	64	52	10	80	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	bookA	64	52	22	67	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	bookB	64	52	10	38	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short	64	4	2	10351	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short9	64	6	4	5944	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+13	powers	short3	64	12	9	3290	pass	816	1·S0·S5 + 1·S0·S10 + 5·S1·S8 + 5·S2·S4 + 10·S2·S6 + 10·S3·S4
+14	powers	cold	6	2	0	5	none	-	-
+14	powers	bookA	6	6	22	20	none	-	-
+14	powers	bookB	6	6	0	5	none	-	-
+14	powers	short	6	6	3	11978	none	-	-
+14	powers	short9	6	6	5	6855	none	-	-
+14	powers	short3	6	6	5	2196	none	-	-
+14	powers	cold	11	11	2	7	none	-	-
+14	powers	bookA	11	11	24	17	none	-	-
+14	powers	bookB	11	11	2	6	none	-	-
+14	powers	short	11	8	4	18510	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	short9	11	9	7	11780	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	short3	11	11	10	3628	none	-	-
+14	powers	cold	16	16	4	19	none	-	-
+14	powers	bookA	16	16	26	28	none	-	-
+14	powers	bookB	16	16	4	10	none	-	-
+14	powers	short	16	8	4	18097	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	short9	16	9	7	11395	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	short3	16	16	13	4301	WRONG	-	2·S0·S6 + 2·S0·S8 + -36·S1·S3 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + 29·S3·S3 + 98·S3·S5 + 1·S3·S7 + 70·S4·S4
+14	powers	cold	24	24	6	29	none	-	-
+14	powers	bookA	24	24	28	47	none	-	-
+14	powers	bookB	24	24	6	18	none	-	-
+14	powers	short	24	8	4	16896	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	short9	24	9	7	10400	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	short3	24	16	13	4051	WRONG	-	2·S0·S6 + 2·S0·S8 + -36·S1·S3 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + 29·S3·S3 + 98·S3·S5 + 1·S3·S7 + 70·S4·S4
+14	powers	cold	64	39	8	55	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	bookA	64	39	30	51	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	bookB	64	39	8	27	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	short	64	8	4	16147	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	short9	64	9	7	10404	pass	1440	2·S0·S6 + 2·S0·S8 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + -20·S3·S3 + 112·S3·S5 + 70·S4·S4
+14	powers	short3	64	16	13	4064	WRONG	-	2·S0·S6 + 2·S0·S8 + -36·S1·S3 + -12·S1·S5 + 16·S1·S7 + 30·S2·S4 + 56·S2·S6 + 29·S3·S3 + 98·S3·S5 + 1·S3·S7 + 70·S4·S4
+15	powers	cold	6	2	0	1	none	-	-
+15	powers	bookA	6	6	0	65	none	-	-
+15	powers	bookB	6	6	0	6	none	-	-
+15	powers	short	6	2	0	974	pass	747	0
+15	powers	short9	6	2	0	1268	pass	747	0
+15	powers	short3	6	3	0	577	pass	747	0
+15	powers	cold	11	10	0	8	none	-	-
+15	powers	bookA	11	10	0	72	none	-	-
+15	powers	bookB	11	10	0	9	none	-	-
+15	powers	short	11	2	0	1028	pass	747	0
+15	powers	short9	11	2	0	724	pass	747	0
+15	powers	short3	11	3	0	576	pass	747	0
+15	powers	cold	16	12	0	9	pass	747	0
+15	powers	bookA	16	12	0	67	pass	747	0
+15	powers	bookB	16	12	0	9	pass	747	0
+15	powers	short	16	2	0	1027	pass	747	0
+15	powers	short9	16	2	0	722	pass	747	0
+15	powers	short3	16	3	0	571	pass	747	0
+15	powers	cold	24	12	0	5	pass	747	0
+15	powers	bookA	24	12	0	65	pass	747	0
+15	powers	bookB	24	12	0	8	pass	747	0
+15	powers	short	24	2	0	1025	pass	747	0
+15	powers	short9	24	2	0	723	pass	747	0
+15	powers	short3	24	3	0	579	pass	747	0
+15	powers	cold	64	12	0	5	pass	747	0
+15	powers	bookA	64	12	0	65	pass	747	0
+15	powers	bookB	64	12	0	8	pass	747	0
+15	powers	short	64	2	0	1130	pass	747	0
+15	powers	short9	64	2	0	739	pass	747	0
+15	powers	short3	64	3	0	577	pass	747	0
+16	powers	cold	6	2	0	6	none	-	-
+16	powers	bookA	6	6	12	26	none	-	-
+16	powers	bookB	6	6	0	6	none	-	-
+16	powers	short	6	4	2	8690	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short9	6	6	4	6855	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short3	6	6	5	2302	none	-	-
+16	powers	cold	11	11	2	14	none	-	-
+16	powers	bookA	11	11	14	26	none	-	-
+16	powers	bookB	11	11	2	9	none	-	-
+16	powers	short	11	4	2	9322	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short9	11	6	4	6385	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short3	11	11	9	3572	none	-	-
+16	powers	cold	16	16	4	21	none	-	-
+16	powers	bookA	16	16	16	28	none	-	-
+16	powers	bookB	16	16	4	12	none	-	-
+16	powers	short	16	4	2	8605	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short9	16	6	4	7498	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short3	16	12	9	3890	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	cold	24	24	6	33	none	-	-
+16	powers	bookA	24	24	18	36	none	-	-
+16	powers	bookB	24	24	6	16	none	-	-
+16	powers	short	24	4	2	8138	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short9	24	6	4	6099	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short3	24	12	9	3389	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	cold	64	52	10	81	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	bookA	64	52	22	73	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	bookB	64	52	10	47	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short	64	4	2	10257	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short9	64	6	4	6089	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+16	powers	short3	64	12	9	3339	pass	853	-1·S0·S5 + -1·S0·S10 + -5·S1·S8 + -5·S2·S4 + -10·S2·S6 + -10·S3·S4
+17	powers	cold	6	2	0	5	none	-	-
+17	powers	bookA	6	6	0	64	none	-	-
+17	powers	bookB	6	6	0	5	none	-	-
+17	powers	short	6	2	0	977	pass	607	0
+17	powers	short9	6	2	0	759	pass	607	0
+17	powers	short3	6	3	0	578	pass	607	0
+17	powers	cold	11	10	0	6	none	-	-
+17	powers	bookA	11	10	0	70	none	-	-
+17	powers	bookB	11	10	0	6	none	-	-
+17	powers	short	11	2	0	1025	pass	607	0
+17	powers	short9	11	2	0	718	pass	607	0
+17	powers	short3	11	3	0	571	pass	607	0
+17	powers	cold	16	12	0	6	pass	607	0
+17	powers	bookA	16	12	0	64	pass	607	0
+17	powers	bookB	16	12	0	6	pass	607	0
+17	powers	short	16	2	0	1018	pass	607	0
+17	powers	short9	16	2	0	770	pass	607	0
+17	powers	short3	16	3	0	579	pass	607	0
+17	powers	cold	24	12	0	7	pass	607	0
+17	powers	bookA	24	12	0	68	pass	607	0
+17	powers	bookB	24	12	0	7	pass	607	0
+17	powers	short	24	2	0	1022	pass	607	0
+17	powers	short9	24	2	0	719	pass	607	0
+17	powers	short3	24	3	0	567	pass	607	0
+17	powers	cold	64	12	0	3	pass	607	0
+17	powers	bookA	64	12	0	63	pass	607	0
+17	powers	bookB	64	12	0	5	pass	607	0
+17	powers	short	64	2	0	1045	pass	607	0
+17	powers	short9	64	2	0	722	pass	607	0
+17	powers	short3	64	3	0	575	pass	607	0
+18	powers	cold	6	2	0	2	none	-	-
+18	powers	bookA	6	6	0	66	none	-	-
+18	powers	bookB	6	6	0	5	none	-	-
+18	powers	short	6	2	0	1015	pass	614	0
+18	powers	short9	6	2	0	950	pass	614	0
+18	powers	short3	6	3	0	546	pass	614	0
+18	powers	cold	11	10	0	7	none	-	-
+18	powers	bookA	11	10	0	66	none	-	-
+18	powers	bookB	11	10	0	6	none	-	-
+18	powers	short	11	2	0	969	pass	614	0
+18	powers	short9	11	2	0	681	pass	614	0
+18	powers	short3	11	3	0	535	pass	614	0
+18	powers	cold	16	12	0	6	pass	614	0
+18	powers	bookA	16	12	0	60	pass	614	0
+18	powers	bookB	16	12	0	6	pass	614	0
+18	powers	short	16	2	0	964	pass	614	0
+18	powers	short9	16	2	0	679	pass	614	0
+18	powers	short3	16	3	0	534	pass	614	0
+18	powers	cold	24	12	0	2	pass	614	0
+18	powers	bookA	24	12	0	58	pass	614	0
+18	powers	bookB	24	12	0	5	pass	614	0
+18	powers	short	24	2	0	961	pass	614	0
+18	powers	short9	24	2	0	679	pass	614	0
+18	powers	short3	24	3	0	538	pass	614	0
+18	powers	cold	64	12	0	1	pass	614	0
+18	powers	bookA	64	12	0	58	pass	614	0
+18	powers	bookB	64	12	0	5	pass	614	0
+18	powers	short	64	2	0	967	pass	614	0
+18	powers	short9	64	2	0	674	pass	614	0
+18	powers	short3	64	3	0	538	pass	614	0
+19	powers	cold	6	2	0	1	none	-	-
+19	powers	bookA	6	6	25	16	none	-	-
+19	powers	bookB	6	6	0	4	none	-	-
+19	powers	short	6	5	3	14923	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short9	6	6	5	9558	none	-	-
+19	powers	short3	6	6	5	2380	none	-	-
+19	powers	cold	11	11	2	13	none	-	-
+19	powers	bookA	11	11	27	27	none	-	-
+19	powers	bookB	11	11	2	8	none	-	-
+19	powers	short	11	5	3	15051	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short9	11	8	6	9849	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short3	11	11	10	3215	none	-	-
+19	powers	cold	16	16	4	20	none	-	-
+19	powers	bookA	16	16	29	27	none	-	-
+19	powers	bookB	16	16	4	10	none	-	-
+19	powers	short	16	5	3	14679	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short9	16	8	6	9872	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short3	16	16	13	3947	none	-	-
+19	powers	cold	24	24	6	21	none	-	-
+19	powers	bookA	24	24	31	29	none	-	-
+19	powers	bookB	24	24	6	12	none	-	-
+19	powers	short	24	5	3	14782	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short9	24	8	6	9855	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short3	24	17	13	3954	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	cold	64	33	7	40	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	bookA	64	33	32	41	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	bookB	64	33	7	19	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short	64	5	3	14673	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short9	64	8	6	9856	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+19	powers	short3	64	17	13	3934	pass	1084	2·S0·S6 + 2·S0·S7 + -12·S1·S5 + 14·S1·S6 + 30·S2·S4 + 42·S2·S5 + -20·S3·S3 + 70·S3·S4
+20	powers	cold	6	2	0	1	none	-	-
+20	powers	bookA	6	6	12	15	none	-	-
+20	powers	bookB	6	6	0	4	none	-	-
+20	powers	short	6	3	1	4205	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short9	6	6	5	7449	none	-	-
+20	powers	short3	6	6	5	2095	none	-	-
+20	powers	cold	11	9	0	9	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	bookA	11	9	0	12	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	bookB	11	9	0	4	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short	11	3	1	4246	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short9	11	7	5	7243	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short3	11	11	10	3218	none	-	-
+20	powers	cold	16	9	0	6	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	bookA	16	9	0	6	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	bookB	16	9	0	3	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short	16	3	1	4199	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short9	16	7	5	7222	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short3	16	13	10	3463	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	cold	24	9	0	3	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	bookA	24	9	0	4	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	bookB	24	9	0	2	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short	24	3	1	4207	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short9	24	7	5	7247	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short3	24	13	10	3483	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	cold	64	9	0	6	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	bookA	64	9	0	7	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	bookB	64	9	0	3	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short	64	3	1	4220	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short9	64	7	5	7260	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+20	powers	short3	64	13	10	3489	pass	703	2·S0·S5 + 10·S1·S4 + 20·S2·S3
+21	powers	cold	6	2	0	4	none	-	-
+21	powers	bookA	6	6	16	18	none	-	-
+21	powers	bookB	6	6	0	4	none	-	-
+21	powers	short	6	4	2	10359	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short9	6	6	5	7649	none	-	-
+21	powers	short3	6	6	5	2073	none	-	-
+21	powers	cold	11	10	0	10	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	bookA	11	10	0	10	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	bookB	11	10	0	4	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short	11	4	2	11398	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short9	11	7	5	7539	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short3	11	11	8	3440	none	-	-
+21	powers	cold	16	10	0	9	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	bookA	16	10	0	11	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	bookB	16	10	0	4	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short	16	4	2	10367	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short9	16	7	5	7279	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short3	16	15	10	3802	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	cold	24	10	0	4	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	bookA	24	10	0	5	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	bookB	24	10	0	3	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short	24	4	2	10338	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short9	24	7	5	7360	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short3	24	15	10	3820	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	cold	64	10	0	7	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	bookA	64	10	0	8	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	bookB	64	10	0	3	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short	64	4	2	10328	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short9	64	7	5	7291	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+21	powers	short3	64	15	10	3808	pass	866	2·S0·S6 + -12·S1·S5 + 30·S2·S4 + -20·S3·S3
+22	powers	cold	6	2	0	4	none	-	-
+22	powers	bookA	6	6	22	18	none	-	-
+22	powers	bookB	6	6	0	5	none	-	-
+22	powers	short	6	4	2	9921	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short9	6	6	5	7788	none	-	-
+22	powers	short3	6	6	5	2199	none	-	-
+22	powers	cold	11	11	2	14	none	-	-
+22	powers	bookA	11	11	24	25	none	-	-
+22	powers	bookB	11	11	2	8	none	-	-
+22	powers	short	11	4	2	10013	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short9	11	7	5	7618	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short3	11	11	10	3358	none	-	-
+22	powers	cold	16	16	4	19	none	-	-
+22	powers	bookA	16	16	26	27	none	-	-
+22	powers	bookB	16	16	4	11	none	-	-
+22	powers	short	16	4	2	9905	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short9	16	7	5	7625	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short3	16	15	12	3932	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	cold	24	24	6	20	none	-	-
+22	powers	bookA	24	24	28	28	none	-	-
+22	powers	bookB	24	24	6	15	none	-	-
+22	powers	short	24	4	2	9915	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short9	24	7	5	7634	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short3	24	15	12	3935	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	cold	64	28	6	25	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	bookA	64	28	28	32	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	bookB	64	28	6	19	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short	64	4	2	9906	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short9	64	7	5	7646	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+22	powers	short3	64	15	12	3931	pass	1029	-2·S0·S5 + -2·S0·S6 + -10·S1·S4 + -12·S1·S5 + -20·S2·S3 + -30·S2·S4 + -20·S3·S3
+23	powers	cold	6	2	0	1	none	-	-
+23	powers	bookA	6	6	12	14	none	-	-
+23	powers	bookB	6	6	0	4	none	-	-
+23	powers	short	6	3	1	4226	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short9	6	6	5	7941	none	-	-
+23	powers	short3	6	6	5	2260	none	-	-
+23	powers	cold	11	9	0	15	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	bookA	11	9	0	13	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	bookB	11	9	0	5	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short	11	3	1	4734	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short9	11	7	5	7869	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short3	11	11	10	3658	none	-	-
+23	powers	cold	16	9	0	10	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	bookA	16	9	0	12	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	bookB	16	9	0	5	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short	16	3	1	5037	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short9	16	7	5	7781	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short3	16	13	10	3488	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	cold	24	9	0	9	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	bookA	24	9	0	11	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	bookB	24	9	0	5	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short	24	3	1	4195	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short9	24	7	5	7238	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short3	24	13	10	3455	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	cold	64	9	0	5	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	bookA	64	9	0	7	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	bookB	64	9	0	4	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short	64	3	1	4567	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short9	64	7	5	7294	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+23	powers	short3	64	13	10	3481	pass	808	-2·S0·S5 + -10·S1·S4 + -20·S2·S3
+24	powers	cold	6	2	0	6	none	-	-
+24	powers	bookA	6	6	0	65	none	-	-
+24	powers	bookB	6	6	0	6	none	-	-
+24	powers	short	6	4	0	1005	pass	846	0
+24	powers	short9	6	2	0	844	pass	846	0
+24	powers	short3	6	3	0	739	pass	846	0
+24	powers	cold	11	10	0	7	none	-	-
+24	powers	bookA	11	10	0	71	none	-	-
+24	powers	bookB	11	10	0	8	none	-	-
+24	powers	short	11	4	0	1038	pass	846	0
+24	powers	short9	11	2	0	745	pass	846	0
+24	powers	short3	11	3	0	602	pass	846	0
+24	powers	cold	16	12	0	10	pass	846	0
+24	powers	bookA	16	12	0	69	pass	846	0
+24	powers	bookB	16	12	0	8	pass	846	0
+24	powers	short	16	4	0	1038	pass	846	0
+24	powers	short9	16	2	0	724	pass	846	0
+24	powers	short3	16	3	0	571	pass	846	0
+24	powers	cold	24	12	0	4	pass	846	0
+24	powers	bookA	24	12	0	64	pass	846	0
+24	powers	bookB	24	12	0	7	pass	846	0
+24	powers	short	24	4	0	1025	pass	846	0
+24	powers	short9	24	2	0	771	pass	846	0
+24	powers	short3	24	3	0	557	pass	846	0
+24	powers	cold	64	12	0	13	pass	846	0
+24	powers	bookA	64	12	0	69	pass	846	0
+24	powers	bookB	64	12	0	9	pass	846	0
+24	powers	short	64	4	0	972	pass	846	0
+24	powers	short9	64	2	0	677	pass	846	0
+24	powers	short3	64	3	0	543	pass	846	0
+25	dense	cold	6	2	0	5	none	-	-
+25	dense	bookA	6	6	12	32	none	-	-
+25	dense	bookB	6	6	0	20	none	-	-
+25	dense	short	6	3	1	3635	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short9	6	5	3	4040	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short3	6	6	5	2327	none	-	-
+25	dense	cold	11	11	2	38	none	-	-
+25	dense	bookA	11	11	14	50	none	-	-
+25	dense	bookB	11	11	2	32	none	-	-
+25	dense	short	11	3	1	3933	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short9	11	5	3	3933	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short3	11	10	7	3094	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	cold	16	16	4	62	none	-	-
+25	dense	bookA	16	16	16	58	none	-	-
+25	dense	bookB	16	16	4	39	none	-	-
+25	dense	short	16	3	1	3930	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short9	16	5	3	3768	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short3	16	10	7	3080	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	cold	24	24	6	76	none	-	-
+25	dense	bookA	24	24	18	79	none	-	-
+25	dense	bookB	24	24	6	60	none	-	-
+25	dense	short	24	3	1	3848	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short9	24	5	3	3800	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short3	24	10	7	3078	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	cold	64	52	10	179	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	bookA	64	52	22	173	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	bookB	64	52	10	150	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short	64	3	1	3842	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short9	64	5	3	3783	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+25	dense	short3	64	10	7	3062	pass	8142	-2·S0·S1 + -1·S0·S2 + -1·S0·S3 + 1·S0·S4 + 1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -2·S0·S8 + 2·S0·S10 + -1·S1·S1 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + 2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + 1·S1·S9 + -2·S2·S2 + -2·S2·S3 + -2·S2·S4 + 1·S2·S6 + -1·S2·S7 + 1·S2·S8 + -2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 2·S3·S7 + -2·S4·S4 + -1·S4·S5 + 1·S4·S6 + -2·S5·S5
+26	dense	cold	6	2	0	6	none	-	-
+26	dense	bookA	6	6	12	35	none	-	-
+26	dense	bookB	6	6	0	25	none	-	-
+26	dense	short	6	3	1	4186	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short9	6	5	3	4409	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short3	6	6	5	2394	none	-	-
+26	dense	cold	11	11	2	36	none	-	-
+26	dense	bookA	11	11	14	49	none	-	-
+26	dense	bookB	11	11	2	33	none	-	-
+26	dense	short	11	3	1	4356	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short9	11	5	3	5012	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short3	11	9	6	2924	WRONG	-	2·S0·S1 + 1·S0·S2 + -2·S0·S3 + 2·S0·S4 + 1·S0·S6 + 1·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -2·S1·S3 + -3·S1·S4 + 2·S1·S5 + 1·S1·S6 + -3·S1·S7 + 1·S1·S9 + -2·S2·S4 + 1·S2·S5 + -2·S2·S6 + -1·S2·S8 + 1·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S4·S4 + -2·S4·S5 + -2·S5·S5
+26	dense	cold	16	16	4	51	none	-	-
+26	dense	bookA	16	16	16	56	none	-	-
+26	dense	bookB	16	16	4	37	none	-	-
+26	dense	short	16	3	1	4242	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short9	16	5	3	4242	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short3	16	9	6	2976	WRONG	-	2·S0·S1 + 1·S0·S2 + -2·S0·S3 + 2·S0·S4 + 1·S0·S6 + 1·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -2·S1·S3 + -3·S1·S4 + 2·S1·S5 + 1·S1·S6 + -3·S1·S7 + 1·S1·S9 + -2·S2·S4 + 1·S2·S5 + -2·S2·S6 + -1·S2·S8 + 1·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S4·S4 + -2·S4·S5 + -2·S5·S5
+26	dense	cold	24	24	6	71	none	-	-
+26	dense	bookA	24	24	18	76	none	-	-
+26	dense	bookB	24	24	6	56	none	-	-
+26	dense	short	24	3	1	4874	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short9	24	5	3	4199	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short3	24	9	6	2915	WRONG	-	2·S0·S1 + 1·S0·S2 + -2·S0·S3 + 2·S0·S4 + 1·S0·S6 + 1·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -2·S1·S3 + -3·S1·S4 + 2·S1·S5 + 1·S1·S6 + -3·S1·S7 + 1·S1·S9 + -2·S2·S4 + 1·S2·S5 + -2·S2·S6 + -1·S2·S8 + 1·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S4·S4 + -2·S4·S5 + -2·S5·S5
+26	dense	cold	64	52	10	176	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	bookA	64	52	22	170	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	bookB	64	52	10	154	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short	64	3	1	4302	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short9	64	5	3	4155	pass	8888	2·S0·S1 + 1·S0·S2 + -1·S0·S3 + 2·S0·S4 + -2·S0·S5 + 1·S0·S6 + 2·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -1·S1·S2 + -2·S1·S3 + -2·S1·S4 + 1·S1·S5 + 1·S1·S6 + -2·S1·S7 + 1·S1·S9 + 1·S2·S3 + -2·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -1·S2·S8 + 2·S3·S3 + -2·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5 + -1·S5·S5
+26	dense	short3	64	9	6	2860	WRONG	-	2·S0·S1 + 1·S0·S2 + -2·S0·S3 + 2·S0·S4 + 1·S0·S6 + 1·S0·S7 + 1·S0·S8 + 2·S0·S9 + -2·S0·S10 + -1·S1·S1 + -2·S1·S3 + -3·S1·S4 + 2·S1·S5 + 1·S1·S6 + -3·S1·S7 + 1·S1·S9 + -2·S2·S4 + 1·S2·S5 + -2·S2·S6 + -1·S2·S8 + 1·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S4·S4 + -2·S4·S5 + -2·S5·S5
+27	dense	cold	6	2	0	6	none	-	-
+27	dense	bookA	6	6	12	37	none	-	-
+27	dense	bookB	6	6	0	23	none	-	-
+27	dense	short	6	3	1	3735	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short9	6	5	3	4564	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short3	6	6	5	2489	none	-	-
+27	dense	cold	11	11	2	34	none	-	-
+27	dense	bookA	11	11	14	46	none	-	-
+27	dense	bookB	11	11	2	30	none	-	-
+27	dense	short	11	3	1	3684	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short9	11	5	3	4772	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short3	11	9	6	2863	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	cold	16	16	4	47	none	-	-
+27	dense	bookA	16	16	16	54	none	-	-
+27	dense	bookB	16	16	4	37	none	-	-
+27	dense	short	16	3	1	3509	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short9	16	5	3	4791	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short3	16	9	6	2905	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	cold	24	24	6	72	none	-	-
+27	dense	bookA	24	24	18	82	none	-	-
+27	dense	bookB	24	24	6	56	none	-	-
+27	dense	short	24	3	1	3478	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short9	24	5	3	4415	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short3	24	9	6	2800	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	cold	64	52	10	170	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	bookA	64	52	22	161	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	bookB	64	52	10	136	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short	64	3	1	3471	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short9	64	5	3	4358	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+27	dense	short3	64	9	6	3079	pass	6387	2·S0·S1 + -1·S0·S2 + -2·S0·S3 + -2·S0·S4 + 2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S10 + -2·S1·S1 + -2·S1·S3 + -1·S1·S5 + 2·S1·S6 + -2·S1·S7 + -1·S1·S8 + 2·S1·S9 + -2·S2·S2 + 1·S2·S3 + 1·S2·S4 + -2·S2·S5 + -2·S2·S6 + -2·S2·S7 + 1·S2·S8 + -1·S3·S4 + -2·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S6 + 2·S5·S5
+28	dense	cold	6	2	0	8	none	-	-
+28	dense	bookA	6	6	11	36	none	-	-
+28	dense	bookB	6	6	0	18	none	-	-
+28	dense	short	6	3	1	3945	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short9	6	5	3	4643	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short3	6	6	5	2320	none	-	-
+28	dense	cold	11	11	2	30	none	-	-
+28	dense	bookA	11	11	13	43	none	-	-
+28	dense	bookB	11	11	2	26	none	-	-
+28	dense	short	11	3	1	3998	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short9	11	5	3	3893	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short3	11	9	6	2693	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	cold	16	16	4	43	none	-	-
+28	dense	bookA	16	16	15	51	none	-	-
+28	dense	bookB	16	16	4	39	none	-	-
+28	dense	short	16	3	1	4072	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short9	16	5	3	4048	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short3	16	9	6	2751	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	cold	24	24	6	63	none	-	-
+28	dense	bookA	24	24	17	67	none	-	-
+28	dense	bookB	24	24	6	49	none	-	-
+28	dense	short	24	3	1	3733	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short9	24	5	3	3748	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short3	24	9	6	3022	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	cold	64	52	10	176	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	bookA	64	52	21	164	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	bookB	64	52	10	133	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short	64	3	1	4643	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short9	64	5	3	4064	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+28	dense	short3	64	9	6	3387	pass	6164	2·S0·S1 + 2·S0·S2 + 2·S0·S3 + -1·S0·S5 + -1·S0·S6 + 2·S0·S7 + -1·S0·S9 + 1·S0·S10 + 2·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S5 + -1·S1·S6 + 1·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + -1·S2·S4 + -2·S2·S5 + -2·S2·S7 + 1·S2·S8 + -2·S3·S3 + -1·S3·S5 + 2·S3·S6 + -1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -2·S5·S5
+29	dense	cold	6	2	0	9	none	-	-
+29	dense	bookA	6	6	11	35	none	-	-
+29	dense	bookB	6	6	0	17	none	-	-
+29	dense	short	6	3	1	4478	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short9	6	5	3	4192	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short3	6	6	5	2222	none	-	-
+29	dense	cold	11	11	2	29	none	-	-
+29	dense	bookA	11	11	13	40	none	-	-
+29	dense	bookB	11	11	2	24	none	-	-
+29	dense	short	11	3	1	3866	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short9	11	5	3	4133	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short3	11	9	6	2891	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	cold	16	16	4	45	none	-	-
+29	dense	bookA	16	16	15	52	none	-	-
+29	dense	bookB	16	16	4	34	none	-	-
+29	dense	short	16	3	1	3779	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short9	16	5	3	4437	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short3	16	9	6	2848	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	cold	24	24	6	62	none	-	-
+29	dense	bookA	24	24	17	64	none	-	-
+29	dense	bookB	24	24	6	45	none	-	-
+29	dense	short	24	3	1	3814	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short9	24	5	3	4268	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short3	24	9	6	2671	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	cold	64	52	10	149	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	bookA	64	52	21	142	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	bookB	64	52	10	112	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short	64	3	1	3561	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short9	64	5	3	4357	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+29	dense	short3	64	9	6	2873	pass	5608	-2·S0·S1 + -1·S0·S2 + -2·S0·S4 + -1·S0·S5 + -2·S0·S6 + 1·S0·S7 + -2·S0·S8 + -2·S0·S10 + 1·S1·S1 + -1·S1·S2 + 1·S1·S3 + -1·S1·S4 + 1·S1·S5 + -2·S1·S6 + 1·S1·S7 + -1·S1·S8 + 1·S2·S2 + -2·S2·S3 + -1·S2·S4 + -1·S2·S6 + 1·S2·S7 + -2·S3·S3 + 2·S3·S6 + 1·S3·S7 + -1·S4·S4 + 2·S4·S5 + -2·S4·S6 + 2·S5·S5
+30	dense	cold	6	2	0	9	none	-	-
+30	dense	bookA	6	6	12	38	none	-	-
+30	dense	bookB	6	6	0	19	none	-	-
+30	dense	short	6	3	1	3878	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short9	6	5	3	3553	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short3	6	6	5	2046	none	-	-
+30	dense	cold	11	11	2	31	none	-	-
+30	dense	bookA	11	11	14	42	none	-	-
+30	dense	bookB	11	11	2	26	none	-	-
+30	dense	short	11	3	1	3640	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short9	11	5	3	3657	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short3	11	9	6	2956	WRONG	-	-2·S0·S1 + -2·S0·S2 + -1·S0·S3 + -1·S0·S6 + 1·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -1·S1·S2 + -1·S1·S3 + 1·S1·S5 + -1·S1·S6 + 1·S1·S9 + 2·S2·S2 + 1·S2·S3 + -2·S2·S4 + -2·S2·S5 + 1·S2·S6 + -1·S2·S7 + -1·S2·S8 + 3·S3·S4 + 1·S3·S5 + -1·S3·S7 + -2·S4·S4 + -3·S4·S5 + 2·S4·S6
+30	dense	cold	16	16	4	41	none	-	-
+30	dense	bookA	16	16	16	48	none	-	-
+30	dense	bookB	16	16	4	32	none	-	-
+30	dense	short	16	3	1	3711	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short9	16	5	3	3539	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short3	16	9	6	2700	WRONG	-	-2·S0·S1 + -2·S0·S2 + -1·S0·S3 + -1·S0·S6 + 1·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -1·S1·S2 + -1·S1·S3 + 1·S1·S5 + -1·S1·S6 + 1·S1·S9 + 2·S2·S2 + 1·S2·S3 + -2·S2·S4 + -2·S2·S5 + 1·S2·S6 + -1·S2·S7 + -1·S2·S8 + 3·S3·S4 + 1·S3·S5 + -1·S3·S7 + -2·S4·S4 + -3·S4·S5 + 2·S4·S6
+30	dense	cold	24	24	6	59	none	-	-
+30	dense	bookA	24	24	18	68	none	-	-
+30	dense	bookB	24	24	6	55	none	-	-
+30	dense	short	24	3	1	3672	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short9	24	5	3	3535	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short3	24	9	6	2682	WRONG	-	-2·S0·S1 + -2·S0·S2 + -1·S0·S3 + -1·S0·S6 + 1·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -1·S1·S2 + -1·S1·S3 + 1·S1·S5 + -1·S1·S6 + 1·S1·S9 + 2·S2·S2 + 1·S2·S3 + -2·S2·S4 + -2·S2·S5 + 1·S2·S6 + -1·S2·S7 + -1·S2·S8 + 3·S3·S4 + 1·S3·S5 + -1·S3·S7 + -2·S4·S4 + -3·S4·S5 + 2·S4·S6
+30	dense	cold	64	52	10	151	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	bookA	64	52	22	150	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	bookB	64	52	10	127	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short	64	3	1	3685	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short9	64	5	3	3537	pass	5798	-2·S0·S1 + -2·S0·S2 + -2·S0·S5 + -1·S0·S6 + 2·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -2·S1·S2 + -1·S1·S3 + 1·S1·S4 + -1·S1·S6 + 1·S1·S7 + 1·S1·S9 + 2·S2·S2 + 2·S2·S3 + -2·S2·S4 + -1·S2·S5 + 1·S2·S6 + -2·S2·S7 + -1·S2·S8 + 1·S3·S3 + 1·S3·S4 + -2·S3·S7 + -2·S4·S4 + -2·S4·S5 + 2·S4·S6 + 1·S5·S5
+30	dense	short3	64	9	6	2689	WRONG	-	-2·S0·S1 + -2·S0·S2 + -1·S0·S3 + -1·S0·S6 + 1·S0·S7 + 2·S0·S8 + -2·S0·S9 + 1·S0·S10 + -1·S1·S1 + -1·S1·S2 + -1·S1·S3 + 1·S1·S5 + -1·S1·S6 + 1·S1·S9 + 2·S2·S2 + 1·S2·S3 + -2·S2·S4 + -2·S2·S5 + 1·S2·S6 + -1·S2·S7 + -1·S2·S8 + 3·S3·S4 + 1·S3·S5 + -1·S3·S7 + -2·S4·S4 + -3·S4·S5 + 2·S4·S6
+31	dense	cold	6	2	0	5	none	-	-
+31	dense	bookA	6	6	11	29	none	-	-
+31	dense	bookB	6	6	0	18	none	-	-
+31	dense	short	6	4	1	3132	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short9	6	5	3	4598	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short3	6	6	5	2219	none	-	-
+31	dense	cold	11	11	2	30	none	-	-
+31	dense	bookA	11	11	13	41	none	-	-
+31	dense	bookB	11	11	2	25	none	-	-
+31	dense	short	11	4	1	3287	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short9	11	5	3	4257	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short3	11	9	6	3033	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	cold	16	16	4	45	none	-	-
+31	dense	bookA	16	16	15	51	none	-	-
+31	dense	bookB	16	16	4	33	none	-	-
+31	dense	short	16	4	1	3877	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short9	16	5	3	4487	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short3	16	9	6	2873	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	cold	24	24	6	59	none	-	-
+31	dense	bookA	24	24	17	63	none	-	-
+31	dense	bookB	24	24	6	46	none	-	-
+31	dense	short	24	4	1	3557	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short9	24	5	3	4633	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short3	24	9	6	3502	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	cold	64	52	10	158	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	bookA	64	52	21	150	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	bookB	64	52	10	121	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short	64	4	1	3700	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short9	64	5	3	4228	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+31	dense	short3	64	9	6	3119	pass	5628	-1·S0·S1 + 2·S0·S3 + -2·S0·S5 + -1·S0·S7 + 2·S0·S8 + 2·S0·S9 + -2·S1·S1 + -2·S1·S2 + -1·S1·S3 + -2·S1·S6 + 2·S1·S7 + -1·S1·S8 + -2·S1·S9 + 2·S2·S2 + 2·S2·S3 + 1·S2·S4 + 1·S2·S6 + 1·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S5 + 1·S3·S6 + 2·S3·S7 + -1·S4·S4 + 1·S4·S5 + 1·S4·S6 + 1·S5·S5
+32	dense	cold	6	2	0	7	none	-	-
+32	dense	bookA	6	6	12	31	none	-	-
+32	dense	bookB	6	6	0	16	none	-	-
+32	dense	short	6	3	1	3760	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short9	6	5	3	3783	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short3	6	6	5	2249	none	-	-
+32	dense	cold	11	11	2	36	none	-	-
+32	dense	bookA	11	11	14	45	none	-	-
+32	dense	bookB	11	11	2	29	none	-	-
+32	dense	short	11	3	1	4217	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short9	11	5	3	4180	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short3	11	8	5	2759	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	cold	16	16	4	41	none	-	-
+32	dense	bookA	16	16	16	47	none	-	-
+32	dense	bookB	16	16	4	30	none	-	-
+32	dense	short	16	3	1	4073	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short9	16	5	3	4205	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short3	16	8	5	2770	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	cold	24	24	6	61	none	-	-
+32	dense	bookA	24	24	18	64	none	-	-
+32	dense	bookB	24	24	6	44	none	-	-
+32	dense	short	24	3	1	3895	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short9	24	5	3	4409	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short3	24	8	5	2766	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	cold	64	52	10	195	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	bookA	64	52	22	156	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	bookB	64	52	10	123	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short	64	3	1	3751	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short9	64	5	3	4179	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+32	dense	short3	64	8	5	3119	pass	4262	2·S0·S1 + 2·S0·S3 + 2·S0·S4 + -1·S0·S5 + 1·S0·S7 + -2·S0·S9 + -2·S0·S10 + 1·S1·S1 + 1·S1·S2 + 2·S1·S3 + -2·S1·S4 + 1·S1·S6 + 1·S1·S7 + 2·S1·S8 + -2·S2·S2 + -1·S2·S3 + 2·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + -2·S3·S7 + -2·S4·S4 + -1·S4·S5
+33	dense	cold	6	2	0	10	none	-	-
+33	dense	bookA	6	6	24	50	none	-	-
+33	dense	bookB	6	6	0	30	none	-	-
+33	dense	short	6	3	1	4437	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short9	6	5	3	3984	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short3	6	6	5	2148	none	-	-
+33	dense	cold	11	11	2	30	none	-	-
+33	dense	bookA	11	11	26	41	none	-	-
+33	dense	bookB	11	11	2	25	none	-	-
+33	dense	short	11	3	1	3487	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short9	11	5	3	5164	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short3	11	9	6	2682	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	cold	16	16	4	40	none	-	-
+33	dense	bookA	16	16	28	53	none	-	-
+33	dense	bookB	16	16	4	32	none	-	-
+33	dense	short	16	3	1	3498	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short9	16	5	3	3949	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short3	16	9	6	2690	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	cold	24	24	6	55	none	-	-
+33	dense	bookA	24	24	30	64	none	-	-
+33	dense	bookB	24	24	6	46	none	-	-
+33	dense	short	24	3	1	3486	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short9	24	5	3	4177	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short3	24	9	6	2702	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	cold	64	52	10	155	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	bookA	64	52	34	149	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	bookB	64	52	10	121	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short	64	3	1	3480	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short9	64	5	3	3930	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+33	dense	short3	64	9	6	2685	pass	5769	1·S0·S1 + 2·S0·S4 + -2·S0·S5 + -2·S0·S6 + -2·S0·S7 + -2·S0·S8 + -1·S0·S9 + 2·S0·S10 + -2·S1·S1 + -2·S1·S2 + 1·S1·S3 + -1·S1·S4 + 2·S1·S7 + -1·S1·S8 + 1·S1·S9 + 2·S2·S3 + 1·S2·S4 + 2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + -1·S3·S6 + 1·S3·S7 + -1·S4·S4 + -1·S4·S5 + 1·S4·S6 + 1·S5·S5
+34	dense	cold	6	2	0	5	none	-	-
+34	dense	bookA	6	6	22	32	none	-	-
+34	dense	bookB	6	6	0	19	none	-	-
+34	dense	short	6	3	1	3663	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short9	6	5	3	4436	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short3	6	6	5	2244	none	-	-
+34	dense	cold	11	11	2	34	none	-	-
+34	dense	bookA	11	11	24	45	none	-	-
+34	dense	bookB	11	11	2	29	none	-	-
+34	dense	short	11	3	1	3930	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short9	11	5	3	4144	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short3	11	9	6	3184	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	cold	16	16	4	53	none	-	-
+34	dense	bookA	16	16	26	55	none	-	-
+34	dense	bookB	16	16	4	38	none	-	-
+34	dense	short	16	3	1	3855	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short9	16	5	3	4099	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short3	16	9	6	3096	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	cold	24	24	6	72	none	-	-
+34	dense	bookA	24	24	28	76	none	-	-
+34	dense	bookB	24	24	6	56	none	-	-
+34	dense	short	24	3	1	3848	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short9	24	5	3	4059	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short3	24	9	6	2916	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	cold	64	52	10	169	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	bookA	64	52	32	160	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	bookB	64	52	10	137	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short	64	3	1	3703	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short9	64	5	3	4054	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+34	dense	short3	64	9	6	2942	pass	5588	-1·S0·S1 + -1·S0·S2 + 1·S0·S3 + 1·S0·S5 + -2·S0·S7 + -2·S0·S8 + 2·S0·S9 + 1·S0·S10 + -2·S1·S2 + 1·S1·S3 + 2·S1·S4 + -2·S1·S5 + 1·S1·S6 + -2·S1·S7 + -2·S1·S8 + -2·S2·S2 + 1·S2·S3 + 2·S2·S4 + -2·S2·S5 + -2·S2·S6 + -1·S2·S7 + -2·S2·S8 + -2·S3·S3 + 2·S3·S4 + 1·S3·S6 + -1·S3·S7 + -1·S4·S4 + -1·S4·S5
+35	dense	cold	6	2	0	8	none	-	-
+35	dense	bookA	6	6	12	44	none	-	-
+35	dense	bookB	6	6	0	20	none	-	-
+35	dense	short	6	3	1	3855	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short9	6	5	3	3775	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short3	6	6	5	2067	none	-	-
+35	dense	cold	11	11	2	33	none	-	-
+35	dense	bookA	11	11	14	44	none	-	-
+35	dense	bookB	11	11	2	28	none	-	-
+35	dense	short	11	3	1	3749	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short9	11	5	3	3662	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short3	11	9	6	2737	WRONG	-	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S6 + 3·S1·S7 + -2·S1·S8 + 2·S1·S9 + -2·S2·S3 + -1·S2·S5 + -2·S2·S7 + -1·S2·S8 + -1·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -1·S4·S6 + -1·S5·S5
+35	dense	cold	16	16	4	44	none	-	-
+35	dense	bookA	16	16	16	50	none	-	-
+35	dense	bookB	16	16	4	34	none	-	-
+35	dense	short	16	3	1	3777	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short9	16	5	3	3620	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short3	16	9	6	2721	WRONG	-	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S6 + 3·S1·S7 + -2·S1·S8 + 2·S1·S9 + -2·S2·S3 + -1·S2·S5 + -2·S2·S7 + -1·S2·S8 + -1·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -1·S4·S6 + -1·S5·S5
+35	dense	cold	24	24	6	58	none	-	-
+35	dense	bookA	24	24	18	64	none	-	-
+35	dense	bookB	24	24	6	47	none	-	-
+35	dense	short	24	3	1	3745	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short9	24	5	3	3625	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short3	24	9	6	2705	WRONG	-	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S6 + 3·S1·S7 + -2·S1·S8 + 2·S1·S9 + -2·S2·S3 + -1·S2·S5 + -2·S2·S7 + -1·S2·S8 + -1·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -1·S4·S6 + -1·S5·S5
+35	dense	cold	64	52	10	150	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	bookA	64	52	22	144	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	bookB	64	52	10	121	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short	64	3	1	3786	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short9	64	5	3	3641	pass	4439	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S4 + 1·S1·S5 + 2·S1·S7 + -2·S1·S8 + 2·S1·S9 + -1·S2·S3 + -2·S2·S5 + -2·S2·S7 + -1·S2·S8 + -2·S3·S3 + 2·S3·S4 + 2·S3·S5 + 2·S3·S7 + 2·S4·S4 + -1·S4·S6 + -2·S5·S5
+35	dense	short3	64	9	6	2709	WRONG	-	2·S0·S2 + 2·S0·S3 + 2·S0·S4 + 2·S0·S7 + -2·S0·S9 + -1·S0·S10 + -1·S1·S2 + -2·S1·S3 + -1·S1·S6 + 3·S1·S7 + -2·S1·S8 + 2·S1·S9 + -2·S2·S3 + -1·S2·S5 + -2·S2·S7 + -1·S2·S8 + -1·S3·S3 + 2·S3·S4 + 1·S3·S5 + 1·S3·S6 + 1·S3·S7 + 2·S4·S4 + -1·S4·S5 + -1·S4·S6 + -1·S5·S5
+36	dense	cold	6	2	0	6	none	-	-
+36	dense	bookA	6	6	11	31	none	-	-
+36	dense	bookB	6	6	0	16	none	-	-
+36	dense	short	6	3	1	3760	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short9	6	5	3	3813	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short3	6	6	5	2120	none	-	-
+36	dense	cold	11	11	2	29	none	-	-
+36	dense	bookA	11	11	13	40	none	-	-
+36	dense	bookB	11	11	2	24	none	-	-
+36	dense	short	11	3	1	3777	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short9	11	5	3	3758	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short3	11	9	6	2681	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	cold	16	16	4	34	none	-	-
+36	dense	bookA	16	16	15	43	none	-	-
+36	dense	bookB	16	16	4	30	none	-	-
+36	dense	short	16	3	1	3764	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short9	16	5	3	3764	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short3	16	9	6	2676	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	cold	24	24	6	56	none	-	-
+36	dense	bookA	24	24	17	65	none	-	-
+36	dense	bookB	24	24	6	44	none	-	-
+36	dense	short	24	3	1	3765	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short9	24	5	3	3716	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short3	24	9	6	2752	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	cold	64	52	10	140	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	bookA	64	52	21	138	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	bookB	64	52	10	110	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short	64	3	1	3802	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short9	64	5	3	3750	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+36	dense	short3	64	9	6	2670	pass	3587	-1·S0·S3 + -2·S0·S5 + -2·S0·S6 + 2·S0·S7 + -1·S0·S8 + 1·S0·S9 + -1·S0·S10 + -1·S1·S1 + -1·S1·S3 + 2·S1·S4 + -2·S1·S7 + 1·S2·S2 + -1·S2·S4 + 2·S2·S5 + -2·S2·S7 + -1·S2·S8 + 2·S3·S3 + 2·S3·S4 + 1·S3·S7 + 2·S4·S5 + -2·S4·S6 + 1·S5·S5
+37	scaled	cold	6	2	0	126	none	-	-
+37	scaled	bookA	6	6	11	796	none	-	-
+37	scaled	bookB	6	6	0	749	none	-	-
+37	scaled	short	6	6	5	21310	none	-	-
+37	scaled	short9	6	6	5	8651	none	-	-
+37	scaled	short3	6	6	5	3771	none	-	-
+37	scaled	cold	11	11	2	1112	none	-	-
+37	scaled	bookA	11	11	13	1100	none	-	-
+37	scaled	bookB	11	11	2	1064	none	-	-
+37	scaled	short	11	7	5	20780	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	short9	11	11	10	18042	none	-	-
+37	scaled	short3	11	11	10	5766	none	-	-
+37	scaled	cold	16	16	4	1391	none	-	-
+37	scaled	bookA	16	16	15	1429	none	-	-
+37	scaled	bookB	16	16	4	1423	none	-	-
+37	scaled	short	16	7	5	21401	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	short9	16	12	10	16878	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	short3	16	16	14	7414	none	-	-
+37	scaled	cold	24	24	6	2004	none	-	-
+37	scaled	bookA	24	24	17	2225	none	-	-
+37	scaled	bookB	24	24	6	2014	none	-	-
+37	scaled	short	24	7	5	21024	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	short9	24	12	10	17310	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	short3	24	20	16	8184	WRONG	-	71·S0·S2 + 62·S0·S4 + 21·S0·S6 + -12·S0·S8 + 1·S0·S10 + -36·S1·S1 + 36·S1·S2 + -23·S1·S3 + -49·S1·S4 + 84·S1·S5 + -268·S1·S6 + 333·S1·S7 + -1·S1·S8 + 2·S1·S9 + -813·S4·S5
+37	scaled	cold	64	45	9	3614	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	bookA	64	45	20	3800	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	bookB	64	45	9	3671	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	short	64	7	5	22116	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	short9	64	12	10	18276	pass	2561	143·S0·S2 + -282·S1·S6 + 360·S1·S7 + -813·S4·S5
+37	scaled	short3	64	20	16	8792	WRONG	-	71·S0·S2 + 62·S0·S4 + 21·S0·S6 + -12·S0·S8 + 1·S0·S10 + -36·S1·S1 + 36·S1·S2 + -23·S1·S3 + -49·S1·S4 + 84·S1·S5 + -268·S1·S6 + 333·S1·S7 + -1·S1·S8 + 2·S1·S9 + -813·S4·S5
+38	scaled	cold	6	2	0	127	none	-	-
+38	scaled	bookA	6	6	12	814	none	-	-
+38	scaled	bookB	6	6	0	804	none	-	-
+38	scaled	short	6	6	3	8111	none	-	-
+38	scaled	short9	6	6	5	8591	none	-	-
+38	scaled	short3	6	6	5	3589	none	-	-
+38	scaled	cold	11	11	2	1101	none	-	-
+38	scaled	bookA	11	11	14	1099	none	-	-
+38	scaled	bookB	11	11	2	1152	none	-	-
+38	scaled	short	11	11	7	23607	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	short9	11	11	10	18098	none	-	-
+38	scaled	short3	11	11	10	6217	none	-	-
+38	scaled	cold	16	16	4	1476	none	-	-
+38	scaled	bookA	16	16	16	1494	none	-	-
+38	scaled	bookB	16	16	4	1462	none	-	-
+38	scaled	short	16	11	7	22383	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	short9	16	12	10	19306	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	short3	16	16	15	8172	none	-	-
+38	scaled	cold	24	24	6	2118	none	-	-
+38	scaled	bookA	24	24	18	2090	none	-	-
+38	scaled	bookB	24	24	6	2131	none	-	-
+38	scaled	short	24	11	7	20928	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	short9	24	12	10	18450	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	short3	24	23	20	8881	WRONG	-	-325·S0·S1 + -235·S0·S3 + -49·S0·S5 + 556·S0·S7 + -3·S0·S9 + -339·S2·S2 + -196·S2·S4 + 56·S2·S6 + -614·S2·S8
+38	scaled	cold	64	52	10	4560	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	bookA	64	52	22	4527	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	bookB	64	52	10	4226	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	short	64	11	7	20381	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	short9	64	12	10	18273	pass	2658	-577·S0·S1 + 521·S0·S7 + -483·S2·S2 + -610·S2·S8
+38	scaled	short3	64	23	20	9064	WRONG	-	-325·S0·S1 + -235·S0·S3 + -49·S0·S5 + 556·S0·S7 + -3·S0·S9 + -339·S2·S2 + -196·S2·S4 + 56·S2·S6 + -614·S2·S8
+39	scaled	cold	6	2	0	90	none	-	-
+39	scaled	bookA	6	6	12	534	none	-	-
+39	scaled	bookB	6	6	0	522	none	-	-
+39	scaled	short	6	6	4	23731	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	short9	6	6	5	9632	none	-	-
+39	scaled	short3	6	6	5	3115	none	-	-
+39	scaled	cold	11	11	2	715	none	-	-
+39	scaled	bookA	11	11	14	704	none	-	-
+39	scaled	bookB	11	11	2	739	none	-	-
+39	scaled	short	11	6	4	27255	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	short9	11	11	10	16919	none	-	-
+39	scaled	short3	11	11	10	4941	none	-	-
+39	scaled	cold	16	16	4	916	none	-	-
+39	scaled	bookA	16	16	16	923	none	-	-
+39	scaled	bookB	16	16	4	889	none	-	-
+39	scaled	short	16	6	4	22234	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	short9	16	12	10	16797	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	short3	16	16	14	6136	none	-	-
+39	scaled	cold	24	24	6	1255	none	-	-
+39	scaled	bookA	24	24	18	1268	none	-	-
+39	scaled	bookB	24	24	6	1260	none	-	-
+39	scaled	short	24	6	4	22236	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	short9	24	12	10	16715	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	short3	24	22	17	6868	WRONG	-	198·S0·S1 + 108·S0·S2 + 116·S0·S3 + 105·S0·S4 + 3·S0·S5 + 76·S0·S6 + -316·S0·S7 + 95·S0·S8 + 24·S0·S9 + -7·S0·S10 + -82·S1·S1 + -88·S1·S3 + -42·S1·S5 + 24·S1·S7 + -2·S1·S9 + -49·S3·S3 + 14·S3·S5 + -1·S3·S7
+39	scaled	cold	64	28	6	1461	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	bookA	64	28	18	1471	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	bookB	64	28	6	1462	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	short	64	6	4	22249	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	short9	64	12	10	16887	pass	3041	918·S0·S1 + -893·S0·S5 + 377·S0·S6 + -226·S1·S1
+39	scaled	short3	64	22	17	6894	WRONG	-	198·S0·S1 + 108·S0·S2 + 116·S0·S3 + 105·S0·S4 + 3·S0·S5 + 76·S0·S6 + -316·S0·S7 + 95·S0·S8 + 24·S0·S9 + -7·S0·S10 + -82·S1·S1 + -88·S1·S3 + -42·S1·S5 + 24·S1·S7 + -2·S1·S9 + -49·S3·S3 + 14·S3·S5 + -1·S3·S7
+40	scaled	cold	6	2	0	83	none	-	-
+40	scaled	bookA	6	6	22	509	none	-	-
+40	scaled	bookB	6	6	0	486	none	-	-
+40	scaled	short	6	6	5	19557	none	-	-
+40	scaled	short9	6	6	5	7780	none	-	-
+40	scaled	short3	6	6	5	3077	none	-	-
+40	scaled	cold	11	11	2	712	none	-	-
+40	scaled	bookA	11	11	24	726	none	-	-
+40	scaled	bookB	11	11	2	706	none	-	-
+40	scaled	short	11	9	6	22954	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	short9	11	11	10	17286	none	-	-
+40	scaled	short3	11	11	10	4831	none	-	-
+40	scaled	cold	16	16	4	925	none	-	-
+40	scaled	bookA	16	16	26	939	none	-	-
+40	scaled	bookB	16	16	4	920	none	-	-
+40	scaled	short	16	9	6	23465	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	short9	16	12	10	16592	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	short3	16	16	15	6076	none	-	-
+40	scaled	cold	24	24	6	1313	none	-	-
+40	scaled	bookA	24	24	28	1331	none	-	-
+40	scaled	bookB	24	24	6	1281	none	-	-
+40	scaled	short	24	9	6	25041	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	short9	24	12	10	16847	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	short3	24	24	20	7637	WRONG	-	437·S0·S1 + -181·S0·S2 + 362·S0·S3 + -150·S0·S4 + 245·S0·S5 + -112·S0·S6 + -112·S0·S7 + 50·S0·S8 + 9·S0·S9 + -4·S0·S10 + -108·S1·S1 + -105·S1·S3 + -42·S1·S5 + 3·S1·S7 + 395·S2·S7 + -114·S3·S3 + -98·S3·S5 + 7·S3·S7
+40	scaled	cold	64	45	9	2736	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	bookA	64	45	31	2551	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	bookB	64	45	9	2460	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	short	64	9	6	24826	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	short9	64	12	10	17646	pass	2859	941·S0·S1 + -397·S0·S2 + 395·S2·S7 + -457·S3·S3
+40	scaled	short3	64	24	20	8296	WRONG	-	437·S0·S1 + -181·S0·S2 + 362·S0·S3 + -150·S0·S4 + 245·S0·S5 + -112·S0·S6 + -112·S0·S7 + 50·S0·S8 + 9·S0·S9 + -4·S0·S10 + -108·S1·S1 + -105·S1·S3 + -42·S1·S5 + 3·S1·S7 + 395·S2·S7 + -114·S3·S3 + -98·S3·S5 + 7·S3·S7
+41	scaled	cold	6	2	0	146	none	-	-
+41	scaled	bookA	6	6	12	1150	none	-	-
+41	scaled	bookB	6	6	0	993	none	-	-
+41	scaled	short	6	6	5	20843	none	-	-
+41	scaled	short9	6	6	5	8351	none	-	-
+41	scaled	short3	6	6	5	3745	none	-	-
+41	scaled	cold	11	11	2	1214	none	-	-
+41	scaled	bookA	11	11	14	1250	none	-	-
+41	scaled	bookB	11	11	2	1163	none	-	-
+41	scaled	short	11	7	5	21341	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	short9	11	11	10	17617	none	-	-
+41	scaled	short3	11	11	10	6668	none	-	-
+41	scaled	cold	16	16	4	1710	none	-	-
+41	scaled	bookA	16	16	16	1821	none	-	-
+41	scaled	bookB	16	16	4	1670	none	-	-
+41	scaled	short	16	7	5	23175	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	short9	16	12	10	18590	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	short3	16	16	14	8561	none	-	-
+41	scaled	cold	24	24	6	2305	none	-	-
+41	scaled	bookA	24	24	18	2386	none	-	-
+41	scaled	bookB	24	24	6	2337	none	-	-
+41	scaled	short	24	7	5	25088	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	short9	24	12	10	18460	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	short3	24	22	18	9455	WRONG	-	-363·S1·S1 + -304·S1·S3 + -107·S1·S5 + 437·S1·S7 + -606·S1·S8 + 7·S1·S9 + -196·S3·S3 + 56·S3·S5 + -4·S3·S7
+41	scaled	cold	64	45	9	4266	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	bookA	64	45	21	4214	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	bookB	64	45	9	4201	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	short	64	7	5	22444	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	short9	64	12	10	18263	pass	3984	-507·S1·S1 + -506·S1·S5 + 539·S1·S7 + -606·S1·S8
+41	scaled	short3	64	22	18	9928	WRONG	-	-363·S1·S1 + -304·S1·S3 + -107·S1·S5 + 437·S1·S7 + -606·S1·S8 + 7·S1·S9 + -196·S3·S3 + 56·S3·S5 + -4·S3·S7
+42	scaled	cold	6	2	0	116	none	-	-
+42	scaled	bookA	6	6	11	705	none	-	-
+42	scaled	bookB	6	6	0	700	none	-	-
+42	scaled	short	6	6	3	25381	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	short9	6	6	5	10090	none	-	-
+42	scaled	short3	6	6	5	3360	none	-	-
+42	scaled	cold	11	11	2	1009	none	-	-
+42	scaled	bookA	11	11	13	993	none	-	-
+42	scaled	bookB	11	11	2	1064	none	-	-
+42	scaled	short	11	6	3	24377	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	short9	11	11	8	20209	none	-	-
+42	scaled	short3	11	11	10	7522	none	-	-
+42	scaled	cold	16	16	4	1324	none	-	-
+42	scaled	bookA	16	16	15	1353	none	-	-
+42	scaled	bookB	16	16	4	1264	none	-	-
+42	scaled	short	16	6	3	27757	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	short9	16	12	8	20026	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	short3	16	16	15	7358	none	-	-
+42	scaled	cold	24	24	6	2094	none	-	-
+42	scaled	bookA	24	24	17	2032	none	-	-
+42	scaled	bookB	24	24	6	1828	none	-	-
+42	scaled	short	24	6	3	25572	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	short9	24	12	8	20243	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	short3	24	23	20	8400	WRONG	-	-335·S0·S2 + -287·S0·S4 + -189·S0·S6 + 87·S0·S8 + -7·S0·S10 + -432·S1·S1 + -216·S1·S2 + -362·S1·S3 + -147·S1·S4 + -266·S1·S5 + 42·S1·S6 + 40·S1·S7 + -3·S1·S8 + -2·S1·S9 + -220·S2·S3 + -126·S2·S5 + 9·S2·S7 + -303·S3·S3 + -14·S3·S5 + 1·S3·S7
+42	scaled	cold	64	28	6	2399	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	bookA	64	28	17	2114	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	bookB	64	28	6	2113	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	short	64	6	3	25899	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	short9	64	12	8	18990	pass	4733	-731·S0·S2 + -986·S1·S3 + -661·S2·S3 + -352·S3·S3
+42	scaled	short3	64	23	20	8418	WRONG	-	-335·S0·S2 + -287·S0·S4 + -189·S0·S6 + 87·S0·S8 + -7·S0·S10 + -432·S1·S1 + -216·S1·S2 + -362·S1·S3 + -147·S1·S4 + -266·S1·S5 + 42·S1·S6 + 40·S1·S7 + -3·S1·S8 + -2·S1·S9 + -220·S2·S3 + -126·S2·S5 + 9·S2·S7 + -303·S3·S3 + -14·S3·S5 + 1·S3·S7
+43	scaled	cold	6	2	0	78	none	-	-
+43	scaled	bookA	6	6	11	459	none	-	-
+43	scaled	bookB	6	6	0	442	none	-	-
+43	scaled	short	6	6	3	7955	none	-	-
+43	scaled	short9	6	6	5	8303	none	-	-
+43	scaled	short3	6	6	5	3184	none	-	-
+43	scaled	cold	11	11	2	613	none	-	-
+43	scaled	bookA	11	11	13	923	none	-	-
+43	scaled	bookB	11	11	2	824	none	-	-
+43	scaled	short	11	11	7	24847	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	short9	11	11	10	16127	none	-	-
+43	scaled	short3	11	11	10	4984	none	-	-
+43	scaled	cold	16	16	4	765	none	-	-
+43	scaled	bookA	16	16	15	773	none	-	-
+43	scaled	bookB	16	16	4	752	none	-	-
+43	scaled	short	16	11	7	19640	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	short9	16	12	10	15564	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	short3	16	16	15	6009	none	-	-
+43	scaled	cold	24	24	6	1095	none	-	-
+43	scaled	bookA	24	24	17	1110	none	-	-
+43	scaled	bookB	24	24	6	1075	none	-	-
+43	scaled	short	24	11	7	20503	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	short9	24	12	10	15510	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	short3	24	22	18	6596	WRONG	-	418·S0·S1 + 375·S0·S3 + 280·S0·S5 + -125·S0·S7 + 10·S0·S9 + 298·S0·S10 + -106·S1·S1 + -333·S1·S2 + -114·S1·S3 + -196·S1·S4 + -63·S1·S5 + 56·S1·S6 + 36·S1·S7 + -4·S1·S8 + -3·S1·S9 + -245·S2·S3 + 70·S2·S5 + -5·S2·S7 + -98·S3·S3 + 28·S3·S5 + -2·S3·S7
+43	scaled	cold	64	52	10	2317	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	bookA	64	52	21	2283	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	bookB	64	52	10	2259	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	short	64	11	7	19648	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	short9	64	12	10	15448	pass	2286	958·S0·S1 + 298·S0·S10 + -322·S1·S1 + -657·S1·S2
+43	scaled	short3	64	22	18	6494	WRONG	-	418·S0·S1 + 375·S0·S3 + 280·S0·S5 + -125·S0·S7 + 10·S0·S9 + 298·S0·S10 + -106·S1·S1 + -333·S1·S2 + -114·S1·S3 + -196·S1·S4 + -63·S1·S5 + 56·S1·S6 + 36·S1·S7 + -4·S1·S8 + -3·S1·S9 + -245·S2·S3 + 70·S2·S5 + -5·S2·S7 + -98·S3·S3 + 28·S3·S5 + -2·S3·S7
+44	scaled	cold	6	2	0	112	none	-	-
+44	scaled	bookA	6	6	11	716	none	-	-
+44	scaled	bookB	6	6	0	706	none	-	-
+44	scaled	short	6	6	5	20671	none	-	-
+44	scaled	short9	6	6	5	8483	none	-	-
+44	scaled	short3	6	6	5	3515	none	-	-
+44	scaled	cold	11	11	2	1015	none	-	-
+44	scaled	bookA	11	11	13	1033	none	-	-
+44	scaled	bookB	11	11	2	1034	none	-	-
+44	scaled	short	11	7	5	20890	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	short9	11	11	10	18174	none	-	-
+44	scaled	short3	11	11	10	5945	none	-	-
+44	scaled	cold	16	16	4	1290	none	-	-
+44	scaled	bookA	16	16	15	1317	none	-	-
+44	scaled	bookB	16	16	4	1305	none	-	-
+44	scaled	short	16	7	5	20929	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	short9	16	12	10	16917	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	short3	16	16	14	7068	none	-	-
+44	scaled	cold	24	24	6	1853	none	-	-
+44	scaled	bookA	24	24	17	1879	none	-	-
+44	scaled	bookB	24	24	6	1871	none	-	-
+44	scaled	short	24	7	5	21559	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	short9	24	12	10	16996	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	short3	24	20	16	7912	WRONG	-	115·S0·S2 + 137·S0·S4 + 77·S0·S6 + -37·S0·S8 + 3·S0·S10 + -36·S1·S1 + -59·S1·S3 + -14·S1·S5 + 1·S1·S7 + -65·S3·S3 + -42·S3·S5 + 504·S3·S6 + 3·S3·S7 + 531·S4·S5
+44	scaled	cold	64	45	9	3417	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	bookA	64	45	20	3467	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	bookB	64	45	9	3461	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	short	64	7	5	20995	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	short9	64	12	10	17010	pass	2835	295·S0·S2 + -212·S3·S3 + 504·S3·S6 + 531·S4·S5
+44	scaled	short3	64	20	16	7896	WRONG	-	115·S0·S2 + 137·S0·S4 + 77·S0·S6 + -37·S0·S8 + 3·S0·S10 + -36·S1·S1 + -59·S1·S3 + -14·S1·S5 + 1·S1·S7 + -65·S3·S3 + -42·S3·S5 + 504·S3·S6 + 3·S3·S7 + 531·S4·S5
+45	scaled	cold	6	2	0	238	none	-	-
+45	scaled	bookA	6	6	11	1262	none	-	-
+45	scaled	bookB	6	6	0	1086	none	-	-
+45	scaled	short	6	6	3	8122	none	-	-
+45	scaled	short9	6	6	5	9016	none	-	-
+45	scaled	short3	6	6	5	4193	none	-	-
+45	scaled	cold	11	11	2	1572	none	-	-
+45	scaled	bookA	11	11	13	1584	none	-	-
+45	scaled	bookB	11	11	2	1580	none	-	-
+45	scaled	short	11	11	6	19362	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	short9	11	11	9	19423	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	short3	11	11	10	7512	none	-	-
+45	scaled	cold	16	16	4	2318	none	-	-
+45	scaled	bookA	16	16	15	2180	none	-	-
+45	scaled	bookB	16	16	4	2379	none	-	-
+45	scaled	short	16	11	6	19247	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	short9	16	11	9	16277	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	short3	16	16	14	8407	none	-	-
+45	scaled	cold	24	24	6	2812	none	-	-
+45	scaled	bookA	24	24	17	2802	none	-	-
+45	scaled	bookB	24	24	6	2801	none	-	-
+45	scaled	short	24	11	6	18453	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	short9	24	11	9	16335	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	short3	24	22	16	9797	WRONG	-	72·S0·S1 + 10·S0·S3 + -119·S0·S5 + -559·S0·S7 + -3·S0·S9 + -72·S1·S1 + -100·S1·S3 + -28·S1·S5 + 2·S1·S7 + -972·S1·S9 + -49·S3·S3 + 14·S3·S5 + -1·S3·S7 + -285·S4·S5
+45	scaled	cold	64	52	10	5916	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	bookA	64	52	21	5957	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	bookB	64	52	10	5930	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	short	64	11	6	17977	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	short9	64	11	9	16331	pass	4213	-599·S0·S7 + -234·S1·S3 + -972·S1·S9 + -285·S4·S5
+45	scaled	short3	64	22	16	9864	WRONG	-	72·S0·S1 + 10·S0·S3 + -119·S0·S5 + -559·S0·S7 + -3·S0·S9 + -72·S1·S1 + -100·S1·S3 + -28·S1·S5 + 2·S1·S7 + -972·S1·S9 + -49·S3·S3 + 14·S3·S5 + -1·S3·S7 + -285·S4·S5
+46	scaled	cold	6	2	0	228	none	-	-
+46	scaled	bookA	6	6	22	1572	none	-	-
+46	scaled	bookB	6	6	0	1487	none	-	-
+46	scaled	short	6	6	3	8954	none	-	-
+46	scaled	short9	6	6	5	9489	none	-	-
+46	scaled	short3	6	6	5	4828	none	-	-
+46	scaled	cold	11	11	2	2111	none	-	-
+46	scaled	bookA	11	11	24	2106	none	-	-
+46	scaled	bookB	11	11	2	2090	none	-	-
+46	scaled	short	11	11	7	21512	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	short9	11	11	10	19423	none	-	-
+46	scaled	short3	11	11	10	8182	none	-	-
+46	scaled	cold	16	16	4	2770	none	-	-
+46	scaled	bookA	16	16	26	2800	none	-	-
+46	scaled	bookB	16	16	4	2831	none	-	-
+46	scaled	short	16	11	7	21968	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	short9	16	12	10	19116	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	short3	16	16	14	10935	none	-	-
+46	scaled	cold	24	24	6	3982	none	-	-
+46	scaled	bookA	24	24	28	3864	none	-	-
+46	scaled	bookB	24	24	6	3874	none	-	-
+46	scaled	short	24	11	7	22351	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	short9	24	12	10	20355	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	short3	24	24	18	13033	WRONG	-	762·S0·S10 + 261·S1·S1 + 199·S1·S3 + 147·S1·S5 + -63·S1·S7 + 5·S1·S9 + -49·S3·S3 + -743·S3·S5 + -1·S3·S7 + -928·S4·S6
+46	scaled	cold	64	52	10	8069	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	bookA	64	52	32	8094	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	bookB	64	52	10	8076	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	short	64	11	7	23270	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	short9	64	12	10	19653	pass	4836	762·S0·S10 + 513·S1·S1 + -757·S3·S5 + -928·S4·S6
+46	scaled	short3	64	24	18	13211	WRONG	-	762·S0·S10 + 261·S1·S1 + 199·S1·S3 + 147·S1·S5 + -63·S1·S7 + 5·S1·S9 + -49·S3·S3 + -743·S3·S5 + -1·S3·S7 + -928·S4·S6
+47	scaled	cold	6	2	0	148	none	-	-
+47	scaled	bookA	6	6	24	918	none	-	-
+47	scaled	bookB	6	6	0	870	none	-	-
+47	scaled	short	6	6	5	20868	none	-	-
+47	scaled	short9	6	6	5	8661	none	-	-
+47	scaled	short3	6	6	5	4260	none	-	-
+47	scaled	cold	11	11	2	1232	none	-	-
+47	scaled	bookA	11	11	26	1219	none	-	-
+47	scaled	bookB	11	11	2	1237	none	-	-
+47	scaled	short	11	7	5	21367	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	short9	11	11	10	18481	none	-	-
+47	scaled	short3	11	11	10	6134	none	-	-
+47	scaled	cold	16	16	4	1594	none	-	-
+47	scaled	bookA	16	16	28	1727	none	-	-
+47	scaled	bookB	16	16	4	1577	none	-	-
+47	scaled	short	16	7	5	21705	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	short9	16	12	10	17123	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	short3	16	16	15	8131	none	-	-
+47	scaled	cold	24	24	6	2327	none	-	-
+47	scaled	bookA	24	24	30	2271	none	-	-
+47	scaled	bookB	24	24	6	2549	none	-	-
+47	scaled	short	24	7	5	22726	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	short9	24	12	10	19209	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	short3	24	23	19	9127	WRONG	-	-288·S0·S2 + -260·S0·S4 + -161·S0·S6 + 22·S0·S8 + -1·S0·S10 + 125·S1·S1 + 144·S1·S2 + 114·S1·S3 + 163·S1·S4 + 63·S1·S5 + 84·S1·S6 + -36·S1·S7 + -6·S1·S8 + 3·S1·S9 + 98·S2·S3 + -28·S2·S5 + 2·S2·S7 + 98·S3·S3 + -28·S3·S5 + 2·S3·S7 + -918·S4·S5
+47	scaled	cold	64	45	9	4125	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	bookA	64	45	33	4162	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	bookB	64	45	9	4068	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	short	64	7	5	20839	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	short9	64	12	10	16954	pass	3335	-688·S0·S4 + 341·S1·S1 + 457·S1·S4 + -918·S4·S5
+47	scaled	short3	64	23	19	8873	WRONG	-	-288·S0·S2 + -260·S0·S4 + -161·S0·S6 + 22·S0·S8 + -1·S0·S10 + 125·S1·S1 + 144·S1·S2 + 114·S1·S3 + 163·S1·S4 + 63·S1·S5 + 84·S1·S6 + -36·S1·S7 + -6·S1·S8 + 3·S1·S9 + 98·S2·S3 + -28·S2·S5 + 2·S2·S7 + 98·S3·S3 + -28·S3·S5 + 2·S3·S7 + -918·S4·S5
+48	scaled	cold	6	2	0	118	none	-	-
+48	scaled	bookA	6	6	22	762	none	-	-
+48	scaled	bookB	6	6	0	749	none	-	-
+48	scaled	short	6	6	4	18116	none	-	-
+48	scaled	short9	6	6	5	8512	none	-	-
+48	scaled	short3	6	6	5	3501	none	-	-
+48	scaled	cold	11	11	2	1034	none	-	-
+48	scaled	bookA	11	11	24	1041	none	-	-
+48	scaled	bookB	11	11	2	1040	none	-	-
+48	scaled	short	11	8	4	22824	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	short9	11	11	10	17498	none	-	-
+48	scaled	short3	11	11	10	5973	none	-	-
+48	scaled	cold	16	16	4	1428	none	-	-
+48	scaled	bookA	16	16	26	1364	none	-	-
+48	scaled	bookB	16	16	4	1407	none	-	-
+48	scaled	short	16	8	4	22869	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	short9	16	12	10	16514	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	short3	16	16	14	7146	none	-	-
+48	scaled	cold	24	24	6	1923	none	-	-
+48	scaled	bookA	24	24	28	2022	none	-	-
+48	scaled	bookB	24	24	6	1933	none	-	-
+48	scaled	short	24	8	4	24810	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	short9	24	12	10	16522	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	short3	24	22	18	8300	WRONG	-	-36·S0·S2 + -59·S0·S4 + -217·S0·S6 + -494·S0·S8 + 3·S0·S10 + -136·S1·S1 + -114·S1·S3 + -63·S1·S5 + 36·S1·S7 + -3·S1·S9 + -432·S2·S2 + -358·S2·S4 + -168·S2·S6 + 12·S2·S8 + -98·S3·S3 + 28·S3·S5 + -2·S3·S7
+48	scaled	cold	64	39	8	3068	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	bookA	64	39	30	3115	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	bookB	64	39	8	3030	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	short	64	8	4	22853	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	short9	64	12	10	16533	pass	2537	-350·S0·S6 + -453·S0·S8 + -352·S1·S1 + -946·S2·S4
+48	scaled	short3	64	22	18	8571	WRONG	-	-36·S0·S2 + -59·S0·S4 + -217·S0·S6 + -494·S0·S8 + 3·S0·S10 + -136·S1·S1 + -114·S1·S3 + -63·S1·S5 + 36·S1·S7 + -3·S1·S9 + -432·S2·S2 + -358·S2·S4 + -168·S2·S6 + 12·S2·S8 + -98·S3·S3 + 28·S3·S5 + -2·S3·S7
+49	outside	cold	6	2	0	5	none	-	-
+49	outside	bookA	6	6	13	22	none	-	-
+49	outside	bookB	6	6	0	5	none	-	-
+49	outside	short	6	6	5	20364	none	-	-
+49	outside	short9	6	6	5	8005	none	-	-
+49	outside	short3	6	6	5	2178	none	-	-
+49	outside	cold	11	11	2	12	none	-	-
+49	outside	bookA	11	11	15	23	none	-	-
+49	outside	bookB	11	11	2	7	none	-	-
+49	outside	short	11	11	9	30344	none	-	-
+49	outside	short9	11	11	10	15387	none	-	-
+49	outside	short3	11	11	10	3438	none	-	-
+49	outside	cold	16	16	4	19	none	-	-
+49	outside	bookA	16	16	17	33	none	-	-
+49	outside	bookB	16	16	4	9	none	-	-
+49	outside	short	16	16	12	44374	none	-	-
+49	outside	short9	16	16	15	19716	none	-	-
+49	outside	short3	16	16	14	4126	none	-	-
+49	outside	cold	24	24	6	28	none	-	-
+49	outside	bookA	24	24	19	32	none	-	-
+49	outside	bookB	24	24	6	13	none	-	-
+49	outside	short	24	24	12	50144	none	-	-
+49	outside	short9	24	24	16	23530	none	-	-
+49	outside	short3	24	18	14	4246	WRONG	-	3·S1·S4 + 16·S1·S5 + 12·S1·S6 + -4·S1·S7 + -1·S1·S8 + 33·S2·S3 + 6·S2·S5 + -3·S2·S7 + -16·S3·S3 + -65·S3·S4 + 4·S3·S5 + 5·S3·S6 + 1·S3·S7 + 13·S4·S5 + -1·S5·S5
+49	outside	cold	64	52	11	77	none	-	-
+49	outside	bookA	64	52	24	68	none	-	-
+49	outside	bookB	64	52	11	48	none	-	-
+49	outside	short	64	29	12	52781	none	-	-
+49	outside	short9	64	33	16	24692	none	-	-
+49	outside	short3	64	18	14	4177	WRONG	-	3·S1·S4 + 16·S1·S5 + 12·S1·S6 + -4·S1·S7 + -1·S1·S8 + 33·S2·S3 + 6·S2·S5 + -3·S2·S7 + -16·S3·S3 + -65·S3·S4 + 4·S3·S5 + 5·S3·S6 + 1·S3·S7 + 13·S4·S5 + -1·S5·S5
+50	outside	cold	6	2	0	4	none	-	-
+50	outside	bookA	6	6	11	19	none	-	-
+50	outside	bookB	6	6	0	4	none	-	-
+50	outside	short	6	6	5	18640	none	-	-
+50	outside	short9	6	6	5	6986	none	-	-
+50	outside	short3	6	6	5	2127	none	-	-
+50	outside	cold	11	11	2	5	none	-	-
+50	outside	bookA	11	11	13	17	none	-	-
+50	outside	bookB	11	11	2	5	none	-	-
+50	outside	short	11	11	9	30394	none	-	-
+50	outside	short9	11	11	10	15270	none	-	-
+50	outside	short3	11	11	10	3309	none	-	-
+50	outside	cold	16	16	4	18	none	-	-
+50	outside	bookA	16	16	15	26	none	-	-
+50	outside	bookB	16	16	4	8	none	-	-
+50	outside	short	16	16	11	39610	none	-	-
+50	outside	short9	16	16	14	19080	none	-	-
+50	outside	short3	16	16	14	4003	none	-	-
+50	outside	cold	24	24	6	27	none	-	-
+50	outside	bookA	24	24	17	30	none	-	-
+50	outside	bookB	24	24	6	12	none	-	-
+50	outside	short	24	24	11	49383	none	-	-
+50	outside	short9	24	24	14	25113	none	-	-
+50	outside	short3	24	18	14	4063	WRONG	-	2·S1·S2 + 36·S2·S3 + -49·S3·S4 + 14·S3·S6
+50	outside	cold	64	52	11	74	none	-	-
+50	outside	bookA	64	52	22	65	none	-	-
+50	outside	bookB	64	52	11	37	none	-	-
+50	outside	short	64	30	11	52491	none	-	-
+50	outside	short9	64	32	14	24036	none	-	-
+50	outside	short3	64	18	14	4082	WRONG	-	2·S1·S2 + 36·S2·S3 + -49·S3·S4 + 14·S3·S6
+51	outside	cold	6	2	0	5	none	-	-
+51	outside	bookA	6	6	16	20	none	-	-
+51	outside	bookB	6	6	0	4	none	-	-
+51	outside	short	6	6	3	7049	none	-	-
+51	outside	short9	6	6	5	6874	none	-	-
+51	outside	short3	6	6	5	2183	none	-	-
+51	outside	cold	11	11	2	11	none	-	-
+51	outside	bookA	11	11	18	22	none	-	-
+51	outside	bookB	11	11	2	6	none	-	-
+51	outside	short	11	11	7	17430	none	-	-
+51	outside	short9	11	11	10	14502	none	-	-
+51	outside	short3	11	11	10	3400	none	-	-
+51	outside	cold	16	16	4	17	none	-	-
+51	outside	bookA	16	16	20	27	none	-	-
+51	outside	bookB	16	16	4	8	none	-	-
+51	outside	short	16	16	10	23759	none	-	-
+51	outside	short9	16	16	15	18137	none	-	-
+51	outside	short3	16	16	14	4480	none	-	-
+51	outside	cold	24	24	6	27	none	-	-
+51	outside	bookA	24	24	22	32	none	-	-
+51	outside	bookB	24	24	6	12	none	-	-
+51	outside	short	24	24	15	33250	none	-	-
+51	outside	short9	24	24	18	22682	none	-	-
+51	outside	short3	24	18	14	4167	WRONG	-	1·S1·S1 + 36·S2·S4 + -49·S4·S4 + 14·S4·S6
+51	outside	cold	64	52	11	74	none	-	-
+51	outside	bookA	64	52	27	71	none	-	-
+51	outside	bookB	64	52	11	40	none	-	-
+51	outside	short	64	33	15	39065	none	-	-
+51	outside	short9	64	32	18	23671	none	-	-
+51	outside	short3	64	18	14	4545	WRONG	-	1·S1·S1 + 36·S2·S4 + -49·S4·S4 + 14·S4·S6
+52	outside	cold	6	2	0	6	none	-	-
+52	outside	bookA	6	6	11	21	none	-	-
+52	outside	bookB	6	6	0	5	none	-	-
+52	outside	short	6	6	3	6998	none	-	-
+52	outside	short9	6	6	5	7590	none	-	-
+52	outside	short3	6	6	5	2607	none	-	-
+52	outside	cold	11	11	2	12	none	-	-
+52	outside	bookA	11	11	13	23	none	-	-
+52	outside	bookB	11	11	2	6	none	-	-
+52	outside	short	11	11	7	16858	none	-	-
+52	outside	short9	11	11	10	15165	none	-	-
+52	outside	short3	11	11	10	3283	none	-	-
+52	outside	cold	16	16	4	18	none	-	-
+52	outside	bookA	16	16	15	24	none	-	-
+52	outside	bookB	16	16	4	8	none	-	-
+52	outside	short	16	16	10	23036	none	-	-
+52	outside	short9	16	16	15	19155	none	-	-
+52	outside	short3	16	16	13	3889	WRONG	-	2·S1·S1 + 36·S2·S2 + -13·S2·S4 + -35·S2·S6 + 13·S2·S8
+52	outside	cold	24	24	6	24	none	-	-
+52	outside	bookA	24	24	17	28	none	-	-
+52	outside	bookB	24	24	6	11	none	-	-
+52	outside	short	24	24	17	34263	none	-	-
+52	outside	short9	24	24	17	24119	none	-	-
+52	outside	short3	24	16	13	4262	WRONG	-	2·S1·S1 + 36·S2·S2 + -13·S2·S4 + -35·S2·S6 + 13·S2·S8
+52	outside	cold	64	52	11	76	none	-	-
+52	outside	bookA	64	52	22	66	none	-	-
+52	outside	bookB	64	52	11	36	none	-	-
+52	outside	short	64	36	17	39814	none	-	-
+52	outside	short9	64	32	17	23837	none	-	-
+52	outside	short3	64	16	13	3907	WRONG	-	2·S1·S1 + 36·S2·S2 + -13·S2·S4 + -35·S2·S6 + 13·S2·S8
+53	outside	cold	6	2	0	4	none	-	-
+53	outside	bookA	6	6	12	20	none	-	-
+53	outside	bookB	6	6	0	5	none	-	-
+53	outside	short	6	6	3	6743	none	-	-
+53	outside	short9	6	6	5	7085	none	-	-
+53	outside	short3	6	6	5	2127	none	-	-
+53	outside	cold	11	11	2	6	none	-	-
+53	outside	bookA	11	11	14	17	none	-	-
+53	outside	bookB	11	11	2	6	none	-	-
+53	outside	short	11	11	7	17722	none	-	-
+53	outside	short9	11	11	10	14067	none	-	-
+53	outside	short3	11	11	10	3289	none	-	-
+53	outside	cold	16	16	4	15	none	-	-
+53	outside	bookA	16	16	16	24	none	-	-
+53	outside	bookB	16	16	4	8	none	-	-
+53	outside	short	16	16	10	22589	none	-	-
+53	outside	short9	16	16	15	18223	none	-	-
+53	outside	short3	16	16	13	3918	WRONG	-	3·S1·S3 + 36·S1·S5 + -49·S3·S5 + 14·S5·S5
+53	outside	cold	24	24	6	16	none	-	-
+53	outside	bookA	24	24	18	24	none	-	-
+53	outside	bookB	24	24	6	11	none	-	-
+53	outside	short	24	24	15	31794	none	-	-
+53	outside	short9	24	24	20	22501	none	-	-
+53	outside	short3	24	16	13	3944	WRONG	-	3·S1·S3 + 36·S1·S5 + -49·S3·S5 + 14·S5·S5
+53	outside	cold	64	52	11	78	none	-	-
+53	outside	bookA	64	52	23	68	none	-	-
+53	outside	bookB	64	52	11	41	none	-	-
+53	outside	short	64	34	15	38602	none	-	-
+53	outside	short9	64	33	20	23825	none	-	-
+53	outside	short3	64	16	13	3948	WRONG	-	3·S1·S3 + 36·S1·S5 + -49·S3·S5 + 14·S5·S5
+54	outside	cold	6	2	0	5	none	-	-
+54	outside	bookA	6	6	12	20	none	-	-
+54	outside	bookB	6	6	0	5	none	-	-
+54	outside	short	6	6	3	6849	none	-	-
+54	outside	short9	6	6	5	6948	none	-	-
+54	outside	short3	6	6	5	2176	none	-	-
+54	outside	cold	11	11	2	9	none	-	-
+54	outside	bookA	11	11	14	21	none	-	-
+54	outside	bookB	11	11	2	7	none	-	-
+54	outside	short	11	11	7	16932	none	-	-
+54	outside	short9	11	11	10	14177	none	-	-
+54	outside	short3	11	11	10	3327	none	-	-
+54	outside	cold	16	16	4	12	none	-	-
+54	outside	bookA	16	16	16	21	none	-	-
+54	outside	bookB	16	16	4	9	none	-	-
+54	outside	short	16	16	10	21808	none	-	-
+54	outside	short9	16	16	15	18476	none	-	-
+54	outside	short3	16	16	13	3947	WRONG	-	36·S0·S4 + -13·S0·S6 + -35·S0·S8 + 13·S0·S10 + 3·S1·S4
+54	outside	cold	24	24	6	23	none	-	-
+54	outside	bookA	24	24	18	29	none	-	-
+54	outside	bookB	24	24	6	13	none	-	-
+54	outside	short	24	24	17	32676	none	-	-
+54	outside	short9	24	24	18	22148	none	-	-
+54	outside	short3	24	16	13	3951	WRONG	-	36·S0·S4 + -13·S0·S6 + -35·S0·S8 + 13·S0·S10 + 3·S1·S4
+54	outside	cold	64	52	11	72	none	-	-
+54	outside	bookA	64	52	23	65	none	-	-
+54	outside	bookB	64	52	11	39	none	-	-
+54	outside	short	64	33	17	37608	none	-	-
+54	outside	short9	64	33	18	23637	none	-	-
+54	outside	short3	64	16	13	3948	WRONG	-	36·S0·S4 + -13·S0·S6 + -35·S0·S8 + 13·S0·S10 + 3·S1·S4
+55	outside	cold	6	2	0	3	none	-	-
+55	outside	bookA	6	6	11	17	none	-	-
+55	outside	bookB	6	6	0	4	none	-	-
+55	outside	short	6	6	5	19196	none	-	-
+55	outside	short9	6	6	5	7262	none	-	-
+55	outside	short3	6	6	5	2074	none	-	-
+55	outside	cold	11	11	2	11	none	-	-
+55	outside	bookA	11	11	13	22	none	-	-
+55	outside	bookB	11	11	2	7	none	-	-
+55	outside	short	11	11	9	30047	none	-	-
+55	outside	short9	11	11	10	14767	none	-	-
+55	outside	short3	11	11	10	3276	none	-	-
+55	outside	cold	16	16	4	15	none	-	-
+55	outside	bookA	16	16	15	23	none	-	-
+55	outside	bookB	16	16	4	8	none	-	-
+55	outside	short	16	16	12	41271	none	-	-
+55	outside	short9	16	16	14	19078	none	-	-
+55	outside	short3	16	16	14	4041	none	-	-
+55	outside	cold	24	24	6	24	none	-	-
+55	outside	bookA	24	24	17	27	none	-	-
+55	outside	bookB	24	24	6	12	none	-	-
+55	outside	short	24	24	12	49761	none	-	-
+55	outside	short9	24	24	15	22920	none	-	-
+55	outside	short3	24	18	14	4072	WRONG	-	36·S1·S4 + 2·S1·S6 + -49·S3·S4 + 14·S4·S5
+55	outside	cold	64	52	11	71	none	-	-
+55	outside	bookA	64	52	22	66	none	-	-
+55	outside	bookB	64	52	11	47	none	-	-
+55	outside	short	64	27	12	52004	none	-	-
+55	outside	short9	64	33	15	24250	none	-	-
+55	outside	short3	64	18	14	4072	WRONG	-	36·S1·S4 + 2·S1·S6 + -49·S3·S4 + 14·S4·S5
+56	outside	cold	6	2	0	4	none	-	-
+56	outside	bookA	6	6	11	21	none	-	-
+56	outside	bookB	6	6	0	8	none	-	-
+56	outside	short	6	6	4	14264	none	-	-
+56	outside	short9	6	6	5	7122	none	-	-
+56	outside	short3	6	6	5	2179	none	-	-
+56	outside	cold	11	11	2	10	none	-	-
+56	outside	bookA	11	11	13	21	none	-	-
+56	outside	bookB	11	11	2	6	none	-	-
+56	outside	short	11	11	9	29039	none	-	-
+56	outside	short9	11	11	10	14462	none	-	-
+56	outside	short3	11	11	10	3331	none	-	-
+56	outside	cold	16	16	4	16	none	-	-
+56	outside	bookA	16	16	15	24	none	-	-
+56	outside	bookB	16	16	4	9	none	-	-
+56	outside	short	16	16	12	39771	none	-	-
+56	outside	short9	16	16	15	18942	none	-	-
+56	outside	short3	16	15	12	3963	WRONG	-	36·S0·S3 + -13·S0·S5 + -35·S0·S7 + 13·S0·S9 + 1·S1·S5
+56	outside	cold	24	24	6	26	none	-	-
+56	outside	bookA	24	24	17	31	none	-	-
+56	outside	bookB	24	24	6	12	none	-	-
+56	outside	short	24	24	12	48568	none	-	-
+56	outside	short9	24	24	16	22769	none	-	-
+56	outside	short3	24	15	12	3953	WRONG	-	36·S0·S3 + -13·S0·S5 + -35·S0·S7 + 13·S0·S9 + 1·S1·S5
+56	outside	cold	64	52	11	71	none	-	-
+56	outside	bookA	64	52	22	64	none	-	-
+56	outside	bookB	64	52	11	36	none	-	-
+56	outside	short	64	26	12	49772	none	-	-
+56	outside	short9	64	32	16	24007	none	-	-
+56	outside	short3	64	15	12	4065	WRONG	-	36·S0·S3 + -13·S0·S5 + -35·S0·S7 + 13·S0·S9 + 1·S1·S5
+57	outside	cold	6	2	0	5	none	-	-
+57	outside	bookA	6	6	13	20	none	-	-
+57	outside	bookB	6	6	0	5	none	-	-
+57	outside	short	6	6	5	18705	none	-	-
+57	outside	short9	6	6	5	7364	none	-	-
+57	outside	short3	6	6	5	2172	none	-	-
+57	outside	cold	11	11	2	12	none	-	-
+57	outside	bookA	11	11	15	22	none	-	-
+57	outside	bookB	11	11	2	6	none	-	-
+57	outside	short	11	11	9	30257	none	-	-
+57	outside	short9	11	11	10	15026	none	-	-
+57	outside	short3	11	11	10	3421	none	-	-
+57	outside	cold	16	16	4	18	none	-	-
+57	outside	bookA	16	16	17	25	none	-	-
+57	outside	bookB	16	16	4	9	none	-	-
+57	outside	short	16	16	12	42128	none	-	-
+57	outside	short9	16	16	15	19361	none	-	-
+57	outside	short3	16	16	14	4175	none	-	-
+57	outside	cold	24	24	6	27	none	-	-
+57	outside	bookA	24	24	19	31	none	-	-
+57	outside	bookB	24	24	6	12	none	-	-
+57	outside	short	24	24	12	51025	none	-	-
+57	outside	short9	24	24	16	24585	none	-	-
+57	outside	short3	24	18	14	4157	WRONG	-	3·S1·S4 + 16·S1·S5 + 12·S1·S6 + -4·S1·S7 + -1·S1·S8 + 33·S2·S3 + 6·S2·S5 + -3·S2·S7 + -16·S3·S3 + -65·S3·S4 + 4·S3·S5 + 5·S3·S6 + 1·S3·S7 + 13·S4·S5 + -1·S5·S5
+57	outside	cold	64	52	11	75	none	-	-
+57	outside	bookA	64	52	24	66	none	-	-
+57	outside	bookB	64	52	11	39	none	-	-
+57	outside	short	64	29	12	52580	none	-	-
+57	outside	short9	64	33	16	24826	none	-	-
+57	outside	short3	64	18	14	4202	WRONG	-	3·S1·S4 + 16·S1·S5 + 12·S1·S6 + -4·S1·S7 + -1·S1·S8 + 33·S2·S3 + 6·S2·S5 + -3·S2·S7 + -16·S3·S3 + -65·S3·S4 + 4·S3·S5 + 5·S3·S6 + 1·S3·S7 + 13·S4·S5 + -1·S5·S5
+58	outside	cold	6	2	0	5	none	-	-
+58	outside	bookA	6	6	11	20	none	-	-
+58	outside	bookB	6	6	0	5	none	-	-
+58	outside	short	6	6	5	18796	none	-	-
+58	outside	short9	6	6	5	6967	none	-	-
+58	outside	short3	6	6	5	2131	none	-	-
+58	outside	cold	11	11	2	12	none	-	-
+58	outside	bookA	11	11	13	22	none	-	-
+58	outside	bookB	11	11	2	7	none	-	-
+58	outside	short	11	11	9	30588	none	-	-
+58	outside	short9	11	11	10	14909	none	-	-
+58	outside	short3	11	11	10	3453	none	-	-
+58	outside	cold	16	16	4	19	none	-	-
+58	outside	bookA	16	16	15	26	none	-	-
+58	outside	bookB	16	16	4	9	none	-	-
+58	outside	short	16	16	11	39093	none	-	-
+58	outside	short9	16	16	15	19265	none	-	-
+58	outside	short3	16	16	13	4046	WRONG	-	36·S1·S2 + 2·S1·S6 + -13·S2·S3 + 14·S2·S5 + -1·S2·S7 + -49·S3·S4 + 14·S3·S6
+58	outside	cold	24	24	6	26	none	-	-
+58	outside	bookA	24	24	17	31	none	-	-
+58	outside	bookB	24	24	6	12	none	-	-
+58	outside	short	24	24	11	47365	none	-	-
+58	outside	short9	24	24	15	23712	none	-	-
+58	outside	short3	24	16	13	4010	WRONG	-	36·S1·S2 + 2·S1·S6 + -13·S2·S3 + 14·S2·S5 + -1·S2·S7 + -49·S3·S4 + 14·S3·S6
+58	outside	cold	64	52	11	81	none	-	-
+58	outside	bookA	64	52	22	68	none	-	-
+58	outside	bookB	64	52	11	40	none	-	-
+58	outside	short	64	30	11	50339	none	-	-
+58	outside	short9	64	32	15	24136	none	-	-
+58	outside	short3	64	16	13	3997	WRONG	-	36·S1·S2 + 2·S1·S6 + -13·S2·S3 + 14·S2·S5 + -1·S2·S7 + -49·S3·S4 + 14·S3·S6
+59	outside	cold	6	2	0	6	none	-	-
+59	outside	bookA	6	6	11	18	none	-	-
+59	outside	bookB	6	6	0	4	none	-	-
+59	outside	short	6	6	3	6479	none	-	-
+59	outside	short9	6	6	5	7209	none	-	-
+59	outside	short3	6	6	5	2198	none	-	-
+59	outside	cold	11	11	2	10	none	-	-
+59	outside	bookA	11	11	13	21	none	-	-
+59	outside	bookB	11	11	2	6	none	-	-
+59	outside	short	11	11	7	16849	none	-	-
+59	outside	short9	11	11	10	14780	none	-	-
+59	outside	short3	11	11	10	3362	none	-	-
+59	outside	cold	16	16	4	19	none	-	-
+59	outside	bookA	16	16	15	25	none	-	-
+59	outside	bookB	16	16	4	8	none	-	-
+59	outside	short	16	16	10	22773	none	-	-
+59	outside	short9	16	16	15	18740	none	-	-
+59	outside	short3	16	16	13	3890	WRONG	-	2·S1·S1 + 36·S2·S2 + -13·S2·S4 + -35·S2·S6 + 13·S2·S8
+59	outside	cold	24	24	6	26	none	-	-
+59	outside	bookA	24	24	17	29	none	-	-
+59	outside	bookB	24	24	6	12	none	-	-
+59	outside	short	24	24	17	33782	none	-	-
+59	outside	short9	24	24	17	22494	none	-	-
+59	outside	short3	24	16	13	3902	WRONG	-	2·S1·S1 + 36·S2·S2 + -13·S2·S4 + -35·S2·S6 + 13·S2·S8
+59	outside	cold	64	52	11	60	none	-	-
+59	outside	bookA	64	52	22	59	none	-	-
+59	outside	bookB	64	52	11	36	none	-	-
+59	outside	short	64	36	17	38810	none	-	-
+59	outside	short9	64	32	17	24433	none	-	-
+59	outside	short3	64	16	13	3921	WRONG	-	2·S1·S1 + 36·S2·S2 + -13·S2·S4 + -35·S2·S6 + 13·S2·S8
+60	outside	cold	6	2	0	5	none	-	-
+60	outside	bookA	6	6	11	20	none	-	-
+60	outside	bookB	6	6	0	5	none	-	-
+60	outside	short	6	6	5	18590	none	-	-
+60	outside	short9	6	6	5	6960	none	-	-
+60	outside	short3	6	6	5	2012	none	-	-
+60	outside	cold	11	11	2	6	none	-	-
+60	outside	bookA	11	11	13	18	none	-	-
+60	outside	bookB	11	11	2	6	none	-	-
+60	outside	short	11	11	9	30126	none	-	-
+60	outside	short9	11	11	10	14497	none	-	-
+60	outside	short3	11	11	10	3209	none	-	-
+60	outside	cold	16	16	4	15	none	-	-
+60	outside	bookA	16	16	15	24	none	-	-
+60	outside	bookB	16	16	4	9	none	-	-
+60	outside	short	16	16	11	38620	none	-	-
+60	outside	short9	16	16	14	18851	none	-	-
+60	outside	short3	16	16	13	3876	WRONG	-	36·S1·S2 + 2·S1·S5 + -13·S2·S3 + 14·S2·S5 + -1·S2·S7 + -49·S3·S4 + 14·S3·S6
+60	outside	cold	24	24	6	16	none	-	-
+60	outside	bookA	24	24	17	25	none	-	-
+60	outside	bookB	24	24	6	11	none	-	-
+60	outside	short	24	24	11	46901	none	-	-
+60	outside	short9	24	24	14	22664	none	-	-
+60	outside	short3	24	16	13	3863	WRONG	-	36·S1·S2 + 2·S1·S5 + -13·S2·S3 + 14·S2·S5 + -1·S2·S7 + -49·S3·S4 + 14·S3·S6
+60	outside	cold	64	52	11	63	none	-	-
+60	outside	bookA	64	52	22	61	none	-	-
+60	outside	bookB	64	52	11	38	none	-	-
+60	outside	short	64	30	11	50752	none	-	-
+60	outside	short9	64	32	14	23886	none	-	-
+60	outside	short3	64	16	13	3874	WRONG	-	36·S1·S2 + 2·S1·S5 + -13·S2·S3 + 14·S2·S5 + -1·S2·S7 + -49·S3·S4 + 14·S3·S6
+61	controls	cold	6	2	0	2	none	-	-
+61	controls	bookA	6	6	11	17	none	-	-
+61	controls	bookB	6	6	0	7	none	-	-
+61	controls	short	6	2	0	1077	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short9	6	3	1	1413	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short3	6	6	4	2095	none	-	-
+61	controls	cold	11	11	2	15	none	-	-
+61	controls	bookA	11	11	13	26	none	-	-
+61	controls	bookB	11	11	2	10	none	-	-
+61	controls	short	11	2	0	1072	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short9	11	3	1	1355	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short3	11	7	4	2362	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	cold	16	16	4	25	none	-	-
+61	controls	bookA	16	16	15	30	none	-	-
+61	controls	bookB	16	16	4	13	none	-	-
+61	controls	short	16	2	0	1067	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short9	16	3	1	1356	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short3	16	7	4	2083	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	cold	24	24	6	23	none	-	-
+61	controls	bookA	24	24	17	31	none	-	-
+61	controls	bookB	24	24	6	18	none	-	-
+61	controls	short	24	2	0	1069	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short9	24	3	1	1367	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short3	24	7	4	2097	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	cold	64	33	7	37	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	bookA	64	33	18	42	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	bookB	64	33	7	28	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short	64	2	0	1077	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short9	64	3	1	1422	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+61	controls	short3	64	7	4	2115	pass	656	2·S0·S2 + 2·S0·S7 + 1·S1·S1 + -1·S1·S6 + 1·S3·S4
+62	controls	cold	6	2	0	4	none	-	-
+62	controls	bookA	6	6	11	24	none	-	-
+62	controls	bookB	6	6	0	10	none	-	-
+62	controls	short	6	2	0	1132	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short9	6	3	1	1556	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short3	6	6	4	2399	none	-	-
+62	controls	cold	11	11	2	20	none	-	-
+62	controls	bookA	11	11	13	32	none	-	-
+62	controls	bookB	11	11	2	15	none	-	-
+62	controls	short	11	2	0	1095	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short9	11	3	1	1439	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short3	11	7	4	2434	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	cold	16	16	4	25	none	-	-
+62	controls	bookA	16	16	15	33	none	-	-
+62	controls	bookB	16	16	4	18	none	-	-
+62	controls	short	16	2	0	1093	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short9	16	3	1	1470	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short3	16	7	4	2390	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	cold	24	24	6	39	none	-	-
+62	controls	bookA	24	24	17	44	none	-	-
+62	controls	bookB	24	24	6	27	none	-	-
+62	controls	short	24	2	0	1111	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short9	24	3	1	1480	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short3	24	7	4	2370	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	cold	64	39	8	70	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	bookA	64	39	19	67	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	bookB	64	39	8	46	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short	64	2	0	1087	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short9	64	3	1	1427	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+62	controls	short3	64	7	4	2350	pass	664	1·S0·S4 + 2·S0·S8 + 1·S1·S3 + 2·S2·S2 + -2·S4·S4
+63	controls	cold	6	2	0	1	none	-	-
+63	controls	bookA	6	6	12	17	none	-	-
+63	controls	bookB	6	6	0	6	none	-	-
+63	controls	short	6	2	0	1116	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short9	6	3	1	1540	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short3	6	6	4	2203	none	-	-
+63	controls	cold	11	11	2	15	none	-	-
+63	controls	bookA	11	11	14	27	none	-	-
+63	controls	bookB	11	11	2	10	none	-	-
+63	controls	short	11	2	0	1116	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short9	11	3	1	2252	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short3	11	7	4	2100	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	cold	16	16	4	22	none	-	-
+63	controls	bookA	16	16	16	28	none	-	-
+63	controls	bookB	16	16	4	11	none	-	-
+63	controls	short	16	2	0	1056	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short9	16	3	1	1400	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short3	16	7	4	2084	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	cold	24	24	6	20	none	-	-
+63	controls	bookA	24	24	18	29	none	-	-
+63	controls	bookB	24	24	6	16	none	-	-
+63	controls	short	24	2	0	1057	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short9	24	3	1	1409	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short3	24	7	4	2087	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	cold	64	33	7	32	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	bookA	64	33	19	38	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	bookB	64	33	7	23	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short	64	2	0	1058	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short9	64	3	1	1418	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+63	controls	short3	64	7	4	2307	pass	594	2·S0·S1 + 2·S0·S7 + -1·S1·S6 + 1·S3·S4
+64	controls	cold	6	2	0	4	none	-	-
+64	controls	bookA	6	6	22	24	none	-	-
+64	controls	bookB	6	6	0	10	none	-	-
+64	controls	short	6	3	1	4264	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short9	6	4	2	2553	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short3	6	6	4	2167	none	-	-
+64	controls	cold	11	11	2	23	none	-	-
+64	controls	bookA	11	11	24	34	none	-	-
+64	controls	bookB	11	11	2	17	none	-	-
+64	controls	short	11	3	1	4676	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short9	11	4	2	2504	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short3	11	7	4	2229	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	cold	16	16	4	27	none	-	-
+64	controls	bookA	16	16	26	37	none	-	-
+64	controls	bookB	16	16	4	21	none	-	-
+64	controls	short	16	3	1	4344	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short9	16	4	2	2360	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short3	16	7	4	2059	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	cold	24	24	6	44	none	-	-
+64	controls	bookA	24	24	28	49	none	-	-
+64	controls	bookB	24	24	6	30	none	-	-
+64	controls	short	24	3	1	4278	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short9	24	4	2	2360	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short3	24	7	4	2058	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	cold	64	45	9	81	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	bookA	64	45	31	81	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	bookB	64	45	9	62	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short	64	3	1	4315	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short9	64	4	2	2357	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+64	controls	short3	64	7	4	2045	pass	804	-1·S1·S4 + -2·S1·S8 + -3·S2·S3 + -1·S2·S7 + -2·S3·S6 + -1·S4·S5
+65	controls	cold	6	2	0	6	none	-	-
+65	controls	bookA	6	6	11	35	none	-	-
+65	controls	bookB	6	6	0	18	none	-	-
+65	controls	short	6	3	1	3821	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short9	6	5	3	4169	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short3	6	6	4	2242	none	-	-
+65	controls	cold	11	11	2	32	none	-	-
+65	controls	bookA	11	11	13	42	none	-	-
+65	controls	bookB	11	11	2	24	none	-	-
+65	controls	short	11	3	1	3835	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short9	11	5	3	4026	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short3	11	7	4	2093	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	cold	16	16	4	44	none	-	-
+65	controls	bookA	16	16	15	46	none	-	-
+65	controls	bookB	16	16	4	30	none	-	-
+65	controls	short	16	3	1	3818	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short9	16	5	3	4691	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short3	16	7	4	2879	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	cold	24	24	6	66	none	-	-
+65	controls	bookA	24	24	17	70	none	-	-
+65	controls	bookB	24	24	6	48	none	-	-
+65	controls	short	24	3	1	4109	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short9	24	5	3	4490	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short3	24	7	4	2303	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	cold	64	52	10	170	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	bookA	64	52	21	156	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	bookB	64	52	10	114	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short	64	3	1	3851	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short9	64	5	3	4002	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+65	controls	short3	64	7	4	2092	pass	1208	1·S0·S9 + 1·S0·S10 + -2·S1·S8 + 3·S1·S9 + -2·S2·S7 + -1·S2·S8 + -1·S3·S7 + 1·S4·S5 + -2·S4·S6 + -1·S5·S5
+66	controls	cold	6	2	0	4	none	-	-
+66	controls	bookA	6	6	12	26	none	-	-
+66	controls	bookB	6	6	0	12	none	-	-
+66	controls	short	6	3	1	4014	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short9	6	4	2	2371	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short3	6	6	4	1884	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	cold	11	11	2	21	none	-	-
+66	controls	bookA	11	11	14	33	none	-	-
+66	controls	bookB	11	11	2	16	none	-	-
+66	controls	short	11	3	1	3869	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short9	11	4	2	2174	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short3	11	6	4	1869	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	cold	16	16	4	23	none	-	-
+66	controls	bookA	16	16	16	33	none	-	-
+66	controls	bookB	16	16	4	20	none	-	-
+66	controls	short	16	3	1	3957	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short9	16	4	2	2263	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short3	16	6	4	1889	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	cold	24	24	6	47	none	-	-
+66	controls	bookA	24	24	18	50	none	-	-
+66	controls	bookB	24	24	6	30	none	-	-
+66	controls	short	24	3	1	3845	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short9	24	4	2	2175	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short3	24	6	4	1873	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	cold	64	52	10	102	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	bookA	64	52	22	101	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	bookB	64	52	10	78	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short	64	3	1	3856	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short9	64	4	2	2216	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5
+66	controls	short3	64	6	4	1928	pass	702	1·S0·S1 + -1·S0·S10 + 1·S3·S7 + 3·S4·S6 + -2·S5·S5

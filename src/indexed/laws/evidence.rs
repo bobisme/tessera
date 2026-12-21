@@ -88,17 +88,28 @@ theorem fromProperties (F : List Int → Int) (spec : SpreadSpec F)
         if r.axes.len() != 2 {
             return Err("pair source required".into());
         }
+        // Name each distinct subexpression once. A source that repeats a
+        // subexpression, such as a coefficient spelled by doubling, would
+        // otherwise give Lean one binding per copy.
+        let mut names: std::collections::HashMap<(u8, usize, usize), usize> = Default::default();
+        let mut canonical = Vec::with_capacity(r.nodes.len());
         let mut body = String::new();
-        for (i, op) in r.nodes.iter().enumerate() {
-            let expr = match op {
-                Op::Read(k) => ["x", "y"][*k].to_owned(),
-                Op::Add(a, b) => format!("v{a}+v{b}"),
-                Op::Sub(a, b) => format!("v{a}-v{b}"),
-                Op::Mul(a, b) => format!("v{a}*v{b}"),
+        for op in &r.nodes {
+            let c = |a: &usize| canonical[*a];
+            let (key, expr) = match op {
+                Op::Read(k) => ((0, *k, 0), ["x", "y"][*k].to_owned()),
+                Op::Add(a, b) => ((1, c(a), c(b)), format!("v{}+v{}", c(a), c(b))),
+                Op::Sub(a, b) => ((2, c(a), c(b)), format!("v{}-v{}", c(a), c(b))),
+                Op::Mul(a, b) => ((3, c(a), c(b)), format!("v{}*v{}", c(a), c(b))),
             };
-            body += &format!("\n  let v{i} := {expr}");
+            let next = names.len();
+            let name = *names.entry(key).or_insert_with(|| {
+                body += &format!("\n  let v{next} := {expr}");
+                next
+            });
+            canonical.push(name);
         }
-        body += &format!("\n  v{}", r.nodes.len() - 1);
+        body += &format!("\n  v{}", canonical.last().ok_or("empty source")?);
         Ok(self.proof(&body, false))
     }
 }

@@ -6,6 +6,7 @@ mod factor;
 pub use factor::{Factor, FactorFamily, FactorFit, FactorIndex, FactorRouter, FactorSearch};
 mod homogeneous;
 mod pairs;
+mod shortest;
 pub use pairs::{Experiment, ExperimentResult, LawPairs, Probe};
 
 const DEGREE: usize = 10;
