@@ -13,9 +13,6 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-#[path = "../../../runtime/native_cpu/launcher_reuse.rs"]
-mod reuse;
-
 #[test]
 fn verified_reuse_on_real_array_launcher() {
     if !cfg!(feature = "native-cranelift") {
@@ -260,7 +257,7 @@ fn fusion_metadata_refuses_reuse_without_disabling_fusion() {
     .unwrap();
     let linked = Project::load(&entry).unwrap().link().unwrap();
     linked
-        .with_native_launcher(true, |_, launcher| {
+        .with_native_launcher(true, false, |_, launcher, _| {
             let program = array_wire::Array::decode(&launcher.bytes).unwrap();
             assert!(!program.fusions.is_empty());
             assert!(matches!(
@@ -372,7 +369,7 @@ fn application(
 ) -> Vec<PathBuf> {
     let mut destinations = Vec::new();
     linked
-        .with_native_launcher(fuse, |module: Verified<'_>, launcher: Launcher| {
+        .with_native_launcher(fuse, false, |module, launcher, _| {
             let metadata = root.join("metadata.s");
             let metadata_object = root.join("metadata.o");
             fs::write(&metadata, launcher.assembly()).unwrap();

@@ -47,8 +47,9 @@ printf '1 2 3 4\n' | "$stage/matrix" --dims m=1,k=2,n=1
 
 `--build-timings` emits a JSON record with stage durations in nanoseconds to
 stderr on success. `--dump-ssa` creates a new file with the common verified
-SSA. Use fresh dump and executable paths for each build. An unsupported plan
-or unavailable selected backend fails without falling back to Rust.
+SSA and a backend-independent explanation of the native passes. Use fresh dump
+and executable paths for each build. An unsupported plan or unavailable
+selected backend fails without falling back to Rust.
 The inventory reports `native-launcher-v1` for scalar and array/vector
 builds. Stage a fresh package with the matching CLI: the older
 `scalar-launcher-v1` package cannot run the new array metadata.
@@ -79,9 +80,12 @@ done
 "$CLI" run "$stage/fusion.tes" "$stage/fusion.txt"
 ```
 
-The fused SSA dump includes a `fused_slot` function when the plan contains an
-eligible region. For the fixture above, the ordered build stages two dense
-buffers; fusion stages none. See the
+The pass explanation lists selected fusion regions from launcher metadata,
+with half-open ranges of ordered stages, SSA kernel IDs, and planner barriers.
+It also shows the ordered schedule and any runtime staging reuse candidates
+or refusal; reuse still requires `TESSERA_NATIVE_REUSE=1` and a compatible
+buffer at execution. For the fixture above, the ordered build stages two
+dense buffers; fusion stages none. See the
 [fusion contract](../../src/native_ssa/README.md#opt-in-pointwise-fusion) for
 admission and replay behavior.
 
@@ -89,9 +93,10 @@ admission and replay behavior.
 
 `--native-snapshots` adds inspection calls to an explicitly selected native
 build for entries with primitive scalar slots (`Int`, `Bool`, `F32`, or
-`Real`). It requires a runtime that advertises `snapshot` and cannot be
-combined with `--native-fusion`. Other plans, including plans with `Secret`
-data, cannot be instrumented by this mode.
+`Real`). The SSA dump identifies the synchronous collectors that act as
+barriers after successful slot evaluation. This mode requires a runtime that
+advertises `snapshot` and cannot be combined with `--native-fusion`. Other
+plans, including plans with `Secret` data, cannot be instrumented by this mode.
 
 After staging the runtime as above, run these commands to compare an ordinary
 build, an instrumented build with capture disabled, and the same instrumented

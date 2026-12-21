@@ -5,6 +5,7 @@ use super::arrays::native_ssa::{
     retained::{RankedAdapter, RankedFailures},
 };
 use crate::modules::Linked;
+use crate::native_ssa::launcher::explain::FusionBarrier;
 use crate::native_ssa::{self, FunctionId, Verified, storage::StorageVerified};
 use crate::{ExecutionFailure, FailureClass};
 
@@ -209,36 +210,43 @@ impl Linked {
         consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
         let program = self.native_ssa_program()?;
-        self.with_array_launcher(&program, false, consume)
+        self.with_array_launcher(&program, false, false, |module, launcher, _| {
+            consume(module, launcher)
+        })
     }
 
     fn with_array_launcher<T>(
         &self,
         program: &Program,
         fuse: bool,
-        consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
+        explain: bool,
+        consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher, &[FusionBarrier]) -> T,
     ) -> Result<T, ExecutionFailure> {
         let mut array = program.native_array(Some(self))?;
-        let fusions = if fuse {
-            array.compile_fusions()?
-        } else {
-            Vec::new()
+        let mut barriers = Vec::new();
+        let fusions = match (fuse, explain) {
+            (false, _) => Vec::new(),
+            (true, false) => array.compile_fusions(|_| {})?,
+            (true, true) => array.compile_fusions(|barrier| barriers.push(barrier))?,
         };
         let launcher = array.launcher(self, &fusions)?;
         array.ensure_emitter_entry()?;
-        Ok(consume(array.verified()?, launcher))
+        Ok(consume(array.verified()?, launcher, &barriers))
     }
 
     pub(crate) fn with_native_launcher<T>(
         &self,
         fuse: bool,
-        consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
+        explain: bool,
+        consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher, &[FusionBarrier]) -> T,
     ) -> Result<T, ExecutionFailure> {
         let program = self.native_ssa_program()?;
         if program.scalars.is_some() {
-            self.with_scalar_launcher(&program, |module, _, launcher| consume(module, launcher))
+            self.with_scalar_launcher(&program, |module, _, launcher| {
+                consume(module, launcher, &[])
+            })
         } else {
-            self.with_array_launcher(&program, fuse, consume)
+            self.with_array_launcher(&program, fuse, explain, consume)
         }
     }
 

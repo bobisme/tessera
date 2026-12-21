@@ -89,7 +89,7 @@ pub(super) fn applications_match_ordered(root: &Path, launcher: &Path, clang: Op
         fs::write(&entry, source).unwrap();
         let linked = Project::load(&entry).unwrap().link().unwrap();
         linked
-            .with_native_launcher(true, |module, launcher| {
+            .with_native_launcher(true, false, |module, launcher, _| {
                 let decoded = array_wire::Array::decode(&launcher.bytes).unwrap();
                 assert_eq!(
                     decoded.fusions.len(),

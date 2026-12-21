@@ -4,7 +4,11 @@ use crate::{
     ExecutionFailure,
     modules::Linked,
     native_link::{self, CpuPolicy, LinkReport, LinkRequest, TARGET, runtime_package},
-    native_ssa::{Verified, launcher::Launcher, llvm},
+    native_ssa::{
+        Verified,
+        launcher::{Launcher, explain::FusionBarrier},
+        llvm,
+    },
 };
 use std::{
     collections::BTreeSet,
@@ -122,7 +126,7 @@ fn build_entry(
     backend.check()?;
     let mut timings = Timings::default();
     let start = Instant::now();
-    let emit = |module: Verified<'_>, launcher: Launcher| {
+    let emit = |module: Verified<'_>, launcher: Launcher, barriers: &[FusionBarrier]| {
         timings.lower_verify = start.elapsed();
         let stage = |name: &str, error: &dyn std::fmt::Display| {
             format!("{} backend {name}: {error}", backend.name())
@@ -156,7 +160,9 @@ fn build_entry(
                 return Err("--dump-ssa and -o must name separate files".into());
             }
             // Keep the project and any preexisting dumps intact.
-            write_dump(path, &module.dump(options.source_root))?;
+            let mut dump = module.dump(options.source_root);
+            launcher.explain(module, mode == Mode::Fused, barriers, &mut dump)?;
+            write_dump(path, &dump)?;
         }
 
         let work = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -244,10 +250,14 @@ fn build_entry(
     };
     match mode {
         Mode::Scalar => {
-            linked.with_native_ssa_launcher(|module, _, launcher| emit(module, launcher))?
+            linked.with_native_ssa_launcher(|module, _, launcher| emit(module, launcher, &[]))?
         }
-        Mode::Snapshot => linked.with_snapshot_launcher(emit)?,
-        Mode::Ordered | Mode::Fused => linked.with_native_launcher(mode == Mode::Fused, emit)?,
+        Mode::Snapshot => {
+            linked.with_snapshot_launcher(|module, launcher| emit(module, launcher, &[]))?
+        }
+        Mode::Ordered | Mode::Fused => {
+            linked.with_native_launcher(mode == Mode::Fused, options.dump_ssa.is_some(), emit)?
+        }
     }
 }
 

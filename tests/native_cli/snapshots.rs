@@ -16,7 +16,7 @@ pub(super) fn verify(
     backend: &str,
     path: &Path,
     build: impl Fn(&Path, &Path) -> Command,
-) {
+) -> String {
     let binary = root.join(format!("{backend}-snapshot"));
     let dump = root.join(format!("{backend}-snapshot.ssa"));
     success(
@@ -29,6 +29,17 @@ pub(super) fn verify(
     );
     let ir = fs::read_to_string(&dump).unwrap();
     assert!(ir.contains("snapshot after successful evaluation"), "{ir}");
+    assert!(
+        ir.contains("snapshots=enabled collectors=synchronous"),
+        "{ir}"
+    );
+    assert!(
+        ir.lines()
+            .any(|line| line.starts_with("; snapshot-barrier fn")
+                && line
+                    .contains("collector=nc_snapshot_i64_v1 after=successful-evaluation @origin")),
+        "{ir}"
+    );
     assert!(ir.contains("division by zero"), "{ir}");
     assert!(
         ir.contains("nc_snapshot_i64_v1") && ir.contains("nc_snapshot_bool_v1"),
@@ -219,4 +230,5 @@ pub(super) fn verify(
     let diagnostic: Value = serde_json::from_slice(&refusal.stderr).unwrap();
     assert_eq!(diagnostic["class"], "unsupported_target");
     assert_eq!(diagnostic["operation"], "snapshots");
+    ir
 }

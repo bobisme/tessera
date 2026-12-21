@@ -6,6 +6,9 @@ use std::fmt::Write;
 
 #[path = "../../runtime/native_cpu/launcher_array_wire.rs"]
 pub(crate) mod array_wire;
+pub(crate) mod explain;
+#[path = "../../runtime/native_cpu/launcher_reuse.rs"]
+mod reuse;
 #[path = "../../runtime/native_cpu/launcher_wire.rs"]
 mod wire;
 

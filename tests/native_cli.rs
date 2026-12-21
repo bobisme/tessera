@@ -7,6 +7,7 @@ mod distribution;
 mod snapshots;
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write,
     os::unix::fs::symlink,
@@ -172,6 +173,11 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
     )
     .unwrap();
     fs::write(
+        root.join("reuse.tes"),
+        "main(x) : Vec Int n → Vec Int n ← ((x + x) + x) + x\n",
+    )
+    .unwrap();
+    fs::write(
         root.join("effect.tes"),
         "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n",
     )
@@ -229,7 +235,12 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             .env("CUDA_VISIBLE_DEVICES", "");
         command
     };
-    let mut previous_dump = None;
+    let mut dumps = BTreeMap::new();
+    let mut compare_dump = |name, text: &str| {
+        if let Some(previous) = dumps.insert(name, text.to_owned()) {
+            assert_eq!(previous, text, "{name}");
+        }
+    };
     for (backend, path) in [
         (
             "cranelift",
@@ -285,12 +296,10 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         let text = fs::read_to_string(&dump).unwrap();
         assert!(text.contains("checked.div"), "{text}");
         assert!(text.contains("helper.tes"), "{text}");
-        if let Some(previous) = previous_dump {
-            assert_eq!(previous, text);
-        }
-        previous_dump = Some(text);
+        assert!(text.contains("fusion=not-applicable"), "{text}");
+        compare_dump("scalar", &text);
 
-        snapshots::verify(
+        let snapshot_dump = snapshots::verify(
             root,
             &source,
             &destination,
@@ -299,6 +308,7 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             path,
             |input, output| build(backend, input, output, path),
         );
+        compare_dump("snapshots", &snapshot_dump);
 
         for input in ["6 3", "-7 0", "1 0", "9223372036854775807 1", "one two"] {
             let expected = call(Command::new(&stock).arg("--json"), path, input);
@@ -325,10 +335,7 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             .output()
             .unwrap();
         assert!(!error.status.success() && !rejected.exists());
-        assert_eq!(
-            fs::read_to_string(&dump).unwrap(),
-            *previous_dump.as_ref().unwrap()
-        );
+        assert_eq!(fs::read_to_string(&dump).unwrap(), text);
         let matrix_rows: &[(&str, &[&str])] = &[
             ("1 2 3 4 5 6 7 8", &["--dims", "m=2,k=2,n=2"]),
             ("", &["--dims", "m=2,k=0,n=3"]),
@@ -351,18 +358,57 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
                     ("4611686018427387904 9223372036854775807 2", &[]),
                 ][..],
             ),
+            ("reuse", &[("1 2 3", &[][..])][..]),
         ] {
             let input_source = root.join(format!("{name}.tes"));
             let executable = root.join(format!("{backend}-{name}"));
             let mut command = build(backend, &input_source, &executable, path);
             let dump = root.join(format!("{backend}-{name}.ssa"));
-            if name == "fusion" {
-                command.arg("--native-fusion").arg("--dump-ssa").arg(&dump);
+            if matches!(name, "fusion" | "vector" | "array") {
+                command.arg("--native-fusion");
+            }
+            let explain = matches!(name, "fusion" | "vector" | "reuse" | "array");
+            if explain {
+                command.arg("--dump-ssa").arg(&dump);
             }
             let result = command.arg("--dependency-inventory").output().unwrap();
             success(&result);
-            if name == "fusion" {
-                assert!(fs::read_to_string(dump).unwrap().contains("fused_slot"));
+            if explain {
+                let text = fs::read_to_string(dump).unwrap();
+                compare_dump(name, &text);
+                assert!(text.contains("comparison-path=ordered"), "{text}");
+                let explanations: &[&str] = match name {
+                    "fusion" => &[
+                        "fn3 \"fused_slot2\"",
+                        "fusion=selected regions=1",
+                        "fusion-region stages=1..4 kernel=fn3 operand-slots=[0, 1] result=sum result-slot=4",
+                        "fusion-barrier start=0 before=0 reason=input-admission",
+                        "fusion-fallback=ordered reason=dense-input-shapes-differ",
+                        "fusion-failure-replay=source-stage-order then logical-lane-order",
+                        "ordered: stage=3 result-slot=4 sum kernel=fn2 operand-slots=[3]",
+                        "runtime-reuse=refused reason=FusionMetadata",
+                    ],
+                    "vector" => &[
+                        "fusion=no-eligible-region regions=0",
+                        "fusion-barrier start=0 before=0 reason=filter",
+                        "runtime-reuse=refused reason=Unsupported",
+                    ],
+                    "array" => &[
+                        "fusion=no-eligible-region regions=0",
+                        "ordered: publish slot=0",
+                        "runtime-reuse=eligible candidates=0",
+                    ],
+                    "reuse" => &[
+                        "fusion=disabled regions=0",
+                        "runtime-reuse=eligible candidates=1",
+                        "runtime-reuse-candidate stage=2 source-slot=1",
+                        "runtime-reuse-requires=owned-buffer-with-matching-length",
+                    ],
+                    _ => unreachable!(),
+                };
+                for explanation in explanations {
+                    assert!(text.contains(explanation), "{explanation}\n{text}");
+                }
             }
             let inventory: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
             assert_eq!(inventory["launcher"], "native-launcher-v1");

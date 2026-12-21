@@ -1,5 +1,6 @@
 //! Select straight-line, single-consumer regions of the typed ordered plan.
 use super::*;
+use crate::native_ssa::launcher::explain::FusionBarrier;
 use kernel::fusion::{Expr, Operand};
 
 // On failure the kernel re-evaluates prefixes, so bound generated code size.
@@ -12,8 +13,10 @@ pub(in crate::composite) struct Region {
 }
 
 impl NativeArray<'_> {
+    /// `record` receives decisions at the checks that stop each attempt.
     pub(in crate::composite) fn compile_fusions(
         &mut self,
+        mut record: impl FnMut(FusionBarrier),
     ) -> Result<Vec<Region>, ExecutionFailure> {
         // Slots are 0 (initial input), then one per stage. Account for all
         // observations, including guards, aliases and the published result.
@@ -44,35 +47,65 @@ impl NativeArray<'_> {
             }
         }
         let candidate = |index: usize| {
-            if ranked.is_some_and(|p| {
-                p.guards.contains_key(&index) || p.steps[index].shared_forward.is_some()
-            }) {
-                return None;
+            if let Some(plan) = ranked {
+                if plan.guards.contains_key(&index) {
+                    return Err("shape-guard");
+                }
+                if plan.steps[index].shared_forward.is_some() {
+                    return Err("alias");
+                }
             }
-            match self.steps.get(index)? {
-                StepAction::Run(stage) => Some(stage),
-                StepAction::Input(_) => None,
+            match &self.steps[index] {
+                StepAction::Run(stage) => Ok(stage),
+                StepAction::Input(_) => Err("input-admission"),
             }
+        };
+        let mut barrier = |start, before, reason| {
+            record(FusionBarrier {
+                start,
+                before,
+                reason,
+            })
         };
 
         let mut regions = Vec::new();
         let mut start = 0;
         while start < self.steps.len() {
-            let Some(Kernel::Binary { rank, .. }) = candidate(start).map(|s| s.kernel) else {
-                start += 1;
-                continue;
+            let rank = match candidate(start).map(|s| s.kernel) {
+                Ok(Kernel::Binary { rank, .. }) if rank != 0 => Ok(rank),
+                Ok(kernel) => Err(kernel_barrier(kernel)),
+                Err(reason) => Err(reason),
             };
-            if rank == 0 {
-                start += 1;
-                continue;
-            }
+            let rank = match rank {
+                Ok(rank) => rank,
+                Err(reason) => {
+                    barrier(start, start, reason);
+                    start += 1;
+                    continue;
+                }
+            };
             let mut end = start + 1;
             let mut reduce = false;
             // A region ends before any guard, admission, alias, shape-changing
             // stage, or use that would require keeping an intermediate alive.
-            while end < self.steps.len() && end - start < MAX_STAGES && last_use[end] == Some(end) {
-                let Some(stage) = candidate(end) else { break };
+            while end < self.steps.len() {
+                if end - start >= MAX_STAGES {
+                    barrier(start, end, "region-stage-limit");
+                    break;
+                }
+                if last_use[end] != Some(end) {
+                    barrier(start, end, "intermediate-not-last-used-by-next-stage");
+                    break;
+                }
+                let stage = match candidate(end) {
+                    Ok(stage) => stage,
+                    Err(reason) => {
+                        barrier(start, end, reason);
+                        break;
+                    }
+                };
                 if !stage.operands.contains(&end) {
+                    barrier(start, end, "next-stage-does-not-consume-intermediate");
                     break;
                 }
                 match stage.kernel {
@@ -82,10 +115,16 @@ impl NativeArray<'_> {
                         end += 1;
                         break;
                     }
-                    _ => break,
+                    kernel => {
+                        barrier(start, end, kernel_barrier(kernel));
+                        break;
+                    }
                 }
             }
             if end - start < 2 {
+                if end == self.steps.len() {
+                    barrier(start, end, "end-of-schedule");
+                }
                 start += 1;
                 continue;
             }
@@ -136,5 +175,17 @@ impl NativeArray<'_> {
             start = end;
         }
         Ok(regions)
+    }
+}
+
+fn kernel_barrier(kernel: Kernel) -> &'static str {
+    match kernel {
+        Kernel::Binary { rank: 0, .. } | Kernel::Literal(_) => "scalar-stage",
+        Kernel::Binary { .. } => "rank-change",
+        Kernel::Sum => "reduction-cannot-start-region",
+        Kernel::Length => "length",
+        Kernel::Positive => "filter",
+        Kernel::Matmul => "matmul",
+        Kernel::SwapAxes { .. } => "layout-change",
     }
 }
