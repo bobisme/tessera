@@ -343,7 +343,9 @@ impl<'a> Lowering<'a> {
                 Operation::Aggregate => self.aggregate(builder, &mut block, index)?,
                 Operation::Effect(op) => self.effect(builder, &mut block, index, op)?,
                 Operation::Table(op) => self.table(builder, &mut block, index, op)?,
-                Operation::Sequence(sequence::Operation::CallbackInput) => continue,
+                Operation::Sequence(
+                    sequence::Operation::CallbackInput | sequence::Operation::Deferred,
+                ) => continue,
                 Operation::Sequence(op) => vec![self.sequence(builder, &mut block, index, op)?],
                 Operation::Text(text::Operation::Elided) => continue,
                 Operation::Text(op) => vec![text::emit_op(

@@ -45,6 +45,65 @@ const TABLE_OPERATIONS: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
+const SEQUENCE_OPERATIONS: &[(&str, &str, &[&str])] = &[
+    (
+        "flat-literal",
+        "main(x) : Int → Seq Int ← [1, x, -3]\n",
+        &["0", "-9223372036854775808", "1 2", "x"],
+    ),
+    (
+        "flat-captured-map",
+        "main(xs, delta) : Seq Int × Int → Seq Int ← map(x ↦ x + delta, xs)\n",
+        &["[[],1]", "[[1,2,3],-4]", "[[0,1],9223372036854775807]"],
+    ),
+    (
+        "flat-scan",
+        "use std.seq as seq\nmain(xs) : Seq Int → Seq Int ← seq.scanAfter((total, x) ↦ total + x, 100, xs)\n",
+        &[
+            "[[]]",
+            "[[1,2,3]]",
+            "[[9223372036854775807,1]]",
+            "[[1,9223372036854775807,-1]]",
+        ],
+    ),
+    (
+        "flat-scan-seed",
+        "use std.seq as seq\nmain(xs) : Seq Int → Seq Int ← seq.scanWithSeed((total, x) ↦ total + x, 100, xs)\n",
+        &["[[]]", "[[1,2,3]]", "[[9223372036854775807]]"],
+    ),
+    (
+        "flat-append",
+        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.append(xs, ys)\n",
+        &[
+            "[[],[]]",
+            "[[1,2],[]]",
+            "[[],[3]]",
+            "[[1,2],[3,-9223372036854775808]]",
+            "[[1],[true]]",
+        ],
+    ),
+    (
+        "flat-concat",
+        "use std.seq as seq\nparts(a, b) : Seq Int × Seq Int → Seq (Seq Int) ← [a, b, a]\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.concat(parts(xs, ys))\n",
+        &["[[],[]]", "[[1,2],[3]]", "[[],[7]]"],
+    ),
+    (
+        "flat-concat-callback",
+        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.concat(map(x ↦ if quotient(12, x) > 3 then xs else ys, xs))\n",
+        &["[[],[9]]", "[[1,6],[9]]", "[[1,0,6],[9]]"],
+    ),
+    (
+        "flat-map-indexed",
+        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Seq Int ← seq.mapIndexed((i, x) ↦ if i = k then 9 else i × 10 + x, xs)\n",
+        &[
+            "[[],0]",
+            "[[5,6,7],1]",
+            "[[5,6,7],-1]",
+            "[[0,9223372036854775807],0]",
+        ],
+    ),
+];
+
 pub(super) fn verify(
     root: &Path,
     backend: &str,
@@ -148,8 +207,11 @@ pub(super) fn verify(
         ),
     ];
     let flat = cases.iter().map(|case| (case, false));
-    let tables = TABLE_OPERATIONS.iter().map(|case| (case, true));
-    for (&(name, source, inputs), compare_stock) in flat.chain(tables) {
+    let compared = SEQUENCE_OPERATIONS
+        .iter()
+        .chain(TABLE_OPERATIONS)
+        .map(|case| (case, true));
+    for (&(name, source, inputs), compare_stock) in flat.chain(compared) {
         let source_path = root.join(format!("{name}.tes"));
         let binary = root.join(format!("{backend}-{name}"));
         fs::write(&source_path, source).unwrap();
@@ -203,7 +265,17 @@ pub(super) fn verify(
                             "stock {name} {input}",
                         );
                     } else {
-                        assert_eq!(result.stderr, expected.stderr, "stock {name} {input}");
+                        // Stock text locates some arithmetic failures with a
+                        // `line N: ` prefix; the JSON check pins provenance.
+                        let mut text = String::from_utf8(result.stderr).unwrap();
+                        if SEQUENCE_OPERATIONS.iter().any(|case| case.0 == name)
+                            && let Some((line, rest)) =
+                                text.strip_prefix("line ").and_then(|t| t.split_once(": "))
+                            && line.parse::<usize>().is_ok()
+                        {
+                            text = rest.to_owned();
+                        }
+                        assert_eq!(text.as_bytes(), expected.stderr, "stock {name} {input}");
                     }
                 }
                 assert_eq!(
@@ -213,6 +285,51 @@ pub(super) fn verify(
                 );
             }
         }
+    }
+
+    // Nested and structured collection values still refuse before any
+    // artifact is published; the fused concatSeq operand is the exception.
+    for (name, source, fragment) in [
+        (
+            "flat-nested-length",
+            "main(xs) : Seq Int → Int ← length(map(x ↦ xs, xs))\n",
+            "nested Seq Int values are admitted only as the single operand of concatSeq",
+        ),
+        (
+            "flat-nested-result",
+            "use std.seq as seq\nmain(xs, w) : Seq Int × Int → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
+            "unsupported packaged flat collection boundary type",
+        ),
+        (
+            "flat-product-result",
+            "use std.seq as seq\nmain(xs) : Seq Int → (Seq Int, Seq Int) ← seq.partition(x ↦ x > 0, xs)\n",
+            "the flat launcher requires one result value",
+        ),
+        (
+            "flat-variant-sequence",
+            "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Seq Int ←\n  match seq.set(k, 9, xs)\n    Some(items) → items\n    None() → []\n",
+            "unsupported native aggregate leaf",
+        ),
+    ] {
+        let source_path = root.join(format!("{name}.tes"));
+        let binary = root.join(format!("{backend}-{name}"));
+        fs::write(&source_path, source).unwrap();
+        let refused = build(backend, &source_path, &binary, tools)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let diagnostic: serde_json::Value = serde_json::from_slice(&refused.stderr)
+            .unwrap_or_else(|_| panic!("{name}: {refused:?}"));
+        assert_eq!(refused.status.code(), Some(1), "{name}: {refused:?}");
+        assert!(refused.stdout.is_empty() && !binary.exists(), "{name}");
+        assert_eq!(
+            diagnostic["class"], "unsupported_target",
+            "{name}: {diagnostic}"
+        );
+        assert!(
+            diagnostic["message"].as_str().unwrap().contains(fragment),
+            "{name}: {diagnostic}"
+        );
     }
 
     // A package requirement without the capability must not select a

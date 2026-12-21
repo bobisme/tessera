@@ -47,6 +47,7 @@ jobs:
             --row axis-first-failure --row canonical-slice --row reshape-row-major \
             --row shared-square-gradient --row unicode-lower-context \
             --row flat-fold-order --row flat-map-sequence --row flat-map-entry-order \
+            --row flat-seq-seeded --row flat-seq-callback-failure \
             --row effect-failure-order --row effect-arguments-later --row effect-pipeline-first \
             --row tasks --row task-overflow --row task-cancel \
             --row helpers --row products --row products-overflow --row products-empty \

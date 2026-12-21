@@ -219,10 +219,28 @@ at resolution, and the raw SSA emitters accept no cyclic call graph.
 
 `Linked::with_native_sequence` lowers admitted `Seq Int` arguments as borrowed
 `(address, element count)` words. It lowers the linked body of `std.seq.get`,
-checked indexing, and ordered map and fold with static, capture-free callbacks.
-The callback runs only for the current element; the first checked failure
-leaves the result words untouched. Decode the signed index in a bounds
-failure's lane word with `Linked::native_sequence_failure`.
+checked indexing, and ordered map, fold and scan with static callbacks.
+Callbacks may read outer primitive scalars and flat `Seq Int` values; other
+captures, such as an `Option Int`, are refused. The callback runs only for the
+current element; the first checked failure leaves the result words untouched.
+Decode the signed index in a bounds failure's lane word with
+`Linked::native_sequence_failure`.
+
+Int literals, including the static `Vec Int n` literals inside `std.seq`,
+allocate an owned span with checked stores. `concatSeq` (and so `append`,
+`scanWithSeed`) is admitted only when its `Seq (Seq Int)` operand has no
+other reader and comes from a literal of `Seq Int` values or from an ordered
+map whose callback selects among borrowed sequences without allocating. The
+producer must immediately precede `concatSeq` in the same region, so fusion
+cannot reorder or skip a failure. The
+fused lowering measures every part in order with checked addition, allocates
+once, then copies. A mapped callback runs in both passes, so any callback
+failure surfaces in the first pass at the same item as the interpreter. A
+lazy selection of sequences is consumed in each arm rather than joined, since
+the storage verifier admits no buffer-valued block parameter. `mapIndexed`
+lowers through its `scan`-generated indices and a capturing map. Any other
+nested value, slices, filters and structured values with sequence leaves
+(`Option (Seq Int)`, tuples) are refused before publication.
 
 An independent sequence result transfers to the caller, which releases it
 with `nc_seq_i64_release_v1`. Other sequence owners are cleaned up by verified
@@ -256,7 +274,8 @@ primitive scalar, String from the table profile, or `Option Int`. Unsupported
 layouts and execution limits are rejected before invocation.
 
 Neither profile admits collection elements that carry a shared owner, such as
-`Seq (Seq Int)`, `Seq String`, or `Map Int (Seq Int)`. A borrowed flat span
+`Seq (Seq Int)` (other than the fused `concatSeq` operand above), `Seq String`,
+or `Map Int (Seq Int)`. A borrowed flat span
 must be copied before publication; an already independent owner can instead
 transfer. The storage verifier rejects both returning a loan and dropping a
 live owner on a checked exit. The test accounting measures only payload bytes

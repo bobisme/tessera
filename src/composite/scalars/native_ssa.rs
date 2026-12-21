@@ -247,7 +247,7 @@ impl Plan {
             .and_then(|linked| linked.linked_types.as_ref())
             .unwrap_or(&empty);
         let shape_of = |kind: &Kind| {
-            if with_sequence && sequence::is_sequence(kind) {
+            if with_sequence && sequence::is_flat(kind) {
                 Ok(Shape::Leaf(sequence::BUFFER))
             } else if let Some(ty) = tables::storage(kind).filter(|_| with_tables) {
                 Ok(Shape::Leaf(ty))
@@ -418,7 +418,11 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
-                let shape = if aggregates {
+                let deferred = with_sequence && sequence::is_nested(&self.slots[index + 1]);
+                let shape = if deferred {
+                    // Admitted below only as a fused concatSeq producer.
+                    Shape::Empty
+                } else if aggregates {
                     shape_of(&self.slots[index + 1]).map_err(refuse)?
                 } else {
                     scalar_type(&self.slots[index + 1])
@@ -436,6 +440,11 @@ impl Plan {
                 } else {
                     None
                 };
+                if deferred && !matches!(seq_op, Some(sequence::Operation::Deferred)) {
+                    return Err(refuse(
+                        "nested Seq Int values are admitted only as the single operand of concatSeq; shared element owners are not modeled",
+                    ));
+                }
                 let op = if let Some(op) = table_op {
                     Operation::Table(op)
                 } else if let Some(op) = seq_op {
@@ -551,8 +560,12 @@ impl Plan {
             || steps
                 .iter()
                 .any(|step| matches!(step.op, Operation::Text(_)));
-        aggregate_calls::check_environments(self, &steps, &input_shapes)
-            .map_err(|failure| remap(linked, failure))?;
+        // Sequence profiles lower closures inline, where captured loans and
+        // owners stay ordinary SSA values carried by each ordered loop.
+        if !with_sequence {
+            aggregate_calls::check_environments(self, &steps, &input_shapes)
+                .map_err(|failure| remap(linked, failure))?;
+        }
         // Keep instrumented bodies expanded for snapshots and source-step metering.
         let calls = if !uses_text && !with_arrays && !with_sequence && !snapshots && host.is_none()
         {
@@ -574,8 +587,12 @@ impl Plan {
         let sequence_publication = publishes_sequence
             .then(|| sequence::Publication::new(&mut module, &mut contracts, &entry_metadata))
             .transpose()?;
-        let has_map_loop = steps.iter().any(|step| {
-            matches!(step.op, Operation::Sequence(sequence::Operation::Loop(spec)) if spec.allocation.is_some())
+        let has_map_loop = steps.iter().any(|step| match step.op {
+            Operation::Sequence(sequence::Operation::Loop(spec)) => spec.allocation.is_some(),
+            Operation::Sequence(
+                sequence::Operation::Literal { .. } | sequence::Operation::Concat(_),
+            ) => true,
+            _ => false,
         });
         let has_sequence_allocation = publishes_sequence
             || has_map_loop
@@ -671,10 +688,12 @@ impl Plan {
         if has_map_loop {
             effects.insert(crate::native_ssa::Effect::WriteMemory);
         }
-        if steps
-            .iter()
-            .any(|step| matches!(step.op, Operation::Sequence(sequence::Operation::Loop(_))))
-        {
+        if steps.iter().any(|step| {
+            matches!(
+                step.op,
+                Operation::Sequence(sequence::Operation::Loop(_) | sequence::Operation::Concat(_))
+            )
+        }) {
             effects.insert(crate::native_ssa::Effect::ReadMemory);
         }
         let signature = Signature {

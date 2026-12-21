@@ -1,0 +1,25 @@
+use std.seq as seq
+
+# Supported Int fields of seq-transforms.tes; interleave and partition refuse.
+get(xs, index) : Seq Int × Int → Option Int ← seq.get(index, xs)
+
+# std.seq.set's replacement without its Option (Seq Int) publication.
+updated(xs, index) : Seq Int × Int → Seq Int ←
+  seq.mapIndexed((i, x) ↦ if i = index then 9 else x, xs)
+
+indexed(xs) : Seq Int → Seq Int ← seq.mapIndexed((i, x) ↦ i × 10 + x, xs)
+
+scanned(xs) : Seq Int → Seq Int ← seq.scanAfter((total, x) ↦ total + x, 100, xs)
+
+seeded(xs) : Seq Int → Seq Int ← seq.scanWithSeed((total, x) ↦ total + x, 100, xs)
+
+appended(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.append(xs, ys)
+
+parts(a, b) : Seq Int × Seq Int → Seq (Seq Int) ← [a, b, a]
+
+joined(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.concat(parts(xs, ys))
+
+selected(xs, ys) : Seq Int × Seq Int → Seq Int ←
+  seq.concat(map(x ↦ if quotient(12, x) > 3 then xs else ys, xs))
+
+literal(x) : Int → Seq Int ← [1, x, -3]

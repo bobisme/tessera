@@ -110,9 +110,14 @@ rather than transposing it, and the gradient row checks that both edges of the
 square contribute to the same input.
 
 The flat collection rows cover an order-sensitive fold, an integer sequence
-map and ordered map entries after duplicate-key replacement. Capturing
-closures and row pipelines in the collections suite still lack packaged
-evidence.
+map and ordered map entries after duplicate-key replacement. The `flat-seq-*`
+rows run the supported integer fields of `tests/fixtures/seq-transforms.tes`
+(not `interleave`, which needs `slice`, or `partition`; `get`,
+`set`'s indexed replacement, `scanAfter`, `scanWithSeed`) plus `mapIndexed`,
+`append`, `concat` of a literal and of a selecting map, and an Int literal,
+with overflow and callback division-by-zero provenance. Nested and structured
+collection values, slices, filters and row pipelines in the collections suite
+still lack packaged evidence.
 
 The source-removal smoke case does not replace the isolated distribution
 release test. This gate reports coverage and parity only.

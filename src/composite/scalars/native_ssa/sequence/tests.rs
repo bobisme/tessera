@@ -15,6 +15,29 @@ fn link(root: &Path, source: &str) -> Linked {
 }
 
 fn compare(source: &str, cases: &[Value], sequence_result: bool) {
+    compare_with_denial(
+        source,
+        cases,
+        sequence_result,
+        sequence_result.then(|| json!([[1]])),
+    );
+}
+
+fn arguments(fixture: &mut String, inputs: &[Value]) {
+    fixture.push_str("let mut args = Vec::<u64>::new();\n");
+    for (n, input) in inputs.iter().enumerate() {
+        if input.is_array() {
+            writeln!(fixture, "let mut input{n}: Vec<i64> = vec!{input}; args.extend([input{n}.as_ptr() as u64, input{n}.len() as u64]);").unwrap();
+        } else {
+            writeln!(fixture, "args.push({input}i64 as u64);").unwrap();
+        }
+    }
+}
+
+/// Compare every case with the interpreter on both emitters. With `deny`,
+/// refuse each successive runtime allocation of that successful case in
+/// turn: each refusal must report a host-abort site and release every owner.
+fn compare_with_denial(source: &str, cases: &[Value], sequence_result: bool, deny: Option<Value>) {
     let dir = tempfile::tempdir().unwrap();
     let linked = link(dir.path(), source);
     let reference = linked.scalar_plan().unwrap();
@@ -23,24 +46,24 @@ fn compare(source: &str, cases: &[Value], sequence_result: bool) {
         let admitted = sequence::admitted(module);
         let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/sequence_i64_v1.rs");
         let mut fixture = format!(
-            "#![allow(dead_code)]\n#[path={runtime:?}] mod runtime;\n\
+            "#![allow(dead_code, unused_mut)]\n#[path={runtime:?}] mod runtime;\n\
              unsafe extern \"C\" {{ fn tessera_fn_{}(a: *const u64, r: *mut u64, f: *mut u64) -> u32; }}\n\
              fn invoke(args: &[u64], out: &mut [u64; 3], failure: &mut [u64; 4]) -> u32 {{\n\
                  unsafe {{ tessera_fn_{}(args.as_ptr(), out.as_mut_ptr(), failure.as_mut_ptr()) }}\n\
              }}\nfn main() {{\n", entry.0, entry.0,
         );
         for input in cases {
-            writeln!(fixture, "{{ // {input}\nlet mut args = Vec::<u64>::new();").unwrap();
+            writeln!(fixture, "{{ // {input}").unwrap();
             let inputs = input.as_array().unwrap();
-            for (n, input) in inputs.iter().enumerate() {
-                if input.is_array() {
-                    writeln!(fixture, "let mut input{n}: Vec<i64> = vec!{input}; args.extend([input{n}.as_ptr() as u64, input{n}.len() as u64]);").unwrap();
-                } else {
-                    writeln!(fixture, "args.push({input}i64 as u64);").unwrap();
-                }
-            }
+            arguments(&mut fixture, inputs);
             fixture.push_str("let before = runtime::accounting::counts(); let mut out = [71,72,73]; let mut failure = [91,92,93,94];\n");
-            let result = reference.scalar_plan().run_ordered(&input.to_string(), false, None, true, false);
+            // Scalar-only signatures read whitespace-separated words.
+            let text = if inputs.iter().any(Value::is_array) {
+                input.to_string()
+            } else {
+                inputs.iter().map(Value::to_string).collect::<Vec<_>>().join(" ")
+            };
+            let result = reference.scalar_plan().run_ordered(&text, false, None, true, false);
             match result {
                 Ok((output, warnings)) => {
                     assert!(warnings.is_empty(), "{warnings:?}");
@@ -76,14 +99,27 @@ fn compare(source: &str, cases: &[Value], sequence_result: bool) {
             }
             fixture.push_str("let after = runtime::accounting::counts(); assert_eq!(after.0 - before.0, after.1 - before.1); assert_eq!(after.2, before.2);\n}\n");
         }
-        if sequence_result {
-            let (site, _) = module.failure_sites.iter().enumerate()
-                .find(|(_, site)| site.class == FailureClass::HostAbort).unwrap();
-            writeln!(fixture, "{{ let before = runtime::accounting::counts(); runtime::accounting::deny_next(); \
-                let input = [1_i64]; let mut out = [71,72,73]; let mut failure = [91,92,93,94]; \
-                assert_eq!(invoke(&[input.as_ptr() as u64,1], &mut out, &mut failure), 1); \
-                assert_eq!(out, [71,72,73]); assert_eq!(failure, [{site},0,0,94]); \
-                assert_eq!(runtime::accounting::counts(), before); }}").unwrap();
+        if let Some(input) = deny {
+            let aborts: Vec<_> = module.failure_sites.iter().enumerate()
+                .filter(|(_, site)| site.class == FailureClass::HostAbort)
+                .map(|(index, _)| index.to_string())
+                .collect();
+            assert!(!aborts.is_empty());
+            fixture.push_str("{\n");
+            arguments(&mut fixture, input.as_array().unwrap());
+            writeln!(fixture, "let aborts = [{}];\n\
+                let start = runtime::accounting::counts(); let mut out = [71,72,73]; let mut failure = [91,92,93,94];\n\
+                assert_eq!(invoke(&args, &mut out, &mut failure), 0);\n\
+                let attempts = runtime::accounting::counts().0 - start.0; assert!(attempts > 0);\n\
+                if out[1] != 0 {{ unsafe {{ runtime::nc_seq_i64_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }} }}\n\
+                for allowed in 0..attempts {{\n\
+                    let before = runtime::accounting::counts(); runtime::accounting::deny_after(allowed);\n\
+                    let mut out = [71,72,73]; let mut failure = [91,92,93,94];\n\
+                    assert_eq!(invoke(&args, &mut out, &mut failure), 1, \"denied allocation {{allowed}}\");\n\
+                    assert_eq!(out, [71,72,73]); assert!(aborts.contains(&failure[0]), \"{{failure:?}}\"); assert_eq!(failure[1..], [0,0,94]);\n\
+                    let after = runtime::accounting::counts(); assert_eq!(after.0 - before.0, allowed);\n\
+                    assert_eq!(after.0 - before.0, after.1 - before.1); assert_eq!(after.2, before.2);\n\
+                }}\n}}", aborts.join(",")).unwrap();
         }
         fixture.push_str("}\n");
         run_fixture(dir.path(), module, &admitted, fixture);
@@ -162,18 +198,230 @@ fn loans_publish_independent_sequences_and_map_feeds_fold() {
 }
 
 #[test]
-fn capture_and_non_int_admission_fail_at_the_source_boundary() {
+fn unadmitted_captures_and_non_int_admission_fail_at_the_source_boundary() {
     let dir = tempfile::tempdir().unwrap();
     let linked = link(
         dir.path(),
-        "main(items, delta) : Seq Int × Int → Seq Int ← map(x ↦ x + delta, items)\n",
+        "use std.seq as seq\nbump(found, x) ←\n  match found\n    Some(v) → x + v\n    None() → x\nmain(items, k) : Seq Int × Int → Seq Int ←\n  found ← seq.get(k, items)\n  map(x ↦ bump(found, x), items)\n",
     );
     let error = linked.with_native_sequence(|_, _| ()).unwrap_err();
-    assert!(error.message.contains("capture-free"), "{error:?}");
+    assert!(
+        error
+            .message
+            .contains("may capture only primitive scalars and Seq Int values"),
+        "{error:?}"
+    );
     let linked = link(
         dir.path(),
         "main(items) : Seq String → Int ← length(items)\n",
     );
     let error = linked.with_native_sequence(|_, _| ()).unwrap_err();
     assert!(error.message.contains("Seq String"), "{error:?}");
+}
+
+#[test]
+fn typed_literals_publish_checked_owned_storage() {
+    compare_with_denial(
+        "main(x) : Int → Seq Int ← [1, x, -3]\n",
+        &[json!([0]), json!([i64::MIN]), json!([i64::MAX])],
+        true,
+        Some(json!([5])),
+    );
+    // An empty literal owns no storage and allocates nothing to refuse.
+    compare_with_denial("main(x) : Int → Seq Int ← []\n", &[json!([0])], true, None);
+    // A literal feeds an ordered fold; it never reaches the boundary.
+    compare(
+        "main(x) : Int → Int ← fold((state, item) ↦ state × 10 + item, 0, [x, 2, 3])\n",
+        &[json!([1]), json!([i64::MAX])],
+        false,
+    );
+}
+
+#[test]
+fn captured_scalars_and_sequences_in_ordered_callbacks() {
+    compare_with_denial(
+        "main(items, delta) : Seq Int × Int → Seq Int ← map(x ↦ x + delta, items)\n",
+        &[
+            json!([[], 1]),
+            json!([[1, 2, 3], -4]),
+            json!([[0, 1], i64::MAX]),
+        ],
+        true,
+        Some(json!([[1, 2], 3])),
+    );
+    compare(
+        "main(items, k) : Seq Int × Int → Int ← fold((total, x) ↦ total + x × k + length(items), 0, items)\n",
+        &[
+            json!([[], 2]),
+            json!([[1, 2, 3], 2]),
+            json!([[1, i64::MAX], 2]),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn nested_ordered_loops_keep_captured_owners_live() {
+    let cases = [
+        json!([[], []]),
+        json!([[1, 2], [3, 4]]),
+        json!([[1, 2], []]),
+        json!([[7], [i64::MAX, 0]]),
+    ];
+    compare_with_denial(
+        "main(xs, ys) : Seq Int × Seq Int → Seq Int ← map(x ↦ fold((s, y) ↦ s + x × y, 0, ys), xs)\n",
+        &cases,
+        true,
+        Some(json!([[1, 2], [3]])),
+    );
+    // The inner loop reads an owner allocated before the outer loop.
+    compare_with_denial(
+        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ←\n  both ← seq.append(xs, ys)\n  scan((t, x) ↦ fold((s, y) ↦ s + x × y, t, both), length(both), both)\n",
+        &cases,
+        true,
+        Some(json!([[1, 2], [3]])),
+    );
+}
+
+#[test]
+fn scans_emit_each_state_in_order_with_first_failure() {
+    let cases = [
+        json!([[]]),
+        json!([[1, 2, 3]]),
+        json!([[-5, 0, 7]]),
+        json!([[i64::MAX, 1]]),
+        json!([[1, i64::MAX, -1]]),
+    ];
+    compare_with_denial(
+        "use std.seq as seq\nmain(xs) : Seq Int → Seq Int ← seq.scanAfter((total, x) ↦ total + x, 100, xs)\n",
+        &cases,
+        true,
+        Some(json!([[1, 2]])),
+    );
+    compare_with_denial(
+        "use std.seq as seq\nmain(xs) : Seq Int → Seq Int ← seq.scanWithSeed((total, x) ↦ total + x, 100, xs)\n",
+        &cases,
+        true,
+        Some(json!([[1, 2]])),
+    );
+    // A later checked division reports its own site after earlier states.
+    compare(
+        "main(xs, seed) : Seq Int × Int → Seq Int ← scan((total, x) ↦ quotient(total, x), seed, xs)\n",
+        &[
+            json!([[2, 5], 100]),
+            json!([[2, 0, 5], 100]),
+            json!([[-1], i64::MIN]),
+        ],
+        true,
+    );
+}
+
+#[test]
+fn append_and_concat_copy_parts_in_order() {
+    let pairs = [
+        json!([[], []]),
+        json!([[1, 2], []]),
+        json!([[], [3]]),
+        json!([[1, 2], [3, i64::MIN]]),
+    ];
+    compare_with_denial(
+        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.append(xs, ys)\n",
+        &pairs,
+        true,
+        Some(json!([[1], [2]])),
+    );
+    compare_with_denial(
+        "use std.seq as seq\nparts(a, b) : Seq Int × Seq Int → Seq (Seq Int) ← [a, b, a]\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.concat(parts(xs, ys))\n",
+        &pairs,
+        true,
+        Some(json!([[1], [2]])),
+    );
+    // The selecting callback runs once per item in each pass; the first
+    // division by zero is reported before any copy.
+    compare(
+        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Seq Int ← seq.concat(map(x ↦ if quotient(12, x) > 3 then xs else ys, xs))\n",
+        &[
+            json!([[], [9]]),
+            json!([[1, 6], [9]]),
+            json!([[1, 0, 6], [9]]),
+            json!([[-2], []]),
+        ],
+        true,
+    );
+    // Concatenated owners feed an ordered fold without publication.
+    compare(
+        "use std.seq as seq\nmain(xs, ys) : Seq Int × Seq Int → Int ←\n  fold((total, x) ↦ total × 10 + x, 0, seq.append(seq.scanAfter((t, x) ↦ t + x, 0, xs), ys))\n",
+        &[
+            json!([[], []]),
+            json!([[1, 2], [3]]),
+            json!([[i64::MAX], [1]]),
+        ],
+        false,
+    );
+}
+
+#[test]
+fn indexed_transforms_match_the_interpreter() {
+    compare_with_denial(
+        "use std.seq as seq\nmain(xs) : Seq Int → Seq Int ← seq.mapIndexed((i, x) ↦ i × 10 + x, xs)\n",
+        &[
+            json!([[]]),
+            json!([[5, 6, 7]]),
+            json!([[i64::MAX, 0]]),
+            json!([[0, i64::MAX]]),
+        ],
+        true,
+        Some(json!([[1, 2]])),
+    );
+    // std.seq.set's replacement, without its Option publication.
+    compare(
+        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Seq Int ← seq.mapIndexed((i, x) ↦ if i = k then 9 else x, xs)\n",
+        &[
+            json!([[], 0]),
+            json!([[1, 2, 3], 1]),
+            json!([[1, 2, 3], -1]),
+            json!([[1, 2, 3], 3]),
+        ],
+        true,
+    );
+}
+
+#[test]
+fn nested_values_refuse_outside_one_fused_concat() {
+    let dir = tempfile::tempdir().unwrap();
+    for source in [
+        "main(xs) : Seq Int → Int ← length(map(x ↦ xs, xs))\n",
+        "use std.seq as seq\nmain(xs) : Seq Int → Int ←\n  parts ← map(x ↦ xs, xs)\n  length(seq.concat(parts)) + length(parts)\n",
+    ] {
+        let linked = link(dir.path(), source);
+        let error = linked.with_native_sequence(|_, _| ()).unwrap_err();
+        assert!(
+            error.message.contains(
+                "nested Seq Int values are admitted only as the single operand of concatSeq"
+            ),
+            "{source}\n{error:?}"
+        );
+    }
+    for source in [
+        "main(xs) : Seq Int → Seq (Seq Int) ← map(x ↦ xs, xs)\n",
+        "use std.seq as seq\nmain(xs, w) : Seq Int × Int → Result (Seq (Seq Int)) Int ← seq.windows(w, xs)\n",
+        "use std.seq as seq\nmain(xs) : Seq Int → (Seq Int, Seq Int) ← seq.partition(x ↦ x > 0, xs)\n",
+        "use std.seq as seq\nmain(xs, k) : Seq Int × Int → Option (Seq Int) ← seq.set(k, 9, xs)\n",
+    ] {
+        let linked = link(dir.path(), source);
+        assert!(linked.with_native_sequence(|_, _| ()).is_err(), "{source}");
+    }
+    // Deferring either map would reorder or drop its division by zero.
+    for source in [
+        "use std.seq as seq\nmain(xs, d) : Seq Int × Int → Int ←\n  parts ← map(x ↦ if quotient(12, x) > 3 then xs else xs, xs)\n  later ← 9223372036854775807 + d\n  length(seq.concat(parts)) + later\n",
+        "use std.seq as seq\nmain(xs, c) : Seq Int × Bool → Seq Int ←\n  parts ← map(x ↦ if quotient(12, x) > 3 then xs else xs, xs)\n  if c then seq.concat(parts) else xs\n",
+    ] {
+        let linked = link(dir.path(), source);
+        let error = linked.with_native_sequence(|_, _| ()).unwrap_err();
+        assert_eq!(error.class, FailureClass::UnsupportedTarget);
+        assert!(
+            error.message.contains("immediately preceding"),
+            "{source}\n{error:?}"
+        );
+    }
 }

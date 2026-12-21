@@ -13,6 +13,22 @@ pub(super) fn is_sequence(kind: &Kind) -> bool {
     matches!(kind, Kind::Seq(item) if **item == Kind::INT)
 }
 
+/// Typed Int literals of a static extent share the owned Seq Int storage.
+/// They never cross the packaged boundary; only internal steps admit them.
+pub(super) fn is_flat(kind: &Kind) -> bool {
+    is_sequence(kind)
+        || matches!(kind, Kind::Dense(cell, shape) if matches!(**cell, Kind::Int(_)) && matches!(**shape, [Some(_)]))
+}
+
+/// A `Seq (Seq Int)` value admitted only as the operand of one `concatSeq`.
+pub(super) fn is_nested(kind: &Kind) -> bool {
+    match kind {
+        Kind::Seq(item) => is_sequence(item),
+        Kind::Dense(cell, shape) => is_sequence(cell) && matches!(**shape, [Some(_)]),
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Operation<'a> {
     Length,
@@ -23,8 +39,35 @@ pub(super) enum Operation<'a> {
     },
     Loop(Loop<'a>),
     CallbackInput,
+    Literal {
+        items: &'a [usize],
+        allocation: (FunctionId, SiteId),
+        invalid_cursor: SiteId,
+    },
+    /// The nested producer of a fused `concatSeq`; it has no value of its own.
+    Deferred,
+    Concat(Concat<'a>),
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Producer<'a> {
+    Items(&'a [usize]),
+    Map {
+        source: usize,
+        item: usize,
+        body: &'a Block,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Concat<'a> {
+    pub(super) producer: Producer<'a>,
+    pub(super) allocation: (FunctionId, SiteId),
+    pub(super) invalid_cursor: SiteId,
+}
+
+/// One ordered pass over a flat source. `allocation` is present when the
+/// loop emits one Int per item: the map result or each scanned state.
 #[derive(Clone, Copy)]
 pub(super) struct Loop<'a> {
     pub(super) item: usize,
@@ -44,6 +87,86 @@ pub(super) fn declare(
         .map_err(|why| ExecutionFailure::new(FailureClass::Diagnostic, "native SSA sequence", why))
 }
 
+fn refuse(step: &Step, origin: &Origin, reason: &str) -> ExecutionFailure {
+    let mut failure = unsupported(step.op.name(), reason);
+    failure.declaration = origin.operation.clone().map(Box::new);
+    failure.call = origin.inlined_at.first().cloned().map(Box::new);
+    failure
+}
+
+fn allocation(
+    step: &Step,
+    origin: &Origin,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<(FunctionId, SiteId), ExecutionFailure> {
+    Ok((
+        declare(Helper::Allocate, module, contracts)?,
+        site(
+            module,
+            origin,
+            FailureClass::HostAbort,
+            step.op.name(),
+            Some("host allocator refused native Seq Int storage"),
+        )?,
+    ))
+}
+
+fn invalid_cursor(
+    step: &Step,
+    origin: &Origin,
+    module: &mut Module,
+) -> Result<SiteId, ExecutionFailure> {
+    site(
+        module,
+        origin,
+        FailureClass::Diagnostic,
+        step.op.name(),
+        Some("invalid native Seq Int cursor"),
+    )
+}
+
+/// Slots read by a callback body but defined before it, including the body
+/// result itself when the callback returns an outer value unchanged.
+fn captured<'a>(plan: &'a Plan, body: &'a Block) -> impl Iterator<Item = usize> + 'a {
+    let outer = move |slot: &usize| *slot <= body.steps.start;
+    std::iter::once(body.result)
+        .chain(plan.steps[body.steps.clone()].iter().flat_map(
+            move |nested| -> Box<dyn Iterator<Item = usize> + 'a> {
+                match nested.op {
+                    ScalarOp::MapItem | ScalarOp::LoopInput { .. } => Box::new(std::iter::empty()),
+                    ScalarOp::Boundary(_) => {
+                        Box::new(nested.op.nested().iter().map(|arm| arm.result))
+                    }
+                    _ => Box::new(flow::operands(nested)),
+                }
+            },
+        ))
+        .filter(outer)
+}
+
+/// Callbacks may read outer primitive scalars and flat Int sequences. The
+/// loop keeps such loans and owners live; nothing else crosses the boundary.
+fn admitted_capture(plan: &Plan, slot: usize) -> bool {
+    let kind = &plan.slots[slot];
+    super::plain_type(kind).is_some() || is_flat(kind)
+}
+
+fn arguments_inside(plan: &Plan, body: &Block) -> bool {
+    plan.steps[body.steps.clone()]
+        .iter()
+        .any(|nested| matches!(nested.op, ScalarOp::Argument(_)))
+}
+
+/// Count every reader of `slot`, including the entry result.
+fn readers(plan: &Plan, slot: usize) -> usize {
+    plan.steps
+        .iter()
+        .map(|step| flow::operands(step).filter(|&used| used == slot).count())
+        .sum::<usize>()
+        + usize::from(plan.result_layout.leaf() == Some(&slot))
+}
+
 pub(super) fn operation<'a>(
     plan: &'a Plan,
     step: &'a Step,
@@ -55,10 +178,61 @@ pub(super) fn operation<'a>(
     if matches!(step.op, ScalarOp::MapItem | ScalarOp::LoopInput { .. }) {
         return Ok(Some(Operation::CallbackInput));
     }
-    if !is_sequence(&plan.slots[step.src]) {
+    let result = &plan.slots[index + 1];
+    match &step.op {
+        ScalarOp::Collection(items) if is_flat(result) => {
+            if items.iter().any(|&item| !plan.slots[item].integer()) {
+                return Err(refuse(
+                    step,
+                    origin,
+                    "native Seq Int literals require Int items",
+                ));
+            }
+            return Ok(Some(Operation::Literal {
+                items,
+                allocation: allocation(step, origin, module, contracts)?,
+                invalid_cursor: invalid_cursor(step, origin, module)?,
+            }));
+        }
+        ScalarOp::Collection(items) if is_nested(result) => {
+            return nested_producer(plan, step, index, origin, || {
+                items.iter().all(|&item| is_sequence(&plan.slots[item]))
+            });
+        }
+        ScalarOp::Ascribe(..) if is_nested(result) && is_nested(&plan.slots[step.src]) => {
+            return nested_producer(plan, step, index, origin, || {
+                producer(plan, step.src, index).is_some()
+            });
+        }
+        ScalarOp::Map {
+            body,
+            parallel: false,
+            ..
+        } if is_nested(result) && is_flat(&plan.slots[step.src]) => {
+            return nested_producer(plan, step, index, origin, || concat_body(plan, body));
+        }
+        ScalarOp::Text(TextOp::ConcatSeq, _)
+            if is_sequence(result) && is_nested(&plan.slots[step.src]) =>
+        {
+            let producer = producer(plan, step.src, index).ok_or_else(|| {
+                    refuse(
+                        step,
+                        origin,
+                        "native concatSeq requires an immediately preceding literal or ordered map of borrowed Seq Int values; shared element owners are not modeled",
+                    )
+                })?;
+            return Ok(Some(Operation::Concat(Concat {
+                producer,
+                allocation: allocation(step, origin, module, contracts)?,
+                invalid_cursor: invalid_cursor(step, origin, module)?,
+            })));
+        }
+        _ => {}
+    }
+    if !is_flat(&plan.slots[step.src]) {
         return Ok(None);
     }
-    let (item, state, body) = match &step.op {
+    let (item, state, body, emits) = match &step.op {
         ScalarOp::Text(TextOp::Length, _) => return Ok(Some(Operation::Length)),
         ScalarOp::Text(TextOp::Index, [Some(offset), None]) => {
             let get = declare(Helper::Get, module, contracts)?;
@@ -73,69 +247,138 @@ pub(super) fn operation<'a>(
             item,
             body,
             parallel: false,
-        } if is_sequence(&plan.slots[index + 1]) => (*item, None, body),
-        ScalarOp::Repeat(repeat) if repeat.kind == Repetition::Fold => {
+        } if is_sequence(result) => (*item, None, body, true),
+        ScalarOp::Repeat(repeat)
+            if matches!(repeat.kind, Repetition::Fold | Repetition::Scan)
+                && repeat.offsets.is_none() =>
+        {
             let seed = repeat.seed.expect("typed fold seed");
             let state = repeat.state.expect("typed fold state");
             let item = repeat.item.expect("typed fold item");
-            (item, Some((state, seed)), &repeat.body)
+            let emits = repeat.kind == Repetition::Scan;
+            if emits && !is_sequence(result) {
+                return Ok(None);
+            }
+            (item, Some((state, seed)), &repeat.body, emits)
         }
         _ => return Ok(None),
     };
-    let captures = |slot: usize| slot <= body.steps.start;
-    let captures_outer = captures(body.result)
-        || plan.steps[body.steps.clone()]
-            .iter()
-            .any(|nested| match nested.op {
-                ScalarOp::MapItem | ScalarOp::LoopInput { .. } => false,
-                ScalarOp::Boundary(_) => nested.op.nested().iter().any(|arm| captures(arm.result)),
-                ScalarOp::Argument(_) => true,
-                _ => flow::operands(nested).any(captures),
-            });
+    let captures_outer = arguments_inside(plan, body)
+        || captured(plan, body).any(|slot| !admitted_capture(plan, slot));
     let scalar_body = plan.slots[body.result].integer()
-        && state.is_none_or(|(_, seed)| plan.slots[seed] == Kind::INT)
+        && state.is_none_or(|(state, seed)| {
+            plan.slots[seed].integer() && plan.slots[state] == Kind::INT
+        })
         && plan.slots[body.steps.start + 1..=body.steps.end]
             .iter()
-            .all(|kind| !is_sequence(kind));
+            .all(|kind| !is_flat(kind) && !is_nested(kind));
     if captures_outer || !scalar_body {
         let reason = if captures_outer {
-            "native Seq Int callbacks must be capture-free"
+            "native Seq Int callbacks may capture only primitive scalars and Seq Int values"
         } else {
             "native Seq Int callbacks must return Int and fold state must be unrefined Int"
         };
-        let mut failure = unsupported(step.op.name(), reason);
-        failure.declaration = origin.operation.clone().map(Box::new);
-        failure.call = origin.inlined_at.first().cloned().map(Box::new);
-        return Err(failure);
+        return Err(refuse(step, origin, reason));
     }
-    let allocation = if state.is_none() {
-        Some((
-            declare(Helper::Allocate, module, contracts)?,
-            site(
-                module,
-                origin,
-                FailureClass::HostAbort,
-                step.op.name(),
-                Some("host allocator refused native Seq Int storage"),
-            )?,
-        ))
+    let allocation = if emits {
+        Some(allocation(step, origin, module, contracts)?)
     } else {
         None
     };
-    let invalid_cursor = site(
-        module,
-        origin,
-        FailureClass::Diagnostic,
-        step.op.name(),
-        Some("invalid native Seq Int cursor"),
-    )?;
     Ok(Some(Operation::Loop(Loop {
         item,
         state,
         body,
         allocation,
-        invalid_cursor,
+        invalid_cursor: invalid_cursor(step, origin, module)?,
     })))
+}
+
+/// The body of a fused `concatSeq` map selects borrowed sequences only: it
+/// allocates nothing, so the length pass and the copy pass see equal values.
+fn concat_body(plan: &Plan, body: &Block) -> bool {
+    is_sequence(&plan.slots[body.result])
+        && !arguments_inside(plan, body)
+        && captured(plan, body).all(|slot| admitted_capture(plan, slot))
+        && plan.steps[body.steps.clone()]
+            .iter()
+            .enumerate()
+            .all(|(offset, nested)| {
+                let kind = &plan.slots[body.steps.start + offset + 1];
+                if is_nested(kind) {
+                    return false;
+                }
+                // Flat values in the body are lazy selections consumed in
+                // tail position; no buffer value joins inside the loop.
+                !is_flat(kind) || matches!(nested.op, ScalarOp::Select { lazy: true, .. })
+            })
+}
+
+/// Deferring a producer to its reader preserves first-failure order only when
+/// nothing evaluates between them and both belong to the same region.
+fn immediately_follows(plan: &Plan, slot: usize, reader: usize) -> bool {
+    reader == slot
+        && !plan
+            .steps
+            .iter()
+            .flat_map(|step| step.op.nested())
+            .any(|block| block.steps.contains(&reader) && !block.steps.contains(&(slot - 1)))
+}
+
+/// Resolve the single-reader producer of a nested operand through typed
+/// ascriptions. Every link is deferred and lowered by the fused reader.
+fn producer(plan: &Plan, slot: usize, reader: usize) -> Option<Producer<'_>> {
+    let source = &plan.steps[slot.checked_sub(1)?];
+    if readers(plan, slot) != 1 || !immediately_follows(plan, slot, reader) {
+        return None;
+    }
+    match &source.op {
+        ScalarOp::Collection(items) if items.iter().all(|&item| is_sequence(&plan.slots[item])) => {
+            Some(Producer::Items(items))
+        }
+        ScalarOp::Map {
+            item,
+            body,
+            parallel: false,
+        } if is_flat(&plan.slots[source.src]) && concat_body(plan, body) => Some(Producer::Map {
+            source: source.src,
+            item: *item,
+            body,
+        }),
+        ScalarOp::Ascribe(..)
+            if is_nested(&plan.slots[source.src])
+                && plan.slots[slot].accepts(&plan.slots[source.src]) =>
+        {
+            producer(plan, source.src, slot - 1)
+        }
+        _ => None,
+    }
+}
+
+fn nested_producer<'a>(
+    plan: &'a Plan,
+    step: &'a Step,
+    index: usize,
+    origin: &Origin,
+    admitted: impl FnOnce() -> bool,
+) -> Result<Option<Operation<'a>>, ExecutionFailure> {
+    let fused = plan.steps.iter().enumerate().any(|(at, reader)| {
+        reader.src == index + 1
+            && match reader.op {
+                ScalarOp::Text(TextOp::ConcatSeq, _) => is_sequence(&plan.slots[at + 1]),
+                ScalarOp::Ascribe(..) => is_nested(&plan.slots[at + 1]),
+                _ => false,
+            }
+    }) && readers(plan, index + 1) == 1;
+    if fused && admitted() {
+        Ok(Some(Operation::Deferred))
+    } else {
+        Err(refuse(
+            step,
+            origin,
+            "nested Seq Int values are admitted only as the single operand of concatSeq; shared element owners are not modeled",
+        ))
+    }
 }
 
 pub(super) fn site(
