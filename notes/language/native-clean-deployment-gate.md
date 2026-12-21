@@ -2,20 +2,19 @@
 
 `tests/native_distribution_deploy.rs` exercises the actual scalar
 `tessera build --backend cranelift` and `--backend llvm` paths against a
-prebuilt v1 runtime package and `native-launcher-v1`. This gate checks
-clean-host deployment. The separate
+prebuilt v1 runtime package and `native-launcher-v1`. The separate
 [four-way conformance gate](../../tests/fixtures/native_conformance.md)
-(`bn-1pf5`) compares admitted program behavior against the interpreter and
-Rust. The deployment fixtures cover scalar/helper, UTF-8, filtered vector outputs and
-reduction, and ranked transpose/matrix multiplication, not effects or
-arbitrary programs.
+compares admitted program behavior against the interpreter and Rust.
+The deployment fixtures cover scalar/helper, scalar snapshots, UTF-8,
+filtered vector outputs and reduction, and ranked transpose/matrix
+multiplication, not effects or arbitrary programs.
 
 On Linux x86-64 GNU with GCC, clang-23, `nm` (distribution assembly only), `readelf`, `strace`,
 bubblewrap and unprivileged user/network namespaces:
 
 ```sh
-CARGO_PROFILE_DEV_DEBUG=0 CUDA_VISIBLE_DEVICES= \
-  taskset -c 0-5,7-63 cargo test --locked --no-default-features \
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_NET_OFFLINE=true CUDA_VISIBLE_DEVICES= \
+  taskset -c 0-5,7-37,39-63 cargo test --locked --offline --no-default-features \
   --features native-cranelift -j4 --test native_distribution_deploy \
   -- --ignored --nocapture
 ```
@@ -42,6 +41,28 @@ package. A separately compiled probe verifies representative forbidden paths
 are absent. There is no device mount in the execution namespace, and it has
 its own private network namespace. Negative controls omit the loader and
 `libc.so.6` in turn and require the isolated executable to fail to start.
+Snapshot runs additionally receive a dedicated writable `/captures` directory,
+without mounting the compiler, sources or runtime package. The instrumented
+scalar executable is built inside the traced application-build namespace.
+Capture-off and capture-on are compared with the ordinary isolated executable
+for success, lazy evaluation, division failure and integer overflow. The gate
+checks capture status, event-to-location references, failure diagnostic,
+numeric failure-site presence, and no-clobber behavior. A synthetic older
+trusted requirement without the `snapshot` feature is rejected before
+publishing an instrumented executable; it is a capability-skew test, not a
+historical package binary. If
+`TESSERA_OLD_RUNTIME_DISTRIBUTION` names a directory with `requirement.json`
+and `runtime/{runtime-manifest.json,cpu-core-v1.o,launcher-v1.o}`, the gate
+also copies that actual pre-snapshot package into a separate build namespace.
+It requires rejection both with the historical trusted requirement and with
+the current trusted requirement, without publishing an executable. The
+historical check is explicitly reported as skipped when the variable is unset.
+Set the variable when running the command above to require this additional
+control. For the local rerun, the supplied package was assembled offline from
+revision `840bc645`, before snapshots were added. Its own requirement was rejected
+as belonging to a different Tessera build; pairing its manifest and objects
+with the current requirement was rejected for identity mismatch. The synthetic
+capability test separately reaches the missing-feature check.
 
 Scalar, vector-output, vector-reduction and ranked-array successes, including zero-depth matrix
 products, an untaken division trap, division by zero, integer overflow and
@@ -54,15 +75,31 @@ launcher requirement and corrupted launcher objects are rejected before
 publishing an executable. The system library
 comparison covers direct dependencies, not a recursive closure.
 
-In the recorded local run both backends reported the loader
+In the recorded local run both ordinary and snapshot artifacts on both
+backends reported the loader
 `/lib64/ld-linux-x86-64.so.2` and direct dependencies `ld-linux-x86-64.so.2`,
 `libc.so.6` and `libgcc_s.so.1`. The traced Cranelift build ran `cc`, `as`,
 `ld`, `readelf` and GCC's `collect2`; LLVM additionally ran `clang-23`.
 These are observations for this host and distribution, not a fixed allowlist
 for every supported host.
 
+Distribution assembly uses the Rust toolchain and Cargo, the locked launcher
+dependencies, `cc`, assembler, linker, `nm`, and `strip` before isolation.
+Application builds need the matching Tessera executable, the trusted
+requirement and prebuilt runtime objects, the user's source, `cc`, assembler,
+linker and `readelf`; LLVM additionally needs `clang-23`. The tested build also
+invoked GCC's `collect2`. Running an instrumented artifact needs its inspected
+ELF loader and libraries; capture-on additionally needs a writable directory for
+a fresh file. No source, Tessera executable, compiler, Cargo or CUDA device
+is mounted in that execution namespace, which has a private network namespace.
+Capture-off needs no writable capture mount. These observed direct ELF
+dependencies do not prove a recursive library
+closure or compatibility with other libc versions.
+
 The gate targets Linux x86-64 glibc only. The tested distribution selects the
-`native-launcher-v1` and `cpu-core-v1`; the launcher advertises `text` for the
-approved UTF-8 adapter. Optional storage, other runtime adapters and other
-platforms are not qualified. Rust CPU remains the default/reference
+`native-launcher-v1` and `cpu-core-v1`; the launcher advertises `text` and
+`snapshot` for the approved UTF-8 and scalar snapshot adapters. Snapshots
+are opt-in and require an instrumented artifact and a new writable capture
+path. Source-level inspection still requires the Tessera CLI. Optional storage,
+other runtime adapters and other platforms are not qualified. Rust CPU remains the default/reference
 implementation. The test has not had independent review.

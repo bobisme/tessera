@@ -145,14 +145,17 @@ fn build(root: &Path, backend: &str, input: &str, output: &str) -> Output {
     )
 }
 
-fn traced_build(root: &Path, backend: &str, fixture: &str) -> Output {
+fn traced_build(root: &Path, backend: &str, fixture: &str, snapshots: bool) -> Output {
     let mut sandbox = build_sandbox(root);
     sandbox.args([
         "/compiler/tessera",
         "build",
         &format!("/inputs/{fixture}.tes"),
         "-o",
-        &format!("/output/{backend}-{fixture}"),
+        &format!(
+            "/output/{backend}-{fixture}{}",
+            if snapshots { "-snapshot" } else { "" }
+        ),
         "--backend",
         backend,
         "--runtime-dir",
@@ -161,9 +164,13 @@ fn traced_build(root: &Path, backend: &str, fixture: &str) -> Output {
         "/config/requirement.json",
         "--dependency-inventory",
     ]);
-    let trace_path = root
-        .join("output")
-        .join(format!("{backend}-{fixture}.execve"));
+    if snapshots {
+        sandbox.arg("--native-snapshots");
+    }
+    let trace_path = root.join("output").join(format!(
+        "{backend}-{fixture}{}.execve",
+        if snapshots { "-snapshot" } else { "" }
+    ));
     let mut trace = Command::new("/usr/bin/strace");
     trace
         .args(["-f", "-qq", "-e", "trace=execve", "-o"])
@@ -205,7 +212,10 @@ fn traced_build(root: &Path, backend: &str, fixture: &str) -> Output {
             );
         }
     }
-    println!("{backend}/{fixture} build execve paths: {programs:?}");
+    println!(
+        "{backend}/{fixture}{} build execve paths: {programs:?}",
+        if snapshots { "-snapshot" } else { "" }
+    );
     result
 }
 
@@ -239,13 +249,22 @@ fn inventory(binary: &Path, backend: &str, report: &Value) -> clean_cpu::Elf {
 /// No compiler, source tree, package, tools, CUDA device, home or network.
 /// Only the executable and its explicitly inspected loader/libraries are mounted.
 fn execution_sandbox(binary: &Path, elf: &clean_cpu::Elf) -> Command {
-    execution_sandbox_without(binary, elf, None)
+    execution_sandbox_with(binary, elf, None, None)
 }
 
 fn execution_sandbox_without(
     binary: &Path,
     elf: &clean_cpu::Elf,
     omitted: Option<&str>,
+) -> Command {
+    execution_sandbox_with(binary, elf, omitted, None)
+}
+
+fn execution_sandbox_with(
+    binary: &Path,
+    elf: &clean_cpu::Elf,
+    omitted: Option<&str>,
+    captures: Option<&Path>,
 ) -> Command {
     let mut command = Command::new("bwrap");
     command.args([
@@ -282,6 +301,9 @@ fn execution_sandbox_without(
             .arg(host)
             .arg(format!("/runtime/{name}"));
     }
+    if let Some(captures) = captures {
+        command.arg("--bind").arg(captures).arg("/captures");
+    }
     command.arg("--ro-bind").arg(binary).arg("/app").args([
         "--chdir",
         "/",
@@ -302,7 +324,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     );
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    for name in ["inputs", "runtime", "output"] {
+    for name in ["inputs", "runtime", "output", "captures"] {
         fs::create_dir(root.join(name)).unwrap();
     }
     toolbin(root);
@@ -347,6 +369,12 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
             .unwrap()
             .contains(&json!("text"))
     );
+    assert!(
+        identity["identity"]["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("snapshot"))
+    );
     fs::write(root.join("requirement.json"), requirement).unwrap();
     let probe_exe = root.join("absence-probe");
     let compiled = Command::new("cc")
@@ -379,7 +407,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     ok(&supported_interpreter);
 
     for backend in ["cranelift", "llvm"] {
-        let result = traced_build(root, backend, "main");
+        let result = traced_build(root, backend, "main", false);
         ok(&result);
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();
         let executable = root.join("output").join(format!("{backend}-main"));
@@ -460,6 +488,114 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
             }
         }
 
+        let snapshot_build = traced_build(root, backend, "main", true);
+        let report: Value = serde_json::from_slice(&snapshot_build.stdout).unwrap();
+        let instrumented = root.join("output").join(format!("{backend}-main-snapshot"));
+        let snapshot_elf = inventory(&instrumented, backend, &report);
+        println!(
+            "{backend}/snapshot runtime: interpreter={} direct-libraries={:?}",
+            snapshot_elf.interpreter, snapshot_elf.libraries
+        );
+        let captures = root.join("captures");
+        let ordinary_capture = format!("{backend}-ordinary-refused.json");
+        let ordinary_path = format!("/captures/{ordinary_capture}");
+        let refused = run(
+            execution_sandbox_with(&executable, &elf, None, Some(&captures)).args([
+                "--json",
+                "--snapshot",
+                &ordinary_path,
+            ]),
+            b"6 3",
+        );
+        assert!(!refused.status.success());
+        assert!(refused.stdout.is_empty());
+        assert!(!captures.join(ordinary_capture).exists());
+        for (index, input) in ["6 3", "-7 0", "1 0", "9223372036854775807 1"]
+            .into_iter()
+            .enumerate()
+        {
+            let expected = run(
+                execution_sandbox(&executable, &elf).arg("--json"),
+                input.as_bytes(),
+            );
+            let off = run(
+                execution_sandbox(&instrumented, &snapshot_elf).arg("--json"),
+                input.as_bytes(),
+            );
+            assert_eq!(
+                (off.status, &off.stdout, &off.stderr),
+                (expected.status, &expected.stdout, &expected.stderr),
+                "{backend} capture off {input}"
+            );
+            let name = format!("{backend}-{index}.json");
+            let capture_path = format!("/captures/{name}");
+            let actual =
+                run(
+                    execution_sandbox_with(&instrumented, &snapshot_elf, None, Some(&captures))
+                        .args(["--json", "--snapshot", &capture_path]),
+                    input.as_bytes(),
+                );
+            assert_eq!(
+                (actual.status, &actual.stdout, &actual.stderr),
+                (expected.status, &expected.stdout, &expected.stderr),
+                "{backend} capture on {input}"
+            );
+            let bytes = fs::read(captures.join(&name)).unwrap();
+            let capture: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(capture["version"], 1);
+            assert_eq!(capture["status"], i32::from(!actual.status.success()));
+            let events = capture["values"].as_array().unwrap();
+            let locations = capture["locations"].as_array().unwrap();
+            assert!(!events.is_empty());
+            for event in events {
+                assert!(
+                    locations
+                        .iter()
+                        .any(|location| location["slot"] == event["slot"])
+                );
+            }
+            if actual.status.success() {
+                assert!(capture["failure"].is_null());
+                if input == "6 3" {
+                    assert!(events.iter().any(|event| event["value"] == "4"));
+                }
+            } else {
+                assert_eq!(
+                    capture["failure"]["diagnostic"],
+                    serde_json::from_slice::<Value>(&expected.stderr).unwrap()
+                );
+                assert!(capture["failure"]["site"].is_number());
+            }
+            let collision =
+                run(
+                    execution_sandbox_with(&instrumented, &snapshot_elf, None, Some(&captures))
+                        .args(["--json", "--snapshot", &capture_path]),
+                    input.as_bytes(),
+                );
+            assert!(!collision.status.success());
+            assert!(collision.stdout.is_empty());
+            assert_eq!(fs::read(captures.join(&name)).unwrap(), bytes);
+        }
+        let invalid_name = format!("{backend}-invalid.json");
+        let invalid_path = format!("/captures/{invalid_name}");
+        let invalid = run(
+            execution_sandbox_with(&instrumented, &snapshot_elf, None, Some(&captures)).args([
+                "--json",
+                "--snapshot",
+                &invalid_path,
+            ]),
+            b"one two",
+        );
+        let expected = run(
+            execution_sandbox(&executable, &elf).arg("--json"),
+            b"one two",
+        );
+        assert_eq!(
+            (invalid.status, invalid.stdout, invalid.stderr),
+            (expected.status, expected.stdout, expected.stderr)
+        );
+        assert!(!captures.join(invalid_name).exists());
+
         let vector_cases: &[(&str, &[&str], bool, &[&str])] = &[
             ("-1 2 3", &[], true, &["5"]),
             ("9223372036854775807 1", &[], false, &[]),
@@ -486,7 +622,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
             ("vector-output", vector_output_cases),
             ("matrix", matrix_cases),
         ] {
-            let result = traced_build(root, backend, fixture);
+            let result = traced_build(root, backend, fixture, false);
             ok(&result);
             let report: Value = serde_json::from_slice(&result.stdout).unwrap();
             let executable = root.join("output").join(format!("{backend}-{fixture}"));
@@ -535,7 +671,7 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
             }
         }
 
-        let result = traced_build(root, backend, "text");
+        let result = traced_build(root, backend, "text", false);
         ok(&result);
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();
         let executable = root.join("output").join(format!("{backend}-text"));
@@ -599,6 +735,50 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     }
     let requirement_path = root.join("requirement.json");
     let original = fs::read(&requirement_path).unwrap();
+    // Model a matching legacy requirement that does not advertise the new
+    // capability. This exercises the CLI capability check before linking.
+    let mut old_snapshot: Value = serde_json::from_slice(&original).unwrap();
+    old_snapshot["identity"]["features"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "snapshot");
+    fs::write(
+        &requirement_path,
+        serde_json::to_vec(&old_snapshot).unwrap(),
+    )
+    .unwrap();
+    for backend in ["cranelift", "llvm"] {
+        let output = format!("/output/{backend}-old-snapshot");
+        let rejected = run(
+            build_sandbox(root).args([
+                "/compiler/tessera",
+                "build",
+                "/inputs/main.tes",
+                "-o",
+                &output,
+                "--backend",
+                backend,
+                "--runtime-dir",
+                "/runtime-package",
+                "--runtime-requirement",
+                "/config/requirement.json",
+                "--native-snapshots",
+            ]),
+            b"",
+        );
+        assert!(!rejected.status.success());
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("does not advertise snapshots"),
+            "{rejected:?}"
+        );
+        assert!(
+            !root
+                .join("output")
+                .join(format!("{backend}-old-snapshot"))
+                .exists()
+        );
+    }
+    fs::write(&requirement_path, &original).unwrap();
     let mut wrong_abi: Value = serde_json::from_slice(&original).unwrap();
     wrong_abi["identity"]["abi"] = "tessera-native-cpu-v99.0".into();
     fs::write(&requirement_path, serde_json::to_vec(&wrong_abi).unwrap()).unwrap();
@@ -639,7 +819,88 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                 .exists()
         );
     }
-    fs::write(&requirement_path, original).unwrap();
+    fs::write(&requirement_path, &original).unwrap();
+    // An optional real older distribution may be supplied by the release
+    // operator. It is copied into the test's private namespace, never edited.
+    if let Some(legacy) = std::env::var_os("TESSERA_OLD_RUNTIME_DISTRIBUTION") {
+        let legacy = PathBuf::from(legacy);
+        let old_root = root.join("historical");
+        for name in ["inputs", "runtime", "output"] {
+            fs::create_dir_all(old_root.join(name)).unwrap();
+        }
+        toolbin(&old_root);
+        for name in ["main.tes", "helper.tes"] {
+            fs::copy(
+                root.join("inputs").join(name),
+                old_root.join("inputs").join(name),
+            )
+            .unwrap();
+        }
+        for name in ["cpu-core-v1.o", "launcher-v1.o", "runtime-manifest.json"] {
+            fs::copy(
+                legacy.join("runtime").join(name),
+                old_root.join("runtime").join(name),
+            )
+            .unwrap();
+        }
+        let old_requirement = fs::read(legacy.join("requirement.json")).unwrap();
+        let old_identity: Value = serde_json::from_slice(&old_requirement).unwrap();
+        assert!(
+            !old_identity["identity"]["features"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("snapshot"))
+        );
+        assert_ne!(
+            old_identity["identity"]["toolchain"],
+            identity["identity"]["toolchain"]
+        );
+        for (label, requirement) in [
+            ("old-identity", &old_requirement),
+            ("current-identity", &original),
+        ] {
+            fs::write(old_root.join("requirement.json"), requirement).unwrap();
+            for backend in ["cranelift", "llvm"] {
+                let output = format!("/output/{backend}-{label}");
+                let rejected = run(
+                    build_sandbox(&old_root).args([
+                        "/compiler/tessera",
+                        "build",
+                        "/inputs/main.tes",
+                        "-o",
+                        &output,
+                        "--backend",
+                        backend,
+                        "--runtime-dir",
+                        "/runtime-package",
+                        "--runtime-requirement",
+                        "/config/requirement.json",
+                        "--native-snapshots",
+                    ]),
+                    b"",
+                );
+                assert!(!rejected.status.success(), "{label}: {rejected:?}");
+                let error = String::from_utf8_lossy(&rejected.stderr);
+                assert!(
+                    if label == "old-identity" {
+                        error.contains("requirement is not for this Tessera build")
+                    } else {
+                        error.contains("mismatch")
+                    },
+                    "{label}: {error}"
+                );
+                assert!(
+                    !old_root
+                        .join("output")
+                        .join(format!("{backend}-{label}"))
+                        .exists()
+                );
+            }
+        }
+        println!("historical snapshot package skew controls passed");
+    } else {
+        println!("historical package skew not supplied; synthetic capability control only");
+    }
     let launcher = root.join("runtime/launcher-v1.o");
     let mut corrupt = fs::read(&launcher).unwrap();
     *corrupt.last_mut().unwrap() ^= 1;
