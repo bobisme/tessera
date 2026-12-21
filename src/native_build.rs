@@ -1,10 +1,10 @@
-//! Build driver for the first-party CLI's precompiled scalar launcher.
+//! Build driver for the first-party CLI's precompiled native launcher.
 
 use crate::{
     ExecutionFailure,
     modules::Linked,
     native_link::{self, CpuPolicy, LinkReport, LinkRequest, TARGET, runtime_package},
-    native_ssa::llvm,
+    native_ssa::{Verified, launcher::Launcher, llvm},
 };
 use std::{
     collections::BTreeSet,
@@ -15,7 +15,7 @@ use std::{
 };
 
 const CORE: &str = "cpu-core-v1";
-const LAUNCHER: &str = "scalar-launcher-v1";
+pub const LAUNCHER_COMPONENT: &str = "native-launcher-v1";
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,11 +79,26 @@ pub fn scalar(
     linked: &Linked,
     options: &Options<'_>,
 ) -> Result<(LinkReport, Timings), ExecutionFailure> {
+    build_entry(linked, options, true)
+}
+
+pub fn build(
+    linked: &Linked,
+    options: &Options<'_>,
+) -> Result<(LinkReport, Timings), ExecutionFailure> {
+    build_entry(linked, options, false)
+}
+
+fn build_entry(
+    linked: &Linked,
+    options: &Options<'_>,
+    scalar_only: bool,
+) -> Result<(LinkReport, Timings), ExecutionFailure> {
     let backend = options.backend;
     backend.check()?;
     let mut timings = Timings::default();
     let start = Instant::now();
-    linked.with_native_ssa_launcher(|module, _, launcher| {
+    let emit = |module: Verified<'_>, launcher: Launcher| {
         timings.lower_verify = start.elapsed();
         let stage = |name: &str, error: &dyn std::fmt::Display| {
             format!("{} backend {name}: {error}", backend.name())
@@ -91,7 +106,7 @@ pub fn scalar(
         let start = Instant::now();
         let mut requirement =
             load_requirement(options.runtime_requirement).map_err(|e| stage("runtime", &e))?;
-        requirement.components = BTreeSet::from([LAUNCHER.into()]);
+        requirement.components = BTreeSet::from([LAUNCHER_COMPONENT.into()]);
         let mut launcher_objects =
             runtime_package::verified_components(options.runtime_directory, &requirement)
                 .map_err(|e| stage("runtime", &e))?;
@@ -189,7 +204,12 @@ pub fn scalar(
         .map_err(|e| scratch_error("link", &e))?;
         timings.link_publish = start.elapsed();
         Ok((report, timings))
-    })?
+    };
+    if scalar_only {
+        linked.with_native_ssa_launcher(|module, _, launcher| emit(module, launcher))?
+    } else {
+        linked.with_native_launcher(emit)?
+    }
 }
 
 fn output_parent(path: &Path) -> &Path {
@@ -231,17 +251,18 @@ fn load_requirement(path: &Path) -> Result<runtime_package::Requirement, String>
     if identity.target != TARGET
         || identity.abi != "tessera-native-cpu-v1.0"
         || !identity.features.contains("scalar")
+        || !identity.features.contains("array")
         || !identity.toolchain.starts_with(prefix)
     {
-        return Err("requirement is not for this Tessera build and the scalar v1 runtime".into());
+        return Err("requirement is not for this Tessera build and the native v1 runtime".into());
     }
-    if requirement.components != BTreeSet::from([CORE.into(), LAUNCHER.into()]) {
+    if requirement.components != BTreeSet::from([CORE.into(), LAUNCHER_COMPONENT.into()]) {
         return Err(format!(
-            "scalar runtime requirement must select {CORE} and {LAUNCHER}"
+            "native runtime requirement must select {CORE} and {LAUNCHER_COMPONENT}"
         ));
     }
     if requirement.available_system_requirements != BTreeSet::from([SYSV.into()]) {
-        return Err(format!("scalar runtime requires system capability {SYSV}"));
+        return Err(format!("native runtime requires system capability {SYSV}"));
     }
     Ok(requirement)
 }

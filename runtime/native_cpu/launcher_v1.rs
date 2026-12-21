@@ -3,17 +3,21 @@
 //! closure into the relocatable launcher object (see launcher-v1.md).
 #![cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 
+#[path = "launcher_array_wire.rs"]
+mod array_wire;
+#[path = "launcher_arrays.rs"]
+mod arrays;
 #[path = "launcher_wire.rs"]
 mod wire;
 
 use std::{
     ffi::{CStr, c_char, c_int},
     fmt::Write as _,
-    fs::File,
-    io::{self, Read, Write},
+    fs,
+    io::{self, Write},
     ptr, slice,
 };
-use wire::{Kind, MAX_INPUT_BYTES, MAX_METADATA_BYTES, Metadata};
+use wire::{Kind, MAX_METADATA_BYTES, Metadata};
 
 unsafe extern "C" {
     // These three symbols come from the compiler-produced metadata object.
@@ -24,20 +28,24 @@ unsafe extern "C" {
 
 struct Failure<'a> {
     class: &'static str,
-    operation: Option<&'static str>,
+    operation: Option<&'a str>,
     message: String,
     declaration: &'a str,
+    call: &'a str,
+    related: &'a str,
     counts: Option<(&'static str, usize, usize)>,
     target: Option<&'static str>,
 }
 
 impl<'a> Failure<'a> {
-    fn new(class: &'static str, operation: &'static str, message: impl Into<String>) -> Self {
+    fn new(class: &'static str, operation: &'a str, message: impl Into<String>) -> Self {
         Self {
             class,
             operation: Some(operation),
             message: message.into(),
             declaration: "",
+            call: "",
+            related: "",
             counts: None,
             target: None,
         }
@@ -70,10 +78,21 @@ impl<'a> Failure<'a> {
         Self::new("host_abort", "native launcher", message)
     }
 
+    fn unsupported(operation: &'a str, target: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            target: Some(target),
+            ..Self::new("unsupported_target", operation, message)
+        }
+    }
+
     fn json(&self) -> String {
         // Match the ordinary CLI's key ordering for these fields. Compiler
         // failures already arrive serialized with arbitrary provenance.
-        let mut out = format!("{{\"class\":\"{}\"", self.class);
+        let mut out = String::from("{");
+        if !self.call.is_empty() {
+            write!(out, "\"call\":{},", self.call).unwrap();
+        }
+        write!(out, "\"class\":\"{}\"", self.class).unwrap();
         if let Some((unit, observed, permitted)) = self.counts {
             write!(out, ",\"counts\":{{\"observed\":{observed},\"permitted\":{permitted},\"unit\":\"{unit}\"}}").unwrap();
         }
@@ -83,7 +102,11 @@ impl<'a> Failure<'a> {
         out.push_str(",\"message\":");
         json_string(&mut out, &self.message);
         if let Some(operation) = self.operation {
-            write!(out, ",\"operation\":\"{operation}\"").unwrap();
+            out.push_str(",\"operation\":");
+            json_string(&mut out, operation);
+        }
+        if !self.related.is_empty() {
+            write!(out, ",\"related\":{}", self.related).unwrap();
         }
         if let Some(target) = self.target {
             write!(out, ",\"target\":\"{target}\"").unwrap();
@@ -113,7 +136,7 @@ fn json_string(out: &mut String, value: &str) {
 
 enum Rejection<'a> {
     Runtime(Failure<'a>),
-    Kernel { message: &'a str, json: &'a str },
+    Static { message: &'a str, json: &'a str },
 }
 
 impl<'a> From<Failure<'a>> for Rejection<'a> {
@@ -127,6 +150,15 @@ struct Options<'a> {
     json: bool,
     input: Option<&'a str>,
     memory: Option<usize>,
+    work: Option<usize>,
+    termination: bool,
+    dims: Option<&'a str>,
+}
+
+impl Options<'_> {
+    fn limited(&self) -> bool {
+        self.memory.is_some() || self.work.is_some() || self.termination
+    }
 }
 
 fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failure<'static>> {
@@ -138,14 +170,22 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
     }
     options.json = args.iter().any(|arg| arg.to_bytes() == b"--json");
     let mut seen_json = false;
-    let mut work = None;
-    let mut termination = false;
-    for arg in args.iter().map(|arg| arg.to_str().unwrap()) {
+    let mut args = args.iter().map(|arg| arg.to_str().unwrap());
+    while let Some(arg) = args.next() {
         if arg == "--json" && !std::mem::replace(&mut seen_json, true) {
             continue;
         }
+        if arg == "--dims" {
+            let dims = args
+                .next()
+                .ok_or_else(|| Failure::diagnostic("expected --dims m=2,n=3"))?;
+            if options.dims.replace(dims).is_some() {
+                return Err(Failure::diagnostic("duplicate flag --dims"));
+            }
+            continue;
+        }
         if arg == "--require-termination" {
-            if std::mem::replace(&mut termination, true) {
+            if std::mem::replace(&mut options.termination, true) {
                 return Err(Failure::diagnostic(format!("duplicate flag {arg}")));
             }
             continue;
@@ -162,7 +202,7 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
             let slot = if key == "--max-memory" {
                 &mut options.memory
             } else {
-                &mut work
+                &mut options.work
             };
             if slot.replace(limit).is_some() {
                 return Err(Failure::diagnostic(format!("duplicate flag {key}")));
@@ -171,68 +211,20 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
         }
         if arg.starts_with("--") || options.input.replace(arg).is_some() {
             return Err(Failure::diagnostic(
-                "native scalar launcher expects [INPUT|-] [--max-memory=N] [--json]",
+                "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]",
             ));
         }
-    }
-    if work.is_some() || termination {
-        let option = if work.is_some() {
-            "--max-work"
-        } else {
-            "--require-termination"
-        };
-        return Err(Failure {
-            target: Some("native-ssa"),
-            ..Failure::new(
-                "unsupported_target",
-                "execution limits",
-                format!("{option} is not supported by the native scalar launcher"),
-            )
-        });
     }
     Ok(())
 }
 
 fn read_input(path: &str) -> Result<String, Failure<'static>> {
     if path == "-" {
-        return read_bounded(io::stdin().lock(), path);
+        io::read_to_string(io::stdin().lock())
+    } else {
+        fs::read_to_string(path)
     }
-    let input = File::open(path).map_err(|error| input_io(path, error))?;
-    read_bounded(input, path)
-}
-
-fn input_io(path: &str, error: io::Error) -> Failure<'static> {
-    Failure::diagnostic(format!("input {path}: {error}"))
-}
-
-fn read_bounded(input: impl Read, path: &str) -> Result<String, Failure<'static>> {
-    let mut bytes = Vec::new();
-    let mut input = input.take((MAX_INPUT_BYTES + 1) as u64);
-    let mut chunk = [0; 8192];
-    loop {
-        let count = match input.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(count) => count,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(input_io(path, error)),
-        };
-        let observed = bytes.len() + count;
-        if observed > MAX_INPUT_BYTES {
-            return Err(Failure::resource(
-                "input",
-                "bytes",
-                observed,
-                MAX_INPUT_BYTES,
-            ));
-        }
-        bytes
-            .try_reserve(count)
-            .map_err(|_| Failure::internal("host allocator refused launcher input"))?;
-        bytes.extend_from_slice(&chunk[..count]);
-    }
-    String::from_utf8(bytes).map_err(|_| {
-        Failure::diagnostic(format!("input {path}: stream did not contain valid UTF-8"))
-    })
+    .map_err(|error| Failure::diagnostic(format!("input {path}: {error}")))
 }
 
 fn parse(kind: Kind, word: &str) -> Result<u64, String> {
@@ -273,7 +265,7 @@ fn format_result(kind: Kind, bits: u64) -> Option<String> {
     })
 }
 
-fn metadata() -> Result<Metadata<'static>, Failure<'static>> {
+fn metadata() -> Result<&'static [u8], Failure<'static>> {
     // SAFETY: both symbols are emitted together by the trusted compiler. The
     // declared size addresses the complete read-only metadata allocation.
     let len = unsafe { tessera_launcher_metadata_size_v1 } as usize;
@@ -282,12 +274,44 @@ fn metadata() -> Result<Metadata<'static>, Failure<'static>> {
             "native launcher metadata exceeds its size limit",
         ));
     }
-    let bytes = unsafe { slice::from_raw_parts(&raw const tessera_launcher_metadata_v1, len) };
-    Metadata::decode(bytes).ok_or_else(|| Failure::internal("invalid native launcher metadata"))
+    Ok(unsafe { slice::from_raw_parts(&raw const tessera_launcher_metadata_v1, len) })
 }
 
 fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
-    let metadata = metadata()?;
+    let bytes = metadata()?;
+    let invalid = || Failure::internal("invalid native launcher metadata");
+    if bytes.starts_with(array_wire::MAGIC) {
+        return arrays::run(
+            array_wire::Array::decode(bytes).ok_or_else(invalid)?,
+            options,
+        );
+    }
+    let metadata = Metadata::decode(bytes).ok_or_else(invalid)?;
+    if options.dims.is_some() {
+        return Err(if options.limited() {
+            Failure::unsupported(
+                "run",
+                "array",
+                "execution contracts require a scalar entry without --dims",
+            )
+        } else {
+            Failure::diagnostic("--dims requires an array signature")
+        }
+        .into());
+    }
+    if options.work.is_some() || options.termination {
+        let option = if options.work.is_some() {
+            "--max-work"
+        } else {
+            "--require-termination"
+        };
+        return Err(Failure::unsupported(
+            "execution limits",
+            "native-ssa",
+            format!("{option} is not supported by the native scalar launcher"),
+        )
+        .into());
+    }
     let raw = read_input(options.input.unwrap_or("-"))?;
     let precondition = |message: String| Failure {
         declaration: metadata.declaration,
@@ -349,7 +373,7 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
             let (message, json) = metadata.site(failure[0] as usize).ok_or_else(|| {
                 Failure::internal("native kernel returned an unknown failure site")
             })?;
-            Err(Rejection::Kernel { message, json })
+            Err(Rejection::Static { message, json })
         }
         _ => Err(Failure::internal("native kernel returned an invalid failure status").into()),
     }
@@ -377,8 +401,8 @@ pub unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int 
         },
         Err(Rejection::Runtime(failure)) if json => failure.json(),
         Err(Rejection::Runtime(failure)) => failure.message,
-        Err(Rejection::Kernel { json: failure, .. }) if json => failure.into(),
-        Err(Rejection::Kernel { message, .. }) => message.into(),
+        Err(Rejection::Static { json: failure, .. }) if json => failure.into(),
+        Err(Rejection::Static { message, .. }) => message.into(),
     };
     let _ = writeln!(io::stderr().lock(), "{message}");
     1

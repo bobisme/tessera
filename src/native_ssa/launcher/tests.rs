@@ -59,51 +59,57 @@ fn application(
     launcher_object: &Path,
     linked: &Linked,
     clang: Option<&Clang>,
+    array: bool,
 ) -> Vec<PathBuf> {
     let mut destinations = Vec::new();
-    linked
-        .with_native_ssa_launcher(|module, _, launcher| {
-            let metadata = root.join("metadata.s");
-            let metadata_object = root.join("metadata.o");
-            fs::write(&metadata, launcher.assembly()).unwrap();
+    let mut emit = |module: Verified<'_>, launcher: Launcher| {
+        let metadata = root.join("metadata.s");
+        let metadata_object = root.join("metadata.o");
+        fs::write(&metadata, launcher.assembly()).unwrap();
+        checked(
+            Command::new("cc")
+                .arg("-c")
+                .arg(metadata)
+                .arg("-o")
+                .arg(&metadata_object),
+        );
+
+        let mut kernels = Vec::new();
+        if let Some(clang) = clang {
+            let source = root.join("kernel.ll");
+            let object = root.join("llvm.o");
+            fs::write(&source, llvm::emit(module, &[]).unwrap()).unwrap();
+            clang
+                .compile_object(&source, &object, Optimization::O3)
+                .unwrap();
+            kernels.push(object);
+        }
+        #[cfg(feature = "native-cranelift")]
+        {
+            let object = root.join("clif.o");
+            fs::write(&object, super::super::clif::emit(module, &[]).unwrap()).unwrap();
+            kernels.push(object);
+        }
+        for kernel in kernels {
+            let executable = kernel.with_extension("exe");
             checked(
                 Command::new("cc")
-                    .arg("-c")
-                    .arg(metadata)
+                    .arg(launcher_object)
+                    .arg(&metadata_object)
+                    .arg(kernel)
                     .arg("-o")
-                    .arg(&metadata_object),
+                    .arg(&executable),
             );
-
-            let mut kernels = Vec::new();
-            if let Some(clang) = clang {
-                let source = root.join("kernel.ll");
-                let object = root.join("llvm.o");
-                fs::write(&source, llvm::emit(module, &[]).unwrap()).unwrap();
-                clang
-                    .compile_object(&source, &object, Optimization::O3)
-                    .unwrap();
-                kernels.push(object);
-            }
-            #[cfg(feature = "native-cranelift")]
-            {
-                let object = root.join("clif.o");
-                fs::write(&object, super::super::clif::emit(module, &[]).unwrap()).unwrap();
-                kernels.push(object);
-            }
-            for kernel in kernels {
-                let executable = kernel.with_extension("exe");
-                checked(
-                    Command::new("cc")
-                        .arg(launcher_object)
-                        .arg(&metadata_object)
-                        .arg(kernel)
-                        .arg("-o")
-                        .arg(&executable),
-                );
-                destinations.push(executable);
-            }
-        })
-        .unwrap();
+            destinations.push(executable);
+        }
+    };
+    if array {
+        linked.with_native_array_launcher(emit).unwrap();
+    } else {
+        linked
+            .with_native_ssa_launcher(|module, _, launcher| emit(module, launcher))
+            .unwrap();
+    }
     destinations
 }
 
@@ -113,7 +119,10 @@ fn invoke(command: &mut Command, input: &[u8]) -> Output {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    if let Err(error) = child.stdin.take().unwrap().write_all(input) {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+        // Both launchers can refuse execution-limit flags before reading stdin.
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -209,7 +218,7 @@ fn compare(
 }
 
 #[test]
-fn precompiled_launcher_matches_stock_for_linked_scalar_programs() {
+fn precompiled_launcher_matches_stock_for_linked_programs() {
     let clang = match Clang::discover() {
         Ok(clang) => Some(clang),
         Err(ToolError::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -282,7 +291,7 @@ fn precompiled_launcher_matches_stock_for_linked_scalar_programs() {
         fs::write(&entry, source).unwrap();
         fs::write(root.join("helper.tes"), "pub over(x) : Int → Int ← x + 1\n").unwrap();
         let linked = Project::load(&entry).unwrap().link().unwrap();
-        let executables = application(&root, &launcher, &linked, clang.as_ref());
+        let executables = application(&root, &launcher, &linked, clang.as_ref(), false);
         for executable in executables {
             for input in inputs {
                 for json in [false, true] {
@@ -305,7 +314,12 @@ fn precompiled_launcher_matches_stock_for_linked_scalar_programs() {
                 true,
             );
             if index == 0 {
-                bounds_and_unsupported_flags(&root, &executable);
+                let large = root.join("large.txt");
+                let mut bytes = vec![b' '; 1024 * 1024 + 1];
+                bytes.extend_from_slice(b"4 2");
+                fs::write(&large, bytes).unwrap();
+                compare(&linked, &entry, &executable, b"", &[], Some(&large), true);
+                unsupported_scalar_flags(&executable);
                 // Memory denial must not hide invalid admission or publish a result.
                 compare(
                     &linked,
@@ -328,24 +342,10 @@ fn precompiled_launcher_matches_stock_for_linked_scalar_programs() {
             }
         }
     }
+    array_applications_match_stock(dir.path(), &launcher, clang.as_ref());
 }
 
-fn bounds_and_unsupported_flags(root: &Path, executable: &Path) {
-    let too_much = root.join("large.txt");
-    fs::write(&too_much, vec![b' '; wire::MAX_INPUT_BYTES + 1]).unwrap();
-    let output = invoke(Command::new(executable).arg(&too_much).arg("--json"), b"");
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&output.stderr).unwrap(),
-        serde_json::json!({
-            "class": "resource_limit", "operation": "input",
-            "counts": {"unit": "bytes", "observed": wire::MAX_INPUT_BYTES + 1,
-                "permitted": wire::MAX_INPUT_BYTES},
-            "message": format!("bytes limit exceeded: requested {}, permitted {}",
-                wire::MAX_INPUT_BYTES + 1, wire::MAX_INPUT_BYTES),
-        }),
-    );
+fn unsupported_scalar_flags(executable: &Path) {
     for flag in ["--max-work=0", "--require-termination"] {
         let output = invoke(Command::new(executable).args([flag, "--json"]), b"garbage");
         assert_eq!(output.status.code(), Some(1));
@@ -392,6 +392,210 @@ fn linked_launcher_rejects_vector_array_and_unicode_value_entries_before_generat
             assert_eq!(output.stdout, "⟨result: []⟩\n".as_bytes());
         }
     }
+}
+
+fn array_applications_match_stock(root: &Path, launcher: &Path, clang: Option<&Clang>) {
+    let Some(stock) = env::var_os("TESSERA_STOCK_EXE") else {
+        eprintln!("set TESSERA_STOCK_EXE to compare real array executables against stock");
+        return;
+    };
+    let cases: &[(&str, &[(&[u8], &[&str])])] = &[
+        (
+            "main(x,y,k) : Matrix Int m n × Vec Int n × Int → Matrix Int m n ← (x + y) * k\n",
+            &[
+                (b"1 2 3 4 5 6 11 13 17 2", &["--dims", "m=2,n=3"]),
+                (b"11 13 17 9", &["--dims", "m=0,n=3"]),
+                (b"9", &["--dims", "m=2,n=0"]),
+                (b"9", &["--dims", "m=16777217,n=0"]),
+                (b"9", &["--dims", "m=18446744073709551615,n=2"]),
+                (b"9", &["--dims", "m=0,n=0,x=1"]),
+                (b"11 13 17", &["--dims", "m=0,n=3"]),
+                (b"9", &["--dims", "m=0,n=0", "--max-memory=0"]),
+                (b"\xff", &["--max-work=0"]),
+                (b"\xff", &["--require-termination"]),
+            ],
+        ),
+        (
+            "main(x) : Matrix Int m n → Matrix Int m n ← x\n",
+            &[
+                (b"", &["--dims", "m=2,n=0"]),
+                (b"", &["--dims", "m=0,n=3"]),
+                (b"", &["--dims", "m=0"]),
+                (b"1 2 3 4 5 6", &["--dims", "m=2"]),
+                (b"1 2\n3\0 4", &["--dims", "m=2"]),
+                (b"1 \xff", &["--dims", "m=2"]),
+            ],
+        ),
+        (
+            "main(x,k) : Vec Int n × Int → Int ← sum (x + k)\n",
+            &[
+                (b"1 2 3 4", &[]),
+                (b"9223372036854775806 5 9223372036854775807 1", &[]),
+                (b"9223372036854775806 5 1", &[]),
+            ],
+        ),
+        (
+            "main(x,y) : Vec Int n × Vec Int m → Int ←\n  squared ← x * x\n  sum (squared + y)\n",
+            &[
+                (b"1 9223372036854775807 2 3 4", &["--dims", "n=2,m=3"]),
+                (b"1 2 2 3 4", &["--dims", "n=2,m=3"]),
+            ],
+        ),
+        (
+            "main(x,y) : Vec F32 n × Vec F32 n → F32 ← sum (x * y)\n",
+            &[
+                (b"1.25 3 2 4", &[]),
+                (b"-0 1", &[]),
+                (b"", &[]),
+                (b"2 3.4e38 3 2", &[]),
+                (b"1 NaN 3 4", &[]),
+                (b"1 NaN bad 4", &[]),
+                (b"\xff", &[]),
+            ],
+        ),
+        (
+            "main(x) : Vec Real n → Real ← sum x\n",
+            &[
+                (b"1e16 -1e16 1", &[]),
+                (b"1.79e308 1.79e308", &[]),
+                (b"NaN", &[]),
+            ],
+        ),
+        (
+            "main(xs) ← xs → positive → sum\n",
+            &[
+                (b"", &[]),
+                (b"-1 2 -3 4", &[]),
+                (b"9223372036854775807 1", &[]),
+                (b"1\x002", &[]),
+                ("1\u{2003}2".as_bytes(), &[]),
+                (b"1", &["--max-memory=0"]),
+                (b"1", &["--dims", "n=1"]),
+            ],
+        ),
+        (
+            "main(x,y) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← x @ y\n",
+            &[
+                (b"1 2 3 4 5 6 7 8", &["--dims", "m=2,k=2,n=2"]),
+                (b"", &["--dims", "m=2,k=0,n=3"]),
+                (b"", &["--dims", "m=4097,k=0,n=4096"]),
+                (b"9223372036854775807 2", &["--dims", "m=1,k=1,n=1"]),
+                (b"9223372036854775807 1 1 1", &["--dims", "m=1,k=2,n=1"]),
+            ],
+        ),
+        (
+            "main(x) : Matrix Int m n → Matrix Int n m ← x → transpose\n",
+            &[
+                (b"1 2 3 4 5 6", &["--dims", "m=2,n=3"]),
+                (b"", &["--dims", "m=2,n=0"]),
+            ],
+        ),
+        (
+            "main(x,y) : Array Int [b,m,k] × Array Int [b,k,n] → Array Int [b,m,n] ← x @ y\n",
+            &[
+                (b"1 2 3 4 5 6 7 8", &["--dims", "b=2,m=1,k=2,n=1"]),
+                (b"", &["--dims", "b=0,m=1,k=2,n=1"]),
+                (
+                    b"1 2 3 9223372036854775807 5 6 7 8",
+                    &["--dims", "b=2,m=1,k=2,n=1"],
+                ),
+            ],
+        ),
+        (
+            "main(x,y) : Matrix F32 1 1 × Matrix F32 1 1 → Matrix F32 1 1 ← x @ y\n",
+            &[(b"2.5 0.5", &[]), (b"3.4e38 2", &[])],
+        ),
+        (
+            "pin(x) : Matrix Int 3 2 → Matrix Int 3 2 ← x\nmain(x) : Matrix Int m 2 → Matrix Int _ 2 ← pin(x)\n",
+            &[(b"1 2", &[]), (b"1 2 3 4 5 6", &[])],
+        ),
+    ];
+    for (index, (source, rows)) in cases.iter().enumerate() {
+        let root = root.join(format!("array-{index}"));
+        fs::create_dir(&root).unwrap();
+        let entry = root.join("main.tes");
+        fs::write(&entry, source).unwrap();
+        let linked = Project::load(&entry)
+            .unwrap()
+            .link()
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        for executable in application(&root, launcher, &linked, clang, true) {
+            for (input, args) in *rows {
+                for json in [false, true] {
+                    let mut native = Command::new(&executable);
+                    let mut oracle = Command::new(&stock);
+                    oracle.arg("run").arg(&entry);
+                    native.args(*args);
+                    oracle.args(*args);
+                    if json {
+                        native.arg("--json");
+                        oracle.arg("--json");
+                    }
+                    let native = invoke(&mut native, input);
+                    let expected = invoke(&mut oracle, input);
+                    assert_eq!(
+                        native.status.code(),
+                        expected.status.code(),
+                        "{source}\n{input:?} {args:?}\n{native:?}\n{expected:?}"
+                    );
+                    assert!(
+                        native.stdout == expected.stdout && native.stderr == expected.stderr,
+                        "{source}\n{input:?} {args:?}\n\
+                         native stdout: {:?}\nnative stderr: {:?}\n\
+                         stock stdout: {:?}\nstock stderr: {:?}",
+                        String::from_utf8_lossy(&native.stdout),
+                        String::from_utf8_lossy(&native.stderr),
+                        String::from_utf8_lossy(&expected.stdout),
+                        String::from_utf8_lossy(&expected.stderr)
+                    );
+                    if !native.status.success() {
+                        assert!(
+                            native.stdout.is_empty(),
+                            "{source} published partial output"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ranked_metadata_preserves_matrix_operands_swap_axes_and_distinct_failure_sites() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("main.tes");
+    fs::write(
+        &entry,
+        "main(x,y) : Matrix Int k m × Matrix Int k n → Matrix Int m n ← (x → transpose) @ y\n",
+    )
+    .unwrap();
+    let linked = Project::load(entry).unwrap().link().unwrap();
+    linked
+        .with_native_array_launcher(|module, launcher| {
+            let decoded = array_wire::Array::decode(&launcher.bytes).unwrap();
+            let stages = decoded
+                .boundaries
+                .iter()
+                .filter_map(|b| b.stage.as_ref())
+                .collect::<Vec<_>>();
+            let swap = stages
+                .iter()
+                .find(|s| matches!(s.action, array_wire::Action::SwapAxes))
+                .unwrap();
+            assert_eq!(swap.axes, Some([0, 1]));
+            assert!(swap.arithmetic.is_empty());
+            let matrix = stages.last().unwrap();
+            assert!(matches!(matrix.action, array_wire::Action::Matmul));
+            assert_eq!(matrix.operands.len(), 2);
+            let [(product, first), (sum, second)] = matrix.arithmetic.as_slice() else {
+                panic!("matrix kernel must report two arithmetic sites");
+            };
+            assert_ne!(product, sum);
+            assert!(first.after.contains("matmul product overflow"));
+            assert!(second.after.contains("matmul sum overflow"));
+            assert!(matrix.index < module.functions.len());
+        })
+        .unwrap();
 }
 
 #[test]

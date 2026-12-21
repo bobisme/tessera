@@ -1,0 +1,254 @@
+//! Encode the stock array plan's ordered admissions, guards and kernels.
+use super::*;
+use crate::native_ssa::launcher::{
+    Launcher, append_count, append_text,
+    array_wire::{self, Action},
+    json, tag,
+};
+
+impl NativeArray<'_> {
+    pub(in crate::composite) fn ensure_emitter_entry(&mut self) -> Result<(), ExecutionFailure> {
+        if !self.module.functions.is_empty() {
+            return Ok(());
+        }
+        // Input-only schedules need no calls. Emit a verified, unreferenced
+        // function to satisfy the object linker's tessera_fn_0 requirement.
+        let id = self
+            .module
+            .declare("input_only", ssa::Signature::default())
+            .map_err(invalid_ssa)?;
+        self.module
+            .define(id, ssa::Metadata::default(), |builder| {
+                builder.terminate(
+                    builder.entry(),
+                    ssa::Terminator::Return(vec![]),
+                    ssa::Metadata::default(),
+                )
+            })
+            .map_err(invalid_ssa)
+    }
+
+    pub(in crate::composite) fn launcher(
+        &self,
+        linked: &Linked,
+    ) -> Result<Launcher, ExecutionFailure> {
+        let mut bytes = array_wire::MAGIC.to_vec();
+        bytes.push(tag(ssa::Type::Scalar(self.element))? as u8);
+        let (inputs, label, shape_error, input_error) = match self.source {
+            Source::Ranked(plan) => {
+                bytes.push(0);
+                (
+                    plan.inputs
+                        .iter()
+                        .map(|input| refs(&input.shape))
+                        .collect::<Vec<_>>(),
+                    plan.outputs[0].0.as_str(),
+                    plan.input_failure(
+                        "input_shape",
+                        TensorFailure::precondition(array_wire::DETAIL),
+                    ),
+                    plan.input_failure("input", TensorFailure::precondition(array_wire::DETAIL)),
+                )
+            }
+            Source::Vector(graph, input) => {
+                if let Some(len) = input.len {
+                    bytes.push(2);
+                    bytes.extend_from_slice(&(len as u64).to_le_bytes());
+                } else {
+                    bytes.push(1);
+                }
+                let mut failure =
+                    ExecutionFailure::new(FailureClass::Precondition, "input", array_wire::DETAIL);
+                // Typed graph admission uses the declared input span, if
+                // present. Untyped graphs have no fixed-length admission.
+                if input.len.is_some() {
+                    failure.declaration = graph.span(1).map(Box::new);
+                }
+                (
+                    vec![vec!["n"]],
+                    graph.outputs[0].0.as_str(),
+                    failure.clone(),
+                    failure,
+                )
+            }
+        };
+        append_count(&mut bytes, self.result)?;
+        append_text(&mut bytes, label)?;
+        // Fixed-size array signatures can also parse as scalar collections.
+        // The ordered interpreter rejects their input types during preflight.
+        let limit_failure = match linked.scalar_plan() {
+            Err(error) => {
+                ExecutionFailure::unsupported_target("run", "scalar execution contracts", error)
+            }
+            Ok(plan) => plan
+                .check_execution_limits(crate::ExecutionLimits {
+                    work: Some(0),
+                    ..Default::default()
+                })
+                .err()
+                .unwrap_or_else(|| {
+                    unsupported("run", "native array execution contracts are unavailable")
+                }),
+        };
+        append_text(&mut bytes, &limit_failure.to_string())?;
+        append_text(&mut bytes, &json(&limit_failure)?)?;
+        template(&mut bytes, &self.remap(shape_error), array_wire::DETAIL)?;
+        template(&mut bytes, &self.remap(input_error), array_wire::DETAIL)?;
+        append_count(&mut bytes, inputs.len())?;
+        for shape in inputs {
+            bytes.push(shape.len() as u8);
+            for axis in shape {
+                append_text(&mut bytes, axis)?;
+            }
+        }
+        append_count(&mut bytes, self.steps.len() + 1)?;
+        for (index, next) in self.steps.iter().map(Some).chain([None]).enumerate() {
+            let guards = match self.source {
+                Source::Ranked(plan) => plan.guards.get(&index).map(Vec::as_slice).unwrap_or(&[]),
+                Source::Vector(..) => &[],
+            };
+            append_count(&mut bytes, guards.len())?;
+            for guard in guards {
+                let (left, right, detail, failure) = guard.launcher_parts(array_wire::DETAIL);
+                extent(&mut bytes, left)?;
+                extent(&mut bytes, right)?;
+                append_text(&mut bytes, detail)?;
+                template(&mut bytes, &self.remap(failure), array_wire::DETAIL)?;
+            }
+            let Some(next) = next else { break };
+            if let Source::Ranked(plan) = self.source
+                && let Some(slot) = plan.steps[index].shared_forward
+            {
+                operation(&mut bytes, Action::Alias, slot, &[])?;
+                bytes.extend([0, 0]);
+                continue;
+            }
+            let StepAction::Run(stage) = next else {
+                let StepAction::Input(input) = next else {
+                    unreachable!()
+                };
+                operation(&mut bytes, Action::Input, *input, &[])?;
+                bytes.extend([0, 0]);
+                continue;
+            };
+            let action = match stage.kernel {
+                Kernel::Positive => Action::Filter,
+                Kernel::Length if self.element == ssa::Scalar::F32 => Action::LengthF32,
+                Kernel::Sum => Action::Sum,
+                Kernel::Matmul => Action::Matmul,
+                Kernel::SwapAxes { .. } => Action::SwapAxes,
+                Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
+                Kernel::Binary { .. } | Kernel::Literal(_) | Kernel::Length => Action::Scalar,
+            };
+            operation(&mut bytes, action, stage.function.0, &stage.operands)?;
+            if let Kernel::SwapAxes { axes, .. } = stage.kernel {
+                bytes.extend(axes.map(|axis| axis as u8));
+            }
+            let sites = [stage.sites.arithmetic, stage.sites.accumulation];
+            bytes.push(sites.iter().flatten().count() as u8);
+            for (i, site) in sites
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, site)| site.map(|site| (i, site)))
+            {
+                // The ranked oracle and vector binary oracle have the lane
+                // at the end of their message; vector sum has no lane text.
+                let sample = usize::MAX;
+                append_count(&mut bytes, site.0)?;
+                let failure = self.arithmetic_failure(index, stage.kernel, sample, i == 1);
+                let lane = sample.to_string();
+                let marker = if matches!(stage.kernel, Kernel::Matmul)
+                    || matches!(self.source, Source::Vector(..))
+                        && matches!(stage.kernel, Kernel::Sum)
+                {
+                    ""
+                } else {
+                    &lane
+                };
+                template(&mut bytes, &failure, marker)?;
+            }
+            if matches!(
+                action,
+                Action::Pointwise | Action::Matmul | Action::SwapAxes
+            ) {
+                bytes.push(1);
+                let failure = match self.source {
+                    Source::Ranked(_) => {
+                        self.array_failure(index, TensorFailure::bounds(array_wire::DETAIL))
+                    }
+                    Source::Vector(..) => self.vector_failure(
+                        index,
+                        ExecutionFailure::new(
+                            FailureClass::Bounds,
+                            self.site(index).0,
+                            array_wire::DETAIL,
+                        ),
+                    ),
+                };
+                template(&mut bytes, &failure, array_wire::DETAIL)?;
+            } else {
+                bytes.push(0);
+            }
+        }
+        Launcher::array(self.module.functions.len(), bytes)
+    }
+}
+
+fn operation(
+    bytes: &mut Vec<u8>,
+    action: Action,
+    index: usize,
+    operands: &[usize],
+) -> Result<(), ExecutionFailure> {
+    bytes.push(action as u8);
+    append_count(bytes, index)?;
+    bytes.push(operands.len() as u8);
+    for &slot in operands {
+        append_count(bytes, slot)?;
+    }
+    Ok(())
+}
+
+fn extent(bytes: &mut Vec<u8>, extent: calls::Extent) -> Result<(), ExecutionFailure> {
+    match extent {
+        calls::Extent::Fixed(value) => {
+            bytes.push(0);
+            bytes.extend_from_slice(&(value as u64).to_le_bytes());
+        }
+        calls::Extent::Axis(slot, axis) => {
+            bytes.push(1);
+            append_count(bytes, slot)?;
+            bytes.push(axis as u8);
+        }
+    }
+    Ok(())
+}
+
+fn template(
+    bytes: &mut Vec<u8>,
+    failure: &ExecutionFailure,
+    marker: &str,
+) -> Result<(), ExecutionFailure> {
+    let (before, after) = if marker.is_empty() {
+        // Constant message: ignore the dynamic detail.
+        ("", failure.message.as_str())
+    } else {
+        failure
+            .message
+            .rsplit_once(marker)
+            .ok_or_else(|| unsupported("launcher", "missing diagnostic delimiter"))?
+    };
+    append_text(bytes, failure.operation.as_deref().unwrap_or(""))?;
+    append_text(bytes, before)?;
+    append_text(bytes, after)?;
+    for span in [failure.declaration.as_deref(), failure.call.as_deref()] {
+        let field = span.map(json).transpose()?.unwrap_or_default();
+        append_text(bytes, &field)?;
+    }
+    let related = if failure.related.is_empty() {
+        String::new()
+    } else {
+        json(&failure.related)?
+    };
+    append_text(bytes, &related)
+}

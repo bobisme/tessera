@@ -1,4 +1,4 @@
-//! Build the v1 core and scalar launcher once when assembling a distribution.
+//! Build the v1 core and native launcher once when assembling a distribution.
 #[path = "../src/native_runtime_package.rs"]
 mod package;
 use package::{Identity, Requirement, Spec};
@@ -9,8 +9,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
+use tessera::native_build::LAUNCHER_COMPONENT as LAUNCHER;
 
-const LAUNCHER: &str = "scalar-launcher-v1";
 const LAUNCHER_FILE: &str = "launcher-v1.o";
 const PARTIAL_LINK_FLAGS: &[&str] = &["-r", "-Wl,--gc-sections,-u,main"];
 const STRIP_FLAGS: &[&str] = &["--strip-debug"];
@@ -90,7 +90,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         "-Werror",
     ];
     let launcher = source.with_file_name("launcher_v1.rs");
-    let wire = source.with_file_name("launcher_wire.rs");
+    let runtime_dir = source.parent().ok_or("runtime source has no parent")?;
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let rustc = Path::new(&rustc);
     let strip = executable("strip")?;
@@ -102,9 +102,20 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
     digest.update(fs::read(&cc).map_err(|e| format!("read C compiler {}: {e}", cc.display()))?);
     digest.update(output(&cc, &["--version"])?);
     digest.update(triple.as_bytes());
-    for file in [source, launcher.as_path(), wire.as_path()] {
+    for file in [
+        source.to_path_buf(),
+        launcher.clone(),
+        source.with_file_name("launcher_wire.rs"),
+        source.with_file_name("launcher_array_wire.rs"),
+        source.with_file_name("launcher_arrays.rs"),
+        runtime_dir.join("../../src/array_view.rs"),
+        runtime_dir.join("../../src/observe/array_paths.rs"),
+        runtime_dir.join("../../src/composite/arrays/runtime.rs"),
+        runtime_dir.join("../../src/composite/arrays/failure.rs"),
+        runtime_dir.join("../../src/failure_class.rs"),
+    ] {
         let bytes =
-            fs::read(file).map_err(|e| format!("read runtime source {}: {e}", file.display()))?;
+            fs::read(&file).map_err(|e| format!("read runtime source {}: {e}", file.display()))?;
         digest.update((bytes.len() as u64).to_le_bytes());
         digest.update(bytes);
     }

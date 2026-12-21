@@ -275,6 +275,19 @@ impl Facts<'_> {
 }
 
 impl Guard {
+    pub(super) fn launcher_parts(
+        &self,
+        placeholder: &str,
+    ) -> (Extent, Extent, &str, ExecutionFailure) {
+        (
+            self.left,
+            self.right,
+            &self.detail,
+            self.origin
+                .failure("array_call_shape", placeholder.into(), &self.related),
+        )
+    }
+
     pub fn describe(&self, slots: &[Shape]) -> String {
         let axis = |extent: Extent| match extent {
             Extent::Axis(slot, axis) => format!("%{slot} axis {axis}"),

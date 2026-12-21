@@ -4,11 +4,14 @@ use super::*;
 use crate::{ExecutionFailure, modules::Linked};
 use std::fmt::Write;
 
+#[path = "../../runtime/native_cpu/launcher_array_wire.rs"]
+pub(crate) mod array_wire;
 #[path = "../../runtime/native_cpu/launcher_wire.rs"]
 mod wire;
 
 pub(crate) struct Launcher {
     entry: FunctionId,
+    array_functions: Option<usize>,
     bytes: Vec<u8>,
 }
 
@@ -81,20 +84,59 @@ impl Launcher {
             append_text(&mut bytes, &failure.to_string())?;
             append_text(&mut bytes, &json(failure)?)?;
         }
-        Ok(Self { entry, bytes })
+        Ok(Self {
+            entry,
+            bytes,
+            array_functions: None,
+        })
+    }
+
+    pub(crate) fn array(functions: usize, bytes: Vec<u8>) -> Result<Self, ExecutionFailure> {
+        if bytes.len() > wire::MAX_METADATA_BYTES {
+            return Err(unsupported("launcher metadata exceeds its size limit"));
+        }
+        Ok(Self {
+            entry: FunctionId(0),
+            array_functions: Some(functions),
+            bytes,
+        })
     }
 
     /// Assemble this source into a metadata `.o` (e.g. `cc -c metadata.s`).
     /// All program data is numeric byte literals; only the verified dense
     /// entry ID can appear in assembler syntax or symbol names.
     pub(crate) fn assembly(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::from(concat!(
+            ".text\n.globl tessera_launcher_entry_v1\n",
+            ".type tessera_launcher_entry_v1,@function\n",
+            "tessera_launcher_entry_v1:\n",
+        ));
+        match self.array_functions {
+            None => writeln!(out, "  jmp tessera_fn_{}", self.entry.0).unwrap(),
+            Some(0) => out.push_str("  mov $2,%eax\n  ret\n"),
+            Some(count) => {
+                writeln!(
+                    out,
+                    concat!(
+                        "  mov (%rdi),%rax\n  cmp ${},%rax\n  jae .Lbad\n",
+                        "  add $8,%rdi\n  lea .Ldispatch(%rip),%r8\n",
+                        "  movslq (%r8,%rax,4),%rax\n  add %r8,%rax\n  jmp *%rax\n",
+                        ".Lbad:\n  mov $2,%eax\n  ret\n.balign 4\n.Ldispatch:",
+                    ),
+                    count
+                )
+                .unwrap();
+                for id in 0..count {
+                    writeln!(out, "  .long .Lfn{id}-.Ldispatch").unwrap();
+                }
+                for id in 0..count {
+                    writeln!(out, ".Lfn{id}:\n  jmp tessera_fn_{id}").unwrap();
+                }
+            }
+        }
         writeln!(
             out,
             concat!(
-                ".text\n.globl tessera_launcher_entry_v1\n",
-                ".type tessera_launcher_entry_v1,@function\n",
-                "tessera_launcher_entry_v1:\n  jmp tessera_fn_{}\n",
                 ".size tessera_launcher_entry_v1,.-tessera_launcher_entry_v1\n",
                 ".section .rodata\n.balign 8\n",
                 ".globl tessera_launcher_metadata_size_v1\n",
@@ -105,7 +147,6 @@ impl Launcher {
                 ".type tessera_launcher_metadata_v1,@object\n",
                 "tessera_launcher_metadata_v1:",
             ),
-            self.entry.0,
             self.bytes.len()
         )
         .unwrap();
@@ -131,7 +172,7 @@ fn unsupported(message: &str) -> ExecutionFailure {
     ExecutionFailure::unsupported_target("launcher", "native-ssa", message)
 }
 
-fn tag(ty: Type) -> Result<wire::Kind, ExecutionFailure> {
+pub(crate) fn tag(ty: Type) -> Result<wire::Kind, ExecutionFailure> {
     match ty {
         Type::I64 => Ok(wire::Kind::I64),
         Type::F32 => Ok(wire::Kind::F32),
@@ -143,14 +184,14 @@ fn tag(ty: Type) -> Result<wire::Kind, ExecutionFailure> {
     }
 }
 
-fn append_count(bytes: &mut Vec<u8>, count: usize) -> Result<(), ExecutionFailure> {
+pub(crate) fn append_count(bytes: &mut Vec<u8>, count: usize) -> Result<(), ExecutionFailure> {
     let count =
         u32::try_from(count).map_err(|_| unsupported("launcher metadata count is out of range"))?;
     bytes.extend_from_slice(&count.to_le_bytes());
     Ok(())
 }
 
-fn append_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), ExecutionFailure> {
+pub(crate) fn append_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), ExecutionFailure> {
     if text.len() > wire::MAX_METADATA_BYTES.saturating_sub(bytes.len() + 4) {
         return Err(unsupported("launcher metadata exceeds its size limit"));
     }
@@ -159,7 +200,7 @@ fn append_text(bytes: &mut Vec<u8>, text: &str) -> Result<(), ExecutionFailure> 
     Ok(())
 }
 
-fn json(value: impl serde::Serialize) -> Result<String, ExecutionFailure> {
+pub(crate) fn json(value: impl serde::Serialize) -> Result<String, ExecutionFailure> {
     serde_json::to_value(value)
         .map(|value| value.to_string())
         .map_err(|error| unsupported(&format!("cannot encode launcher diagnostic: {error}")))

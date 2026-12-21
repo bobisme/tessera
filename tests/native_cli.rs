@@ -41,11 +41,7 @@ fn tool_path(root: &Path, name: &str, clang: bool) -> PathBuf {
     directory
 }
 
-fn call(binary: &Path, path: &Path, input: &str, json: bool) -> Output {
-    let mut command = Command::new(binary);
-    if json {
-        command.arg("--json");
-    }
+fn call(command: &mut Command, path: &Path, input: &str) -> Output {
     let mut child = command
         .env("PATH", path)
         .stdin(Stdio::piped())
@@ -53,12 +49,10 @@ fn call(binary: &Path, path: &Path, input: &str, json: bool) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    if let Err(error) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
+        // Execution-contract refusals may close stdin before reading any input.
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -71,7 +65,7 @@ fn success(result: &Output) {
 }
 
 #[test]
-fn scalar_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
+fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let source = root.join("main.tes");
@@ -84,12 +78,19 @@ fn scalar_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         "pub twice(x) : Int → Int ← x + x\n",
     )
     .unwrap();
-    fs::write(root.join("vector.tes"), "f(xs) ← xs → sum\n").unwrap();
+    fs::write(root.join("vector.tes"), "f(xs) ← xs → positive → sum\n").unwrap();
     fs::write(
         root.join("array.tes"),
-        "f : Matrix Int 2 0 → Matrix Int 2 0\nf(xs) ← xs\n",
+        "f(xs) : Matrix Int 2 0 → Matrix Int 2 0 ← xs\n",
     )
     .unwrap();
+    fs::write(
+        root.join("matrix.tes"),
+        "main(x,y) : Matrix Int k m × Matrix Int k n → Matrix Int m n ← (x → transpose) @ y\n",
+    )
+    .unwrap();
+    let unsupported = root.join("unsupported.tes");
+    fs::write(&unsupported, "f(s) : String → Int ← length s\n").unwrap();
     let runtime = root.join("runtime");
     fs::create_dir(&runtime).unwrap();
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
@@ -148,7 +149,7 @@ fn scalar_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         let inventory: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(inventory["backend"], backend);
         assert_eq!(inventory["target_cpu"], "x86-64-baseline");
-        assert_eq!(inventory["launcher"], "scalar-launcher-v1");
+        assert_eq!(inventory["launcher"], "native-launcher-v1");
         assert_eq!(
             inventory["runtime_components"],
             serde_json::json!(["cpu-core-v1"])
@@ -185,8 +186,8 @@ fn scalar_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         previous_dump = Some(text);
 
         for input in ["6 3", "-7 0", "1 0", "9223372036854775807 1", "one two"] {
-            let expected = call(&stock, path, input, true);
-            let actual = call(&destination, path, input, true);
+            let expected = call(Command::new(&stock).arg("--json"), path, input);
+            let actual = call(Command::new(&destination).arg("--json"), path, input);
             assert_eq!(actual.status, expected.status, "{input}");
             assert_eq!(actual.stdout, expected.stdout, "{input}");
             if !actual.status.success() {
@@ -213,9 +214,67 @@ fn scalar_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             fs::read_to_string(&dump).unwrap(),
             *previous_dump.as_ref().unwrap()
         );
-        let vector = root.join("vector.tes");
+        let matrix_rows: &[(&str, &[&str])] = &[
+            ("1 2 3 4 5 6 7 8", &["--dims", "m=2,k=2,n=2"]),
+            ("", &["--dims", "m=2,k=0,n=3"]),
+            ("9223372036854775807 2", &["--dims", "m=1,k=1,n=1"]),
+            ("9223372036854775807 1 1 1", &["--dims", "m=1,k=2,n=1"]),
+            ("bad", &["--dims", "m=1,k=1,n=1"]),
+            ("1", &["--max-work=0"]),
+        ];
+        for (name, rows) in [
+            ("matrix", matrix_rows),
+            ("array", &[("", &[][..]), ("bad", &["--max-work=0"])][..]),
+            (
+                "vector",
+                &[("-1 2 3", &[][..]), ("9223372036854775807 1", &[])][..],
+            ),
+        ] {
+            let input_source = root.join(format!("{name}.tes"));
+            let executable = root.join(format!("{backend}-{name}"));
+            let result = build(backend, &input_source, &executable, path)
+                .arg("--dependency-inventory")
+                .output()
+                .unwrap();
+            success(&result);
+            let inventory: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(inventory["launcher"], "native-launcher-v1");
+            assert_eq!(inventory["backend"], backend);
+            assert!(
+                inventory["system_libraries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|lib| {
+                        let name = lib.as_str().unwrap().to_ascii_lowercase();
+                        !name.contains("cuda") && !name.contains("nvidia")
+                    })
+            );
+            for (input, args) in rows {
+                let expected = call(
+                    Command::new(TESSERA)
+                        .arg("run")
+                        .arg(&input_source)
+                        .args(*args)
+                        .arg("--json"),
+                    path,
+                    input,
+                );
+                let actual = call(
+                    Command::new(&executable).args(*args).arg("--json"),
+                    path,
+                    input,
+                );
+                assert_eq!(actual.status, expected.status, "{name}: {input:?} {args:?}");
+                assert_eq!(actual.stdout, expected.stdout, "{name}: {input:?} {args:?}");
+                assert_eq!(actual.stderr, expected.stderr, "{name}: {input:?} {args:?}");
+                if !actual.status.success() {
+                    assert!(actual.stdout.is_empty());
+                }
+            }
+        }
         let reject = || {
-            build(backend, &vector, &rejected, path)
+            build(backend, &unsupported, &rejected, path)
                 .arg("--json")
                 .output()
                 .unwrap()
@@ -223,13 +282,9 @@ fn scalar_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         let error = reject();
         assert!(!error.status.success() && !rejected.exists());
         assert_eq!(error.stderr, reject().stderr);
-        assert!(String::from_utf8_lossy(&error.stderr).contains("vector plans are not supported"));
-        let error = build(backend, &root.join("array.tes"), &rejected, path)
-            .arg("--json")
-            .output()
-            .unwrap();
-        assert!(!error.status.success() && !rejected.exists());
-        assert!(String::from_utf8_lossy(&error.stderr).contains("array plans are not supported"));
+        assert!(
+            String::from_utf8_lossy(&error.stderr).contains("does not support input type String")
+        );
     }
     for (backend, message) in [
         ("llvm", "clang-23"),
@@ -250,6 +305,30 @@ fn scalar_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         assert_eq!(error.stderr, missing().stderr);
         assert!(String::from_utf8_lossy(&error.stderr).contains(message));
     }
+
+    let mut old_requirement: serde_json::Value =
+        serde_json::from_slice(&fs::read(&requirement).unwrap()).unwrap();
+    old_requirement["components"] = serde_json::json!(["cpu-core-v1", "scalar-launcher-v1"]);
+    let scalar_requirement = root.join("scalar-requirement.json");
+    fs::write(&scalar_requirement, old_requirement.to_string()).unwrap();
+    let rejected = root.join("wrong-package");
+    let error = Command::new(TESSERA)
+        .arg("build")
+        .arg(root.join("matrix.tes"))
+        .arg("-o")
+        .arg(&rejected)
+        .args(["--backend", "llvm", "--runtime-dir"])
+        .arg(&runtime)
+        .arg("--runtime-requirement")
+        .arg(&scalar_requirement)
+        .env("PATH", &no_clang)
+        .output()
+        .unwrap();
+    assert!(!error.status.success() && !rejected.exists());
+    assert!(
+        String::from_utf8_lossy(&error.stderr)
+            .contains("must select cpu-core-v1 and native-launcher-v1")
+    );
 
     let launcher = runtime.join("launcher-v1.o");
     let mut bytes = fs::read(&launcher).unwrap();

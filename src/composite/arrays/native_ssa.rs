@@ -8,6 +8,7 @@ use crate::native_ssa as ssa;
 
 mod bind;
 mod kernel;
+mod launcher;
 pub(crate) mod retained;
 #[cfg(test)]
 mod tests;

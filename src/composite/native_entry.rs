@@ -106,6 +106,14 @@ impl Linked {
         consume: impl FnOnce(Verified<'_>, FunctionId, native_ssa::launcher::Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
         let program = self.native_ssa_program()?;
+        self.with_scalar_launcher(&program, consume)
+    }
+
+    fn with_scalar_launcher<T>(
+        &self,
+        program: &Program,
+        consume: impl FnOnce(Verified<'_>, FunctionId, native_ssa::launcher::Launcher) -> T,
+    ) -> Result<T, ExecutionFailure> {
         program.with_native_ssa(Some(self), |module, entry| {
             let plan = program.scalars.as_ref().expect("verified scalar entry");
             let (admission, slots) = plan.launcher_admission(self)?;
@@ -113,6 +121,40 @@ impl Linked {
                 native_ssa::launcher::Launcher::new(module, entry, self, admission, slots)?;
             Ok(consume(module, entry, launcher))
         })?
+    }
+
+    /// Prepare an ordered ranked-array or vector launcher with the same
+    /// verified whole-buffer SSA module the selected emitter will consume.
+    #[allow(dead_code)] // Used by the machine backend selector.
+    pub(crate) fn with_native_array_launcher<T>(
+        &self,
+        consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        let program = self.native_ssa_program()?;
+        self.with_array_launcher(&program, consume)
+    }
+
+    fn with_array_launcher<T>(
+        &self,
+        program: &Program,
+        consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        let mut array = program.native_array(Some(self))?;
+        let launcher = array.launcher(self)?;
+        array.ensure_emitter_entry()?;
+        Ok(consume(array.verified()?, launcher))
+    }
+
+    pub(crate) fn with_native_launcher<T>(
+        &self,
+        consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        let program = self.native_ssa_program()?;
+        if program.scalars.is_some() {
+            self.with_scalar_launcher(&program, |module, _, launcher| consume(module, launcher))
+        } else {
+            self.with_array_launcher(&program, consume)
+        }
     }
 
     fn native_ssa_program(&self) -> Result<Program, ExecutionFailure> {

@@ -27,6 +27,8 @@ fn main() {
         "Cargo.toml",
         "Cargo.lock",
         "src",
+        "runtime/native_cpu/launcher_wire.rs",
+        "runtime/native_cpu/launcher_array_wire.rs",
         "stdlib",
         "verification/StableTop.lean",
         "verification/Worker.lean",

@@ -3,7 +3,6 @@
 
 pub const MAGIC: &[u8; 8] = b"TSLAUN01";
 pub const MAX_METADATA_BYTES: usize = 4 * 1024 * 1024;
-pub const MAX_INPUT_BYTES: usize = 1024 * 1024;
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -95,20 +94,28 @@ impl<'a> Metadata<'a> {
     }
 }
 
-struct Cursor<'a>(&'a [u8]);
+pub struct Cursor<'a>(pub &'a [u8]);
 
 impl<'a> Cursor<'a> {
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+    pub fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (bytes, rest) = self.0.split_at_checked(len)?;
         self.0 = rest;
         Some(bytes)
     }
 
-    fn number(&mut self) -> Option<usize> {
+    pub fn number(&mut self) -> Option<usize> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?) as usize)
     }
 
-    fn text(&mut self) -> Option<&'a str> {
+    pub fn wide(&mut self) -> Option<usize> {
+        usize::try_from(u64::from_le_bytes(self.take(8)?.try_into().ok()?)).ok()
+    }
+
+    pub fn byte(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+
+    pub fn text(&mut self) -> Option<&'a str> {
         let len = self.number()?;
         str::from_utf8(self.take(len)?).ok()
     }

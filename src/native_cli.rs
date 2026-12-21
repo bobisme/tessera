@@ -77,7 +77,7 @@ impl Options {
             };
             path.canonicalize().ok()
         });
-        let (report, duration) = native_build::scalar(
+        let (report, duration) = native_build::build(
             linked,
             &native_build::Options {
                 backend,
@@ -115,7 +115,7 @@ impl Options {
             "target_cpu": "x86-64-baseline",
             "profile": "production",
             "runtime_components": report.runtime_components,
-            "launcher": "scalar-launcher-v1",
+            "launcher": native_build::LAUNCHER_COMPONENT,
             "elf_interpreter": report.elf_interpreter,
             "system_libraries": report.system_libraries,
             "external_services": [],

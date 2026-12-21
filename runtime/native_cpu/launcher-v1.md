@@ -1,8 +1,8 @@
-# Precompiled native CPU scalar launcher
+# Precompiled native CPU launcher
 
-This launcher runs pure primitive scalar kernels under the private
-`tessera_fn_N` ABI on x86-64 GNU/Linux. The scalar plan and production Rust
-interpreter remain the oracle.
+This launcher runs pure primitive scalar and ordered whole-buffer kernels under the private
+`tessera_fn_N` ABI on x86-64 GNU/Linux. Production Rust remains the reference
+for execution behavior.
 
 ## Distribution and application build
 
@@ -22,9 +22,10 @@ printf 'main(x) : Int → Int ← x + 1\n' > "$stage/main.tes"
 Keep the requirement as trusted distribution configuration and pass it
 separately from the runtime manifest. Use that same CLI and requirement for
 application builds. Rust is the default backend. On GNU/Linux, the explicit
-`cranelift` and `llvm` backends compile admitted scalar programs using the
-prebuilt launcher. They require the system C toolchain and binutils; LLVM
-also requires `clang-23`. Application builds do not need Rust or Cargo.
+`cranelift` and `llvm` backends compile admitted scalar, ranked-array and
+integer-vector plans using the prebuilt launcher. They require the system
+C toolchain and binutils; LLVM also requires `clang-23`. Application builds
+do not need Rust or Cargo.
 
 ```sh
 for backend in cranelift llvm; do
@@ -35,12 +36,22 @@ for backend in cranelift llvm; do
 done
 target/debug/tessera build "$stage/main.tes" --backend rust \
   --build-timings -o "$stage/rust"
+
+printf 'main(x,y) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← x @ y\n' \
+  > "$stage/matrix.tes"
+target/debug/tessera build "$stage/matrix.tes" --backend cranelift \
+  --runtime-dir "$stage/runtime" --runtime-requirement "$stage/requirement.json" \
+  --dependency-inventory -o "$stage/matrix"
+printf '1 2 3 4\n' | "$stage/matrix" --dims m=1,k=2,n=1
 ```
 
 `--build-timings` emits a JSON record with stage durations in nanoseconds to
 stderr on success. `--dump-ssa` creates a new file with the common verified
 SSA. Use fresh dump and executable paths for each build. An unsupported plan
 or unavailable selected backend fails without falling back to Rust.
+The inventory reports `native-launcher-v1` for scalar and array/vector
+builds. Stage a fresh package with the matching CLI: the older
+`scalar-launcher-v1` package cannot run the new array metadata.
 
 The distribution builder uses these equivalent launcher build steps
 (from `runtime/native_cpu`):
@@ -61,9 +72,12 @@ the launcher with its distribution compiler/runtime identity like other
 runtime objects. It has no CUDA, Rust compiler or Cargo dependency at
 application build or runtime.
 
-Call `Linked::with_native_ssa_launcher` from the native build driver. The
-callback receives the **same** verified module for object emission plus
-`Launcher::assembly()`. Assemble that text with the ordinary system
+The native build driver selects the launcher metadata from the checked
+entry plan. The scalar callback is `(Verified, FunctionId, Launcher)` and the
+array/vector callback is `(Verified, Launcher)`. Both callbacks receive the
+verified module for object emission plus the matching `Launcher`. Assemble
+`Launcher::assembly()`
+that text with the ordinary system
 assembler (`cc -c metadata.s -o metadata.o`); link the kernel, `metadata.o`,
 and the distributed `launcher-v1.o` with the existing object linker.
 There is no generated Rust/C code at application build:
@@ -73,49 +87,60 @@ cc -c metadata.s -o metadata.o
 cc kernel.o metadata.o launcher-v1.o -o application
 ```
 
-The metadata object defines a shim that tail-jumps to the verified dense
-entry ID, plus an immutable table and its actual size. Use one generated
-module and exactly one metadata object per executable. The private
-`TSLAUN01` table includes argument and result kinds, stock scalar slot
-counts, admission location and message prefix, and the complete structured
-and plain diagnostics for every static site. It contains no assumptions
-about Rust layout. The launcher validates its bounds, format and tags before
-dispatch, checks the result word, and expands a valid checked failure using
-the exact site record. Invalid status, lane or site values are infrastructure
-failures. Code and metadata objects are trusted compiler outputs; table
-validation is not a sandbox for arbitrary objects.
+Use one generated module and exactly one metadata object per executable.
+The unchanged scalar `TSLAUN01` table and tail-jump shim still work with
+this launcher. `TSLAUN02` describes array/vector inputs, the result slot,
+ordered input, guard and kernel stages, and diagnostics. Its shim consumes
+one function ID before forwarding the remaining words to the unchanged
+private ABI. Neither table uses Rust layout. Link a table only with the
+kernel object it was emitted for; objects and tables are trusted compiler
+outputs.
+
+The launcher binds input extents with the same code as stock Rust. It admits
+each input when its plan slot is reached, runs guards and allocates each
+private output only after predecessors succeed, and retains operand roots
+through each call. Filtering propagates only the initialized prefix. Matrix
+products use the bound batch/row/depth/column dimensions; swaps materialize
+a canonical output. Checked failures validate the site and logical lane
+against the selected stage and reconstruct the stock diagnostic, including
+helper origins. Matrix lanes distinguish product from accumulation failures
+through their site IDs; stock matrix diagnostics omit the cell number.
+Invalid status, lane or site values are infrastructure failures.
 
 ## Execution profile
 
-`application [INPUT|-] [--max-memory=N] [--json]` accepts stock UTF-8
-whitespace-separated scalar words, either from a file or stdin. Admission
-checks arity before values and preserves stock parsing, finite-value checks,
-signed zero, and Unicode whitespace behavior. The launcher formats one
-scalar result using Rust's ordinary `Display`, adds the stock result wrapper
-and newline, and only writes stdout after success. Failure exits 1, with
-plain diagnostics or one structured failure on stderr. An optional
-`--max-memory=N` charges the stock scalar slot table and argument vector
-in `memory_units`, after parsing and before execution. Only the supported
-allocation-free scalar plan subset can use this admission rule.
+`application [INPUT|-] [--dims m=2,n=3] [--json]` uses stock UTF-8
+whitespace-separated input from a file or stdin. `--dims` applies to ranked
+arrays only. Scalars check arity before values; arrays parse the entire
+input before shape binding and apply finite-value checks at input admission.
+Results use stock scalar and dense formatting, including `[]` for any empty
+array, and publish stdout only after success. Failure exits 1, with a plain
+diagnostic or one structured failure on stderr. The old 1 MiB byte cap has
+been removed; ranked arrays still observe stock shape/resource limits,
+including limits on nonzero extents of empty shapes.
+
+`--max-memory=N` on scalars charges the stock scalar slot table and argument
+vector in `memory_units`, after parsing and before execution. The
+allocation-free scalar subset has no later logical allocations. For arrays
+and vectors, `--max-memory`, `--max-work`, and `--require-termination`
+return the same structured admission refusal as stock.
 
 Limits of this implementation:
 
-- Only linked pure plans with zero or more unrefined `Int`, `F32`, `Real`
-  or `Bool` arguments and one primitive scalar result. The current typed
-  native entry boundary rejects vectors, ranked arrays (including zero
-  axes), text, JSON argument values, records, stream/task/effect calls and
-  unsupported scalar operations before metadata emission. Empty stdin
-  succeeds for zero-argument entries; a NUL in a numeric word is preserved
-  and rejected by the stock scalar parser.
-- Buffer signatures, foreign call tables, dynamic lanes/diagnostics and
-  plans requiring warnings are not admitted. The runtime does not claim
-  to replay stock source-step fuel, so `--max-work` and
-  `--require-termination` are rejected before reading input.
-- There is a launcher-specific **1 MiB** input byte cap, reported as an
-  `input` resource failure on the first excess byte. Stock has no
-  equivalent ingress cap for these entries. The private metadata size cap
-  is 4 MiB. Ordinary backing reservation failure reports infrastructure
-  failure; process-wide allocator abort is outside the checked contract.
+- Scalar and array operation support is bounded by their checked native
+  lowering. Arrays require one flat result, unrefined homogeneous numeric
+  inputs and rank at most eight; vector support is the unrefined integer
+  `positive`/`sum`/`length`/checked pointwise subset. Text and JSON values,
+  structured results, callbacks, effects and plans requiring scalar
+  warnings still refuse before code generation. Empty scalar input succeeds
+  for zero-argument entries, and NUL is preserved and rejected in a numeric
+  word.
+- Scalar `--max-work` and `--require-termination` are still unsupported;
+  this launcher does not implement the stock scalar source-step meter.
+- Private metadata is capped at 4 MiB. Ordinary fallible staging allocation
+  refusal reports infrastructure failure; process-wide allocator abort is
+  outside the checked contract. Native executable input uses stock Rust
+  ingress allocation behavior, without a separate byte quota.
 - The executable is not the Tessera CLI: provider grants, inspection,
   tracing and the CLI's terminal decoration are outside the profile.
 
@@ -127,14 +152,19 @@ machine with clang 23 and a GNU/Linux assembler/linker:
 ```sh
 CUDA_VISIBLE_DEVICES= cargo build --locked --no-default-features \
   --features native-cranelift -j4 --bin tessera
+CARGO_PROFILE_DEV_DEBUG=0 CUDA_VISIBLE_DEVICES= cargo test --locked \
+  --no-default-features --features native-cranelift -j4 --test native_cli
 TESSERA_STOCK_EXE="$PWD/target/debug/tessera" CUDA_VISIBLE_DEVICES= \
   cargo test --locked --no-default-features --features native-cranelift -j4 \
   --lib native_ssa::launcher::tests
 ```
 
-The test compiles the distribution launcher once before any application
-build and then assembles metadata and links each kernel. It checks that the
-stock `Matrix Int 2 0` identity succeeds on empty input while native
-metadata generation refuses the array plan. Without `TESSERA_STOCK_EXE`,
-it still compares the linked scalar executables against the production
-Rust interpreter in-process.
+`native_cli` stages a real distribution and restricts `PATH` to system
+tools for each application build and run. It exercises both emitters,
+stock comparisons, and deterministic refusals. The launcher unit tests
+compile the distribution launcher once before assembling metadata and
+linking each kernel. With
+`TESSERA_STOCK_EXE` it compares status, stdout and stderr against real stock
+execution for both scalar and array/vector entries. Without it, the scalar
+executables are still compared against the production Rust interpreter
+in-process.

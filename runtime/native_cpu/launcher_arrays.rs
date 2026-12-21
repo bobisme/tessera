@@ -1,0 +1,425 @@
+//! Standalone whole-buffer orchestration. Shape arithmetic, admission limits,
+//! broadcast order, and validation are the same source as stock CPU.
+#![allow(dead_code)] // Only the launcher-relevant subset of the shared runtime runs here.
+
+use super::array_wire::{Action, Array, Diagnostic, Extent, Stage};
+use super::wire::Kind;
+use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
+use std::{borrow::Cow, fmt::Write as _, str::FromStr};
+
+#[path = "../../src/array_view.rs"]
+mod array_view;
+use array_view::LIMIT;
+include!("../../src/observe/array_paths.rs");
+include!("../../src/composite/arrays/runtime.rs");
+include!("../../src/composite/arrays/failure.rs");
+
+// The stock error-class table is also consumed by generated CPU Rust.
+include!("../../src/failure_class.rs");
+define_failure_class!();
+
+trait Cell: Element + Default + FromStr + 'static {
+    fn encode(self) -> u64;
+    fn decode(bits: u64) -> Option<Self>;
+}
+
+impl Cell for i64 {
+    fn encode(self) -> u64 {
+        self as u64
+    }
+    fn decode(bits: u64) -> Option<Self> {
+        Some(bits as i64)
+    }
+}
+impl Cell for f32 {
+    fn encode(self) -> u64 {
+        u64::from(self.to_bits())
+    }
+    fn decode(bits: u64) -> Option<Self> {
+        let value = Self::from_bits(u32::try_from(bits).ok()?);
+        value.is_finite().then_some(value)
+    }
+}
+impl Cell for f64 {
+    fn encode(self) -> u64 {
+        self.to_bits()
+    }
+    fn decode(bits: u64) -> Option<Self> {
+        let value = Self::from_bits(bits);
+        value.is_finite().then_some(value)
+    }
+}
+
+struct Value<'a, T: Cell> {
+    cells: Cow<'a, [T]>,
+    shape: Vec<usize>,
+}
+
+fn protocol() -> Failure<'static> {
+    Failure::internal("invalid private array kernel reply or metadata")
+}
+
+fn describe<'a>(site: &Diagnostic<'a>, class: &'static str, detail: &str) -> Failure<'a> {
+    Failure {
+        operation: Some(site.operation),
+        declaration: site.declaration,
+        call: site.call,
+        related: site.related,
+        ..Failure::new(class, "", format!("{}{detail}{}", site.before, site.after))
+    }
+}
+
+fn tensor_failure<'a>(site: &Diagnostic<'a>, error: TensorFailure) -> Failure<'a> {
+    let mut failure = describe(site, error.class().as_str(), &error.to_string());
+    failure.counts = error
+        .counts()
+        .map(|(observed, permitted)| ("elements", observed, permitted));
+    failure
+}
+
+pub(super) fn run(
+    program: Array<'static>,
+    options: Options<'_>,
+) -> Result<String, Rejection<'static>> {
+    if options.limited() {
+        return Err(if options.dims.is_some() {
+            Failure::unsupported(
+                "run",
+                "array",
+                "execution contracts require a scalar entry without --dims",
+            )
+            .into()
+        } else {
+            Rejection::Static {
+                message: program.limit_message,
+                json: program.limit_json,
+            }
+        });
+    }
+    if program.vector && options.dims.is_some() {
+        return Err(Failure::diagnostic("--dims requires an array signature").into());
+    }
+    let path = options.input.unwrap_or("-");
+    let raw = read_input(path).map_err(|failure| Failure {
+        class: "host_operation",
+        operation: Some("input"),
+        ..failure
+    })?;
+    let dims = options.dims.unwrap_or("");
+    Ok(match program.element {
+        Kind::I64 => evaluate::<i64>(&program, &raw, path, dims),
+        Kind::F32 => evaluate::<f32>(&program, &raw, path, dims),
+        Kind::F64 => evaluate::<f64>(&program, &raw, path, dims),
+        Kind::Bool => Err(protocol()),
+    }?)
+}
+
+fn evaluate<T: Cell>(
+    program: &Array<'static>,
+    raw: &str,
+    path: &str,
+    dims: &str,
+) -> Result<String, Failure<'static>> {
+    let mut flat = Vec::new();
+    for (line, row) in raw.lines().enumerate() {
+        for word in row.split_whitespace() {
+            let cell = word.parse::<T>().map_err(|_| {
+                let message = if matches!(program.element, Kind::I64) {
+                    format!("input {path} line {}: expected i64, got '{word}'", line + 1)
+                } else {
+                    format!("expected {}, got '{word}'", program.element.stock_name())
+                };
+                Failure::new("precondition", "input", message)
+            })?;
+            if flat.len() == flat.capacity() {
+                flat.try_reserve(1)
+                    .map_err(|_| Failure::internal("host allocator refused native array input"))?;
+            }
+            flat.push(cell);
+        }
+    }
+    let layouts = if program.vector {
+        if let Some(expected) = program.vector_len
+            && flat.len() != expected
+        {
+            let mut failure = describe(
+                &program.input_error,
+                "precondition",
+                &format!("expected length {expected}, got {}", flat.len()),
+            );
+            failure.counts = Some(("elements", flat.len(), expected));
+            return Err(failure);
+        }
+        vec![vec![flat.len()]]
+    } else {
+        let axes = program.inputs.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let env = bind_checked(&axes, flat.len(), dims)
+            .map_err(|error| tensor_failure(&program.shape_error, error))?;
+        axes.iter()
+            .map(|axes| resolve(axes, &env))
+            .collect::<TensorResult<Vec<_>>>()
+            .map_err(|error| tensor_failure(&program.shape_error, error))?
+    };
+    let mut offset = 0;
+    let inputs = layouts
+        .into_iter()
+        .map(|shape| {
+            // `flat` verified the total count and every individual shape.
+            let count = shape.iter().product::<usize>();
+            let cells = &flat[offset..offset + count];
+            offset += count;
+            Value {
+                cells: Cow::Borrowed(cells),
+                shape,
+            }
+        })
+        .collect::<Vec<_>>();
+    let admit = |index: usize| -> Result<Value<'_, T>, Failure<'static>> {
+        let value = inputs.get(index).ok_or_else(protocol)?;
+        T::validate(value.cells.as_ref(), None)
+            .map_err(|error| tensor_failure(&program.input_error, error))?;
+        Ok(Value {
+            cells: Cow::Borrowed(value.cells.as_ref()),
+            shape: value.shape.clone(),
+        })
+    };
+    let mut roots = vec![admit(0)?];
+    let mut slots = vec![0usize];
+    for boundary in &program.boundaries {
+        for guard in &boundary.guards {
+            let axis = |extent: &Extent| match *extent {
+                Extent::Fixed(value) => Some(value),
+                Extent::Axis(slot, axis) => roots.get(*slots.get(slot)?)?.shape.get(axis).copied(),
+            };
+            let left = axis(&guard.left).ok_or_else(protocol)?;
+            let right = axis(&guard.right).ok_or_else(protocol)?;
+            if left != right {
+                let detail = format!("{}: {left} conflicts with {right}", guard.detail);
+                return Err(describe(&guard.diagnostic, "bounds", &detail));
+            }
+        }
+        let Some(stage) = &boundary.stage else { break };
+        if matches!(stage.action, Action::Alias) {
+            slots.push(*slots.get(stage.index).ok_or_else(protocol)?);
+            continue;
+        }
+        let value = if matches!(stage.action, Action::Input) {
+            admit(stage.index)?
+        } else {
+            let args = stage
+                .operands
+                .iter()
+                .map(|&slot| roots.get(*slots.get(slot)?))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(protocol)?;
+            invoke(program.vector, stage, &args)?
+        };
+        slots.push(roots.len());
+        roots.push(value);
+    }
+    let result = &roots[*slots.get(program.result).ok_or_else(protocol)?];
+    let mut rendered = format!("⟨{}: ", program.label);
+    if result.cells.is_empty() {
+        rendered.push_str("[]");
+    } else {
+        render(
+            &mut rendered,
+            &result.shape,
+            &mut result.cells.iter().copied(),
+        );
+    }
+    rendered.push_str("⟩\n");
+    Ok(rendered)
+}
+
+fn render<T: Cell>(out: &mut String, shape: &[usize], cells: &mut impl Iterator<Item = T>) {
+    let Some((&n, tail)) = shape.split_first() else {
+        write!(out, "{}", cells.next().expect("checked output extent")).unwrap();
+        return;
+    };
+    out.push('[');
+    for i in 0..n {
+        if i != 0 {
+            out.push_str(", ");
+        }
+        render(out, tail, cells);
+    }
+    out.push(']');
+}
+
+fn push_buffer<T>(words: &mut Vec<u64>, data: *const T, len: usize) {
+    words.extend([
+        if len == 0 {
+            0
+        } else {
+            data.expose_provenance() as u64
+        },
+        len as u64,
+    ]);
+}
+
+fn invoke<T: Cell>(
+    vector: bool,
+    stage: &Stage<'static>,
+    operands: &[&Value<'_, T>],
+) -> Result<Value<'static, T>, Failure<'static>> {
+    // Private launcher shim consumes its function selector and forwards the
+    // remaining words to the unmodified tessera_fn_N ABI.
+    let mut args = vec![stage.index as u64];
+    for source in operands {
+        if source.shape.is_empty() {
+            args.push(source.cells.first().ok_or_else(protocol)?.encode());
+        } else {
+            push_buffer(&mut args, source.cells.as_ptr(), source.cells.len());
+        }
+    }
+    let mut output = Vec::<T>::new();
+    let mut coordinates = Vec::new();
+    let mut result_shape = Vec::new();
+    let logical_limit = match stage.action {
+        Action::Pointwise => {
+            let [left, right] = operands else {
+                return Err(protocol());
+            };
+            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+            let (axes, [a, b]) = if vector {
+                match (left.shape.as_slice(), right.shape.as_slice()) {
+                    ([m], [n]) if m != n => {
+                        let mut failure =
+                            describe(site, "bounds", &format!("incompatible lengths {m} and {n}"));
+                        failure.counts = Some(("elements", *n, *m));
+                        return Err(failure);
+                    }
+                    ([m], [..]) => (
+                        vec![*m],
+                        [vec![1], vec![usize::from(!right.shape.is_empty())]],
+                    ),
+                    ([], [n]) => (vec![*n], [vec![0], vec![1]]),
+                    _ => return Err(protocol()),
+                }
+            } else {
+                broadcast_layout([
+                    (&left.shape, &array_view::strides(&left.shape)),
+                    (&right.shape, &array_view::strides(&right.shape)),
+                ])
+                .map_err(|error| tensor_failure(site, error))?
+            };
+            let count = axes.iter().product::<usize>();
+            coordinates.extend([count, left.cells.len(), right.cells.len()].map(|n| n as u64));
+            for ((&axis, a), b) in axes.iter().zip(a).zip(b) {
+                coordinates.extend([axis, a, b].map(|n| n as u64));
+            }
+            result_shape = axes;
+            count
+        }
+        Action::Matmul => {
+            let [left, right] = operands else {
+                return Err(protocol());
+            };
+            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+            let mismatch = || describe(site, "bounds", "matmul dimension mismatch");
+            let (Some((batch, &[rows, depth])), Some((rhs_batch, &[inner, columns]))) = (
+                left.shape.split_last_chunk::<2>(),
+                right.shape.split_last_chunk::<2>(),
+            ) else {
+                return Err(mismatch());
+            };
+            if batch != rhs_batch || depth != inner {
+                return Err(mismatch());
+            }
+            result_shape.extend_from_slice(batch);
+            result_shape.extend([rows, columns]);
+            let count =
+                volume_checked(&result_shape).map_err(|error| tensor_failure(site, error))?;
+            let batches = volume_checked(batch).map_err(|error| tensor_failure(site, error))?;
+            coordinates.extend([batches, rows, depth, columns].map(|n| n as u64));
+            count
+        }
+        Action::SwapAxes => {
+            let [input] = operands else {
+                return Err(protocol());
+            };
+            let [a, b] = stage.axes.ok_or_else(protocol)?;
+            let site = stage.shape_error.as_ref().ok_or_else(protocol)?;
+            if a.max(b) >= input.shape.len() {
+                return Err(protocol());
+            }
+            result_shape.clone_from(&input.shape);
+            let mut steps = array_view::strides(&input.shape);
+            result_shape.swap(a, b);
+            steps.swap(a, b);
+            let count =
+                volume_checked(&result_shape).map_err(|error| tensor_failure(site, error))?;
+            coordinates.push(count as u64);
+            for (&extent, stride) in result_shape.iter().zip(steps) {
+                coordinates.extend([extent as u64, stride as u64]);
+            }
+            count
+        }
+        Action::Filter | Action::Sum | Action::LengthF32 => {
+            let [source] = operands else {
+                return Err(protocol());
+            };
+            source.cells.len()
+        }
+        _ => 1,
+    };
+    if matches!(
+        stage.action,
+        Action::Pointwise | Action::Filter | Action::Matmul | Action::SwapAxes
+    ) {
+        output
+            .try_reserve_exact(logical_limit)
+            .map_err(|_| Failure::internal("host allocator refused private array staging"))?;
+        output.resize(logical_limit, T::default());
+        push_buffer(&mut args, output.as_mut_ptr(), output.len());
+        args.extend(coordinates);
+    }
+    if matches!(stage.action, Action::LengthF32) {
+        args.extend([
+            logical_limit as u64,
+            u64::from((logical_limit as f32).to_bits()),
+        ]);
+    }
+    let mut scalar = 0u64;
+    let mut failure = [0; 3];
+    // SAFETY: the verified stage signatures determine the flattened layout,
+    // and buffers remain live and disjoint from output and failure words.
+    match unsafe { tessera_launcher_entry_v1(args.as_ptr(), &mut scalar, failure.as_mut_ptr()) } {
+        0 => match stage.action {
+            Action::Filter => {
+                let written = usize::try_from(scalar)
+                    .ok()
+                    .filter(|&n| n <= output.len())
+                    .ok_or_else(protocol)?;
+                output.truncate(written);
+                result_shape = vec![written];
+            }
+            Action::Pointwise | Action::Matmul | Action::SwapAxes => {}
+            _ => output.push(T::decode(scalar).ok_or_else(protocol)?),
+        },
+        1 => {
+            let (_, diagnostic) = stage
+                .arithmetic
+                .iter()
+                .find(|(site, _)| *site as u64 == failure[0])
+                .ok_or_else(protocol)?;
+            if failure[1] != 1 || failure[2] >= logical_limit as u64 {
+                return Err(protocol());
+            }
+            let lane = if matches!(stage.action, Action::Matmul)
+                || vector && matches!(stage.action, Action::Sum)
+            {
+                String::new()
+            } else {
+                failure[2].to_string()
+            };
+            return Err(describe(diagnostic, "arithmetic", &lane));
+        }
+        _ => return Err(protocol()),
+    }
+    Ok(Value {
+        cells: Cow::Owned(output),
+        shape: result_shape,
+    })
+}
