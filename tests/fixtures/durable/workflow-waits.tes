@@ -1,0 +1,4 @@
+use std.workflow as workflow
+
+main(deadline) : Int → ⟨timer: workflow.WaitSpec ∥ signal: workflow.WaitSpec ∥ combined: workflow.WaitSpec ∥ tied: Bool ∥ early: Bool⟩ ←
+  ⟨timer: workflow.timer(deadline) ∥ signal: workflow.signal("approve") ∥ combined: workflow.signalUntil("approve", deadline) ∥ tied: workflow.deadlineReached(deadline, deadline) ∥ early: workflow.deadlineReached(deadline - 1, deadline)⟩

@@ -6,6 +6,16 @@ use std::{
     process::{Command, Output},
 };
 
+#[cfg(all(
+    test,
+    feature = "durable-sqlite",
+    target_os = "linux",
+    target_env = "gnu",
+    target_arch = "x86_64"
+))]
+#[path = "native_cargo/upgrade_tests.rs"]
+mod upgrade_tests;
+
 pub(crate) fn compile(
     work: &Path,
     components: &BTreeSet<&str>,
@@ -16,6 +26,7 @@ pub(crate) fn compile(
         ("seeded_random", "seeded_random"),
         ("durable_native_frame", "durable_frames"),
         ("sqlite_journal", "sqlite_journal"),
+        ("workflow_events", "workflow_events"),
     ]
     .into_iter()
     .filter_map(|(component, feature)| components.contains(component).then_some(feature))
@@ -128,6 +139,79 @@ fn main() {
             result.status.success(),
             "{}",
             String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+#[test]
+fn standalone_workflow_events_resume_acknowledged_input() {
+    use tessera::composite::CpuArtifact;
+
+    let work = tempfile::tempdir().unwrap();
+    let deploy = tempfile::tempdir().unwrap();
+    let mut artifact = CpuArtifact::default();
+    artifact.include_workflow_events();
+    artifact.include_workflow_events();
+    artifact.rust.push_str(
+        r#"
+fn main() {
+    use journal::{Commit, Identity};
+    use workflow_events::{Disposition, Input, Phase, Save, Store, WaitSpec, Wake};
+
+    let identity = Identity { program: "orders", state_codec: "orders/1" };
+    let path = "orders.db";
+    let input = Input::Signal { wait_revision: 1, name: "approve".into(), payload: vec![42] };
+    if std::env::args().nth(1).as_deref() == Some("create") {
+        let mut store = Store::create(path, identity).unwrap();
+        store.checkpoint(
+            Save { workflow_id: "order", expected_revision: 0, event_id: "start",
+                   now_unix_ns: 10, frame: b"order frame", commands: &[] },
+            Some(WaitSpec { signal: Some("approve".into()), deadline_unix_ns: Some(20) }),
+        ).unwrap();
+        let receipt = store.deliver("order", "approval", 19, input).unwrap();
+        assert_eq!(receipt.commit, Commit::Applied { revision: 2 });
+        assert_eq!(receipt.disposition, Disposition::Signalled);
+    } else {
+        let mut store = Store::open(path, identity).unwrap();
+        assert!(store.advance("order", 100).unwrap().is_none());
+        let recovered = store.recover().unwrap();
+        assert_eq!(recovered.workflows[0].frame, b"order frame");
+        assert!(matches!(
+            &recovered.workflows[0].phase,
+            Phase::Ready { wait_revision: 1, wake: Wake::Signal { payload, .. } } if payload == &[42]
+        ));
+        assert_eq!(
+            store.deliver("order", "approval", 100, input).unwrap().commit,
+            Commit::AlreadyApplied { revision: 2 }
+        );
+    }
+}
+"#,
+    );
+    fs::write(work.path().join("report.rs"), artifact.rust).unwrap();
+    let (bin, output) = compile(work.path(), &artifact.runtime_components)
+        .unwrap()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let app = deploy.path().join("app");
+    fs::copy(&bin, &app).unwrap();
+    work.close().unwrap();
+    for args in [&["create"][..], &[]] {
+        let output = Command::new(&app)
+            .args(args)
+            .current_dir(deploy.path())
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }

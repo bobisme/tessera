@@ -151,6 +151,20 @@ impl Plan {
             "pub const PROGRAM_IDENTITY: &str = \"tessera.durable_native/1:{program}\";"
         )
         .unwrap();
+        writeln!(
+            artifact.rust,
+            "const TIMER_ORDER: &[&str] = &{:?};",
+            suspensions.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        artifact.include(
+            "durable_frame_upgrade",
+            &[
+                "\n#[allow(dead_code)]\nmod frame_upgrade {\n",
+                include_str!("../../durable/frame_upgrade.rs"),
+                "\n}\n",
+            ],
+        );
         Ok(())
     }
 }

@@ -1,0 +1,9 @@
+use std.time (sleep, seconds)
+
+# The host delivers the committed reservation, billing and shipping intents.
+main(quantity) : Int → Int ←
+  amount ← quantity * 25
+  reserve ← sleep(seconds(0))
+  charge ← sleep(seconds(0))
+  ship ← sleep(seconds(259200))
+  amount

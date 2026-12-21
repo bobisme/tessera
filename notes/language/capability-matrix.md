@@ -934,7 +934,9 @@ rejected the map used by the fake provider. The successful check is static
 | Rust `OrderedPlan::durable_plan` | Same check, a versioned manifest, typed state encode/decode, and the current compilation's separate slot linkage for a recovery driver. No SQLite or CUDA dependency. |
 | Rust `OrderedPlan::durable_cpu_artifact` | Generates standalone native start/resume functions with checked live-slot codecs for named relative timers. Resumes across processes without source. The driver supplies timer completion and persistence. |
 | [CPU `--profile durable`](../../GUIDE.md#deploy-a-durable-timer-workflow) | x86-64 GNU/Linux; named relative timers, bundled SQLite, one writer, explicit provisioning and automatic recovery. Requires `--workflow NAME --schema-version VERSION` at build time and `--journal=PATH` at launch. |
+| [Native timer upgrades](../../GUIDE.md#upgrade-and-checkpoint-a-timer-journal) | Exact program and schema pin on normal startup. Explicit atomic migration from a trusted source descriptor: higher version, stable timer order and live fields, matching codecs or wider direct `Int` bounds. Checkpoint validates recovery and retires completed timer intent payloads, retaining deadlines for pending timers, exact input deduplication, and operation IDs. |
 | Native artifact with `CpuArtifact::include_sqlite_journal()` | The unified locked Cargo build can link the generated frames and bundled journal together. A Rust host can commit frame bytes and timer intents, reopen, and resume. |
+| [Rust `workflow_audit`](../../GUIDE.md#query-durable-workflow-operations-and-attempts), `durable-sqlite` | CPU hosts and standalone Rust drivers that opt in: source-linked operation and attempt queries, per-workflow and per-channel grants, bounded diagnostic loss and sealed transition replay into fresh SQLite. Generated timer drivers do not emit these records automatically. |
 | Ordinary interpreter, CPU launcher and CUDA execution | No automatic durable timer dispatch or journal integration. |
 
 Run `cargo test --locked --offline -j2 --test durable_continuations`.
@@ -944,6 +946,9 @@ secrets and unclassified effects. `cargo test --locked --offline -j2 --test nati
 compiles the generated artifact and exercises cross-process resume and corrupt
 frame rejection. See the
 [guide](../../GUIDE.md#check-durable-continuations) for the supported subset.
+`cargo test --locked --offline --features durable-sqlite -j2 --test workflow_audit`
+checks queries after journal reopen, identical recovery with forced trace
+loss, isolated transition replay, and refusal of denied or incomplete reads.
 
 ## Information flow
 
@@ -961,19 +966,47 @@ for policy setup and enforcement limits.
 
 ## Embedded SQLite journal
 
+Upgrade tests interrupt migrations and checkpoint commits and verify
+rollback on validation errors. Run `cargo test --locked --offline --features
+durable-sqlite -j2 native_cargo::upgrade_tests` for generated timer upgrades,
+pending deadlines and corrupt state rejection.
+
 | Entry point | Support |
 |---|---|
-| Rust CPU host, `--features durable-sqlite` | Single writer, local bundled SQLite; atomic state, event and ordered intent commit; recovery reads. Tested on Linux. |
+| Rust CPU host, `--features durable-sqlite` | Single writer, local bundled SQLite; atomic state, event and ordered intent commit. `workflow_events::Store` adds application checkpoints, absolute timers, named signals, cancellation, and deduplicated receipts. Tested on Linux. |
 | Default CPU build | SQLite feature disabled; no SQLite build or linkage. |
 | Standalone CPU `--profile durable` | Links bundled SQLite on demand, independently of the compiler's `durable-sqlite` feature. The native worker uses an exclusive journal and validates the compiled identities before resuming. |
-| Tessera interpreter and CUDA targets | No automatic journal integration. |
+| Generated standalone CPU fulfillment driver | Can link the bundled SQLite event store with `CpuArtifact::include_workflow_events`. Application frame codecs and provider recovery belong to the driver. The native named-relative-timer driver is separate. |
+| [Isolated fulfillment gate](../../GUIDE.md#verify-fulfillment-across-crashes-and-upgrades) | Two generated worker versions, real SQLite journals and an independent test provider. Exercises process termination, payment reconciliation, duplicate carrier messages, operator evidence and explicit payment-stage upgrade. Production timer builds omit the test controls. |
+| Tessera interpreter and ordinary CPU application | `std.workflow` supplies pure wait descriptors and deadline comparison. Application code does not access SQLite through these helpers. |
+| CUDA | SQLite workflow execution unsupported. |
 
 Run `cargo test --locked --offline --lib --features durable-sqlite -j2 journal::tests`
 with the [guide's build environment](../../GUIDE.md#store-workflow-transitions-in-sqlite).
 The Rust fixtures cover restart after a process kill, duplicate inputs,
 writer exclusion, corruption, incompatible versions, and SQLite disk-full
-behavior at a page limit. Provider attempt/result recovery and native
-frame resumption are separate from these storage tests.
+behavior at a page limit. `cargo test --locked --offline --features
+durable-sqlite -j2 --test workflow_events` covers multi-day downtime, wall
+clock changes, exact deadline ties, late and duplicate signals, cancellation
+races, corrupted checkpoints, and acknowledged input recovery after process kill.
+`cargo test --locked --offline --features durable-sqlite -j2 --bin tessera
+standalone_workflow_events` compiles and reopens the same event store from a
+standalone binary. See [the workflow API guide](../../GUIDE.md#save-fulfillment-waits-signals-and-cancellation).
+
+## Workflow activities
+
+| Entry point | Support |
+|---|---|
+| Tessera CPU interpreter and standalone CPU executable | Pure `std.workflow` retry policy, capped backoff, and decision for uncertain delivery. |
+| CPU provider host, `--features durable-sqlite` | Durable intents, attempts, replies, reconciliation and operator evidence. A standalone host can embed the activity protocol with the SQLite journal. |
+| CPU activity audit, `--features durable-sqlite` | [Source-linked operation and attempt queries](../../GUIDE.md#query-provider-activity-history) over the actual `Activities` journal, including after reopen or bounded trace loss. Requires host-provided workflow grants and a trusted source map. No activity replay or query CLI. |
+| CUDA | No durable provider activity execution. |
+
+The [activity guide](../../GUIDE.md#recover-provider-activities) links
+the SQLite and Tessera policy fixtures. The provider ledger fixture uses
+a separate database and covers lost replies, same-key deduplication, blocked
+blind retry, exhausted backoff, and a failed compensation resolved by an
+operator.
 
 ## Checked repair candidates
 

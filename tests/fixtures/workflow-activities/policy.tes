@@ -1,0 +1,12 @@
+use std.workflow (RetryPolicy, Decision, SameKey, ReconcileOnly, Uncertain, ConfirmedAbsent, validRetry, retryDelay, afterFailure)
+
+policy() : () → RetryPolicy ← ⟨maxAttempts: 5 ∥ initialDelayMs: 10 ∥ maxDelayMs: 25⟩
+
+main(attempt) : Int → Option Int ← retryDelay(policy(), attempt)
+
+keyed(attempt, now) : Int × Int → Decision ← afterFailure(policy(), SameKey(), attempt, now, Uncertain())
+unkeyed(attempt, now) : Int × Int → Decision ← afterFailure(policy(), ReconcileOnly(), attempt, now, Uncertain())
+absent(attempt, now) : Int × Int → Decision ← afterFailure(policy(), ReconcileOnly(), attempt, now, ConfirmedAbsent())
+
+invalid() : () → Bool ← validRetry(⟨maxAttempts: 4294967296 ∥ initialDelayMs: 10 ∥ maxDelayMs: 25⟩)
+large(attempt) : Int → Option Int ← retryDelay(⟨maxAttempts: 100 ∥ initialDelayMs: 1 ∥ maxDelayMs: 9223372036854775807⟩, attempt)

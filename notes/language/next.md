@@ -295,6 +295,9 @@ derives versioned, typed state codecs for named relative timer suspensions.
 The [standalone durable profile](../../GUIDE.md#deploy-a-durable-timer-workflow)
 uses that journal to resume named relative timers. External activities
 require a separate recovery policy for each provider.
+The [provider activity protocol](../../GUIDE.md#recover-provider-activities)
+adds durable attempts, outcomes and recovery to CPU provider hosts;
+deployment of a complete fulfillment service is tracked separately.
 
 ```tessera
 fulfill(order) ←

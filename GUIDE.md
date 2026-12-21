@@ -1398,6 +1398,7 @@ unavailable and checks the corpus edition as part of the workload.
 | Simulation and replay | Seeded virtual scheduling, grant and fault outcomes, exact replay and divergence checks, and transcript mount restrictions |
 | Pinned Shakespeare corpus | Edition and read-grant checks, repeated and out-of-order batches, and parity with the interpreter |
 | Durable timers | Explicit provisioning, exclusive writer, restart from the committed deadline, duplicate starts and incompatible storage |
+| [Fulfillment](#verify-fulfillment-across-crashes-and-upgrades) | Provider evidence after lost replies, failed refunds, deadline races, and migration of a pending charge |
 
 The gate compares the deployed artifacts with the Tessera reference on the
 same inputs after removing their temporary build sources. It checks each
@@ -4712,6 +4713,46 @@ excludes simulation controls, training and GPU targets. Only one process
 can hold the journal at a time. The executable checks both the compiled
 program identity and the schema identity when opening existing storage.
 
+### Upgrade and checkpoint a timer journal
+
+An ordinary launch always requires an exact program and schema match. Keep
+the old release and its migration descriptor; it can continue running the
+journal until you explicitly migrate it. Stop the worker and use the target
+executable for maintenance:
+
+```sh
+./orders --migration-descriptor > orders-v1.json
+tessera build tests/fixtures/durable/timers.tes -o orders-v2 \
+  --profile durable --workflow orders --schema-version 2
+./orders-v2 --journal=orders-data/orders.db --migrate-from=orders-v1.json
+./orders-v2 --journal=orders-data/orders.db --checkpoint
+./orders-v2 --journal=orders-data/orders.db
+```
+
+Use a descriptor exported from the trusted source release. A migration
+requires the same workflow name, a higher schema version, the same named
+timers in the same order, and the same live field names and codecs. A live
+field whose codec is a direct `Int` may widen its bounds. These checks
+cover stored state compatibility; review the target program's behavior
+before choosing it as the replacement. A compatible migration re-encodes
+parked frames without running the workflow, leaves timer deadlines and
+operation IDs intact, and preserves completed outputs and failures.
+
+The SQLite transaction validates recovery against both versions and commits
+all new heads with the new pin. If interrupted, retry normal startup with
+the version whose pin matches; a failed source or target validation
+leaves the old pin and heads intact. After a committed migration, the old
+release cannot open that journal.
+
+`--checkpoint` validates the heads and each timer's completion before
+retiring the command payload copy for a settled timer. It validates recovery
+again against the compacted records before committing. A pending timer keeps
+its original payload and deadline. Exact deduplication and operation ID
+reservations survive; consumed input and completion bytes are retained.
+Compaction makes space available for SQLite to reuse. It does not truncate
+the database file or erase its retained event history. The first retirement
+uses journal format 2, which requires a checkpoint-aware executable.
+
 ### Store workflow transitions in SQLite
 
 Enable the `durable-sqlite` Cargo feature to use the Rust
@@ -4738,11 +4779,23 @@ compiler and does not require CUDA. The feature is off by default.
    committed revision without applying the transition again. Different input
    bytes for the same ID are an error. A new event calculated against an old
    revision must be recomputed against the latest head.
-4. On restart, `recover()` returns heads and all committed intents in
+4. On restart, `recover()` returns heads and retained committed intents in
    workflow, revision and command order. Dispatch only committed intents.
    The caller needs provider attempt and result records to decide which
    intents can safely dispatch or retry. The journal does not track those
-   records or resume native frames.
+    records or resume native frames.
+
+Rust hosts can open with the old pin and call
+[`Journal::migrate`](src/journal/upgrade.rs) with a target identity,
+source recovery validator, public head converter, and target recovery validator.
+It consumes the writer; reopen after the outcome is known. The converter
+can change head bytes only. If command, event or provider protocols need
+incompatible changes, keep the old release and journal.
+`Journal::compact` takes checkpoints at expected head revisions and explicit
+settled operation IDs. The host validator runs before and after retirement and
+must prove those operations are settled and that all evidence needed for
+recovery survives. `RecoveryView` exposes retained intents, verbatim consumed
+events, and retired operation metadata with a payload integrity digest.
 
 Use a local filesystem that honors SQLite locks and syncs. Keep the
 database and SQLite rollback journal together in a private writable
@@ -4753,8 +4806,8 @@ invalidate the rollback journal while the lock is held. A SQLite error
 during operation requires dropping and reopening the handle before
 acknowledging or dispatching further work. A failed provision may leave a
 file for inspection; neither open nor commit falls back to volatile state.
-SQLite checks the storage structure and references. On open, format 1
-also requires contiguous event revisions through each workflow head and
+SQLite checks the storage structure and references. On open, both journal formats
+require contiguous event revisions through each workflow head and
 zero-based command ordinals without gaps per event. These checks cannot
 detect deletion of a trailing command or altered payloads. The caller must check
 that recovered state and command bytes are valid for the pinned codecs.
@@ -4770,12 +4823,281 @@ Run the [Rust fixtures](src/journal/tests.rs) from the checkout:
 mkdir -p target/tmp
 export TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
 cargo test --locked --offline --lib --features durable-sqlite -j2 journal::tests
+cargo test --locked --offline --bin tessera --features durable-sqlite -j2 native_cargo::upgrade_tests
 ```
 
 The Linux fixtures kill a process after uncommitted pages have been written
 and after commit, and reopen the same database in each case. They also
 exercise duplicate writers, corruption, incompatible versions, and real
 SQLite `SQLITE_FULL` through a database page limit.
+The upgrade fixtures exercise process kills on both sides of the migration
+and checkpoint commits, rollback on failed validation, refusal of incompatible
+changes, and resumption of an actual generated timer after migration.
+
+### Recover provider activities
+
+`std.workflow` is the pure activity policy module. For example, this gives
+`RetryAt(120)` for a confirmed unsuccessful second attempt:
+
+```tessera
+use std.workflow (Decision, ReconcileOnly, ConfirmedAbsent, afterFailure)
+
+main() : () → Decision ←
+  retry ← ⟨maxAttempts: 5 ∥ initialDelayMs: 10 ∥ maxDelayMs: 25⟩
+  afterFailure(retry, ReconcileOnly(), 2, 100, ConfirmedAbsent())
+```
+
+Pair it with [`tessera::workflow_activities::Activities`](src/workflow_activities.rs)
+in a CPU provider host built with `durable-sqlite`. This source can also be
+embedded in a standalone Rust host with `crate::journal`, `serde`,
+`serde_json`, and `blake3`. The host selects the provider and consumes
+committed results in its continuation:
+
+1. Provision a dedicated activity database with `Activities::create`, then
+   use `open` with the same program identity on restart. Give `start` a
+   stable workflow ID and a step name that identifies one logical action
+   within it. It commits the intent and returns an operation ID. Repeating
+   the same request returns its current head; a changed request is rejected.
+2. Call `begin(id, now_ms)` before contacting the provider. Only a newly
+   returned `Attempt` authorizes a send. Use `attempt.operation_id` as the
+   provider key for `SameKey`; `attempt.number` identifies a dispatch within
+   that operation. `record` commits the outcome before the continuation can
+   use it. Repeated identical replies do not advance the operation.
+3. Use `recover` at restart. `InFlight` means the attempt was committed and
+   may have reached the provider. `Unknown` means the outcome is ambiguous.
+   Look up the logical operation and call `reconcile` against the revision
+   observed before lookup. `Applied` supplies the result; `NotApplied`
+   requires proof that no outstanding delivery applied or can still apply.
+   An inconclusive lookup leaves the operation unresolved. Never dispatch an
+   attempt read from history.
+4. `ReconcileOnly` blocks ambiguous retries. Use `SameKey` only when the
+   provider deduplicates the original key for the entire retry horizon,
+   including overlap with a previous delivery. Scope the program and
+   workflow identities to avoid collisions with other provider clients.
+   A retryable reply must prove absence for the logical operation, too.
+5. Use `compensate` to commit a separate intent for a successful forward
+   operation. A refund or release has its own request, key, attempts, and
+   failure state; it does not change the original success record. Use
+   `resolve` with a stable operator event ID and evidence for an unresolved
+   attempt or for a failed compensation. For example, record a refund
+   manually confirmed in the provider ledger. Resolution never resets the
+   attempt budget.
+
+Backoff doubles from `initialDelayMs` to `maxDelayMs`; `maxAttempts` includes
+the first send. Persisted deadlines are Unix wall-clock milliseconds. Time
+spent offline counts, a clock step backward can delay retry, and a step
+forward can make a retry eligible on the next check. An unrepresentable
+deadline cannot authorize dispatch. Exhaustion leaves an ambiguous outcome
+unresolved. Use public data only, and stop dispatch on a storage error until
+the database has been reopened. No local journal can guarantee exactly-once
+effects at an arbitrary external provider.
+
+Run the SQLite and Tessera policy fixtures:
+
+```sh
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+cargo test --locked --offline --features durable-sqlite -j2 --test workflow_activities
+```
+
+### Query durable workflow operations and attempts
+
+With `durable-sqlite`, a Rust workflow driver can use
+[`tessera::workflow_audit`](src/workflow_audit.rs) with the same SQLite
+journal it uses for recovery:
+
+1. Store an `Operation::encode()` payload in the committed command. Use its
+   stable `operation_id` on all retries. `SourceSite::new(logical_file,
+   source, byte_range)` pins the authored UTF-8 source range; `resolve`
+   accepts only the matching snapshot.
+2. Record attempt starts, observed outcomes, and reconciliation as
+   `AttemptEvent`s. Use `event_id()` and `encode()` as the event ID and
+   bytes in the same commit that changes the workflow state. Use a new
+   `attempt_id` for each physical retry. Keep recovery policy and outcome
+   interpretation in the driver.
+3. Pass newly committed transitions to `Trace::record` and, for explicitly
+   approved fixtures, `ReplayRecorder::record`. A full trace counts drops
+   and does not affect recovery or replay. Each recorder covers one
+   workflow. Start replay capture before revision 1; `finish` compares
+   it to the durable head before sealing.
+4. Call `query` with a `Selector` for the workflow and operation, optionally
+   narrowed to one attempt. The host issues an `Access` for one authorized
+   workflow with separate journal, replay and trace grants. Denied journal
+   access is rejected before lookup; a denied optional channel returns
+   its own refusal. The result contains identities, source location, commit
+   revisions and diagnostic loss, without request, outcome or state bytes.
+
+Use public identifiers, source identities and control dependencies as
+well as public payloads. The host authenticates the requester, sets the
+grants, and protects the journal and raw replay files. Apply retention
+separately to each channel. Diagnostic counts cover only the supplied
+workflow's trace session; process loss may leave no trace to query.
+The audit API neither reads source files nor exposes legacy intents whose
+payload has no source mapping.
+
+`Replay::reproduce` checks a sealed, bounded capture and program/codec
+identity before provisioning a fresh SQLite journal. It reapplies recorded
+inputs, resulting state bytes and ordered commands without running live
+providers or re-executing application logic. A missing, truncated or
+altered capture cannot substitute for a complete replay. The seal detects
+accidental damage; keep captures on trusted storage. This API is also
+embeddable in a standalone Rust driver with the journal and
+`serde`, `serde_json` and `blake3`; ordinary generated timer workflows
+do not emit audit records automatically.
+
+Run the [operation and attempt fixtures](tests/workflow_audit.rs) with the
+SQLite build environment above:
+
+```sh
+cargo test --locked --offline --features durable-sqlite -j2 --test workflow_audit
+```
+
+### Query provider activity history
+
+For the SQLite journal written by `workflow_activities::Activities`, call
+[`activity_audit::query`](src/activity_audit.rs) on the live or reopened
+`Activities` handle. Pass the logical workflow ID from `start`, the stable
+operation ID returned by `start` or `compensate`, and optionally the
+decimal string of `Attempt::number`. The result includes the intent plus
+committed starts, replies, and reconciliation revisions for the selected
+operation or attempt. Provider and operator reconciliation relate to the
+logical operation; the view associates each decision with the latest
+attempt at that revision. No provider request, result, or operator evidence
+is returned.
+
+The host authenticates the requester and supplies workflow-scoped
+`workflow_audit::Access` grants. Journal access is checked before lookup.
+The host also supplies a trusted public source map keyed by `SiteKey`
+(`program`, `step`, `compensation`), so a logical step can resolve to an
+exact `SourceSite` after reopen without rewriting the activity journal.
+An unmapped step returns `Unlinked`. Pin the source map to the deployed
+program and use distinct step names for distinct call sites.
+
+If diagnostics are enabled, call `ActivityTrace::observe` after successful
+activity calls. Each trace is scoped to one operation and needs its own
+grant. This bounded in-memory trace can lose observations; capacity drops,
+discarded entries, and revisions skipped between observations are counted.
+A new trace does not recover previous trace records. The journal lookup
+does not depend on the trace and is not an exact replay transcript.
+Standalone hosts can still link the activity protocol independently of
+the audit reader. Run the real activity-journal fixtures with the SQLite
+build environment above:
+
+```sh
+cargo test --locked --offline --features durable-sqlite -j2 --test activity_audit
+```
+
+### Save fulfillment waits, signals, and cancellation
+
+A standalone CPU fulfillment driver can use
+[`workflow_events::Store`](src/workflow_events.rs) over the SQLite journal.
+Generated Rust can link it with `CpuArtifact::include_workflow_events()`.
+For an embedded Rust host, enable `durable-sqlite` and import
+`tessera::workflow_events`. Provide the generated program and application
+codec identities to `Store::create` when provisioning and `Store::open` on
+restart. Validate the recovered application frame and command codecs before
+resuming or dispatching.
+
+1. Checkpoint using a stable event ID, the expected workflow revision (`0`
+   for a new workflow), a sample of wall time in signed Unix nanoseconds,
+   the encoded public frame, and ordered command intents:
+
+   ```rust
+   let commit = store.checkpoint(
+       Save {
+           workflow_id: "order-42",
+           expected_revision: 0,
+           event_id: "await-approval",
+           now_unix_ns,
+           frame: &encoded_order,
+           commands: &[],
+       },
+       Some(WaitSpec {
+           signal: Some("approve".into()),
+           deadline_unix_ns: Some(approval_deadline),
+       }),
+   )?;
+   ```
+
+   Use the revision from `Commit::Applied` or `Commit::AlreadyApplied` as
+   the wait token. Use `None` for a checkpoint that stays runnable.
+2. Call `deliver(workflow_id, delivery_id, now_unix_ns, input)` with a
+   stable delivery ID. A signal must match both the wait token and the signal
+   name. A cancellation needs a reason and can cancel a running or waiting
+   workflow. Acknowledge only after `Ok(Receipt)`, and return the receipt's
+   disposition: stale, unmatched, and late inputs are recorded as such.
+   Exact retries return the original disposition and revision, even after
+   restart. Reusing a delivery ID with different input is an error.
+3. Call `advance(workflow_id, now_unix_ns)` on waiting instances, including
+   after restart. Read the persisted `Phase::Ready` wake and frame, then
+   checkpoint again or call `finish(Save { ... })` using the current head
+   revision. If a new delivery advanced that revision, reload before
+   saving. A wait's token remains fixed despite unrelated deliveries.
+   Checkpoint and finish retries reuse the original revision, frame, event
+   ID, wait, and commands; the retry's clock sample may differ.
+
+The clock sample cannot move an instance earlier than its last **committed**
+sample. Idle polls do not write (or advance that floor). Downtime counts
+toward absolute deadlines; a forward jump can make a timer due and a
+backward jump can extend an outstanding wait. At the exact deadline,
+the timer wins over a signal or cancellation, even if the driver has not
+polled yet. Before the deadline, the first committed resolution wins.
+A cancellation cannot overwrite a committed wake and is terminal when it
+wins. Acknowledged wakes remain available until the application
+checkpoints or finishes. `recover()` returns all heads and committed ordered
+intents; provider attempt reconciliation and any compensation are app logic.
+The journal retains its history; this API does not migrate or compact it.
+
+Tessera's `std.workflow.timer`, `signal`, and `signalUntil` construct wait
+descriptors for app code; `deadlineReached` compares a host-supplied time
+to a deadline. These helpers are pure. The standalone driver owns the
+SQLite transitions and supplies clock samples and delivery IDs.
+
+```sh
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+cargo test --locked --offline --features durable-sqlite -j2 --test workflow_events
+cargo test --locked --offline --features durable-sqlite -j2 --bin tessera standalone_workflow_events
+```
+
+### Verify fulfillment across crashes and upgrades
+
+Run the fulfillment part of `just clean-cpu-release` independently on
+x86-64 GNU/Linux with bubblewrap, `readelf` and the offline build dependencies:
+
+```sh
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+cargo test --locked --offline --features durable-sqlite -j2 --bin tessera \
+  fulfillment_clean_cpu_namespace -- --ignored
+```
+
+The [test host](tests/support/fulfillment.rs) builds two schema versions of
+[one Tessera entry](tests/fixtures/durable/fulfill.tes). Its named timers
+are suspension points. A [fixture driver](tests/fixtures/durable/fulfillment_driver.rs)
+maps them to reservation, payment and shipping. The worker runs with its
+declared libraries and a private data directory. An independent provider
+keeps the receipt ledger outside that directory and answers over pipes.
+Only this test driver accepts crash instructions.
+
+The frame, activity and carrier journals each commit independently.
+Recovery uses stable activity keys and saved replies to cross the gaps.
+The test kills the worker before and after commits and at provider calls,
+then checks the receipt ledger. A retry of the charge is safe only because
+this provider remembers the original key. Without decisive evidence the
+worker reports `unresolved charge` and withholds shipment. A rejected
+refund stays failed until an operator supplies evidence. The carrier
+fixture advances three virtual days, ties delivery to the deadline and
+checks that a duplicate returns the original receipt.
+
+The fixture upgrades only at the payment suspension, before creating the
+carrier checkpoint. It keeps the activity protocol and provider keys fixed.
+Killing the worker before the migration commits leaves the old version
+in force; after commit only the new one can open the frame journal.
+Removing any required database prevents restart. A separate SQLite
+page-limit test forces `SQLITE_FULL` and checks that the previous commit
+survives reopening. These are process-crash tests on local storage; power
+loss and uncooperative external providers are outside their guarantees.
 
 ### Run untrusted scalar code
 

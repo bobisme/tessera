@@ -1,0 +1,61 @@
+# Pure activity recovery policy. The host owns the clock, provider calls, and
+# SQLite transitions. A RetryAt decision only permits committing an attempt;
+# it is never permission to call a provider before that commit.
+
+pub type RetryPolicy ← ⟨maxAttempts: Int ∥ initialDelayMs: Int ∥ maxDelayMs: Int⟩
+pub type RecoveryPolicy ← ReconcileOnly() | SameKey()
+pub type Failure ← ConfirmedAbsent() | Uncertain()
+pub type Decision ← RetryAt(Int) | StopRetrying() | NeedsResolution()
+
+## Check the retry policy accepted by the SQLite activity host.
+pub validRetry(policy) : RetryPolicy → Bool ←
+  policy.maxAttempts > 0 and policy.maxAttempts ≤ 4294967295 and policy.initialDelayMs > 0 and policy.maxDelayMs ≥ policy.initialDelayMs
+
+## Delay after a one-based attempt, or None if no retry is permitted.
+pub retryDelay(policy, attempt) : RetryPolicy × Int → Option Int ←
+  if not validRetry(policy) or attempt < 1 or attempt ≥ policy.maxAttempts then None() else Some(cappedDelay(policy, attempt))
+
+cappedDelay(policy, attempt) : RetryPolicy × Int → Int ←
+  if attempt > 63 then policy.maxDelayMs else doubleDelay(policy, attempt - 1)
+
+doubleDelay(policy, doublings) : RetryPolicy × Int → Int ←
+  seed ← ⟨remaining: doublings ∥ delay: policy.initialDelayMs⟩
+  match loopFuel(state ↦ doubleStep(policy.maxDelayMs, state), 63, seed)
+    Ok(state) → state.delay
+    Err(state) → state.delay
+
+doubleStep(cap, state) ←
+  delay ← if state.delay ≥ cap - state.delay then cap else state.delay + state.delay
+  if state.remaining = 0 then Stop(state) else Continue(⟨remaining: state.remaining - 1 ∥ delay: delay⟩)
+
+## Choose what a failed attempt permits. ConfirmedAbsent covers every
+## outstanding delivery of this logical operation. SameKey requires durable
+## provider deduplication using the original operation ID.
+## An invalid clock or unrepresentable deadline cannot authorize dispatch.
+pub afterFailure(policy, recovery, attempt, nowMs, failure) : RetryPolicy × RecoveryPolicy × Int × Int × Failure → Decision ←
+  match (failure, recovery)
+    (Uncertain(), ReconcileOnly()) → NeedsResolution()
+    (Uncertain(), SameKey()) → deadline(policy, attempt, nowMs, NeedsResolution())
+    (ConfirmedAbsent(), _) → deadline(policy, attempt, nowMs, StopRetrying())
+
+deadline(policy, attempt, nowMs, otherwise) : RetryPolicy × Int × Int × Decision → Decision ←
+  match retryDelay(policy, attempt)
+    Some(delay) → if nowMs < 0 or nowMs > 9223372036854775807 - delay then otherwise else RetryAt(nowMs + delay)
+    None → otherwise
+
+pub type WaitSpec ← ⟨signal: Option String ∥ deadlineUnixNs: Option Int⟩
+
+## Describe a durable timer deadline in signed Unix nanoseconds.
+pub timer(deadline) : Int → WaitSpec ←
+  ⟨signal: None ∥ deadlineUnixNs: Some(deadline)⟩
+
+## Describe a wait for a signal with no deadline.
+pub signal(name) : String → WaitSpec ←
+  ⟨signal: Some(name) ∥ deadlineUnixNs: None⟩
+
+## Describe a wait for a signal. The deadline wins if receipt is exactly at it.
+pub signalUntil(name, deadline) : String × Int → WaitSpec ←
+  ⟨signal: Some(name) ∥ deadlineUnixNs: Some(deadline)⟩
+
+## Test a deadline against an effective Unix time supplied by the host.
+pub deadlineReached(now, deadline) : Int × Int → Bool ← now ≥ deadline

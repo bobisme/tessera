@@ -1,0 +1,3 @@
+use std.workflow as workflow
+
+main(deadline) : String → workflow.WaitSpec ← workflow.timer(deadline)

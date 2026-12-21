@@ -2,6 +2,11 @@
 //! state codec, logical IDs, input acknowledgement and provider recovery.
 //! See the guide's “Store workflow transitions in SQLite” section.
 
+mod upgrade {
+    include!("journal/upgrade.rs");
+}
+pub use upgrade::{Checkpoint, ConsumedEvent, RecoveryView, RetiredIntent};
+
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -91,11 +96,18 @@ pub struct CommandIntent {
     pub payload: Vec<u8>,
 }
 
+pub(crate) struct AuditEventRow {
+    pub revision: i64,
+    pub id: String,
+    pub bytes: Vec<u8>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Recovery {
     /// Heads ordered by workflow ID.
     pub workflows: Vec<WorkflowState>,
-    /// All committed intents, ordered by workflow ID, revision and emission order.
+    /// Committed intents whose payloads have not been compacted, ordered by
+    /// workflow ID, revision and emission order.
     pub intents: Vec<CommandIntent>,
 }
 
@@ -130,6 +142,7 @@ pub enum Error {
     InvalidInput(&'static str),
     Incompatible(&'static str),
     Corrupt(&'static str),
+    Validation(String),
     UnsupportedStorage(&'static str),
     StaleRevision {
         actual: i64,
@@ -147,6 +160,7 @@ impl fmt::Display for Error {
             Self::InvalidInput(reason) => write!(f, "invalid journal input: {reason}"),
             Self::Incompatible(reason) => write!(f, "incompatible journal: {reason}"),
             Self::Corrupt(reason) => write!(f, "corrupt journal: {reason}"),
+            Self::Validation(reason) => write!(f, "journal recovery validation: {reason}"),
             Self::UnsupportedStorage(reason) => write!(f, "unsupported journal storage: {reason}"),
             Self::StaleRevision { actual } => write!(f, "journal head is at revision {actual}"),
             Self::EventConflict => f.write_str("journal event ID already has different bytes"),
@@ -253,7 +267,7 @@ impl Journal {
         if !create {
             // Rewriting the same header value exercises a real rollback
             // journal commit before accepting work, without changing the format.
-            tx.pragma_update(None, "user_version", FORMAT_VERSION)?;
+            tx.pragma_update(None, "user_version", upgrade::format(&tx)?)?;
         }
         tx.commit()?;
         if create {
@@ -291,11 +305,106 @@ impl Journal {
         self.checked(result)
     }
 
+    /// Recover the original bytes for an input whose committed response was lost.
+    pub fn consumed_event(
+        &mut self,
+        workflow_id: &str,
+        event_id: &str,
+    ) -> Result<Option<(i64, Vec<u8>)>, Error> {
+        let result = self
+            .connection()?
+            .query_row(
+                "SELECT revision, event FROM consumed_event WHERE workflow_id = ?1 AND event_id = ?2",
+                params![workflow_id, event_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional();
+        self.checked(result.map_err(Error::from))
+    }
+
     /// Restore the current heads and committed intent history while holding
     /// the writer lock. Recovery code must determine provider status before dispatch.
     pub fn recover(&mut self) -> Result<Recovery, Error> {
         let result = recover(self.connection()?);
         self.checked(result)
+    }
+
+    pub(crate) fn command_intent(
+        &mut self,
+        workflow_id: &str,
+        operation_id: &str,
+    ) -> Result<Option<CommandIntent>, Error> {
+        let result = self
+            .connection()?
+            .query_row(
+                "SELECT workflow_id, revision, ordinal, operation_id, payload
+                 FROM command WHERE workflow_id = ?1 AND operation_id = ?2",
+                params![workflow_id, operation_id],
+                command_intent,
+            )
+            .optional();
+        self.checked(result.map_err(Error::from))
+    }
+
+    /// Inclusive lower and exclusive upper event-ID bounds, in commit order.
+    pub(crate) fn events_in_range(
+        &mut self,
+        workflow_id: &str,
+        lower: &str,
+        upper: &str,
+    ) -> Result<Vec<AuditEventRow>, Error> {
+        let result = (|| {
+            self.connection()?
+                .prepare(
+                    "SELECT revision, event_id, event FROM consumed_event
+                 WHERE workflow_id = ?1 AND event_id >= ?2 AND event_id < ?3 ORDER BY revision",
+                )?
+                .query_map(params![workflow_id, lower, upper], |row| {
+                    Ok(AuditEventRow {
+                        revision: row.get(0)?,
+                        id: row.get(1)?,
+                        bytes: row.get(2)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(Error::from)
+        })();
+        self.checked(result)
+    }
+
+    pub(crate) fn head_revision(&mut self, workflow_id: &str) -> Result<i64, Error> {
+        let result = workflow_revision(self.connection()?, workflow_id);
+        self.checked(result.map_err(Error::from))
+    }
+
+    pub(crate) fn events_after(
+        &mut self,
+        workflow_id: &str,
+        revision: i64,
+    ) -> Result<Vec<AuditEventRow>, Error> {
+        let result = (|| {
+            self.connection()?
+                .prepare(
+                    "SELECT revision, event_id, event FROM consumed_event
+                     WHERE workflow_id = ?1 AND revision > ?2 ORDER BY revision",
+                )?
+                .query_map(params![workflow_id, revision], |row| {
+                    Ok(AuditEventRow {
+                        revision: row.get(0)?,
+                        id: row.get(1)?,
+                        bytes: row.get(2)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(Error::from)
+        })();
+        self.checked(result)
+    }
+
+    pub(crate) fn matches_identity(&mut self, identity: Identity<'_>) -> Result<bool, Error> {
+        let result = storage_identity(self.connection()?);
+        let (program, codec) = self.checked(result)?;
+        Ok(program == identity.program && codec == identity.state_codec)
     }
 
     /// Install the new state, consume the event and append intents atomically.
@@ -356,8 +465,10 @@ fn verify_settings(connection: &Connection) -> Result<(), Error> {
 fn validate(connection: &Connection, identity: Identity<'_>) -> Result<(), Error> {
     let application_id: i32 =
         connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-    let version: i32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if application_id != APPLICATION_ID || version != FORMAT_VERSION {
+    let version = upgrade::format(connection)?;
+    if application_id != APPLICATION_ID
+        || !matches!(version, FORMAT_VERSION | upgrade::CHECKPOINT_FORMAT)
+    {
         return Err(Error::Incompatible(
             "unknown application ID or format version",
         ));
@@ -376,7 +487,10 @@ fn validate(connection: &Connection, identity: Identity<'_>) -> Result<(), Error
     }
     let mut schema = connection
         .prepare("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")?;
-    let mut expected = SCHEMA;
+    let mut expected = SCHEMA.to_vec();
+    if version == upgrade::CHECKPOINT_FORMAT {
+        expected.push(upgrade::RETIRED_SCHEMA);
+    }
     expected.sort_unstable_by_key(|(name, _)| *name);
     let mut rows = schema.query([])?;
     for (name, definition) in expected {
@@ -390,20 +504,13 @@ fn validate(connection: &Connection, identity: Identity<'_>) -> Result<(), Error
     if rows.next()?.is_some() {
         return Err(Error::Corrupt("unexpected journal schema"));
     }
-    let stored: Option<(String, String)> = connection
-        .query_row(
-            "SELECT program, state_codec FROM identity WHERE singleton = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let (program, state_codec) = stored.ok_or(Error::Corrupt("missing journal identity"))?;
+    let (program, state_codec) = storage_identity(connection)?;
     if program != identity.program || state_codec != identity.state_codec {
         return Err(Error::Incompatible(
             "program or state codec identity differs",
         ));
     }
-    // Format 1 retains every event. Positive, unique revision numbers must
+    // Both formats retain every event. Positive, unique revision numbers must
     // exhaust 1..=head. A foreign key alone only proves the head exists.
     let gap: bool = connection.query_row(
         "SELECT EXISTS (
@@ -429,7 +536,32 @@ fn validate(connection: &Connection, identity: Identity<'_>) -> Result<(), Error
     if gap {
         return Err(Error::Corrupt("noncontiguous command ordinals"));
     }
+    if version == upgrade::CHECKPOINT_FORMAT {
+        upgrade::validate_retirement(connection)?;
+    }
     Ok(())
+}
+
+fn storage_identity(connection: &Connection) -> Result<(String, String), Error> {
+    connection
+        .query_row(
+            "SELECT program, state_codec FROM identity WHERE singleton = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or(Error::Corrupt("missing journal identity"))
+}
+
+fn workflow_revision(connection: &Connection, workflow_id: &str) -> rusqlite::Result<i64> {
+    Ok(connection
+        .query_row(
+            "SELECT revision FROM workflow WHERE workflow_id = ?1",
+            [workflow_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
 }
 
 fn workflow_state(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowState> {
@@ -440,25 +572,32 @@ fn workflow_state(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowState> {
     })
 }
 
+fn command_intent(row: &rusqlite::Row<'_>) -> rusqlite::Result<CommandIntent> {
+    Ok(CommandIntent {
+        workflow_id: row.get(0)?,
+        revision: row.get(1)?,
+        ordinal: row.get(2)?,
+        operation_id: row.get(3)?,
+        payload: row.get(4)?,
+    })
+}
+
 fn recover(connection: &Connection) -> Result<Recovery, Error> {
     let workflows = connection
         .prepare("SELECT workflow_id, revision, state FROM workflow ORDER BY workflow_id")?
         .query_map([], workflow_state)?
         .collect::<rusqlite::Result<_>>()?;
     let intents = connection
-        .prepare(
+        .prepare(if upgrade::format(connection)? == upgrade::CHECKPOINT_FORMAT {
+            "SELECT workflow_id, revision, ordinal, operation_id, payload FROM command c
+             WHERE NOT EXISTS (SELECT 1 FROM retired_command r
+                               WHERE r.workflow_id = c.workflow_id AND r.operation_id = c.operation_id)
+             ORDER BY workflow_id, revision, ordinal"
+        } else {
             "SELECT workflow_id, revision, ordinal, operation_id, payload
-                  FROM command ORDER BY workflow_id, revision, ordinal",
-        )?
-        .query_map([], |row| {
-            Ok(CommandIntent {
-                workflow_id: row.get(0)?,
-                revision: row.get(1)?,
-                ordinal: row.get(2)?,
-                operation_id: row.get(3)?,
-                payload: row.get(4)?,
-            })
+             FROM command ORDER BY workflow_id, revision, ordinal"
         })?
+        .query_map([], command_intent)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(Recovery { workflows, intents })
 }
@@ -477,7 +616,14 @@ fn commit(connection: &mut Connection, transition: Transition<'_>) -> Result<Com
         ));
     }
     let tx = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    let result = stage(&tx, transition);
+    finish(tx, |tx| stage(tx, transition))
+}
+
+fn finish<T>(
+    tx: Transaction<'_>,
+    stage: impl FnOnce(&Transaction<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let result = stage(&tx);
     match result {
         Ok(outcome) => {
             tx.commit()?;
@@ -517,14 +663,7 @@ fn stage(tx: &Transaction<'_>, change: Transition<'_>) -> Result<Commit, Error> 
     {
         return Ok(Commit::AlreadyApplied { revision });
     }
-    let actual: i64 = tx
-        .query_row(
-            "SELECT revision FROM workflow WHERE workflow_id = ?1",
-            [change.workflow_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .unwrap_or(0);
+    let actual = workflow_revision(tx, change.workflow_id)?;
     if actual != change.expected_revision {
         return Err(Error::StaleRevision { actual });
     }

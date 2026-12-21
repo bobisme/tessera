@@ -90,7 +90,25 @@ impl CpuArtifact {
                     "\nmod observe {\n",
                     include_str!("../observe/policy.rs"),
                     "\n}\nmod journal {\n",
-                    include_str!("../journal.rs"),
+                    &include_str!("../journal.rs").replace(
+                        "include!(\"journal/upgrade.rs\");",
+                        include_str!("../journal/upgrade.rs"),
+                    ),
+                    "\n}\n",
+                ],
+            );
+        }
+    }
+
+    /// Link the event-driven workflow storage for a generated standalone app.
+    pub fn include_workflow_events(&mut self) {
+        self.include_sqlite_journal();
+        if !self.runtime_components.contains("workflow_events") {
+            self.include(
+                "workflow_events",
+                &[
+                    "\nmod workflow_events {\n",
+                    include_str!("../workflow_events.rs"),
                     "\n}\n",
                 ],
             );

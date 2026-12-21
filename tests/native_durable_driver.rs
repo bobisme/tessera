@@ -14,6 +14,34 @@ use tessera::journal;
 const PROGRAM_IDENTITY: &str = "mock-program/1";
 const SCHEMA_IDENTITY: &str = "mock-schema/1";
 
+// The descriptor and converter run against real generated frames in the
+// standalone build fixture. These tests substitute only the compiled frame.
+mod frame_upgrade {
+    pub(crate) const MAX_DESCRIPTOR_BYTES: usize = 1;
+    pub(crate) struct Source {
+        pub(crate) program: String,
+    }
+
+    impl Source {
+        pub(crate) fn parse(_: &[u8]) -> Result<Self, String> {
+            unreachable!()
+        }
+        pub(crate) fn state_codec(&self) -> &str {
+            unreachable!()
+        }
+        pub(crate) fn validate(&self, _: &[u8]) -> Result<String, String> {
+            unreachable!()
+        }
+        pub(crate) fn migrate(&self, _: &[u8]) -> Result<Vec<u8>, String> {
+            unreachable!()
+        }
+    }
+
+    pub(crate) fn descriptor() -> Result<String, String> {
+        unreachable!()
+    }
+}
+
 mod native_driver {
     include!("../src/durable/native_driver.rs");
 

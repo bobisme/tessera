@@ -1,7 +1,7 @@
 // Standalone driver for generated durable frames. The journal owns writer
 // exclusion and atomic commits; frames do no I/O. A timer completion and the
 // continuation's next head commit together, so only uncommitted work can rerun.
-use crate::{FrameStep, NativeFailure, PROGRAM_IDENTITY, SCHEMA_IDENTITY, journal};
+use crate::{FrameStep, NativeFailure, PROGRAM_IDENTITY, SCHEMA_IDENTITY, frame_upgrade, journal};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
@@ -128,8 +128,13 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && !id.contains('\0')
 }
 
-fn check_frame(workflow: &str, operation_id: &str, frame: &[u8]) -> Result<()> {
-    let suspension = crate::validate_state(frame).map_err(|error| corrupt(workflow, error))?;
+fn check_frame<E: std::fmt::Display>(
+    workflow: &str,
+    operation_id: &str,
+    frame: &[u8],
+    validate: &impl Fn(&[u8]) -> std::result::Result<String, E>,
+) -> Result<()> {
+    let suspension = validate(frame).map_err(|error| corrupt(workflow, error))?;
     if !valid_id(operation_id) || suspension != operation_id {
         return Err(corrupt(
             workflow,
@@ -140,21 +145,34 @@ fn check_frame(workflow: &str, operation_id: &str, frame: &[u8]) -> Result<()> {
 }
 
 fn recover(journal: &mut journal::Journal) -> Result<BTreeMap<String, Workflow>> {
-    let recovered = journal.recover()?;
+    Ok(journal.inspect(|view| recover_view(view, &crate::validate_state).map_err(validation))?)
+}
+
+fn validation(error: Box<dyn std::error::Error>) -> journal::Error {
+    match error.downcast::<journal::Error>() {
+        Ok(error) => *error,
+        Err(error) => journal::Error::Validation(error.to_string()),
+    }
+}
+
+fn recover_view<E: std::fmt::Display>(
+    view: &journal::RecoveryView<'_>,
+    validate: &impl Fn(&[u8]) -> std::result::Result<String, E>,
+) -> Result<BTreeMap<String, Workflow>> {
+    let recovered = view.recover()?;
     let mut intents = recovered.intents.into_iter().peekable();
+    let mut retired = view.retired_intents()?.into_iter().peekable();
     let mut workflows = BTreeMap::new();
     for workflow in recovered.workflows {
         let id = workflow.workflow_id;
         if !valid_id(&id) {
             return Err(corrupt(&id, "invalid workflow ID"));
         }
-        // Recovery needs the start event's identity, not the caller's input.
-        // A nonempty input conflicts with this probe; the completion checks
-        // below account for every revision after the start.
-        match journal.consumed_revision(&id, START_EVENT, b"") {
-            Ok(Some(1)) | Err(journal::Error::EventConflict) => {}
-            Ok(_) => return Err(corrupt(&id, "missing or misplaced start event")),
-            Err(error) => return Err(error.into()),
+        if !view
+            .consumed_event(&id, START_EVENT)?
+            .is_some_and(|event| event.revision == 1)
+        {
+            return Err(corrupt(&id, "missing or misplaced start event"));
         }
         let head: Head = decode(HEAD_FORMAT, &id, workflow.revision, "", &workflow.state)?;
         if let State::Failed { json, .. } = &head.state {
@@ -166,7 +184,7 @@ fn recover(journal: &mut journal::Journal) -> Result<BTreeMap<String, Workflow>>
             operation_id,
         } = &head.state
         {
-            check_frame(&id, operation_id, frame)?;
+            check_frame(&id, operation_id, frame, validate)?;
             Some(operation_id.as_str())
         } else {
             None
@@ -176,52 +194,55 @@ fn recover(journal: &mut journal::Journal) -> Result<BTreeMap<String, Workflow>>
         // Every prior timer must have a matching completion in the next revision.
         let last_intent_revision = workflow.revision - i64::from(active_operation.is_none());
         for revision in 1..=last_intent_revision {
-            let record = intents
-                .next_if(|intent| intent.workflow_id == id && intent.revision == revision)
-                .ok_or_else(|| corrupt(&id, "missing timer intent"))?;
-            if record.ordinal != 0 || !valid_id(&record.operation_id) {
+            let (ordinal, operation_id, payload, already_retired) = if let Some(record) =
+                intents.next_if(|intent| intent.workflow_id == id && intent.revision == revision)
+            {
+                (record.ordinal, record.operation_id, record.payload, false)
+            } else if let Some(record) =
+                retired.next_if(|intent| intent.workflow_id == id && intent.revision == revision)
+            {
+                let completion = view
+                    .consumed_event(&id, &completion_id(&record.operation_id))?
+                    .filter(|event| {
+                        event.revision == revision + 1 && record.matches_payload(&event.event)
+                    })
+                    .ok_or_else(|| corrupt(&id, "retired timer does not match its completion"))?;
+                (record.ordinal, record.operation_id, completion.event, true)
+            } else {
+                return Err(corrupt(&id, "missing timer intent"));
+            };
+            if ordinal != 0 || !valid_id(&operation_id) {
                 return Err(corrupt(&id, "invalid timer intent ID or ordinal"));
             }
-            let Intent::Timer { due_unix_ns } = decode(
-                INTENT_FORMAT,
-                &id,
-                revision,
-                &record.operation_id,
-                &record.payload,
-            )?;
-            let consumed = journal.consumed_revision(
-                &id,
-                &completion_id(&record.operation_id),
-                &record.payload,
-            );
+            let Intent::Timer { due_unix_ns } =
+                decode(INTENT_FORMAT, &id, revision, &operation_id, &payload)?;
+            if already_retired {
+                continue;
+            }
+            let consumed = view.consumed_event(&id, &completion_id(&operation_id))?;
             if revision == workflow.revision {
-                if active_operation != Some(record.operation_id.as_str()) {
+                if active_operation != Some(operation_id.as_str()) {
                     return Err(corrupt(&id, "head does not match the active timer intent"));
                 }
-                match consumed {
-                    Ok(None) => {}
-                    Ok(Some(_)) | Err(journal::Error::EventConflict) => {
-                        return Err(corrupt(&id, "active timer already has a completion"));
-                    }
-                    Err(error) => return Err(error.into()),
+                if consumed.is_some() {
+                    return Err(corrupt(&id, "active timer already has a completion"));
                 }
                 pending = Some(Pending {
                     due_unix_ns,
-                    payload: record.payload,
+                    payload,
                 });
-            } else {
-                match consumed {
-                    Ok(Some(completed)) if completed == revision + 1 => {}
-                    Ok(_) | Err(journal::Error::EventConflict) => {
-                        return Err(corrupt(&id, "timer completion does not match its intent"));
-                    }
-                    Err(error) => return Err(error.into()),
-                }
+            } else if !consumed
+                .is_some_and(|event| event.revision == revision + 1 && event.event == payload)
+            {
+                return Err(corrupt(&id, "timer completion does not match its intent"));
             }
         }
         if intents
             .peek()
             .is_some_and(|intent| intent.workflow_id == id)
+            || retired
+                .peek()
+                .is_some_and(|intent| intent.workflow_id == id)
         {
             return Err(corrupt(&id, "unexpected timer intent"));
         }
@@ -236,6 +257,12 @@ fn recover(journal: &mut journal::Journal) -> Result<BTreeMap<String, Workflow>>
     }
     if let Some(record) = intents.next() {
         return Err(corrupt(&record.workflow_id, "timer intent has no workflow"));
+    }
+    if let Some(record) = retired.next() {
+        return Err(corrupt(
+            &record.workflow_id,
+            "retired timer has no workflow",
+        ));
     }
     Ok(workflows)
 }
@@ -266,7 +293,7 @@ fn commit_step(
             operation_id,
             warnings: new_warnings,
         }) => {
-            check_frame(workflow_id, operation_id, &state)?;
+            check_frame(workflow_id, operation_id, &state, &crate::validate_state)?;
             warnings.extend(new_warnings);
             let due_unix_ns = unix_ns()?
                 .checked_add(delay_ns)
@@ -394,11 +421,13 @@ fn drive(journal: &mut journal::Journal, workflows: &mut BTreeMap<String, Workfl
 enum Mode {
     Create,
     Start(String),
+    Migrate(PathBuf),
+    Checkpoint,
     Restart,
 }
 
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<(PathBuf, Mode, bool)> {
-    const USAGE: &str = "usage: --journal=PATH [--create | --start=ID] [--json]";
+    const USAGE: &str = "usage: --journal=PATH [--create | --start=ID | --migrate-from=PATH | --checkpoint] [--json], or --migration-descriptor";
     const JOURNAL: &str = "--journal=";
     let (mut path, mut mode, mut json) = (None, None, false);
     for arg in args {
@@ -414,8 +443,19 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<(PathBuf, Mode, boo
         } else if arg == "--json" && !json {
             json = true;
         } else if mode.is_none() {
+            if let Some(value) = arg.as_encoded_bytes().strip_prefix(b"--migrate-from=") {
+                if value.is_empty() {
+                    return Err(USAGE.into());
+                }
+                // SAFETY: Split immediately after ASCII '='.
+                mode = Some(Mode::Migrate(
+                    unsafe { OsStr::from_encoded_bytes_unchecked(value) }.into(),
+                ));
+                continue;
+            }
             mode = match arg.to_str() {
                 Some("--create") => Some(Mode::Create),
+                Some("--checkpoint") => Some(Mode::Checkpoint),
                 Some(arg) => arg
                     .strip_prefix("--start=")
                     .filter(|id| valid_id(id))
@@ -432,18 +472,122 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<(PathBuf, Mode, boo
     Ok((path.ok_or(USAGE)?, mode.unwrap_or(Mode::Restart), json))
 }
 
+fn migrate(path: PathBuf, descriptor: PathBuf) -> Result<()> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(descriptor)?
+        .take(frame_upgrade::MAX_DESCRIPTOR_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    let source = frame_upgrade::Source::parse(&bytes)?;
+    let journal = journal::Journal::open(
+        path,
+        journal::Identity {
+            program: &source.program,
+            state_codec: source.state_codec(),
+        },
+    )?;
+    journal.migrate(
+        IDENTITY,
+        |view| {
+            recover_view(view, &|frame| source.validate(frame))
+                .map(drop)
+                .map_err(validation)
+        },
+        |head| {
+            let rewrite = || -> Result<Vec<u8>> {
+                let mut state: Head = decode(
+                    HEAD_FORMAT,
+                    &head.workflow_id,
+                    head.revision,
+                    "",
+                    &head.state,
+                )?;
+                if let State::Parked { frame, .. } = &mut state.state {
+                    *frame = source.migrate(frame)?;
+                    encode(HEAD_FORMAT, &head.workflow_id, head.revision, "", &state)
+                } else {
+                    Ok(head.state.clone())
+                }
+            };
+            rewrite().map_err(validation)
+        },
+        |view| {
+            recover_view(view, &crate::validate_state)
+                .map(drop)
+                .map_err(validation)
+        },
+    )?;
+    Ok(())
+}
+
+fn checkpoint(journal: &mut journal::Journal) -> Result<()> {
+    let recovered = journal.recover()?;
+    let mut operations = BTreeMap::<_, Vec<_>>::new();
+    for intent in &recovered.intents {
+        operations
+            .entry(intent.workflow_id.as_str())
+            .or_default()
+            .push(intent);
+    }
+    let settled: Vec<Vec<_>> = recovered
+        .workflows
+        .iter()
+        .map(|head| {
+            operations
+                .get(head.workflow_id.as_str())
+                .into_iter()
+                .flatten()
+                .filter(|intent| intent.revision < head.revision)
+                .map(|intent| intent.operation_id.as_str())
+                .collect()
+        })
+        .collect();
+    let checkpoints: Vec<_> = recovered
+        .workflows
+        .iter()
+        .zip(&settled)
+        .map(|(head, operations)| journal::Checkpoint {
+            workflow_id: &head.workflow_id,
+            expected_revision: head.revision,
+            settled_operations: operations,
+        })
+        .collect();
+    journal.compact(&checkpoints, |view| {
+        recover_view(view, &crate::validate_state)
+            .map(drop)
+            .map_err(validation)
+    })?;
+    Ok(())
+}
+
 fn run(
     args: impl IntoIterator<Item = OsString>,
     mut stdin: impl Read,
     mut stdout: impl Write,
     mut stderr: impl Write,
 ) -> Result<bool> {
-    let (path, mode, json) = parse(args)?;
-    if matches!(mode, Mode::Create) {
-        journal::Journal::create(path, IDENTITY)?;
+    let args: Vec<_> = args.into_iter().collect();
+    if args.len() == 1 && args[0] == "--migration-descriptor" {
+        writeln!(stdout, "{}", frame_upgrade::descriptor()?)?;
+        stdout.flush()?;
         return Ok(true);
     }
+    let (path, mode, json) = parse(args)?;
+    match mode {
+        Mode::Create => {
+            journal::Journal::create(path, IDENTITY)?;
+            return Ok(true);
+        }
+        Mode::Migrate(source) => {
+            migrate(path, source)?;
+            return Ok(true);
+        }
+        _ => {}
+    }
     let mut journal = journal::Journal::open(path, IDENTITY)?;
+    if matches!(mode, Mode::Checkpoint) {
+        checkpoint(&mut journal)?;
+        return Ok(true);
+    }
     let mut workflows = recover(&mut journal)?;
     if let Mode::Start(id) = mode {
         let mut input = Vec::new();

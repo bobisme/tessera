@@ -4,6 +4,9 @@ mod case_cli;
 mod ci_evidence;
 mod context_cli;
 mod coverage_cli;
+#[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+#[path = "../tests/support/fulfillment.rs"]
+mod fulfillment;
 mod machine_cli;
 mod migration_cli;
 mod native_cargo;

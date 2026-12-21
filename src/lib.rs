@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 pub mod abi;
+#[cfg(feature = "durable-sqlite")]
+pub mod activity_audit;
 pub mod array_view;
 pub mod authoring;
 pub mod bounds;
@@ -51,6 +53,12 @@ pub mod syntax_tree;
 pub mod testing;
 pub mod types;
 pub mod verification;
+#[cfg(feature = "durable-sqlite")]
+pub mod workflow_activities;
+#[cfg(feature = "durable-sqlite")]
+pub mod workflow_audit;
+#[cfg(feature = "durable-sqlite")]
+pub mod workflow_events;
 use numeric::Binary;
 pub fn parse(source: &str) -> Result<Graph, String> {
     parse_calls(source, None)

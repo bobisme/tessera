@@ -3,6 +3,8 @@ use rusqlite::ErrorCode;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command as Process, Stdio};
 
+mod upgrades;
+
 const IDENTITY: Identity<'_> = Identity {
     program: "fulfillment-fixture-v1",
     state_codec: "order-state-v1",
@@ -290,7 +292,7 @@ fn refuses_missing_foreign_and_incompatible_storage() {
     }
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", FORMAT_VERSION + 1)
+        .pragma_update(None, "user_version", 99)
         .unwrap();
     assert!(matches!(
         Journal::open(&path, IDENTITY),
