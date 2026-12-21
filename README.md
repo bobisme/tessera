@@ -364,7 +364,7 @@ Tessera expands the polynomial and checks whether shifting every value by the sa
 
 ### Compile a native report
 
-The experimental native compiler uses `rustc` to build [mixed reports](examples/analyze.tes) for the local CPU:
+The default experimental CPU compiler uses `rustc` to build [mixed reports](examples/analyze.tes) for the local CPU. For opt-in Cranelift and LLVM builds, their limits and a rollback workflow, see the [native CPU backend guide](notes/language/native-backend-guide.md).
 
 ```sh
 cargo run -q -- build examples/analyze.tes -o target/analyze-report

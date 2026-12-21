@@ -1,0 +1,110 @@
+# Experimental native CPU backends
+
+The default `tessera build` uses the existing Rust CPU compiler. The
+`cranelift` and `llvm` backends require explicit selection;
+unsupported programs or incompatible runtime packages fail the build. Keep the
+Rust toolchain available if you need the reference compiler.
+
+## Scope and prerequisites
+
+This workflow targets **x86-64 GNU/Linux**, with a baseline x86-64 CPU target.
+The [capability matrix](capability-matrix.md) describes wider
+language coverage; an accepted program on the Rust path need not be accepted by
+either new backend. The [clean deployment gate](native-clean-deployment-gate.md)
+describes tested cases and limitations.
+
+Build the compiler and runtime distribution with a current stable Rust/Cargo
+toolchain, `cc`, `nm`, and the system linker and binutils. The Cranelift
+emitter requires the Cargo feature `native-cranelift`; LLVM emission requires
+`clang-23` on `PATH`. Both application builds need `cc`, assembler, linker and
+`readelf`. No CUDA toolkit is needed for this CPU workflow. Cargo may need
+network access to fetch dependencies when preparing the compiler; `--locked`
+uses the checked-in lockfile.
+
+## Prepare a fresh local distribution
+
+Run from the repository root. This creates a new temporary directory and does
+not overwrite an existing runtime package or application. Retain the printed
+path for later commands.
+
+```sh
+export WORK="$(mktemp -d)"
+export CARGO_TARGET_DIR="$WORK/target"
+CARGO_PROFILE_DEV_DEBUG=0 CUDA_VISIBLE_DEVICES= \
+  cargo build --locked --no-default-features --features native-cranelift -j4 \
+  --bin tessera --example native-runtime-distribution --example native-runtime-package
+mkdir "$WORK/runtime"
+"$CARGO_TARGET_DIR/debug/examples/native-runtime-distribution" \
+  "$WORK/runtime" runtime/native_cpu/package_core_v1.c > "$WORK/requirement.json"
+"$CARGO_TARGET_DIR/debug/examples/native-runtime-package" verify \
+  "$WORK/runtime" "$WORK/requirement.json"
+export TESSERA="$CARGO_TARGET_DIR/debug/tessera"
+printf 'Work directory: %s\n' "$WORK"
+```
+
+This locally generated requirement is appropriate for this local demonstration,
+where you trust the producer and directory. For a distributed package, obtain
+the expected identity independently from the trusted distribution; copying it
+from an untrusted manifest does not establish compatibility or authenticity.
+Keep the package and requirement immutable while validating and linking. See
+the [runtime package design](native-runtime-package.md) for identity, component
+and trust limitations.
+
+## Build, inspect, compare
+
+Create a small checked scalar program and compile it independently with both
+backends. `--dependency-inventory` writes JSON to stdout; `--build-timings`
+writes timing JSON to stderr. The SSA dump is a separate file. Do not mix these
+paths with the output executable.
+
+```sh
+cat > "$WORK/main.tes" <<'TES'
+main(x, y) : Int × Int → Int ← quotient(x, y)
+TES
+"$TESSERA" build "$WORK/main.tes" -o "$WORK/cranelift-app" \
+  --backend cranelift --runtime-dir "$WORK/runtime" \
+  --runtime-requirement "$WORK/requirement.json" \
+  --dump-ssa "$WORK/program.ssa" --dependency-inventory --build-timings \
+  > "$WORK/inventory.json" 2> "$WORK/timings.json"
+"$TESSERA" build "$WORK/main.tes" -o "$WORK/llvm-app" \
+  --backend llvm --runtime-dir "$WORK/runtime" \
+  --runtime-requirement "$WORK/requirement.json"
+printf '8 2\n' | "$WORK/cranelift-app"
+printf '8 2\n' | "$WORK/llvm-app"
+printf '8 2\n' | "$TESSERA" run "$WORK/main.tes"
+cat "$WORK/inventory.json"
+cat "$WORK/program.ssa"
+```
+
+The inventory reports the selected backend, target, launcher, runtime
+components, ELF interpreter and direct system libraries observed on the build
+host. It is not a recursive dependency closure or a guarantee of compatibility
+with another machine. Runtime execution needs the artifact's loader and system
+libraries; application builds need the compiler, runtime package and system
+build tools. This example does not itself prove isolation; use the separate
+clean deployment gate for that evidence.
+
+On a failure, record the command, exit status, stderr (or use `--json` where
+supported), source and input, backend, compiler revision, runtime requirement
+and inventory. Avoid sharing sensitive input. Check the SSA dump and build
+timings when generated; a failed build may not produce them. Compare with
+`tessera run` and the Rust backend. For intermediate scalar values, see
+[snapshot capture](../../runtime/native_cpu/launcher-v1.md#inspect-and-verify-a-scalar-artifact).
+
+## Explicit rollback
+
+Choose a **different output path** for the stock build; do not replace a
+deployed executable just to switch back. Neither the source nor already built
+artifacts need to change:
+
+```sh
+sha256sum "$WORK/main.tes" "$WORK/cranelift-app" "$WORK/llvm-app" > "$WORK/before.sha256"
+"$TESSERA" build "$WORK/main.tes" -o "$WORK/rust-app" --backend rust
+printf '8 2\n' | "$WORK/rust-app"
+sha256sum -c "$WORK/before.sha256"
+```
+
+Omitting `--backend` also selects Rust. Do not pass native-only runtime or SSA
+options to this fallback. Returning to Rust requires `rustc` and its usual
+toolchain; existing native executables remain separate artifacts with their
+own runtime system-library requirements.
