@@ -307,10 +307,16 @@ Modeled write errors remain `Result` values; a returned `Err` or an
 unmodeled write failure uses the production diagnostic and source spans.
 
 This profile admits `print`, `tryPrint`, `printOrFail`, and `printError`.
-Inputs may be unrefined primitive scalars or `String`; the entry result may
-be one unrefined primitive or `Unit`, optionally in `Result … IOError`.
+Inputs may be unrefined primitive scalars or `String`. The entry may return
+one unrefined `Int`, `Bool`, `F32`, `Real`, or `Unit`, optionally in
+`Result … IOError`, or a flat named record with unwrapped fields of those
+same primitive types. Record fields are published in source order after a
+successful call. `Unit` consumes no result word. Nested products, tagged
+fields, and fields that carry ownership are rejected.
 It uses the v1 native call frame, a separate `TSLAUNE1` metadata format,
-and typed synchronous helper sites. Application compilation still needs
+and typed synchronous helper sites. The named record layout extends that
+format with a distinct tag; the launcher sizes the result buffer from the
+verified scalar-word layout before invoking the kernel. Application compilation still needs
 only the selected native emitter and system C/ELF tools. File scopes,
 streams, tasks, other host capabilities, fusion, snapshots and execution
 limits are outside the standalone profile and refuse explicitly.

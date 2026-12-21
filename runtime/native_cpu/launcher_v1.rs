@@ -20,6 +20,8 @@ mod provider;
 #[path = "launcher_reuse.rs"]
 mod reuse;
 mod sequence_i64_v1;
+// The provider build retains the snapshot ABI symbols but refuses capture.
+#[cfg_attr(feature = "ordered-provider", allow(dead_code))]
 #[path = "launcher_snapshot.rs"]
 mod snapshot;
 mod table_i64_v1;
@@ -360,12 +362,13 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         return Err(invalid().into());
     }
     #[cfg(feature = "ordered-provider")]
-    let mut provider = Some(provider::Invocation::prepare(
+    let provider = provider::Invocation::prepare(
         metadata.provider.ok_or_else(invalid)?,
         metadata.slots,
         metadata.site_count(),
         &options,
-    )?);
+    )?;
+    #[cfg(not(feature = "ordered-provider"))]
     let snapshot = options
         .snapshot
         .map(|path| {
@@ -496,19 +499,42 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         }
     }
     #[cfg(feature = "ordered-provider")]
+    return run_provider(provider, args, &metadata);
+    #[cfg(not(feature = "ordered-provider"))]
+    run_scalar(args, snapshot, &metadata)
+}
+
+#[cfg(feature = "ordered-provider")]
+fn run_provider(
+    mut provider: provider::Invocation,
+    mut args: Vec<u64>,
+    metadata: &Metadata<'static>,
+) -> Result<String, Rejection<'static>> {
+    let mut result = provider.result_buffer()?;
     let context_slot = args.len();
-    #[cfg(feature = "ordered-provider")]
-    let context = provider.as_mut().unwrap().prepare_call(&mut args);
-    #[cfg(feature = "ordered-provider")]
-    {
-        args[context_slot] = (&raw const context) as u64;
-    }
+    let context = provider.prepare_call(&mut args);
+    args[context_slot] = (&raw const context) as u64;
+    let mut failure = [0; 3];
+    // The verified signature matches the metadata result width. Arguments
+    // and the synchronous provider context remain live until entry returns.
+    let status = unsafe {
+        tessera_launcher_entry_v1(args.as_ptr(), result.as_mut_ptr(), failure.as_mut_ptr())
+    };
+    provider.finish(&result, status, failure, metadata)
+}
+
+#[cfg(not(feature = "ordered-provider"))]
+fn run_scalar(
+    args: Vec<u64>,
+    snapshot: Option<(&str, &'static str)>,
+    metadata: &Metadata<'static>,
+) -> Result<String, Rejection<'static>> {
     let input = if args.is_empty() {
         ptr::null()
     } else {
         args.as_ptr()
     };
-    let mut result = [0; 3];
+    let mut result = [0; 2];
     let mut failure = [0; 3];
     let capture = snapshot
         .map(|(path, map)| snapshot::Capture::start(path, map, metadata.slots))
@@ -517,10 +543,6 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
     // The live JSON values back all text loans; results and failures are disjoint.
     let status =
         unsafe { tessera_launcher_entry_v1(input, result.as_mut_ptr(), failure.as_mut_ptr()) };
-    #[cfg(feature = "ordered-provider")]
-    if let Some(provider) = provider.take() {
-        return provider.finish(result, status, failure, &metadata);
-    }
     let snapshot_result = capture
         .map(|capture| {
             let diagnostic = if status == 1 && failure[1..] == [0, 0] {
@@ -539,7 +561,7 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
             let value = if matches!(metadata.result, Kind::String) {
                 // A verified text entry returns an independent owner. Decode
                 // and release it before publishing any bytes to stdout.
-                unsafe { owned_text([result[0], result[1]]) }
+                unsafe { owned_text(result) }
             } else {
                 format_result(metadata.result, result[0])
             }

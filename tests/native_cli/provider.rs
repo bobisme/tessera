@@ -228,6 +228,7 @@ fn first_failure_fixture(
         ("bindings", 13, 14),
         ("arguments", 19, 19),
         ("pipeline", 24, 24),
+        ("fields", 29, 29),
     ] {
         let binary = root.join(format!("{backend}-first-failure-{entry}"));
         let built = build(&source, &binary)
@@ -282,16 +283,37 @@ fn first_failure_fixture(
         }
     }
 
-    let binary = root.join(format!("{backend}-first-failure-fields"));
+    let success_source = root.join("effect-fields-success.tes");
+    fs::write(
+        &success_source,
+        include_str!("../fixtures/native-coverage/effect-fields-success.tes"),
+    )
+    .unwrap();
+    let binary = root.join(format!("{backend}-fields-success"));
+    success(
+        &build(&success_source, &binary)
+            .arg("--native-effects")
+            .output()
+            .unwrap(),
+    );
+    let actual = call(
+        Command::new(&binary).args(["--stdout", "--json"]),
+        tools,
+        "7 true -0.0 2.5",
+    );
+    success(&actual);
+    assert!(actual.stderr.is_empty());
+    assert_eq!(
+        actual.stdout,
+        "committed\n⟨z: 7, write: (), b: true, f: -0, r: 2.5⟩\n".as_bytes()
+    );
+
+    let unsupported_source = root.join("effect-fields-owned.tes");
+    fs::write(&unsupported_source, "use std.io (printOrFail as print)\nmain(s) : String → ⟨text: String ∥ effect: Unit⟩ ← ⟨text: s ∥ effect: print(s)⟩\n").unwrap();
+    let binary = root.join(format!("{backend}-fields-owned"));
     let dump = binary.with_extension("ssa");
-    let rejected = build(&source, &binary)
-        .args([
-            "--native-effects",
-            "--only",
-            "fields",
-            "--json",
-            "--dump-ssa",
-        ])
+    let rejected = build(&unsupported_source, &binary)
+        .args(["--native-effects", "--json", "--dump-ssa"])
         .arg(&dump)
         .output()
         .unwrap();
@@ -299,5 +321,8 @@ fn first_failure_fixture(
     assert!(!binary.exists() && !dump.exists());
     let failure: Value = serde_json::from_slice(&rejected.stderr).unwrap();
     assert_eq!(failure["class"], "unsupported_target");
-    assert_eq!(failure["message"], "standalone effects require one result");
+    assert_eq!(
+        failure["message"],
+        "standalone effects require unrefined primitive or Unit results"
+    );
 }

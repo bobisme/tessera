@@ -2,7 +2,7 @@
 use super::effects_wire::{CONTROL, Context, STEP, TEXT};
 use super::{
     Failure, Options, Rejection, format_result,
-    provider_wire::{self as wire, Diagnostic, Provider},
+    provider_wire::{self as wire, Diagnostic, Provider, ResultLayout},
     stdio::{self, WriteError},
 };
 use std::{
@@ -69,9 +69,19 @@ impl Invocation {
         }
     }
 
+    pub(super) fn result_buffer(&self) -> Result<Vec<u64>, Failure<'static>> {
+        let size = self.metadata.result.words().max(1);
+        let mut result = Vec::new();
+        result
+            .try_reserve_exact(size)
+            .map_err(|_| Failure::internal("host allocator refused native provider results"))?;
+        result.resize(size, 0);
+        Ok(result)
+    }
+
     pub(super) fn finish(
         self,
-        result: [u64; 3],
+        result: &[u64],
         status: u32,
         failure: [u64; 3],
         metadata: &super::Metadata<'static>,
@@ -91,11 +101,32 @@ impl Invocation {
         }
 
         let layout = &self.metadata;
-        let at = if layout.returns_result {
+        let (unit, returns_result) = match &layout.result {
+            ResultLayout::Scalar {
+                unit,
+                returns_result,
+            } => (*unit, *returns_result),
+            ResultLayout::Fields(fields) => {
+                let mut words = result.iter().copied();
+                let mut parts = Vec::with_capacity(fields.len());
+                for field in fields {
+                    let value = match field.kind {
+                        Some(kind) => words
+                            .next()
+                            .and_then(|word| format_result(kind, word))
+                            .ok_or_else(protocol)?,
+                        None => "()".to_owned(),
+                    };
+                    parts.push(format!("{}: {value}", field.name));
+                }
+                return Ok(format!("⟨{}⟩\n", parts.join(", ")));
+            }
+        };
+        let at = if returns_result {
             match result[0] {
                 0 => 1,
                 1 => {
-                    let word = result[1 + usize::from(!layout.unit)];
+                    let word = result[1 + usize::from(!unit)];
                     let (message, json) = error_index(word)
                         .map(|index| layout.entry_errors[index])
                         .filter(|(_, json)| !json.is_empty())
@@ -107,12 +138,12 @@ impl Invocation {
         } else {
             0
         };
-        let value = if layout.unit {
+        let value = if unit {
             "()".to_owned()
         } else {
             format_result(metadata.result, result[at]).ok_or_else(protocol)?
         };
-        let value = if layout.returns_result {
+        let value = if returns_result {
             format!("Ok({value})")
         } else {
             value

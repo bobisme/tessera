@@ -141,10 +141,19 @@ impl Launcher {
     ) -> Result<Self, ExecutionFailure> {
         let text = matches!(profile, ScalarProfile::Text { .. });
         let snapshots = matches!(profile, ScalarProfile::Snapshot);
+        let function = module
+            .functions
+            .get(entry.0)
+            .ok_or_else(|| unsupported("missing entry"))?;
         let channels = if let ScalarProfile::Provider { payload, .. } = profile {
             let provider =
                 provider_wire::Provider::decode(payload, slots, module.failure_sites.len())
                     .ok_or_else(|| unsupported("invalid standalone provider metadata"))?;
+            if provider.result.words() != function.signature.results.len() {
+                return Err(unsupported(
+                    "provider result metadata does not match the verified ABI",
+                ));
+            }
             Some(
                 provider
                     .sites
@@ -156,10 +165,6 @@ impl Launcher {
             None
         };
         let provider = channels.is_some();
-        let function = module
-            .functions
-            .get(entry.0)
-            .ok_or_else(|| unsupported("missing entry"))?;
         let (params, result) = if let ScalarProfile::Provider { inputs, result, .. } = profile {
             (&function.signature.params[..inputs], result)
         } else {

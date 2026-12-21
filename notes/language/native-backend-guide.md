@@ -118,7 +118,7 @@ when running the resulting executable; the flags do not override package
 ceilings. For example, after staging the runtime above:
 
 ```sh
-"$TESSERA" build tests/fixtures/first-failure-order.tes --only bindings \
+"$TESSERA" build tests/fixtures/first-failure-order.tes --only fields \
   --backend llvm --native-effects --require-first-failure \
   --runtime-dir "$WORK/runtime" --runtime-requirement "$WORK/requirement.json" \
   --dependency-inventory -o "$WORK/ordered"
@@ -128,8 +128,8 @@ printf '9223372036854775807\n' | "$WORK/ordered" --stdout --json
 This prints `committed`, reports the first overflow with its source and call
 spans, and exits unsuccessfully. The later print does not run. The inventory
 lists the required host effects. The CLI conformance test also runs the
-fixture's `arguments` and `pipeline` entries; its multi-field `fields` result
-is outside the current standalone profile. See the
+fixture's `bindings`, `arguments`, and `pipeline` entries. Successful named
+primitive outputs are printed in source field order. See the
 [provider profile](../../runtime/native_cpu/launcher-v1.md#ordered-stdout-and-stderr)
 for other admitted operations and explicit refusals.
 

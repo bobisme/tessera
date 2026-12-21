@@ -3,7 +3,7 @@ use super::*;
 use crate::composite::scalars::host_value;
 use crate::modules::{Capability, EffectGrants, IoError, StreamProvider, stdio::WriteError};
 use crate::native_ssa::launcher::{
-    Launcher, append_count, append_text, json, provider_wire as wire,
+    Launcher, append_count, append_text, json, provider_wire as wire, tag,
 };
 use std::io;
 
@@ -45,22 +45,8 @@ impl OrderedPlan<'_> {
                 _ => {}
             }
         }
-        let (Layout::Leaf(slot), [output]) =
-            (&source.result_layout, source.output_kinds.as_slice())
-        else {
-            return Err(unsupported(
-                "entry",
-                "standalone effects require one result",
-            ));
-        };
-        let (output, returns_result) = match output {
-            Kind::Result(ok, err) if **err == Kind::IoError => (ok.as_ref(), true),
-            kind => (kind, false),
-        };
-        let unit = *output == Kind::Unit;
-        let result = plain_type(output).or_else(|| unit.then_some(Type::BOOL)).ok_or_else(|| {
-            unsupported("entry", "standalone effects require a primitive or Unit result, optionally wrapped in Result with IOError")
-        })?;
+        let mut payload = Vec::new();
+        let result = Output::encode(source, &mut payload)?;
         let mut params = source
             .inputs
             .iter()
@@ -77,7 +63,6 @@ impl OrderedPlan<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         let (admission, slots) = source.launcher_admission(linked)?;
         self.check_disclosure(false)?;
-        let mut payload = vec![u8::from(unit) | (u8::from(returns_result) << 1)];
         let allowed = with_stdio(wire::STDOUT | wire::STDERR, |bindings| {
             self.with_bindings(bindings, |bindings| {
                 source.check_flow(bindings, false)?;
@@ -93,9 +78,9 @@ impl OrderedPlan<'_> {
             append_diagnostic(&mut payload, failure.as_ref())?;
         }
         for error in ERRORS {
-            let failure = if returns_result {
+            let failure = if let Some(slot) = result.error_slot {
                 let mut values = vec![Scalar::Unit; slots];
-                values[*slot] =
+                values[slot] =
                     host_value(HostOp::TryPrint, Err(IoError::from(error).into()), |()| {
                         Scalar::Unit
                     })?;
@@ -153,12 +138,6 @@ impl OrderedPlan<'_> {
                 }
             }
             let signature = &module.functions[entry.0].signature;
-            let expected_results: Vec<_> = returns_result
-                .then_some(Type::I64)
-                .into_iter()
-                .chain((!unit).then_some(result))
-                .chain(returns_result.then_some(Type::I64))
-                .collect();
             params.push(Type::I64);
             params.extend(std::iter::repeat_n(
                 Type::TEXT,
@@ -166,7 +145,11 @@ impl OrderedPlan<'_> {
             ));
             if entry != FunctionId(0)
                 || signature.params != params
-                || signature.results != expected_results
+                || signature.results != result.words
+                || !verified.contracts()[&entry]
+                    .results
+                    .iter()
+                    .all(|&mode| mode == ResultMode::Scalar)
             {
                 return Err(unsupported(
                     "entry",
@@ -181,10 +164,83 @@ impl OrderedPlan<'_> {
                 slots,
                 &payload,
                 source.inputs.len(),
-                result,
+                result.header_type,
             )?;
             Ok(consume(module, launcher))
         })?
+    }
+}
+
+struct Output {
+    header_type: Type,
+    error_slot: Option<usize>,
+    words: Vec<Type>,
+}
+
+impl Output {
+    fn encode(source: &Plan, payload: &mut Vec<u8>) -> Result<Self, ExecutionFailure> {
+        let primitive = |kind: &Kind| {
+            if *kind == Kind::Unit {
+                Ok(None)
+            } else {
+                plain_type(kind).map(Some).ok_or_else(|| {
+                    unsupported(
+                        "entry",
+                        "standalone effects require unrefined primitive or Unit results",
+                    )
+                })
+            }
+        };
+        match (&source.result_layout, source.output_kinds.as_slice()) {
+            (Layout::Leaf(slot), [kind]) => {
+                let (kind, error_slot) = match kind {
+                    Kind::Result(ok, error) if **error == Kind::IoError => {
+                        (ok.as_ref(), Some(*slot))
+                    }
+                    kind => (kind, None),
+                };
+                let word = primitive(kind)?;
+                let returns_result = error_slot.is_some();
+                payload.push(u8::from(word.is_none()) | (u8::from(returns_result) << 1));
+                Ok(Self {
+                    header_type: word.unwrap_or(Type::BOOL),
+                    error_slot,
+                    words: returns_result
+                        .then_some(Type::I64)
+                        .into_iter()
+                        .chain(word)
+                        .chain(returns_result.then_some(Type::I64))
+                        .collect(),
+                })
+            }
+            (Layout::Record(fields), kinds)
+                if !fields.is_empty()
+                    && fields.len() == kinds.len()
+                    && fields.iter().all(|(_, layout)| layout.leaf().is_some()) =>
+            {
+                payload.push(wire::FIELD_LAYOUT);
+                append_count(payload, fields.len())?;
+                let mut words = Vec::new();
+                for ((name, _), kind) in fields.iter().zip(kinds) {
+                    append_text(payload, name)?;
+                    let word = primitive(kind)?;
+                    payload.push(match word {
+                        Some(ty) => tag(ty)? as u8,
+                        None => wire::UNIT_FIELD,
+                    });
+                    words.extend(word);
+                }
+                Ok(Self {
+                    header_type: Type::BOOL,
+                    error_slot: None,
+                    words,
+                })
+            }
+            _ => Err(unsupported(
+                "entry",
+                "standalone effects require a scalar result or a flat named record",
+            )),
+        }
     }
 }
 
