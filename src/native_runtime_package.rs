@@ -1,0 +1,306 @@
+//! Packaging contract for prebuilt CPU objects.
+//! A digest detects accidental corruption; it does not authenticate a package.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Component, Path},
+};
+
+const MANIFEST: &str = "runtime-manifest.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Identity {
+    pub target: String,
+    pub features: BTreeSet<String>,
+    pub abi: String,
+    pub toolchain: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spec {
+    pub identity: Identity,
+    /// Logical component name to object filename, already staged in the package.
+    pub components: BTreeMap<String, String>,
+    /// Per-component host requirements, checked against the consumer.
+    #[serde(default)]
+    pub component_requirements: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    pub component_dependencies: BTreeMap<String, BTreeSet<String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Requirement {
+    pub identity: Identity,
+    pub components: BTreeSet<String>,
+    #[serde(default)]
+    pub available_system_requirements: BTreeSet<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Object {
+    file: String,
+    bytes: u64,
+    sha256: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    schema: u32,
+    identity: Identity,
+    components: BTreeMap<String, Object>,
+    #[serde(default)]
+    component_requirements: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    component_dependencies: BTreeMap<String, BTreeSet<String>>,
+}
+
+fn label(value: &str, name: &str) -> Result<(), String> {
+    if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
+        return Err(format!("{name} must be a nonempty printable identity"));
+    }
+    Ok(())
+}
+
+fn identity(identity: &Identity) -> Result<(), String> {
+    label(&identity.target, "target")?;
+    label(&identity.abi, "ABI version")?;
+    label(&identity.toolchain, "toolchain identity")?;
+    if identity.target != "x86_64-unknown-linux-gnu" {
+        return Err(format!("unsupported runtime target {:?}", identity.target));
+    }
+    for feature in &identity.features {
+        label(feature, "feature")?;
+    }
+    Ok(())
+}
+
+fn object_file(root: &Path, name: &str) -> Result<(u64, String), String> {
+    let mut parts = Path::new(name).components();
+    if !matches!(parts.next(), Some(Component::Normal(_)))
+        || parts.next().is_some()
+        || !name.ends_with(".o")
+    {
+        return Err(format!(
+            "component file {name:?} must be a single .o filename"
+        ));
+    }
+    let path = root.join(name);
+    let metadata = fs::symlink_metadata(&path)
+        .map_err(|e| format!("component {name:?} missing or unreadable: {e}"))?;
+    if !metadata.file_type().is_file() {
+        return Err(format!(
+            "component {name:?} must be a regular file, not a symlink"
+        ));
+    }
+    let mut file = File::open(&path).map_err(|e| format!("component {name:?}: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut buf = [0u8; 16384];
+    let mut header = Vec::new();
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("component {name:?}: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        if header.len() < 20 {
+            let take = (20 - header.len()).min(n);
+            header.extend_from_slice(&buf[..take]);
+        }
+        size = size
+            .checked_add(n as u64)
+            .ok_or("component size overflow")?;
+        hasher.update(&buf[..n]);
+    }
+    if size == 0 {
+        return Err(format!("component {name:?} is empty"));
+    }
+    if header.len() < 20
+        || &header[..4] != b"\x7fELF"
+        || header[4] != 2
+        || header[5] != 1
+        || header[6] != 1
+        || u16::from_le_bytes([header[16], header[17]]) != 1
+        || u16::from_le_bytes([header[18], header[19]]) != 62
+    {
+        return Err(format!(
+            "component {name:?} is not a little-endian x86-64 ELF relocatable object"
+        ));
+    }
+    Ok((size, format!("{:x}", hasher.finalize())))
+}
+
+/// Create a manifest for staged objects; never overwrite an existing manifest.
+pub fn create(root: &Path, spec: Spec) -> Result<(), String> {
+    identity(&spec.identity)?;
+    if spec.components.is_empty() {
+        return Err("at least one runtime component is required".into());
+    }
+    for (name, requirements) in &spec.component_requirements {
+        if !spec.components.contains_key(name) {
+            return Err(format!("requirements name missing component {name:?}"));
+        }
+        for requirement in requirements {
+            label(requirement, "system requirement")?;
+        }
+    }
+    for (name, dependencies) in &spec.component_dependencies {
+        if !spec.components.contains_key(name) {
+            return Err(format!("dependencies name missing component {name:?}"));
+        }
+        for dependency in dependencies {
+            if name == dependency || !spec.components.contains_key(dependency) {
+                return Err(format!(
+                    "component {name:?} has invalid dependency {dependency:?}"
+                ));
+            }
+        }
+    }
+    let mut files = BTreeSet::new();
+    let mut components = BTreeMap::new();
+    for (name, file) in spec.components {
+        label(&name, "component name")?;
+        if !files.insert(file.clone()) {
+            return Err(format!("duplicate component file {file:?}"));
+        }
+        let (bytes, sha256) = object_file(root, &file)?;
+        components.insert(
+            name,
+            Object {
+                file,
+                bytes,
+                sha256,
+            },
+        );
+    }
+    let manifest = Manifest {
+        schema: 1,
+        identity: spec.identity,
+        components,
+        component_requirements: spec.component_requirements,
+        component_dependencies: spec.component_dependencies,
+    };
+    let content = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    let path = root.join(MANIFEST);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+    file.write_all(&content)
+        .and_then(|_| file.write_all(b"\n"))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// Check exact identity, required components, and all manifest object bytes.
+pub fn verify(root: &Path, expected: &Requirement) -> Result<(), String> {
+    identity(&expected.identity)?;
+    let path = root.join(MANIFEST);
+    let bytes = fs::read(&path).map_err(|e| {
+        format!(
+            "runtime manifest {} missing or unreadable: {e}",
+            path.display()
+        )
+    })?;
+    let manifest: Manifest = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("invalid runtime manifest {}: {e}", path.display()))?;
+    if manifest.schema != 1 {
+        return Err(format!(
+            "unsupported runtime manifest schema {}",
+            manifest.schema
+        ));
+    }
+    identity(&manifest.identity)?;
+    for (name, actual, want) in [
+        (
+            "target",
+            &manifest.identity.target,
+            &expected.identity.target,
+        ),
+        (
+            "ABI version",
+            &manifest.identity.abi,
+            &expected.identity.abi,
+        ),
+        (
+            "toolchain identity",
+            &manifest.identity.toolchain,
+            &expected.identity.toolchain,
+        ),
+    ] {
+        if actual != want {
+            return Err(format!(
+                "runtime {name} mismatch: package {actual:?}, required {want:?}"
+            ));
+        }
+    }
+    if manifest.identity.features != expected.identity.features {
+        return Err(format!(
+            "runtime features mismatch: package {:?}, required {:?}",
+            manifest.identity.features, expected.identity.features
+        ));
+    }
+    if manifest.components.is_empty() {
+        return Err("runtime manifest has no components".into());
+    }
+    for (name, requirements) in &manifest.component_requirements {
+        if !manifest.components.contains_key(name) {
+            return Err(format!("requirements name missing component {name:?}"));
+        }
+        for requirement in requirements {
+            label(requirement, "system requirement")?;
+            if !expected.available_system_requirements.contains(requirement) {
+                return Err(format!(
+                    "component {name:?} requires unavailable system requirement {requirement:?}"
+                ));
+            }
+        }
+    }
+    for (name, dependencies) in &manifest.component_dependencies {
+        if !manifest.components.contains_key(name) {
+            return Err(format!("dependencies name missing component {name:?}"));
+        }
+        for dependency in dependencies {
+            if name == dependency || !manifest.components.contains_key(dependency) {
+                return Err(format!(
+                    "component {name:?} has invalid dependency {dependency:?}"
+                ));
+            }
+            if expected.components.contains(name) && !expected.components.contains(dependency) {
+                return Err(format!(
+                    "component {name:?} requires selected component {dependency:?}"
+                ));
+            }
+        }
+    }
+    for name in &expected.components {
+        if !manifest.components.contains_key(name) {
+            return Err(format!("required runtime component {name:?} is missing"));
+        }
+    }
+    let mut files = BTreeSet::new();
+    for (name, object) in manifest.components {
+        label(&name, "component name")?;
+        if !files.insert(object.file.clone()) {
+            return Err(format!("duplicate component file {:?}", object.file));
+        }
+        let (bytes, sha256) = object_file(root, &object.file)?;
+        if bytes != object.bytes || sha256 != object.sha256 {
+            return Err(format!(
+                "runtime component {name:?} ({:?}) is corrupted: size or SHA-256 differs",
+                object.file
+            ));
+        }
+    }
+    Ok(())
+}

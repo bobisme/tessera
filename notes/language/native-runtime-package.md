@@ -1,0 +1,110 @@
+# Precompiled native CPU runtime distribution
+
+`runtime/native_cpu/package_core_v1.c` implements a small, reusable subset of
+the [ratified v1 CPU ABI](native-cpu-call-abi.md), not the complete runtime.
+It provides negotiation and canonical dense-array metadata admission. It
+supports `NC_BASE | NC_ARRAY` only; text, scalar admission, owner/blob services,
+callbacks, storage, Unicode services and CUDA are not included or advertised.
+Sol's separate owner implementation is not modified here.
+
+## Build once for a compiler distribution
+
+```sh
+cargo build --locked --no-default-features \
+  --example native-runtime-distribution --example native-runtime-package
+mkdir /path/to/fresh-runtime-package
+target/debug/examples/native-runtime-distribution \
+  /path/to/fresh-runtime-package runtime/native_cpu/package_core_v1.c \
+  > /path/to/requirement.json
+target/debug/examples/native-runtime-package verify \
+  /path/to/fresh-runtime-package /path/to/requirement.json
+```
+
+The distribution builder accepts an optional third argument naming the C
+compiler (default `cc`). It validates the compiler target, builds
+`cpu-core-v1.o` once with fixed freestanding, position-independent flags and
+creates `runtime-manifest.json`. It refuses an existing object or manifest.
+The builder prints a JSON consumer requirement. The manifest includes:
+
+- target `x86_64-unknown-linux-gnu`, ABI `tessera-native-cpu-v1.0`, exact
+  package features `array` and `base`;
+- `TESSERA_BUILD_ID` from the compiler build metadata plus a digest over that
+  ID, the C compiler and assembler executables and versions, runtime source,
+  compiler target and fixed flags;
+- component `cpu-core-v1`, size and SHA-256, and its
+  `x86_64-linux-gnu-sysv` system requirement.
+
+The consumer must supply an independently trusted expected identity and its
+available system requirements. A requirement copied blindly from an
+untrusted manifest is not a compatibility or authenticity check. All
+manifest-listed objects are checked, including those not requested. The
+validator checks the ELF magic, 64-bit class, little-endian encoding,
+relocatable type and x86-64 machine field, as well as file size and digest.
+This checks the ELF header, not every section, relocation or CPU instruction.
+The builder requires `nm` and rejects a core object with undefined symbols; a final executable still
+needs the application's own compiler/linker and platform libraries.
+
+Package features are an exact build identity, not the ABI request bitmask.
+Optional storage, Unicode and platform components must be distributed as
+separately described components with their own feature/dependency policy;
+they are absent from this initial core package. `component_requirements`
+maps each component to required system capabilities; `verify` fails if the
+consumer requirement does not list a capability. `component_dependencies`
+maps components to other packaged components; a consumer must explicitly
+select every dependency of every selected component. It does not probe the
+host or recursively resolve external library dependencies.
+
+The producer, manifest and installation directory are trusted and must stay
+immutable during validation and linking. Hashes detect accidental object
+corruption against that trusted manifest, not malicious manifest replacement.
+The current API does not provide signed packages, atomic publication or
+protection against concurrent replacement between validation and use.
+
+## C interfaces exported by `cpu-core-v1.o`
+
+```c
+uint32_t nc_negotiate_v1(const void *request, uint64_t accessible);
+uint32_t nc_validate_dense_v1(const void *request, uint64_t accessible,
+                              const void *array, uint32_t expected_kind,
+                              uint64_t *count_out);
+```
+
+`request` and `array` use the `NcRequest` and `NcArray` records in the
+ratified ABI. `expected_kind` is `NC_I64`, `NC_F32`, `NC_F64` or `NC_BOOL`.
+Both functions return zero on success or a v1 transport detail code.
+`nc_validate_dense_v1` negotiates first, requires the array feature, checks
+kind, rank, element limit, canonical strides, unused lanes, backing extent,
+address arithmetic, alignment and output overlap. It writes `count_out` only
+on success. It validates metadata, **not** the values of array elements,
+pointer provenance, accessibility or initialization. As with the ABI, the
+caller must provide real, stable, correctly aligned storage and synchronize
+access. A generated entry must still perform its own required admission,
+destination-overlap, payload-value and publication checks.
+
+The dense helper is a runtime service signature introduced here; it is not a
+new generated-entry calling convention. Its declaration should be integrated
+with the shared ABI header by the header owner. The object does not implement
+owned results or `nc_blob_*_v1`.
+
+## Tests and remaining integration
+
+```sh
+CUDA_VISIBLE_DEVICES= cargo test --locked --no-default-features --test native_runtime_package
+CUDA_VISIBLE_DEVICES= cargo test --locked --no-default-features --test native_runtime_package \
+  precompiled_v1_runtime_links_and_runs_in_clean_cpu_namespace -- --ignored
+```
+
+The release gate requires Linux x86-64 GNU, GCC, bubblewrap and unprivileged
+namespaces. It builds the real distribution object, validates it, and compiles,
+links and runs an independent C consumer inside a fresh filesystem and private
+network namespace. Runtime source and host home are absent; the host
+Rust/Cargo launcher is masked. The consumer exercises v1 negotiation, dense
+offsets, empty and rank-zero shapes, invalid strides and overlap. Production
+Rust remains unchanged and available as a behavioral reference.
+
+`bn-31il` owns application linker selection/integration and `bn-1xnl` owns
+launcher integration. The future compiler distribution should carry its own
+trusted expected requirement rather than accept a user-selected identity;
+`src/native_inventory.rs` should eventually report the selected objects and
+final ELF shared-library dependencies. These integrations are not needed to
+build or validate this standalone runtime distribution.
