@@ -4,6 +4,7 @@ use tessera::{
     modules::Linked,
     native_build::{self, Backend},
 };
+mod tasks;
 
 pub(super) struct Options {
     pub(super) backend: Option<Backend>,
@@ -11,6 +12,7 @@ pub(super) struct Options {
     fuse: bool,
     snapshots: bool,
     effects: bool,
+    tasks: bool,
     runtime_dir: Option<String>,
     runtime_requirement: Option<String>,
     dump_ssa: Option<String>,
@@ -29,6 +31,7 @@ impl Options {
                 .into());
             }
         };
+        let tasks = tasks::take(args, backend)?;
         let runtime_dir = super::build_option(args, "--runtime-dir")?;
         let runtime_requirement = super::build_option(args, "--runtime-requirement")?;
         let dump_ssa = super::build_option(args, "--dump-ssa")?;
@@ -82,6 +85,7 @@ impl Options {
             fuse: fuse == 1,
             snapshots: snapshots == 1,
             effects: effects == 1,
+            tasks,
         })
     }
 
@@ -115,7 +119,9 @@ impl Options {
             };
             path.canonicalize().ok()
         });
-        let build = if self.effects {
+        let build = if self.tasks {
+            native_build::build_tasks
+        } else if self.effects {
             native_build::build_effects
         } else if self.snapshots {
             native_build::build_snapshots
@@ -162,7 +168,13 @@ impl Options {
             "target_cpu": "x86-64-baseline",
             "profile": "production",
             "runtime_components": report.runtime_components,
-            "launcher": if self.effects { native_build::PROVIDER_COMPONENT } else { native_build::LAUNCHER_COMPONENT },
+            "launcher": if self.tasks {
+                native_build::TASK_LAUNCHER_COMPONENT
+            } else if self.effects {
+                native_build::PROVIDER_COMPONENT
+            } else {
+                native_build::LAUNCHER_COMPONENT
+            },
             "elf_interpreter": report.elf_interpreter,
             "system_libraries": report.system_libraries,
             "external_services": [],

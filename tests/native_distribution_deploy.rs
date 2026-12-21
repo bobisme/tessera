@@ -226,7 +226,13 @@ fn traced_profile(
 }
 
 fn inventory(binary: &Path, backend: &str, report: &Value) -> clean_cpu::Elf {
-    inventory_with_launcher(binary, backend, report, "native-launcher-v1")
+    inventory_with_launcher(
+        binary,
+        backend,
+        report,
+        "native-launcher-v1",
+        &["cpu-core-v1"],
+    )
 }
 
 fn inventory_with_launcher(
@@ -234,6 +240,7 @@ fn inventory_with_launcher(
     backend: &str,
     report: &Value,
     launcher: &str,
+    components: &[&str],
 ) -> clean_cpu::Elf {
     assert_eq!(report["version"], 1);
     assert_eq!(report["target"], "cpu");
@@ -242,7 +249,7 @@ fn inventory_with_launcher(
     assert_eq!(report["target_cpu"], "x86-64-baseline");
     assert_eq!(report["backend"], backend);
     assert_eq!(report["launcher"], launcher);
-    assert_eq!(report["runtime_components"], json!(["cpu-core-v1"]));
+    assert_eq!(report["runtime_components"], json!(components));
     assert_eq!(report["external_services"], json!([]));
     assert_eq!(report["storage"], json!([]));
     let actual = clean_cpu::inspect(binary).unwrap();
@@ -381,6 +388,16 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     )
     .unwrap();
     fs::write(
+        root.join("inputs/task-pair.tes"),
+        include_str!("fixtures/tasks/concurrent-pair.tes"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("inputs/task-cancel.tes"),
+        include_str!("fixtures/tasks/native-continuation-cancel.tes"),
+    )
+    .unwrap();
+    fs::write(
         root.join("inputs/provider.tes"),
         "use std.io (printOrFail as print, printError)\nmain(n) : Int → Int ←\n  _ ← print(\"before\")\n  r ← match printError(\"diagnostic\")\n    Ok(_) → quotient(4, n)\n    Err(_) → -1\n  _ ← print(\"after\")\n  r\n",
     ).unwrap();
@@ -431,6 +448,49 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     ok(&supported_interpreter);
 
     for backend in ["cranelift", "llvm"] {
+        for (fixture, rows) in [
+            (
+                "task-pair",
+                &[
+                    "[[4,-3,2]]",
+                    "[[7,9223372036854775807,-9223372036854775808]]",
+                ][..],
+            ),
+            ("task-cancel", &[""][..]),
+        ] {
+            let build = traced_profile(root, backend, fixture, "-opt-in", &["--native-tasks"]);
+            let report: Value = serde_json::from_slice(&build.stdout).unwrap();
+            let executable = root
+                .join("output")
+                .join(format!("{backend}-{fixture}-opt-in"));
+            let elf = inventory_with_launcher(
+                &executable,
+                backend,
+                &report,
+                "native-task-launcher-v1",
+                &["cpu-core-v1", "native-task-launcher-v1"],
+            );
+            for input in rows {
+                let reference = run(
+                    build_sandbox(root).args([
+                        "/compiler/tessera",
+                        "run",
+                        &format!("/inputs/{fixture}.tes"),
+                        "--json",
+                    ]),
+                    input.as_bytes(),
+                );
+                let actual = run(
+                    execution_sandbox(&executable, &elf).arg("--json"),
+                    input.as_bytes(),
+                );
+                assert_eq!(
+                    (actual.status.code(), actual.stdout, actual.stderr),
+                    (reference.status.code(), reference.stdout, reference.stderr),
+                    "{backend}/{fixture}: {input}",
+                );
+            }
+        }
         let flat = traced_build(root, backend, "flat", false);
         let report: Value = serde_json::from_slice(&flat.stdout).unwrap();
         let flat_executable = root.join("output").join(format!("{backend}-flat"));
@@ -768,7 +828,13 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
         let report: Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(report["host_effects"], json!(["io.stdout", "io.stderr"]));
         let executable = root.join("output").join(format!("{backend}-provider"));
-        let elf = inventory_with_launcher(&executable, backend, &report, "native-provider-v1");
+        let elf = inventory_with_launcher(
+            &executable,
+            backend,
+            &report,
+            "native-provider-v1",
+            &["cpu-core-v1"],
+        );
         for (input, grants, stdout) in [
             (
                 "2",

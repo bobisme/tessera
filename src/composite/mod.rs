@@ -20,6 +20,7 @@ mod extract;
 mod fusion;
 mod native;
 mod native_entry;
+pub(crate) use native_entry::TaskLauncher;
 pub use native::CpuArtifact;
 mod specialize;
 mod train;

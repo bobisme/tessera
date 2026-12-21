@@ -23,18 +23,21 @@ target/debug/examples/native-runtime-package verify \
 The distribution builder accepts an optional third argument naming the C
 compiler (default `cc`). It validates the compiler target, builds
 `cpu-core-v1.o` with fixed freestanding, position-independent flags, compiles
-the [scalar and array launcher](../../runtime/native_cpu/launcher-v1.md)
-into `launcher-v1.o`, and creates `runtime-manifest.json`. It refuses an
-existing object or manifest.
+the [native launchers](../../runtime/native_cpu/launcher-v1.md) into
+`launcher-v1.o`, `provider-launcher-v1.o` and `task-launcher-v1.o`, and creates
+`runtime-manifest.json`. It refuses an existing object or manifest.
 The builder prints a JSON consumer requirement. The manifest includes:
 
-- target `x86_64-unknown-linux-gnu`, ABI `tessera-native-cpu-v1.0`, exact
-  package features `array`, `base` and `scalar`;
+- target `x86_64-unknown-linux-gnu`, ABI `tessera-native-cpu-v1.0`, and exact
+  package features, including `ordered-stdio` and `task-continuations`;
 - `TESSERA_BUILD_ID` from the compiler build metadata plus a digest over that
   ID, the distribution tools, their versions, runtime and launcher sources,
   compiler target and fixed flags;
-- components `cpu-core-v1` and `native-launcher-v1`, their sizes and SHA-256
-  digests, and their `x86_64-linux-gnu-sysv` system requirement.
+- components `cpu-core-v1`, `native-launcher-v1`, `native-provider-v1` and
+  `native-task-launcher-v1`, their sizes and SHA-256 digests, and their
+  `x86_64-linux-gnu-sysv` system requirement. The printed requirement selects
+  the default components. The compiler selects the provider launcher for
+  `--native-effects` and the task launcher for `--native-tasks`.
 
 The consumer must supply an independently trusted expected identity and its
 available system requirements. A requirement copied blindly from an

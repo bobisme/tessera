@@ -11,10 +11,14 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
-use tessera::native_build::{LAUNCHER_COMPONENT as LAUNCHER, PROVIDER_COMPONENT as PROVIDER};
+use tessera::native_build::{
+    LAUNCHER_COMPONENT as LAUNCHER, PROVIDER_COMPONENT as PROVIDER, TASK_CONTINUATION_FEATURE,
+    TASK_LAUNCHER_COMPONENT as TASK_LAUNCHER,
+};
 
 const LAUNCHER_FILE: &str = "launcher-v1.o";
 const PROVIDER_FILE: &str = "provider-launcher-v1.o";
+const TASK_LAUNCHER_FILE: &str = "task-launcher-v1.o";
 const STRIP_FLAGS: &[&str] = &["--strip-debug"];
 
 fn executable(name: &str) -> Result<PathBuf, String> {
@@ -105,6 +109,14 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         source.with_file_name("launcher_wire.rs"),
         source.with_file_name("launcher_flat_wire.rs"),
         source.with_file_name("launcher_flat.rs"),
+        source.with_file_name("launcher_tasks.rs"),
+        source.with_file_name("launcher_task_wire.rs"),
+        source.with_file_name("task_plan_v1.rs"),
+        source.with_file_name("task_continuations_v1.rs"),
+        source.with_file_name("scheduler_v1.rs"),
+        runtime_dir.join("../../src/task/path.rs"),
+        runtime_dir.join("../../src/task/scope.rs"),
+        runtime_dir.join("../../src/task/fifo.rs"),
         source.with_file_name("sequence_i64_v1.rs"),
         source.with_file_name("table_i64_v1.rs"),
         runtime_dir.join("../../src/composite/scalars/table_storage.rs"),
@@ -148,6 +160,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         .chain(launcher_build::FLAGS)
         .chain(launcher_build::ROOTS)
         .chain(launcher_build::PROVIDER_ROOTS)
+        .chain(launcher_build::TASK_ROOTS)
         .chain(STRIP_FLAGS)
     {
         digest.update(flag.as_bytes());
@@ -163,6 +176,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             "snapshot".into(),
             tessera::native_build::FLAT_COLLECTION_FEATURE.into(),
             "ordered-stdio".into(),
+            TASK_CONTINUATION_FEATURE.into(),
         ]),
         abi: "tessera-native-cpu-v1.0".into(),
         toolchain: format!(
@@ -171,12 +185,14 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             digest.finalize()
         ),
     };
-    for name in [
+    let files = [
         "cpu-core-v1.o",
         LAUNCHER_FILE,
         PROVIDER_FILE,
+        TASK_LAUNCHER_FILE,
         "runtime-manifest.json",
-    ] {
+    ];
+    for name in files {
         match fs::symlink_metadata(root.join(name)) {
             Ok(_) => {
                 return Err(format!(
@@ -210,19 +226,24 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             String::from_utf8_lossy(&undefined.stderr)
         ));
     }
-    let launcher_object = stage.join(LAUNCHER_FILE);
     let (mut command, archive) =
         launcher_build::archive(runtime_dir, &stage.join("launcher-target"));
     checked(&mut command)?;
-    checked(
-        Command::new(&cc)
-            .arg("-r")
-            .args(launcher_build::ROOTS)
-            .arg("-o")
-            .arg(&launcher_object)
-            .arg(&archive),
-    )?;
-    checked(Command::new(&strip).args(STRIP_FLAGS).arg(&launcher_object))?;
+    for (file, roots) in [
+        (LAUNCHER_FILE, launcher_build::ROOTS),
+        (TASK_LAUNCHER_FILE, launcher_build::TASK_ROOTS),
+    ] {
+        let object = stage.join(file);
+        checked(
+            Command::new(&cc)
+                .arg("-r")
+                .args(roots)
+                .arg("-o")
+                .arg(&object)
+                .arg(&archive),
+        )?;
+        checked(Command::new(&strip).args(STRIP_FLAGS).arg(&object))?;
+    }
     let provider_object = stage.join(PROVIDER_FILE);
     let (mut command, archive) =
         launcher_build::archive_with_provider(runtime_dir, &stage.join("launcher-target"), true);
@@ -246,11 +267,13 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
                 ("cpu-core-v1".into(), "cpu-core-v1.o".into()),
                 (LAUNCHER.into(), LAUNCHER_FILE.into()),
                 (PROVIDER.into(), PROVIDER_FILE.into()),
+                (TASK_LAUNCHER.into(), TASK_LAUNCHER_FILE.into()),
             ]),
             component_requirements: BTreeMap::from([
                 ("cpu-core-v1".into(), system.clone()),
                 (LAUNCHER.into(), system.clone()),
                 (PROVIDER.into(), system.clone()),
+                (TASK_LAUNCHER.into(), system.clone()),
             ]),
             component_dependencies: BTreeMap::new(),
         },
@@ -263,12 +286,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         available_system_requirements: system,
     };
     package::verify(stage, &requirement)?;
-    for file in [
-        "cpu-core-v1.o",
-        LAUNCHER_FILE,
-        PROVIDER_FILE,
-        "runtime-manifest.json",
-    ] {
+    for file in files {
         fs::hard_link(stage.join(file), root.join(file))
             .map_err(|e| format!("publish {file}: {e}"))?;
     }

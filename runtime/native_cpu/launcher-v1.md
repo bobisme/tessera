@@ -54,6 +54,32 @@ The inventory reports `native-launcher-v1` for scalar and array/vector
 builds. Stage a fresh package with the matching CLI: the older
 `scalar-launcher-v1` package cannot run the new array metadata.
 
+### Opt in to effect-free tasks
+
+```sh
+target/debug/tessera build tests/fixtures/tasks/concurrent-pair.tes \
+  --backend cranelift --native-tasks --dependency-inventory \
+  --runtime-dir "$stage/runtime" --runtime-requirement "$stage/requirement.json" \
+  -o "$stage/tasks"
+printf '[[3, -2, 4]]\n' | "$stage/tasks"
+```
+
+Use `--backend llvm` with `clang-23` for the same profile. The runtime
+requirement must advertise `task-continuations`, and the verified inventory
+selects `native-task-launcher-v1` and `cpu-core-v1`. Application compilation
+emits machine kernels and a data/entry-table object; the task launcher and
+scheduler are prebuilt.
+
+The profile admits effect-free integer maps, an ordered pair with a total
+String-literal left arm and a supported group on the right, and closed
+integer scopes with supported spawn, yield, cancel and join actions. Group
+inputs are JSON argument arrays containing one `Seq Int`; closed scopes
+take no arguments. Checked child failures preserve the source location
+and logical task path. Without `--native-tasks`, the explicit machine
+backends still refuse task source. This flag cannot be combined with
+fusion, snapshots or native effects, and the task executable refuses
+execution-limit options.
+
 ### Compare ordered and fused builds
 
 After staging a matching runtime as above, build both variants of the same

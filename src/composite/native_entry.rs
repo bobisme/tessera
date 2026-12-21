@@ -9,6 +9,9 @@ use crate::native_ssa::launcher::explain::FusionBarrier;
 use crate::native_ssa::{self, FunctionId, Verified, storage::StorageVerified};
 use crate::{ExecutionFailure, FailureClass};
 
+mod tasks;
+pub(crate) use tasks::TaskLauncher;
+
 pub(crate) const TARGET: &str = "native-ssa";
 
 impl Program {

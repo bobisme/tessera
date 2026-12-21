@@ -13,7 +13,7 @@ pub(crate) mod provider_wire;
 #[path = "../../runtime/native_cpu/launcher_reuse.rs"]
 mod reuse;
 #[path = "../../runtime/native_cpu/launcher_wire.rs"]
-mod wire;
+pub(crate) mod wire;
 
 enum ScalarProfile<'a> {
     Primitive,
@@ -382,38 +382,42 @@ impl Launcher {
                 }
             }
         }
-        writeln!(
-            out,
-            concat!(
-                ".size tessera_launcher_entry_v1,.-tessera_launcher_entry_v1\n",
-                ".section .rodata\n.balign 8\n",
-                ".globl tessera_launcher_metadata_size_v1\n",
-                ".type tessera_launcher_metadata_size_v1,@object\n",
-                "tessera_launcher_metadata_size_v1:\n  .quad {}\n",
-                ".size tessera_launcher_metadata_size_v1,8\n",
-                ".globl tessera_launcher_metadata_v1\n",
-                ".type tessera_launcher_metadata_v1,@object\n",
-                "tessera_launcher_metadata_v1:",
-            ),
-            self.bytes.len()
-        )
-        .unwrap();
-        for chunk in self.bytes.chunks(24) {
-            out.push_str("  .byte ");
-            for (index, byte) in chunk.iter().enumerate() {
-                if index != 0 {
-                    out.push(',');
-                }
-                write!(out, "{byte}").unwrap();
-            }
-            out.push('\n');
-        }
-        out.push_str(concat!(
-            ".size tessera_launcher_metadata_v1,.-tessera_launcher_metadata_v1\n",
-            ".section .note.GNU-stack,\"\",@progbits\n",
-        ));
+        out.push_str(".size tessera_launcher_entry_v1,.-tessera_launcher_entry_v1\n");
+        metadata_assembly(&mut out, &self.bytes);
         out
     }
+}
+
+pub(crate) fn metadata_assembly(out: &mut String, bytes: &[u8]) {
+    writeln!(
+        out,
+        concat!(
+            ".section .rodata\n.balign 8\n",
+            ".globl tessera_launcher_metadata_size_v1\n",
+            ".type tessera_launcher_metadata_size_v1,@object\n",
+            "tessera_launcher_metadata_size_v1:\n  .quad {}\n",
+            ".size tessera_launcher_metadata_size_v1,8\n",
+            ".globl tessera_launcher_metadata_v1\n",
+            ".type tessera_launcher_metadata_v1,@object\n",
+            "tessera_launcher_metadata_v1:",
+        ),
+        bytes.len()
+    )
+    .unwrap();
+    for chunk in bytes.chunks(24) {
+        out.push_str("  .byte ");
+        for (index, byte) in chunk.iter().enumerate() {
+            if index != 0 {
+                out.push(',');
+            }
+            write!(out, "{byte}").unwrap();
+        }
+        out.push('\n');
+    }
+    out.push_str(concat!(
+        ".size tessera_launcher_metadata_v1,.-tessera_launcher_metadata_v1\n",
+        ".section .note.GNU-stack,\"\",@progbits\n",
+    ));
 }
 
 fn unsupported(message: &str) -> ExecutionFailure {

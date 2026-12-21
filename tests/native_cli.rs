@@ -9,6 +9,8 @@ mod flat;
 mod provider;
 #[path = "native_cli/snapshots.rs"]
 mod snapshots;
+#[path = "native_cli/tasks.rs"]
+mod tasks;
 
 use std::{
     collections::BTreeMap,
@@ -316,6 +318,7 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         let Some(path) = path else { continue };
         let destination = root.join(backend);
         flat::verify(root, backend, path, &build);
+        tasks::verify(root, backend, path, &build);
         provider::verify(root, backend, path, |source, dest| {
             build(backend, source, dest, path)
         });

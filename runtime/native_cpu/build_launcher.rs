@@ -19,6 +19,7 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_table_i64_equal_v1,-u,nc_table_i64_frequencies_v1",
 ];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &["-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1"];
+pub(crate) const TASK_ROOTS: &[&str] = &["-Wl,--gc-sections,-u,tessera_task_launcher_main_v1"];
 
 pub(crate) fn cargo() -> std::ffi::OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())

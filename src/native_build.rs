@@ -2,6 +2,7 @@
 
 use crate::{
     ExecutionFailure,
+    composite::TaskLauncher,
     modules::Linked,
     native_link::{self, CpuPolicy, LinkReport, LinkRequest, TARGET, runtime_package},
     native_ssa::{
@@ -26,6 +27,8 @@ const SYSV: &str = "x86_64-linux-gnu-sysv";
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 mod task_probe;
+mod tasks;
+pub use tasks::{TASK_CONTINUATION_FEATURE, TASK_LAUNCHER_COMPONENT, build_tasks};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -129,6 +132,12 @@ enum Mode {
     Fused,
     Snapshot,
     Provider,
+    Tasks,
+}
+
+enum BuildLauncher {
+    Stock(Launcher),
+    Tasks(TaskLauncher),
 }
 
 fn build_entry(
@@ -140,7 +149,7 @@ fn build_entry(
     backend.check()?;
     let mut timings = Timings::default();
     let start = Instant::now();
-    let emit = |module: Verified<'_>, launcher: Launcher, barriers: &[FusionBarrier]| {
+    let emit = |module: Verified<'_>, launcher: BuildLauncher, barriers: &[FusionBarrier]| {
         timings.lower_verify = start.elapsed();
         let stage = |name: &str, error: &dyn std::fmt::Display| {
             format!("{} backend {name}: {error}", backend.name())
@@ -148,37 +157,46 @@ fn build_entry(
         let start = Instant::now();
         let mut requirement =
             load_requirement(options.runtime_requirement).map_err(|e| stage("runtime", &e))?;
-        if launcher.uses_text() && !requirement.identity.features.contains("text") {
-            return Err(backend.unavailable("the packaged runtime does not advertise text"));
-        }
-        if launcher.uses_snapshots() && !requirement.identity.features.contains("snapshot") {
-            return Err(backend.unavailable("the packaged runtime does not advertise snapshots"));
-        }
-        if launcher.uses_flat()
-            && !requirement
-                .identity
-                .features
-                .contains(FLAT_COLLECTION_FEATURE)
-        {
-            return Err(
-                backend.unavailable("the packaged runtime does not advertise flat collections")
-            );
-        }
-        let launcher_component = if launcher.uses_provider() {
-            if !requirement.identity.features.contains("ordered-stdio") {
-                return Err(
-                    backend.unavailable("the packaged runtime does not advertise ordered stdio")
-                );
+        let mut launcher_objects = match &launcher {
+            BuildLauncher::Stock(launcher) => {
+                for (used, feature, message) in [
+                    (launcher.uses_text(), "text", "text"),
+                    (launcher.uses_snapshots(), "snapshot", "snapshots"),
+                    (
+                        launcher.uses_flat(),
+                        FLAT_COLLECTION_FEATURE,
+                        "flat collections",
+                    ),
+                ] {
+                    if used && !requirement.identity.features.contains(feature) {
+                        return Err(backend.unavailable(format!(
+                            "the packaged runtime does not advertise {message}"
+                        )));
+                    }
+                }
+                let launcher_component = if launcher.uses_provider() {
+                    if !requirement.identity.features.contains("ordered-stdio") {
+                        return Err(backend
+                            .unavailable("the packaged runtime does not advertise ordered stdio"));
+                    }
+                    PROVIDER_COMPONENT
+                } else {
+                    LAUNCHER_COMPONENT
+                };
+                requirement.components = BTreeSet::from([launcher_component.into()]);
+                let objects =
+                    runtime_package::verified_components(options.runtime_directory, &requirement)
+                        .map_err(|e| stage("runtime", &e))?;
+                requirement.components = BTreeSet::from([CORE.into()]);
+                objects
             }
-            PROVIDER_COMPONENT
-        } else {
-            LAUNCHER_COMPONENT
+            BuildLauncher::Tasks(_) => {
+                tasks::select(backend, options.runtime_directory, &mut requirement)?;
+                // The task main shim lives in metadata; the separately verified
+                // task runtime component contains only the fixed driver.
+                Vec::new()
+            }
         };
-        requirement.components = BTreeSet::from([launcher_component.into()]);
-        let mut launcher_objects =
-            runtime_package::verified_components(options.runtime_directory, &requirement)
-                .map_err(|e| stage("runtime", &e))?;
-        requirement.components = BTreeSet::from([CORE.into()]);
         timings.runtime_validate = start.elapsed();
 
         let start = Instant::now();
@@ -195,7 +213,9 @@ fn build_entry(
             }
             // Keep the project and any preexisting dumps intact.
             let mut dump = module.dump(options.source_root);
-            launcher.explain(module, mode == Mode::Fused, barriers, &mut dump)?;
+            if let BuildLauncher::Stock(launcher) = &launcher {
+                launcher.explain(module, mode == Mode::Fused, barriers, &mut dump)?;
+            }
             write_dump(path, &dump)?;
         }
 
@@ -213,16 +233,20 @@ fn build_entry(
             )
         };
         let kernel = scratch.join("kernel.o");
-        let admitted = if launcher.uses_provider() {
-            crate::composite::scalars::admitted_provider_imports(module)
-        } else if launcher.uses_snapshots() {
-            crate::native_ssa::snapshot::admitted(module)
-        } else if launcher.uses_flat() {
-            crate::native_ssa::launcher::flat::admitted(module)
-        } else if launcher.uses_text() {
-            crate::native_ssa::text::admitted(module)
-        } else {
-            Vec::new()
+        let admitted = match &launcher {
+            BuildLauncher::Stock(launcher) if launcher.uses_provider() => {
+                crate::composite::scalars::admitted_provider_imports(module)
+            }
+            BuildLauncher::Stock(launcher) if launcher.uses_snapshots() => {
+                crate::native_ssa::snapshot::admitted(module)
+            }
+            BuildLauncher::Stock(launcher) if launcher.uses_flat() => {
+                crate::native_ssa::launcher::flat::admitted(module)
+            }
+            BuildLauncher::Stock(launcher) if launcher.uses_text() => {
+                crate::native_ssa::text::admitted(module)
+            }
+            _ => Vec::new(),
         };
         let start = Instant::now();
         match clang {
@@ -252,7 +276,11 @@ fn build_entry(
         let start = Instant::now();
         let metadata = scratch.join("metadata.s");
         let metadata_object = scratch.join("metadata.o");
-        fs::write(&metadata, launcher.assembly()).map_err(|e| stage("stage metadata", &e))?;
+        let (assembly, host_effects) = match launcher {
+            BuildLauncher::Stock(launcher) => (launcher.assembly(), launcher.host_effects()),
+            BuildLauncher::Tasks(launcher) => (launcher.assembly(), Vec::new()),
+        };
+        fs::write(&metadata, assembly).map_err(|e| stage("stage metadata", &e))?;
         let cc = Path::new("cc");
         let result = Command::new(cc)
             .args(["-c", "-x", "assembler", "-o"])
@@ -283,17 +311,20 @@ fn build_entry(
             cc,
         })
         .map_err(|e| scratch_error("link", &e))?;
-        report.host_effects = launcher.host_effects();
+        report.host_effects = host_effects;
         timings.link_publish = start.elapsed();
         Ok((report, timings))
     };
     match mode {
-        Mode::Scalar => {
-            linked.with_native_ssa_launcher(|module, _, launcher| emit(module, launcher, &[]))?
-        }
-        Mode::Snapshot => {
-            linked.with_snapshot_launcher(|module, launcher| emit(module, launcher, &[]))?
-        }
+        Mode::Scalar => linked.with_native_ssa_launcher(|module, _, launcher| {
+            emit(module, BuildLauncher::Stock(launcher), &[])
+        })?,
+        Mode::Snapshot => linked.with_snapshot_launcher(|module, launcher| {
+            emit(module, BuildLauncher::Stock(launcher), &[])
+        })?,
+        Mode::Tasks => linked.with_task_launcher(|module, launcher| {
+            emit(module, BuildLauncher::Tasks(launcher), &[])
+        })?,
         Mode::Provider => {
             let ordered = linked.ordered_plan()?.ok_or_else(|| {
                 ExecutionFailure::unsupported_target(
@@ -302,11 +333,15 @@ fn build_entry(
                     "--native-effects requires an ordered host entry",
                 )
             })?;
-            ordered.with_standalone_provider(|module, launcher| emit(module, launcher, &[]))?
+            ordered.with_standalone_provider(|module, launcher| {
+                emit(module, BuildLauncher::Stock(launcher), &[])
+            })?
         }
-        Mode::Ordered | Mode::Fused => {
-            linked.with_native_launcher(mode == Mode::Fused, options.dump_ssa.is_some(), emit)?
-        }
+        Mode::Ordered | Mode::Fused => linked.with_native_launcher(
+            mode == Mode::Fused,
+            options.dump_ssa.is_some(),
+            |module, launcher, barriers| emit(module, BuildLauncher::Stock(launcher), barriers),
+        )?,
     }
 }
 
