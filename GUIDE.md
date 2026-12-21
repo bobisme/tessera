@@ -934,7 +934,7 @@ variance(xs) ←
 
 One scanner reads source for the parsers, the formatter and the editor. It follows the [lexical design](notes/language/foundations.md#reading-source). It reports an unterminated string or rune at its opening quote, an unknown escape, an underscore that does not separate digits and an invisible bidirectional control outside a literal. An unterminated quote stops at the end of its line, so the next definition still reads normally.
 
-[Neovim support](editors/nvim/README.md) highlights programs, contracts and comments.
+[Neovim support](editors/nvim/README.md) highlights programs, contracts and comments. For `bat` and Sublime Text, use [the Sublime syntax](editors/sublime/README.md).
 
 ### Unicode identifiers
 

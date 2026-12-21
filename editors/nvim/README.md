@@ -53,3 +53,5 @@ Without a plugin manager:
 ```lua
 vim.opt.runtimepath:prepend(vim.fn.expand("~/src/tessera/editors/nvim"))
 ```
+
+For `bat` and Sublime Text, see [editors/sublime](../sublime/README.md).

@@ -1,0 +1,192 @@
+%YAML 1.2
+---
+# Tessera syntax for Sublime Text and bat (and other syntect-based tools).
+# Follows the lexical design in notes/language/foundations.md and mirrors
+# editors/nvim/syntax/tessera.vim. Install for bat: see editors/sublime/README.md.
+name: Tessera
+file_extensions:
+  - tes
+scope: source.tessera
+
+variables:
+  # Names use any Unicode letter, digits and `_`, but not `²`.
+  ident: '[\p{L}_][\p{L}\p{N}_&&[^²]]*'
+  escape: '\\(?:[\\"''nrt]|u\{\h{1,6}\})'
+
+contexts:
+  main:
+    - include: comments
+    - include: literals
+    - include: declarations
+    - include: contracts
+    - include: fields
+    - include: keywords
+    - include: types
+    - include: builtins
+    - include: operators
+    - include: names
+
+  comments:
+    # `##` in column one documents the next declaration.
+    - match: '^##.*$'
+      scope: comment.block.documentation.tessera
+    - match: '#.*$'
+      scope: comment.line.number-sign.tessera
+      push:
+        - match: '\b(TODO|FIXME|XXX|NOTE)\b'
+          scope: keyword.other.todo.tessera
+        - match: '$'
+          pop: true
+
+  literals:
+    # A `"""` block: opener and closer on their own lines. `#` inside is text.
+    - match: '"""\s*$'
+      scope: punctuation.definition.string.begin.tessera
+      push:
+        - meta_scope: string.quoted.triple.tessera
+        - match: '^\s*"""'
+          scope: punctuation.definition.string.end.tessera
+          pop: true
+        - include: escapes
+    # f"…{expr}…"
+    - match: '\bf"'
+      scope: punctuation.definition.string.begin.tessera
+      push:
+        - meta_scope: string.quoted.double.interpolated.tessera
+        - match: '"|$'
+          scope: punctuation.definition.string.end.tessera
+          pop: true
+        - match: '\{\{|\}\}'
+          scope: constant.character.escape.tessera
+        - match: '\{'
+          scope: punctuation.section.interpolation.begin.tessera
+          push:
+            - clear_scopes: 1
+            - meta_scope: meta.interpolation.tessera
+            - match: '\}'
+              scope: punctuation.section.interpolation.end.tessera
+              pop: true
+            - include: literals
+            - include: keywords
+            - include: types
+            - include: builtins
+            - include: operators
+            - include: names
+        - include: escapes
+    - match: '"'
+      scope: punctuation.definition.string.begin.tessera
+      push:
+        - meta_scope: string.quoted.double.tessera
+        - match: '"|$'
+          scope: punctuation.definition.string.end.tessera
+          pop: true
+        - include: escapes
+    - match: '''(?:[^\\'']|{{escape}})'''
+      scope: string.quoted.single.rune.tessera
+    # 0x2a, 1_000, 0.5, 1.5e-3
+    - match: '\b0[xX]\h+(?:_\h+)*\b'
+      scope: constant.numeric.integer.hexadecimal.tessera
+    - match: '\b\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?(?:[eE][+-]?\d+(?:_\d+)*)?\b'
+      scope: constant.numeric.tessera
+    - match: '\b(?:true|false)\b'
+      scope: constant.language.boolean.tessera
+
+  escapes:
+    - match: '{{escape}}'
+      scope: constant.character.escape.tessera
+    - match: '\\.'
+      scope: invalid.illegal.escape.tessera
+
+  declarations:
+    # `pub name(…)`, `name(…) ←`, `name ←`, or a hanging header `pub name(xs)`.
+    - match: '^(?:(pub)\s+)?({{ident}})(?=\s*(?:\(|:|←|$))'
+      captures:
+        1: storage.modifier.tessera
+        2: entity.name.function.tessera
+    # `name ← …` at the start of an indented body line.
+    - match: '^\s+({{ident}})(?=\s*←)'
+      captures:
+        1: variable.other.tessera
+    # `← ?`: a hole the synthesizer can fill.
+    - match: '(?<=←)\s*(\?)(?=\s*(?:#.*)?$)'
+      captures:
+        1: keyword.control.hole.tessera
+
+  contracts:
+    - match: '^\s*(requires|ensures)\b'
+      captures:
+        1: keyword.other.contract.tessera
+    - match: '\b(?:input|result)\b'
+      scope: variable.language.tessera
+
+  fields:
+    # Record field keys `⟨name: …` and `∥ name: …`, not signatures `f : T`.
+    - match: '({{ident}})(?=:(?!:))'
+      captures:
+        1: entity.other.attribute-name.tessera
+
+  keywords:
+    - match: '\b(?:use|as)\b'
+      scope: keyword.control.import.tessera
+    - match: '\b(?:pub)\b'
+      scope: storage.modifier.tessera
+    - match: '\b(?:type)\b'
+      scope: storage.type.tessera
+    - match: '\b(?:spec|effects|test|property)\b'
+      scope: keyword.other.tessera
+    - match: '\b(?:if|then|else|match|for|in)\b'
+      scope: keyword.control.tessera
+    - match: '\b(?:and|or|not)\b'
+      scope: keyword.operator.word.tessera
+    - match: '\b(?:assert|expectFailure)\b'
+      scope: keyword.other.assert.tessera
+    - match: '\b(?:self|super|package|std)\b'
+      scope: variable.namespace.tessera
+    - match: '\b_\b'
+      scope: variable.language.wildcard.tessera
+
+  types:
+    - match: '\b(?:Some|None|Ok|Err|Continue|Stop)\b'
+      scope: constant.language.tessera
+    - match: '\b(?:Vec|Matrix|Array|Seq|Map|Set|Int|Real|F32|F64|UInt8|Byte|Bool|Unit|Rune|String|Bytes|Option|Result|Stream|Key|Path|Instant|Timestamp|Duration|Secret)\b'
+      scope: support.type.tessera
+    - match: '\b\p{Lu}[\p{L}\p{N}_]*'
+      scope: entity.name.type.tessera
+
+  builtins:
+    - match: '\b(?:einsum|reshape)(?=\[)'
+      scope: support.function.tessera
+      push:
+        - match: '\['
+          scope: punctuation.section.brackets.begin.tessera
+          set:
+            - meta_scope: string.unquoted.subscripts.tessera
+            - match: '\]'
+              scope: punctuation.section.brackets.end.tessera
+              pop: true
+    - match: '\b(?:sum|product|length|reverse|positive|sort|frequencies|take|keysByCount|selectRank|lagDiff|windowSum|rowSum|scanSum|abs|sign|exp|sqrt|softmax|layerNorm|causalSoftmax|crossEntropy|embedding|transpose|swapAxes|sumAxis|flatten|grad|attention|getOr|pair|some|none|count|map|fold|scan|tryFold|foldWhile|iterate|where|equalEach|mapErr)\b'
+      scope: support.function.tessera
+    - match: '\b(?:asc|desc|upper|lower)\b'
+      scope: constant.language.tessera
+
+  operators:
+    - match: '←'
+      scope: keyword.operator.assignment.tessera
+    - match: '→'
+      scope: keyword.operator.pipe.tessera
+    - match: '↦|⇒'
+      scope: keyword.operator.arrow.tessera
+    - match: '∑'
+      scope: keyword.operator.reduction.tessera
+    - match: '[∏↑⍖⍏⊕⧻]'
+      scope: keyword.operator.glyph.tessera
+    - match: '[⟨⟩∥]'
+      scope: punctuation.section.record.tessera
+    - match: '(?<=[\p{L}\p{N}_)\]])\?'
+      scope: keyword.operator.propagate.tessera
+    - match: '\.\.|[×÷*/@+=≠²≥≤∈<>|-]'
+      scope: keyword.operator.tessera
+
+  names:
+    - match: '{{ident}}'
+      scope: variable.other.tessera
