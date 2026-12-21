@@ -283,6 +283,8 @@ fn evaluate(
     let index = |id| usize::try_from(integer(get(id))).ok();
     Ok(match op {
         Op::Const(value) => Results::One((*value).into()),
+        // Opaque UTF-8 cannot be loaded or measured by a core instruction.
+        Op::EmptyText => Results::One(Value::Buffer(usize::MAX)),
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
         Op::I64ToF64(value) => {
             Results::One(Constant::F64((integer(get(*value)) as f64).to_bits()).into())

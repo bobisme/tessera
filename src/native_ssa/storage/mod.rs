@@ -20,6 +20,8 @@ pub(crate) enum Param {
     Read,
     /// Synchronous, nonescaping loan of exclusive private staging.
     Write,
+    /// Transfer one full owner to a defined callee, including on failure.
+    Take(Owner),
     /// Infallible destruction of a full owner. Only an approved external helper.
     Release(Owner),
 }
@@ -35,6 +37,11 @@ pub(crate) enum ResultMode {
     Allocate {
         owner: Owner,
         length: Option<u32>,
+    },
+    /// Private publication result, not callable from SSA: a true Boolean at
+    /// `present` transfers one unique text owner; false requires EmptyText.
+    OptionalText {
+        present: usize,
     },
 }
 
@@ -226,6 +233,18 @@ fn check_contract(
             Param::Release(_) if !external || !signature.effects.contains(&Effect::Host) => {
                 return Err(invalid("release requires an approved external host helper"));
             }
+            Param::Take(owner)
+                if external
+                    || owner == Owner::Scratch
+                    || !signature.effects.contains(&Effect::Host) =>
+            {
+                return Err(invalid(
+                    "owner transfer requires a defined host-effect function",
+                ));
+            }
+            Param::Write if *ty == Type::TEXT => {
+                return Err(invalid("UTF-8 handles are immutable"));
+            }
             Param::Write if !signature.effects.contains(&Effect::WriteMemory) => {
                 return Err(invalid("write loan requires the write-memory effect"));
             }
@@ -257,6 +276,17 @@ fn check_contract(
                 }
                 if length.is_some_and(|n| n as usize > crate::array_view::LIMIT) {
                     return Err(invalid("allocation exceeds the CPU element limit"));
+                }
+            }
+            ResultMode::OptionalText { present } => {
+                if external
+                    || *ty != Type::TEXT
+                    || signature.results.get(present) != Some(&Type::BOOL)
+                    || !signature.effects.contains(&Effect::Host)
+                {
+                    return Err(invalid(
+                        "optional text publication requires a Boolean presence result",
+                    ));
                 }
             }
             _ => {}

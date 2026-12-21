@@ -1,0 +1,332 @@
+//! Private SSA layouts for fixed, by-value aggregates. Tagged layouts reserve
+//! typed lanes for each alternative; inactive lanes contain inert padding.
+use super::scalar_type;
+use crate::composite::scalars::{Kind, LinkedTypes, Nominal, patterns::SumCase};
+use crate::native_ssa::{
+    BlockId, Compare, Constant, Error, Metadata, Op, Type, ValueId,
+    builder::Builder,
+    storage::{Owner, Param},
+};
+use crate::products::Layout;
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+pub(super) fn result_types(results: &Layout<(usize, Shape)>) -> Vec<Type> {
+    let mut types = Vec::new();
+    let _: Result<_, std::convert::Infallible> = results.try_map(&mut |(_, shape)| {
+        shape.append_types(&mut types);
+        Ok(())
+    });
+    types
+}
+
+pub(super) fn owned_parameters(
+    shapes: &[Shape],
+    cases: &[(usize, usize)],
+) -> Result<Vec<Param>, &'static str> {
+    let mut tags: BTreeMap<_, _> = cases.iter().copied().collect();
+    if tags.len() != cases.len() {
+        return Err("duplicate owned aggregate input tag");
+    }
+    let mut params: Vec<_> = shapes
+        .iter()
+        .flat_map(Shape::types)
+        .map(|ty| {
+            if ty == Type::TEXT {
+                Param::Read
+            } else {
+                Param::Scalar
+            }
+        })
+        .collect();
+    let mut offset = 0;
+    for shape in shapes {
+        shape.take_active(offset, &mut tags, &mut params)?;
+        offset += shape.width();
+    }
+    if !tags.is_empty() {
+        return Err("unused owned aggregate input tag");
+    }
+    Ok(params)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Case {
+    Sum(SumCase),
+    Named(Nominal, String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Shape {
+    Empty,
+    Leaf(Type),
+    Product(Vec<Self>),
+    Tagged(Vec<(Case, Self)>),
+}
+
+impl Shape {
+    pub(super) fn of(kind: &Kind, types: &LinkedTypes) -> Result<Self, &'static str> {
+        let shape = Self::for_kind(kind, types, 0, &Cell::new(512))?;
+        if shape.width() > 256 {
+            return Err("aggregate layout exceeds 256 SSA values");
+        }
+        Ok(shape)
+    }
+
+    fn for_kind(
+        kind: &Kind,
+        types: &LinkedTypes,
+        depth: usize,
+        budget: &Cell<usize>,
+    ) -> Result<Self, &'static str> {
+        if depth == 32 {
+            return Err("recursive or deeply nested aggregate layout");
+        }
+        let remaining = budget
+            .get()
+            .checked_sub(1)
+            .ok_or("aggregate layout is too complex")?;
+        budget.set(remaining);
+        let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget);
+        let nominal = |ids: &[Nominal]| {
+            let mut cases = Vec::new();
+            for id in ids {
+                if id.opaque || id.secret {
+                    return Err("opaque variants are outside the native aggregate subset");
+                }
+                for ctor in types.cases.get(id).ok_or("missing linked variant layout")? {
+                    let fields = ctor
+                        .payload_kinds(kind, &types.names)
+                        .map_err(|_| "cannot specialize linked variant payload")?;
+                    cases.push((
+                        Case::Named(id.clone(), ctor.case.clone()),
+                        Self::Product(fields.iter().map(child).collect::<Result<_, _>>()?),
+                    ));
+                    if cases.len() > 256 {
+                        return Err("aggregate layout has too many alternatives");
+                    }
+                }
+            }
+            Ok(Self::Tagged(cases))
+        };
+        Ok(match kind {
+            Kind::Unit | Kind::Bottom => Self::Empty,
+            Kind::String => Self::Leaf(Type::TEXT),
+            Kind::Tuple(fields) => {
+                Self::Product(fields.iter().map(child).collect::<Result<_, _>>()?)
+            }
+            Kind::Record(fields) => Self::Product(
+                fields
+                    .iter()
+                    .map(|(_, kind)| child(kind))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Kind::Option(element) => Self::Tagged(vec![
+                (Case::Sum(SumCase::None), Self::Empty),
+                (Case::Sum(SumCase::Some), child(element)?),
+            ]),
+            Kind::Result(ok, error) => Self::Tagged(vec![
+                (Case::Sum(SumCase::Ok), child(ok)?),
+                (Case::Sum(SumCase::Err), child(error)?),
+            ]),
+            Kind::Nominal(id) | Kind::Applied(id, _) => nominal(std::slice::from_ref(id))?,
+            Kind::ErrorSet(ids) => nominal(ids)?,
+            _ => Self::Leaf(scalar_type(kind).ok_or("unsupported native aggregate leaf")?),
+        })
+    }
+
+    pub(super) fn width(&self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Leaf(_) => 1,
+            Self::Product(fields) => fields.iter().map(Self::width).sum(),
+            Self::Tagged(cases) => 1 + cases.iter().map(|(_, s)| s.width()).sum::<usize>(),
+        }
+    }
+
+    pub(super) fn has_tagged_text(&self) -> bool {
+        match self {
+            Self::Tagged(_) => self.types().contains(&Type::TEXT),
+            Self::Product(fields) => fields.iter().any(Self::has_tagged_text),
+            _ => false,
+        }
+    }
+
+    fn take_active(
+        &self,
+        offset: usize,
+        tags: &mut BTreeMap<usize, usize>,
+        params: &mut [Param],
+    ) -> Result<(), &'static str> {
+        match self {
+            Self::Leaf(Type::TEXT) => params[offset] = Param::Take(Owner::Unique),
+            Self::Product(fields) => {
+                let mut offset = offset;
+                for field in fields {
+                    field.take_active(offset, tags, params)?;
+                    offset += field.width();
+                }
+            }
+            Self::Tagged(cases) if self.has_tagged_text() => {
+                let tag = tags
+                    .remove(&offset)
+                    .ok_or("missing owned aggregate input tag")?;
+                let (_, payload, range) = alternatives(cases)
+                    .nth(tag)
+                    .ok_or("invalid owned aggregate input tag")?;
+                payload.take_active(offset + range.start, tags, params)?;
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+
+    pub(super) fn types(&self) -> Vec<Type> {
+        let mut types = Vec::with_capacity(self.width());
+        self.append_types(&mut types);
+        types
+    }
+
+    fn append_types(&self, types: &mut Vec<Type>) {
+        match self {
+            Self::Empty => (),
+            Self::Leaf(ty) => types.push(*ty),
+            Self::Product(fields) => fields.iter().for_each(|field| field.append_types(types)),
+            Self::Tagged(cases) => {
+                types.push(Type::I64);
+                cases
+                    .iter()
+                    .for_each(|(_, payload)| payload.append_types(types));
+            }
+        }
+    }
+
+    pub(super) fn field(&self, index: usize) -> (&Self, Range<usize>) {
+        let Self::Product(fields) = self else {
+            unreachable!("typed aggregate field")
+        };
+        let start = fields[..index].iter().map(Self::width).sum::<usize>();
+        let field = &fields[index];
+        (field, start..start + field.width())
+    }
+
+    pub(super) fn alternative(&self, key: &Case) -> (usize, &Self, Range<usize>) {
+        let Self::Tagged(cases) = self else {
+            unreachable!("typed tagged value")
+        };
+        alternatives(cases)
+            .enumerate()
+            .find_map(|(tag, (case, payload, range))| {
+                (case == key).then_some((tag, payload, range))
+            })
+            .expect("typed alternative has a layout")
+    }
+}
+
+fn alternatives(cases: &[(Case, Shape)]) -> impl Iterator<Item = (&Case, &Shape, Range<usize>)> {
+    cases.iter().scan(1, |start, (key, payload)| {
+        let end = *start + payload.width();
+        let range = *start..end;
+        *start = end;
+        Some((key, payload, range))
+    })
+}
+
+pub(super) struct Emit<'a, 'b> {
+    pub(super) builder: &'a mut Builder<'b>,
+    pub(super) block: BlockId,
+    pub(super) metadata: &'a Metadata,
+}
+
+impl Emit<'_, '_> {
+    pub(super) fn one(&mut self, op: Op) -> Result<ValueId, Error> {
+        Ok(self.builder.emit(self.block, op, self.metadata.clone())?[0])
+    }
+
+    pub(super) fn tag_test(&mut self, tag: ValueId, case: usize) -> Result<ValueId, Error> {
+        let expected = self.one(Op::Const(Constant::I64(case as i64)))?;
+        self.one(Op::Compare(Compare::Eq, tag, expected))
+    }
+
+    pub(super) fn tagged(
+        &mut self,
+        shape: &Shape,
+        key: &Case,
+        payload: Vec<ValueId>,
+    ) -> Result<Vec<ValueId>, Error> {
+        let (tag, _, range) = shape.alternative(key);
+        let types = shape.types();
+        let mut values = vec![self.one(Op::Const(Constant::I64(tag as i64)))?];
+        values.extend(self.padding(&types[1..range.start])?);
+        values.extend(payload);
+        values.extend(self.padding(&types[range.end..])?);
+        Ok(values)
+    }
+
+    fn padding(&mut self, types: &[Type]) -> Result<Vec<ValueId>, Error> {
+        types
+            .iter()
+            .map(|ty| {
+                let zero = match *ty {
+                    Type::TEXT => return self.one(Op::EmptyText),
+                    Type::Scalar(crate::native_ssa::Scalar::I64) => Constant::I64(0),
+                    Type::Scalar(crate::native_ssa::Scalar::F32) => Constant::F32(0),
+                    Type::Scalar(crate::native_ssa::Scalar::F64) => Constant::F64(0),
+                    Type::Scalar(crate::native_ssa::Scalar::Bool) => Constant::Bool(false),
+                    Type::Buffer(_) | Type::Scalar(crate::native_ssa::Scalar::Utf8) => {
+                        unreachable!("an owned lane cannot be padding")
+                    }
+                };
+                self.one(Op::Const(zero))
+            })
+            .collect()
+    }
+
+    /// Widen a statically checked value (e.g. None or Err) to its join layout.
+    /// Only scalar padding and tags are computed; no payload is dereferenced.
+    pub(super) fn widen(
+        &mut self,
+        source: &Shape,
+        dest: &Shape,
+        values: &[ValueId],
+    ) -> Result<Vec<ValueId>, Error> {
+        if source == dest {
+            return Ok(values.to_vec());
+        }
+        match (source, dest) {
+            (Shape::Empty, _) => self.padding(&dest.types()),
+            (Shape::Product(fields), Shape::Product(targets)) => {
+                let mut result = Vec::with_capacity(dest.width());
+                for (index, target) in targets.iter().enumerate() {
+                    let (_, range) = source.field(index);
+                    result.extend(self.widen(&fields[index], target, &values[range])?);
+                }
+                Ok(result)
+            }
+            (Shape::Tagged(from), Shape::Tagged(to)) => {
+                let mut tag = values[0];
+                for (old, (case, _)) in from.iter().enumerate() {
+                    let (new, _, _) = dest.alternative(case);
+                    if new != old {
+                        let matched = self.tag_test(values[0], old)?;
+                        let new = self.one(Op::Const(Constant::I64(new as i64)))?;
+                        tag = self.one(Op::Select(matched, new, tag))?;
+                    }
+                }
+                let mut result = vec![tag];
+                for (case, target) in to {
+                    if let Some((_, field, range)) =
+                        alternatives(from).find(|(key, _, _)| key == &case)
+                    {
+                        result.extend(self.widen(field, target, &values[range])?);
+                    } else {
+                        result.extend(self.padding(&target.types())?);
+                    }
+                }
+                Ok(result)
+            }
+            _ => unreachable!("widening is checked against typed slots"),
+        }
+    }
+}

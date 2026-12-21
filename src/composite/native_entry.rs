@@ -98,6 +98,51 @@ impl Linked {
         Ok(consume(verified, entry, adapter.failures()))
     }
 
+    /// Private aggregate entry: the caller supplies already-admitted tags
+    /// and scalar words in the typed layout order.
+    #[allow(dead_code)]
+    pub(crate) fn with_native_aggregates<T>(
+        &self,
+        consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        self.with_aggregate_inputs(None, consume)
+    }
+
+    /// Transfer the active text owners of a typed aggregate input. Case pairs
+    /// identify the flattened SSA tag lane and the admitted discriminant.
+    #[allow(dead_code)]
+    pub(crate) fn with_native_owned_aggregates<T>(
+        &self,
+        cases: &[(usize, usize)],
+        consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        self.with_aggregate_inputs(Some(cases), consume)
+    }
+
+    fn with_aggregate_inputs<T>(
+        &self,
+        owned_cases: Option<&[(usize, usize)]>,
+        consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        let program = self.native_ssa_program()?;
+        let plan = program.scalars.as_ref().ok_or_else(|| {
+            unsupported("entry", "aggregate lowering requires a typed scalar plan")
+        })?;
+        let (module, entry, contracts) = plan.lower_native_aggregates(self, owned_cases)?;
+        let verified = module
+            .verify()
+            .map_err(invalid_ssa)?
+            .verify_storage(&contracts)
+            .map_err(|error| {
+                ExecutionFailure::new(
+                    FailureClass::Diagnostic,
+                    "native SSA storage",
+                    error.to_string(),
+                )
+            })?;
+        Ok(consume(verified, entry))
+    }
+
     /// Consume the verified body together with its standalone launcher metadata.
     /// The backend selects and links a precompiled launcher separately.
     #[allow(dead_code)] // The machine backend selector is not wired up yet.

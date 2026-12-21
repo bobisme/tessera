@@ -1,9 +1,12 @@
 use super::*;
+use crate::native_ssa::Terminator;
 use crate::{
     modules::Project,
     native_ssa::{self, llvm, storage::StorageProblem},
 };
 use std::{fmt::Write, fs, path::Path, process::Command};
+
+mod aggregates;
 
 fn run(command: &mut Command) {
     let output = command.output().unwrap();
@@ -121,52 +124,7 @@ fn compare(source: &str, cases: &[serde_json::Value], check_text_output: bool) {
             assert_eq!(runtime::accounting::release_calls(), releases+1); }}").unwrap();
     }
     fixture.push_str("}\n");
-    fs::write(root.join("fixture.rs"), fixture).unwrap();
-    let object = root.join("kernel.o");
-    let execute = || {
-        run(Command::new("rustc").current_dir(root).args([
-            "--edition=2024",
-            "--cfg",
-            "test",
-            "-C",
-            "panic=abort",
-            "-C",
-            "link-arg=kernel.o",
-            "fixture.rs",
-            "-o",
-            "fixture",
-        ]));
-        run(&mut Command::new(root.join("fixture")));
-    };
-    #[cfg(feature = "native-cranelift")]
-    {
-        assert!(native_ssa::clif::emit(verified, &[]).is_err());
-        fs::write(
-            &object,
-            native_ssa::clif::emit(verified, &admitted).unwrap(),
-        )
-        .unwrap();
-        execute();
-    }
-    let clang = match llvm::toolchain::Clang::discover() {
-        Ok(clang) => clang,
-        Err(llvm::toolchain::Error::Launch { source, .. })
-            if source.kind() == std::io::ErrorKind::NotFound =>
-        {
-            eprintln!("skipping LLVM UTF-8 objects: clang-23 is unavailable");
-            return;
-        }
-        Err(error) => panic!("{error}"),
-    };
-    let ir = root.join("kernel.ll");
-    fs::write(&ir, llvm::emit(verified, &admitted).unwrap()).unwrap();
-    for level in [
-        llvm::toolchain::Optimization::O0,
-        llvm::toolchain::Optimization::O3,
-    ] {
-        clang.compile_object(&ir, &object, level).unwrap();
-        execute();
-    }
+    run_fixture(root, verified, &admitted, fixture);
 
     if check_text_output {
         let mut no_copy = module;
@@ -190,6 +148,56 @@ fn compare(source: &str, cases: &[serde_json::Value], check_text_output: bool) {
                 .kind,
             StorageProblem::EscapingView(_)
         ));
+    }
+}
+
+fn run_fixture(
+    root: &Path,
+    verified: crate::native_ssa::Verified<'_>,
+    admitted: &[(&str, &Signature)],
+    fixture: String,
+) {
+    fs::write(root.join("fixture.rs"), fixture).unwrap();
+    let object = root.join("kernel.o");
+    let execute = || {
+        run(Command::new("rustc").current_dir(root).args([
+            "--edition=2024",
+            "--cfg",
+            "test",
+            "-C",
+            "panic=abort",
+            "-C",
+            "link-arg=kernel.o",
+            "fixture.rs",
+            "-o",
+            "fixture",
+        ]));
+        run(&mut Command::new(root.join("fixture")));
+    };
+    #[cfg(feature = "native-cranelift")]
+    {
+        assert!(native_ssa::clif::emit(verified, &[]).is_err());
+        fs::write(&object, native_ssa::clif::emit(verified, admitted).unwrap()).unwrap();
+        execute();
+    }
+    let clang = match llvm::toolchain::Clang::discover() {
+        Ok(clang) => clang,
+        Err(llvm::toolchain::Error::Launch { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            eprintln!("skipping LLVM UTF-8 objects: clang-23 is unavailable");
+            return;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let ir = root.join("kernel.ll");
+    fs::write(&ir, llvm::emit(verified, admitted).unwrap()).unwrap();
+    for level in [
+        llvm::toolchain::Optimization::O0,
+        llvm::toolchain::Optimization::O3,
+    ] {
+        clang.compile_object(&ir, &object, level).unwrap();
+        execute();
     }
 }
 

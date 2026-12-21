@@ -20,11 +20,6 @@ fn clang() -> Option<Clang> {
 }
 
 pub(crate) fn with_clang(dir: &Path, module: &Module, source: &str) {
-    let Some(clang) = clang() else { return };
-    let ir = dir.join("kernels.ll");
-    let object = dir.join("kernels.o");
-    let fixture = dir.join("fixture.c");
-    let executable = dir.join("fixture");
     let verified = module.verify().unwrap();
     let admitted: Vec<_> = module
         .functions
@@ -36,8 +31,22 @@ pub(crate) fn with_clang(dir: &Path, module: &Module, source: &str) {
         assert!(emit(verified, &[]).is_err());
         assert!(emit(verified, &[("fixture_helper_v1", &Signature::default())]).is_err());
     }
-    let text = emit(verified, &admitted).unwrap();
-    assert_eq!(text, emit(verified, &admitted).unwrap());
+    with_clang_runtime(dir, verified, &admitted, source);
+}
+
+pub(in crate::native_ssa) fn with_clang_runtime(
+    dir: &Path,
+    verified: Verified<'_>,
+    admitted: &[(&str, &Signature)],
+    source: &str,
+) {
+    let Some(clang) = clang() else { return };
+    let ir = dir.join("kernels.ll");
+    let object = dir.join("kernels.o");
+    let fixture = dir.join("fixture.c");
+    let executable = dir.join("fixture");
+    let text = emit(verified, admitted).unwrap();
+    assert_eq!(text, emit(verified, admitted).unwrap());
     fs::write(&ir, text).unwrap();
     fs::write(&fixture, source).unwrap();
     for level in [Optimization::O0, Optimization::O3] {

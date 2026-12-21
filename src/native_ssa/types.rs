@@ -192,6 +192,7 @@ pub(crate) struct Metadata {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
     Const(Constant),
+    EmptyText,
     Checked(Math, ValueId, ValueId),
     I64ToF64(ValueId),
     WrapAdd(ValueId, ValueId),

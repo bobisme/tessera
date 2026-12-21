@@ -1,0 +1,381 @@
+use super::{Builder, Lowering, ResultBoundary};
+use crate::composite::scalars::{
+    Block, Scalar, ScalarOp, Sum,
+    native_ssa::aggregate::{Case, Emit, Shape},
+    patterns::{Match, Pattern, Projection, SumCase},
+};
+use crate::native_ssa::{
+    BlockId, Compare, Constant, Edge, Error, Metadata, Op, Terminator, ValueId,
+};
+
+impl<'a> Lowering<'a> {
+    pub(super) fn aggregate(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+    ) -> Result<Vec<ValueId>, Error> {
+        let step = &self.plan.steps[index];
+        let source = step.src;
+        let prepared = &self.steps[index];
+        let metadata = &prepared.metadata;
+        let shape = &prepared.shape;
+        match &step.op {
+            ScalarOp::Constant(Scalar::Unit, _) | ScalarOp::Sum(Sum::Discard) => Ok(vec![]),
+            ScalarOp::Ascribe(..) => self.widen(builder, *block, source, shape, metadata),
+            ScalarOp::Product(layout, _) => {
+                let mut fields = Vec::new();
+                let _: Result<_, std::convert::Infallible> = layout.try_map(&mut |id| {
+                    fields.extend_from_slice(self.values(*id));
+                    Ok(())
+                });
+                Ok(fields)
+            }
+            ScalarOp::Field(key) | ScalarOp::MatchProject(Projection::Field(key)) => {
+                let (field, _) = self.plan.slots[source]
+                    .field(key)
+                    .expect("typed product field");
+                let (_, range) = self.shape(source).field(field);
+                Ok(self.values(source)[range].to_vec())
+            }
+            ScalarOp::RecordUpdate(updates) => {
+                let mut fields = self.values(source).to_vec();
+                for (key, slot) in updates {
+                    let (index, _) = self.plan.slots[source].field(key).expect("typed update");
+                    let (field, range) = shape.field(index);
+                    let replacement = self.widen(builder, *block, *slot, field, metadata)?;
+                    fields[range].copy_from_slice(&replacement);
+                }
+                Ok(fields)
+            }
+            ScalarOp::Construct(ctor, args) => {
+                let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());
+                let (_, payload, _) = shape.alternative(&case);
+                let mut fields = Vec::new();
+                for (index, slot) in args.iter().enumerate() {
+                    fields.extend(self.widen(
+                        builder,
+                        *block,
+                        *slot,
+                        payload.field(index).0,
+                        metadata,
+                    )?);
+                }
+                Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                }
+                .tagged(shape, &case, fields)
+            }
+            ScalarOp::MatchProject(projection) => {
+                let range = match projection {
+                    Projection::Payload(ctor, index) => {
+                        let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());
+                        let (_, payload, range) = self.shape(source).alternative(&case);
+                        let (_, field) = payload.field(*index);
+                        range.start + field.start..range.start + field.end
+                    }
+                    Projection::SumPayload(case) => {
+                        self.shape(source).alternative(&Case::Sum(*case)).2
+                    }
+                    Projection::Field(_) => unreachable!("handled as a product field"),
+                };
+                Ok(self.values(source)[range].to_vec())
+            }
+            ScalarOp::Boundary(body) => {
+                let Some(call) = self.calls.get(&index) else {
+                    return self.result_boundary(builder, block, body, shape, metadata);
+                };
+                let args = call
+                    .captures
+                    .iter()
+                    .flat_map(|&slot| self.values(slot))
+                    .copied()
+                    .collect();
+                let success = builder.block(&shape.types(), metadata.clone())?;
+                builder.terminate(
+                    *block,
+                    Terminator::TryCall {
+                        callee: call.callee,
+                        args,
+                        success,
+                    },
+                    metadata.clone(),
+                )?;
+                *block = success;
+                Ok(builder.params(success)?.to_vec())
+            }
+            ScalarOp::Match(branch) => self.match_value(builder, block, index, branch),
+            ScalarOp::Sum(Sum::Propagate) => self.propagate(builder, block, source, metadata),
+            ScalarOp::Sum(Sum::GetOr(fallback)) => {
+                let (tag, payload, range) =
+                    self.shape(source).alternative(&Case::Sum(SumCase::Some));
+                let mut emit = Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                };
+                let selected = emit.tag_test(self.value(source), tag)?;
+                let yes = emit.widen(payload, shape, &self.values(source)[range])?;
+                let no = emit.widen(self.shape(*fallback), shape, self.values(*fallback))?;
+                yes.into_iter()
+                    .zip(no)
+                    .map(|(yes, no)| emit.one(Op::Select(selected, yes, no)))
+                    .collect()
+            }
+            ScalarOp::Sum(sum) => {
+                let (case, fields) = match sum {
+                    Sum::None => (SumCase::None, vec![]),
+                    Sum::Some => (SumCase::Some, self.values(source).to_vec()),
+                    Sum::Ok => (SumCase::Ok, self.values(source).to_vec()),
+                    Sum::Err => (SumCase::Err, self.values(source).to_vec()),
+                    _ => unreachable!("handled sum operation"),
+                };
+                Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                }
+                .tagged(shape, &Case::Sum(case), fields)
+            }
+            _ => unreachable!("not an aggregate operation"),
+        }
+    }
+
+    fn result_boundary(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        body: &Block,
+        shape: &'a Shape,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let join = builder.block(&shape.types(), metadata.clone())?;
+        let outer = self.boundary.replace(ResultBoundary::Join(join, shape));
+        let end = self.region_steps(builder, *block, body.steps.clone())?;
+        self.boundary = outer;
+        let normal = self.widen(builder, end, body.result, shape, metadata)?;
+        builder.terminate(
+            end,
+            Terminator::Jump(Edge::new(join, normal)),
+            metadata.clone(),
+        )?;
+        *block = join;
+        Ok(builder.params(join)?.to_vec())
+    }
+
+    fn propagate(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        source: usize,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let boundary = self
+            .boundary
+            .expect("typed result propagation has a boundary");
+        let target = match boundary {
+            ResultBoundary::Join(_, target) | ResultBoundary::Publish(_, target) => target,
+        };
+        let shape = self.shape(source);
+        let values = self.values(source);
+        let (ok, _, success) = shape.alternative(&Case::Sum(SumCase::Ok));
+        let condition = Emit {
+            builder,
+            block: *block,
+            metadata,
+        }
+        .tag_test(values[0], ok)?;
+        let next = builder.block(&[], metadata.clone())?;
+        let early = builder.block(&[], metadata.clone())?;
+        builder.terminate(
+            *block,
+            Terminator::Branch(condition, Edge::new(next, []), Edge::new(early, [])),
+            metadata.clone(),
+        )?;
+        let error = Case::Sum(SumCase::Err);
+        let (_, actual, range) = shape.alternative(&error);
+        let (_, expected, _) = target.alternative(&error);
+        let mut emit = Emit {
+            builder,
+            block: early,
+            metadata,
+        };
+        let payload = emit.widen(actual, expected, &values[range])?;
+        let result = emit.tagged(target, &error, payload)?;
+        match boundary {
+            ResultBoundary::Join(join, _) => builder.terminate(
+                early,
+                Terminator::Jump(Edge::new(join, result)),
+                metadata.clone(),
+            )?,
+            ResultBoundary::Publish(publication, _) => {
+                publication.emit(builder, early, result, metadata)?
+            }
+        }
+        *block = next;
+        Ok(values[success].to_vec())
+    }
+
+    fn match_value(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        index: usize,
+        branch: &Match,
+    ) -> Result<Vec<ValueId>, Error> {
+        let metadata = &self.steps[index].metadata;
+        let shape = &self.steps[index].shape;
+        let join = builder.block(&shape.types(), metadata.clone())?;
+        self.match_arms(
+            builder,
+            *block,
+            index,
+            branch,
+            |lowering, builder, end, slot| {
+                let result = lowering.widen(builder, end, slot, shape, metadata)?;
+                builder.terminate(
+                    end,
+                    Terminator::Jump(Edge::new(join, result)),
+                    metadata.clone(),
+                )
+            },
+        )?;
+        *block = join;
+        Ok(builder.params(join)?.to_vec())
+    }
+
+    pub(super) fn match_arms(
+        &mut self,
+        builder: &mut Builder<'_>,
+        mut current: BlockId,
+        index: usize,
+        branch: &Match,
+        mut finish: impl FnMut(&Self, &mut Builder<'_>, BlockId, usize) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let source = self.plan.steps[index].src;
+        let metadata = &self.steps[index].metadata;
+        for (index, (arm, [bindings, body])) in branch
+            .arms
+            .iter()
+            .zip(branch.blocks.as_chunks::<2>().0)
+            .enumerate()
+        {
+            // The frontend proved exhaustiveness, so an unguarded last arm
+            // matches if all preceding arms failed.
+            let last = index + 1 == branch.arms.len();
+            let (entry, miss) = if last && !arm.guarded {
+                (current, None)
+            } else {
+                let miss = builder.block(&[], metadata.clone())?;
+                let mut emit = Emit {
+                    builder,
+                    block: current,
+                    metadata,
+                };
+                emit.pattern(&arm.pattern, self.shape(source), self.values(source), miss)?;
+                (emit.block, Some(miss))
+            };
+            let bound = self.region_steps(builder, entry, bindings.steps.clone())?;
+            let selected = if arm.guarded {
+                let selected = builder.block(&[], metadata.clone())?;
+                builder.terminate(
+                    bound,
+                    Terminator::Branch(
+                        self.value(bindings.result),
+                        Edge::new(selected, []),
+                        Edge::new(miss.unwrap(), []),
+                    ),
+                    metadata.clone(),
+                )?;
+                selected
+            } else {
+                bound
+            };
+            let end = self.region_steps(builder, selected, body.steps.clone())?;
+            finish(self, builder, end, body.result)?;
+            if let Some(miss) = miss {
+                current = miss;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Emit<'_, '_> {
+    fn pattern(
+        &mut self,
+        pattern: &Pattern,
+        shape: &Shape,
+        values: &[ValueId],
+        miss: BlockId,
+    ) -> Result<(), Error> {
+        match pattern {
+            Pattern::Any | Pattern::Unit => Ok(()),
+            Pattern::Bool(value) => {
+                let expected = self.one(Op::Const(Constant::Bool(*value)))?;
+                let matches = self.one(Op::Compare(Compare::Eq, values[0], expected))?;
+                self.require_pattern(matches, miss)
+            }
+            Pattern::Int(lo, hi) => {
+                let lower = self.one(Op::Const(Constant::I64(*lo)))?;
+                if lo == hi {
+                    let matches = self.one(Op::Compare(Compare::Eq, values[0], lower))?;
+                    return self.require_pattern(matches, miss);
+                }
+                let lo = self.one(Op::Compare(Compare::Ge, values[0], lower))?;
+                self.require_pattern(lo, miss)?;
+                let upper = self.one(Op::Const(Constant::I64(*hi)))?;
+                let hi = self.one(Op::Compare(Compare::Le, values[0], upper))?;
+                self.require_pattern(hi, miss)
+            }
+            Pattern::Tuple(fields) => self.pattern_fields(fields.iter(), shape, values, miss),
+            Pattern::Record(fields) => {
+                self.pattern_fields(fields.iter().map(|(_, p)| p), shape, values, miss)
+            }
+            Pattern::Case(ctor, fields) => {
+                let case = Case::Named(ctor.nominal.clone(), ctor.case.clone());
+                let (tag, payload, range) = shape.alternative(&case);
+                let matched = self.tag_test(values[0], tag)?;
+                self.require_pattern(matched, miss)?;
+                self.pattern_fields(fields.iter(), payload, &values[range], miss)
+            }
+            Pattern::Sum(case, fields) => {
+                let (tag, payload, range) = shape.alternative(&Case::Sum(*case));
+                let matched = self.tag_test(values[0], tag)?;
+                self.require_pattern(matched, miss)?;
+                if let Some(pattern) = fields.first() {
+                    self.pattern(pattern, payload, &values[range], miss)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    fn pattern_fields<'a>(
+        &mut self,
+        fields: impl Iterator<Item = &'a Pattern>,
+        shape: &Shape,
+        values: &[ValueId],
+        miss: BlockId,
+    ) -> Result<(), Error> {
+        for (index, pattern) in fields.enumerate() {
+            let (field, range) = shape.field(index);
+            self.pattern(pattern, field, &values[range], miss)?;
+        }
+        Ok(())
+    }
+
+    fn require_pattern(&mut self, matched: ValueId, miss: BlockId) -> Result<(), Error> {
+        let success = self.builder.block(&[], self.metadata.clone())?;
+        self.builder.terminate(
+            self.block,
+            Terminator::Branch(matched, Edge::new(success, []), Edge::new(miss, [])),
+            self.metadata.clone(),
+        )?;
+        self.block = success;
+        Ok(())
+    }
+}

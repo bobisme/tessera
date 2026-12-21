@@ -8,8 +8,10 @@ core `Verified` still certifies structure and types only.
 Contracts annotate the storage meaning of calls and returns without changing
 the instruction set. Each buffer input is a read-only loan, an exclusive loan
 of private staging, or the owner consumed by an explicit release helper. A
-buffer result is a read-only view of a designated input, or a full initialized
-owner with one release obligation. For a defined function the verifier checks
+buffer input to a defined host-effect function can instead transfer a full
+owner, including on a checked failure. A buffer result is a read-only view of
+a designated input, or a full initialized owner with one release obligation.
+For a defined function the verifier checks
 owned results against all returns; it verifies loans by checking the body and
 each call. Alias checks include call arguments that refer to the same root.
 
@@ -21,7 +23,15 @@ contains an edge that goes backward in reverse postorder. Those edges may
 only carry owners through block parameters and cannot carry live scratch.
 An explicit release invalidates dependent views. Returns consume full owned
 results, and neither a normal nor a checked failure exit can leave an
-unconsumed obligation.
+unconsumed obligation. `TryCall` can cross its implicit failure exit only
+with owners explicitly transferred to the callee.
+
+An entry-only `OptionalText` result pairs a UTF-8 lane with a Boolean result
+index. Each return must prove that flag directly: `true` consumes a unique
+owner, and `false` requires the non-owning `empty.text` value. The verifier
+checks those transfers before the cleanup pass schedules releases of the
+remaining owners. Text joins may combine immutable caller loans and empty
+padding; that rule does not apply to views dependent on local ownership.
 
 Loads and stores need an index proven nonnegative and strictly below the
 length of that exact buffer: a constant in a trusted fixed extent, or facts

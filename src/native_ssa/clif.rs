@@ -433,6 +433,11 @@ impl<'a, 'b> Lowering<'a, 'b> {
         let scalar = |id: ValueId| get(id.1).scalar();
         let mut flag = None;
         let value = match *op {
+            Op::EmptyText => {
+                let zero = self.builder.ins().iconst(I64, 0);
+                self.values[results[0].1] = Some(Repr::Buffer(zero, zero));
+                return;
+            }
             Op::Const(constant) => match constant {
                 Constant::I64(value) => self.builder.ins().iconst(I64, value),
                 Constant::F32(bits) => self.builder.ins().f32const(Ieee32::with_bits(bits)),

@@ -139,7 +139,7 @@ pub mod accounting {
     thread_local! {
         static COUNTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
         static RELEASE_CALLS: Cell<usize> = const { Cell::new(0) };
-        static DENY_NEXT: Cell<bool> = const { Cell::new(false) };
+        static DENY_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
     }
     pub fn counts() -> (usize, usize) {
         COUNTS.get()
@@ -148,10 +148,23 @@ pub mod accounting {
         RELEASE_CALLS.get()
     }
     pub fn deny_next() {
-        DENY_NEXT.set(true);
+        deny_after(0);
+    }
+    pub fn deny_after(allowed: usize) {
+        DENY_AFTER.set(Some(allowed));
     }
     pub(super) fn deny() -> bool {
-        DENY_NEXT.replace(false)
+        match DENY_AFTER.get() {
+            None => false,
+            Some(0) => {
+                DENY_AFTER.set(None);
+                true
+            }
+            Some(remaining) => {
+                DENY_AFTER.set(Some(remaining - 1));
+                false
+            }
+        }
     }
     pub(super) fn acquire() {
         let (a, r) = COUNTS.get();

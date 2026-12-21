@@ -6,6 +6,9 @@ struct Handle {
     root: ValueId,
     writable: bool,
     length: Option<i64>,
+    /// Immutable text backed by the caller for this entire function, or
+    /// compiler-created empty padding. It cannot depend on a local owner.
+    stable_text: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,11 +106,19 @@ impl State {
         let mut changed = false;
         self.handles.retain(|id, old| {
             if let Some(new) = incoming.handles.get(id)
-                && old.root == new.root
-                && old.writable == new.writable
+                && (old.root == new.root && old.writable == new.writable
+                    || old.stable_text && new.stable_text)
             {
+                if old.root != new.root && old.root != *id {
+                    old.root = *id;
+                    changed = true;
+                }
                 if old.length.is_some() && old.length != new.length {
                     old.length = None;
+                    changed = true;
+                }
+                if old.stable_text && !new.stable_text {
+                    old.stable_text = false;
                     changed = true;
                 }
                 true
@@ -169,8 +180,15 @@ pub(super) fn walk(
                         root: id,
                         writable: param == Param::Write,
                         length: None,
+                        stable_text: param == Param::Read && body.value_types[id.1] == Type::TEXT,
                     },
                 );
+                if let Param::Take(owner) = param {
+                    entry.owners.insert(id, owner);
+                    if let Some(order) = &mut entry.order {
+                        order.push(id);
+                    }
+                }
             }
         }
     }
@@ -226,9 +244,17 @@ pub(super) fn walk(
                 args,
                 success,
             } => {
-                // Failure returns directly: no caller-owned allocation can be
-                // live, and any new owner returned by the callee is success-only.
-                state.clean_exit(at)?;
+                // Only obligations handed to the callee may cross the implicit
+                // failure exit. A successful call acquires results separately.
+                let mut failure = state.clone();
+                if let Some(contract) = contracts[callee.0] {
+                    for (&arg, mode) in args.iter().zip(&contract.params) {
+                        if matches!(mode, Param::Take(_)) {
+                            failure.consume(arg);
+                        }
+                    }
+                }
+                failure.clean_exit(at)?;
                 flow.call(
                     &mut state,
                     *callee,
@@ -326,6 +352,18 @@ impl Flow<'_> {
             state.redefine(value, at)?;
         }
         match instruction.op {
+            Op::EmptyText => {
+                let result = instruction.results[0];
+                state.handles.insert(
+                    result,
+                    Handle {
+                        root: result,
+                        writable: false,
+                        length: Some(0),
+                        stable_text: true,
+                    },
+                );
+            }
             Op::Len(buffer) => {
                 state.handle(buffer, at)?;
             }
@@ -341,12 +379,16 @@ impl Flow<'_> {
                 let mut handle = state.handle(left, at)?;
                 let other = state.handle(right, at)?;
                 if handle.root != other.root {
-                    return Err(error(
-                        at,
-                        StorageProblem::AmbiguousView(instruction.results[0]),
-                    ));
+                    if !(handle.stable_text && other.stable_text) {
+                        return Err(error(
+                            at,
+                            StorageProblem::AmbiguousView(instruction.results[0]),
+                        ));
+                    }
+                    handle.root = instruction.results[0];
                 }
                 handle.writable = false;
+                handle.stable_text &= other.stable_text;
                 if handle.length != other.length {
                     handle.length = None;
                 }
@@ -382,7 +424,7 @@ impl Flow<'_> {
                 Param::Scalar => continue,
                 Param::Read => state.handle(arg, at)?,
                 Param::Write => state.write(arg, at)?,
-                Param::Release(class) => {
+                Param::Release(class) | Param::Take(class) => {
                     if !releases.insert(arg) {
                         return Err(error(at, StorageProblem::DuplicateTransfer(arg)));
                     }
@@ -412,6 +454,8 @@ impl Flow<'_> {
                         root: state.handle(args[arg], at)?.root,
                         writable: false,
                         length: None,
+                        stable_text: self.body.value_types[result.1] == Type::TEXT
+                            && state.handle(args[arg], at)?.stable_text,
                     },
                     None,
                 ),
@@ -420,9 +464,18 @@ impl Flow<'_> {
                         root: result,
                         writable: owner != Owner::Shared,
                         length: length.map(i64::from),
+                        stable_text: false,
                     },
                     Some(owner),
                 ),
+                ResultMode::OptionalText { .. } => {
+                    return Err(error(
+                        at,
+                        StorageProblem::InvalidContract(
+                            "optional text is an entry-only publication",
+                        ),
+                    ));
+                }
             };
             bindings.push((result, handle, owner));
         }
@@ -454,7 +507,29 @@ impl Flow<'_> {
         if let Some(contract) = contract {
             let mut transfers = BTreeSet::new();
             for (&value, &mode) in values.iter().zip(&contract.results) {
-                if let ResultMode::Allocate { owner, .. } = mode {
+                let owner = match mode {
+                    ResultMode::Allocate { owner, .. } => Some(owner),
+                    ResultMode::OptionalText { present } => {
+                        match self.definitions[values[present].1] {
+                            Some(Op::Const(Constant::Bool(true))) => Some(Owner::Unique),
+                            Some(Op::Const(Constant::Bool(false)))
+                                if matches!(self.definitions[value.1], Some(Op::EmptyText)) =>
+                            {
+                                None
+                            }
+                            _ => {
+                                return Err(error(
+                                    at,
+                                    StorageProblem::InvalidContract(
+                                        "optional text must publish a live owner or an explicit empty lane",
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(owner) = owner {
                     let handle = state.handle(value, at)?;
                     let actual = state.owners.get(&handle.root).copied();
                     if handle.root != value || matches!(actual, None | Some(Owner::Scratch)) {

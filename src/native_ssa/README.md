@@ -78,6 +78,38 @@ uses the returned site and lane to recover the authored operation, crossing
 call, and related helper spans. The scalar launcher continues to use the
 scalar-only boundary.
 
+### Aggregates and owned text
+
+`Linked::with_native_aggregates` is a private entry for typed products
+and alternatives. Tuples and records flatten in declaration order. `Option`,
+`Result`, and linked non-opaque variants use an `i64` case index followed by
+the typed payload lanes of all alternatives in layout order. `None` and `Ok`
+have tag 0 in their respective layouts. Constructors fill unused lanes with
+inert scalars or the non-owning, empty UTF-8 handle. The caller supplies
+admitted words; this is a private layout.
+
+Match tests branch on the tag before testing nested payloads; arm bindings,
+guards and bodies run in source order. The scalar profile outlines lexical
+`?` regions into private functions over typed captures. The text profile
+keeps those regions local so loans cannot escape a call. An `Err` is ordinary
+result data; checked traps still use the failure ABI.
+
+`Linked::with_native_owned_aggregates` specializes owned input alternatives.
+Case selections address the flattened SSA tag lanes (before expansion into
+ABI words). The caller transfers only the independent UTF-8 owners in the
+selected cases; generated guards verify that the input tags match. A
+projected full owner can move into a result. At success, propagation, or a
+checked failure, the storage pass releases any owners left behind. Each
+text result lane has one Boolean presence flag appended after the result
+layout, in text-lane order. Active lanes convey an independent owner; inactive
+lanes must be empty and must not be released. A checked failure leaves the
+destination untouched, including when a later text copy is denied.
+
+The profile supports fixed layouts of numeric values, Bool, Unit, text, and
+the admitted products and variants of those values. It refuses recursive
+layouts and incompatible owner joins before emission. Optional owned
+publication is an entry boundary, not a callable internal result contract.
+
 ## Ordered array reference path
 
 `Program::native_array` lowers the ranked plan or integer vector graph

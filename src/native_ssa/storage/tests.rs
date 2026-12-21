@@ -4,6 +4,117 @@ use crate::native_ssa::tests::{end, one, plain};
 
 const BUFFER: Type = Type::Buffer(Scalar::I64);
 
+#[test]
+fn optional_text_checks_presence_and_rejects_a_duplicate_partial_move() {
+    let mut f = Fixture::default();
+    let owner = Owner::Unique;
+    let id = f.declare(
+        "publish",
+        vec![Type::TEXT],
+        vec![Type::TEXT, Type::TEXT, Type::BOOL, Type::BOOL],
+        vec![Param::Take(owner)],
+        vec![
+            ResultMode::OptionalText { present: 2 },
+            ResultMode::OptionalText { present: 3 },
+            ResultMode::Scalar,
+            ResultMode::Scalar,
+        ],
+        false,
+    );
+    f.module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let input = b.params(entry)?[0];
+            let present = one(b, entry, Op::Const(Constant::Bool(true)))?;
+            let absent = one(b, entry, Op::Const(Constant::Bool(false)))?;
+            let empty = one(b, entry, Op::EmptyText)?;
+            end(
+                b,
+                entry,
+                Terminator::Return(vec![input, empty, present, absent]),
+            )
+        })
+        .unwrap();
+    f.verify().unwrap();
+    let block = &mut f.body(id).blocks[0];
+    let Terminator::Return(values) = &mut block.exit.as_mut().unwrap().term else {
+        unreachable!()
+    };
+    values[1] = values[0];
+    assert!(matches!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::InvalidContract(_)
+    ));
+    let Terminator::Return(values) = &mut f.body(id).blocks[0].exit.as_mut().unwrap().term else {
+        unreachable!()
+    };
+    values[3] = values[2];
+    assert!(matches!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::DuplicateTransfer(_)
+    ));
+}
+
+#[test]
+fn checked_call_transfers_only_owners_accepted_by_the_callee() {
+    let mut f = Fixture::default();
+    let release = f.release(Owner::Unique);
+    let callee = f.declare(
+        "callee",
+        vec![BUFFER],
+        vec![],
+        vec![Param::Take(Owner::Unique)],
+        vec![],
+        true,
+    );
+    let site = f
+        .module
+        .add_failure_site(FailureSite {
+            class: FailureClass::Arithmetic,
+            operation: "test".into(),
+            message: None,
+            origin: None,
+        })
+        .unwrap();
+    f.module
+        .define(callee, plain(), |b| {
+            let entry = b.entry();
+            b.emit(entry, Op::Call(release, vec![b.params(entry)?[0]]), plain())?;
+            end(b, entry, Terminator::Fail { site, lane: None })
+        })
+        .unwrap();
+    let caller = f.declare(
+        "caller",
+        vec![BUFFER],
+        vec![],
+        vec![Param::Take(Owner::Unique)],
+        vec![],
+        true,
+    );
+    f.module
+        .define(caller, plain(), |b| {
+            let entry = b.entry();
+            let success = b.block(&[], plain())?;
+            end(
+                b,
+                entry,
+                Terminator::TryCall {
+                    callee,
+                    args: b.params(entry)?.to_vec(),
+                    success,
+                },
+            )?;
+            end(b, success, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    f.verify().unwrap();
+    f.contracts.get_mut(&caller).unwrap().params[0] = Param::Read;
+    assert!(matches!(
+        f.verify().unwrap_err().kind,
+        StorageProblem::NotOwner(_)
+    ));
+}
+
 #[derive(Default)]
 struct Fixture {
     module: Module,

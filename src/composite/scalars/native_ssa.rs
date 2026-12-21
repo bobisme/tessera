@@ -5,12 +5,15 @@ use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
 use crate::native_ssa::{
     Compare, Constant, FailureSite, FunctionId, Math, Metadata, Module, Origin, Signature, SiteId,
-    Terminator, Type,
+    Type,
     storage::{Contract, Contracts, Param, ResultMode},
 };
 use crate::products::Layout;
 use crate::{ExecutionFailure, SourceSpan};
 
+mod aggregate;
+mod aggregate_calls;
+mod aggregate_publish;
 mod lower;
 #[cfg(test)]
 mod tests;
@@ -30,7 +33,6 @@ enum Operation<'a> {
     },
     Select {
         arms: &'a [Block; 2],
-        ty: Type,
         lazy: bool,
     },
     ShortCircuit {
@@ -43,6 +45,7 @@ enum Operation<'a> {
         result: Type,
         can_fail: bool,
     },
+    Aggregate,
     Text(text::Operation<'a>),
 }
 
@@ -58,6 +61,7 @@ enum BinaryOp {
 
 struct Prepared<'a> {
     op: Operation<'a>,
+    shape: aggregate::Shape,
     metadata: Metadata,
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
@@ -116,7 +120,15 @@ impl Plan {
         linked: Option<&Linked>,
         array_lowering: Option<&mut ArrayLowering<'_>>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, array_lowering, false)
+        self.lower_native(linked, array_lowering, false, false, None)
+    }
+
+    pub(in crate::composite) fn lower_native_aggregates(
+        &self,
+        linked: &Linked,
+        owned_cases: Option<&[(usize, usize)]>,
+    ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
+        self.lower_native(Some(linked), None, false, true, owned_cases)
     }
 
     /// Already-admitted immutable UTF-8 arguments. The caller links only
@@ -126,7 +138,7 @@ impl Plan {
         &self,
         linked: Option<&Linked>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, None, true)
+        self.lower_native(linked, None, true, false, None)
     }
 
     fn lower_native(
@@ -134,7 +146,11 @@ impl Plan {
         linked: Option<&Linked>,
         mut array_lowering: Option<&mut ArrayLowering<'_>>,
         with_text: bool,
+        aggregates: bool,
+        owned_cases: Option<&[(usize, usize)]>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
+        use aggregate::Shape;
+
         self.check_disclosure(false)?;
         let with_arrays = array_lowering.is_some();
         let scalar_or_text = |kind: &Kind| {
@@ -151,32 +167,98 @@ impl Plan {
             failure.declaration = self.signature.clone().map(Box::new);
             remap(linked, failure)
         };
-        let (Layout::Leaf(result), [output]) = (&self.result_layout, self.output_kinds.as_slice())
-        else {
-            return Err(signature_error(
-                "native SSA requires one scalar result".into(),
-            ));
-        };
-        let result_type = scalar_or_text(output).ok_or_else(|| {
-            signature_error(format!("native SSA does not support result type {output}"))
-        })?;
-        let params = self
+        let empty = super::LinkedTypes::default();
+        let types = linked
+            .and_then(|linked| linked.linked_types.as_ref())
+            .unwrap_or(&empty);
+        let input_shapes = self
             .inputs
             .iter()
             .map(|kind| {
+                if aggregates {
+                    return Shape::of(kind, types).map_err(|why| {
+                        signature_error(format!("native SSA input type {kind}: {why}"))
+                    });
+                }
                 scalar_or_text(kind)
-                    .or_else(|| if with_arrays { dense_type(kind) } else { None })
+                    .or_else(|| with_arrays.then(|| dense_type(kind)).flatten())
+                    .map(Shape::Leaf)
                     .ok_or_else(|| {
                         signature_error(format!("native SSA does not support input type {kind}"))
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let mut outputs = self.output_kinds.iter();
+        let results = if aggregates {
+            self.result_layout
+                .try_map(&mut |slot| -> Result<_, ExecutionFailure> {
+                    let kind = outputs.next().expect("typed result layout leaf");
+                    Ok((
+                        *slot,
+                        Shape::of(kind, types).map_err(|why| {
+                            signature_error(format!("native SSA result type {kind}: {why}"))
+                        })?,
+                    ))
+                })?
+        } else {
+            let (Layout::Leaf(result), [output]) =
+                (&self.result_layout, self.output_kinds.as_slice())
+            else {
+                return Err(signature_error(
+                    "native SSA requires one scalar result".into(),
+                ));
+            };
+            let ty = scalar_or_text(output).ok_or_else(|| {
+                signature_error(format!("native SSA does not support result type {output}"))
+            })?;
+            Layout::Leaf((*result, Shape::Leaf(ty)))
+        };
+        let params: Vec<_> = input_shapes.iter().flat_map(Shape::types).collect();
+        let input_modes = if let Some(cases) = owned_cases {
+            aggregate::owned_parameters(&input_shapes, cases)
+                .map_err(|why| signature_error(why.into()))?
+        } else {
+            params
+                .iter()
+                .map(|ty| {
+                    if matches!(ty, Type::Buffer(_)) {
+                        Param::Read
+                    } else {
+                        Param::Scalar
+                    }
+                })
+                .collect()
+        };
+        let mut result_types = aggregate::result_types(&results);
+        let aggregate_publication = if aggregates && result_types.contains(&Type::TEXT) {
+            Some(
+                aggregate_publish::Publication::plan(&results)
+                    .map_err(|why| signature_error(why.into()))?,
+            )
+        } else {
+            None
+        };
+        let result_modes = if let Some(publication) = &aggregate_publication {
+            publication.result_modes(result_types.len())
+        } else {
+            result_types
+                .iter()
+                .map(|&ty| {
+                    if ty == Type::TEXT {
+                        crate::native_ssa::text::OWNED_TEXT
+                    } else {
+                        ResultMode::Scalar
+                    }
+                })
+                .collect()
+        };
+        result_types.resize(result_modes.len(), Type::BOOL);
 
         let mut module = Module::default();
         let mut contracts = Contracts::new();
         let mut effects = std::collections::BTreeSet::new();
         let mut can_fail = false;
-        let text = with_text.then(|| text::Plan::new(self));
+        let text = (with_text || aggregates).then(|| text::Plan::new(self));
         let entry_metadata = Metadata {
             origin: Some(module.add_origin(mapped_origin(
                 linked,
@@ -210,12 +292,26 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
+                let shape = if aggregates {
+                    Shape::of(&self.slots[index + 1], types).map_err(refuse)?
+                } else {
+                    scalar_type(&self.slots[index + 1])
+                        .or_else(|| scalar_or_text(&self.slots[index + 1]))
+                        .or_else(|| dense_type(&self.slots[index + 1]))
+                        .map_or(Shape::Empty, Shape::Leaf)
+                };
                 let op = if let Some(op) = text
                     .as_ref()
+                    .filter(|_| !aggregates || matches!(step.op, ScalarOp::Text(..)))
                     .map(|text| text.operation(index, step, &origin, &mut module, &mut contracts))
                     .transpose()?
                     .flatten()
                 {
+                    if aggregates && !matches!(op, text::Operation::Call(call) if !call.tagged) {
+                        return Err(refuse(
+                            "aggregate UTF-8 requires a scalar or borrowed String operation",
+                        ));
+                    }
                     Operation::Text(op)
                 } else if let ScalarOp::ArrayCall(callee, args) = &step.op {
                     let lower = array_lowering.as_deref_mut().ok_or_else(|| {
@@ -272,7 +368,8 @@ impl Plan {
                         can_fail: function.signature.can_fail,
                     }
                 } else {
-                    self.native_step(index, step, with_text).map_err(refuse)?
+                    self.native_step(index, step, with_text, aggregates)
+                        .map_err(refuse)?
                 };
                 let origin = module.add_origin(origin);
                 let mut site = |message: &str| {
@@ -289,6 +386,7 @@ impl Plan {
                 can_fail |= failure.is_some() || divide_by_zero.is_some();
                 Ok(Prepared {
                     op,
+                    shape,
                     metadata: Metadata {
                         origin: Some(origin),
                         reason: None,
@@ -301,10 +399,49 @@ impl Plan {
         let name = linked
             .and_then(|source| source.entry_name.as_deref())
             .unwrap_or("entry");
-        let publication = (result_type == Type::TEXT)
+        let uses_text = params.contains(&Type::TEXT)
+            || result_types.contains(&Type::TEXT)
+            || steps
+                .iter()
+                .any(|step| matches!(step.op, Operation::Text(_)));
+        let calls = if aggregates && !uses_text {
+            aggregate_calls::outline(self, &steps, &input_shapes, &mut module, &mut contracts)
+                .map_err(invalid_ssa)?
+        } else {
+            Default::default()
+        };
+        let publication = (aggregate_publication.is_some() || result_types == [Type::TEXT])
             .then(|| text::Publication::new(&mut module, &mut contracts, &entry_metadata))
             .transpose()?;
-        if with_text {
+        let has_taken = input_modes
+            .iter()
+            .any(|mode| matches!(mode, Param::Take(_)));
+        let mut release = publication.map(|copy| copy.release);
+        if has_taken && release.is_none() {
+            release = Some(
+                crate::native_ssa::text::Helper::Release
+                    .declare(&mut module, &mut contracts)
+                    .map_err(invalid_ssa)?,
+            );
+        }
+        let owned_tags = owned_cases.unwrap_or_default();
+        let tag_failure = if owned_tags.is_empty() {
+            None
+        } else {
+            Some(
+                module
+                    .add_failure_site(FailureSite {
+                        class: crate::FailureClass::Precondition,
+                        operation: "aggregate input".into(),
+                        message: Some(
+                            "owned aggregate input tag does not match its specialization".into(),
+                        ),
+                        origin: entry_metadata.origin,
+                    })
+                    .map_err(invalid_ssa)?,
+            )
+        };
+        if with_text || uses_text {
             effects.extend(
                 module
                     .functions
@@ -318,57 +455,67 @@ impl Plan {
                 name,
                 Signature {
                     params,
-                    results: vec![result_type],
+                    results: result_types,
                     effects,
-                    can_fail,
+                    can_fail: can_fail || !calls.is_empty(),
                 },
             )
             .map_err(invalid_ssa)?;
         module
             .define(entry, entry_metadata.clone(), |builder| {
                 let start = builder.entry();
-                let mut lowering = lower::Lowering::new(self, &steps, builder.params(start)?);
-                let (mut block, mut value) =
-                    lowering.region(builder, start, 0..steps.len(), *result)?;
-                let metadata = result.checked_sub(1).map_or_else(
-                    || entry_metadata.clone(),
-                    |index| steps[index].metadata.clone(),
+                let taken = builder
+                    .params(start)?
+                    .iter()
+                    .zip(&input_modes)
+                    .filter_map(|(&value, mode)| matches!(mode, Param::Take(_)).then_some(value))
+                    .collect();
+                let mut lowering = lower::Lowering::new(
+                    self,
+                    &steps,
+                    &input_shapes,
+                    &calls,
+                    builder.params(start)?,
                 );
-                if let Some(publication) = publication {
-                    value = publication.emit(builder, &mut block, value, &metadata)?;
-                }
-                builder.terminate(block, Terminator::Return(vec![value]), metadata)
+                let start = if let Some(site) = tag_failure {
+                    lower::check_input_tags(builder, start, owned_tags, site, &entry_metadata)?
+                } else {
+                    start
+                };
+                let metadata = results
+                    .leaf()
+                    .and_then(|(id, _)| id.checked_sub(1))
+                    .map_or_else(
+                        || entry_metadata.clone(),
+                        |index| steps[index].metadata.clone(),
+                    );
+                lowering.function(
+                    builder,
+                    start,
+                    0..steps.len(),
+                    &results,
+                    metadata,
+                    aggregates,
+                    publication.map(|copy| match &aggregate_publication {
+                        Some(plan) => lower::Publication::Aggregate(copy, plan, &taken),
+                        None => lower::Publication::Text(copy),
+                    }),
+                )
             })
             .map_err(invalid_ssa)?;
-        if with_arrays || with_text {
-            let params = module.functions[entry.0]
-                .signature
-                .params
-                .iter()
-                .map(|ty| {
-                    if matches!(ty, Type::Buffer(_)) {
-                        Param::Read
-                    } else {
-                        Param::Scalar
-                    }
-                })
-                .collect();
+        if with_arrays || aggregates || with_text {
             contracts.insert(
                 entry,
                 Contract {
-                    params,
-                    results: vec![if publication.is_some() {
-                        crate::native_ssa::text::OWNED_TEXT
-                    } else {
-                        ResultMode::Scalar
-                    }],
+                    params: input_modes,
+                    results: result_modes,
                 },
             );
-            if let Some(publication) = publication {
+            if let Some(release) = release {
                 module = crate::native_ssa::storage::cleanup::insert(
                     module.verify().map_err(invalid_ssa)?,
                     &contracts,
-                    &[publication.release],
+                    &[release],
                     &Default::default(),
                 )
                 .map_err(text::storage_failure)?;
@@ -387,11 +534,17 @@ impl Plan {
         index: usize,
         step: &'a Step,
         with_text: bool,
+        aggregates: bool,
     ) -> Result<Operation<'a>, &'static str> {
         let source = &self.slots[step.src];
         let kind = &self.slots[index + 1];
         let result = || scalar_type(kind).ok_or("result is not a native scalar");
         Ok(match &step.op {
+            ScalarOp::Match(branch)
+                if aggregates && branch.arms.last().is_some_and(|arm| arm.guarded) =>
+            {
+                return Err("native aggregate match requires an unguarded final arm");
+            }
             ScalarOp::Argument(index) => Operation::Argument(*index),
             ScalarOp::Constant(Scalar::Int(value), _) => Operation::Constant(Constant::I64(*value)),
             ScalarOp::Constant(Scalar::Bool(value), _) => {
@@ -403,6 +556,20 @@ impl Plan {
             ScalarOp::Constant(Scalar::F32(value), _) => {
                 Operation::Constant(Constant::F32(value.to_bits()))
             }
+            ScalarOp::Constant(Scalar::Unit, _)
+            | ScalarOp::Product(..)
+            | ScalarOp::Field(_)
+            | ScalarOp::MatchProject(_)
+            | ScalarOp::Construct(..)
+            | ScalarOp::RecordUpdate(_)
+            | ScalarOp::Sum(_)
+            | ScalarOp::Boundary(_)
+            | ScalarOp::Match(_)
+                if aggregates =>
+            {
+                Operation::Aggregate
+            }
+            ScalarOp::Ascribe(..) if aggregates && kind.accepts(source) => Operation::Aggregate,
             ScalarOp::Ascribe(..)
                 if (plain_type(kind).is_some() && scalar_type(source) == plain_type(kind))
                     || (with_text && *kind == Kind::String && *source == Kind::String) =>
@@ -452,15 +619,12 @@ impl Plan {
                     }
                 }
             }
-            ScalarOp::Select { arms, lazy } => Operation::Select {
-                arms,
-                ty: if with_text && *kind == Kind::String {
-                    Type::TEXT
-                } else {
-                    result()?
-                },
-                lazy: *lazy,
-            },
+            ScalarOp::Select { arms, lazy } => {
+                if !(aggregates || with_text && *kind == Kind::String) {
+                    result()?;
+                }
+                Operation::Select { arms, lazy: *lazy }
+            }
             ScalarOp::Logical { rhs, and } => Operation::ShortCircuit {
                 parts: std::slice::from_ref(rhs),
                 continue_on: *and,

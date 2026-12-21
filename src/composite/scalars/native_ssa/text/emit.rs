@@ -1,5 +1,5 @@
 use super::*;
-use crate::native_ssa::{Edge, Error, Op};
+use crate::native_ssa::{Edge, Error, Op, Terminator};
 
 // Private ABI operation statuses (runtime/native_cpu/utf8_v1.rs).
 const VALID: i64 = 0;
@@ -62,9 +62,9 @@ pub(in crate::composite::scalars::native_ssa) fn emit_op(
                 metadata.clone(),
             )?;
             for (entry, [bindings, body]) in [(yes_entry, yes), (no_entry, no)] {
-                let entry = lowering.bindings(builder, entry, bindings.steps.clone())?;
-                let (end, value) =
-                    lowering.region(builder, entry, body.steps.clone(), body.result)?;
+                let entry = lowering.region_steps(builder, entry, bindings.steps.clone())?;
+                let end = lowering.region_steps(builder, entry, body.steps.clone())?;
+                let value = lowering.value(body.result);
                 builder.terminate(
                     end,
                     Terminator::Jump(Edge::new(join, [value])),

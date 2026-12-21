@@ -1,44 +1,303 @@
+use super::aggregate::{Emit, Shape, result_types};
+use super::aggregate_calls::Call;
+use super::aggregate_publish;
 use super::{BinaryOp, Block, Operation, Plan, Prepared, text};
 use crate::native_ssa::builder::Builder;
 use crate::native_ssa::{
     BlockId, Compare, Constant, Edge, Error, Math, Metadata, Op, SiteId, Terminator, Type, ValueId,
 };
+use crate::products::Layout;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+
+mod aggregates;
+
+#[derive(Clone, Copy)]
+pub(super) enum Publication<'a> {
+    Text(text::Publication),
+    Aggregate(
+        text::Publication,
+        &'a aggregate_publish::Publication,
+        &'a BTreeSet<ValueId>,
+    ),
+}
+
+impl Publication<'_> {
+    fn emit(
+        self,
+        builder: &mut Builder<'_>,
+        mut block: BlockId,
+        mut values: Vec<ValueId>,
+        metadata: &Metadata,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Aggregate(copy, plan, taken) => {
+                plan.emit(copy, builder, block, &values, taken, metadata)
+            }
+            Self::Text(copy) => {
+                values[0] = copy.emit(builder, &mut block, values[0], metadata)?;
+                builder.terminate(block, Terminator::Return(values), metadata.clone())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ResultBoundary<'a> {
+    Join(BlockId, &'a Shape),
+    Publish(Publication<'a>, &'a Shape),
+}
+
+pub(super) fn check_input_tags(
+    builder: &mut Builder<'_>,
+    mut block: BlockId,
+    tags: &[(usize, usize)],
+    failure: SiteId,
+    metadata: &Metadata,
+) -> Result<BlockId, Error> {
+    let params = builder.params(block)?.to_vec();
+    for &(lane, tag) in tags {
+        let expected = one(
+            builder,
+            block,
+            Op::Const(Constant::I64(tag as i64)),
+            metadata,
+        )?;
+        let wrong = one(
+            builder,
+            block,
+            Op::Compare(Compare::Ne, params[lane], expected),
+            metadata,
+        )?;
+        guard(builder, &mut block, wrong, failure, metadata)?;
+    }
+    Ok(block)
+}
 
 pub(super) struct Lowering<'a> {
     plan: &'a Plan,
     steps: &'a [Prepared<'a>],
-    params: Vec<ValueId>,
-    slots: Vec<Option<ValueId>>,
+    inputs: &'a [Shape],
+    params: Vec<Vec<ValueId>>,
+    slots: Vec<Option<Vec<ValueId>>>,
+    boundary: Option<ResultBoundary<'a>>,
+    calls: &'a BTreeMap<usize, Call>,
     text_presence: Vec<Option<ValueId>>,
 }
 
 impl<'a> Lowering<'a> {
-    pub(super) fn new(plan: &'a Plan, steps: &'a [Prepared<'a>], params: &[ValueId]) -> Self {
+    pub(super) fn new(
+        plan: &'a Plan,
+        steps: &'a [Prepared<'a>],
+        inputs: &'a [Shape],
+        calls: &'a BTreeMap<usize, Call>,
+        mut params: &[ValueId],
+    ) -> Self {
         let mut slots = vec![None; plan.slots.len()];
-        slots[0] = params.first().copied();
+        let params: Vec<_> = inputs
+            .iter()
+            .map(|shape| {
+                let (values, rest) = params.split_at(shape.width());
+                params = rest;
+                values.to_vec()
+            })
+            .collect();
+        slots[0] = params.first().cloned();
         Self {
             plan,
             steps,
-            params: params.to_vec(),
+            inputs,
+            params,
             slots,
+            boundary: None,
+            calls,
             text_presence: vec![None; plan.slots.len()],
         }
     }
 
-    pub(super) fn region(
+    pub(super) fn captured(
+        plan: &'a Plan,
+        steps: &'a [Prepared<'a>],
+        inputs: &'a [Shape],
+        calls: &'a BTreeMap<usize, Call>,
+        captures: &[usize],
+        mut values: &[ValueId],
+    ) -> Self {
+        let mut slots = vec![None; plan.slots.len()];
+        for &slot in captures {
+            let width = Self::slot_shape(inputs, steps, slot).width();
+            let (captured, rest) = values.split_at(width);
+            slots[slot] = Some(captured.to_vec());
+            values = rest;
+        }
+        Self {
+            plan,
+            steps,
+            inputs,
+            calls,
+            params: vec![],
+            slots,
+            boundary: None,
+            text_presence: vec![None; plan.slots.len()],
+        }
+    }
+
+    pub(super) fn function(
         &mut self,
         builder: &mut Builder<'_>,
-        block: BlockId,
+        start: BlockId,
         range: Range<usize>,
-        result: usize,
-    ) -> Result<(BlockId, ValueId), Error> {
-        let block = self.bindings(builder, block, range)?;
-        Ok((block, self.value(result)))
+        results: &'a Layout<(usize, Shape)>,
+        metadata: Metadata,
+        aggregates: bool,
+        publication: Option<Publication<'a>>,
+    ) -> Result<(), Error> {
+        let end = if aggregates && let Some((_, shape @ Shape::Tagged(_))) = results.leaf() {
+            if self.plan.steps[range.clone()]
+                .iter()
+                .any(|step| matches!(step.op, super::ScalarOp::Sum(super::super::Sum::Propagate)))
+            {
+                if let Some(publication) = publication {
+                    self.boundary = Some(ResultBoundary::Publish(publication, shape));
+                    None
+                } else {
+                    let exit = builder.block(&result_types(results), metadata.clone())?;
+                    self.boundary = Some(ResultBoundary::Join(exit, shape));
+                    Some(exit)
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        // Finish a tail branch in each arm rather than joining incompatible
+        // owner sets. This keeps the selected field a full owner on its path
+        // and lets ordinary terminal cleanup destroy the unmoved fields.
+        if end.is_none()
+            && let Some(Publication::Aggregate(copy, publication, taken)) = publication
+            && !taken.is_empty()
+            && let Some((slot, dest)) = results.leaf()
+            && *slot == range.end
+            && range.end > range.start
+        {
+            let index = slot - 1;
+            let op = &self.plan.steps[index].op;
+            let publish = |lowering: &Self, builder: &mut Builder<'_>, end, value| {
+                let values = lowering.widen(builder, end, value, dest, &metadata)?;
+                publication.emit(copy, builder, end, &values, taken, &metadata)
+            };
+            match op {
+                super::ScalarOp::Match(branch) => {
+                    let block = self.region_steps(
+                        builder,
+                        start,
+                        range.start..branch.blocks[0].steps.start,
+                    )?;
+                    return self.match_arms(builder, block, index, branch, publish);
+                }
+                super::ScalarOp::Select { arms, lazy: true } => {
+                    let block =
+                        self.region_steps(builder, start, range.start..arms[0].steps.start)?;
+                    return self.select_arms(builder, block, index, arms, publish);
+                }
+                _ => (),
+            }
+        }
+        let mut block = self.region_steps(builder, start, range)?;
+        let mut flattened = Vec::new();
+        results.try_map(&mut |(slot, dest)| {
+            flattened.extend(self.widen(builder, block, *slot, dest, &metadata)?);
+            Ok(())
+        })?;
+        if let Some(exit) = end {
+            builder.terminate(
+                block,
+                Terminator::Jump(Edge::new(exit, flattened)),
+                metadata.clone(),
+            )?;
+            block = exit;
+            flattened = builder.params(exit)?.to_vec();
+        }
+        if let Some(publication) = publication {
+            publication.emit(builder, block, flattened, &metadata)
+        } else {
+            builder.terminate(block, Terminator::Return(flattened), metadata)
+        }
+    }
+
+    pub(super) fn region_steps(
+        &mut self,
+        builder: &mut Builder<'_>,
+        mut block: BlockId,
+        range: Range<usize>,
+    ) -> Result<BlockId, Error> {
+        for index in self.plan.block_steps(range) {
+            let values = match self.steps[index].op {
+                Operation::Argument(argument) => self.params[argument].clone(),
+                Operation::Select { arms, lazy } => {
+                    self.select(builder, &mut block, index, arms, lazy)?
+                }
+                Operation::Aggregate => self.aggregate(builder, &mut block, index)?,
+                Operation::Text(text::Operation::Elided) => continue,
+                Operation::Text(op) => vec![text::emit_op(
+                    op,
+                    self,
+                    builder,
+                    &mut block,
+                    text::Location {
+                        source: self.plan.steps[index].src,
+                        destination: index + 1,
+                        metadata: &self.steps[index].metadata,
+                    },
+                )?],
+                _ => vec![self.step(builder, &mut block, index)?],
+            };
+            self.slots[index + 1] = Some(values);
+        }
+        Ok(block)
+    }
+
+    fn values(&self, slot: usize) -> &[ValueId] {
+        self.slots[slot]
+            .as_deref()
+            .expect("typed region defines the source slot")
     }
 
     pub(super) fn value(&self, slot: usize) -> ValueId {
-        self.slots[slot].expect("typed region defines the source slot")
+        self.values(slot)[0]
+    }
+
+    fn shape(&self, slot: usize) -> &'a Shape {
+        Self::slot_shape(self.inputs, self.steps, slot)
+    }
+
+    pub(super) fn slot_shape(
+        inputs: &'a [Shape],
+        steps: &'a [Prepared<'a>],
+        slot: usize,
+    ) -> &'a Shape {
+        if slot == 0 {
+            &inputs[0]
+        } else {
+            &steps[slot - 1].shape
+        }
+    }
+
+    fn widen(
+        &self,
+        builder: &mut Builder<'_>,
+        block: BlockId,
+        slot: usize,
+        dest: &Shape,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        Emit {
+            builder,
+            block,
+            metadata,
+        }
+        .widen(self.shape(slot), dest, self.values(slot))
     }
 
     fn step(
@@ -52,7 +311,12 @@ impl<'a> Lowering<'a> {
         let metadata = &step.metadata;
         let emit = |builder: &mut Builder<'_>, block, op| one(builder, block, op, metadata);
         match step.op {
-            Operation::Argument(index) => Ok(self.params[index]),
+            Operation::Argument(_)
+            | Operation::Select { .. }
+            | Operation::Aggregate
+            | Operation::Text(_) => {
+                unreachable!("handled by the region lowering")
+            }
             Operation::Constant(value) => emit(builder, *block, Op::Const(value)),
             Operation::Alias => Ok(self.value(source)),
             Operation::I64ToF64 => emit(builder, *block, Op::I64ToF64(self.value(source))),
@@ -114,24 +378,6 @@ impl<'a> Lowering<'a> {
                 }
                 checked(builder, block, op, args, step)
             }
-            Operation::Select {
-                arms: [yes, no],
-                lazy: false,
-                ..
-            } => emit(
-                builder,
-                *block,
-                Op::Select(
-                    self.value(source),
-                    self.value(yes.result),
-                    self.value(no.result),
-                ),
-            ),
-            Operation::Select {
-                arms,
-                ty,
-                lazy: true,
-            } => self.select(builder, block, self.value(source), arms, ty, metadata),
             Operation::ShortCircuit { parts, continue_on } => self.short_circuit(
                 builder,
                 block,
@@ -163,17 +409,6 @@ impl<'a> Lowering<'a> {
                 *block = success;
                 Ok(builder.params(success)?[0])
             }
-            Operation::Text(op) => text::emit_op(
-                op,
-                self,
-                builder,
-                block,
-                text::Location {
-                    source,
-                    destination: index + 1,
-                    metadata,
-                },
-            ),
         }
     }
 
@@ -185,50 +420,68 @@ impl<'a> Lowering<'a> {
         self.text_presence[slot].expect("typed byte slice defines presence")
     }
 
-    pub(super) fn bindings(
-        &mut self,
-        builder: &mut Builder<'_>,
-        mut block: BlockId,
-        range: Range<usize>,
-    ) -> Result<BlockId, Error> {
-        for index in self.plan.block_steps(range) {
-            if !matches!(
-                self.steps[index].op,
-                Operation::Text(text::Operation::Elided)
-            ) {
-                self.slots[index + 1] = Some(self.step(builder, &mut block, index)?);
-            }
-        }
-        Ok(block)
-    }
-
     fn select(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,
-        condition: ValueId,
+        index: usize,
         arms: &[Block; 2],
-        ty: Type,
-        metadata: &Metadata,
-    ) -> Result<ValueId, Error> {
-        let yes = builder.block(&[], Metadata::default())?;
-        let no = builder.block(&[], Metadata::default())?;
-        let join = builder.block(&[ty], metadata.clone())?;
-        builder.terminate(
+        lazy: bool,
+    ) -> Result<Vec<ValueId>, Error> {
+        let metadata = &self.steps[index].metadata;
+        let shape = &self.steps[index].shape;
+        let condition = self.value(self.plan.steps[index].src);
+        if !lazy {
+            let [yes, no] = arms;
+            let yes = self.widen(builder, *block, yes.result, shape, metadata)?;
+            let no = self.widen(builder, *block, no.result, shape, metadata)?;
+            return yes
+                .into_iter()
+                .zip(no)
+                .map(|(yes, no)| one(builder, *block, Op::Select(condition, yes, no), metadata))
+                .collect();
+        }
+        let join = builder.block(&shape.types(), metadata.clone())?;
+        self.select_arms(
+            builder,
             *block,
+            index,
+            arms,
+            |lowering, builder, end, slot| {
+                let result = lowering.widen(builder, end, slot, shape, metadata)?;
+                builder.terminate(
+                    end,
+                    Terminator::Jump(Edge::new(join, result)),
+                    metadata.clone(),
+                )
+            },
+        )?;
+        *block = join;
+        Ok(builder.params(join)?.to_vec())
+    }
+
+    fn select_arms(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: BlockId,
+        index: usize,
+        arms: &[Block; 2],
+        mut finish: impl FnMut(&Self, &mut Builder<'_>, BlockId, usize) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let metadata = &self.steps[index].metadata;
+        let condition = self.value(self.plan.steps[index].src);
+        let yes = builder.block(&[], metadata.clone())?;
+        let no = builder.block(&[], metadata.clone())?;
+        builder.terminate(
+            block,
             Terminator::Branch(condition, Edge::new(yes, []), Edge::new(no, [])),
             metadata.clone(),
         )?;
         for (arm, entry) in arms.iter().zip([yes, no]) {
-            let (end, result) = self.region(builder, entry, arm.steps.clone(), arm.result)?;
-            builder.terminate(
-                end,
-                Terminator::Jump(Edge::new(join, [result])),
-                metadata.clone(),
-            )?;
+            let end = self.region_steps(builder, entry, arm.steps.clone())?;
+            finish(self, builder, end, arm.result)?;
         }
-        *block = join;
-        Ok(builder.params(join)?[0])
+        Ok(())
     }
 
     // Logical operators and comparison chains both run the rest of the
@@ -257,7 +510,8 @@ impl<'a> Lowering<'a> {
                 Terminator::Branch(condition, yes, no),
                 metadata.clone(),
             )?;
-            (*block, condition) = self.region(builder, entry, part.steps.clone(), part.result)?;
+            *block = self.region_steps(builder, entry, part.steps.clone())?;
+            condition = self.value(part.result);
         }
         builder.terminate(
             *block,

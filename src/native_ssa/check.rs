@@ -136,6 +136,7 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 }
                 vec![constant.ty()]
             }
+            Op::EmptyText => vec![Type::TEXT],
             Op::Checked(_, lhs, rhs) => {
                 let ty = self.ty(*lhs)?;
                 if !ty.numeric() {

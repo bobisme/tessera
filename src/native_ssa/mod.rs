@@ -14,6 +14,8 @@ pub(crate) mod text;
 mod types;
 mod verify;
 
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod aggregate_replay;
 #[cfg(test)]
 pub(crate) mod eval;
 #[cfg(all(

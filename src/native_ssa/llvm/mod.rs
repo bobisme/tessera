@@ -320,6 +320,12 @@ impl FunctionEmitter<'_, '_> {
                 };
                 writeln!(self.ir, "  {} = {rhs}", Name(results[0])).unwrap();
             }
+            Op::EmptyText => writeln!(
+                self.ir,
+                "  {} = insertvalue {BUFFER} zeroinitializer, i64 0, 0",
+                Name(results[0])
+            )
+            .unwrap(),
             Op::Checked(op, lhs, rhs) => self.checked(*op, *lhs, *rhs, results),
             Op::I64ToF64(value) => writeln!(
                 self.ir,
