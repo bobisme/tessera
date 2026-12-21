@@ -1,4 +1,4 @@
-//! Borrow a literal split consumed only by a field or marker count.
+//! Borrow a literal split consumed only by a field count or marker filter.
 use super::super::{Binary as Comparison, Plan, Scalar, ScalarOp, Sum as Variant, TextOp};
 use super::DataPlan;
 use icu_properties::{CodePointSetData, props::WhiteSpace};

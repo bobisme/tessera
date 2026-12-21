@@ -2,6 +2,77 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn borrowed_filter_copies_only_selected_records_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let example = include_str!("../examples/log-matches.tes");
+    let pair = example.replace(
+        "Result (Seq String) Error",
+        "Result (Seq String, Seq String) Error",
+    );
+    let shared_input = pair.replace(
+        "Ok(filter(keep, lines))",
+        "Ok((filter(keep, lines), lines))",
+    );
+    let shared_output = pair.replace(
+        "Ok(filter(keep, lines))",
+        "selected ← filter(keep, lines)\n  Ok((selected, selected))",
+    );
+    for (program, borrowed) in [
+        (example.to_owned(), true),
+        (example.replace("ERROR", ""), true),
+        (example.replace("ERROR", "λ文"), true),
+        (shared_input, false),
+        (shared_output, true),
+    ] {
+        std::fs::write(&file, &program).unwrap();
+        let linked = Project::load(&file).unwrap().link().unwrap();
+        let plan = linked.scalar_plan().unwrap();
+        assert_eq!(
+            plan.explain().contains("borrowed records"),
+            borrowed,
+            "{program}"
+        );
+        assert!(!plan.explain().contains("direct marker count"));
+        let mut strict = linked.scalar_plan().unwrap();
+        strict.require_verified_optimizations();
+        assert!(!strict.explain().contains("borrowed records"));
+        let grants = EffectGrants::default();
+        let mut pure = Pure;
+        let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+        for (log, sep) in [
+            ("", "\n"),
+            ("ERROR", ""),
+            ("\n\nWARN\n\n", "\n"),
+            ("WARN\nskip\nFATAL\nWARN\nERROR", "\n"),
+            ("ERR\nOR\nWA\nRN\nFA\nTAL", "\n"),
+            ("λ💡文💡λ文💡WARN💡", "💡"),
+            ("aaERRORaaaaaFATALaa", "aa"),
+            ("\"WARN\"\r\nFATAL\\\r\nWARN\0\r\n", "\r\n"),
+        ] {
+            let raw = serde_json::to_string(&(log, sep)).unwrap();
+            let expected = plan.reference(&raw, false, &mut bindings).unwrap();
+            assert_eq!(plan.run(&raw, false, &mut bindings).unwrap(), expected);
+            assert_eq!(strict.run(&raw, false, &mut bindings).unwrap(), expected);
+            if sep.is_empty() {
+                assert!(expected.0.contains("EmptyNeedle"));
+            }
+            if program == example && log.starts_with("WARN\nskip") {
+                assert_eq!(
+                    expected.0,
+                    r#"⟨result: Ok(["WARN", "FATAL", "WARN", "ERROR"])⟩"#
+                );
+            }
+        }
+        let raw = r#"["WARN\nskip\nFATAL","\n"]"#;
+        assert_eq!(
+            plan.run(raw, true, &mut bindings),
+            plan.reference(raw, true, &mut bindings)
+        );
+    }
+}
+
+#[test]
 fn borrowed_records_preserve_split_semantics() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");

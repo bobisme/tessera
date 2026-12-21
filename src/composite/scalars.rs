@@ -2634,7 +2634,7 @@ impl Plan {
                         if optimize && self.data.enabled && self.data.markers.contains_key(&(i - 1))
                         {
                             text.push_str(" [shared literal search]");
-                            if self.data.record_counts.contains_key(&(i - 1)) {
+                            if self.data.borrowed_records.contains_key(&(i - 1)) {
                                 text.push_str(" [borrowed records]");
                             }
                         }
@@ -2933,7 +2933,7 @@ impl Plan {
                 if self.data_optimizations(run) && self.data.deferred_splits.contains(&i) =>
             {
                 // Keep the original Result and propagation steps. The
-                // private count reads the original text instead of this list.
+                // fused consumer reads the original text instead of this list.
                 Ok(Scalar::Seq([].into()))
             }
             ScalarOp::Text(TextOp::Length, _)
@@ -3208,45 +3208,45 @@ impl Plan {
                 if let Some(markers) = self.data.markers.get(&i)
                     && self.data_optimizations(run)
                 {
-                    if let Some(&(text, sep)) = self.data.record_counts.get(&i) {
+                    let select = self.data.filters.get(&i).copied();
+                    let count_only =
+                        select.is_some_and(|s| self.data.marker_counts.contains(&(s + 1)));
+                    let mut count = 0i64;
+                    let mut output = Vec::new();
+                    if let Some(&(text, sep)) = self.data.borrowed_records.get(&i) {
                         let (Scalar::String(log), Scalar::String(separator)) =
                             (&values[text], &values[sep])
                         else {
                             unreachable!("checked literal split")
                         };
-                        let mut count = 0i64;
                         for line in log.split(separator.as_ref()) {
                             run.tasks.check_cancelled()?;
-                            count += i64::from(markers.contains(line.as_bytes()));
+                            let hit = markers.contains(line.as_bytes());
+                            if count_only {
+                                count += i64::from(hit);
+                            } else if hit {
+                                output.push(Scalar::String(line.into()));
+                            }
                         }
-                        // The adjacent private filter and length use the
-                        // same forwarding convention as a materialized input.
-                        run.values[self.data.filters[&i] + 2] = Scalar::Int(count);
-                        return Ok(Scalar::Unit);
-                    }
-                    let rows = sums::linear_items(&values[step.src]);
-                    let select = self.data.filters.get(&i).copied();
-                    let count_only =
-                        select.is_some_and(|s| self.data.marker_counts.contains(&(s + 1)));
-                    let mut count = 0i64;
-                    let mut output = if select.is_some() {
-                        Vec::new()
                     } else {
-                        Vec::with_capacity(rows.len())
-                    };
-                    for row in rows.iter() {
-                        run.tasks.check_cancelled()?;
-                        let Scalar::String(line) = row else {
-                            unreachable!("checked text map")
-                        };
-                        let hit = markers.contains(line.as_bytes());
-                        if count_only {
-                            // Bounded by the length of the input slice.
-                            count += i64::from(hit);
-                        } else if select.is_none() {
-                            output.push(Scalar::Bool(hit));
-                        } else if hit {
-                            output.push(row.clone());
+                        let rows = sums::linear_items(&values[step.src]);
+                        if select.is_none() {
+                            output.reserve_exact(rows.len());
+                        }
+                        for row in rows.iter() {
+                            run.tasks.check_cancelled()?;
+                            let Scalar::String(line) = row else {
+                                unreachable!("checked text map")
+                            };
+                            let hit = markers.contains(line.as_bytes());
+                            if count_only {
+                                // Bounded by the length of the input slice.
+                                count += i64::from(hit);
+                            } else if select.is_none() {
+                                output.push(Scalar::Bool(hit));
+                            } else if hit {
+                                output.push(row.clone());
+                            }
                         }
                     }
                     if let Some(select) = select {
