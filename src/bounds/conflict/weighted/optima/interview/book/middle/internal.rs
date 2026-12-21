@@ -1,6 +1,7 @@
 //! Eliminate extreme first questions. Solve short residual orders by matching.
 use super::{Graph, MiddleInterview, Optima, QuestionBook};
 use std::collections::{BTreeMap, BTreeSet};
+mod branches;
 
 type Remaining = Vec<usize>;
 
@@ -143,34 +144,25 @@ impl Graph {
             .collect()
     }
 
-    // Exact equality of both adjacency lists makes a transposition an
-    // automorphism of this residual graph. Indices and low endpoints
-    // belong to replay, not to the normalized order.
-    fn signature(&self, i: usize) -> (&[usize], &[usize]) {
-        (&self.before[i], &self.after[i])
-    }
-
     fn representatives(&self) -> Vec<usize> {
+        let classes = self.branch_classes();
         let mut seen = BTreeSet::new();
         (0..self.outputs.len())
-            .filter(|&i| self.middle(i) && seen.insert(self.signature(i)))
+            .filter(|&i| self.middle(i) && seen.insert(classes[i]))
             .collect()
     }
 
-    // Independent coverage check: every internal reading must have the
-    // same two neighborhoods as an explicitly evaluated pivot.
+    // Reconstruct checked permutations covering every omitted pivot.
     fn check_coverage(&self, reps: &[usize]) -> Result<(), String> {
+        let classes = self.branch_classes();
         let mut covered = BTreeSet::new();
         for &i in reps {
-            if i >= self.outputs.len()
-                || !self.middle(i)
-                || !covered.insert((&self.before[i], &self.after[i]))
-            {
+            if i >= self.outputs.len() || !self.middle(i) || !covered.insert(classes[i]) {
                 return Err("invalid pivot representative".into());
             }
         }
-        for i in 0..self.outputs.len() {
-            if self.middle(i) && !covered.contains(&(&self.before[i], &self.after[i])) {
+        for (i, class) in classes.iter().enumerate() {
+            if self.middle(i) && !covered.contains(class) {
                 return Err("unrepresented internal pivot".into());
             }
         }
@@ -203,7 +195,7 @@ impl Graph {
 impl QuestionBook {
     /// Exact search on binary output blocks of arbitrary height. The budget
     /// counts residual orders including the root and matching leaves. Each
-    /// state tries one pivot per identical pair of in/out neighborhoods.
+    /// state tries one pivot per group connected by checked graph symmetries.
     /// Unsupported blocks and exhausted budgets return None, never estimates.
     pub fn internal(
         &self,
@@ -265,9 +257,10 @@ impl InternalInterview {
     pub fn pivot_groups(&self) -> Vec<Vec<usize>> {
         let mut groups = Vec::<Vec<usize>>::new();
         let mut indices = BTreeMap::new();
+        let classes = self.graph.branch_classes();
         for (i, &(output, _)) in self.graph.outputs.iter().enumerate() {
             if self.graph.middle(i) {
-                let slot = *indices.entry(self.graph.signature(i)).or_insert_with(|| {
+                let slot = *indices.entry(classes[i]).or_insert_with(|| {
                     groups.push(Vec::new());
                     groups.len() - 1
                 });

@@ -220,9 +220,9 @@ internal readings, three links between them, and no shared anchors.
 
 | Readings | Distinct states | Optimal questions |
 |---:|---:|---:|
-| 8 | 30 | 5 |
-| 68 | 30 | 35 |
-| 4,100 | 30 | 2,051 |
+| 8 | 27 | 5 |
+| 68 | 27 | 35 |
+| 4,100 | 27 | 2,051 |
 
 Lean proves the postponement theorem for binary orders
 (`ordered_internal_first`) via a more general default-answer simulation
@@ -255,7 +255,9 @@ This sharpens the state bound to **`3^g`**, where `g` is the original
 number of internal twin groups, including singletons. Each original
 representative was never asked, asked low or asked high during search.
 Matching leaves handle the remaining readings. `plan.pivot_groups()`
-lists the root groups by output index. The bound concerns search states;
+lists the root groups by output index, including the additional branch
+symmetries described below. Compute `g` by grouping exact twins only,
+including all singleton groups. The bound concerns search states;
 the work to process each state still depends on the remaining graph.
 
 The second part of `cargo run --release --example internal_questions`
@@ -278,3 +280,42 @@ Lean checks the swap (`twin_branch`), the loss of internal status
 (`twin_extreme`), and the sufficiency of any covering set of representatives
 (`representative_first`). The state-count argument above and Rust
 implementation remain outside those proofs.
+
+### Swapping whole branches
+
+Consider `k ≥ 2` paths `xᵢ → yᵢ → z → w` sharing the same last two
+readings. Each `yᵢ` has its own predecessor. Exchanging two of the `y`
+readings alone would break the constraints. Exchanging their `x` readings
+at the same time preserves every edge. The planner can therefore try one
+`y` and the shared `z` as first questions.
+
+Run `cargo run --release --example internal_questions`. The final example
+has 64 paths, 130 readings, **194 states and 128 questions**. With only
+the earlier twin rule, asking `y` readings and receiving low answers
+can leave any nonempty subset of paths, giving at least `2^k − 1` states
+in an exhaustive search. This is a counting argument; the example only
+executes the grouped search.
+
+After a low answer to the representative `y`, the remaining paths still
+look alike. A high answer fixes `z` and `w`, leaving the corresponding
+`x` isolated and the other pairs unconstrained by one another. Asking
+`z` instead leaves just `w` on low or all remaining pairs on high.
+Thus there is one branching state per remaining path count, two distinct
+high-answer leaves per count, and two more leaves (just `w`, or `z → w`
+after the last low `y`). This gives `3k + 2` states. Unlike exact twins,
+members of a branch group can still be internal after a question.
+
+The optimal depth is `2k`: on the schedule with every `x` low and all
+other readings high, each `x` or `y` can flip individually. For the
+upper bound, asking the first `y` costs at most `2k` on high. On low,
+repeat with one fewer path, using three questions for the final chain
+of four. This also meets the bound at `k = 2`.
+
+The [recognizer](../../src/bounds/conflict/weighted/optima/interview/book/middle/internal/branches.rs)
+peels leaves, records edge directions and pairs equal rooted trees with
+the same remaining neighbors. It checks each proposed swap as disjoint
+transpositions preserving all incident edges, then joins corresponding
+vertices into groups. This can miss symmetries inside cyclic subgraphs.
+Lean checks that any sequence of such swaps preserves both answer budgets
+and that one representative per covered group suffices (`related_branch`,
+`orbit_first`). Discovery and edge checks are implemented in Rust.

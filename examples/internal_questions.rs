@@ -82,5 +82,38 @@ fn main() -> Result<(), String> {
             plan.depth()
         );
     }
+    println!("Swapping entire branches:");
+    for k in [2, 8, 64] {
+        let n = 2 * k + 2;
+        let rule = |from, to| Difference {
+            from,
+            to,
+            min: 0,
+            max: 1,
+        };
+        let mut rules: Vec<_> = (0..n).map(|i| rule(Input(0), Output(i))).collect();
+        for i in 0..k {
+            rules.push(rule(Output(i), Output(k + i)));
+            rules.push(rule(Output(k + i), Output(2 * k)));
+        }
+        rules.push(rule(Output(2 * k), Output(2 * k + 1)));
+        let p = BoundsPlan::compile(1, n, &rules)?;
+        let set = p
+            .weighted_repair(&[0], &[])?
+            .optima(&p, &[0], &[])?
+            .ok_or("no schedule")?;
+        let plan = book
+            .internal(&set, 0, 3 * k + 2)?
+            .ok_or("exceeded branch bound")?;
+        plan.verify(&set, 0)?;
+        // Following only low answers from the private branches, the
+        // old search would already encounter all nonempty subsets.
+        println!(
+            "{k} branches: {} nonempty subsets, {} checked states, {} questions.",
+            (1u128 << k) - 1,
+            plan.states(),
+            plan.depth()
+        );
+    }
     Ok(())
 }

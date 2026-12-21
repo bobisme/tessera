@@ -307,6 +307,42 @@ theorem representative_first {α : Type} [DecidableEq α]
   obtain ⟨j,hj,inc,out⟩ := covers i hi
   exact ⟨j,k,hj,hk,fun b => twin_branch edge i j inc out b k (branches b)⟩
 
+-- The implementation joins pivot classes using whole-branch swaps.
+-- A chain of swaps need not itself be an involution.
+inductive RelatedPivot {α : Type} (edge : α → α → Prop) : α → α → Prop
+  | refl (i) : RelatedPivot edge i i
+  | swap (s : α → α) (inv : ∀ i, s (s i) = i)
+      (preserves : ∀ i j, edge i j → edge (s i) (s j)) (i) :
+      RelatedPivot edge i (s i)
+  | trans {i j k} : RelatedPivot edge i j → RelatedPivot edge j k → RelatedPivot edge i k
+
+theorem related_branch {α : Type} {edge : α → α → Prop} {i j : α}
+    (rel : RelatedPivot edge i j) (v : Bool) (d : Nat)
+    (tree : Identifies (restrictBit (OrderedBits edge) i v) d) :
+    Identifies (restrictBit (OrderedBits edge) j v) d := by
+  induction rel with
+  | refl => exact tree
+  | swap s inv preserves a =>
+    apply simulate_bit tree (fun x i => x (s i))
+    · intro x y _ _ h
+      funext i
+      simpa [inv] using congrFun h (s i)
+    · intro x hx
+      exact ⟨fun i j e => hx.1 _ _ (preserves i j e), hx.2⟩
+    · exact fun i => ⟨s i,id,fun _ _ => rfl⟩
+  | trans _ _ l r => exact r (l tree)
+
+theorem orbit_first {α : Type} [DecidableEq α] (edge : α → α → Prop)
+    (chosen : α → Prop)
+    (covers : ∀ i, Internal edge i → ∃ j, chosen j ∧ RelatedPivot edge i j)
+    {d : Nat} (t : Identifies (OrderedBits edge) d) (live : ∃ j, Internal edge j) :
+    ∃ j k, chosen j ∧ d = k+1 ∧
+      ∀ b, Identifies (restrictBit (OrderedBits edge) j b) k := by
+  obtain ⟨i,k,hi,hk,branches⟩ := ordered_internal_first edge t live
+  obtain ⟨j,hj,rel⟩ := covers i hi
+  exact ⟨j,k,hj,hk,fun b => related_branch rel b k (branches b)⟩
+
+#print axioms orbit_first
 #print axioms representative_first
 #print axioms twin_branch
 #print axioms twin_extreme

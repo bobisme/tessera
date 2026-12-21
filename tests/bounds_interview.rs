@@ -596,6 +596,49 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
 }
 
 #[test]
+fn repeated_branches_are_not_twins() {
+    let book = QuestionBook::default();
+    for k in [2, 3, 8, 64] {
+        let n = 2 * k + 2;
+        // Reverse the numbering of the private leaves.
+        let edges: Vec<_> = (0..k)
+            .flat_map(|i| [(k - 1 - i, k + i), (k + i, 2 * k)])
+            .chain([(2 * k, 2 * k + 1)])
+            .collect();
+        let p = binary(n, &edges);
+        let set = p
+            .weighted_repair(&[-6], &[])
+            .unwrap()
+            .optima(&p, &[-6], &[])
+            .unwrap()
+            .unwrap();
+        let bound = 3 * k + 2;
+        let plan = book.internal(&set, 0, bound).unwrap().unwrap();
+        plan.verify(&set, 0).unwrap();
+        assert_eq!(
+            plan.pivot_groups(),
+            vec![(k..2 * k).collect::<Vec<_>>(), vec![2 * k]]
+        );
+        assert_eq!((plan.states(), plan.depth()), (bound, 2 * k));
+        assert!(book.internal(&set, 0, bound - 1).unwrap().is_none());
+        if k <= 3 {
+            let rows: Vec<_> = (0..1usize << n)
+                .filter(|x| edges.iter().all(|&(i, j)| x >> i & 1 <= x >> j & 1))
+                .collect();
+            assert_eq!(depth(&rows, n, &mut BTreeMap::new()), plan.depth());
+            let mut paths = std::collections::BTreeSet::new();
+            for row in rows {
+                let mut answers = vec![];
+                while let Some((i, v)) = plan.next(&answers).unwrap() {
+                    answers.push(v[(row >> i) & 1]);
+                }
+                assert!(answers.len() <= plan.depth() && paths.insert(answers));
+            }
+        }
+    }
+}
+
+#[test]
 fn twins_keep_distinct_answers_and_offsets() {
     let book = QuestionBook::default();
     for k in [2, 4, 5000] {

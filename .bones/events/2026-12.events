@@ -3060,3 +3060,7 @@
 1797810842014796	tessera-i5b	itc:AQ		item.move	bn-34jl	{"state":"doing"}	blake3:wkLSR7wiyHzPQsprj7cGvM5xzfly4fi4usQ4RgjrMtk
 1797810842018963	tessera-i5b	itc:AQ		item.assign	bn-34jl	{"action":"assign","agent":"tessera-i5b"}	blake3:Ryt3EphWwAin9pX4Azp9IIWQ9Bk6Qbg_b7H_5oP6GW4
 1797810951215611	tessera-i5b	itc:AQ		item.move	bn-34jl	{"reason":"Retired 33 integrated implementation workspaces with pinned maw recovery snapshots. Preserved dni-order with unique untracked investigation data. Added merge cleanup rule to AGENTS.md.","state":"done"}	blake3:u62bNAN59ylmgEyDW7JeJ_Gz46rdGY5NZ8TKpdQQzZo
+1797810985978393	tessera-dni	itc:AQ		item.create	bn-1tx	{"kind":"task","title":"Certify internal pivot symmetries by swapping isomorphic branches with private readings"}	blake3:DTaaA8QGc5_dipOEm7pCel5OpWyrEBtpkE1GjkakZEE
+1797811003942146	tessera-dni	itc:AQ		item.move	bn-1tx	{"state":"doing"}	blake3:ICS_Er4sLgCHpkQY80eu3S6_-LOuOof0ILiLtsB5Qwg
+1797811003946508	tessera-dni	itc:AQ		item.assign	bn-1tx	{"action":"assign","agent":"tessera-dni"}	blake3:6P1_fjacUVN8Ajz6AfR0S38olLgNKbj9U0vAZP61af4
+1797811281368241	tessera-dni	itc:AQ		item.move	bn-1tx	{"reason":"Checked directed branch permutations and Lean orbit coverage. Repeated paths need 3k+2 states; 64 branches use 194 states at depth 128. 79 release tests, three internal unit tests, Clippy, formatting and example passed.","state":"done"}	blake3:yiqQXpgWzytkMtsIi7HsHbnlU5jWzGO1rdpmWtKKySM
