@@ -633,5 +633,11 @@ fn dense_cells_partial_steps_and_nested_loops() {
     );
     let error = plan.run_scalars("[[[2,1],[3,0]]]", false).unwrap_err();
     assert_eq!(error.operation.as_deref(), Some("quotient"));
-    assert!(plan.rust().unwrap_err().contains("CPU interpreter"));
+    assert_eq!(
+        plan.rust()
+            .unwrap()
+            .matches("for index in 0..count")
+            .count(),
+        3
+    );
 }

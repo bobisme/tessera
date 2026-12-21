@@ -9,12 +9,18 @@ use super::{
 use crate::{ExecutionFailure, FailureClass, modules::Capability};
 
 #[derive(Clone, Copy, Debug)]
+pub(crate) enum JoinKind {
+    Inner,
+    Left,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Intrinsic {
     WithRows,
     Project,
     Mask,
     Select,
-    Join,
+    Join(JoinKind),
     ZipAligned,
     Values,
     WithParameters,
@@ -31,7 +37,8 @@ impl Intrinsic {
             "project" => Self::Project,
             "mask" => Self::Mask,
             "select" => Self::Select,
-            "join" => Self::Join,
+            "join" => Self::Join(JoinKind::Inner),
+            "leftJoin" => Self::Join(JoinKind::Left),
             "zipAligned" => Self::ZipAligned,
             "values" => Self::Values,
             "withParameters" => Self::WithParameters,
@@ -53,7 +60,8 @@ impl Intrinsic {
             Self::Project => "origin.project",
             Self::Mask => "origin.mask",
             Self::Select => "origin.select",
-            Self::Join => "origin.join",
+            Self::Join(JoinKind::Inner) => "origin.join",
+            Self::Join(JoinKind::Left) => "origin.leftJoin",
             Self::ZipAligned => "origin.zipAligned",
             Self::Values => "origin.values",
             Self::WithParameters => "origin.withParameters",
@@ -67,7 +75,7 @@ impl Intrinsic {
     pub(crate) fn arity(self) -> usize {
         match self {
             Self::Values | Self::TenantId => 1,
-            Self::Select | Self::Join => 3,
+            Self::Select | Self::Join(_) => 3,
             _ => 2,
         }
     }
@@ -75,7 +83,7 @@ impl Intrinsic {
     pub(crate) fn callback(self) -> Option<usize> {
         match self {
             Self::WithRows | Self::WithParameters | Self::RestoreTenant => Some(1),
-            Self::Select | Self::Join => Some(2),
+            Self::Select | Self::Join(_) => Some(2),
             Self::Project | Self::Mask | Self::State => Some(0),
             _ => None,
         }
@@ -97,7 +105,7 @@ pub(crate) enum Op {
     Payload(BrandRole),
     Derive(BrandRole, usize),
     Select(usize),
-    Join(usize),
+    Join(JoinKind, usize),
     ZipAligned(usize),
     Pair(usize),
 }
@@ -128,7 +136,7 @@ impl Op {
             Self::Derive(BrandRole::Mask, _) => "mask",
             Self::Derive(..) => "state",
             Self::Select(_) => "select",
-            Self::Join(_) => "join",
+            Self::Join(kind, _) => Intrinsic::Join(*kind).name(),
             Self::ZipAligned(_) => "zipAligned",
             Self::Pair(_) => "pairState",
         }
@@ -139,7 +147,7 @@ impl Op {
             Self::Scope { body, .. } => Some(body.result),
             Self::Derive(_, id)
             | Self::Select(id)
-            | Self::Join(id)
+            | Self::Join(_, id)
             | Self::ZipAligned(id)
             | Self::Pair(id) => Some(*id),
             _ => None,
@@ -201,13 +209,17 @@ impl Op {
                 require_same("rows", rows_origin, "mask", mask_origin)?;
                 rows.clone()
             }
-            Self::Join(right) => {
+            Self::Join(kind, right) => {
                 let (left_key, left_value) = keyed_row(src)?;
                 let (right_key, right_value) = keyed_row(&slots[*right])?;
                 let key = left_key.common(&right_key).ok_or_else(|| {
                     format!("join expects the same key type, got {left_key} and {right_key}")
                 })?;
                 key.require_hashable()?;
+                let right_value = match kind {
+                    JoinKind::Inner => right_value,
+                    JoinKind::Left => Kind::Option(right_value.into()),
+                };
                 Kind::seq(Kind::Tuple([key, left_value, right_value].into()))
             }
             Self::ZipAligned(right) => {
@@ -358,7 +370,7 @@ impl Plan {
                         .collect(),
                 )
             }
-            Op::Join(right) => {
+            Op::Join(kind, right) => {
                 let (Scalar::Seq(left), Scalar::Seq(right)) =
                     (payload(source).1, payload(&run.values[*right]).1)
                 else {
@@ -372,8 +384,12 @@ impl Plan {
                 let mut joined = Vec::new();
                 for row in left.iter() {
                     let key = Key::try_from(row.field(0)).expect("checked hashable key");
-                    if let Some(matches) = index.get(&key) {
-                        joined.try_reserve(matches.len()).map_err(|_| {
+                    let matches = index.get(&key).map(Vec::as_slice).unwrap_or_default();
+                    let left_join = matches!(kind, JoinKind::Left);
+                    let missing = left_join && matches.is_empty();
+                    joined
+                        .try_reserve(matches.len() + usize::from(missing))
+                        .map_err(|_| {
                             resources::at(
                                 step,
                                 op.name(),
@@ -384,12 +400,19 @@ impl Plan {
                                 ),
                             )
                         })?;
-                        for value in matches {
-                            joined.push(Scalar::Tuple(
-                                [row.field(0).clone(), row.field(1).clone(), (*value).clone()]
-                                    .into(),
-                            ));
-                        }
+                    let tuple = |value| {
+                        Scalar::Tuple([row.field(0).clone(), row.field(1).clone(), value].into())
+                    };
+                    for &value in matches {
+                        let value = if left_join {
+                            Scalar::Option(Some(value.clone().into()))
+                        } else {
+                            value.clone()
+                        };
+                        joined.push(tuple(value));
+                    }
+                    if missing {
+                        joined.push(tuple(Scalar::Option(None)));
                     }
                 }
                 Scalar::Seq(joined.into())

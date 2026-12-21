@@ -1,0 +1,278 @@
+// Standalone launcher JSON arguments use the same token lexer as std.json.
+use super::super::runtime::{Kind, Scalar, dense_volume, input, pack};
+use super::super::table_storage::{Key, Table};
+use super::{Limits, decode};
+use std::{collections::BTreeMap, sync::Arc};
+
+enum Value {
+    Null,
+    Bool(bool),
+    Integer(i64),
+    Unsigned(u64),
+    Float(f64),
+    String(Arc<str>),
+    Array(Vec<Value>),
+    Object(BTreeMap<Arc<str>, Value>),
+}
+
+struct Reader<'a> {
+    raw: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn peek(&mut self) -> Option<u8> {
+        while self
+            .raw
+            .get(self.at)
+            .is_some_and(|&b| matches!(b, b' ' | b'\n' | b'\r' | b'\t'))
+        {
+            self.at += 1;
+        }
+        self.raw.get(self.at).copied()
+    }
+
+    fn eat(&mut self, byte: u8) -> bool {
+        if self.peek() != Some(byte) {
+            return false;
+        }
+        self.at += 1;
+        true
+    }
+
+    fn token(&mut self) -> Option<Arc<str>> {
+        let limits = Limits {
+            bytes: self.raw.len(),
+            token_bytes: self.raw.len(),
+        };
+        let (next, spelling) = decode::token(self.raw, self.at, limits).ok()?;
+        self.at = next;
+        Some(spelling)
+    }
+
+    fn list<T>(
+        &mut self,
+        close: u8,
+        mut element: impl FnMut(&mut Self) -> Option<T>,
+    ) -> Option<Vec<T>> {
+        let mut items = Vec::new();
+        if !self.eat(close) {
+            loop {
+                items.push(element(self)?);
+                if self.eat(close) {
+                    break;
+                }
+                if !self.eat(b',') {
+                    return None;
+                }
+            }
+        }
+        Some(items)
+    }
+
+    fn value(&mut self, depth: usize) -> Option<Value> {
+        let first = self.peek()?;
+        match first {
+            b'[' | b'{' if depth >= 127 => None,
+            b'[' => {
+                self.at += 1;
+                self.list(b']', |p| p.value(depth + 1)).map(Value::Array)
+            }
+            b'{' => {
+                self.at += 1;
+                let fields = self.list(b'}', |p| {
+                    if p.peek()? != b'"' {
+                        return None;
+                    }
+                    let name = p.token()?;
+                    if !p.eat(b':') {
+                        return None;
+                    }
+                    Some((name, p.value(depth + 1)?))
+                })?;
+                Some(Value::Object(fields.into_iter().collect()))
+            }
+            _ => {
+                let token = self.token()?;
+                Some(match first {
+                    b'"' => Value::String(token),
+                    b'n' => Value::Null,
+                    b't' => Value::Bool(true),
+                    b'f' => Value::Bool(false),
+                    _ if token.as_ref() == "-0" => Value::Float(-0.0),
+                    _ => {
+                        if let Ok(n) = token.parse::<i64>() {
+                            Value::Integer(n)
+                        } else if let Ok(n) = token.parse::<u64>() {
+                            Value::Unsigned(n)
+                        } else {
+                            let n = token.parse::<f64>().ok().filter(|n| n.is_finite())?;
+                            Value::Float(n)
+                        }
+                    }
+                })
+            }
+        }
+    }
+}
+
+pub(crate) fn arguments(raw: &str, kinds: &[Kind]) -> Result<Vec<Scalar>, String> {
+    let mut reader = Reader {
+        raw: raw.as_bytes(),
+        at: 0,
+    };
+    let values = match reader.value(0) {
+        Some(Value::Array(values)) if reader.peek().is_none() => values,
+        _ => return Err("expected a JSON argument array".into()),
+    };
+    if values.len() != kinds.len() {
+        return Err(format!(
+            "expected {} scalar arguments, got {}",
+            kinds.len(),
+            values.len()
+        ));
+    }
+    kinds
+        .iter()
+        .zip(&values)
+        .enumerate()
+        .map(|(i, (kind, value))| {
+            scalar(kind, value).map_err(|e| format!("argument {}: {e}", i + 1))
+        })
+        .collect()
+}
+
+fn scalar(kind: &Kind, value: &Value) -> Result<Scalar, String> {
+    let expected = || format!("expected {kind}");
+    let primitive = |word: String| input(kind.clone(), &word).map_err(|_| expected());
+    match (kind, value) {
+        (Kind::String, Value::String(text)) => Ok(Scalar::String(text.clone())),
+        (Kind::Rune, Value::String(text)) => {
+            let mut runes = text.chars();
+            let rune = runes.next().ok_or_else(expected)?;
+            if runes.next().is_some() {
+                return Err(expected());
+            }
+            Ok(Scalar::Rune(rune))
+        }
+        (Kind::Bytes, Value::Array(items)) => {
+            let bytes = items
+                .iter()
+                .map(|item| match item {
+                    Value::Integer(n) => u8::try_from(*n).ok(),
+                    _ => None,
+                })
+                .collect::<Option<_>>()
+                .ok_or_else(expected)?;
+            Ok(Scalar::Bytes(bytes))
+        }
+        (Kind::Seq(element), Value::Array(items)) => sequence(element, items).map(Scalar::Seq),
+        (Kind::Dense(element, shape), value) => dense(element, shape, value),
+        (Kind::Tuple(kinds), Value::Array(items)) if kinds.len() == items.len() => kinds
+            .iter()
+            .zip(items)
+            .enumerate()
+            .map(|(i, (kind, item))| {
+                scalar(kind, item).map_err(|e| format!("member {}: {e}", i + 1))
+            })
+            .collect::<Result<_, _>>()
+            .map(Scalar::Tuple),
+        (Kind::Record(kinds), Value::Object(fields)) if kinds.len() == fields.len() => kinds
+            .iter()
+            .map(|(name, kind)| {
+                let item = fields.get(name.as_str()).ok_or_else(expected)?;
+                scalar(kind, item)
+                    .map(|value| (name.clone(), value))
+                    .map_err(|e| format!("field {name}: {e}"))
+            })
+            .collect::<Result<_, _>>()
+            .map(Scalar::Record),
+        (Kind::Option(_), Value::Null) => Ok(Scalar::Option(None)),
+        (Kind::Option(element), Value::Object(fields)) if fields.len() == 1 => {
+            let item = fields.get("some").ok_or_else(expected)?;
+            scalar(element, item).map(|item| Scalar::Option(Some(item.into())))
+        }
+        (Kind::Result(ok, err), Value::Object(fields)) if fields.len() == 1 => {
+            let (tag, item) = fields.first_key_value().unwrap();
+            match tag.as_ref() {
+                "ok" => scalar(ok, item).map(Scalar::ok),
+                "err" => scalar(err, item).map(|item| Scalar::Result(Err(item.into()))),
+                _ => Err(expected()),
+            }
+        }
+        (Kind::Map(key, item), value) => map(key, item, value),
+        (Kind::Set(key), Value::Array(items)) => {
+            let mut set = Table::default();
+            for item in sequence(key, items)?.iter() {
+                set.get_or_insert(Key::try_from(item)?, ());
+            }
+            Ok(Scalar::Set(set.into()))
+        }
+        (
+            Kind::Nominal(_)
+            | Kind::Applied(..)
+            | Kind::ErrorSet(_)
+            | Kind::Transition(_)
+            | Kind::Utf8Error,
+            _,
+        ) => Err(format!(
+            "{kind} must be constructed inside a Tessera program"
+        )),
+        (Kind::Unit, Value::Null) => Ok(Scalar::Unit),
+        (Kind::Bool, Value::Bool(b)) => Ok(Scalar::Bool(*b)),
+        (Kind::Int(_) | Kind::Real | Kind::F32, Value::Integer(n)) => primitive(n.to_string()),
+        (Kind::Real | Kind::F32, Value::Unsigned(n)) => primitive(n.to_string()),
+        (Kind::Real | Kind::F32, Value::Float(n)) => primitive(n.to_string()),
+        (Kind::Set(key), _) => Err(format!("expected {}", Kind::Seq(key.clone()))),
+        _ => Err(expected()),
+    }
+}
+
+fn sequence(kind: &Kind, items: &[Value]) -> Result<Arc<[Scalar]>, String> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| scalar(kind, item).map_err(|e| format!("element {}: {e}", i + 1)))
+        .collect()
+}
+
+fn dense(element: &Kind, shape: &[Option<usize>], value: &Value) -> Result<Scalar, String> {
+    let Value::Array(items) = value else {
+        return Err("expected a JSON array for a dense axis".into());
+    };
+    if let Some(expected) = shape[0]
+        && items.len() != expected
+    {
+        return Err(format!(
+            "array extent {} does not match expected {expected}",
+            items.len()
+        ));
+    }
+    let items = items
+        .iter()
+        .map(|item| match &shape[1..] {
+            [] => scalar(element, item),
+            tail => dense(element, tail, item),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    pack(&items, shape, false, dense_volume)
+}
+
+fn map(key: &Kind, item: &Kind, value: &Value) -> Result<Scalar, String> {
+    let Value::Array(entries) = value else {
+        return Err("expected a JSON array of map entries".into());
+    };
+    let mut table = Table::default();
+    for (i, entry) in entries.iter().enumerate() {
+        let Value::Array(pair) = entry else {
+            return Err(format!("map entry {} must be a [key, value] pair", i + 1));
+        };
+        let [k, v] = pair.as_slice() else {
+            return Err(format!("map entry {} must be a [key, value] pair", i + 1));
+        };
+        let k = scalar(key, k).map_err(|e| format!("map entry {} key: {e}", i + 1))?;
+        let v = scalar(item, v).map_err(|e| format!("map entry {} value: {e}", i + 1))?;
+        table.insert(Key::try_from(&k)?, v);
+    }
+    Ok(Scalar::Map(table.into()))
+}

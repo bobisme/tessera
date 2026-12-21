@@ -34,11 +34,7 @@ impl Storage {
 }
 
 impl Buffer {
-    pub(in crate::composite::scalars) fn push(
-        &self,
-        value: Scalar,
-        key: Option<Arc<str>>,
-    ) -> Option<Self> {
+    pub(crate) fn push(&self, value: Scalar, key: Option<Arc<str>>) -> Option<Self> {
         let mut storage = self.storage.lock().unwrap();
         if let Some(key) = &key
             && storage.keys.get(key).is_some_and(|&index| index < self.len)
@@ -65,7 +61,7 @@ impl Buffer {
         })
     }
 
-    pub(in crate::composite::scalars) fn read<T>(&self, reader: impl FnOnce(&[Scalar]) -> T) -> T {
+    pub(crate) fn read<T>(&self, reader: impl FnOnce(&[Scalar]) -> T) -> T {
         let storage = self.storage.lock().unwrap();
         reader(&storage.items[..self.len])
     }

@@ -32,6 +32,8 @@ mod json;
 pub(crate) use json::JsonOp;
 mod keys;
 pub(crate) mod machine;
+mod native_control;
+mod native_values;
 mod network;
 mod order;
 pub(crate) mod origins;
@@ -55,6 +57,7 @@ mod tables;
 mod tasks;
 mod text;
 mod time;
+mod value_ops;
 pub(crate) use repetition::{Repeat, Repetition};
 use runtime::Binary;
 pub use runtime::IoError;
@@ -72,6 +75,13 @@ impl Kind {
                 format!("Kind::Dense(({}).into(), {:?}.into())", el.rust(), shape)
             }
             Self::Seq(el) => format!("Kind::Seq(({}).into())", el.rust()),
+            Self::Set(el) => format!("Kind::Set(({}).into())", el.rust()),
+            Self::Option(el) => format!("Kind::Option(({}).into())", el.rust()),
+            Self::Transition(el) => format!("Kind::Transition(({}).into())", el.rust()),
+            Self::Map(a, b) => format!("Kind::Map(({}).into(), ({}).into())", a.rust(), b.rust()),
+            Self::Result(a, b) => {
+                format!("Kind::Result(({}).into(), ({}).into())", a.rust(), b.rust())
+            }
             Self::Tuple(items) => {
                 let items = items.iter().map(Self::rust).collect::<Vec<_>>().join(", ");
                 format!("Kind::Tuple(vec![{items}].into())")
@@ -85,6 +95,14 @@ impl Kind {
                 format!("Kind::Record(vec![{fields}].into())")
             }
             Self::Nominal(id) => format!("Kind::Nominal({})", id.rust()),
+            Self::Applied(id, args) => {
+                let args = args.iter().map(Self::rust).collect::<Vec<_>>().join(", ");
+                format!("Kind::Applied({}, vec![{args}].into())", id.rust())
+            }
+            Self::ErrorSet(ids) => {
+                let ids = ids.iter().map(Nominal::rust).collect::<Vec<_>>().join(", ");
+                format!("Kind::ErrorSet(vec![{ids}].into())")
+            }
             _ => format!("Kind::{self:?}"),
         }
     }
@@ -336,12 +354,21 @@ impl Kind {
 
 impl Nominal {
     fn rust(&self) -> String {
-        // Only nominal equality is observable in the kernel. Encode path bytes
-        // injectively without requiring the original path to be Unicode.
-        let module = format!("{:?}", self.module.as_os_str().as_encoded_bytes());
+        // Preserve both module identity and the path shown in type errors.
+        let module = match self.module.to_str() {
+            Some(path) => format!("{path:?}.into()"),
+            None if cfg!(unix) => format!(
+                "std::path::PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec!{:?}))",
+                self.module.as_os_str().as_encoded_bytes()
+            ),
+            None => format!(
+                "{:?}.into()",
+                format!("\0{:?}", self.module.as_os_str().as_encoded_bytes())
+            ),
+        };
         format!(
-            "Nominal {{ module: {:?}.into(), name: {:?}.into(), snapshot: {:?}.into(), opaque: {}, secret: {}, arity: {} }}",
-            module, self.name, self.snapshot, self.opaque, self.secret, self.arity,
+            "Nominal {{ module: {module}, name: {:?}.into(), snapshot: {:?}.into(), opaque: {}, secret: {}, arity: {} }}",
+            self.name, self.snapshot, self.opaque, self.secret, self.arity,
         )
     }
 }
@@ -1504,10 +1531,13 @@ fn collection_contexts(
             }
             ScalarOp::Repeat(repeat) => {
                 if let Some(id) = repeat.seed {
-                    let hint = if repeat.kind.collects() {
-                        hint.as_ref().and_then(Kind::element)
-                    } else {
-                        hint
+                    let hint = match repeat.kind {
+                        kind if kind.collects() => hint.as_ref().and_then(Kind::element),
+                        Repetition::LoopFuel => match hint {
+                            Some(Kind::Result(ok, err)) if ok == err => Some(ok.as_ref().clone()),
+                            _ => None,
+                        },
+                        _ => hint,
                     };
                     set(id, hint);
                 }
@@ -2659,11 +2689,7 @@ impl Plan {
                 for part in parts {
                     match part {
                         Interpolation::Text(literal) => text.push_str(literal),
-                        Interpolation::Value(id) => match &values[*id] {
-                            Scalar::String(value) => text.push_str(value),
-                            Scalar::Rune(value) => text.push(*value),
-                            value => write!(text, "{value}").unwrap(),
-                        },
+                        Interpolation::Value(id) => value_ops::interpolate(&mut text, &values[*id]),
                     }
                 }
                 Ok(Scalar::String(text.into()))
@@ -3609,9 +3635,26 @@ impl Plan {
             .collect()
     }
 
-    fn rust_steps(&self, range: Range<usize>, code: &mut String, sites: &super::native::Sites<'_>) {
+    fn rust_steps(
+        &self,
+        range: Range<usize>,
+        code: &mut String,
+        functions: &mut String,
+        sites: &super::native::Sites<'_>,
+        boundary: Option<usize>,
+    ) {
         for i in self.block_steps(range) {
             let step = &self.steps[i];
+            if matches!(
+                step.op,
+                ScalarOp::MapErrInput
+                    | ScalarOp::MapItem
+                    | ScalarOp::FoldItem
+                    | ScalarOp::FoldState
+                    | ScalarOp::LoopInput { .. }
+            ) {
+                continue; // Bound by the generated callback's caller.
+            }
             let src = step.src;
             let line = step.line;
             let kind = &self.slots[i + 1];
@@ -3628,10 +3671,12 @@ impl Plan {
                 ScalarOp::Constant(Scalar::String(x), _) => write!(code, "Scalar::String({x:?}.into())").unwrap(),
                 ScalarOp::Constant(x, _) => write!(code, "Scalar::{x:?}").unwrap(),
                 ScalarOp::Unary(op) => write!(
-                    code, "Unary::{op:?}.apply(v{src}.clone()).map_err(|e| {site}.fail(FailureClass::{class:?}, format!(\"line {line}: {{e}}\")))?"
+                    code, "Unary::{op:?}.apply(v{src}.clone()).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?"
                 ).unwrap(),
+                ScalarOp::Binary(op, rhs) if op.is_order() && matches!(kind, Kind::Dense(..)) =>
+                    write!(code, "value_ops::mask(&v{src}, &v{rhs}, |a, b| Binary::{op:?}.test_order(a.order(b)), dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?}, e))?").unwrap(),
                 ScalarOp::Binary(op, rhs) => write!(
-                    code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), Kind::{kind:?}, |x| warnings.push(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, format!(\"line {line}: {{e}}\")))?"
+                    code, "Binary::{op:?}.apply(v{src}.clone(), v{rhs}.clone(), {}, |x| warnings.push(warn({line}, x))).map_err(|e| {site}.fail(FailureClass::{class:?}, e).with_display_line({line}))?", kind.rust()
                 ).unwrap(),
                 ScalarOp::Product(layout, _) => code.push_str(&rust_product(layout, "Scalar", |&id| format!("v{id}.clone()"))),
                 ScalarOp::Collection(ids) => {
@@ -3648,6 +3693,9 @@ impl Plan {
                     let Kind::Dense(_, shape) = kind else { unreachable!("checked stack type") };
                     write!(code, "{{let Scalar::Seq(items) = &v{src} else {{ unreachable!() }}; pack(items, &{shape:?}, true, dense_volume).map_err(|e| {site}.fail(FailureClass::{class:?},e))?}}").unwrap();
                 }
+                ScalarOp::Text(op, args) => {
+                    native_values::emit_text(code, *op, src, *args, kind, &site, class);
+                }
                 ScalarOp::ArrayCall(_, args) => {
                     let args = args.iter().map(|id| format!("&v{id}")).collect::<Vec<_>>().join(", ");
                     let call = sites.site("array_call", None, step.origin.clone());
@@ -3663,49 +3711,43 @@ impl Plan {
                 }
                 ScalarOp::Construct(ctor, args) => {
                     let cells = args.iter().map(|id| format!("v{id}.clone()")).collect::<Vec<_>>().join(", ");
-                    write!(code, "Scalar::Variant({}, {:?}.into(), vec![{cells}].into())", ctor.nominal.rust(), ctor.case).unwrap();
+                    code.push('{');
+                    for (id, expected) in args.iter().zip(&ctor.checked_payload) {
+                        write!(code, "check_value(&v{id}, &{}).map_err(|e| {site}.fail(FailureClass::{class:?}, e))?;", expected.rust()).unwrap();
+                    }
+                    write!(code, "Scalar::Variant({}, {:?}.into(), vec![{cells}].into())}}", ctor.nominal.rust(), ctor.case).unwrap();
                 }
                 ScalarOp::Ascribe(..) => write!(code, "{{check_value(&v{src}, &{}).map_err(|e| {site}.fail(FailureClass::{class:?},e))?;v{src}.clone()}}", kind.rust()).unwrap(),
                 ScalarOp::MatchProject(field) => {
                     write!(code, "v{src}.field({}).clone()", field.native_index(&self.slots[src])).unwrap();
                 }
-                ScalarOp::Match(branch) => {
-                    writeln!(code, "'match{i}: {{").unwrap();
-                    for (arm, [guard, body]) in branch.arms.iter().zip(branch.blocks.as_chunks::<2>().0) {
-                        writeln!(code, "if {} {{", arm.pattern.rust_test(&format!("(&v{src})"))).unwrap();
-                        self.rust_steps(guard.steps.clone(), code, sites);
-                        if arm.guarded {
-                            writeln!(code, "if v{}.boolean() {{", guard.result).unwrap();
-                        }
-                        self.rust_steps(body.steps.clone(), code, sites);
-                        writeln!(code, "break 'match{i} v{}.clone();\n}}", body.result).unwrap();
-                        if arm.guarded {
-                            code.push_str("}\n");
-                        }
-                    }
-                    code.push_str("unreachable!(\"checked exhaustive match\")\n}");
+                ScalarOp::Match(_) => {
+                    self.rust_match(i, code, functions, sites, boundary);
                 }
-                ScalarOp::Host(..) | ScalarOp::Text(..) | ScalarOp::Interpolate(_)
-                | ScalarOp::Task(..) | ScalarOp::Channel(..) | ScalarOp::Sum(_) | ScalarOp::Stream(_) | ScalarOp::Boundary(_) | ScalarOp::Contract { .. }
-                | ScalarOp::MapErrInput | ScalarOp::MapErr { .. } | ScalarOp::Map { .. }
+                ScalarOp::Sum(_) | ScalarOp::Boundary(_) | ScalarOp::MapErr { .. }
+                | ScalarOp::Map { .. } | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
+                | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_) =>
+                    self.rust_control(i, code, functions, sites, boundary),
+                ScalarOp::Host(..)
+                | ScalarOp::Task(..) | ScalarOp::Channel(..) | ScalarOp::Stream(_) | ScalarOp::Contract { .. }
+                | ScalarOp::MapErrInput
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
-                | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
                 | ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Origin(_)
-                | ScalarOp::LoopInput { .. } | ScalarOp::Transition { .. } => unreachable!("interpreter-only operation"),
+                | ScalarOp::LoopInput { .. } => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], lazy } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
                     if *lazy {
-                        self.rust_steps(yes.steps.clone(), code, sites);
+                        self.rust_steps(yes.steps.clone(), code, functions, sites, boundary);
                     }
                     writeln!(code, "v{}.clone()\n}} else {{", yes.result).unwrap();
                     if *lazy {
-                        self.rust_steps(no.steps.clone(), code, sites);
+                        self.rust_steps(no.steps.clone(), code, functions, sites, boundary);
                     }
                     write!(code, "v{}.clone()\n}}", no.result).unwrap();
                 }
                 ScalarOp::Logical { rhs, and } => {
                     writeln!(code, "if v{src}.boolean() == {and} {{").unwrap();
-                    self.rust_steps(rhs.steps.clone(), code, sites);
+                    self.rust_steps(rhs.steps.clone(), code, functions, sites, boundary);
                     write!(code, "v{}.clone()\n}} else {{ v{src}.clone() }}", rhs.result).unwrap();
                 }
                 ScalarOp::Chain(links) => {
@@ -3713,7 +3755,7 @@ impl Plan {
                     let mut previous = src;
                     for link in links {
                         writeln!(code, "if !v{previous}.boolean() {{ break 'chain{i} Scalar::Bool(false); }}").unwrap();
-                        self.rust_steps(link.steps.clone(), code, sites);
+                        self.rust_steps(link.steps.clone(), code, functions, sites, boundary);
                         previous = link.result;
                     }
                     write!(code, "v{previous}.clone()\n}}").unwrap();
@@ -3744,21 +3786,20 @@ impl Plan {
                     .into(),
             );
         }
-        if self
-            .steps
-            .iter()
-            .any(|step| matches!(step.op, ScalarOp::Repeat(_)))
-        {
+        let json_inputs = self.inputs.iter().any(Kind::needs_interpreter);
+        if self.extent_signature.is_some() {
             return Err(
-                "ordered repetition requires the CPU interpreter; native kernels are unavailable"
+                "entry-bound symbolic extents are not available in standalone scalar CPU builds"
                     .into(),
             );
         }
-        let text_inputs =
-            !self.inputs.is_empty() && self.inputs.iter().all(|kind| *kind == Kind::String);
-        if (!text_inputs && self.inputs.iter().any(Kind::needs_interpreter))
-            || self.slots.iter().any(|kind| !kind.native_value())
-            || self.steps.iter().enumerate().any(|(i, step)| {
+        if self
+            .inputs
+            .iter()
+            .chain(&self.slots)
+            .chain(&self.output_kinds)
+            .any(|kind| !kind.native_value())
+            || self.steps.iter().any(|step| {
                 matches!(
                     step.op,
                     ScalarOp::Host(..)
@@ -3767,31 +3808,32 @@ impl Plan {
                         | ScalarOp::WithFile { .. }
                         | ScalarOp::Origin(_)
                         | ScalarOp::ReadUpTo { .. }
-                        | ScalarOp::Interpolate(_)
-                        | ScalarOp::Sum(_)
-                        | ScalarOp::Boundary(_)
+                        | ScalarOp::Stream(_)
                         | ScalarOp::Contract { .. }
-                        | ScalarOp::MapErrInput
-                        | ScalarOp::MapErr { .. }
-                        | ScalarOp::Map { .. }
-                        | ScalarOp::MapItem
-                        | ScalarOp::FoldItem
-                        | ScalarOp::FoldState
-                        | ScalarOp::TryFold { .. }
-                        | ScalarOp::LoopInput { .. }
-                        | ScalarOp::Transition { .. }
-                ) || matches!(step.op, ScalarOp::Text(op, _) if !matches!(op, TextOp::Length | TextOp::Words | TextOp::Stack))
-                    || matches!(step.op, ScalarOp::Binary(op, _) if op.is_order() && matches!(self.slots[i + 1], Kind::Dense(..)))
+                ) || matches!(&step.op, ScalarOp::Repeat(repeat)
+                    if !matches!(repeat.kind, Repetition::Fold | Repetition::FoldWhile
+                        | Repetition::For | Repetition::Scan | Repetition::Iterate))
+                    || matches!(&step.op, ScalarOp::Construct(ctor, _)
+                    if ctor.checked_payload.iter().any(|kind| !kind.native_value()))
             })
         {
             return Err(
                 "this entry uses inputs or operations that require the CPU interpreter; native kernels are unavailable".into(),
             );
         }
+        if let Some(op) = self.steps.iter().find_map(|step| match step.op {
+            ScalarOp::Text(op, _) if !native_values::supports_text(op) => Some(op),
+            _ => None,
+        }) {
+            return Err(format!(
+                "{} is not available in standalone scalar CPU builds",
+                op.name()
+            ));
+        }
         let mut artifact = super::native::CpuArtifact::default();
         artifact
             .rust
-            .push_str("#![allow(dead_code, unused_imports, unused_mut, unused_variables)]\n");
+            .push_str("#![allow(dead_code, unused_imports, unused_labels, unused_mut, unused_parens, unused_variables)]\n");
         artifact.checked_stdio();
         artifact.array_view();
         for (index, step) in self.steps.iter().enumerate() {
@@ -3801,7 +3843,7 @@ impl Plan {
         }
         let code = &mut artifact.rust;
         code.push_str(
-            "// Standalone numeric kernels cannot construct interpreter-only values.\n\
+            "// Standalone scalar kernels cannot construct provider-only values.\n\
              type IoDiagnostic = std::convert::Infallible;\n\
              mod random {\n\
                  pub type KeyValue = std::convert::Infallible;\n\
@@ -3812,13 +3854,16 @@ impl Plan {
                  pub type SecretBytes = std::convert::Infallible;\n\
                  pub type SigningKey = std::convert::Infallible;\n\
              }\n\
-             mod json {\n\
-                 pub type Buffer = std::convert::Infallible;\n\
-             }\n\
              mod streams {\n\
                  pub type Stream = std::convert::Infallible;\n\
              }\n",
         );
+        let json_primitives = self
+            .steps
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Text(TextOp::Json(_), _)));
+        native_values::include_json(&mut artifact, json_primitives, json_inputs);
+        let code = &mut artifact.rust;
         let site = sites.site("input", self.signature.clone(), None);
         writeln!(
             code,
@@ -3834,9 +3879,12 @@ impl Plan {
                 "\n}\nmod scalar {\n",
                 include_str!("scalars/runtime.rs"),
                 "\nuse super::{FailureClass, INPUT_SITE, NativeFailure, Site};\n",
+                "\nuse super::{scalar as runtime, table_storage, json};\nmod value_ops {\n",
+                include_str!("scalars/value_ops.rs"),
+                "\n}\n",
                 include_str!("scalars/dense_runtime.rs"),
                 r#"
-fn dense_volume(shape: &[usize]) -> Result<usize, String> {
+pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
     use super::array_view::{ViewError, element_count};
     element_count(shape).map_err(|error| match error {
         ViewError::Overflow => "array element count overflow".into(),
@@ -3846,6 +3894,13 @@ fn dense_volume(shape: &[usize]) -> Result<usize, String> {
 "#,
             ],
         );
+        if self
+            .steps
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Text(TextOp::Table(_), _)))
+        {
+            native_values::include_tables(&mut artifact);
+        }
         let code = &mut artifact.rust;
         let whitespace =
             icu_properties::CodePointSetData::new::<icu_properties::props::WhiteSpace>()
@@ -3858,28 +3913,24 @@ fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             "fn word_whitespace(ch: char) -> bool {{ matches!(ch as u32, {whitespace}) }}"
         )
         .unwrap();
-        if text_inputs {
-            artifact.include(
-                "scalar_text_input",
-                &[include_str!("scalars/native_text_input.rs")],
-            );
-        }
-        let code = &mut artifact.rust;
         code.push_str(
             "\npub fn run(raw: &str) -> Result<(String, Vec<String>), NativeFailure> {\n",
         );
-        if text_inputs {
-            code.push_str("let words = read_text_arguments(raw).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e))?;\n");
+        let n = self.inputs.len();
+        if json_inputs {
+            let kinds = self
+                .inputs
+                .iter()
+                .map(Kind::rust)
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(code, "let values = json::arguments(raw, &[{kinds}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, e))?;\nlet [{}]: [Scalar; {n}] = values.try_into().expect(\"checked argument count\");",
+                (0..n).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(", ")).unwrap();
         } else {
             code.push_str("let words = raw.split_whitespace().collect::<Vec<_>>();\n");
-        }
-        let n = self.inputs.len();
-        writeln!(code, "if words.len() != {n} {{ return Err(INPUT_SITE.fail(FailureClass::Precondition, format!(\"expected {n} scalar arguments, got {{}}\", words.len()))); }}").unwrap();
-        for (i, kind) in self.inputs.iter().enumerate() {
-            if text_inputs {
-                writeln!(code, "let arg{i} = words[{i}].clone();").unwrap();
-            } else {
-                writeln!(code, "let arg{i} = input(Kind::{kind:?}, words[{i}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, format!(\"argument {}: {{e}}\")))?;", i + 1).unwrap();
+            writeln!(code, "if words.len() != {n} {{ return Err(INPUT_SITE.fail(FailureClass::Precondition, format!(\"expected {n} scalar arguments, got {{}}\", words.len()))); }}").unwrap();
+            for (i, kind) in self.inputs.iter().enumerate() {
+                writeln!(code, "let arg{i} = input({}, words[{i}]).map_err(|e| INPUT_SITE.fail(FailureClass::Precondition, format!(\"argument {}: {{e}}\")))?;", kind.rust(), i + 1).unwrap();
             }
         }
         if self.inputs.is_empty() {
@@ -3887,19 +3938,56 @@ fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         } else {
             code.push_str("let v0 = arg0.clone();\n");
         }
-        code.push_str("let mut warnings = Vec::new();\n");
-        self.rust_steps(0..self.steps.len(), code, sites);
+        writeln!(
+            code,
+            "let mut warnings: Vec<String> = vec![{}];",
+            self.lints
+                .iter()
+                .map(|lint| format!("{lint:?}.into()"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+        .unwrap();
+        let entry_result = match self.result_layout {
+            Layout::Leaf(id) if matches!(self.slots[id], Kind::Result(..)) => Some(id),
+            _ => None,
+        };
+        // The outer evaluator catches propagation even if the entry's
+        // result boundary was not explicitly represented in its graph.
+        let entry_label = self.steps.len();
+        if let Some(id) = entry_result {
+            writeln!(code, "let v{id} = 'result{entry_label}: {{").unwrap();
+        }
+        let mut functions = String::new();
+        self.rust_steps(
+            0..self.steps.len(),
+            code,
+            &mut functions,
+            sites,
+            entry_result.map(|_| entry_label),
+        );
+        if let Some(id) = entry_result {
+            writeln!(code, "v{id}.clone()\n}};").unwrap();
+        }
         let site = sites.site("result", self.signature.clone(), None);
         for ((name, id), kind) in self.outputs.iter().zip(&self.output_kinds) {
             let prefix = format!("{name}: ");
             writeln!(code, "check_value(&v{id}, &{}).map_err(|e| {site}.fail(FailureClass::Postcondition, format!(\"{{}}{{e}}\", {prefix:?})))?;", kind.rust()).unwrap();
+        }
+        if let Some(id) = entry_result {
+            writeln!(code, "if let Scalar::Result(Err(error)) = &v{id} {{ return Err({site}.fail(FailureClass::ReturnedError, format!(\"entry returned Err({{error}})\"))); }}").unwrap();
         }
         let fields = crate::products::render_outputs(
             &self.outputs,
             self.structured.then_some(&self.result_layout),
             |id| format!("{{v{id}}}"),
         );
-        writeln!(code, "Ok((format!({:?}), warnings))\n}}\n}}", fields).unwrap();
+        writeln!(
+            code,
+            "Ok((format!({:?}), warnings))\n}}\n{functions}\n}}",
+            fields
+        )
+        .unwrap();
         artifact.include("scalar_driver", &[
             r#"
 pub fn kernel_with_warnings(raw: &str) -> Result<(String, Vec<String>), String> {

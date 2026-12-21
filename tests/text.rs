@@ -69,7 +69,7 @@ fn strict_decode_returns_a_byte_offset_and_lossy_decode_is_explicit() {
         assert_eq!(failure.class, FailureClass::Precondition);
         assert!(failure.message.contains("expected Bytes"), "{failure}");
     }
-    assert!(plan.rust().unwrap_err().contains("CPU interpreter"));
+    assert!(plan.rust().unwrap().contains("value_ops::decode_utf8(b)"));
     assert_eq!(
         plan.gpu_rust_with_failure("cuda").unwrap_err().class,
         FailureClass::UnsupportedTarget,

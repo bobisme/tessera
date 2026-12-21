@@ -82,10 +82,11 @@ impl Parser<'_> {
                     self.scalar(rows, ScalarOp::Origin(Op::Select(mask)), site.clone())?;
                 (selected, BrandRole::Rows)
             }
-            Intrinsic::Join => {
+            Intrinsic::Join(kind) => {
                 let left = value(0)?;
                 let right = value(1)?.slot(site.line)?;
-                let joined = self.scalar(left, ScalarOp::Origin(Op::Join(right)), site.clone())?;
+                let joined =
+                    self.scalar(left, ScalarOp::Origin(Op::Join(kind, right)), site.clone())?;
                 (joined, BrandRole::Rows)
             }
             Intrinsic::WithRows => (value(0)?, BrandRole::Rows),

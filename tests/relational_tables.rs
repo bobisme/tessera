@@ -1,0 +1,134 @@
+use serde_json::{Value, json};
+use std::{path::Path, process::Command};
+use tessera::modules::{EffectBindings, EffectGrants, Project, VirtualProvider};
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+type Sale = (i64, &'static str, bool);
+type Note = (i64, Option<&'static str>);
+
+fn option_text(note: Option<&str>) -> String {
+    match note {
+        Some(text) => format!("Some({text:?})"),
+        None => "None".into(),
+    }
+}
+
+fn reference_report(sales: &[Sale], notes: &[Note]) -> String {
+    let mut selected = Vec::new();
+    let mut inner = Vec::new();
+    let mut outer = Vec::new();
+    let mut totals: Vec<(i64, String)> = Vec::new();
+    for &(key, label, active) in sales {
+        if !active {
+            continue;
+        }
+        selected.push((key, label));
+
+        // A nested-loop reference deliberately does not use the library's index.
+        let outer_start = outer.len();
+        for &(other_key, note) in notes {
+            if key == other_key {
+                let note = option_text(note);
+                inner.push(format!("({key}, {label:?}, {note})"));
+                outer.push(format!("({key}, {label:?}, Some({note}))"));
+            }
+        }
+        if outer.len() == outer_start {
+            outer.push(format!("({key}, {label:?}, None)"));
+        }
+
+        if let Some((_, total)) = totals.iter_mut().find(|(prior, _)| *prior == key) {
+            total.push('/');
+            total.push_str(label);
+        } else {
+            totals.push((key, format!("/{label}")));
+        }
+    }
+    format!(
+        "⟨result: ⟨selected: {selected:?} ∥ inner: [{}] ∥ outer: [{}] ∥ totals: {totals:?}⟩⟩",
+        inner.join(", "),
+        outer.join(", ")
+    )
+}
+
+#[test]
+fn projection_selection_joins_and_group_folds_match_reference() {
+    let linked = Project::load(Path::new(FIXTURES).join("relational-table.tes"))
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default();
+    let mut provider = VirtualProvider::default();
+    let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+
+    let sales_cases: &[&[Sale]] = &[
+        &[],
+        &[(3, "skip", false)],
+        &[(2, "first", true)],
+        &[
+            (2, "first", true),
+            (8, "skip", false),
+            (-1, "missing", true),
+            (2, "next", true),
+            (1, "last", true),
+            (2, "next", true),
+        ],
+        &[(1, "last", true), (2, "next", true), (2, "first", true)],
+    ];
+    let note_cases: &[&[Note]] = &[
+        &[],
+        &[(7, Some("unmatched"))],
+        &[(2, None)],
+        &[
+            (2, None),
+            (1, Some("one")),
+            (2, Some("two")),
+            (2, Some("two")),
+            (7, Some("unmatched")),
+        ],
+        &[(2, Some("two")), (1, Some("one")), (2, None)],
+    ];
+    for sales in sales_cases {
+        for notes in note_cases {
+            let sales_json: Vec<Value> = sales
+                .iter()
+                .map(|(key, label, active)| json!({"key": key, "label": label, "active": active}))
+                .collect();
+            let notes_json: Vec<Value> = notes
+                .iter()
+                .map(|(key, note)| json!({"key": key, "text": note.map(|text| json!({"some": text}))}))
+                .collect();
+            let input = json!([sales_json, notes_json]).to_string();
+            let (actual, _) = plan.run(&input, false, &mut bindings).unwrap();
+            assert_eq!(actual.trim(), reference_report(sales, notes), "{input}");
+        }
+    }
+}
+
+#[test]
+fn invalid_keys_and_stale_masks_are_rejected_even_without_rows() {
+    for (fixture, expected) in [
+        ("table-key-mismatch.tes", "join expects the same key type"),
+        ("table-null-key.tes", "Option Int is not a hashable key"),
+        ("table-stale-mask.tes", "origin mismatch"),
+        ("table-stale-join-mask.tes", "origin mismatch"),
+    ] {
+        for (command, options) in [
+            ("type", &[][..]),
+            ("check", &["--no-lean"][..]),
+            ("run", &[][..]),
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+                .arg(command)
+                .arg(Path::new(FIXTURES).join("backends").join(fixture))
+                .args(options)
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "{command}: {fixture}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains(expected), "{command}: {fixture}: {error}");
+        }
+    }
+}

@@ -54,7 +54,7 @@ FIXTURES = {
 }
 
 for name, line, capability in [
-    ("word_count", 32, "cli.args"), ("streaming", 20, "cli.args"),
+    ("word_count", 32, "cli.args"), ("streaming", 26, "cli.args"),
     ("store", 26, "fs.read"), ("training", 80, "fs.read"),
 ]:
     FIXTURES[name]["reject"] = {"interpreter": {

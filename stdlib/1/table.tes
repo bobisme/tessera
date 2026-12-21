@@ -1,0 +1,12 @@
+pub use super.origin (withRows, project, mask, select, zipAligned, values, join as innerJoin, leftJoin)
+
+use super.origin as origin
+use super.collections (aggregateBy, mapEntries)
+
+## Test rows once in order, then call callback with the selected rows at a fresh origin.
+pub filterRows(predicate, rows, callback) ←
+  origin.select(origin.mask(predicate, rows), rows, callback)
+
+## Fold each group in source order from seed and pass first-seen (key, total) rows at a fresh origin.
+pub groupAggregate(keyOf, step, seed, rows, callback) ←
+  origin.withRows(mapEntries(aggregateBy(keyOf, step, seed, origin.values(rows))), callback)

@@ -42,3 +42,43 @@ duplicateEvents() : () → Seq Event ←
 main() : () → Seq Snapshot ← scanMachine(step, initial(), duplicateEvents())
 
 fixedReplay() : () → Seq Snapshot ← scanMachine(stepFixed, initial(), duplicateEvents())
+
+# Holds on every reachable state with stepFixed, but Shipping(true) refutes induction.
+noDuplicate(state) : State → Bool ← state ≠ DuplicateShipment()
+
+safeState(state) : State → Bool ← noDuplicate(state) ∧ state ≠ Shipping(true)
+
+badInitial() : () → State ← DuplicateShipment()
+
+atMostOneDispatch(start, events, decisions) : State × Seq Event × Seq Decision → Bool ←
+  fold((count, decision) ↦ count + dispatchCount(decision), 0, decisions) ≤ 1
+
+dispatchCount(decision) : Decision → Int ←
+  match decision
+    Ok(Some(change)) → length(change.commands)
+    _ → 0
+
+neverSafe(start, events, decisions) : State × Seq Event × Seq Decision → Bool ← false
+
+monitorEvents() : () → Seq Event ←
+  [Dispatched(),Authorize(),Confirm(),RequestShip(),Dispatched(),RequestShip(),Dispatched(),Cancel()]
+
+fewerThanSeven(start, events, decisions) : State × Seq Event × Seq Decision → Bool ← length(events) < 7
+
+failedAlphabet() : () → Seq Event ←
+  if length(duplicateEvents()) + 9223372036854775807 > 0 then duplicateEvents() else []
+
+type BitEvent ← SetDuplicate(Bool)
+
+stepBit(state, event) : State × BitEvent → Decision ←
+  match event
+    SetDuplicate(false) → Ok(None())
+    SetDuplicate(true) → accept(DuplicateShipment(), [])
+
+stepBitOverflow(state, event) : State × BitEvent → Decision ←
+  match event
+    SetDuplicate(flag) →
+      at ← if flag then 1 else 0
+      commands ← [Dispatch()]
+      command ← commands[at]
+      accept(state, [command])

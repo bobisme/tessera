@@ -1,6 +1,6 @@
 //! Read-only evidence from typed scalar slots. This pass does not change
 //! type checking or remove runtime checks.
-use super::{Binary, Block, Kind, Plan, Scalar, ScalarOp, Step, TextOp, Unary};
+use super::{Binary, Block, Kind, Plan, Repeat, Repetition, Scalar, ScalarOp, Step, TextOp, Unary};
 use crate::{
     SourceSpan,
     modules::{RefinementObligation, RefinementStatus as Status},
@@ -63,6 +63,59 @@ impl Plan {
                 });
             };
             match step.op {
+                ScalarOp::Repeat(ref repeat) if repeat.kind == Repetition::LoopDecreasing => {
+                    let nonnegative = self.proof(
+                        self.integer_subject(src),
+                        (0, i128::from(i64::MAX)),
+                        &active,
+                    );
+                    let (status, reason, guards) = evidence(
+                        nonnegative.clone(),
+                        "initial integer bounds imply nonnegativity",
+                        "the interpreter checks the initial measure before calling the step",
+                    );
+                    record(
+                        "initial loop measure is nonnegative".into(),
+                        status,
+                        reason,
+                        guards,
+                    );
+                    let countdown = self.countdown_proof(repeat);
+                    if let (Some(mut initial_guards), Some(guard)) = (nonnegative, countdown) {
+                        initial_guards.push(guard);
+                        record(
+                            "loop terminates successfully".into(),
+                            Status::Proved,
+                            "the initial measure is nonnegative and the guarded countdown reaches zero and stops",
+                            initial_guards,
+                        );
+                    } else {
+                        record(
+                            "loop measure strictly decreases and stays nonnegative".into(),
+                            Status::RuntimeChecked,
+                            "the interpreter checks each Continue before the backedge",
+                            vec![],
+                        );
+                        record(
+                            "loop terminates successfully".into(),
+                            Status::Unresolved,
+                            if countdown.is_some() {
+                                "the countdown reaches Stop on nonnegative input; initial nonnegativity is only runtime checked"
+                            } else {
+                                "checking backedges does not prove that the step returns or reaches Stop"
+                            },
+                            vec![],
+                        );
+                    }
+                }
+                ScalarOp::Repeat(ref repeat) if repeat.kind == Repetition::LoopFuel => {
+                    record(
+                        "loop reaches Stop before fuel runs out".into(),
+                        Status::Unresolved,
+                        "fuel limits step calls; exhaustion does not establish progress or termination",
+                        vec![],
+                    );
+                }
                 ScalarOp::Unary(Unary::ToRange(lo, hi)) => {
                     let subject = self.integer_subject(src);
                     let proof = self.proof(subject, (lo.into(), hi.into()), &active);
@@ -115,6 +168,59 @@ impl Plan {
             }
         }
         report
+    }
+
+    // A proof is earned only for the whole pure countdown, including its
+    // stopping arm. Refuse other work within the callback, even work whose
+    // result is discarded: it could fail or suspend before the backedge.
+    fn countdown_proof(&self, repeat: &Repeat) -> Option<usize> {
+        let state = repeat.state?;
+        let result_slot = self.countdown_value(repeat.body.result);
+        let result = self.definition(result_slot)?;
+        let ScalarOp::Select { arms, lazy: true } = &result.op else {
+            return None;
+        };
+        let guard_slot = self.countdown_value(result.src);
+        let guard = self.definition(guard_slot)?;
+        let ScalarOp::Binary(Binary::Greater, zero) = guard.op else {
+            return None;
+        };
+        let yes = self.definition(self.countdown_value(arms[0].result))?;
+        let no = self.definition(self.countdown_value(arms[1].result))?;
+        let decrement_slot = self.countdown_value(yes.src);
+        let decrement = self.definition(decrement_slot)?;
+        let ScalarOp::Binary(Binary::Sub, one) = decrement.op else {
+            return None;
+        };
+        (self.countdown_value(guard.src) == state
+            && self.integer_literal(zero) == Some(0)
+            && matches!(yes.op, ScalarOp::Transition { stop: false })
+            && matches!(no.op, ScalarOp::Transition { stop: true })
+            && self.countdown_value(no.src) == state
+            && self.countdown_value(decrement.src) == state
+            && self.integer_literal(one) == Some(1)
+            && repeat.body.steps.clone().all(|i| match self.steps[i].op {
+                ScalarOp::Constant(Scalar::Int(_), _)
+                | ScalarOp::LoopInput { item: false }
+                | ScalarOp::Transition { .. }
+                | ScalarOp::Boundary(_) => true,
+                ScalarOp::Ascribe(..) => self.slots[i + 1] == self.slots[self.steps[i].src],
+                _ => [result_slot, guard_slot, decrement_slot].contains(&(i + 1)),
+            }))
+        .then_some(guard_slot)
+    }
+
+    fn countdown_value(&self, mut slot: usize) -> usize {
+        while let Some(step) = self.definition(slot) {
+            match &step.op {
+                ScalarOp::Ascribe(..) if self.slots[slot] == self.slots[step.src] => {
+                    slot = step.src;
+                }
+                ScalarOp::Boundary(block) => slot = block.result,
+                _ => break,
+            }
+        }
+        slot
     }
 
     fn definition(&self, slot: usize) -> Option<&Step> {

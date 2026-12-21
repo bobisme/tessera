@@ -1,0 +1,22 @@
+use arithmetic (add)
+
+type Label ← Empty | Text(String)
+type Report ← ⟨label: Label ∥ prefixes: Seq Int ∥ last: Option Int ∥ stopped: Int ∥ validated: Result Int String⟩
+
+addSmall(total, value) : Int × Int → Result Int String ←
+  if value > 3 then Err("large") else Ok(total + value)
+
+main(text, values, count) : String × Seq Int × Int → Report ←
+  suffix ← length(text)
+  step ← state ↦ state + suffix
+  seed ← iterate(step, count, 0)
+  adjusted ← map(n ↦ add(n, seed), values)
+  for n in adjusted
+    _ ← n + 1
+    ()
+  prefixes ← scan(add, 0, adjusted)
+  last ← if count = 0 then None() else Some(prefixes[count-1])
+  stopped ← foldWhile((total, n) ↦ if n > 3 then Stop(total) else Continue(total + n), 0, values)
+  label ← if suffix = 0 then Empty() else Text(f"input: {text}")
+  validated ← tryFold(addSmall, 0, values)
+  ⟨label: label ∥ prefixes: prefixes ∥ last: last ∥ stopped: stopped ∥ validated: validated⟩

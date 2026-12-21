@@ -1,0 +1,26 @@
+pub main(remaining) : Int → Int ←
+  loopDecreasing(parseEmptyToken, remaining)
+
+# An empty token always matches. Repeating it consumes none of the input.
+parseEmptyToken(remaining) : Int → Transition Int ←
+  if remaining > 0 then Continue(remaining - length("")) else Stop(remaining)
+
+pub increase(n) : Int → Int ← loopDecreasing(s ↦ Continue(s + 1), n)
+pub belowZero(n) : Int → Int ← loopDecreasing(s ↦ Continue(s - 1), n)
+pub stopImmediately(n) : Int → Int ← loopDecreasing(s ↦ Stop(s), n)
+
+pub fuelBeforeFailure(fuel) : Int → Result Int Int ←
+  loopFuel(n ↦ Continue(n + 1), fuel, 9223372036854775807)
+
+unprovedStep(n) : Int → Transition Int ←
+  _ ← n + 9223372036854775807
+  if n > 0 then Continue(n - 1) else Stop(n)
+
+pub unproved(n) : Int → Int ← loopDecreasing(unprovedStep, n)
+
+countdown(n) : Int → Transition Int ←
+  if n > 0 then Continue(n - 1) else Stop(n)
+
+pub uncheckedInitial(n) : Int → Int ← loopDecreasing(countdown, n)
+pub guardedInitial(n) : Int → Int ←
+  if n ≥ 0 then loopDecreasing(countdown, n) else n

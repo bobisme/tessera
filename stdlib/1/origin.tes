@@ -13,6 +13,9 @@ pub select(mask, rows, callback) ← ?
 ## Inner-join keyed rows and introduce a fresh origin during the callback.
 pub join(left, right, callback) ← ?
 
+## Left-join keyed rows at a fresh origin, wrapping matched right values in Some and misses in None.
+pub leftJoin(left, right, callback) ← ?
+
 ## Pair aligned projections from one origin.
 pub zipAligned(left, right) ← ?
 

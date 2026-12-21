@@ -20,11 +20,14 @@ impl Site {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn fail(self, class: FailureClass, message: impl Into<String>) -> NativeFailure {
         NativeFailure {
             site: self,
             class,
             message: message.into(),
+            display_line: None,
             counts: None,
         }
     }
@@ -35,6 +38,7 @@ pub struct NativeFailure {
     site: Site,
     class: FailureClass,
     message: String,
+    display_line: Option<usize>,
     counts: Option<(&'static str, usize, usize)>,
 }
 
@@ -45,6 +49,12 @@ impl NativeFailure {
 
     pub fn with_counts(mut self, unit: &'static str, observed: usize, permitted: usize) -> Self {
         self.counts = Some((unit, observed, permitted));
+        self
+    }
+
+    #[allow(dead_code)] // Used by scalar kernels' plain-text diagnostics.
+    fn with_display_line(mut self, line: usize) -> Self {
+        self.display_line = Some(line);
         self
     }
 
@@ -86,6 +96,9 @@ impl NativeFailure {
 
 impl std::fmt::Display for NativeFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(line) = self.display_line {
+            write!(f, "line {line}: ")?;
+        }
         f.write_str(&self.message)
     }
 }

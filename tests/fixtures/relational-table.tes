@@ -1,0 +1,24 @@
+use std.table as table
+
+type Sale ← ⟨key: Int[-1..8] ∥ label: String ∥ active: Bool⟩
+type Note ← ⟨key: Int[1..7] ∥ text: Option String⟩
+type Report ← ⟨selected: Seq (Int, String) ∥ inner: Seq (Int, String, Option String) ∥ outer: Seq (Int, String, Option (Option String)) ∥ totals: Seq (Int, String)⟩
+
+main(sales, notes) : Seq Sale × Seq Note → Report
+  effects
+  ← table.withRows(sales, rows ↦ table.withRows(notes, notesRows ↦ report(rows, notesRows)))
+
+report(rows, notes) ←
+  keyedNotes ← table.project(note ↦ (note.key, note.text), notes)
+  table.filterRows(sale ↦ sale.active, rows, selected ↦ summarize(selected, keyedNotes))
+
+summarize(rows, notes) ←
+  keys ← table.project(sale ↦ sale.key, rows)
+  labels ← table.project(sale ↦ sale.label, rows)
+  keyedSales ← table.project(sale ↦ (sale.key, sale.label), rows)
+  ⟨ selected: table.zipAligned(keys, labels)
+    ∥ inner: table.innerJoin(keyedSales, notes, joined ↦ table.values(joined))
+    ∥ outer: table.leftJoin(keyedSales, notes, joined ↦ table.values(joined))
+    ∥ totals: table.groupAggregate(sale ↦ sale.key, appendLabel, "", rows, groups ↦ table.values(groups)) ⟩
+
+appendLabel(total, sale) : String × Sale → String ← f"{total}/{sale.label}"

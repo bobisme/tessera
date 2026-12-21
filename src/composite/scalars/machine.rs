@@ -114,6 +114,58 @@ impl<'a> Model<'a> {
         }
     }
 
+    pub(crate) fn validate_monitor(&self, plan: &Plan) -> Result<(), &'static str> {
+        if matches!(&plan.inputs[..], [Kind::Nominal(id), Kind::Seq(event), Kind::Seq(decision)]
+            if id == self.state && event.as_ref() == self.event_input()
+                && Some(decision.as_ref()) == result_kind(self.plan))
+            && matches!(result_kind(plan), Some(Kind::Bool))
+        {
+            Ok(())
+        } else {
+            Err("monitor must have signature State × Seq EventInput × Seq Decision → Bool")
+        }
+    }
+
+    pub(crate) fn finite_states(&self, limit: usize) -> Option<Vec<Scalar>> {
+        self.finite_variant(self.state, limit)
+    }
+
+    pub(crate) fn finite_events(&self, limit: usize) -> Option<Vec<Scalar>> {
+        self.event_field.is_none().then_some(())?;
+        self.finite_variant(self.event, limit)
+    }
+
+    // Enumerate only domains whose completeness follows from the resolved type.
+    // In particular, constructor tags alone are not a domain for payload values.
+    fn finite_variant(&self, nominal: &Nominal, limit: usize) -> Option<Vec<Scalar>> {
+        if nominal.opaque {
+            return None;
+        }
+        let mut values = Vec::new();
+        let member = Kind::Nominal(nominal.clone());
+        for ctor in &self.types.cases[nominal] {
+            let kinds = ctor.payload_kinds(&member, &self.types.names).ok()?;
+            if !kinds.iter().all(|kind| *kind == Kind::Bool) {
+                return None;
+            }
+            let count = 1usize.checked_shl(kinds.len().try_into().ok()?)?;
+            if count > limit - values.len() {
+                return None;
+            }
+            for bits in 0..count {
+                let args = (0..kinds.len())
+                    .map(|index| Scalar::Bool(bits & (1 << index) != 0))
+                    .collect::<Vec<_>>();
+                values.push(Scalar::Variant(
+                    nominal.clone(),
+                    ctor.case.as_str().into(),
+                    args.into(),
+                ));
+            }
+        }
+        Some(values)
+    }
+
     pub(crate) fn change<'v>(&self, result: &'v Scalar) -> Option<(&'v Scalar, &'v [Scalar])> {
         let Scalar::Result(Ok(decision)) = result else {
             return None;
@@ -144,12 +196,17 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn validate_terminal(&self, plan: &Plan) -> Result<(), &'static str> {
+        self.validate_state_predicate(plan)
+            .map_err(|_| "terminal must have signature State → Bool")
+    }
+
+    pub(crate) fn validate_state_predicate(&self, plan: &Plan) -> Result<(), &'static str> {
         if matches!(&plan.inputs[..], [Kind::Nominal(id)] if id == self.state)
             && matches!(result_kind(plan), Some(Kind::Bool))
         {
             Ok(())
         } else {
-            Err("terminal must have signature State → Bool")
+            Err("invariant must have signature State → Bool")
         }
     }
 

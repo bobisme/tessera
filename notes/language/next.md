@@ -193,6 +193,11 @@ cryptographic libraries. Specialize only against an executable reference.
 | `std.schema` | Derive codecs, validate predicates, compare wire revisions and migrate explicitly. Generate `parse(print(x)) = Ok(x)` obligations where representable. |
 | `std.table` | Typed projection, joins, grouping, aggregation and ordering. Specify uniqueness, multiplicity, nullability, ordering, row identity and cardinality bounds. |
 
+[`std.table`](../../GUIDE.md#project-filter-join-and-aggregate-tables) now
+supports scoped projections and filtering, inner and left joins, and stable
+grouped aggregation on the CPU interpreter. General ordering and relational
+plan optimization remain future work.
+
 Represent ragged data with flat values and monotone offsets starting at
 zero and ending at the value count. `[0,3,3,5]` includes an empty middle
 segment. Use segmented maps, reductions and scans for strings, nested

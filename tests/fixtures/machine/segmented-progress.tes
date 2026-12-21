@@ -1,0 +1,32 @@
+use std.origin as origin
+use std.segmented as ragged
+
+pub main(histories) : Seq (Seq Int) → (Seq Int, Seq Int, Seq Int) ←
+  events ← ragged.fromNested(histories)
+  prefixes ← ragged.scanAfter(advance, 10, events)
+  totals ← ragged.reduce(advance, 10, events)
+  (ragged.offsets(prefixes), ragged.values(prefixes), origin.withRows(totals, selectTotals))
+
+advance(state, event) ←
+  outcome ← loopFuel(left ↦ if left > 0 then Continue(left - 1) else Stop(left), 2, event)
+  match outcome
+    Ok(_) → state + event
+    Err(left) → state - left
+
+selectTotals(rows) ←
+  keepPositive ← origin.mask(n ↦ n > 0, rows)
+  origin.select(keepPositive, rows, selected ↦ origin.values(origin.project(n ↦ n, selected)))
+
+pub stalled(histories) : Seq (Seq Int) → Seq Int ←
+  ragged.reduce(checkProgress, 0, ragged.fromNested(histories))
+
+checkProgress(state, event) ←
+  _ ← loopDecreasing(left ↦ if left > 0 then Continue(left) else Stop(left), event)
+  state + event
+
+pub foreignMask(xs, ys) : Seq Int × Seq Int → Result Int Int ←
+  origin.withRows(xs, rows ↦ origin.withRows(ys, checkMask(rows)))
+
+checkMask(rows, foreign) ←
+  keep ← origin.mask(n ↦ n > 0, foreign)
+  loopFuel(n ↦ Stop(origin.select(keep, rows, selected ↦ length(origin.values(origin.project(x ↦ x, selected))))), 0, 0)

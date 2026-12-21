@@ -223,8 +223,20 @@ impl Kind {
         match self {
             Self::Tuple(items) => items.iter().all(Self::native_value),
             Self::Record(fields) => fields.iter().all(|(_, kind)| kind.native_value()),
-            Self::Dense(el, _) | Self::Seq(el) => el.native_value(),
-            Self::Nominal(_) | Self::String => true,
+            Self::Dense(el, _)
+            | Self::Seq(el)
+            | Self::Set(el)
+            | Self::Option(el)
+            | Self::Transition(el) => el.native_value(),
+            Self::Map(a, b) | Self::Result(a, b) => a.native_value() && b.native_value(),
+            Self::Applied(_, args) => args.iter().all(Self::native_value),
+            Self::Nominal(_)
+            | Self::ErrorSet(_)
+            | Self::String
+            | Self::Rune
+            | Self::Bytes
+            | Self::Bottom
+            | Self::Utf8Error => true,
             _ => !self.needs_interpreter(),
         }
     }
@@ -459,6 +471,7 @@ impl Scalar {
         match self {
             Self::Tuple(items) | Self::Variant(_, _, items) => &items[index],
             Self::Record(fields) => &fields[index].1,
+            Self::Option(Some(item)) | Self::Result(Ok(item) | Err(item)) if index == 0 => item,
             _ => unreachable!("checked product or variant field"),
         }
     }

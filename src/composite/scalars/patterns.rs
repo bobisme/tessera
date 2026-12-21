@@ -83,7 +83,7 @@ impl Projection {
         match self {
             Self::Field(key) => subject.field(key).unwrap().0,
             Self::Payload(_, index) => *index,
-            Self::SumPayload(_) => unreachable!("native Option/Result matching is unsupported"),
+            Self::SumPayload(_) => 0,
         }
     }
 
@@ -191,7 +191,15 @@ impl Pattern {
                 ctor.case,
                 test_fields(value, fields),
             ),
-            Self::Sum(..) => unreachable!("native Option/Result matching is unsupported"),
+            Self::Sum(case, fields) => {
+                let pattern = match case {
+                    SumCase::None => "Scalar::Option(None)",
+                    SumCase::Some => "Scalar::Option(Some(_))",
+                    SumCase::Ok => "Scalar::Result(Ok(_))",
+                    SumCase::Err => "Scalar::Result(Err(_))",
+                };
+                format!("matches!({value}, {pattern}){}", test_fields(value, fields))
+            }
         }
     }
 

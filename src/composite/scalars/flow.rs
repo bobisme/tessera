@@ -1,5 +1,5 @@
 //! Conservative value and control dependencies over the scalar graph.
-use super::{Kind, Plan, ScalarOp, Step, Sum, repetition::Repetition, resources};
+use super::{Kind, Plan, ScalarOp, Step, Sum, resources};
 use crate::ExecutionFailure;
 use crate::modules::{Capability, EffectBindings, FlowPolicy, HostOp, NetworkOp, flow_failure};
 use std::{collections::VecDeque, ops::Range};
@@ -251,7 +251,7 @@ impl Plan {
                     );
                 }
                 ScalarOp::TryFold { body, .. } => graph.inherit(branch, [body.result]),
-                ScalarOp::Repeat(repeat) if repeat.kind == Repetition::FoldWhile => {
+                ScalarOp::Repeat(repeat) if repeat.kind.takes_transition() => {
                     graph.inherit(branch, [repeat.body.result]);
                 }
                 _ => {}

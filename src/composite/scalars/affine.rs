@@ -163,6 +163,11 @@ impl Check<'_> {
                 {
                     return Err(self.error(i, "origin operations cannot copy affine values"));
                 }
+                ScalarOp::Origin(super::origins::Op::Scope { body, .. }) => {
+                    // Each scope runs its callback at most once. Captured moves
+                    // remain consumed even if tenant validation can skip it.
+                    self.block(i, body, floor, true, moves)?;
+                }
                 ScalarOp::Select { arms, .. } => {
                     let mut joined = moves.clone();
                     for arm in arms {

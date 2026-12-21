@@ -1,0 +1,8 @@
+use std.table as table
+
+main(left, right) : Seq (Int, String) × Seq (Int, Bool) → Int ←
+  table.withRows(left, a ↦ table.withRows(right, b ↦ reuse(a, b)))
+
+reuse(left, right) ←
+  flags ← table.mask(row ↦ true, left)
+  table.leftJoin(left, right, joined ↦ table.select(flags, joined, selected ↦ length(table.values(selected))))

@@ -187,6 +187,35 @@
     "input": "[[0],[]]",
     "reject": {"all": {"line": 1, "reason": "private name 'SegmentStorage'"}}
   },
+  "relational_table": {
+    "source": "tests/fixtures/relational-table.tes",
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
+    "input": "[[{\"key\":2,\"label\":\"first\",\"active\":true},{\"key\":7,\"label\":\"other\",\"active\":true},{\"key\":2,\"label\":\"last\",\"active\":true}],[{\"key\":2,\"text\":null},{\"key\":2,\"text\":{\"some\":\"note\"}}]]"
+  },
+  "table_key_mismatch": {
+    "source": "tests/fixtures/backends/table-key-mismatch.tes",
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes"],
+    "input": "[[],[]]",
+    "reject": {"all": {"line": 4, "reason": "join expects the same key type"}}
+  },
+  "table_null_key": {
+    "source": "tests/fixtures/backends/table-null-key.tes",
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes"],
+    "input": "[[],[]]",
+    "reject": {"all": {"line": 4, "reason": "Option Int is not a hashable key"}}
+  },
+  "table_stale_mask": {
+    "source": "tests/fixtures/backends/table-stale-mask.tes",
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
+    "input": "[[[1,\"row\"]]]",
+    "reject": {"all": {"line": 9, "reason": "origin mismatch"}}
+  },
+  "table_stale_join_mask": {
+    "source": "tests/fixtures/backends/table-stale-join-mask.tes",
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes"],
+    "input": "[[[1,\"row\"]],[[1,true]]]",
+    "reject": {"all": {"line": 8, "reason": "origin mismatch"}}
+  },
   "billing_recovery": {
     "source": "examples/packages/billing-recovery/src/scenarios.tes",
     "dependencies": [
@@ -206,9 +235,21 @@
     "dependencies": [
       "examples/packages/http-service/tessera.toml",
       "examples/packages/http-service/src/service.tes",
-      "stdlib/1/machine.tes"
+      "stdlib/1/machine.tes",
+      "stdlib/1/json.tes"
     ],
     "input": "20"
+  },
+  "json_roundtrip": {
+    "source": "examples/std-json.tes",
+    "dependencies": ["stdlib/1/json.tes"],
+    "input": "[\"{\\\"z\\\":[3.200,true],\\\"a\\\":null}\"]"
+  },
+  "application_checked_bounds": {
+    "source": "tests/fixtures/native-deployment/application.tes",
+    "dependencies": ["tests/fixtures/native-deployment/arithmetic.tes"],
+    "input": "[\"a\",[1],2]",
+    "reject": {"interpreter": {"line": 18, "reason": "index 1 is out of bounds"}}
   },
   "machine_effect_bound": {
     "source": "tests/fixtures/backends/effectful-machine.tes",
@@ -218,6 +259,15 @@
   "parcel_history": {
     "source": "examples/parcel-history.tes",
     "dependencies": ["stdlib/1/test.tes", "stdlib/1/machine.tes", "stdlib/1/random.tes"]
+  },
+  "loop_progress": {
+    "source": "examples/loop-progress.tes",
+    "input": "2 3 0"
+  },
+  "zero_progress": {
+    "source": "tests/fixtures/machine/zero-progress.tes",
+    "input": "2",
+    "reject": {"interpreter": {"line": 2, "reason": "loop measure must decrease and remain nonnegative"}}
   },
   "error_sets": {
     "source": "tests/fixtures/error-sets/handled.tes",

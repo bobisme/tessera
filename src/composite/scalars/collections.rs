@@ -1,6 +1,8 @@
 use super::super::arrays::checked_volume;
 use super::runtime::{Kind, Scalar};
-use std::{collections::HashSet, sync::Arc};
+use super::value_ops::{axes, merge_extent};
+pub(super) use super::value_ops::{distinct, filter, linear_items, major_item, sort};
+use std::sync::Arc;
 include!("dense_runtime.rs");
 
 impl Kind {
@@ -213,39 +215,6 @@ fn common_element(a: &Kind, b: &Kind) -> Result<Kind, String> {
     }
 }
 
-/// Select one element of a Seq or one cell along a dense array's leading axis.
-pub(super) fn major_item(value: &Scalar, index: usize) -> Option<Scalar> {
-    match value {
-        Scalar::Seq(items) => items.get(index).cloned(),
-        Scalar::Dense { shape, cells } if index < shape[0] => {
-            if shape.len() == 1 {
-                return cells.get(index).cloned();
-            }
-            let stride = cells.len() / shape[0];
-            let start = index * stride;
-            Some(Scalar::Dense {
-                shape: shape[1..].into(),
-                cells: cells[start..start + stride].into(),
-            })
-        }
-        _ => None,
-    }
-}
-
-fn axes<T: Copy>(shape: &[T], unit: T, rank: usize) -> impl Iterator<Item = T> + '_ {
-    std::iter::repeat_n(unit, rank - shape.len()).chain(shape.iter().copied())
-}
-
-fn merge_extent(a: usize, b: usize) -> Option<usize> {
-    if a == 1 {
-        Some(b)
-    } else if b == 1 || a == b {
-        Some(a)
-    } else {
-        None
-    }
-}
-
 pub(super) fn mask_kind(a: &Kind, b: &Kind, numeric: bool) -> Result<Kind, String> {
     fn parts(kind: &Kind) -> (&Kind, &[Option<usize>]) {
         match kind {
@@ -285,90 +254,7 @@ pub(super) fn mask(
     b: &Scalar,
     test: impl Fn(&Scalar, &Scalar) -> bool,
 ) -> Result<Scalar, String> {
-    fn parts(value: &Scalar) -> (&[Scalar], &[usize]) {
-        match value {
-            Scalar::Dense { shape, cells } => (cells, shape),
-            scalar => (std::slice::from_ref(scalar), &[]),
-        }
-    }
-    let (a, shape_a) = parts(a);
-    let (b, shape_b) = parts(b);
-    let rank = shape_a.len().max(shape_b.len());
-    let shape = axes(shape_a, 1, rank)
-        .zip(axes(shape_b, 1, rank))
-        .map(|(a, b)| merge_extent(a, b))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| format!("cannot broadcast shapes {shape_a:?} and {shape_b:?}"))?;
-    let count = super::super::arrays::checked_volume(&shape)?;
-    let cells = (0..count)
-        .map(|mut index| {
-            let mut left = 0;
-            let mut right = 0;
-            let mut left_stride = 1;
-            let mut right_stride = 1;
-            let left_axes = shape_a.iter().rev().copied().chain(std::iter::repeat(1));
-            let right_axes = shape_b.iter().rev().copied().chain(std::iter::repeat(1));
-            for ((&extent, m), n) in shape.iter().rev().zip(left_axes).zip(right_axes) {
-                let axis = index % extent;
-                index /= extent;
-                left += (axis % m) * left_stride;
-                right += (axis % n) * right_stride;
-                left_stride *= m;
-                right_stride *= n;
-            }
-            Scalar::Bool(test(&a[left], &b[right]))
-        })
-        .collect();
-    Ok(Scalar::Dense {
-        shape: shape.into(),
-        cells,
-    })
-}
-
-pub(super) fn linear_items(value: &Scalar) -> &[Scalar] {
-    match value {
-        Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items,
-        _ => unreachable!("checked linear collection"),
-    }
-}
-
-fn linear_result(template: &Scalar, items: Vec<Scalar>) -> Scalar {
-    match template {
-        Scalar::Seq(_) => Scalar::Seq(items.into()),
-        _ => Scalar::Dense {
-            shape: [items.len()].into(),
-            cells: items.into(),
-        },
-    }
-}
-
-pub(super) fn distinct(value: &Scalar) -> Result<Scalar, String> {
-    let mut seen = HashSet::new();
-    let mut items = vec![];
-    for item in linear_items(value) {
-        if seen.insert(super::keys::Key::try_from(item)?) {
-            items.push(item.clone());
-        }
-    }
-    Ok(linear_result(value, items))
-}
-
-pub(super) fn sort(value: &Scalar, keys: &Scalar) -> Result<Scalar, String> {
-    let items = linear_items(value);
-    let keys = linear_items(keys);
-    if items.len() != keys.len() {
-        return Err(format!(
-            "sortBy has {} keys for {} items",
-            keys.len(),
-            items.len()
-        ));
-    }
-    let mut order = (0..items.len()).collect::<Vec<_>>();
-    order.sort_by(|&a, &b| keys[a].order(&keys[b]));
-    Ok(linear_result(
-        value,
-        order.into_iter().map(|i| items[i].clone()).collect(),
-    ))
+    super::value_ops::mask(a, b, test, checked_volume)
 }
 
 pub(super) fn literal(elements: Vec<Scalar>, kind: &Kind) -> Result<Scalar, String> {
@@ -388,37 +274,6 @@ pub(super) fn stack(value: &Scalar, kind: &Kind) -> Result<Scalar, String> {
         unreachable!("checked stack types");
     };
     pack(elements, shape, true, checked_volume)
-}
-
-pub(super) fn filter(mask: &Scalar, value: &Scalar) -> Result<Scalar, String> {
-    fn items(value: &Scalar) -> &[Scalar] {
-        match value {
-            Scalar::Seq(xs) | Scalar::Dense { cells: xs, .. } => xs,
-            _ => unreachable!("checked filter types"),
-        }
-    }
-    let mask = items(mask);
-    let xs = items(value);
-    if mask.len() != xs.len() {
-        return Err(format!(
-            "filter mask has length {}; expected {}",
-            mask.len(),
-            xs.len()
-        ));
-    }
-    let kept = mask
-        .iter()
-        .zip(xs.iter())
-        .filter(|(keep, _)| keep.boolean())
-        .map(|(_, item)| item.clone())
-        .collect::<Vec<_>>();
-    Ok(match value {
-        Scalar::Seq(_) => Scalar::Seq(kept.into()),
-        _ => Scalar::Dense {
-            shape: [kept.len()].into(),
-            cells: kept.into(),
-        },
-    })
 }
 
 pub(super) fn dense_input(

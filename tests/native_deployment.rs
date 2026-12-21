@@ -45,10 +45,15 @@ fn success(output: Output) -> String {
 }
 
 fn inventory(root: &Path, source: &str, name: &str) -> Value {
+    inventory_for(root, source, name, &[])
+}
+
+fn inventory_for(root: &Path, source: &str, name: &str, selection: &[&str]) -> Value {
     let output = cli(
         root,
         &["build", source, "-o", name, "--dependency-inventory"],
     )
+    .args(selection)
     .output()
     .unwrap();
     serde_json::from_str(&success(output)).unwrap()
@@ -272,5 +277,197 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
         let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(failure["class"], "unsupported_target");
         assert_eq!(failure["operation"], operation);
+    }
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let binary = root.join("unsupported-app");
+    for source in [
+        "examples/loop-progress.tes",
+        "tests/fixtures/segmented.tes",
+        "tests/fixtures/scoped_origins/aligned.tes",
+    ] {
+        let output = cli(
+            project,
+            &["build", source, "-o", binary.to_str().unwrap(), "--json"],
+        )
+        .output()
+        .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
+        assert!(!binary.exists());
+        let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(
+            failure["class"], "unsupported_target",
+            "{source}: {failure}"
+        );
+    }
+    let outcome = cli(
+        project,
+        &[
+            "build",
+            "tests/fixtures/text-builder.tes",
+            "-o",
+            binary.to_str().unwrap(),
+            "--json",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(outcome.status.code(), Some(1), "{outcome:?}");
+    assert!(!binary.exists());
+    let failure: Value = serde_json::from_slice(&outcome.stderr).unwrap();
+    assert_eq!(failure["class"], "unsupported_target");
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("bytePushChunk"),
+        "{failure}"
+    );
+}
+
+#[test]
+fn application_cpu_matches_interpreted_results_and_first_failures() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let deployment = tempfile::tempdir().unwrap();
+    let rust = generated_rust(&root.join("examples/std-json.tes"));
+    assert!(rust.contains("for index in 0..count"));
+    assert!(rust.contains("json::JsonOp::Token.apply"));
+    assert!(!rust.contains("fn evaluate_steps"));
+    for (index, (source, selection, inputs)) in [
+        (
+            "examples/std-json.tes",
+            &[][..],
+            &[
+                (
+                    r#"["{\"z\": [3.200, -0, true, null, \"\\uD834\\uDD1E\"], \"a\": {}}"]"#,
+                    None,
+                ),
+                (
+                    r#"["{\"x\":1,\"\\u0078\":2}"]"#,
+                    Some(("returned_error", "result")),
+                ),
+                (r#"["[1, {\"x\":"]"#, Some(("returned_error", "result"))),
+            ][..],
+        ),
+        (
+            "examples/packages/http-service/src/workload.tes",
+            &["--only", "oversized"],
+            &[("", None), ("unexpected", Some(("precondition", "input")))],
+        ),
+        (
+            "tests/fixtures/error-sets/handled.tes",
+            &[],
+            &[
+                ("0", None),
+                ("1", None),
+                ("2", None),
+                ("3", Some(("arithmetic", "quotient"))),
+            ],
+        ),
+        (
+            "tests/fixtures/refinements/main.tes",
+            &[],
+            &[
+                ("[65534,[2,3]]", None),
+                ("[65535,[]]", None),
+                ("[0,[]]", None),
+            ],
+        ),
+        (
+            "tests/fixtures/ordered-collections.tes",
+            &[],
+            &[
+                (
+                    r#"[[["b",1],["a",2]],[["a",8],["c",3]],[["b",5],["a",7],["b",5],["b",6]],["ba","ab","bc","ba","z"]]"#,
+                    None,
+                ),
+                ("[[],[],[],[]]", None),
+            ],
+        ),
+        (
+            "tests/fixtures/native-deployment/checked-payload.tes",
+            &[],
+            &[("[[10,20]]", None), ("[[10]]", Some(("precondition", "constructor")))],
+        ),
+        (
+            "tests/fixtures/native-deployment/text-values.tes",
+            &[],
+            &[
+                (r#"["\u0085λ/é ","/",3]"#, None),
+                (r#"["λ","",1]"#, None),
+                (r#"["","/",-1]"#, None),
+            ],
+        ),
+        (
+            "tests/fixtures/native-deployment/application.tes",
+            &[],
+            &[
+                (r#"["café", [1, 2, 3], 1]"#, None),
+                (r#"["", [], 0]"#, None),
+                (r#"["λ", [1, 4, 5], 0]"#, None),
+                (
+                    r#"["a", [9223372036854775807], 1]"#,
+                    Some(("arithmetic", "add")),
+                ),
+                (r#"["a", [1], 2]"#, Some(("bounds", "index"))),
+                (r#"["a", [], -1]"#, Some(("precondition", "iterate"))),
+                (r#"["a", [true], 0]"#, Some(("precondition", "input"))),
+            ],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let binary = deployment.path().join(format!("app-{index}"));
+        let report = inventory_for(root, source, binary.to_str().unwrap(), selection);
+        if source == "examples/std-json.tes" {
+            assert!(
+                report["runtime_components"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("scalar_json_primitives"))
+            );
+        }
+        for (input, expected) in inputs {
+            let reference = run(cli(root, &["run", source, "--json"]).args(selection), input);
+            let native = run(
+                Command::new(&binary)
+                    .current_dir(deployment.path())
+                    .env_clear()
+                    .env("PATH", "")
+                    .arg("--json"),
+                input,
+            );
+            assert_eq!(
+                native.status.code(),
+                reference.status.code(),
+                "{source}: {input}\n{native:?}\n{reference:?}"
+            );
+            assert_eq!(native.stdout, reference.stdout, "{source}: {input}");
+            match expected {
+                None => assert!(native.status.success(), "{source}: {input}\n{native:?}"),
+                Some((class, operation)) => {
+                    assert!(!native.status.success(), "{source}: {input}");
+                    let native: Value = serde_json::from_slice(&native.stderr).unwrap();
+                    let reference: Value = serde_json::from_slice(&reference.stderr).unwrap();
+                    assert_eq!(native["class"], *class, "{input}: {native:#}");
+                    assert_eq!(native["operation"], *operation, "{input}: {native:#}");
+                    assert_eq!(native, reference, "{source}: {input}");
+                    if *operation == "add" {
+                        assert!(
+                            native["declaration"]["file"]
+                                .as_str()
+                                .unwrap()
+                                .ends_with("/arithmetic.tes")
+                        );
+                        assert!(
+                            native["call"]["file"]
+                                .as_str()
+                                .unwrap()
+                                .ends_with("/application.tes")
+                        );
+                    }
+                }
+            }
+        }
     }
 }

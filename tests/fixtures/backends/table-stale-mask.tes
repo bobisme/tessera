@@ -1,0 +1,9 @@
+use std.table as table
+
+main(rows) : Seq (Int, String) → Seq (Int, String) ←
+  table.withRows(rows, source ↦ reuse(source))
+
+reuse(source) ←
+  flags ← table.mask(row ↦ true, source)
+  table.groupAggregate(row ↦ row.0, (count, row) ↦ count + 1, 0, source,
+    groups ↦ table.select(flags, groups, selected ↦ table.values(selected)))

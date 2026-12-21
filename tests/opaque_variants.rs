@@ -128,7 +128,7 @@ fn bad_type_applications_and_ambiguous_constructors_are_rejected() {
 }
 
 #[test]
-fn native_build_rejects_even_a_phantom_only_variant() {
+fn native_build_preserves_the_opaque_display_of_a_phantom_variant() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("main.tes"),
@@ -138,6 +138,14 @@ fn native_build_rejects_even_a_phantom_only_variant() {
     .unwrap();
     let output = cli(dir.path(), &["run", "main.tes"], "7").unwrap();
     assert_eq!(output.trim(), "⟨result: <opaque Coin>⟩");
-    let error = cli(dir.path(), &["build", "main.tes", "-o", "program"], "").unwrap_err();
-    assert!(error.contains("require the CPU interpreter"), "{error}");
+    cli(dir.path(), &["build", "main.tes", "-o", "program"], "").unwrap();
+    let mut child = Command::new(dir.path().join("program"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"7").unwrap();
+    let native = child.wait_with_output().unwrap();
+    assert!(native.status.success());
+    assert_eq!(native.stdout, output.as_bytes());
 }

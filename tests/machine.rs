@@ -56,7 +56,11 @@ fn a_pure_machine_entry_rejects_an_effectful_callback() {
 }
 
 fn graph(path: &str, flags: &[&str]) -> Value {
-    let mut args = vec!["machine", "inspect", path];
+    machine("inspect", path, flags)
+}
+
+fn machine(command: &str, path: &str, flags: &[&str]) -> Value {
+    let mut args = vec!["machine", command, path];
     args.extend_from_slice(flags);
     let output = tessera(&args);
     assert!(
@@ -65,6 +69,199 @@ fn graph(path: &str, flags: &[&str]) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn invariant(path: &str, predicate: &str, depth: &str, steps: &str, flags: &[&str]) -> Value {
+    let mut args = vec![
+        "--invariant",
+        predicate,
+        "--max-depth",
+        depth,
+        "--max-steps",
+        steps,
+    ];
+    args.extend_from_slice(flags);
+    machine("check", path, &args)["invariant"].clone()
+}
+
+#[test]
+fn induction_checks_both_obligations_and_quantifies_over_unreachable_values() {
+    let fixed = ["--step", "stepFixed"];
+    let proved = invariant(DUPLICATE, "safeState", "6", "100", &fixed);
+    assert_eq!(proved["initial_obligation"]["status"], "holds", "{proved}");
+    assert_eq!(
+        proved["preservation_obligation"]["status"], "holds",
+        "{proved}"
+    );
+    assert_eq!(proved["preservation_obligation"]["checked_states"], 8);
+    assert_eq!(proved["preservation_obligation"]["attempted_steps"], 30);
+    assert_eq!(proved["induction"], "proved");
+    assert_eq!(proved["reachable"]["status"], "exhaustive");
+
+    let weak = invariant(DUPLICATE, "noDuplicate", "6", "100", &fixed);
+    assert_eq!(
+        weak["preservation_obligation"]["status"], "violated",
+        "{weak}"
+    );
+    let step = &weak["preservation_obligation"]["step"];
+    assert_eq!(step["from"], "Shipping(true)");
+    assert_eq!(step["event"], "Dispatched()");
+    assert_eq!(step["to"], "DuplicateShipment()");
+    assert_eq!(weak["reachable"]["status"], "exhaustive");
+    assert_eq!(weak["induction"], "not_inductive");
+
+    let bad = invariant(
+        DUPLICATE,
+        "safeState",
+        "0",
+        "100",
+        &["--step", "stepFixed", "--initial", "badInitial"],
+    );
+    assert_eq!(bad["initial_obligation"]["state"], "DuplicateShipment()");
+    assert_eq!(bad["initial_obligation"]["status"], "violated");
+    assert_eq!(bad["preservation_obligation"]["status"], "holds");
+    assert_eq!(bad["reachable"]["status"], "counterexample");
+    assert_eq!(bad["reachable"]["prefix"], serde_json::json!([]));
+    assert_eq!(bad["induction"], "not_inductive");
+}
+
+#[test]
+fn invariant_search_replays_shortest_prefix_and_distinguishes_limits_and_failures() {
+    let defective = invariant(DUPLICATE, "safeState", "6", "100", &[]);
+    assert_eq!(defective["induction"], "not_inductive", "{defective}");
+    assert_eq!(defective["reachable"]["status"], "counterexample");
+    let prefix = defective["reachable"]["prefix"].as_array().unwrap();
+    assert_eq!(prefix.len(), 5);
+    assert_eq!(prefix[4]["event"], "RequestShip()");
+    assert_eq!(prefix[4]["commands"], serde_json::json!(["Dispatch()"]));
+    assert_eq!(prefix[4]["to"], "Shipping(true)");
+    assert_eq!(prefix[4]["arms"][0]["line"], 22);
+
+    let bounded = invariant(DUPLICATE, "safeState", "4", "100", &[]);
+    assert_eq!(bounded["reachable"]["reason"], "depth_limit");
+    let budget = invariant(DUPLICATE, "safeState", "6", "0", &["--step", "stepFixed"]);
+    assert_eq!(budget["induction"], "unknown");
+    assert_eq!(budget["preservation_obligation"]["reason"], "step_limit");
+    assert_eq!(budget["reachable"]["reason"], "step_limit");
+
+    let samples = invariant(
+        DUPLICATE,
+        "safeState",
+        "6",
+        "100",
+        &["--step", "stepFixed", "--events", "duplicateEvents"],
+    );
+    assert_eq!(samples["induction"], "proved");
+    assert_eq!(samples["reachable"]["reason"], "incomplete_event_alphabet");
+
+    let failed_samples = invariant(
+        DUPLICATE,
+        "safeState",
+        "6",
+        "100",
+        &["--step", "stepFixed", "--events", "failedAlphabet"],
+    );
+    assert_eq!(failed_samples["induction"], "proved");
+    assert_eq!(failed_samples["reachable"]["reason"], "execution_failure");
+
+    let bits = invariant(DUPLICATE, "safeState", "1", "2", &["--step", "stepBit"]);
+    assert_eq!(bits["induction"], "not_inductive", "{bits}");
+    assert_eq!(
+        bits["preservation_obligation"]["step"]["event"],
+        "SetDuplicate(true)"
+    );
+    assert_eq!(bits["reachable"]["exhaustive_alphabet"], true);
+    assert_eq!(
+        bits["reachable"]["event_alphabet"],
+        serde_json::json!(["SetDuplicate(false)", "SetDuplicate(true)"])
+    );
+    assert_eq!(
+        bits["reachable"]["prefix"][0]["event"],
+        "SetDuplicate(true)"
+    );
+
+    let step_failure = invariant(
+        DUPLICATE,
+        "safeState",
+        "1",
+        "2",
+        &["--step", "stepBitOverflow"],
+    );
+    assert_eq!(step_failure["induction"], "unknown", "{step_failure}");
+    assert_eq!(step_failure["initial_obligation"]["status"], "holds");
+    assert_eq!(
+        step_failure["preservation_obligation"]["reason"],
+        "execution_failure"
+    );
+    assert_eq!(step_failure["reachable"]["reason"], "execution_failure");
+
+    let failed = invariant(
+        COVERAGE,
+        "notDone",
+        "6",
+        "100",
+        &["--step", "stepOverflow", "--events", "overflowEvents"],
+    );
+    assert_eq!(failed["induction"], "unknown");
+    assert_eq!(
+        failed["preservation_obligation"]["reason"],
+        "state_domain_not_enumerated"
+    );
+    assert_eq!(failed["reachable"]["reason"], "execution_failure");
+    assert!(
+        failed["reachable"]["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("overflow")
+    );
+}
+
+#[test]
+fn monitor_reports_the_first_failing_prefix_of_the_supplied_history() {
+    let check = |predicate, limit, step| {
+        machine(
+            "monitor",
+            DUPLICATE,
+            &[
+                "--monitor",
+                predicate,
+                "--history",
+                "monitorEvents",
+                "--max-steps",
+                limit,
+                "--step",
+                step,
+            ],
+        )["monitor"]
+            .clone()
+    };
+    let defective = check("atMostOneDispatch", "8", "step");
+    assert_eq!(defective["status"], "counterexample", "{defective}");
+    assert_eq!(defective["history_length"], 8);
+    assert_eq!(defective["checked_prefixes"], 7);
+    let prefix = defective["prefix"].as_array().unwrap();
+    assert_eq!(prefix.len(), 6);
+    assert_eq!(prefix[0]["disposition"], "rejected");
+    assert_eq!(prefix[0]["rejection"], "UnexpectedEvent()");
+    assert_eq!(prefix[0]["from"], prefix[0]["to"]);
+    assert_eq!(prefix[3]["commands"], serde_json::json!(["Dispatch()"]));
+    assert_eq!(prefix[5]["commands"], serde_json::json!(["Dispatch()"]));
+    assert_eq!(prefix[5]["to"], "Shipping(true)");
+
+    let fixed = check("atMostOneDispatch", "8", "stepFixed");
+    assert_eq!(fixed["status"], "runtime_pass", "{fixed}");
+    assert_eq!(fixed["checked_prefixes"], 9);
+    let fixed_prefix = check("fewerThanSeven", "8", "stepFixed");
+    assert_eq!(fixed_prefix["prefix"][5]["disposition"], "ignored");
+    assert_eq!(fixed_prefix["prefix"][5]["to"], "Shipped()");
+    assert_eq!(fixed_prefix["prefix"][5]["commands"], serde_json::json!([]));
+    let bounded = check("atMostOneDispatch", "5", "step");
+    assert_eq!(bounded["status"], "runtime_unknown");
+    assert_eq!(bounded["reason"], "step_limit");
+    assert_eq!(bounded["checked_prefixes"], 6);
+    let empty = check("neverSafe", "0", "step");
+    assert_eq!(empty["status"], "counterexample");
+    assert_eq!(empty["prefix"], serde_json::json!([]));
 }
 
 fn decisions<'a>(report: &'a Value, state: &str, event: &str) -> &'a [Value] {

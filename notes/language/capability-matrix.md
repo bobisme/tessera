@@ -71,6 +71,7 @@ proofs and compatible, stale and selectively reused CI receipts. See
 |---|---|---|
 | CPU numerical vector/report | Checked stdin/stdout protocol; vector helpers selected by the lowered operations and checked fallbacks | Linux ELF: selected components, loader path and direct system libraries; no external service or persistent storage |
 | CPU scalar and ranked array | Scalar or array runtime as needed, with conditional text input, scalar-to-array bridge and reverse-mode support | Same Linux ELF inventory |
+| CPU pure scalar application | Native branches, guarded matches, ordered loops and lexical callbacks; conditional JSON input, ordered maps/sets and `std.json` primitives | Same Linux ELF inventory |
 | CPU provider-backed entry | Unsupported by standalone `build`; run with interpreter and explicit grants | No native artifact or inventory |
 | `cuda`, `cuda-tree`, `cublas` | Existing GPU build paths | `--dependency-inventory` is unsupported |
 | CPU outside Linux | Existing host build behavior | `--dependency-inventory` is unsupported |
@@ -80,9 +81,25 @@ binutils. The gate checks entry-specific selection, inspects the resulting ELF,
 and runs the numerical executable with an empty environment and path in a
 directory containing only the binary, after removing its build sources.
 It compares success and checked failures against the interpreter and checks
-rejected entries and targets publish no artifact. This uses the test host's
-loader and libraries. See the [command guide](../../GUIDE.md#inventory-a-standalone-cpu-binary)
+rejected entries and targets publish no artifact. The application comparison
+runs the actual `std.json` example, the HTTP queue package's `oversized`
+entry, refinements and an error-set fixture. It checks first failures and
+declaration/call spans in an imported arithmetic helper. The ignored
+`clean_cpu_namespace` gate also isolates the numerical executable with
+bubblewrap on a host that enables unprivileged namespaces.
+This uses the test host's loader and libraries.
+See the [command guide](../../GUIDE.md#inventory-a-standalone-cpu-binary)
 for inventory scope and deployment requirements.
+
+| Application fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|
+| `json_roundtrip` | A | A | A | A | A | U | A |
+| `application_checked_bounds` | A | R | A | A | A | U | A |
+
+The bounds fixture builds successfully and fails at its checked index during
+execution. Run the native deployment test to compare the actual binary's
+outcome and spans with `run`; the matrix's CPU build column only checks
+artifact creation.
 
 ## Measured baseline
 
@@ -132,11 +149,11 @@ python3 tests/capability_matrix.py --fixture seq_transforms \
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `seq_transforms` | A | A | A | A | U | U | A |
-| `ordered_collections` | A | A | A | A | U | U | A |
+| `seq_transforms` | A | A | A | A | A | U | A |
+| `ordered_collections` | A | A | A | A | A | U | A |
 | `nonhashable_group_key` | R | R | R | R | R | R | R |
 
-The positive fixtures require the CPU interpreter for ordered repetition.
+The positive fixtures compile ordered repetition and ordered map operations on CPU.
 `cuda-tree` rejects sequence scans and map operations before device
 execution. The negative fixture rejects `Real` keys during static checking
 even when given an empty sequence. The CLI attributes the error to the
@@ -172,6 +189,32 @@ existing restriction on programs that construct opaque values.
 nested strings, ragged histories and first checked failures against nested
 loops. See the [allocation and throughput comparison](../investigations/bn-cma3-case/report.md).
 
+## Typed tables
+
+These probes use [`std.table`](../../GUIDE.md#project-filter-join-and-aggregate-tables)
+with typed records, optional payloads, inner and left joins, and grouped
+folds. Rerun with:
+
+```sh
+python3 tests/capability_matrix.py --fixture relational_table \
+  --fixture table_key_mismatch --fixture table_null_key \
+  --fixture table_stale_mask --fixture table_stale_join_mask
+```
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `relational_table` | A | A | A | A | U | U | A |
+| `table_key_mismatch` | R | R | R | R | R | R | R |
+| `table_null_key` | R | R | R | R | R | R | R |
+| `table_stale_mask` | R | R | R | R | R | R | R |
+| `table_stale_join_mask` | R | R | R | R | R | R | R |
+
+Joins require the ordered CPU interpreter. `cargo test --test relational_tables`
+compares projection, filtering, both joins and aggregation against a nested-loop
+Rust reference, including empty inputs, duplicate matches, optional payloads and
+noncommutative folds. The negative probes reject incompatible or nullable keys and
+reject applying an input mask to regrouped or joined rows, even at equal lengths.
+
 ## Restricted record rows
 
 These probes use typed scalar entries and check each helper call against its
@@ -197,13 +240,16 @@ These fixtures exercise the interpreter prototype for
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `order_machine` | A | A | A | A | U | U | A |
-| `http_queue_machine` | A | A | A | A | U | U | A |
+| `order_machine` | A | A | A | A | A | U | A |
+| `http_queue_machine` | A | A | A | A | A† | U | A |
 | `machine_effect_bound` | R | R | R | R | R | R | R |
 | `parcel_history` | A | A | A | A | U | U | A |
 
-The positive rows use ordered repetition, which requires the CPU
-interpreter. The negative row reports an `io.stdout` capability outside
+The positive rows use ordered repetition, which compiles to native CPU loops.
+† The complete HTTP queue entry builds and runs, but can exceed the matrix
+runner's 120-second timeout. The focused deployment test selects the
+package's smaller `oversized` entry.
+The negative row reports an `io.stdout` capability outside
 the concrete caller's empty `effects` bound before execution or lowering.
 `check` acceptance does not establish transition coverage or other
 machine properties.
@@ -213,6 +259,22 @@ invariant-preserving reduction in `std.test`. `cargo test --locked --test
 machine_history` runs the positive reference comparison and the defective
 implementations, including the explicit replay of the reduced event list.
 CUDA lowering also rejects the numerical key operation used by this fixture.
+
+### Explicit loop progress
+
+| Probe | CPU scalar interpreter and obligations | Native CPU | CUDA lowering |
+|---|---|---|---|
+| [`loop-progress.tes`](../../examples/loop-progress.tes), `retries` | Guarded countdown reaches zero; source-linked termination proof for admitted inputs | Unsupported | Unsupported |
+| `loop-progress.tes`, `main` | `loopFuel` returns completion, a tagged input handoff, or fuel exhaustion on the sample inputs; termination unresolved | Unsupported | Unsupported |
+| [`zero-progress.tes`](../../tests/fixtures/machine/zero-progress.tes) | Types successfully; runtime rejects an unchanged measure on `Continue`; termination unresolved | Unsupported | Unsupported |
+
+Run `cargo test --locked --offline -j2 --test loop_progress` and
+`python3 tests/capability_matrix.py --fixture loop_progress --fixture zero_progress`.
+For both matrix fixtures, `type`, `plan`, `check --no-lean` and the editor
+accept the source. Only running the negative fixture exposes its progress
+violation. The interpreter and obligations report require no CUDA or Lean.
+The wait fixture hands control back with a request and a resume position;
+it does not bind a provider or establish availability.
 
 ## Bounded byte data probes
 
@@ -238,7 +300,9 @@ and builder snapshots.
 
 These fixtures exercise
 [`std.text`](../../GUIDE.md#search-edit-and-build-unicode-text-with-stdtext).
-The new pure text kernels and ordered builders are interpreter features.
+Trim, scalar byte offsets, checked byte slicing and literal splitting compile
+for standalone CPU. The combined fixtures also use interpreter-only
+grapheme segmentation, normalization, byte search or chunk storage.
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
@@ -273,6 +337,22 @@ Concrete queries report observed commands without executing them. A negative
 query is conclusive only when the complete nullary-event alphabet and the
 reachable state space have both been explored within budget. These probes
 run in `cargo test --locked --test machine`.
+
+### State machine safety evidence
+
+| Probe | CPU interpreter CLI | Native CPU artifact | CUDA |
+|---|---|---|---|
+| Temporal property over concrete ordered decisions | `machine monitor`; checks the empty prefix through the earliest failure or the end of the supplied history | Not used | Not used |
+| Reachable state invariant | `machine check`; shortest failing prefix, exhaustive reachable closure with a complete alphabet, or bounded unknown | Not used | Not used |
+| Inductive state invariant | `machine check`; checks the initial value and all preserving pairs in supported finite domains | Not used | Not used |
+
+[`duplicate-shipment.tes`](../../tests/fixtures/machine/duplicate-shipment.tes)
+demonstrates a runtime failure on a second dispatch intent, a passing fixed
+history, a proved finite invariant, and exhaustive reachable safety despite a
+failed preservation obligation. `tests/machine.rs` checks empty prefixes,
+depth and call limits, partial alphabets, and checked execution failure.
+See the [guide](../../GUIDE.md#monitor-a-history-and-check-an-inductive-invariant)
+for the finite fragment and evidence scopes.
 
 ## Specification adequacy
 
@@ -327,7 +407,7 @@ scalar signatures.
 
 | Feature | Scalar CPU interpreter | Native CPU | CUDA lowering |
 |---|---|---|---|
-| Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Effectful callbacks are unsupported; existing pure array lowering is separate | Effectful callbacks are unsupported |
+| Ordered scalar `map` and `fold` through module helpers | Pure and effectful callbacks; checked calls in input order | Pure callbacks compile in input order | Effectful callbacks are unsupported |
 | `mapStream` producer effects and `takeUpTo` consumption | Latent effects propagate through module calls and become immediate on pull | Higher-order provider-backed streams are unsupported | Higher-order provider-backed streams are unsupported |
 | [Affine resources](../../GUIDE.md#move-owned-resources) | File and socket ownership through aggregates and ordered callbacks; standalone stream moves; no affine `parMap` inputs or captures; scope cleanup joins and releases owned files on cancellation | Affine execution unsupported | Affine execution unsupported |
 | Definition effect parameters | `effects` and `exports` report immediate and latent uses; bounds are checked during module resolution | Same source checks before backend eligibility | Same source checks before backend eligibility |
@@ -344,10 +424,11 @@ representation restrictions.
 ## Recoverable error sets
 
 [`ErrorSet` and checked `?`](../../GUIDE.md#compose-and-handle-recoverable-errors)
-compose closed sets of inspectable nominal variants on the scalar CPU
-interpreter. The [streaming word-count CLI](../../examples/std-word-count-stream.tes)
-uses the same mechanism with providers bound explicitly. Standalone
-native CPU and CUDA do not lower these `Result` paths.
+compose closed sets of inspectable nominal variants in the scalar CPU
+interpreter and standalone CPU builds for pure code. The
+[streaming word-count CLI](../../examples/std-word-count-stream.tes) uses the
+same mechanism with providers bound explicitly in the interpreter. CUDA does
+not lower these `Result` paths.
 
 ```sh
 python3 tests/capability_matrix.py --fixture error_sets \
@@ -356,7 +437,7 @@ python3 tests/capability_matrix.py --fixture error_sets \
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `error_sets` | A | A | A | A | U | U | A |
+| `error_sets` | A | A | A | A | A | U | A |
 | `error_sets_missing` | R | R | R | R | R | R | R |
 | `error_sets_narrow` | R | R | R | R | R | R | R |
 
@@ -371,14 +452,15 @@ Checks and editor diagnostics use explicitly typed linked definitions.
 The [opaque variant fixtures](../../tests/fixtures/opaque_variants) exercise
 cross-module validation, real generic payloads, and rejection of mismatched
 currencies and protocol states. Phantom state typing does not enforce affine
-use of an open value. Nominal inputs, codecs and proofs remain unsupported
-for parameterized variants.
+use of an open value. Standalone CPU builds support pure uses with supported
+type arguments and checked payloads. Nominal inputs, codecs and proofs remain
+unsupported for parameterized variants.
 
 ## Heterogeneous entry products
 
 | Feature | CPU interpreter | Native CPU | CUDA lowering |
 |---|---|---|---|
-| JSON entry products with `Int` IDs, `F32` embeddings, `Bool` masks and text labels | Supported | Unsupported (`bn-1hox`) | Unsupported |
+| JSON entry products with `Int` IDs, `F32` embeddings, `Bool` masks and text labels | Supported | Supported for pure scalar entries without entry-bound named extents | Unsupported |
 | Named extents spanning record and tuple fields, including empty arrays with known inner extents | Checked at input admission; declared output shapes checked at return | Unsupported for these entries | Unsupported for these entries |
 | Implicit arithmetic conversion between `F32` and typed `Int` or `Real` | Rejected during typing | — | — |
 
@@ -408,8 +490,8 @@ provider-backed code.
 
 | Feature | Scalar CPU interpreter | Native CPU | CUDA lowering |
 |---|---|---|---|
-| `std.refine.PortNumber` (`Int[1..65535]`) and recoverable `port` factory | Supported; arithmetic produces an ordinary `Int` that can be checked again | Existing interval support; the library factory's `Result` needs the interpreter | Library factory unsupported |
-| `std.refine.NonEmpty[a]` | Opaque head/tail witness; narrow a `Seq a` or supply its first item; tails need a new check | Generic opaque variants unsupported | Generic opaque variants unsupported |
+| `std.refine.PortNumber` (`Int[1..65535]`) and recoverable `port` factory | Supported; arithmetic produces an ordinary `Int` that can be checked again | Checked intervals and the recoverable factory both compile | Library factory unsupported |
+| `std.refine.NonEmpty[a]` | Opaque head/tail witness; narrow a `Seq a` or supply its first item; tails need a new check | Compiles for supported `a` | Generic opaque variants unsupported |
 | `tessera obligations` | Static JSON report over the typed scalar entry, with `proved`, `runtime_checked` and `unresolved` statuses | No native or GPU artifact required | No CUDA toolchain or device required |
 
 The [refinement fixtures](../../tests/fixtures/refinements) cover validated
@@ -544,11 +626,11 @@ Rerun with `python3 tests/capability_matrix.py --fixture billing_recovery`.
 | `billing_recovery` | A | A | A | A | U | U | A |
 
 The [billing fixtures](../../examples/packages/billing-recovery/src/scenarios.tes)
-run in the CPU interpreter. Native CPU build reports that ordered repetition
-requires the interpreter; `cuda-tree` lowering rejects the map used by the
-fake provider. The successful check is static (`--no-lean`). The probe's run
-cell records interpreter acceptance; `cargo test --test billing_recovery`
-asserts the individual scenario outcomes.
+run in the CPU interpreter. This row predates native scalar application
+lowering; its CPU build rejected ordered repetition. `cuda-tree` lowering
+rejected the map used by the fake provider. The successful check is static
+(`--no-lean`). The probe's run cell records interpreter acceptance;
+`cargo test --test billing_recovery` asserts the individual scenario outcomes.
 
 ## Information flow
 

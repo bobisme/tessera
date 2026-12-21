@@ -120,6 +120,7 @@ See [Run native tests](../GUIDE.md#run-native-tests).
 | Example | What it shows | Try |
 |---|---|---|
 | [order-machine.tes](order-machine.tes) | An order state machine with `std.machine`. See [Model state machines](../GUIDE.md#model-state-machines-with-stdmachine). | `tessera run examples/order-machine.tes` |
+| [loop-progress.tes](loop-progress.tes) | Prove a retry countdown and distinguish parser completion, an input handoff and fuel exhaustion. See [Check loop progress and termination](../GUIDE.md#check-loop-progress-and-termination). | `echo '2 3 0' \| tessera run examples/loop-progress.tes` |
 | [parcel-history.tes](parcel-history.tes) | Reduce a duplicate dispatch to two events. | `tessera run examples/parcel-history.tes --only counterexample` |
 | [persistent-store.tes](persistent-store.tes) with [persistent_store.rs](persistent_store.rs) | A single-writer JSON store with crash-safe replacement, simulated and run against a real directory. See [Run the single-writer store](../GUIDE.md#run-the-single-writer-store). | `tessera sim examples/persistent-store.tes --json` |
 | [replicated-register.tes](replicated-register.tes) | A three-replica register whose merges must keep versions monotone; a Rust driver adds partitions, retries and faults. See [notes/language/programs.md](../notes/language/programs.md). | `cargo test --offline --test replicated_register` |

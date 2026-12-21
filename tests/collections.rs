@@ -107,7 +107,7 @@ fn stack_checks_ragged_inputs_and_preserves_empty_element_shapes() {
         let plan = Program::parse(source).unwrap();
         let (output, _) = plan.run_scalars("[[]]", true).unwrap();
         assert!(output.contains("Matrix Int _ 3 = []"), "{output}");
-        assert!(plan.rust().unwrap_err().contains("CPU interpreter"));
+        assert!(plan.rust().unwrap().contains("true, dense_volume"));
     }
     let plan = Program::parse("f : () → Matrix Int 0 3\nf() ← stack([])").unwrap();
     assert_eq!(plan.run_scalars("", false).unwrap().0, "⟨result: []⟩");

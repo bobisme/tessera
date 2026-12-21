@@ -3213,3 +3213,27 @@
 1797814727514267	tessera-i5b	itc:AQ		item.assign	bn-26mb	{"action":"assign","agent":"tessera-i5b"}	blake3:R1E03oIKyN46or7rFtuxgurycK6sHBanFUjRxm7j0ts
 1797814727545646	tessera-i5b	itc:AQ		item.move	bn-1wb0	{"state":"doing"}	blake3:b7nESeAo9JzK9csXs8s-MmWW8JLukts_piEU6ndVsbs
 1797814727570799	tessera-i5b	itc:AQ		item.assign	bn-1wb0	{"action":"assign","agent":"tessera-i5b"}	blake3:GVXqSVjkbg4155A2nYE3CrebBFA58fOiBpUPerHz3bs
+1797814831795903	tessera-i5b	itc:AQ		item.move	bn-2ow9	{"reason":"Reviewed separate initial, preservation, complete alphabet and concrete replay conditions. Integrated machine, history, assurance and scoped origin suites passed.","state":"done"}	blake3:wNCBSBkHDjdFp7-q4dNn43EpwRBspDLVC5lnIM6T8BI
+1797814831857704	tessera-i5b	itc:AQ		item.move	bn-y60v	{"state":"doing"}	blake3:Honi1gWZLMNpZyc5FgfGw7DbL2Z_IQt3_8YrlOnUJzY
+1797814831878237	tessera-i5b	itc:AQ		item.assign	bn-y60v	{"action":"assign","agent":"tessera-i5b"}	blake3:dNikSDQttHrjJTo3opFl1qXyOtV1m43Q_ADxsjgDeyk
+1797814833369116	tessera-i5b	itc:AQ		item.create	bn-g7dk	{"kind":"task","title":"Check affine moves inside scoped origin callbacks"}	blake3:vffi9SI65c4YHMnf9Qvh2mDIxjbMzrB6a2bifKVqFZ4
+1797814838463594	tessera-i5b	itc:AQ		item.move	bn-g7dk	{"state":"doing"}	blake3:kxGO9kdKSVU_7M421jIqRgH9QWL26t0jiH-8ThWQv70
+1797814838478809	tessera-i5b	itc:AQ		item.assign	bn-g7dk	{"action":"assign","agent":"tessera-i5b"}	blake3:x5CtEiVwcMKGwcM1lVKfP6CO-diceOWMoqlE-d9z5ng
+1797814913795101	tessera-i5b	itc:AQ		item.move	bn-g7dk	{"reason":"Reproduced an accepted double close across withRows; recursively checking moves in origin bodies now rejects it. Resources and scoped origins suites passed.","state":"done"}	blake3:Rgu6GhshVw13n_FuCrsbOGbATfNEVDIQDvcCHdSLi94
+1797815000362339	tessera-i5b	itc:AQ		item.move	bn-1npg	{"reason":"Reviewed standalone scalar control flow and codegen, interpreter parity and native negative fixtures at 2339cc61. 107 focused tests plus isolated clean_cpu_namespace passed in port workspace. Rechecking combined origin and segment exclusions separately.","state":"done"}	blake3:k1zr7Y-EuO11d4Fq3r0-tmZBuZwheb6Xf0MX-biBQzM
+1797815000468433	tessera-i5b	itc:AQ		item.move	bn-1hox	{"state":"doing"}	blake3:aSe9VwxrKLhOYSnMmwWGTNbUZNZ1eUumB1wD7_5rduI
+1797815000482754	tessera-i5b	itc:AQ		item.assign	bn-1hox	{"action":"assign","agent":"tessera-i5b"}	blake3:QhnM92MNe47JJ7D41PsyuJZteUcEulyIhsF747wTNQw
+1797815000519221	tessera-i5b	itc:AQ		item.move	bn-1hvx	{"state":"doing"}	blake3:DalPm_hx7oMUKrfoZ3vE9_GiwZdqcjLVMtH_b7mci9Q
+1797815000535330	tessera-i5b	itc:AQ		item.assign	bn-1hvx	{"action":"assign","agent":"tessera-i5b"}	blake3:GyYFZcUJ8_mVXHSXgHABRDl3Yv6fmaS1z3TWZXQ1w7E
+1797815030178444	tessera-i5b	itc:AQ		item.move	bn-6v0b	{"reason":"Verified left and inner join ordering, missing optional rows and checked key domains. Relational, origin, data library and affine suites passed.","state":"done"}	blake3:GwtYy8WprQHj4jsCkZSjqvwkLgOse0sEBB7jhU1I5GU
+1797815030221504	tessera-i5b	itc:AQ		item.move	bn-1nn8	{"state":"doing"}	blake3:OjSYGGnrw22PLThTeNQndX8qYZG5ItyfCYax9GKFm9s
+1797815030233626	tessera-i5b	itc:AQ		item.assign	bn-1nn8	{"action":"assign","agent":"tessera-i5b"}	blake3:F6GeNE-YcxABiY95B0119Q-UAVq6R7-AJXLtpPyqvPk
+1797815151240762	tessera-i5b	itc:AQ		item.move	bn-1mkw	{"reason":"Checked initial nonnegativity prerequisite and runtime decrease, fuel and wait reporting with integrated segmented loops. Five integrated targets passed.","state":"done"}	blake3:hm_cFYIy5-AB-WWbweRFobIsa6NDnKvcdlRPddKMX7w
+1797815151272302	tessera-i5b	itc:AQ		item.move	bn-1c82	{"state":"doing"}	blake3:wyc24eE7SWPAJdFM71vu9s91MmDGTJVb5B5ZQf86LRs
+1797815151277427	tessera-i5b	itc:AQ		item.assign	bn-1c82	{"action":"assign","agent":"tessera-i5b"}	blake3:geXX4L5Ck3w2EywYTfNizCbtJFZSnFaqH_nXidTYa2s
+1797815151295954	tessera-i5b	itc:AQ		item.move	bn-3vwu	{"state":"doing"}	blake3:qUaBuPGX3dHty9KlUL_48r2ChqiB7-rSEkjFa0NsM7w
+1797815151303239	tessera-i5b	itc:AQ		item.assign	bn-3vwu	{"action":"assign","agent":"tessera-i5b"}	blake3:JWY6JyunD-t1Dh7L7c6z2W8XqOjv4f2PkOk1tt3O9wg
+1797815290253067	tessera-i5b	itc:AQ		item.create	bn-3f0	{"kind":"task","title":"Align streaming workload preflight location with error-set example"}	blake3:pAHdW5ykLwcecf-GRh1NfhUXkguG3xdE39Ad_8A214c
+1797815297039756	tessera-i5b	itc:AQ		item.move	bn-3f0	{"state":"doing"}	blake3:0IAJ-OjPe5EO8XmT046U6ZJsQg4rSdT55tXwfyl8BhY
+1797815297044920	tessera-i5b	itc:AQ		item.assign	bn-3f0	{"action":"assign","agent":"tessera-i5b"}	blake3:5aVdM_f7XKmb3IKpO_Awhc8YyxgenPVMBK7C1-cUPOA
+1797815522102122	tessera-i5b	itc:AQ		item.move	bn-3f0	{"reason":"Confirmed args() on line 26 and exact missing-provider diagnostic; all workload gates passed after fixing expected line.","state":"done"}	blake3:RWKYq7QXlu9RF6opj8ZBGqihna6Aatj_e_QeNOTf6yo

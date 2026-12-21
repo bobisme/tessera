@@ -1,0 +1,1 @@
+pub add(state, amount) : Int × Int → Int ← state + amount

@@ -7,8 +7,8 @@ use crate::{
 use serde::Serialize;
 
 const MAX_DEPTH: usize = 256;
-const MAX_STEPS: usize = 10_000;
-const MAX_EVENTS: usize = 1024;
+pub(super) const MAX_STEPS: usize = 10_000;
+pub(super) const MAX_EVENTS: usize = 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Query<'a> {
@@ -45,16 +45,19 @@ enum Evidence {
     BoundedUnknown {
         reason: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
-        failure: Option<ExecutionFailure>,
+        failure: Option<Box<ExecutionFailure>>,
     },
 }
 
 #[derive(Debug, Serialize)]
-struct WitnessStep {
+pub(super) struct WitnessStep {
     from: String,
     event: String,
     to: String,
     commands: Vec<String>,
+    disposition: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rejection: Option<String>,
     event_site: SourceSpan,
     step_site: SourceSpan,
     arms: Vec<SourceSpan>,
@@ -66,6 +69,41 @@ struct Visit {
     parent: Option<(usize, usize)>, // predecessor and event index
 }
 
+pub(super) struct Alphabet {
+    pub values: Vec<Scalar>,
+    pub site: Option<SourceSpan>,
+    pub complete: bool,
+    pub failure: Option<ExecutionFailure>,
+}
+
+pub(super) struct Walk {
+    pub attempted_steps: usize,
+    pub result: Result<Vec<usize>, Stop>,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct Stop {
+    pub reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Box<ExecutionFailure>>,
+}
+
+impl Stop {
+    pub fn limit(reason: &'static str) -> Self {
+        Self {
+            reason,
+            failure: None,
+        }
+    }
+
+    pub fn execution(failure: ExecutionFailure) -> Self {
+        Self {
+            reason: "execution_failure",
+            failure: Some(Box::new(failure)),
+        }
+    }
+}
+
 pub(super) fn search(
     query: Query<'_>,
     report: &Report,
@@ -74,16 +112,8 @@ pub(super) fn search(
     initial: &OrderedPlan<'_>,
     events: Option<(OrderedPlan<'_>, SourceSpan)>,
 ) -> Result<Reachability, String> {
-    if query.max_depth > MAX_DEPTH || query.max_steps > MAX_STEPS {
-        return Err(format!(
-            "machine search requires --max-depth ≤ {MAX_DEPTH} and --max-steps ≤ {MAX_STEPS}"
-        ));
-    }
-    if model.state().opaque || model.event().opaque {
-        return Err(
-            "concrete machine inspection requires non-opaque state and event variants".into(),
-        );
-    }
+    validate_limits(query.max_depth, query.max_steps)?;
+    validate_model(model)?;
     let state_case = |name: &str| {
         report
             .states
@@ -110,15 +140,103 @@ pub(super) fn search(
             report.initial.clone(),
         ),
     };
-    let (alphabet, alphabet_site, exhaustive_alphabet) = match events {
+    let alphabet = alphabet(report, model, events, false)?;
+    if let Some(failure) = alphabet.failure {
+        return Err(failure.to_string());
+    }
+    let search = walk(
+        model,
+        step,
+        &source,
+        &alphabet.values,
+        query.max_depth,
+        query.max_steps,
+        |state| Ok(tag(state) == query.to),
+    );
+    let evidence = match search.result {
+        Ok(path) => {
+            let (witness, destination) = replay(
+                report,
+                model,
+                step,
+                &source,
+                path.iter().map(|&i| &alphabet.values[i]),
+            )?;
+            if tag(&destination) != query.to {
+                return Err("machine witness replay did not reach the target state".into());
+            }
+            Evidence::Reachable { witness }
+        }
+        Err(Stop {
+            reason: "closed", ..
+        }) if alphabet.complete => Evidence::Unreachable,
+        Err(Stop {
+            reason: "closed", ..
+        }) => Evidence::BoundedUnknown {
+            reason: "incomplete_event_alphabet",
+            failure: None,
+        },
+        Err(Stop { reason, failure }) => Evidence::BoundedUnknown { reason, failure },
+    };
+    Ok(Reachability {
+        source: source.to_string(),
+        source_site,
+        target: query.to.to_owned(),
+        target_site: target.site.clone(),
+        event_alphabet: alphabet.values.iter().map(ToString::to_string).collect(),
+        event_alphabet_site: alphabet.site,
+        exhaustive_alphabet: alphabet.complete,
+        max_depth: query.max_depth,
+        max_steps: query.max_steps,
+        attempted_steps: search.attempted_steps,
+        evidence,
+    })
+}
+
+pub(super) fn validate_limits(max_depth: usize, max_steps: usize) -> Result<(), String> {
+    if max_depth > MAX_DEPTH || max_steps > MAX_STEPS {
+        return Err(format!(
+            "machine search requires --max-depth ≤ {MAX_DEPTH} and --max-steps ≤ {MAX_STEPS}"
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_model(model: &Model<'_>) -> Result<(), String> {
+    if model.state().opaque || model.event().opaque {
+        return Err(
+            "concrete machine inspection requires non-opaque state and event variants".into(),
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn alphabet(
+    report: &Report,
+    model: &Model<'_>,
+    events: Option<(OrderedPlan<'_>, SourceSpan)>,
+    finite_payloads: bool,
+) -> Result<Alphabet, String> {
+    let (values, site, complete) = match events {
         Some((plan, site)) => {
-            let Scalar::Seq(items) = plan
-                .run_machine::<false>(&[], |_| {})
-                .map_err(|e| e.to_string())?
-            else {
-                unreachable!("checked event generator result");
+            let items = match plan.run_machine::<false>(&[], |_| {}) {
+                Ok(Scalar::Seq(items)) => items,
+                Ok(_) => unreachable!("checked event generator result"),
+                Err(failure) => {
+                    return Ok(Alphabet {
+                        values: vec![],
+                        site: Some(site),
+                        complete: false,
+                        failure: Some(failure),
+                    });
+                }
             };
-            (items, Some(site), false)
+            if items.len() > MAX_EVENTS {
+                return Err(format!(
+                    "machine event alphabet exceeds {MAX_EVENTS} values"
+                ));
+            }
+            (items.to_vec(), Some(site), false)
         }
         None if report.event_field.is_some() => {
             return Err(
@@ -126,6 +244,14 @@ pub(super) fn search(
             );
         }
         None => {
+            if finite_payloads && let Some(values) = model.finite_events(MAX_EVENTS) {
+                return Ok(Alphabet {
+                    values,
+                    site: None,
+                    complete: true,
+                    failure: None,
+                });
+            }
             let items = report
                 .events
                 .iter()
@@ -133,130 +259,142 @@ pub(super) fn search(
                 .map(|case| nullary(model.event(), case))
                 .collect::<Vec<_>>();
             let complete = items.len() == report.events.len();
-            (items.into(), None, complete)
+            (items, None, complete)
         }
     };
-    if alphabet.len() > MAX_EVENTS {
+    if values.len() > MAX_EVENTS {
         return Err(format!(
             "machine event alphabet exceeds {MAX_EVENTS} values"
         ));
     }
-    let event_cases = alphabet
-        .iter()
-        .map(|event| {
-            let event = model.event_value(event);
-            report
-                .events
-                .iter()
-                .find(|case| case.name == tag(event))
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
+    Ok(Alphabet {
+        values,
+        site,
+        complete,
+        failure: None,
+    })
+}
+
+pub(super) fn walk(
+    model: &Model<'_>,
+    step: &OrderedPlan<'_>,
+    source: &Scalar,
+    alphabet: &[Scalar],
+    max_depth: usize,
+    max_steps: usize,
+    mut goal: impl FnMut(&Scalar) -> Result<bool, ExecutionFailure>,
+) -> Walk {
     let mut visited = vec![Visit {
-        state: source,
+        state: source.clone(),
         depth: 0,
         parent: None,
     }];
     let mut attempted_steps = 0;
-    let unknown = |reason| Evidence::BoundedUnknown {
-        reason,
-        failure: None,
-    };
-    let mut cursor = 0;
-    let evidence = 'search: loop {
-        if cursor == visited.len() {
-            break if exhaustive_alphabet {
-                Evidence::Unreachable
-            } else {
-                unknown("incomplete_event_alphabet")
-            };
-        }
-        if tag(&visited[cursor].state) == query.to {
+    let mut truncated = false;
+    let result = (|| {
+        let path_to = |visited: &[Visit], mut end: usize| {
             let mut path = Vec::new();
-            let mut end = cursor;
             while let Some((parent, event)) = visited[end].parent {
                 path.push(event);
                 end = parent;
             }
-            let mut witness = Vec::with_capacity(path.len());
-            let mut state = visited[0].state.clone();
-            for event in path.into_iter().rev() {
-                let input = &alphabet[event];
-                let mut arms = vec![];
+            path.reverse();
+            path
+        };
+        if goal(source).map_err(Stop::execution)? {
+            return Ok(vec![]);
+        }
+        let mut cursor = 0;
+        while cursor < visited.len() {
+            for (event, input) in alphabet.iter().enumerate() {
+                if attempted_steps == max_steps {
+                    return Err(Stop::limit("step_limit"));
+                }
+                attempted_steps += 1;
+                let current = &visited[cursor];
                 let result = step
-                    .run_machine::<true>(&[state.clone(), input.clone()], |site| arms.push(site))
-                    .map_err(|e| format!("could not replay machine witness: {e}"))?;
-                let (next, commands) = model
-                    .change(&result)
-                    .ok_or("machine witness replay did not accept its event")?;
-                witness.push(WitnessStep {
-                    from: state.to_string(),
-                    event: input.to_string(),
-                    to: next.to_string(),
-                    commands: commands.iter().map(ToString::to_string).collect(),
-                    event_site: event_cases[event].site.clone(),
-                    step_site: report.step.clone(),
-                    arms,
-                });
-                state = next.clone();
-            }
-            if tag(&state) != query.to {
-                return Err("machine witness replay did not reach the target state".into());
-            }
-            break Evidence::Reachable { witness };
-        }
-        for (event, input) in alphabet.iter().enumerate() {
-            if attempted_steps == query.max_steps {
-                break 'search unknown("step_limit");
-            }
-            attempted_steps += 1;
-            let current = &visited[cursor];
-            let result =
-                match step.run_machine::<false>(&[current.state.clone(), input.clone()], |_| {}) {
-                    Ok(value) => value,
-                    Err(failure) => {
-                        break 'search Evidence::BoundedUnknown {
-                            reason: "execution_failure",
-                            failure: Some(failure),
-                        };
-                    }
+                    .run_machine::<false>(&[current.state.clone(), input.clone()], |_| {})
+                    .map_err(Stop::execution)?;
+                let Some((next, _)) = model.change(&result) else {
+                    continue;
                 };
-            let Some((next, _)) = model.change(&result) else {
-                continue;
-            };
-            if has_structural_equality(next) && visited.iter().any(|visit| *next == visit.state) {
-                continue;
+                if has_structural_equality(next) && visited.iter().any(|visit| *next == visit.state)
+                {
+                    continue;
+                }
+                if current.depth == max_depth {
+                    truncated = true;
+                    continue;
+                }
+                if goal(next).map_err(Stop::execution)? {
+                    let mut path = path_to(&visited, cursor);
+                    path.push(event);
+                    return Ok(path);
+                }
+                visited.push(Visit {
+                    state: next.clone(),
+                    depth: current.depth + 1,
+                    parent: Some((cursor, event)),
+                });
             }
-            if current.depth == query.max_depth {
-                break 'search unknown("depth_limit");
-            }
-            visited.push(Visit {
-                state: next.clone(),
-                depth: current.depth + 1,
-                parent: Some((cursor, event)),
-            });
-            // Every earlier frontier layer has already been expanded. Check
-            // this target before spending more steps on this layer.
-            if tag(next) == query.to {
-                cursor = visited.len() - 1;
-                continue 'search;
-            }
+            cursor += 1;
         }
-        cursor += 1;
-    };
-    Ok(Reachability {
-        source: visited[0].state.to_string(),
-        source_site,
-        target: query.to.to_owned(),
-        target_site: target.site.clone(),
-        event_alphabet: alphabet.iter().map(ToString::to_string).collect(),
-        event_alphabet_site: alphabet_site,
-        exhaustive_alphabet,
-        max_depth: query.max_depth,
-        max_steps: query.max_steps,
+        Err(Stop::limit(if truncated {
+            "depth_limit"
+        } else {
+            "closed"
+        }))
+    })();
+    Walk {
         attempted_steps,
-        evidence,
-    })
+        result,
+    }
+}
+
+pub(super) fn replay<'a>(
+    report: &Report,
+    model: &Model<'_>,
+    step: &OrderedPlan<'_>,
+    source: &Scalar,
+    events: impl IntoIterator<Item = &'a Scalar>,
+) -> Result<(Vec<WitnessStep>, Scalar), String> {
+    let mut state = source.clone();
+    let mut witness = Vec::new();
+    for input in events {
+        let mut arms = vec![];
+        let decision = step
+            .run_machine::<true>(&[state.clone(), input.clone()], |site| arms.push(site))
+            .map_err(|e| format!("could not replay machine witness: {e}"))?;
+        let (next, commands, disposition, rejection) = match model.change(&decision) {
+            Some((next, commands)) => (next, commands, "accepted", None),
+            None => match &decision {
+                Scalar::Result(Err(error)) => {
+                    (&state, &[][..], "rejected", Some(error.to_string()))
+                }
+                _ => (&state, &[][..], "ignored", None),
+            },
+        };
+        let event_case = tag(model.event_value(input));
+        witness.push(WitnessStep {
+            from: state.to_string(),
+            event: input.to_string(),
+            to: next.to_string(),
+            commands: commands.iter().map(ToString::to_string).collect(),
+            disposition,
+            rejection,
+            event_site: report
+                .events
+                .iter()
+                .find(|case| case.name == event_case)
+                .unwrap()
+                .site
+                .clone(),
+            step_site: report.step.clone(),
+            arms,
+        });
+        state = next.clone();
+    }
+    Ok((witness, state))
 }
 
 fn nullary(nominal: &Nominal, case: &Case) -> Scalar {

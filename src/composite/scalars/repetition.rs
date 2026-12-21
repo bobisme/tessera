@@ -7,6 +7,8 @@ pub(crate) enum Repetition {
     Scan,
     Iterate,
     FoldWhile,
+    LoopFuel,
+    LoopDecreasing,
     For,
     SegmentReduce,
     SegmentScan,
@@ -21,6 +23,8 @@ impl Repetition {
             "foldWhile" => Self::FoldWhile,
             "reduceSegments" => Self::SegmentReduce,
             "scanSegments" => Self::SegmentScan,
+            "loopFuel" => Self::LoopFuel,
+            "loopDecreasing" => Self::LoopDecreasing,
             _ => return None,
         })
     }
@@ -31,6 +35,8 @@ impl Repetition {
             Self::Scan => "scan",
             Self::Iterate => "iterate",
             Self::FoldWhile => "foldWhile",
+            Self::LoopFuel => "loopFuel",
+            Self::LoopDecreasing => "loopDecreasing",
             Self::For => "for",
             Self::SegmentReduce => "reduceSegments",
             Self::SegmentScan => "scanSegments",
@@ -42,11 +48,26 @@ impl Repetition {
     }
 
     pub(crate) fn arity(self) -> usize {
-        if self.segmented() { 4 } else { 3 }
+        match self {
+            Self::LoopDecreasing => 2,
+            Self::SegmentReduce | Self::SegmentScan => 4,
+            _ => 3,
+        }
     }
 
     pub(super) fn collects(self) -> bool {
         self == Self::Scan || self.segmented()
+    }
+
+    pub(crate) fn takes_count(self) -> bool {
+        matches!(self, Self::Iterate | Self::LoopFuel)
+    }
+
+    pub(super) fn takes_transition(self) -> bool {
+        matches!(
+            self,
+            Self::FoldWhile | Self::LoopFuel | Self::LoopDecreasing
+        )
     }
 
     pub(super) fn kind(
@@ -69,6 +90,9 @@ impl Repetition {
         if self == Self::Iterate && !input.integer() {
             return Err(format!("iterate needs an Int count, got {input}"));
         }
+        if matches!(self, Self::LoopFuel | Self::LoopDecreasing) && !input.integer() {
+            return Err(format!("{operation} needs an Int, got {input}"));
+        }
         if self == Self::For {
             return if *result == Kind::Unit {
                 Ok(Kind::Unit)
@@ -77,11 +101,11 @@ impl Repetition {
             };
         }
         let state = state.expect("stateful repetition");
-        let next = if self == Self::FoldWhile {
+        let next = if self.takes_transition() {
             result.require_public(operation)?;
             let Kind::Transition(next) = result else {
                 return Err(format!(
-                    "foldWhile step must return Continue(state) or Stop(state), got {result}"
+                    "{operation} step must return Continue(state) or Stop(state), got {result}"
                 ));
             };
             next.as_ref()
@@ -93,10 +117,10 @@ impl Repetition {
                 "{operation} state type must be invariant: seed has type {state}, step returns {next}"
             ));
         }
-        Ok(if self.collects() {
-            Kind::seq(state.clone())
-        } else {
-            state.clone()
+        Ok(match self {
+            kind if kind.collects() => Kind::seq(state.clone()),
+            Self::LoopFuel => Kind::Result(state.clone().into(), state.clone().into()),
+            _ => state.clone(),
         })
     }
 }
@@ -163,8 +187,18 @@ impl Plan {
         };
         let input = run.values[step.src].clone();
         let count = match &input {
-            Scalar::Int(n) => u64::try_from(*n)
-                .map_err(|_| failure("iterate count must be nonnegative".into()))?,
+            Scalar::Int(n) => {
+                let n = u64::try_from(*n).map_err(|_| {
+                    let what = match repeat.kind {
+                        Repetition::LoopFuel => "loopFuel budget",
+                        Repetition::LoopDecreasing => "loopDecreasing initial measure",
+                        _ => "iterate count",
+                    };
+                    failure(format!("{what} must be nonnegative"))
+                })?;
+                // Up to n backedges plus the final step at zero.
+                n + u64::from(repeat.kind == Repetition::LoopDecreasing)
+            }
             Scalar::Seq(items) => items.len() as u64,
             Scalar::Dense { shape, .. } => shape[0] as u64,
             _ => unreachable!("checked repetition input"),
@@ -199,6 +233,14 @@ impl Plan {
             !RECORD && !run.reference && run.output.is_none() && self.recycles_map(repeat);
         let mut state = seed.clone();
         let mut advance = |index, state: &mut Scalar| -> Result<bool, Exit> {
+            let previous_measure = if repeat.kind == Repetition::LoopDecreasing {
+                let Scalar::Int(measure) = *state else {
+                    unreachable!("checked integer measure");
+                };
+                Some(measure)
+            } else {
+                None
+            };
             if let Some(id) = repeat.state {
                 let previous =
                     std::mem::replace(&mut run.values[id], std::mem::replace(state, Scalar::Unit));
@@ -214,18 +256,30 @@ impl Plan {
             }
             self.evaluate_steps::<RECORD>(repeat.body.steps.clone(), run, record)?;
             let next = &run.values[repeat.body.result];
-            let (next, stop) = match repeat.kind {
-                Repetition::FoldWhile => {
-                    let Scalar::Transition { stop, state } = next else {
-                        unreachable!("checked transition");
-                    };
-                    (state.as_ref(), *stop)
-                }
-                _ => (next, false),
+            let (next, stop) = if repeat.kind.takes_transition() {
+                let Scalar::Transition { stop, state } = next else {
+                    unreachable!("checked transition");
+                };
+                (state.as_ref(), *stop)
+            } else {
+                (next, false)
             };
+            if let Some(previous_measure) = previous_measure
+                && !stop
+            {
+                let Scalar::Int(measure) = *next else {
+                    unreachable!("checked integer measure");
+                };
+                if !(0..previous_measure).contains(&measure) {
+                    return Err(failure(format!(
+                        "loop measure must decrease and remain nonnegative: {previous_measure} → {measure}"
+                    ))
+                    .into());
+                }
+            }
             if let Some(id) = repeat.seed {
                 let actual = match &self.slots[repeat.body.result] {
-                    Kind::Transition(kind) if repeat.kind == Repetition::FoldWhile => kind,
+                    Kind::Transition(kind) if repeat.kind.takes_transition() => kind,
                     actual => actual,
                 };
                 if &self.slots[id] != actual {
@@ -260,14 +314,18 @@ impl Plan {
                     prefixes.push(state.clone());
                 }
                 if stop {
-                    break;
+                    return Ok(if repeat.kind == Repetition::LoopFuel {
+                        Scalar::Result(Ok(state.into()))
+                    } else {
+                        state
+                    });
                 }
             }
         }
-        Ok(if repeat.kind.collects() {
-            Scalar::Seq(prefixes.into())
-        } else {
-            state
+        Ok(match repeat.kind {
+            kind if kind.collects() => Scalar::Seq(prefixes.into()),
+            Repetition::LoopFuel => Scalar::Result(Err(state.into())),
+            _ => state,
         })
     }
 }

@@ -22,6 +22,7 @@ pub use self.segmented
 pub use self.seq
 pub use self.sim
 pub use self.stats
+pub use self.table
 pub use self.task
 pub use self.test
 pub use self.text

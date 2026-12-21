@@ -1,0 +1,16 @@
+pub type Parse ← Advance(Int) | Finish(Int) | Await(Int, String)
+
+retry(remaining) : Int → Transition Int ←
+  if remaining > 0 then Continue(remaining - 1) else Stop(remaining)
+
+pub retries(remaining) : Int[0..10] → Int ← loopDecreasing(retry, remaining)
+
+parse(available, action) : Int × Parse → Transition Parse ←
+  match action
+    Advance(offset) if offset ≥ 3 → Stop(Finish(offset))
+    Advance(offset) if offset ≥ available → Stop(Await(offset, "more input"))
+    Advance(offset) → Continue(Advance(offset + 1))
+    _ → Stop(action)
+
+pub main(available, fuel, offset) : Int × Int × Int → ⟨parse: Result Parse Parse⟩ ←
+  ⟨parse: loopFuel(parse(available), fuel, Advance(offset))⟩

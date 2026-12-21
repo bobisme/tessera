@@ -1508,8 +1508,8 @@ impl<'a> Parser<'a> {
             ));
         };
         let mut callback = self.functions[index].clone();
-        let iterate = kind == Repetition::Iterate;
-        let callback_arity = if iterate { 1 } else { 2 };
+        let has_item = !kind.takes_count() && kind != Repetition::LoopDecreasing;
+        let callback_arity = if has_item { 2 } else { 1 };
         if self.callee_arity(callback.callee) != callback.actuals.len() + callback_arity {
             return Err(format!(
                 "line {}: {} step must take {callback_arity} remaining argument(s)",
@@ -1517,7 +1517,12 @@ impl<'a> Parser<'a> {
                 kind.name()
             ));
         }
-        let (seed, input) = if iterate {
+        let (seed, input) = if kind == Repetition::LoopDecreasing {
+            let measure = self.scalar_value(args[1].0, &args[1].1)?;
+            let state =
+                self.scalar(measure, ScalarOp::Ascribe("Int".into(), None), site.clone())?;
+            (state, measure)
+        } else if kind.takes_count() {
             let count = self.scalar_value(args[1].0, &args[1].1)?;
             (self.scalar_value(args[2].0, &args[2].1)?, count)
         } else {
@@ -1536,7 +1541,7 @@ impl<'a> Parser<'a> {
             let operand = parser.scalar(seed, ScalarOp::LoopInput { item: false }, site.clone())?;
             state = Some(operand.slot(site.line)?);
             callback.actuals.push((operand, site.clone()));
-            if !iterate {
+            if has_item {
                 let operand =
                     parser.scalar(input, ScalarOp::LoopInput { item: true }, site.clone())?;
                 item = Some(operand.slot(site.line)?);

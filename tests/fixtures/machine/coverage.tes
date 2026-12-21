@@ -64,6 +64,8 @@ stepOverflow(state, event) : State × Event → Decision ←
 
 overflowEvents() : () → Seq Event ← [Submit(9223372036854775807)]
 
+notDone(state) : State → Bool ← state ≠ Done()
+
 type TimedEvent ← ⟨event: Event ∥ now: Int⟩
 
 timedStep(state, input) : State × TimedEvent → Decision ←

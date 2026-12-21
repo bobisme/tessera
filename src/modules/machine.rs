@@ -1,9 +1,14 @@
 //! Source-linked inspection of ordinary `std.machine` steps.
 mod reachability;
+mod safety;
 
 use super::{Definition, Linked, Project, link::source_span};
-use crate::{SourceSpan, composite::scalars::machine as extract};
+use crate::{
+    SourceSpan,
+    composite::scalars::{Plan, machine as extract},
+};
 pub use reachability::{Query, Reachability};
+pub use safety::{InvariantCheck, InvariantQuery, MonitorCheck, MonitorQuery};
 use serde::Serialize;
 use std::path::Path;
 
@@ -108,6 +113,17 @@ pub struct Report {
     pub diagnostics: Vec<Diagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reachability: Option<Reachability>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invariant: Option<InvariantCheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monitor: Option<MonitorCheck>,
+}
+
+enum Request<'a> {
+    Inspect,
+    Reachability(Query<'a>),
+    Invariant(InvariantQuery<'a>),
+    Monitor(MonitorQuery<'a>),
 }
 
 impl Report {
@@ -143,7 +159,7 @@ fn destinations<'a>(
 /// This command shares the ordinary compiler's errors for missing and
 /// completely shadowed match arms.
 pub fn inspect(path: impl AsRef<Path>, options: Options<'_>) -> Result<Report, String> {
-    inspect_impl(path.as_ref(), options, None)
+    inspect_impl(path.as_ref(), options, Request::Inspect)
 }
 
 pub fn inspect_reachability(
@@ -151,14 +167,38 @@ pub fn inspect_reachability(
     options: Options<'_>,
     query: Query<'_>,
 ) -> Result<Report, String> {
-    inspect_impl(path.as_ref(), options, Some(query))
+    inspect_impl(path.as_ref(), options, Request::Reachability(query))
 }
 
-fn inspect_impl(
-    path: &Path,
+pub fn check_invariant(
+    path: impl AsRef<Path>,
     options: Options<'_>,
-    query: Option<Query<'_>>,
+    query: InvariantQuery<'_>,
 ) -> Result<Report, String> {
+    inspect_impl(path.as_ref(), options, Request::Invariant(query))
+}
+
+pub fn monitor_history(
+    path: impl AsRef<Path>,
+    options: Options<'_>,
+    query: MonitorQuery<'_>,
+) -> Result<Report, String> {
+    inspect_impl(path.as_ref(), options, Request::Monitor(query))
+}
+
+fn checked<'a>(
+    file: &Path,
+    (def, linked): &'a (&Definition, Linked),
+    validate: impl FnOnce(&Plan) -> Result<(), &'static str>,
+) -> Result<(super::OrderedPlan<'a>, SourceSpan), String> {
+    let plan = linked.scalar_plan()?;
+    plan.check_disclosure(true).map_err(|e| e.to_string())?;
+    validate(plan.scalar_plan())
+        .map_err(|why| format!("{}: {why}", super::resolve::location(file, &def.name)))?;
+    Ok((plan, source_span(file, &def.name)))
+}
+
+fn inspect_impl(path: &Path, options: Options<'_>, request: Request<'_>) -> Result<Report, String> {
     let project = Project::load(path)?;
     let file = &project.workspace.entry;
     let load = |name: &str| -> Result<(&Definition, Linked), String> {
@@ -345,23 +385,44 @@ fn inspect_impl(
         cells,
         diagnostics,
         reachability: None,
+        invariant: None,
+        monitor: None,
     };
-    if let Some(query) = query {
-        let events = query.events.map(&load).transpose()?;
-        let events = events
-            .as_ref()
-            .map(|(def, linked)| {
-                let plan = linked.scalar_plan()?;
-                plan.check_disclosure(true).map_err(|e| e.to_string())?;
-                model.validate_events(plan.scalar_plan()).map_err(|why| {
-                    format!("{}: {why}", super::resolve::location(file, &def.name))
-                })?;
-                Ok::<_, String>((plan, source_span(file, &def.name)))
-            })
-            .transpose()?;
-        report.reachability = Some(reachability::search(
-            query, &report, &model, &step_plan, &init_plan, events,
-        )?);
+    match request {
+        Request::Inspect => {}
+        Request::Reachability(query) => {
+            let selected = query.events.map(&load).transpose()?;
+            let events = selected
+                .as_ref()
+                .map(|entry| checked(file, entry, |plan| model.validate_events(plan)))
+                .transpose()?;
+            report.reachability = Some(reachability::search(
+                query, &report, &model, &step_plan, &init_plan, events,
+            )?);
+        }
+        Request::Invariant(query) => {
+            let predicate = load(query.invariant)?;
+            let predicate = checked(file, &predicate, |plan| {
+                model.validate_state_predicate(plan)
+            })?;
+            let selected = query.events.map(&load).transpose()?;
+            let events = selected
+                .as_ref()
+                .map(|entry| checked(file, entry, |plan| model.validate_events(plan)))
+                .transpose()?;
+            report.invariant = Some(safety::check(
+                query, &report, &model, &step_plan, &init_plan, predicate, events,
+            )?);
+        }
+        Request::Monitor(query) => {
+            let predicate = load(query.monitor)?;
+            let predicate = checked(file, &predicate, |plan| model.validate_monitor(plan))?;
+            let history = load(query.history)?;
+            let history = checked(file, &history, |plan| model.validate_events(plan))?;
+            report.monitor = Some(safety::monitor(
+                query, &report, &model, &step_plan, &init_plan, predicate, history,
+            )?);
+        }
     }
     Ok(report)
 }

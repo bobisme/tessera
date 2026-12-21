@@ -1,4 +1,4 @@
-use super::runtime::{Kind, Scalar};
+use super::runtime::Kind;
 pub(super) use super::table_storage::Key;
 
 impl Kind {
@@ -54,33 +54,10 @@ impl Kind {
     }
 }
 
-impl TryFrom<&Scalar> for Key {
-    type Error = &'static str;
-
-    fn try_from(value: &Scalar) -> Result<Self, Self::Error> {
-        Ok(match value {
-            Scalar::Int(x) => Self::Int(*x),
-            Scalar::Bool(x) => Self::Bool(*x),
-            Scalar::Rune(x) => Self::Rune(*x),
-            Scalar::String(x) => Self::String(x.clone()),
-            Scalar::Bytes(x) => Self::Bytes(x.clone()),
-            Scalar::Tuple(items) => {
-                Self::Tuple(items.iter().map(Self::try_from).collect::<Result<_, _>>()?)
-            }
-            Scalar::Record(fields) => Self::Record(
-                fields
-                    .iter()
-                    .map(|(label, value)| Self::try_from(value).map(|key| (label.clone(), key)))
-                    .collect::<Result<_, _>>()?,
-            ),
-            _ => return Err("value is not a hashable key"),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::composite::scalars::Scalar;
     use std::hash::{BuildHasher, RandomState};
 
     #[test]

@@ -1126,8 +1126,8 @@ Use `f()` to invoke a nullary helper. A bare `f` can be passed or bound as a
 function without running its body. An entry with no inputs needs the scalar
 signature `() → ResultType`, an explicit `main()` declaration, and empty input.
 `run`, `inspect`, and standalone CPU `build` support pure nullary entries
-returning numeric/Boolean products and nominal variants with supported payloads.
-They preserve the order of checked operations and evaluate only the selected
+returning products and nominal variants with supported payloads. They preserve
+the order of checked operations and evaluate only the selected branch or
 `match` arm. See the [nullary entry example](tests/fixtures/application/nullary-main.tes).
 Function values are resolved while lowering the graph; they
 aren't runtime inputs, outputs, or conditional results. Scoped resource borrows
@@ -1209,6 +1209,41 @@ printf '["one two"]\n' | target/text-array
 # ⟨result: ([9, 1], 10)⟩
 ```
 
+### Build a pure application for the CPU
+
+`build` compiles pure scalar branches, guarded matches, lexical callbacks and
+ordered loops into a standalone executable. It supports text and UTF-8 byte
+conversion, sequences, dense collections with concrete or anonymous extents,
+ordered maps and sets, products, `Option`, `Result`, `ErrorSet`, and nominal
+variants with supported payloads, including parameterized opaque variants.
+Built-in numeric/Boolean arguments
+retain the whitespace protocol; an entry with a text or structured argument
+takes a single JSON array of arguments. Nominal variants must be constructed
+inside the program.
+
+```sh
+tessera build examples/std-json.tes -o target/json-roundtrip
+printf '%s\n' '["{\"z\": [3.200, true], \"a\": null}"]' | target/json-roundtrip
+printf '%s\n' '["{\"x\":1,\"x\":2}"]' | target/json-roundtrip --json
+tessera build examples/packages/http-service/src/workload.tes -o target/http-queue
+printf '20\n' | target/http-queue
+```
+
+The queue workload models requests as data and needs no sockets or providers.
+The full entry can take several minutes to compile. Use `--only oversized`
+to build its smaller framing-limit entry, which takes no arguments.
+The JSON executable compiles the Tessera parser and writer loops. It preserves
+key order and number spelling and reports a returned `Err` with exit status 1.
+`--json` reports checked failures with operation and source spans. Malformed
+launcher JSON can have less detailed diagnostics than `tessera run`.
+
+This build path rejects provider and task operations, streams, composite
+contracts, entry-bound symbolic extents, `parMap`, `parSum`, Unicode
+lowercasing, normalization and grapheme segmentation, byte-search and chunk
+storage primitives, sorted JSON serialization, crypto/random operations, and
+`Secret` values. Host-bound information flow policies apply to the embedded
+interpreter.
+
 ### Inventory a standalone CPU binary
 
 On Linux, add `--dependency-inventory` to `build` to print a versioned JSON
@@ -1222,8 +1257,9 @@ printf '5 5 2 3 3 3 1 7\n' | target/day1
 
 `runtime_components` lists the Tessera runtime source bundles selected during
 code generation for the entry, including checked fallback paths. For example,
-frequency queries select `vector_ordering`, ranked helpers called from scalar
-code select `array_bridge`, and gradient calculations select
+frequency queries select `vector_ordering`, scalar map and set operations
+select `scalar_collections`, `std.json` selects `scalar_json_primitives`,
+ranked helpers called from scalar code select `array_bridge`, and gradient calculations select
 `array_reverse_mode`. The linker can discard unused routines inside any bundle.
 The standalone CPU build uses neither the Tessera frontend nor the interpreter,
 CUDA, persistent storage, debug collectors, or simulation.
@@ -1287,8 +1323,8 @@ checked as signed 64-bit values before conversion to the array's real type.
 The source tools recognize quoted text, Unicode runes, and multiline text
 blocks. `#` inside a literal is content. In `f"…"` interpolation, braces
 enclose a name or dotted field path (`{item.price}`), and `{{` and `}}` give
-literal braces. Ordinary strings leave braces alone. The CPU scalar
-interpreter interpolates public numbers, booleans, runes and strings from
+literal braces. Ordinary strings leave braces alone. CPU scalar execution
+interpolates public numbers, booleans, runes and strings from
 local bindings. For example, `f"total {total}"` formats a public `Int`.
 Interpolating a [classified value](TYPES.md#secret-types) is a type error.
 The numeric evaluators do not execute text, rune or interpolation expressions.
@@ -1814,6 +1850,51 @@ tessera type "$origins/foreign_state.tes"   # rejected even at equal lengths
 tessera type "$origins/escape.tes"          # rejected inside a wrapped return
 ```
 
+### Project, filter, join, and aggregate tables
+
+`std.table` operates on typed rows in a `withRows(sequence, callback)` scope.
+Use `project(f, rows)` to select or compute fields. It keeps the row origin
+and emits one output per input in order. Use `zipAligned(left, right)` to
+pair projections from that origin, or `values(rows)` to leave the scope
+with an ordinary sequence.
+
+| Operation | Result rows and order |
+|---|---|
+| `filterRows(predicate, rows, callback)` | One decision per row, in input order. Keeps matching rows in that order. `mask` and `select` are available when a decision needs to be reused on aligned projections. |
+| `innerJoin(left, right, callback)` | `(key, leftValue, rightValue)` for every match, in left-row order and then right-row order. Rows with no match are dropped. |
+| `leftJoin(left, right, callback)` | `(key, leftValue, Some(rightValue))` for every match in the same order. Each unmatched left row yields `(key, leftValue, None)` in its place. |
+| `groupAggregate(keyOf, step, seed, rows, callback)` | One `(key, aggregate)` per distinct key, in order of first appearance. After extracting keys in input order, folds each group in row order with `step(accumulator, row)`, starting from `seed` for each group. |
+
+Filter, join and aggregate result callbacks each receive a fresh origin. Input
+masks cannot be applied to those results, even at equal lengths. Joins
+take scoped `(key, value)` rows; use `project` to construct them from
+records. Key domains must agree (integer ranges may widen). Hashable keys
+are `Int`, `Bool`, `Rune`, `String`, `Bytes`, and tuples and records of
+hashable fields. Floating-point and `Option` keys are rejected; decide
+explicitly how to handle absent keys before the join. Payloads may be
+optional: `Some(None)` from a left join means a matching right row whose
+payload was absent.
+
+No uniqueness is assumed for join keys. A left row matching `k` right
+rows produces `k` inner-join rows and `max(1, k)` left-join rows.
+With `L` left and `R` right rows, the upper bounds are `L × R`
+and `L × max(1, R)`, respectively. Filter and grouped aggregate emit
+at most one row per input row, and both return empty rows on empty input.
+These are cardinality bounds; both joins materialize their outputs and
+have no caller-supplied row budget.
+
+```sh
+printf '%s\n' '[[{"key":2,"label":"sale","active":true}],[{"key":2,"text":null}]]' |
+  tessera run tests/fixtures/relational-table.tes
+tessera type tests/fixtures/backends/table-key-mismatch.tes
+tessera type tests/fixtures/backends/table-null-key.tes
+tessera type tests/fixtures/backends/table-stale-mask.tes
+```
+
+These operations run on the ordered CPU interpreter. See the
+[target matrix](notes/language/capability-matrix.md#typed-tables) for the
+available tools.
+
 ### Restore a persisted tenant ID
 
 Persist the ordinary `String` returned by `origin.tenantId(tenant)`.
@@ -2094,7 +2175,7 @@ On empty input a fold returns its seed and a scan returns `[]`.
   `()`. The item is local to the body. A standalone `for` can precede
   another statement in a suite.
 
-These operations use the CPU interpreter. `tessera type` and
+Pure repetitions also compile in standalone CPU builds. `tessera type` and
 `tessera plan --explain` show the repeated region; `tessera inspect` shows
 its executed steps. Both pure and provider-backed loops stop at the first
 checked failure. Effects already committed by earlier steps remain visible.
@@ -2230,6 +2311,49 @@ list closes the old connection before starting the new read.
 
 These runs use the CPU interpreter. See the
 [target capability matrix](notes/language/capability-matrix.md#state-machine-probes).
+
+#### Check loop progress and termination
+
+`loopDecreasing(step, initial)` uses a nonnegative `Int` as the loop state
+and ranking measure. `Continue(next)` must satisfy `0 ≤ next < current`;
+the interpreter rejects violations before calling the step again. The step
+also runs at zero so that it can return `Stop(result)`. `Stop` returns
+its `Int` without making another iteration. Checked failures in the step
+propagate normally.
+
+`loopFuel(step, fuel, seed)` accepts any supported invariant state type and
+calls its step at most `fuel` times. `Stop(state)` returns `Ok(state)`,
+including on the last permitted call. If all calls return `Continue`, it
+returns `Err(lastState)`; zero fuel returns `Err(seed)` without calling
+the step. The fuel counts calls, not work within a call. Negative fuel
+is a checked failure. Fuel exhaustion is inconclusive about what would
+happen with more fuel.
+
+To wait for input, return a tagged state such as `Stop(Await(offset, "more input"))`.
+This is a productive handoff: the driver receives the request and resume state,
+and the loop does not poll. In the parser below, `Ok(Await(...))` asks the
+caller for new input, `Ok(Finish(...))` completes the parse, and
+`Err(Advance(...))` means fuel ran out. The driver decides when to supply
+new input and restart at the saved offset. A wait does not imply that input
+will arrive or that the resumed loop will finish.
+
+```sh
+echo 3 | tessera run examples/loop-progress.tes --only retries
+tessera obligations examples/loop-progress.tes --only retries
+echo '2 3 0' | tessera run examples/loop-progress.tes  # Ok(Await(2, "more input"))
+echo '3 2 2' | tessera run examples/loop-progress.tes  # Ok(Finish(3))
+echo '2 2 0' | tessera run examples/loop-progress.tes  # Err(Advance(2))
+echo 2 | tessera run tests/fixtures/machine/zero-progress.tes  # checked failure
+```
+
+`obligations` proves termination for the pure `if n > 0 then Continue(n - 1)
+else Stop(n)` countdown when it also establishes initial nonnegativity,
+for example from a refined input type. It reports initial nonnegativity
+separately. Unproved initial bounds and wider callback bodies retain runtime
+decrease checks and an unresolved termination obligation. Fuelled loops
+report unresolved termination. The proof is about evaluation in the scalar
+interpreter; it gives no wall-clock bound or guarantee against host
+cancellation or other external limits.
 
 #### Generate, shrink and replay histories with `std.test`
 
@@ -2368,6 +2492,61 @@ The first query replays six events with two `Dispatch()` intents and two
 modeled `Dispatched()` replies. The fixed step ignores a repeated shipment
 request after the first reply. The interpreter records command intents and
 evaluates supplied replies; it never dispatches a command to a provider.
+
+#### Monitor a history and check an inductive invariant
+
+```sh
+tessera machine monitor tests/fixtures/machine/duplicate-shipment.tes \
+  --monitor atMostOneDispatch --history monitorEvents --max-steps 8
+tessera machine monitor tests/fixtures/machine/duplicate-shipment.tes \
+  --step stepFixed --monitor atMostOneDispatch --history monitorEvents --max-steps 8
+tessera machine check tests/fixtures/machine/duplicate-shipment.tes \
+  --step stepFixed --invariant safeState --max-depth 6 --max-steps 100
+tessera machine check tests/fixtures/machine/duplicate-shipment.tes \
+  --step stepFixed --invariant noDuplicate --max-depth 6 --max-steps 100
+```
+
+`machine monitor` replays a history provided by a pure local
+`history() : () → Seq EventInput` function. It evaluates a pure local
+`monitor(initial, events, decisions) : State × Seq EventInput × Seq Decision → Bool`
+after each prefix, starting with the empty prefix. `EventInput` is the full
+second argument to `step` (including any record wrapper); `Decision` is its
+actual `Result (Option Change) Rejection` output. The monitor receives the
+original decisions in order, including ignores and rejections. A `runtime_pass`
+covers only the supplied history. A `counterexample` replays the first failing
+prefix with concrete before/after states, dispositions, ordered commands and
+source locations. A checked execution failure or hitting the replay limit
+(0–256 transitions) gives `runtime_unknown`.
+
+`machine check` takes a pure local `invariant(state) : State → Bool` and reports
+two independent checks:
+
+| Evidence | Meaning |
+|---|---|
+| `initial_obligation` | Evaluate the invariant at `initial()`. A false result is a reachable counterexample with an empty prefix. |
+| `preservation_obligation` | For every enumerated state satisfying the invariant, run `step` for every event and check the successor. An ignore or rejection preserves the state. A violating pair may start at an unreachable state. |
+| `induction: proved` | Both obligations held, using complete typed domains for preservation. This proves the specified state predicate for the model. |
+| `reachable.status: exhaustive` | Concrete breadth-first exploration closed the reachable space over a complete alphabet without a violation. This can hold even when the proposed invariant is not inductive. |
+| `reachable.status: counterexample` | Replay of a shortest failing prefix over the reported alphabet. |
+| `reachable.status: bounded_unknown` | The search could not establish absence of a violation. The report gives the limit, incomplete alphabet, or checked execution failure. |
+
+Induction currently enumerates non-opaque nominal variants with nullary or
+Boolean-only constructor payloads, up to 1,024 values each for states and
+events. Other domains, including wrapped event records, leave preservation
+unknown. Reachable search can still run with `--events NAME`, which supplies
+concrete event samples; every user-supplied alphabet is incomplete for that
+search. Without samples `check` uses a complete finite event domain where it
+can enumerate one, otherwise just the nullary constructors. Wrapped events
+require samples. `--max-steps` independently caps transition calls in the
+preservation check and reachable search (0–10,000 each), excluding witness
+replay. The reachable search also uses `--max-depth` (0–256).
+
+In the fixture, the defective step emits a second `Dispatch()` intent before
+the second `Dispatched()` reply. The runtime monitor catches it at the intent.
+With `stepFixed`, `safeState` proves both obligations, while `noDuplicate`
+still admits unreachable `Shipping(true)` as a preservation counterexample.
+These checks concern the pure transition and supplied observations; command
+intents do not establish external outcomes or eventual delivery.
 
 ## Run pure callbacks in parallel
 

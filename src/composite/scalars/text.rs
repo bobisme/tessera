@@ -4,11 +4,12 @@ use super::json::JsonOp;
 use super::random::RandomOp;
 use super::runtime::{Kind, Scalar};
 use super::tables::{self, TableOp};
+use super::value_ops;
 use icu_casemap::CaseMapper;
 use icu_locale_core::LanguageIdentifier;
 use icu_properties::{CodePointSetData, props::WhiteSpace};
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, collections::HashMap, sync::Arc};
+use std::{borrow::Cow, sync::Arc};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -269,50 +270,23 @@ impl TextOp {
         kind: &Kind,
     ) -> Result<Scalar, String> {
         use Scalar::*;
-        let mut offset = || {
-            let Some(Int(i)) = extra.next() else {
-                unreachable!("checked Int offset");
-            };
-            usize::try_from(i).map_err(|_| format!("offset {i} is out of bounds"))
-        };
         Ok(match (self, value) {
             (Self::Random(op), value) => return op.apply(value, extra),
             (Self::ByteStorage(op), value) => op.apply(value, extra),
             (Self::Json(op), value) => op.apply(value, extra),
             (Self::Encode, String(s)) => Bytes(s.as_bytes().into()),
-            (Self::Decode, Bytes(b)) => Result(
-                std::str::from_utf8(b)
-                    .map(|text| String(text.into()).into())
-                    .map_err(|error| Utf8Error(error.valid_up_to()).into()),
-            ),
+            (Self::Decode, Bytes(b)) => value_ops::decode_utf8(b),
             (Self::DecodeLossy, Bytes(b)) => {
                 String(std::string::String::from_utf8_lossy(b).as_ref().into())
             }
             (Self::Sha256Hex, Bytes(b)) => String(format!("{:x}", Sha256::digest(b)).into()),
             (Self::ToRunes, String(s)) => Seq(s.chars().map(Rune).collect()),
-            (Self::FromRunes, Seq(rs)) => {
-                let runes = rs.iter().map(|value| match value {
-                    Rune(ch) => *ch,
-                    _ => unreachable!("checked rune sequence"),
-                });
-                String(runes.collect::<std::string::String>().into())
-            }
+            (Self::FromRunes, Seq(rs)) => value_ops::from_runes(rs),
             (Self::RuneIds, String(text)) => {
                 let Some(String(alphabet)) = extra.next() else {
                     unreachable!("checked String alphabet");
                 };
-                let mut ids = HashMap::new();
-                for (index, rune) in alphabet.chars().enumerate() {
-                    ids.entry(rune).or_insert(index as i64);
-                }
-                let tokens = text
-                    .chars()
-                    .enumerate()
-                    .map(|(offset, rune)| {
-                        ids.get(&rune).copied().map(Int).ok_or(Int(offset as i64))
-                    })
-                    .collect::<std::result::Result<_, _>>();
-                Result(tokens.map(|items| Seq(items).into()).map_err(Into::into))
+                value_ops::rune_ids(text, &alphabet)
             }
             (Self::Graphemes, String(s)) => {
                 Seq(s.graphemes(true).map(|s| String(s.into())).collect())
@@ -346,29 +320,26 @@ impl TextOp {
                 String(normalized.into())
             }
             (Self::ScalarOffsets, String(s)) => {
-                Seq(byte_offsets(s.char_indices().map(|(at, _)| at), s.len()))
+                value_ops::byte_offsets(s.char_indices().map(|(at, _)| at), s.len())
             }
-            (Self::GraphemeOffsets, String(s)) => Seq(byte_offsets(
-                s.grapheme_indices(true).map(|(at, _)| at),
-                s.len(),
-            )),
-            (Self::SliceBytes, String(s)) => {
-                let part = offset()
-                    .ok()
-                    .zip(offset().ok())
-                    .and_then(|(start, end)| s.get(start..end));
-                Option(part.map(|s| String(s.into()).into()))
+            (Self::GraphemeOffsets, String(s)) => {
+                value_ops::byte_offsets(s.grapheme_indices(true).map(|(at, _)| at), s.len())
             }
+            (Self::SliceBytes, String(s)) => value_ops::slice_bytes(
+                s,
+                &extra.next().expect("checked start"),
+                &extra.next().expect("checked end"),
+            ),
             (Self::SplitLiteral, String(s)) => {
                 let Some(String(separator)) = extra.next() else {
                     unreachable!("checked String separator");
                 };
-                Seq(s
-                    .split(separator.as_ref())
-                    .map(|s| String(s.into()))
-                    .collect())
+                value_ops::split_literal(s, &separator)
             }
             (Self::Length, _) => value.length(),
+            (Self::Table(TableOp::SerializeSorted), _) => {
+                String(tables::sorted_json(value).to_string().into())
+            }
             (Self::Table(op), _) => op.apply(value, extra, kind)?,
             (Self::Stack, _) => collections::stack(value, kind)?,
             (Self::Filter, _) => {
@@ -382,15 +353,6 @@ impl TextOp {
             (Self::Sort, _) => collections::sort(value, value)?,
             (Self::SortBy, _) => collections::sort(value, &extra.next().expect("checked keys"))?,
             (Self::Distinct, _) => collections::distinct(value)?,
-            (Self::ConcatSeq, Seq(parts)) => Seq(parts
-                .iter()
-                .flat_map(|part| {
-                    let Seq(items) = part else {
-                        unreachable!("checked nested sequence");
-                    };
-                    items.iter().cloned()
-                })
-                .collect()),
             (Self::BadSegmentOffset, Seq(items)) => {
                 let Seq(offsets) = extra.next().expect("checked operand") else {
                     unreachable!("checked offset type");
@@ -400,28 +362,13 @@ impl TextOp {
                         .map(|index| Int(index as i64).into()),
                 )
             }
-            (Self::Index, _) => {
-                let index = offset()?;
-                match value {
-                    String(s) => s.chars().nth(index).map(Rune),
-                    Bytes(b) => b.get(index).map(|&byte| Int(i64::from(byte))),
-                    Seq(_) | Dense { .. } => collections::major_item(value, index),
-                    _ => unreachable!("checked index operand"),
-                }
-                .ok_or_else(|| format!("index {index} is out of bounds"))?
-            }
-            (Self::Slice, _) => {
-                let start = offset()?;
-                let end = offset()?;
-                let range = start..end;
-                match value {
-                    String(s) => rune_slice(s, start, end).map(|part| String(part.into())),
-                    Bytes(b) => b.get(range).map(|part| Bytes(part.into())),
-                    Seq(xs) => xs.get(range).map(|part| Seq(part.into())),
-                    _ => unreachable!("checked slice operand"),
-                }
-                .ok_or_else(|| format!("slice {start}..{end} is out of bounds"))?
-            }
+            (Self::ConcatSeq, Seq(parts)) => value_ops::concat_seq(parts),
+            (Self::Index, _) => value_ops::index(value, &extra.next().expect("checked offset"))?,
+            (Self::Slice, _) => value_ops::slice(
+                value,
+                &extra.next().expect("checked start"),
+                &extra.next().expect("checked end"),
+            )?,
             (Self::IsOk, Result(result)) => Bool(result.is_ok()),
             (Self::IoTextOk, String(text)) => Scalar::ok(String(text.clone())),
             (Self::GetOr, Result(result)) => {
@@ -430,35 +377,10 @@ impl TextOp {
                 };
                 result.as_deref().cloned().unwrap_or(String(fallback))
             }
-            (Self::ErrorOffset, Result(Err(error))) => match error.as_ref() {
-                Utf8Error(offset) => Int(*offset as i64),
-                _ => unreachable!("checked Utf8Error"),
-            },
-            (Self::ErrorOffset, Result(Ok(_))) => {
-                return Err("successful UTF-8 decode has no error offset".into());
-            }
+            (Self::ErrorOffset, _) => value_ops::utf8_error_offset(value)?,
             _ => unreachable!("checked text operation"),
         })
     }
-}
-
-fn byte_offsets(starts: impl Iterator<Item = usize>, end: usize) -> Arc<[Scalar]> {
-    starts
-        .chain([end])
-        .map(|at| Scalar::Int(at as i64))
-        .collect()
-}
-
-fn rune_slice(text: &str, start: usize, end: usize) -> Option<&str> {
-    let count = end.checked_sub(start)?;
-    let mut boundaries = text.char_indices().map(|(i, _)| i).chain([text.len()]);
-    let first = boundaries.nth(start)?;
-    let last = if count == 0 {
-        first
-    } else {
-        boundaries.nth(count - 1)?
-    };
-    Some(&text[first..last])
 }
 
 pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, String> {

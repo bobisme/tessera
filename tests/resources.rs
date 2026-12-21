@@ -309,6 +309,15 @@ fn early_exit_from_ordered_fold_releases_the_unvisited_affine_items() {
 fn affine_moves_reject_duplicates_and_callback_escapes_at_check_time() {
     for (source, expected) in [
         (
+            r#"use std.origin as origin
+use std.net (connect, close)
+main(endpoint) : String → Result Unit IOError ←
+  socket ← connect(endpoint)?
+  _ ← origin.withRows([1], rows ↦ close(socket))?
+  close(socket)"#,
+            "already moved",
+        ),
+        (
             r#"use std.task as task
 type Parcel ← Parcel(OwnedFile)
 type Missing ← Absent | Gone
@@ -370,6 +379,37 @@ main(path) : String → Unit ← discard(task.scope(run(path)))"#,
         let linked = Project::load(entry).unwrap().link().unwrap();
         let error = linked.ordered_plan().err().expect(source);
         assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn segmented_callbacks_cannot_copy_affine_seeds_even_under_zero_fuel() {
+    for (transform, consume) in [
+        ("reduce", "length(repeated)"),
+        ("scanAfter", "ragged.count(repeated)"),
+    ] {
+        let source = format!(
+            r#"use std.task as task
+use std.segmented as ragged
+run(path, histories, unit) ←
+  file ← task.openFile(path)?
+  segments ← ragged.fromNested(histories)
+  Ok(loopFuel(n ↦ step(file, segments), 0, 0))
+step(file, segments) ←
+  repeated ← ragged.{transform}(keep, file, segments)
+  Stop({consume})
+keep(file, item) ← file
+main(path, histories) : String × Seq (Seq Int) → Result (Result Int Int) IOError ←
+  task.scope(run(path, histories))
+"#
+        );
+        let (_dir, entry) = fixture(&source);
+        let linked = Project::load(entry).unwrap().link().unwrap();
+        let error = linked.ordered_plan().err().expect(&source);
+        assert!(
+            error.contains("cannot retain a history of affine states"),
+            "{transform}: {error}"
+        );
     }
 }
 

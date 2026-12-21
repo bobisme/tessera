@@ -1,0 +1,310 @@
+// Checked collection and text operations shared with generated CPU code.
+use super::runtime::Scalar;
+use super::table_storage::Key;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
+
+impl TryFrom<&Scalar> for Key {
+    type Error = &'static str;
+
+    fn try_from(value: &Scalar) -> Result<Self, Self::Error> {
+        Ok(match value {
+            Scalar::Int(x) => Self::Int(*x),
+            Scalar::Bool(x) => Self::Bool(*x),
+            Scalar::Rune(x) => Self::Rune(*x),
+            Scalar::String(x) => Self::String(x.clone()),
+            Scalar::Bytes(x) => Self::Bytes(x.clone()),
+            Scalar::Tuple(items) => {
+                Self::Tuple(items.iter().map(Self::try_from).collect::<Result<_, _>>()?)
+            }
+            Scalar::Record(fields) => Self::Record(
+                fields
+                    .iter()
+                    .map(|(label, value)| Self::try_from(value).map(|key| (label.clone(), key)))
+                    .collect::<Result<_, _>>()?,
+            ),
+            _ => return Err("value is not a hashable key"),
+        })
+    }
+}
+
+/// Select one element of a Seq or one cell along a dense array's leading axis.
+pub(super) fn major_item(value: &Scalar, index: usize) -> Option<Scalar> {
+    match value {
+        Scalar::Seq(items) => items.get(index).cloned(),
+        Scalar::Dense { shape, cells } if index < shape[0] => {
+            if shape.len() == 1 {
+                return cells.get(index).cloned();
+            }
+            let stride = cells.len() / shape[0];
+            let start = index * stride;
+            Some(Scalar::Dense {
+                shape: shape[1..].into(),
+                cells: cells[start..start + stride].into(),
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn linear_items(value: &Scalar) -> &[Scalar] {
+    match value {
+        Scalar::Seq(items) | Scalar::Dense { cells: items, .. } => items,
+        _ => unreachable!("checked linear collection"),
+    }
+}
+
+pub(super) fn concat_seq(parts: &[Scalar]) -> Scalar {
+    Scalar::Seq(
+        parts
+            .iter()
+            .flat_map(|part| {
+                let Scalar::Seq(items) = part else {
+                    unreachable!("checked nested sequence");
+                };
+                items.iter().cloned()
+            })
+            .collect(),
+    )
+}
+
+fn linear_result(template: &Scalar, items: Vec<Scalar>) -> Scalar {
+    match template {
+        Scalar::Seq(_) => Scalar::Seq(items.into()),
+        _ => Scalar::Dense {
+            shape: [items.len()].into(),
+            cells: items.into(),
+        },
+    }
+}
+
+pub(super) fn distinct(value: &Scalar) -> Result<Scalar, String> {
+    let mut seen = HashSet::new();
+    let mut items = vec![];
+    for item in linear_items(value) {
+        if seen.insert(Key::try_from(item)?) {
+            items.push(item.clone());
+        }
+    }
+    Ok(linear_result(value, items))
+}
+
+pub(super) fn sort(value: &Scalar, keys: &Scalar) -> Result<Scalar, String> {
+    let items = linear_items(value);
+    let keys = linear_items(keys);
+    if items.len() != keys.len() {
+        return Err(format!(
+            "sortBy has {} keys for {} items",
+            keys.len(),
+            items.len()
+        ));
+    }
+    let mut order = (0..items.len()).collect::<Vec<_>>();
+    order.sort_by(|&a, &b| keys[a].order(&keys[b]));
+    Ok(linear_result(
+        value,
+        order.into_iter().map(|i| items[i].clone()).collect(),
+    ))
+}
+
+pub(super) fn filter(mask: &Scalar, value: &Scalar) -> Result<Scalar, String> {
+    let mask = linear_items(mask);
+    let items = linear_items(value);
+    if mask.len() != items.len() {
+        return Err(format!(
+            "filter mask has length {}; expected {}",
+            mask.len(),
+            items.len()
+        ));
+    }
+    let kept = mask
+        .iter()
+        .zip(items)
+        .filter(|(keep, _)| keep.boolean())
+        .map(|(_, item)| item.clone())
+        .collect();
+    Ok(linear_result(value, kept))
+}
+
+pub(super) fn axes<T: Copy>(shape: &[T], unit: T, rank: usize) -> impl Iterator<Item = T> + '_ {
+    std::iter::repeat_n(unit, rank - shape.len()).chain(shape.iter().copied())
+}
+
+pub(super) fn merge_extent(a: usize, b: usize) -> Option<usize> {
+    if a == 1 {
+        Some(b)
+    } else if b == 1 || a == b {
+        Some(a)
+    } else {
+        None
+    }
+}
+
+pub(super) fn mask(
+    a: &Scalar,
+    b: &Scalar,
+    test: impl Fn(&Scalar, &Scalar) -> bool,
+    volume: fn(&[usize]) -> Result<usize, String>,
+) -> Result<Scalar, String> {
+    fn parts(value: &Scalar) -> (&[Scalar], &[usize]) {
+        match value {
+            Scalar::Dense { shape, cells } => (cells, shape),
+            scalar => (std::slice::from_ref(scalar), &[]),
+        }
+    }
+    let (a, shape_a) = parts(a);
+    let (b, shape_b) = parts(b);
+    let rank = shape_a.len().max(shape_b.len());
+    let shape = axes(shape_a, 1, rank)
+        .zip(axes(shape_b, 1, rank))
+        .map(|(a, b)| merge_extent(a, b))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| format!("cannot broadcast shapes {shape_a:?} and {shape_b:?}"))?;
+    let count = volume(&shape)?;
+    let cells = (0..count)
+        .map(|mut index| {
+            let mut left = 0;
+            let mut right = 0;
+            let mut left_stride = 1;
+            let mut right_stride = 1;
+            let left_axes = shape_a.iter().rev().copied().chain(std::iter::repeat(1));
+            let right_axes = shape_b.iter().rev().copied().chain(std::iter::repeat(1));
+            for ((&extent, m), n) in shape.iter().rev().zip(left_axes).zip(right_axes) {
+                let axis = index % extent;
+                index /= extent;
+                left += (axis % m) * left_stride;
+                right += (axis % n) * right_stride;
+                left_stride *= m;
+                right_stride *= n;
+            }
+            Scalar::Bool(test(&a[left], &b[right]))
+        })
+        .collect();
+    Ok(Scalar::Dense {
+        shape: shape.into(),
+        cells,
+    })
+}
+
+fn offset(value: &Scalar) -> Result<usize, String> {
+    let Scalar::Int(i) = value else {
+        unreachable!("checked Int offset");
+    };
+    usize::try_from(*i).map_err(|_| format!("offset {i} is out of bounds"))
+}
+
+pub(super) fn byte_offsets(starts: impl Iterator<Item = usize>, end: usize) -> Scalar {
+    Scalar::Seq(
+        starts
+            .chain([end])
+            .map(|at| Scalar::Int(at as i64))
+            .collect(),
+    )
+}
+
+pub(super) fn slice_bytes(text: &str, start: &Scalar, end: &Scalar) -> Scalar {
+    let part = offset(start)
+        .ok()
+        .zip(offset(end).ok())
+        .and_then(|(start, end)| text.get(start..end));
+    Scalar::Option(part.map(|s| Scalar::String(s.into()).into()))
+}
+
+pub(super) fn split_literal(text: &str, separator: &str) -> Scalar {
+    Scalar::Seq(
+        text.split(separator)
+            .map(|s| Scalar::String(s.into()))
+            .collect(),
+    )
+}
+
+pub(super) fn index(value: &Scalar, index: &Scalar) -> Result<Scalar, String> {
+    let index = offset(index)?;
+    match value {
+        Scalar::String(s) => s.chars().nth(index).map(Scalar::Rune),
+        Scalar::Bytes(b) => b.get(index).map(|&byte| Scalar::Int(i64::from(byte))),
+        _ => major_item(value, index),
+    }
+    .ok_or_else(|| format!("index {index} is out of bounds"))
+}
+
+pub(super) fn slice(value: &Scalar, start: &Scalar, end: &Scalar) -> Result<Scalar, String> {
+    let (start, end) = (offset(start)?, offset(end)?);
+    let range = start..end;
+    match value {
+        Scalar::String(s) => rune_slice(s, start, end).map(|part| Scalar::String(part.into())),
+        Scalar::Bytes(b) => b.get(range).map(|part| Scalar::Bytes(part.into())),
+        Scalar::Seq(xs) => xs.get(range).map(|part| Scalar::Seq(part.into())),
+        _ => unreachable!("checked slice operand"),
+    }
+    .ok_or_else(|| format!("slice {start}..{end} is out of bounds"))
+}
+
+fn rune_slice(text: &str, start: usize, end: usize) -> Option<&str> {
+    let count = end.checked_sub(start)?;
+    let mut boundaries = text.char_indices().map(|(i, _)| i).chain([text.len()]);
+    let first = boundaries.nth(start)?;
+    let last = if count == 0 {
+        first
+    } else {
+        boundaries.nth(count - 1)?
+    };
+    Some(&text[first..last])
+}
+
+pub(super) fn interpolate(text: &mut String, value: &Scalar) {
+    match value {
+        Scalar::String(value) => text.push_str(value),
+        Scalar::Rune(value) => text.push(*value),
+        value => write!(text, "{value}").unwrap(),
+    }
+}
+
+pub(super) fn decode_utf8(bytes: &[u8]) -> Scalar {
+    Scalar::Result(
+        std::str::from_utf8(bytes)
+            .map(|text| Scalar::String(text.into()).into())
+            .map_err(|error| Scalar::Utf8Error(error.valid_up_to()).into()),
+    )
+}
+
+pub(super) fn from_runes(runes: &[Scalar]) -> Scalar {
+    let text = runes.iter().map(|value| match value {
+        Scalar::Rune(ch) => *ch,
+        _ => unreachable!("checked rune sequence"),
+    });
+    Scalar::String(text.collect::<String>().into())
+}
+
+pub(super) fn utf8_error_offset(value: &Scalar) -> Result<Scalar, String> {
+    match value {
+        Scalar::Result(Err(error)) => match error.as_ref() {
+            Scalar::Utf8Error(offset) => Ok(Scalar::Int(*offset as i64)),
+            _ => unreachable!("checked Utf8Error"),
+        },
+        Scalar::Result(Ok(_)) => Err("successful UTF-8 decode has no error offset".into()),
+        _ => unreachable!("checked UTF-8 result"),
+    }
+}
+
+pub(super) fn rune_ids(text: &str, alphabet: &str) -> Scalar {
+    let mut ids = HashMap::new();
+    for (index, rune) in alphabet.chars().enumerate() {
+        ids.entry(rune).or_insert(index as i64);
+    }
+    let tokens = text
+        .chars()
+        .enumerate()
+        .map(|(offset, rune)| {
+            ids.get(&rune)
+                .copied()
+                .map(Scalar::Int)
+                .ok_or(Scalar::Int(offset as i64))
+        })
+        .collect::<Result<_, _>>();
+    Scalar::Result(
+        tokens
+            .map(|items| Scalar::Seq(items).into())
+            .map_err(Into::into),
+    )
+}
