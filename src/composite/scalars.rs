@@ -2478,6 +2478,15 @@ impl Plan {
                     }
                     ScalarOp::Text(op, args) => {
                         write!(text, " = {} %{}", op.name(), step.src).unwrap();
+                        if optimize && self.data.enabled && self.data.selected.contains(&(i - 1)) {
+                            text.push_str(" [marker filter; no mask buffer]");
+                        }
+                        if optimize
+                            && self.data.enabled
+                            && self.data.marker_counts.contains(&(i - 1))
+                        {
+                            text.push_str(" [direct marker count; no selected rows]");
+                        }
                         if optimize
                             && self.data.enabled
                             && self.data.direct_strings.contains(&(i - 1))
@@ -2890,6 +2899,24 @@ impl Plan {
                 self.slots[i + 1].clone(),
                 |x| run.warnings.push(runtime::warn(step.line, x)),
             ),
+            ScalarOp::Text(TextOp::Filter, [Some(mask), None])
+                if self.data_optimizations(run)
+                    && self.data.selected.contains(&i)
+                    && matches!(values[*mask], Scalar::Unit) =>
+            {
+                if self.data.marker_counts.contains(&(i + 1)) {
+                    Ok(Scalar::Unit)
+                } else {
+                    Ok(std::mem::replace(&mut run.values[i + 1], Scalar::Unit))
+                }
+            }
+            ScalarOp::Text(TextOp::Length, _)
+                if self.data_optimizations(run)
+                    && self.data.marker_counts.contains(&i)
+                    && matches!(values[step.src], Scalar::Unit) =>
+            {
+                Ok(std::mem::replace(&mut run.values[i + 1], Scalar::Unit))
+            }
             ScalarOp::Text(TextOp::FromRunes, _)
                 if self.data_optimizations(run)
                     && self.data.direct_strings.contains(&i)
@@ -3179,13 +3206,37 @@ impl Plan {
                     && self.data_optimizations(run)
                 {
                     let rows = sums::linear_items(&values[step.src]);
-                    let mut output = Vec::with_capacity(rows.len());
+                    let select = self.data.filters.get(&i).copied();
+                    let count_only =
+                        select.is_some_and(|s| self.data.marker_counts.contains(&(s + 1)));
+                    let mut count = 0i64;
+                    let mut output = if select.is_some() {
+                        Vec::new()
+                    } else {
+                        Vec::with_capacity(rows.len())
+                    };
                     for row in rows.iter() {
                         run.tasks.check_cancelled()?;
                         let Scalar::String(line) = row else {
                             unreachable!("checked text map")
                         };
-                        output.push(Scalar::Bool(markers.contains(line.as_bytes())));
+                        let hit = markers.contains(line.as_bytes());
+                        if count_only {
+                            // Bounded by the length of the input slice.
+                            count += i64::from(hit);
+                        } else if select.is_none() {
+                            output.push(Scalar::Bool(hit));
+                        } else if hit {
+                            output.push(row.clone());
+                        }
+                    }
+                    if let Some(select) = select {
+                        if count_only {
+                            run.values[select + 2] = Scalar::Int(count);
+                        } else {
+                            run.values[select + 1] = Scalar::Seq(output.into());
+                        }
+                        return Ok(Scalar::Unit);
                     }
                     return Ok(Scalar::Seq(output.into()));
                 }

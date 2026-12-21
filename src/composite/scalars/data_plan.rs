@@ -14,7 +14,8 @@ pub(super) struct DataPlan {
     pub gathers: BTreeMap<usize, usize>, // ordered map step -> captured string slot
     pub field_counts: BTreeMap<usize, (usize, usize)>, // length step -> text and separator slots
     pub deferred_splits: BTreeSet<usize>,
-    pub filters: BTreeMap<usize, usize>, // ordered map step -> select step
+    pub filters: BTreeMap<usize, usize>, // ordered map step -> select or filter step
+    pub marker_counts: BTreeSet<usize>,  // length step consuming a private marker filter
     pub elided_masks: BTreeSet<usize>,
     pub selected: BTreeSet<usize>,
     pub segments: BTreeMap<usize, (usize, Binary)>, // repeat step -> arithmetic site
@@ -32,7 +33,7 @@ impl DataPlan {
         }
         let mut uses = vec![0; plan.slots.len()];
         // Consecutive steps can straddle a lazy arm or callback. Never
-        // forward a string destination across those evaluation boundaries.
+        // forward a destination across those evaluation boundaries.
         let mut boundary = vec![false; plan.slots.len()];
         for step in &plan.steps {
             for block in step.op.nested() {
@@ -88,9 +89,31 @@ impl DataPlan {
                 && let Some((map, derive)) = plan.filter_steps(i, mask, &uses)
             {
                 data.filters.insert(map, i);
-                data.markers.remove(&map);
                 data.elided_masks.insert(derive);
                 data.selected.insert(i);
+            }
+            // Ordinary filter has no origin wrapper. Identical input slots
+            // prove both row alignment and equal mask length. Forward only
+            // across adjacent steps with a single consumer in this region.
+            if let ScalarOp::Text(super::TextOp::Filter, [Some(mask), None]) = step.op
+                && mask == i
+                && i > 0
+                && data.markers.contains_key(&(i - 1))
+                && step.src == plan.steps[i - 1].src
+                && matches!(plan.slots[step.src], Kind::Seq(_))
+                && uses[mask] == 1
+                && !boundary[i]
+            {
+                data.filters.insert(i - 1, i);
+                data.selected.insert(i);
+                if uses[i + 1] == 1
+                    && !boundary[i + 1]
+                    && let Some(next) = plan.steps.get(i + 1)
+                    && next.src == i + 1
+                    && matches!(next.op, ScalarOp::Text(super::TextOp::Length, _))
+                {
+                    data.marker_counts.insert(i + 1);
+                }
             }
             if let ScalarOp::Repeat(repeat) = &step.op
                 && repeat.kind.segmented()
