@@ -1,0 +1,12 @@
+use std.task as task
+
+worker(unit) : Unit → Int ←
+  _ ← task.yield()
+  42
+
+owner(unit) : Unit → Option Int ←
+  child ← task.spawn(worker, [])
+  _ ← task.cancel(child)
+  task.join(child)
+
+main() : () → Option Int ← task.scope(owner)

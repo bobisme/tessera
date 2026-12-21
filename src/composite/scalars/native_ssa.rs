@@ -14,6 +14,7 @@ use crate::{ExecutionFailure, SourceSpan};
 mod aggregate;
 mod aggregate_calls;
 mod aggregate_publish;
+pub(crate) mod continuations;
 pub(crate) mod effects;
 mod flat_launcher;
 mod lower;

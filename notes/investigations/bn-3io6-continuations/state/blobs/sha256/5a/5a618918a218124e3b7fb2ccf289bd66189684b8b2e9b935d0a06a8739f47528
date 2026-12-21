@@ -1,0 +1,28 @@
+   Compiling tessera v0.1.0 (/home/bob/src/tessera/.maw/workspaces/native-continuations)
+    Finished `test` profile [unoptimized] target(s) in 23.03s
+     Running unittests src/lib.rs (target/debug/build/tessera/efe6e284751e37d1/out/tessera-efe6e284751e37d1)
+
+running 8 tests
+test composite::scalars::native_ssa::continuations::runtime::scheduler::fifo::tests::closing_receiver_releases_committed_value_and_returns_uncommitted_value ... ok
+test composite::scalars::native_ssa::continuations::runtime::scheduler::tests::receiver_close_returns_original_owner_and_retries_without_reexecuting_kernel ... ok
+test composite::scalars::native_ssa::continuations::runtime::scheduler::tests::scope_handles_do_not_alias_other_scopes_or_channel_ids ... ok
+test composite::scalars::native_ssa::continuations::runtime::scheduler::tests::parked_send_owns_pending_payload_and_cancel_preserves_committed_queue ... ok
+test composite::scalars::native_ssa::continuations::runtime::scheduler::tests::simultaneous_children_hold_shared_owners_and_do_not_commit_after_failure ... ok
+test composite::scalars::native_ssa::continuations::runtime::scheduler::tests::serial_and_parallel_effects_publish_on_owner_in_order_and_check_delegation ... ok
+
+thread 'composite::scalars::native_ssa::continuations::tests::cancelled_source_worker_yields_then_joins_without_a_result' (3632491) panicked at src/composite/scalars/native_ssa/continuations/tests.rs:172:17:
+assertion `left == right` failed: Cranelift, width 1, input 
+  left: Ok("⟨result: None⟩")
+ right: Ok("⟨result: Some(42)⟩")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test composite::scalars::native_ssa::continuations::tests::cancelled_source_worker_yields_then_joins_without_a_result ... FAILED
+test composite::scalars::native_ssa::continuations::tests::concurrent_pair_from_typed_source_runs_on_static_scheduler ... ok
+
+failures:
+
+failures:
+    composite::scalars::native_ssa::continuations::tests::cancelled_source_worker_yields_then_joins_without_a_result
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 321 filtered out; finished in 0.26s
+
+error: test failed, to rerun pass `--lib`

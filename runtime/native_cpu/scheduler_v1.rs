@@ -71,11 +71,11 @@ pub type Effect =
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Failure {
-    task: u64,
-    kind: u64,
-    site: u64,
-    has_lane: u64,
-    lane: u64,
+    pub(crate) task: u64,
+    pub(crate) kind: u64,
+    pub(crate) site: u64,
+    pub(crate) has_lane: u64,
+    pub(crate) lane: u64,
 }
 
 #[derive(Clone, Copy)]
