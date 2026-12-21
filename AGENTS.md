@@ -13,6 +13,10 @@ Tessera is an experimental **array programming language for AI agents**. Write a
 ## Workflow Rules
 
 - Use bones (`bn --help`) to track all tasks, goals, and bugs.
+- Before adding a language feature, intrinsic or optimization, read [the rules](notes/language/adding-features.md). In short:
+  - A language feature needs two real uses, one of them in a real program such as `tstat`. Build the general form, with no application-specific Rust.
+  - Every workaround gets a bone, and a comment in the code naming it.
+  - New special-case optimizations are paused unless a profile of a real program justifies one. Work already in progress may finish.
 - For synthesis research, see `bn show bn-2gs6` and `bn list -l research-frontier --state open,doing -n 0`. At a pivot, record the evidence and resume condition on the outgoing bone and mark the recommended experiment `research-next`.
 - Do all work in maw (`maw --help`) workspaces.
 - Merge with `maw ws merge NAME --into default --destroy`. When integrating submissions through another workspace, verify their work landed, then destroy the merged source workspaces too. Preserve active work and any unmerged changes.
