@@ -61,7 +61,7 @@ impl Stream {
             .lock()
             .expect("stream move cell")
             .take()
-            .ok_or_else(|| "stream was already consumed".into())
+            .ok_or_else(|| CONSUMED_STREAM.into())
     }
 
     pub(super) fn file(step: &Step, index: usize, path: Scalar, count: i64) -> Result<Self, Exit> {
@@ -134,6 +134,8 @@ fn take_bound(step: &Step, bound: i64) -> Result<usize, Exit> {
         )
     })
 }
+
+pub(super) const CONSUMED_STREAM: &str = "stream was already consumed";
 
 struct Producer {
     source: Source,

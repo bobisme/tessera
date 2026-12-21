@@ -1,0 +1,19 @@
+use std.fs as fs
+use std.io (print, printOrFail)
+
+checked(count) : Int → Result Int IOError
+  spec
+    requires count ≥ 0
+    ensures isOk(result)
+    ensures count ≠ 5
+  ←
+    _ ← print("checked")?
+    Ok(count)
+
+prefix(file, count) ←
+  size ← checked(count)?
+  fs.readUpTo(size, file)
+
+main(count) : Int → Result Bytes IOError ←
+  _ ← printOrFail("before")
+  fs.withFile("data", ReadOnly, file ↦ prefix(file, count))

@@ -1,6 +1,6 @@
 use super::{Builder, Lowering, ResultBoundary};
 use crate::composite::scalars::{
-    Block, Scalar, ScalarOp, Sum,
+    Block, Scalar, ScalarOp, Sum, TextOp,
     native_ssa::aggregate::{Case, Emit, Shape},
     patterns::{Match, Pattern, Projection, SumCase},
 };
@@ -94,6 +94,16 @@ impl<'a> Lowering<'a> {
                 self.outlined_call(builder, block, index, call)
             }
             ScalarOp::Match(branch) => self.match_value(builder, block, index, branch),
+            ScalarOp::Text(TextOp::IsOk, _) => {
+                let (ok, ..) = self.shape(source).alternative(&Case::Sum(SumCase::Ok));
+                let holds = Emit {
+                    builder,
+                    block: *block,
+                    metadata,
+                }
+                .tag_test(self.value(source), ok)?;
+                Ok(vec![holds])
+            }
             ScalarOp::Sum(Sum::Propagate) => self.propagate(builder, block, source, metadata),
             ScalarOp::Sum(Sum::GetOr(fallback)) => {
                 let (tag, payload, range) =

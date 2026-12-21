@@ -180,39 +180,6 @@ main(text, n) : String × Int → Int ←
         assert!(!output.status.success() && !refused.exists() && !dump.exists());
         assert!(String::from_utf8_lossy(&output.stderr).contains("cannot be combined"));
     }
-    let file = root.join("provider-file.tes");
-    fs::write(
-        &file,
-        "use std.fs (withFile, readUpTo)\nmain(path) : String → Result Bytes IOError ← withFile(path, ReadOnly, file ↦ readUpTo(1, file))\n",
-    ).unwrap();
-    let refused = root.join(format!("{backend}-provider-file"));
-    let dump = refused.with_extension("ssa");
-    let result = build(&file, &refused)
-        .args(["--native-effects", "--json", "--dump-ssa"])
-        .arg(&dump)
-        .output()
-        .unwrap();
-    assert!(!result.status.success() && !refused.exists() && !dump.exists());
-    let failure: Value = serde_json::from_slice(&result.stderr).unwrap();
-    assert_eq!(failure["class"], "unsupported_target", "{failure}");
-    assert_eq!(failure["operation"], "readUpTo", "{failure}");
-
-    let stream = root.join("provider-stream.tes");
-    fs::write(
-        &stream,
-        "use std.fs (streamFile)\nmain(path) : String → Unit ← cancelStream(streamFile(4, path))\n",
-    )
-    .unwrap();
-    let refused = root.join(format!("{backend}-provider-stream"));
-    let result = build(&stream, &refused)
-        .args(["--native-effects", "--json"])
-        .output()
-        .unwrap();
-    assert!(!result.status.success() && !refused.exists());
-    let failure: Value = serde_json::from_slice(&result.stderr).unwrap();
-    assert_eq!(failure["class"], "unsupported_target", "{failure}");
-    assert_eq!(failure["operation"], "streamFile", "{failure}");
-
     first_failure_fixture(root, backend, tools, &build);
 }
 
@@ -323,6 +290,6 @@ fn first_failure_fixture(
     assert_eq!(failure["class"], "unsupported_target");
     assert_eq!(
         failure["message"],
-        "standalone effects require unrefined primitive or Unit results"
+        "standalone effects require unrefined primitive, Bytes, Seq Bytes or Unit results"
     );
 }

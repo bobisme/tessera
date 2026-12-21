@@ -1,0 +1,9 @@
+use std.fs (streamFile)
+use std.io (printOrFail)
+
+main(path, size, bound) : String × Int × Int → Result (Seq Bytes) IOError ←
+  chunks ← streamFile(size, path)
+  _ ← printOrFail("before")
+  taken ← takeUpTo(bound, chunks)?
+  _ ← printOrFail("after")
+  Ok(taken)

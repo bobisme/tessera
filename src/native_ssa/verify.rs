@@ -34,6 +34,11 @@ impl Verified<'_> {
             failure.call = origin.inlined_at.first().cloned().map(Box::new);
             failure.related = origin.inlined_at.iter().skip(1).cloned().collect();
         }
+        if let Some(clauses) = self.clauses.get(&id) {
+            let mut related = failure.related.into_vec();
+            related.extend(clauses.iter().cloned());
+            failure.related = related.into();
+        }
         Some(failure)
     }
 }

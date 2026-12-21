@@ -36,7 +36,7 @@ pub(crate) struct Launcher {
     flat: bool,
     /// The flat metadata uses a structured layout or a two-lane diagnostic.
     structured: bool,
-    provider: Option<u8>,
+    provider: Option<Vec<&'static str>>,
     bytes: Vec<u8>,
 }
 
@@ -147,26 +147,31 @@ impl Launcher {
             .functions
             .get(entry.0)
             .ok_or_else(|| unsupported("missing entry"))?;
-        let channels = if let ScalarProfile::Provider { payload, .. } = profile {
-            let provider =
-                provider_wire::Provider::decode(payload, slots, module.failure_sites.len())
-                    .ok_or_else(|| unsupported("invalid standalone provider metadata"))?;
+        let host_effects = if let ScalarProfile::Provider {
+            payload, result, ..
+        } = profile
+        {
+            let sites = module.failure_sites.len();
+            let provider = provider_wire::Provider::decode(payload, tag(result)?, slots, sites)
+                .ok_or_else(|| unsupported("invalid standalone provider metadata"))?;
             if provider.result.words() != function.signature.results.len() {
                 return Err(unsupported(
                     "provider result metadata does not match the verified ABI",
                 ));
             }
             Some(
-                provider
-                    .sites
-                    .iter()
-                    .flatten()
-                    .fold(0, |mask, site| mask | site.channel),
+                ["io.stdout", "io.stderr", "fs.read", "fs.readFile"]
+                    .into_iter()
+                    .filter(|&name| {
+                        let mut sites = provider.sites.iter().flatten();
+                        sites.any(|site| site.op.effect() == Some(name))
+                    })
+                    .collect(),
             )
         } else {
             None
         };
-        let provider = channels.is_some();
+        let provider = host_effects.is_some();
         let (params, result) = if let ScalarProfile::Provider { inputs, result, .. } = profile {
             (&function.signature.params[..inputs], result)
         } else {
@@ -312,7 +317,7 @@ impl Launcher {
             snapshots,
             flat: false,
             structured: false,
-            provider: channels,
+            provider: host_effects,
         })
     }
 
@@ -352,15 +357,15 @@ impl Launcher {
         self.provider.is_some()
     }
 
+    /// File and stream entries need more than the original stdio launcher.
+    pub(crate) fn uses_files(&self) -> bool {
+        self.host_effects()
+            .iter()
+            .any(|effect| effect.starts_with("fs."))
+    }
+
     pub(crate) fn host_effects(&self) -> Vec<&'static str> {
-        let mask = self.provider.unwrap_or_default();
-        [
-            (provider_wire::STDOUT, "io.stdout"),
-            (provider_wire::STDERR, "io.stderr"),
-        ]
-        .into_iter()
-        .filter_map(|(flag, name)| (mask & flag != 0).then_some(name))
-        .collect()
+        self.provider.clone().unwrap_or_default()
     }
 
     /// Assemble this source into a metadata `.o` (e.g. `cc -c metadata.s`).

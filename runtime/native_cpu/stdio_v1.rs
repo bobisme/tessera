@@ -3,9 +3,8 @@ use std::io::{self, Write};
 
 #[derive(Clone, Copy)]
 pub(crate) enum WriteError {
-    Denied = 1,
-    BrokenPipe = 2,
-    Unavailable = 3,
+    BrokenPipe,
+    Unavailable,
 }
 
 pub(crate) fn write_line(writer: &mut impl Write, text: &str) -> Result<(), WriteError> {

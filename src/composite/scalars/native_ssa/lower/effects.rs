@@ -49,7 +49,16 @@ impl Lowering<'_> {
         let metadata = &prepared.metadata;
         let shape = &prepared.shape;
         let context = self.params[self.plan.inputs.len()][0];
+        let op = match op {
+            Action::Measure { control, failure } => Action::Control {
+                control,
+                failure,
+                extra: None,
+            },
+            op => op,
+        };
         match op {
+            Action::Measure { .. } => unreachable!("rewritten above"),
             Action::Literal(arg) => Ok(self.params[arg].clone()),
             Action::Host {
                 function,

@@ -38,6 +38,27 @@ def load(name):
     return data
 
 
+def provider_grants(row):
+    """Stdout always; a checked-in root with exact keys only for file effects."""
+    if "control" in row:
+        # A refused build never launches, so it grants and reports nothing.
+        return "run_args" not in row and "host_effects" not in row
+    args, effects = row.get("run_args", []), row.get("host_effects", ["io.stdout"])
+    if args[:1] != ["--stdout"]:
+        return False
+    if effects == ["io.stdout"]:
+        return args == ["--stdout"] and "host_effects" not in row
+    if effects not in (["io.stdout", "fs.read"], ["io.stdout", "fs.readFile"]):
+        return False
+    if len(args) == 1:
+        return row["expected"] == "missing_provider"
+    root, *reads = args[1:]
+    path = root.removeprefix("--fs-root=")
+    return (root != path and path.startswith("tests/fixtures/") and ".." not in path
+            and (ROOT / path).is_dir()
+            and all(re.fullmatch(r"--read=.+", read) for read in reads))
+
+
 def inventory():
     mapping = load("native_cpu_coverage")
     suites = load("native_cpu_suite_manifest")["rows"]
@@ -64,11 +85,11 @@ def inventory():
             raise ValueError(f"invalid first-failure requirement in {name}")
         if "target" in row and ("control" not in row or row["target"] != "cuda"):
             raise ValueError(f"only a refusal control may select another target in {name}")
-        if "native_effects" in row and (
-            row["native_effects"] is not True
-            or row.get("run_args") != (None if "control" in row else ["--stdout"])
-        ):
-            raise ValueError(f"expected an explicit stdout-only provider row in {name}")
+        if "native_effects" in row and (row["native_effects"] is not True
+                                        or not provider_grants(row)):
+            raise ValueError(f"expected explicit stdout and file grants for provider row {name}")
+        if "host_effects" in row and "native_effects" not in row:
+            raise ValueError(f"host effects without a provider in {name}")
         if "native_tasks" in row and (row["native_tasks"] is not True
                                       or row.get("native_effects") or row.get("run_args")):
             raise ValueError(f"expected an effect-free task row in {name}")
@@ -279,7 +300,8 @@ def build_backend(tessera, row, source, backend, destination, package):
                       == (["cpu-core-v1", "native-task-launcher-v1"] if tasks
                           else ["cpu-core-v1"]))
         if provider:
-            identified = (identified and artifact_inventory.get("host_effects") == ["io.stdout"]
+            identified = (identified and artifact_inventory.get("host_effects")
+                          == row.get("host_effects", ["io.stdout"])
                           and artifact_inventory.get("external_services") == []
                           and artifact_inventory.get("storage") == [])
     elif identified:

@@ -1,0 +1,6 @@
+use std.fs (tryReadBytes)
+use std.io (printOrFail)
+
+main(path, limit) : String × Int → Result Bytes IOError ←
+  _ ← printOrFail("before")
+  tryReadBytes(path, limit)

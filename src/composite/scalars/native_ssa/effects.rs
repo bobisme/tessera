@@ -37,6 +37,18 @@ pub(super) enum Action {
         failure: SiteId,
         extra: Option<usize>,
     },
+    /// The length of a value held by the invocation.
+    Measure {
+        control: FunctionId,
+        failure: SiteId,
+    },
+}
+
+impl Action {
+    /// Whether the call neither reaches a provider nor consumes a stream.
+    pub(super) fn is_pure(self) -> bool {
+        matches!(self, Self::Literal(_) | Self::Measure { .. })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -266,10 +278,9 @@ impl<'a> EffectPlan<'a> {
                 if self.source.slots[step.src] == Kind::Bytes
                     || byte_sequence(&self.source.slots[step.src]) =>
             {
-                Action::Control {
+                Action::Measure {
                     control: Helper::Control.declare(module, contracts)?,
                     failure: site(module)?,
-                    extra: None,
                 }
             }
             _ => return Ok(None),
@@ -349,8 +360,12 @@ pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Sign
     admitted_helpers(module, |_| true)
 }
 
-pub(crate) fn admitted_stdio(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
+/// The transports exported by the packaged provider launcher.
+pub(crate) fn admitted_standalone(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
     admitted_helpers(module, |name| {
-        matches!(name, "nc_effect_text_v1" | "nc_effect_control_v1")
+        matches!(
+            name,
+            "nc_effect_text_v1" | "nc_effect_control_v1" | "nc_effect_text_word_v1"
+        )
     })
 }

@@ -60,7 +60,7 @@ pub(super) fn before_provider_step(
     })
 }
 
-fn modeled(step: &Step, operation: &str, error: IoError) -> ExecutionFailure {
+pub(super) fn modeled(step: &Step, operation: &str, error: IoError) -> ExecutionFailure {
     at(
         step,
         operation,

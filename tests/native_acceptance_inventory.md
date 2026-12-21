@@ -79,6 +79,12 @@ overflow and a later division failure. Only the committed line may appear.
 Refusing an unsupported result layout blocks that case even if the other
 three contexts agree.
 
+The file rows add `--fs-root` for a checked-in directory and exact `--read`
+keys. Each row declares its `host_effects`, and the inventory must match. They
+pin denied, escaping, symbolic-link and missing keys as well as successful
+scopes, streams and bounded reads. The contract rows build, delete the source,
+then check that a false precondition commits nothing after its clause.
+
 The task rows use `--native-tasks` for packaged builds. They pin the
 ordered result, cancellation outcome and the first failing child's task
 path. The CI workflow runs these alongside other supported rows and archives

@@ -181,20 +181,26 @@ A refused charge stops execution before the step or pull and retains the
 step's declaration and call spans. This meters provider source steps;
 it does not expose an `ExecutionLimits` work/memory configuration.
 
-The packaged LLVM/Cranelift path admits ordered stdout and stderr with
-`--native-effects`. This selects the verified `native-provider-v1` component;
-the executable still needs explicit `--stdout` and/or `--stderr` bindings.
-Compiler metadata captures production preflight diagnostics and the
-intersection of reachable package ceilings. Typed sites bind the synchronous
-v1 imports to channels, result modes and checked failure sites. The
-standalone launcher shares the production line-write routine, including
-flush and I/O error mapping. Checked failures leave earlier writes committed.
+The packaged LLVM/Cranelift path admits ordered stdout, stderr and file reads
+with `--native-effects`. This selects the verified `native-provider-v1`
+component; the executable still needs explicit `--stdout`, `--stderr`,
+`--fs-root=DIR` and `--read=NAME` bindings. Compiler metadata captures
+production preflight diagnostics, the stream ceiling and each reachable
+package's exact read keys. Typed sites bind the synchronous v1 imports to one
+operation, its lexical file scope and its checked failure site. The launcher
+compiles the production line-write, rooted-open and bounded-read sources.
+Checked failures release live scopes inside out and leave earlier writes
+committed.
 
-See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-stdout-and-stderr)
-for the supported signature and runtime profile. File scopes, file streams,
-tasks and other capabilities remain available only through their existing
-paths. The opt-in provider has no rooted directory or handle ownership
-contract and refuses such programs before publishing an executable or dump.
+This profile also checks `requires` and `ensures` clauses in source order. A
+false clause fails at its own site. A checked failure inside a predicate keeps
+its operation and spans, becomes `predicate_evaluation`, and lists the clause
+as related. Other native profiles still refuse scalar contracts.
+
+See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-streams-and-file-reads)
+for the supported signature and runtime profile. File writes, `openFile`,
+stream transforms, tasks and other capabilities are refused before publishing
+an executable or dump.
 
 ## Captured environments and bounded calls
 

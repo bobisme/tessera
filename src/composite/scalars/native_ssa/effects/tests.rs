@@ -948,3 +948,120 @@ main(n) : Int → Result Int IOError ←
     })
     .unwrap();
 }
+
+/// The payload that launchers advertising only `ordered-stdio` accept. These
+/// bytes are written out by hand so that a change to both halves fails here.
+#[test]
+fn original_stdio_payload_layout_is_frozen() {
+    use crate::native_ssa::launcher::{provider_wire as wire, wire::Kind};
+    fn text(bytes: &mut Vec<u8>, text: &str) {
+        bytes.extend((text.len() as u32).to_le_bytes());
+        bytes.extend(text.as_bytes());
+    }
+    let mut stdio = vec![2, wire::STDOUT]; // Result of a word; stdout ceiling.
+    for _ in 0..4 {
+        text(&mut stdio, ""); // Preflight message and JSON per stream mask.
+        text(&mut stdio, "");
+    }
+    for error in ["Denied", "BrokenPipe", "Unavailable"] {
+        text(&mut stdio, &format!("entry: {error}"));
+        text(&mut stdio, &format!("{{\"message\":\"{error}\"}}"));
+    }
+    stdio.extend(0u32.to_le_bytes()); // No literals.
+    let header = stdio.clone();
+    stdio.push(2); // A modeled print at failure site zero.
+    stdio.extend(0u32.to_le_bytes());
+    for _ in 0..3 {
+        text(&mut stdio, "");
+        text(&mut stdio, "");
+    }
+    let decoded = wire::Provider::decode(&stdio, Kind::F64, 2, 1).unwrap();
+    assert_eq!(decoded.result.words(), 3);
+    assert!(decoded.packages.is_empty());
+    assert!(decoded.sites[0].as_ref().unwrap().op == wire::Op::Print);
+    assert_eq!(
+        decoded
+            .entry_error
+            .unwrap()
+            .render(wire::IoError::BrokenPipe),
+        (
+            "entry: BrokenPipe".into(),
+            "{\"message\":\"BrokenPipe\"}".into()
+        )
+    );
+    // Neither layout reads as the other.
+    let marked = [&[wire::EXTENDED], stdio.as_slice()].concat();
+    assert!(wire::Provider::decode(&marked, Kind::F64, 2, 1).is_none());
+    let mut file = header;
+    file.push(wire::Op::ReadBytes as u8);
+    file.extend(&stdio[file.len()..]);
+    assert!(wire::Provider::decode(&file, Kind::F64, 2, 1).is_none());
+}
+
+/// The packaged launcher frees byte values in step order, so a module that
+/// could dispatch a site twice must be refused whatever the lowering admits.
+#[test]
+fn packaged_provider_sites_cannot_repeat() {
+    use super::standalone::check_sites_run_once;
+    use crate::native_ssa::{BlockId, Edge, Op, Terminator};
+    let (_dir, linked) = source(
+        "use std.fs (tryReadBytes, withFile, readUpTo)\n\nmain(n) : Int → Result Int IOError ←\n  early ← tryReadBytes(\"data\", n)?\n  late ← withFile(\"data\", ReadOnly, file ↦ readUpTo(n, file))?\n  if n > 2 then Ok(length(early)) else Ok(length(late))\n",
+    );
+    let ordered = linked.ordered_plan().unwrap().unwrap();
+    let (module, entry) = ordered
+        .with_native_effects(|verified, entry, _| ((*verified.ssa()).clone(), entry))
+        .unwrap();
+    check_sites_run_once(&module, entry).unwrap();
+    let refused = |module: &Module| {
+        let failure = check_sites_run_once(module, entry).unwrap_err();
+        assert_eq!(failure.class, FailureClass::UnsupportedTarget);
+        assert!(failure.message.contains("at most once"), "{failure}");
+    };
+    let host = |module: &Module, op: &Op| match op {
+        Op::Call(callee, _) => module.functions[callee.0].body.is_none(),
+        _ => false,
+    };
+
+    // A back edge repeats every site after it.
+    let mut looped = module.clone();
+    let blocks = &mut looped.functions[entry.0].body.as_mut().unwrap().blocks;
+    let last = blocks
+        .iter_mut()
+        .rev()
+        .find_map(|block| {
+            block
+                .exit
+                .as_mut()
+                .filter(|exit| matches!(exit.term, Terminator::Return(_)))
+        })
+        .unwrap();
+    last.term = Terminator::Jump(Edge::new(BlockId(entry, 0), []));
+    refused(&looped);
+
+    // Straight-line code repeats a site if it is lowered twice.
+    let mut copied = module.clone();
+    let body = module.functions[entry.0].body.as_ref().unwrap();
+    let (block, call) = body
+        .blocks
+        .iter()
+        .enumerate()
+        .find_map(|(index, block)| {
+            let call = block
+                .instructions
+                .iter()
+                .find(|instruction| host(&module, &instruction.op))?;
+            Some((index, call.clone()))
+        })
+        .unwrap();
+    copied.functions[entry.0].body.as_mut().unwrap().blocks[block]
+        .instructions
+        .push(call);
+    refused(&copied);
+
+    // An outlined dispatch could be called more than once.
+    let mut outlined = module.clone();
+    let mut helper = outlined.functions[entry.0].clone();
+    helper.name = "helper".into();
+    outlined.functions.push(helper);
+    refused(&outlined);
+}

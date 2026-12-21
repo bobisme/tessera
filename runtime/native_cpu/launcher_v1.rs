@@ -14,6 +14,10 @@ mod effects;
 mod flat;
 #[path = "launcher_flat_wire.rs"]
 mod flat_wire;
+// The shared filesystem sources import their host interface by this path.
+#[cfg(feature = "ordered-provider")]
+#[path = "launcher_files.rs"]
+mod modules;
 #[cfg(feature = "ordered-provider")]
 #[path = "launcher_provider.rs"]
 mod provider;
@@ -189,7 +193,7 @@ struct Options<'a> {
     dims: Option<&'a str>,
     snapshot: Option<&'a str>,
     #[cfg(feature = "ordered-provider")]
-    grants: u8,
+    grants: provider::Grants<'a>,
 }
 
 impl Options<'_> {
@@ -199,6 +203,8 @@ impl Options<'_> {
 }
 
 fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failure<'static>> {
+    #[cfg(feature = "ordered-provider")]
+    let (files, args) = provider::Grants::split(args);
     // The stock CLI diagnoses invalid argument encoding before looking for --json.
     if args.iter().any(|arg| arg.to_str().is_err()) {
         return Err(Failure::diagnostic(
@@ -206,6 +212,8 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
         ));
     }
     options.json = args.iter().any(|arg| arg.to_bytes() == b"--json");
+    #[cfg(feature = "ordered-provider")]
+    options.grants.bind_files(&files)?;
     let mut seen_json = false;
     let mut args = args.iter().map(|arg| arg.to_str().unwrap());
     while let Some(arg) = args.next() {
@@ -219,10 +227,10 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
             } else {
                 provider_wire::STDERR
             };
-            if options.grants & flag != 0 {
+            if options.grants.streams & flag != 0 {
                 return Err(Failure::diagnostic(format!("duplicate flag {arg}")));
             }
-            options.grants |= flag;
+            options.grants.streams |= flag;
             continue;
         }
         if arg == "--dims" {
@@ -270,9 +278,11 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
             continue;
         }
         if arg.starts_with("--") || options.input.replace(arg).is_some() {
-            return Err(Failure::diagnostic(
-                "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]",
-            ));
+            return Err(Failure::diagnostic(if cfg!(feature = "ordered-provider") {
+                "native launcher expects [INPUT|-] [--fs-root=DIR [--read=NAME]...] [--stdout] [--stderr] [--json]"
+            } else {
+                "native launcher expects [INPUT|-] [--dims NAME=N] [--max-memory=N] [--json]"
+            }));
         }
     }
     Ok(())
@@ -364,6 +374,7 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
     #[cfg(feature = "ordered-provider")]
     let provider = provider::Invocation::prepare(
         metadata.provider.ok_or_else(invalid)?,
+        metadata.result,
         metadata.slots,
         metadata.site_count(),
         &options,
@@ -514,7 +525,8 @@ fn run_provider(
     let context_slot = args.len();
     let context = provider.prepare_call(&mut args);
     args[context_slot] = (&raw const context) as u64;
-    let mut failure = [0; 3];
+    // A two-lane failure writes four words. No provider kernel may use one.
+    let mut failure = [0; 4];
     // The verified signature matches the metadata result width. Arguments
     // and the synchronous provider context remain live until entry returns.
     let status = unsafe {

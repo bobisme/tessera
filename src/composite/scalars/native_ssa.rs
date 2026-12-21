@@ -61,6 +61,10 @@ enum Operation<'a> {
     Aggregate,
     Text(text::Operation<'a>),
     Effect(effects::Action),
+    Contract {
+        predicate: &'a Block,
+        postcondition: bool,
+    },
     Sequence(sequence::Operation<'a>),
     Table(tables::Operation),
 }
@@ -411,6 +415,17 @@ impl Plan {
             ))),
             reason: None,
         };
+        // Checked host plans evaluate contracts. Inner clauses precede outer ones.
+        let clauses: Vec<_> = self
+            .steps
+            .iter()
+            .filter_map(|step| match &step.op {
+                ScalarOp::Contract { predicate, .. } if host.is_some() => {
+                    Some((predicate.steps.clone(), step))
+                }
+                _ => None,
+            })
+            .collect();
         // Prepare every typed step, even in lazy regions unreachable at run time.
         let steps = self
             .steps
@@ -423,6 +438,12 @@ impl Plan {
                     step.origin.clone(),
                     step.call.iter().cloned().collect(),
                 );
+                let first_site = module.failure_sites.len();
+                let enclosing: Vec<_> = clauses
+                    .iter()
+                    .filter(|(predicate, _)| predicate.contains(&index))
+                    .map(|(_, clause)| *clause)
+                    .collect();
                 let refuse = |why: &str| {
                     let mut failure = unsupported(
                         step.op.name(),
@@ -501,7 +522,17 @@ impl Plan {
                     .transpose()?
                     .flatten()
                 {
+                    if !enclosing.is_empty() && !op.is_pure() {
+                        return Err(refuse("a contract predicate must be pure"));
+                    }
                     Operation::Effect(op)
+                } else if let ScalarOp::Contract { predicate, result } = &step.op
+                    && host.is_some()
+                {
+                    Operation::Contract {
+                        predicate,
+                        postcondition: result.is_some(),
+                    }
                 } else if let Some(op) = text
                     .as_ref()
                     .filter(|_| !aggregates || matches!(step.op, ScalarOp::Text(..)))
@@ -589,6 +620,18 @@ impl Plan {
                 };
                 let (failure, divide_by_zero) = op.failures();
                 can_fail |= failure.is_some() || divide_by_zero.is_some();
+                let failure = failure.map(&mut site).transpose()?;
+                let divide_by_zero = divide_by_zero.map(&mut site).transpose()?;
+                if let (Some(site), Operation::Contract { postcondition, .. }) = (failure, op) {
+                    module.failure_sites[site.0].class = if postcondition {
+                        crate::FailureClass::Postcondition
+                    } else {
+                        crate::FailureClass::Precondition
+                    };
+                }
+                if !enclosing.is_empty() {
+                    classify_predicate_sites(linked, &enclosing, first_site, &mut module);
+                }
                 Ok(Prepared {
                     op,
                     meter,
@@ -598,8 +641,8 @@ impl Plan {
                         origin: Some(origin),
                         reason: None,
                     },
-                    failure: failure.map(&mut site).transpose()?,
-                    divide_by_zero: divide_by_zero.map(&mut site).transpose()?,
+                    failure,
+                    divide_by_zero,
                 })
             })
             .collect::<Result<Vec<_>, ExecutionFailure>>()?;
@@ -887,6 +930,7 @@ impl Plan {
                 Operation::Aggregate
             }
             ScalarOp::Ascribe(..) if aggregates && kind.accepts(source) => Operation::Aggregate,
+            ScalarOp::Text(super::TextOp::IsOk, _) if aggregates => Operation::Aggregate,
             ScalarOp::Ascribe(..)
                 if (plain_type(kind).is_some() && scalar_type(source) == plain_type(kind))
                     || (with_text && *kind == Kind::String && *source == Kind::String) =>
@@ -969,6 +1013,14 @@ impl Operation<'_> {
     fn failures(self) -> (Option<&'static str>, Option<&'static str>) {
         match self {
             Self::Negate(Type::I64) => (Some("integer overflow"), None),
+            Self::Contract { postcondition, .. } => (
+                Some(if postcondition {
+                    "postcondition was false"
+                } else {
+                    "precondition was false"
+                }),
+                None,
+            ),
             Self::Binary {
                 op: BinaryOp::Math { op, ty, .. },
                 ..
@@ -1030,6 +1082,29 @@ fn dense_type(kind: &Kind) -> Option<Type> {
     match plain_type(cell)? {
         Type::Scalar(element) => Some(Type::Buffer(element)),
         Type::Buffer(_) => None,
+    }
+}
+
+/// A checked failure inside a predicate names each enclosing clause. Host
+/// aborts and exhausted resources keep their own class.
+fn classify_predicate_sites(
+    linked: Option<&Linked>,
+    enclosing: &[&Step],
+    first: usize,
+    module: &mut Module,
+) {
+    let clauses: Vec<_> = enclosing
+        .iter()
+        .filter_map(|step| mapped_origin(linked, None, step.origin.clone(), vec![]).operation)
+        .collect();
+    for (id, site) in module.failure_sites.iter_mut().enumerate().skip(first) {
+        if !matches!(
+            site.class,
+            crate::FailureClass::HostAbort | crate::FailureClass::ResourceLimit
+        ) {
+            site.class = crate::FailureClass::PredicateEvaluation;
+            module.clauses.insert(SiteId(id), clauses.clone());
+        }
     }
 }
 

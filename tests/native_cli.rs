@@ -5,6 +5,8 @@ mod contracts;
 #[path = "../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 mod distribution;
+#[path = "native_cli/files.rs"]
+mod files;
 #[path = "native_cli/flat.rs"]
 mod flat;
 #[path = "native_cli/provider.rs"]
@@ -377,6 +379,9 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         contracts::verify(root, backend, path, &build);
         tasks::verify(root, backend, path, &build);
         provider::verify(root, backend, path, |source, dest| {
+            build(backend, source, dest, path)
+        });
+        files::verify(root, backend, path, |source, dest| {
             build(backend, source, dest, path)
         });
         let dump = root.join(format!("{backend}.ssa"));

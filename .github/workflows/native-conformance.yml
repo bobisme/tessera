@@ -55,6 +55,11 @@ jobs:
             --row tasks --row task-overflow --row task-cancel \
             --row helpers --row products --row products-overflow --row products-empty \
             --row nonfinite --row deployment --row effect-fields-success \
+            --row file-scope --row file-scope-failure --row file-denied-ungranted \
+            --row file-denied-parent --row file-denied-symlink --row file-unbound-root \
+            --row file-stream --row file-stream-denied --row file-bytes-denied \
+            --row contract-effect-requires --row contract-effect-ensures \
+            --row contract-effect-requires-evaluation --row contract-file-ensures \
             --row contracts --row contract-postcondition --row contract-evaluation \
             --row helpers-first-overflow --row helpers-second-overflow \
             --row refuse-invalid-source --row refuse-file-streams \

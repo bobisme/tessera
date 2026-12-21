@@ -360,6 +360,23 @@ impl<'a> Lowering<'a> {
                 }
                 Operation::Aggregate => self.aggregate(builder, &mut block, index)?,
                 Operation::Effect(op) => self.effect(builder, &mut block, index, op)?,
+                Operation::Contract { predicate, .. } => {
+                    block = self.region_steps(builder, block, predicate.steps.clone())?;
+                    let Prepared {
+                        metadata, failure, ..
+                    } = &self.steps[index];
+                    let holds = self.value(predicate.result);
+                    let no = one(builder, block, Op::Const(Constant::Bool(false)), metadata)?;
+                    let broken = one(
+                        builder,
+                        block,
+                        Op::Compare(Compare::Eq, holds, no),
+                        metadata,
+                    )?;
+                    let site = failure.expect("contract failure site");
+                    guard(builder, &mut block, broken, site, metadata)?;
+                    vec![]
+                }
                 Operation::Table(op) => self.table(builder, &mut block, index, op)?,
                 Operation::Sequence(sequence::Operation::CallbackInput) => continue,
                 Operation::Sequence(op) => vec![self.sequence(builder, &mut block, index, op)?],
@@ -486,6 +503,7 @@ impl<'a> Lowering<'a> {
             | Operation::Sequence(_)
             | Operation::Table(_)
             | Operation::Effect(_)
+            | Operation::Contract { .. }
             | Operation::Text(_) => {
                 unreachable!("handled by the region lowering")
             }

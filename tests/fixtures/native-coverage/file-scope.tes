@@ -1,0 +1,15 @@
+use std.fs as fs
+use std.io (print, printOrFail)
+
+main(path, count) : String × Int → Result Int IOError ←
+  _ ← printOrFail("before")
+  size ← fs.withFile(path, ReadOnly, outer ↦ header(outer, count))?
+  _ ← printOrFail("after")
+  Ok(size)
+
+header(outer, count) ←
+  first ← fs.readUpTo(count, outer)?
+  second ← fs.withFile("data", ReadOnly, inner ↦ fs.readUpTo(4, inner))?
+  _ ← print("inside")?
+  rest ← fs.readUpTo(4, outer)?
+  Ok(length(first) + length(second) + quotient(4, length(rest)))

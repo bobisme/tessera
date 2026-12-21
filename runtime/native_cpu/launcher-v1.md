@@ -323,10 +323,10 @@ Limits of the pure launcher:
   refusal reports infrastructure failure; process-wide allocator abort is
   outside the checked contract. Native executable input uses stock Rust
   ingress allocation behavior, without a separate byte quota.
-- Provider grants, interactive tracing and the CLI's terminal decoration are
-  outside the executable profile.
+- Interactive tracing and the CLI's terminal decoration are outside the
+  executable profile.
 
-### Ordered stdout and stderr
+### Ordered streams and file reads
 
 An explicit native backend can package a supported ordered entry with
 `--native-effects`. The distribution advertises `ordered-stdio` and carries
@@ -334,35 +334,71 @@ the separately verified `native-provider-v1` launcher. Pure builds still
 select `native-launcher-v1`; their wire formats and command options are
 unchanged.
 
+File reads and streams also need the `ordered-files-v1` feature. A build that
+needs a missing feature is refused before it writes a dump or an executable.
+Stdio entries, with or without contracts, keep the original payload layout and
+need only `ordered-stdio`. File entries start their payload with a marker that
+a stdio-only launcher rejects. Independently of features, a requirement must
+carry the compiler's exact build ID, so a package from another Tessera build
+is refused.
+
 ```sh
 target/debug/tessera build "$stage/ordered.tes" --backend llvm \
   --native-effects --runtime-dir "$stage/runtime" \
   --runtime-requirement "$stage/requirement.json" \
   --dependency-inventory -o "$stage/ordered"
 "$stage/ordered" --stdout --stderr < "$stage/input.txt"
+"$stage/reader" --stdout --fs-root=/srv/data --read=orders.csv < "$stage/input.txt"
 ```
 
 The inventory identifies the launcher and required `host_effects`. The
-runtime binds only the explicitly granted streams. It checks missing
-providers before opening input, intersects those grants with the compiled
-package ceilings, and preserves committed writes up to a checked failure.
-Modeled write errors remain `Result` values; a returned `Err` or an
-unmodeled write failure uses the production diagnostic and source spans.
+runtime binds only the explicitly granted streams and files. It opens the
+root, checks missing providers, then opens input. It intersects the grants
+with the compiled package ceilings and preserves committed writes up to a
+checked failure. Modeled errors remain `Result` values; a returned `Err` or
+an unmodeled failure uses the production diagnostic and source spans.
 
-This profile admits `print`, `tryPrint`, `printOrFail`, and `printError`.
+File authority follows `tessera run`, including its flag diagnostics:
+
+- `--read=NAME` grants one exact key under `--fs-root=DIR`. The key must also
+  appear in every reachable package's `reads`. Any other key is `Denied`
+  before the path is examined.
+- The open resolves beneath the root without following symbolic links or
+  crossing mounts. Empty, `.` and `..` components, absolute paths, hard-linked
+  files and anything other than a regular file are `Denied`. The kernel
+  requirement is the same as for the interpreter's directory provider.
+- `withFile` joins and releases its handle once: after the callback, on its
+  `Err`, and when a checked failure unwinds. Nested scopes close inside out.
+  A cleanup failure never replaces an earlier failure.
+- `streamFile` opens on the first pull and closes before `takeUpTo` returns.
+  Canceling or taking zero chunks opens nothing.
+
+The compiler records the last step that can use each byte value, and the
+launcher frees the value before a later read. That is sound only if each site
+runs at most once, so the compiler refuses a module whose entry has a cycle,
+dispatches one site twice, or dispatches outside the entry. Supporting loops
+needs a different release rule.
+Returned error reports stay until exit, at most one per site.
+
+This profile admits `print`, `tryPrint`, `printOrFail`, `printError`,
+`withFile`, `readUpTo`, `readBytes`, `tryReadBytes`, `streamFile`, `takeUpTo`
+and `cancelStream`, with `String` keys, and `length` of the bytes or chunks
+read. `requires` and `ensures` clauses run in source order around these effects.
 Inputs may be unrefined primitive scalars or `String`. The entry may return
-one unrefined `Int`, `Bool`, `F32`, `Real`, or `Unit`, optionally in
-`Result … IOError`, or a flat named record with unwrapped fields of those
-same primitive types. Record fields are published in source order after a
-successful call. `Unit` consumes no result word. Nested products, tagged
+one unrefined `Int`, `Bool`, `F32`, `Real`, `Bytes`, `Seq Bytes`, or `Unit`,
+optionally in `Result … IOError`, or a flat named record with unwrapped fields
+of those same types. Record fields are published in source order after a
+successful call. `Unit` consumes no result word. Byte values cross the ABI as
+handles into the invocation's table. Nested products, tagged
 fields, and fields that carry ownership are rejected.
 It uses the v1 native call frame, a separate `TSLAUNE1` metadata format,
 and typed synchronous helper sites. The named record layout extends that
 format with a distinct tag; the launcher sizes the result buffer from the
 verified scalar-word layout before invoking the kernel. Application compilation still needs
-only the selected native emitter and system C/ELF tools. File scopes,
-streams, tasks, other host capabilities, fusion, snapshots and execution
-limits are outside the standalone profile and refuse explicitly.
+only the selected native emitter and system C/ELF tools. File writes,
+`openFile`, text reads, stream transforms, closures that capture a `String`,
+tasks, other host capabilities, fusion, snapshots and execution limits are
+outside the standalone profile and refuse explicitly.
 
 ## Verification
 

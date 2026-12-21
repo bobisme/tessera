@@ -14,9 +14,10 @@ serde_json = { version = "=1.0.157", features = ["raw_value"] }
 icu_casemap = "=2.4.0"
 icu_locale_core = "=2.4.0"
 writeable = "=0.6.4"
+libc = { version = "=0.2.191", default-features = false, optional = true }
 
 [features]
-ordered-provider = []
+ordered-provider = ["dep:libc"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tessera_launcher_test_allocations)'] }

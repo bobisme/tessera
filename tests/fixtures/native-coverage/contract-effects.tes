@@ -1,0 +1,12 @@
+use std.io (printOrFail as print)
+
+main(n) : Int → Result Int IOError
+  spec
+    requires n ≥ 0
+    requires quotient(12, n - 3) > -100
+    ensures isOk(result)
+    ensures n ≠ 7
+    ensures quotient(12, n - 8) > -100
+  ←
+    _ ← print("before")
+    if n = 9 then Ok(quotient(1, n - 9)) else Ok(n)

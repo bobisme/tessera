@@ -1506,7 +1506,6 @@ pub(crate) mod stdio;
 impl From<stdio::WriteError> for IoError {
     fn from(error: stdio::WriteError) -> Self {
         match error {
-            stdio::WriteError::Denied => Self::Denied,
             stdio::WriteError::BrokenPipe => Self::BrokenPipe,
             stdio::WriteError::Unavailable => Self::Unavailable,
         }

@@ -45,7 +45,7 @@ mod native_durable;
 mod native_effects;
 pub(in crate::composite) mod native_ssa;
 pub(crate) use native_ssa::Dynamic as DynamicFailure;
-pub(crate) use native_ssa::effects::admitted_stdio as admitted_provider_imports;
+pub(crate) use native_ssa::effects::admitted_standalone as admitted_provider_imports;
 #[cfg(test)]
 pub(crate) use native_ssa::tasks::TaskKernels;
 mod native_tasks;

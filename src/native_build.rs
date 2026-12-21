@@ -24,6 +24,8 @@ pub const LAUNCHER_COMPONENT: &str = "native-launcher-v1";
 pub const PROVIDER_COMPONENT: &str = "native-provider-v1";
 pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
 pub const FLAT_STRUCTURED_FEATURE: &str = crate::native_ssa::launcher::flat::STRUCTURED_FEATURE;
+/// Advertised by a provider launcher that reads files and file streams.
+pub const FILES_FEATURE: &str = crate::native_ssa::launcher::provider_wire::FILES_FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
@@ -118,7 +120,7 @@ pub fn build_snapshots(
     build_entry(linked, options, Mode::Snapshot)
 }
 
-/// Build an explicitly authorized ordered stdio entry.
+/// Build an ordered entry whose stream and file effects need launch grants.
 pub fn build_effects(
     linked: &Linked,
     options: &Options<'_>,
@@ -184,6 +186,13 @@ fn build_entry(
                     if !requirement.identity.features.contains("ordered-stdio") {
                         return Err(backend
                             .unavailable("the packaged runtime does not advertise ordered stdio"));
+                    }
+                    if launcher.uses_files()
+                        && !requirement.identity.features.contains(FILES_FEATURE)
+                    {
+                        return Err(backend.unavailable(
+                            "the packaged runtime does not advertise ordered file reads",
+                        ));
                     }
                     PROVIDER_COMPONENT
                 } else {

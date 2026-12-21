@@ -8,6 +8,7 @@ use crate::composite::scalars;
 use crate::{ExecutionFailure, FailureClass, SourceSpan};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -201,6 +202,14 @@ impl OrderedPlan<'_> {
 
     pub(crate) fn linked(&self) -> &Linked {
         self.linked
+    }
+
+    /// Exact file keys each reachable package manifest lets it read.
+    pub(crate) fn read_ceilings(&self) -> impl ExactSizeIterator<Item = &BTreeSet<OsString>> {
+        self.linked
+            .package_grants
+            .iter()
+            .map(|grants| grants.native_ceiling().0)
     }
 
     pub(crate) fn run_machine<const TRACE: bool>(

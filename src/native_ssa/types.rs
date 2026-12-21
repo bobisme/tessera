@@ -285,7 +285,7 @@ impl Terminator {
         edges.into_iter().flatten()
     }
 
-    pub(super) fn successors(&self) -> impl DoubleEndedIterator<Item = BlockId> {
+    pub(crate) fn successors(&self) -> impl DoubleEndedIterator<Item = BlockId> {
         self.edges().map(|edge| edge.target).chain(match self {
             Self::TryCall { success, .. } => Some(*success),
             _ => None,
@@ -326,6 +326,8 @@ pub(crate) struct Module {
     pub(crate) functions: Vec<Function>,
     pub(crate) origins: Vec<Origin>,
     pub(crate) failure_sites: Vec<FailureSite>,
+    /// Contract clauses, innermost first, whose predicate contains a site.
+    pub(crate) clauses: std::collections::BTreeMap<SiteId, Vec<SourceSpan>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

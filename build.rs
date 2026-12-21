@@ -44,6 +44,7 @@ fn main() {
         "runtime/native_cpu/launcher_views.rs",
         "runtime/native_cpu/launcher_reuse.rs",
         "runtime/native_cpu/launcher_provider.rs",
+        "runtime/native_cpu/launcher_files.rs",
         "runtime/native_cpu/provider_wire.rs",
         "runtime/native_cpu/effects_v1.rs",
         "runtime/native_cpu/effects_wire.rs",
