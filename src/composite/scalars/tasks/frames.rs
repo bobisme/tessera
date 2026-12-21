@@ -1,0 +1,724 @@
+//! In-memory continuations for scheduler-managed scalar children. Slot and
+//! statement indices belong to this plan only; a durable schema must assign
+//! logical identities and validate types and resources independently.
+use super::super::{
+    Block, Evaluation, Exit, Plan, Scalar, ScalarOp, Step, collections, origins,
+    repetition::{Advance, Cursor},
+    resources,
+    sums::linear_items,
+};
+use crate::modules::{ChannelOp, HostOp, TaskOp, TimeOp};
+use crate::observe::{Progress, coverage::ScalarEvent};
+use crate::{ExecutionFailure, FailureClass};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
+
+#[derive(Default)]
+pub(in crate::composite::scalars) struct Lowering {
+    regions: BTreeMap<(usize, usize), Vec<usize>>,
+    controls: Vec<bool>,
+}
+
+impl Lowering {
+    pub(in crate::composite::scalars) fn new(steps: &[Step]) -> Self {
+        if !steps
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Task(TaskOp::Spawn, _)))
+        {
+            return Self::default();
+        }
+        let mut lowering = Self::default();
+        let mut suspends = Vec::with_capacity(steps.len());
+        for step in steps {
+            let control = match &step.op {
+                ScalarOp::Boundary(_)
+                | ScalarOp::Select { lazy: true, .. }
+                | ScalarOp::Logical { .. }
+                | ScalarOp::Chain(_)
+                | ScalarOp::Match(_)
+                | ScalarOp::MapErr { .. }
+                | ScalarOp::Map {
+                    parallel: false, ..
+                }
+                | ScalarOp::TryFold { .. }
+                | ScalarOp::Origin(origins::Op::Scope { .. })
+                | ScalarOp::Repeat(_) => step.op.nested().iter().any(|block| {
+                    lowering
+                        .statements(steps, block)
+                        .iter()
+                        .any(|&i| suspends[i])
+                }),
+                _ => false,
+            };
+            if control || matches!(step.op, ScalarOp::Task(TaskOp::Spawn, _)) {
+                for block in step.op.nested() {
+                    lowering.statements(steps, block);
+                }
+            }
+            lowering.controls.push(control);
+            suspends.push(
+                control
+                    || matches!(
+                        step.op,
+                        ScalarOp::Task(TaskOp::Yield, _)
+                            | ScalarOp::Channel(ChannelOp::Send | ChannelOp::Receive, _)
+                            | ScalarOp::Host(HostOp::Time(TimeOp::Sleep | TimeOp::SleepUntil), _)
+                    ),
+            );
+        }
+        lowering
+    }
+
+    fn statements(&mut self, steps: &[Step], block: &Block) -> &[usize] {
+        self.regions.entry(key(block)).or_insert_with(|| {
+            let mut statements = Vec::new();
+            let mut end = block.steps.end;
+            while end > block.steps.start {
+                let i = end - 1;
+                statements.push(i);
+                end = steps[i].op.first_nested_step().unwrap_or(i);
+            }
+            statements.reverse();
+            statements
+        })
+    }
+}
+
+fn key(block: &Block) -> (usize, usize) {
+    (block.steps.start, block.steps.end)
+}
+
+pub(super) struct Frame {
+    root: Region,
+    slots: Vec<(usize, Scalar)>,
+}
+
+impl Frame {
+    pub(super) fn new(body: &Block, slots: Vec<(usize, Scalar)>) -> Self {
+        #[cfg(test)]
+        FRAME_CREATIONS.set(FRAME_CREATIONS.get() + 1);
+        Self {
+            root: Region::new(body),
+            slots,
+        }
+    }
+
+    pub(super) fn restore(&mut self, len: usize) -> Vec<Scalar> {
+        let mut values = vec![Scalar::Unit; len];
+        for (slot, value) in self.slots.drain(..) {
+            values[slot] = value;
+        }
+        values
+    }
+}
+
+struct Region {
+    block: Block,
+    position: usize,
+    retry: bool,
+    control: Option<Box<Control>>,
+}
+
+impl Region {
+    fn new(block: &Block) -> Self {
+        Self {
+            block: block.clone(),
+            position: 0,
+            retry: false,
+            control: None,
+        }
+    }
+}
+
+struct Control {
+    body: Region,
+    phase: Phase,
+}
+
+enum Phase {
+    Value,
+    Boundary,
+    MapErr,
+    RestoredOrigin,
+    Chain(usize),
+    Guard(usize),
+    Loop {
+        index: u64,
+        count: u64,
+        output: Vec<Scalar>,
+    },
+    Repeat(Cursor),
+}
+
+fn parked(exit: &Exit) -> bool {
+    matches!(
+        exit,
+        Exit::Blocked(_) | Exit::Sleeping(_) | Exit::Paused | Exit::Yielded
+    )
+}
+
+fn abrupt_value(result: Result<Scalar, Exit>) -> Result<Scalar, Exit> {
+    match result {
+        Err(Exit::Return(value)) => Ok(value),
+        other => other,
+    }
+}
+
+impl Plan {
+    pub(super) fn resume_task<const RECORD: bool>(
+        &self,
+        frame: &mut Frame,
+        scheduled: bool,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, Exit> {
+        let exit = self.resume_region::<RECORD>(&mut frame.root, scheduled, run, record);
+        if let Err(reason) = &exit
+            && parked(reason)
+        {
+            let mut live = BTreeSet::new();
+            let leaf = self.live_region(&frame.root, &run.values, &mut live);
+            frame.slots.extend(
+                live.into_iter()
+                    .map(|slot| (slot, std::mem::replace(&mut run.values[slot], Scalar::Unit))),
+            );
+            if let Some(output) = &mut run.output {
+                let reason = match reason {
+                    Exit::Blocked(_) => "channel wait",
+                    Exit::Sleeping(_) => "timer wait",
+                    Exit::Yielded => "yield",
+                    Exit::Paused => "scheduler turn",
+                    _ => unreachable!("parked continuation"),
+                };
+                write!(
+                    output,
+                    "  task frame ({reason}) at %{} ({}): live",
+                    leaf + 1,
+                    self.steps[leaf].op.name()
+                )
+                .unwrap();
+                for (slot, _) in &frame.slots {
+                    write!(output, " %{slot}: {}", self.slots[*slot]).unwrap();
+                }
+                writeln!(output).unwrap();
+            }
+        }
+        exit
+    }
+
+    fn instructions(&self, region: &Region) -> &[usize] {
+        &self.continuations.regions[&key(&region.block)]
+    }
+
+    fn resume_region<const RECORD: bool>(
+        &self,
+        region: &mut Region,
+        scheduled: bool,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, Exit> {
+        const QUANTUM: usize = 64;
+        let instructions = self.instructions(region);
+        let mut count = 0;
+        while let Some(&i) = instructions.get(region.position) {
+            run.tasks.check_cancelled()?;
+            let step = &self.steps[i];
+            // A task's final Result boundary encloses its direct statements.
+            // Keep their normal dispatch points while preserving the boundary.
+            let direct_boundary = scheduled
+                && region.position + 1 == instructions.len()
+                && region.block.result == i + 1
+                && matches!(step.op, ScalarOp::Boundary(_));
+            let prior = region.retry || region.control.is_some();
+            if !prior
+                && !scheduled
+                && run.allows_folding::<RECORD>()
+                && let Some(value) = self.folds.value(i + 1)
+            {
+                run.values[i + 1] = value.into();
+                region.position += 1;
+                continue;
+            }
+            if RECORD && !prior {
+                record(ScalarEvent::Expression(i, Progress::Enter(None)));
+            }
+            let result = (|| {
+                if !prior {
+                    self.begin_step(i, run)?;
+                }
+                if self.continuations.controls[i] || direct_boundary {
+                    self.resume_control::<RECORD>(
+                        i,
+                        &mut region.control,
+                        direct_boundary,
+                        run,
+                        record,
+                    )
+                } else {
+                    let previous = run.task_checkpoint.replace(i);
+                    let result = self.evaluate_step_body::<RECORD>(i, run, record);
+                    run.task_checkpoint = previous;
+                    result
+                }
+            })();
+            region.retry = matches!(&result, Err(Exit::Blocked(_))) && region.control.is_none();
+            match result {
+                Err(exit @ (Exit::Sleeping(_) | Exit::Yielded)) if region.control.is_none() => {
+                    self.finish_step::<RECORD>(i, Ok(Scalar::Unit), run, record)?;
+                    region.position += 1;
+                    return Err(exit);
+                }
+                Err(exit) if parked(&exit) => return Err(exit),
+                result => self.finish_step::<RECORD>(i, result, run, record)?,
+            }
+            region.position += 1;
+            count += 1;
+            if scheduled
+                && region.position < instructions.len()
+                && (count == QUANTUM || step.op.effect().is_some())
+            {
+                return Err(Exit::Paused);
+            }
+        }
+        Ok(run.values[region.block.result].clone())
+    }
+
+    fn resume_control<const RECORD: bool>(
+        &self,
+        i: usize,
+        pending: &mut Option<Box<Control>>,
+        direct_boundary: bool,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, Exit> {
+        let step = &self.steps[i];
+        let mut fresh = None;
+        let control = if let Some(control) = pending.as_deref_mut() {
+            control
+        } else {
+            let (body, phase) = match &step.op {
+                ScalarOp::Boundary(body) => (body, Phase::Boundary),
+                ScalarOp::Origin(op @ origins::Op::Scope { body, .. }) => {
+                    if op.capability().is_some() {
+                        if let Err(error) = Self::validate_origin(step, run) {
+                            return resources::provider_error(step, op.name(), error);
+                        }
+                        (body, Phase::RestoredOrigin)
+                    } else {
+                        (body, Phase::Value)
+                    }
+                }
+                ScalarOp::Select { arms, .. } => {
+                    let selected = usize::from(!run.values[step.src].boolean());
+                    branch::<RECORD>(record, i, 0, selected);
+                    (&arms[selected], Phase::Value)
+                }
+                ScalarOp::Logical { rhs, and } => {
+                    let value = run.values[step.src].boolean();
+                    branch::<RECORD>(record, i, 0, usize::from(value != *and));
+                    if value != *and {
+                        return Ok(Scalar::Bool(value));
+                    }
+                    (rhs, Phase::Value)
+                }
+                ScalarOp::Chain(links) => {
+                    let take = run.values[step.src].boolean();
+                    branch::<RECORD>(record, i, 0, usize::from(!take));
+                    if !take {
+                        return Ok(Scalar::Bool(false));
+                    }
+                    (&links[0], Phase::Chain(0))
+                }
+                ScalarOp::Match(_) => self.match_guard::<RECORD>(i, 0, run, record),
+                ScalarOp::MapErr { input, mapper } => {
+                    let Scalar::Result(result) = &run.values[step.src] else {
+                        unreachable!()
+                    };
+                    let Err(error) = result else {
+                        return Ok(run.values[step.src].clone());
+                    };
+                    run.values[*input] = error.as_ref().clone();
+                    (mapper, Phase::MapErr)
+                }
+                ScalarOp::Repeat(repeat) => {
+                    let mut cursor = Cursor::new(step, repeat, &run.values)?;
+                    match cursor.start(step, repeat, &mut run.values, false) {
+                        Advance::Done(value) => return Ok(value),
+                        Advance::Invoke => (&repeat.body, Phase::Repeat(cursor)),
+                    }
+                }
+                ScalarOp::Map { .. } | ScalarOp::TryFold { .. } => {
+                    let seed = match &step.op {
+                        ScalarOp::TryFold { seed, .. } => run.values[*seed].clone(),
+                        _ => Scalar::Unit,
+                    };
+                    let count = linear_items(&run.values[step.src]).len() as u64;
+                    if count == 0 {
+                        return Ok(loop_result(&step.op, seed, Vec::new()));
+                    }
+                    (
+                        self.loop_item(i, 0, seed, run),
+                        Phase::Loop {
+                            index: 0,
+                            count,
+                            output: Vec::new(),
+                        },
+                    )
+                }
+                _ => unreachable!("lowered continuation control"),
+            };
+            fresh.insert(Control {
+                body: Region::new(body),
+                phase,
+            })
+        };
+        let result = loop {
+            let result =
+                self.resume_region::<RECORD>(&mut control.body, direct_boundary, run, record);
+            if result.as_ref().is_err_and(parked) {
+                if let Some(control) = fresh {
+                    *pending = Some(Box::new(control));
+                }
+                return result;
+            }
+            match &mut control.phase {
+                Phase::Value => break result,
+                Phase::Boundary => break abrupt_value(result),
+                Phase::MapErr => break Ok(Scalar::Result(Err(abrupt_value(result)?.into()))),
+                Phase::RestoredOrigin => break result.map(Scalar::ok),
+                Phase::Chain(index) => {
+                    let value = result?.boolean();
+                    let ScalarOp::Chain(links) = &step.op else {
+                        unreachable!()
+                    };
+                    *index += 1;
+                    let Some(link) = links.get(*index) else {
+                        break Ok(Scalar::Bool(value));
+                    };
+                    branch::<RECORD>(record, i, *index, usize::from(!value));
+                    if !value {
+                        break Ok(Scalar::Bool(false));
+                    }
+                    control.body = Region::new(link);
+                }
+                Phase::Guard(index) => {
+                    let value = result?;
+                    let ScalarOp::Match(matched) = &step.op else {
+                        unreachable!()
+                    };
+                    let selected = !matched.arms[*index].guarded || value.boolean();
+                    if *index + 1 < matched.arms.len() {
+                        branch::<RECORD>(record, i, *index, usize::from(!selected));
+                    }
+                    let (body, phase) = if selected {
+                        if RECORD {
+                            record(ScalarEvent::MatchSelected(i, *index));
+                        }
+                        (&matched.blocks[2 * *index + 1], Phase::Value)
+                    } else {
+                        self.match_guard::<RECORD>(i, *index + 1, run, record)
+                    };
+                    control.body = Region::new(body);
+                    control.phase = phase;
+                }
+                Phase::Loop {
+                    index,
+                    count,
+                    output,
+                } => {
+                    let (state, stop) = self.loop_next(i, result, output)?;
+                    *index += 1;
+                    if stop && matches!(step.op, ScalarOp::TryFold { .. }) {
+                        break Ok(state);
+                    }
+                    if stop || *index == *count {
+                        break Ok(loop_result(&step.op, state, std::mem::take(output)));
+                    }
+                    control.body = Region::new(self.loop_item(i, *index, state, run));
+                }
+                Phase::Repeat(cursor) => {
+                    let ScalarOp::Repeat(repeat) = &step.op else {
+                        unreachable!("lowered repetition");
+                    };
+                    result?;
+                    match cursor.complete(step, repeat, self, &mut run.values, false)? {
+                        Advance::Done(value) => break Ok(value),
+                        Advance::Invoke => control.body = Region::new(&repeat.body),
+                    }
+                }
+            }
+        };
+        *pending = None;
+        result
+    }
+
+    fn match_guard<const RECORD: bool>(
+        &self,
+        i: usize,
+        start: usize,
+        run: &Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> (&Block, Phase) {
+        let step = &self.steps[i];
+        let ScalarOp::Match(matched) = &step.op else {
+            unreachable!()
+        };
+        for (index, arm) in matched.arms.iter().enumerate().skip(start) {
+            if arm.pattern.matches(&run.values[step.src]) {
+                return (&matched.blocks[2 * index], Phase::Guard(index));
+            }
+            if RECORD && index + 1 < matched.arms.len() {
+                record(ScalarEvent::Arm {
+                    step: i,
+                    decision: index,
+                    selected: 1,
+                });
+            }
+        }
+        unreachable!("checked match exhaustiveness")
+    }
+
+    fn loop_item(
+        &self,
+        i: usize,
+        index: u64,
+        state: Scalar,
+        run: &mut Evaluation<'_, '_, '_>,
+    ) -> &Block {
+        let step = &self.steps[i];
+        match &step.op {
+            ScalarOp::Map { item, body, .. } => {
+                run.values[*item] = linear_items(&run.values[step.src])[index as usize].clone();
+                body
+            }
+            ScalarOp::TryFold {
+                arguments: [state_slot, item],
+                body,
+                ..
+            } => {
+                run.values[*state_slot] = state;
+                run.values[*item] = linear_items(&run.values[step.src])[index as usize].clone();
+                body
+            }
+            _ => unreachable!("lowered repetition"),
+        }
+    }
+
+    fn loop_next(
+        &self,
+        i: usize,
+        result: Result<Scalar, Exit>,
+        output: &mut Vec<Scalar>,
+    ) -> Result<(Scalar, bool), Exit> {
+        let step = &self.steps[i];
+        match &step.op {
+            ScalarOp::Map { .. } => {
+                output.push(abrupt_value(result)?);
+                Ok((Scalar::Unit, false))
+            }
+            ScalarOp::TryFold { seed, .. } => match abrupt_value(result)? {
+                Scalar::Result(Ok(state)) => {
+                    collections::check_value(&state, &self.slots[*seed])
+                        .map_err(|error| loop_failure(step, FailureClass::Postcondition, error))?;
+                    Ok((state.as_ref().clone(), false))
+                }
+                state @ Scalar::Result(Err(_)) => Ok((state, true)),
+                _ => unreachable!("checked tryFold step"),
+            },
+            _ => unreachable!("lowered repetition"),
+        }
+    }
+
+    /// Collect the uses of the unexecuted suffix of each active region.
+    /// A pending control writes its result before its parent suffix runs.
+    /// Selected arms contribute only their live suffix; possible guard
+    /// fallbacks and loop backedges also contribute their captures.
+    fn live_region(&self, region: &Region, values: &[Scalar], live: &mut BTreeSet<usize>) -> usize {
+        let statements = self.instructions(region);
+        let current = statements.get(region.position).copied();
+        let start = current.map_or(region.block.steps.end, |i| {
+            self.steps[i].op.first_nested_step().unwrap_or(i)
+        });
+        if let Some(control) = &region.control {
+            let i = current.unwrap();
+            self.live_suffix(i + 1, &region.block, live);
+            live.remove(&(i + 1));
+            let step = &self.steps[i];
+            match control.phase {
+                Phase::Chain(index) => {
+                    for block in &step.op.nested()[index + 1..] {
+                        self.live_suffix(block.steps.start, block, live);
+                    }
+                }
+                Phase::Guard(index) => {
+                    let ScalarOp::Match(matched) = &step.op else {
+                        unreachable!()
+                    };
+                    let arm = &matched.arms[index];
+                    let body = &matched.blocks[index * 2 + 1];
+                    self.live_suffix(body.steps.start, body, live);
+                    if arm.guarded {
+                        live.insert(step.src);
+                        for block in &matched.blocks[index * 2 + 2..] {
+                            self.live_suffix(block.steps.start, block, live);
+                        }
+                    }
+                }
+                Phase::Loop { index, count, .. } if index + 1 < count => {
+                    live.insert(step.src);
+                    let body = &control.body.block;
+                    self.live_suffix(body.steps.start, body, live);
+                }
+                Phase::Repeat(ref cursor) => {
+                    let ScalarOp::Repeat(repeat) = &step.op else {
+                        unreachable!("lowered repetition");
+                    };
+                    live.extend(cursor.remaining_sources(step, repeat, values));
+                    if cursor.may_repeat() {
+                        self.live_suffix(repeat.body.steps.start, &repeat.body, live);
+                    }
+                }
+                _ => {}
+            }
+            self.live_region(&control.body, values, live)
+        } else {
+            // A later region may reference a value that the remaining
+            // instructions in this one will compute before that use.
+            live.retain(|&slot| slot <= start || slot > region.block.steps.end);
+            self.live_suffix(start, &region.block, live);
+            current
+                .or_else(|| statements.last().copied())
+                .expect("a leaf parked at an instruction")
+        }
+    }
+
+    fn live_suffix(&self, start: usize, block: &Block, live: &mut BTreeSet<usize>) {
+        let reads = self.steps[start..block.steps.end]
+            .iter()
+            .flat_map(step_reads);
+        live.extend(
+            reads
+                .chain([block.result])
+                .filter(|&slot| slot <= start && (slot != 0 || !self.inputs.is_empty())),
+        );
+    }
+
+    pub(super) fn task_captures(&self, body: &Block) -> BTreeSet<usize> {
+        let mut live = BTreeSet::new();
+        self.live_suffix(body.steps.start, body, &mut live);
+        live
+    }
+}
+
+fn step_reads(step: &Step) -> impl Iterator<Item = usize> + '_ {
+    let reads_source = !matches!(
+        &step.op,
+        ScalarOp::Argument(_)
+            | ScalarOp::Constant(..)
+            | ScalarOp::Collection(_)
+            | ScalarOp::Product(..)
+            | ScalarOp::Construct(..)
+            | ScalarOp::ArrayCall(..)
+            | ScalarOp::Interpolate(_)
+            | ScalarOp::Sum(super::super::Sum::None)
+            | ScalarOp::Task(TaskOp::Yield | TaskOp::Scope, _)
+            | ScalarOp::Boundary(_)
+            | ScalarOp::LoopInput { .. }
+            | ScalarOp::MapItem
+            | ScalarOp::MapErrInput
+            | ScalarOp::FoldItem
+            | ScalarOp::FoldState
+            | ScalarOp::Stream(super::super::StreamOp::Item | super::super::StreamOp::State)
+    ) && !matches!(&step.op, ScalarOp::Host(host, _) if host.arity() == 0)
+        && !matches!(&step.op, ScalarOp::Origin(op @ origins::Op::Scope { .. }) if op.capability().is_none());
+    reads_source
+        .then_some(step.src)
+        .into_iter()
+        .chain(step.op.operands())
+        .chain(step.op.nested().iter().map(|block| block.result))
+}
+
+fn branch<const RECORD: bool>(
+    record: &mut impl FnMut(ScalarEvent),
+    step: usize,
+    decision: usize,
+    selected: usize,
+) {
+    if RECORD {
+        record(ScalarEvent::Arm {
+            step,
+            decision,
+            selected,
+        });
+    }
+}
+
+fn loop_failure(step: &Step, class: FailureClass, error: String) -> ExecutionFailure {
+    resources::at(
+        step,
+        step.op.name(),
+        ExecutionFailure::new(class, step.op.name(), error),
+    )
+}
+
+fn loop_result(op: &ScalarOp, state: Scalar, output: Vec<Scalar>) -> Scalar {
+    match op {
+        ScalarOp::Map { .. } => Scalar::Seq(output.into()),
+        ScalarOp::TryFold { .. } => Scalar::ok(state),
+        _ => state,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FRAME_CREATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FRAME_CREATIONS;
+    use crate::modules::{EffectBindings, EffectGrants, Project, VirtualProvider};
+
+    #[test]
+    fn pure_ordered_map_does_not_allocate_any_task_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.tes");
+        std::fs::write(
+            &file,
+            r#"use std.task as task
+double(x) ← x * 2
+run(xs, unit) ←
+  child ← task.spawn(unit ↦ map(double, xs), [])
+  match task.join(child)
+    Some(values) → values
+    None → xs
+main(spawn, xs) : Bool × Seq Int → Seq Int ←
+  if spawn then task.scope(run(xs)) else map(double, xs)
+"#,
+        )
+        .unwrap();
+        let linked = Project::load(file).unwrap().link().unwrap();
+        let plan = linked.scalar_plan().unwrap();
+        let grants = EffectGrants::default();
+        let mut provider = VirtualProvider::default();
+        let mut bindings = EffectBindings::new(&mut provider, &grants, &grants, &grants);
+        let before = FRAME_CREATIONS.get();
+        let expected = plan
+            .reference("[false,[1,2,3]]", false, &mut bindings)
+            .unwrap();
+        let actual = plan
+            .run_entry("[false,[1,2,3]]", false, &mut bindings)
+            .unwrap();
+        assert_eq!(expected, actual);
+        assert_eq!(actual.0, "⟨result: [2, 4, 6]⟩");
+        assert_eq!(FRAME_CREATIONS.get(), before);
+        assert_eq!(
+            plan.run_entry("[true,[1,2,3]]", false, &mut bindings)
+                .unwrap(),
+            expected
+        );
+        assert_eq!(FRAME_CREATIONS.get(), before + 1);
+    }
+}

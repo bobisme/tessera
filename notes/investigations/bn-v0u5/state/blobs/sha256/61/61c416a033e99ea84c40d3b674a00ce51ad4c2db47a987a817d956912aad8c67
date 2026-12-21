@@ -1,0 +1,1 @@
+{"actor":"agent:bn-v0u5","case_id":"case-8kr","command_id":"batch-d1b62e26f087d93c71bb70290b30aeca.source-1","extract_text":true,"paths":["target/tmp/parameter-kinds-cli.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"parameter-kinds-cli.txt","verification_limits":[]}}

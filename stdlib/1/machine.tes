@@ -1,3 +1,6 @@
+use super.segmented (count, fromNested, offsets, values)
+use super.seq (append, mapIndexed)
+
 ## Apply one transition. Ok(Some(change)) accepts change.state and its ordered
 ## change.commands; Ok(None()) ignores the event; Err(error) rejects it.
 ## The snapshot reports Ok(Some(commands)), Ok(None()), or Err(error).
@@ -28,3 +31,42 @@ scanNonempty(step, initial, events) ←
 visit(step, previous, event) ←
   next ← if previous.first then previous.snapshot else applyEvent(step, previous.snapshot.state, event)
   ⟨snapshot: next ∥ first: false⟩
+
+## Scan independent histories with a pure step and one initial state per segment.
+## A count mismatch reports (expected, actual) before running any transitions.
+pub scanMachineBatch(step, initials, histories) ←
+  expected ← count(histories)
+  actual ← length(initials)
+  if expected ≠ actual then Err(⟨expected: expected ∥ actual: actual⟩) else Ok(scanBatch(step, initials, offsets(histories), values(histories)))
+
+scanBatch(step, initials, positions, events) ←
+  jobs ← mapIndexed((index, initial) ↦ (initial, positions[index], positions[index+1]), initials)
+  fromNested(parMap(job ↦ scanJob(step, job, events), jobs))
+
+scanJob(step, job, events) ← match job
+  (initial, start, end) → scanMachine(step, initial, slice(start, end, events))
+
+## Scan the original, then branch each (keep, replacement) edit from it.
+## Output segment zero is the original; following segments are edits in order.
+## An invalid prefix reports (edit index, keep, original length) before any scans.
+pub scanMachineEdits(step, initial, original, edits) ←
+  size ← length(original)
+  valid ← foldWhile((index, edit) ↦ validateEdit(index, size, edit), 0, edits)
+  if valid = length(edits) then Ok(scanEdits(step, initial, original, edits)) else invalidEdit(valid, size, edits[valid])
+
+validateEdit(index, size, edit) ← match edit
+  (keep, _) → if keep < 0 or keep > size then Stop(index) else Continue(index + 1)
+
+invalidEdit(index, size, edit) ← match edit
+  (keep, _) → Err(⟨index: index ∥ keep: keep ∥ originalLength: size⟩)
+
+scanEdits(step, initial, original, edits) ←
+  base ← scanMachine(step, initial, original)
+  revised ← parMap(edit ↦ scanEdit(step, initial, base, edit), edits)
+  fromNested(append(map(ignored ↦ base, [0]), revised))
+
+scanEdit(step, initial, base, edit) ← match edit
+  (keep, replacement) →
+    state ← if keep = 0 then initial else base[keep-1].state
+    prefix ← slice(0, keep, base)
+    append(prefix, scanMachine(step, state, replacement))

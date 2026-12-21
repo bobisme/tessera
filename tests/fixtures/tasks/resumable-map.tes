@@ -1,0 +1,24 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+pause() ← clock.sleep(clock.nanoseconds(5))
+
+after(x, live) ←
+  _ ← pause()
+  _ ← print(f"after {x}")
+  live
+
+work(x) ←
+  _ ← print(f"before {x}")
+  dead ← f"dead {x}"
+  live ← x + 10
+  if x > 0 then after(x, live) else length(dead)
+
+worker(unit) ← map(work, [1,2])
+
+run(unit) ←
+  child ← task.spawn(worker, ["io.stdout","time.timer"])
+  task.join(child)
+
+main() : () → Option (Seq Int) ← task.scope(run)

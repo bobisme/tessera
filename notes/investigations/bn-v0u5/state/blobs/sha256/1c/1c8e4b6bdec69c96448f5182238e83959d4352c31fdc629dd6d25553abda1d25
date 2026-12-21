@@ -1,0 +1,14 @@
+Columns: Type Run Plan Check CPU-build CUDA-tree-lowering Editor; A accepted, R rejected, U unsupported, * unmatched expected diagnostic.
+kind_shape_list A A A A U U A
+kind_shape_dense A A A A A U A
+kind_shape_dense_mismatch R R R R R R R
+kind_join_records A A A A U U A
+kind_join_key_mismatch R R R R R R R*
+kind_join_wrong_field A A A A U U A
+kind_join_structural_key A A A A U U A
+kind_join_structural_key_mismatch R R R R R R R*
+kind_protocol_value A A A A U U A
+kind_protocol_typed A A A A U U A
+kind_protocol_state_mismatch R R R R R R R
+kind_protocol_reuse A A A A U U A
+GPU device execution: {'status': 'unrun', 'reason': 'capability probe only lowers and builds'}

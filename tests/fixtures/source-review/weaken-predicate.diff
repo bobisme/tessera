@@ -1,0 +1,6 @@
+--- a/app/src/specification.tes
++++ b/app/src/specification.tes
+@@ -1,2 +1,2 @@
+-positive(value) : Int → Bool ← value ≥ 0
++positive(value) : Int → Bool ← value = value
+ valid(value) : Int → Bool ← positive(value)

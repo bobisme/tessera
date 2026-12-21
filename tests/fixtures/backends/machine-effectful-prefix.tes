@@ -1,0 +1,20 @@
+use std.io (printOrFail as print)
+use std.machine (scanMachineBatch, scanMachineEdits)
+use std.segmented (fromNested, values)
+
+step(state, event) : Int × Int → Result (Option ⟨state: Int ∥ commands: Seq Int⟩) String ←
+  _ ← print("unexpected effect")
+  Ok(Some(⟨state: state + event ∥ commands: []⟩))
+
+changes() : () → Seq (Int, Seq Int) ← [(1,[2])]
+histories() : () → Seq (Seq Int) ← [[1]]
+
+main() : () → Int ←
+  match scanMachineEdits(step, 0, [1], changes())
+    Ok(out) → length(values(out))
+    Err(_) → -1
+
+batch() : () → Int ←
+  match scanMachineBatch(step, [0], fromNested(histories()))
+    Ok(out) → length(values(out))
+    Err(_) → -1

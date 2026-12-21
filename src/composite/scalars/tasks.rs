@@ -1,4 +1,4 @@
-use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarOp, Step, resources};
+use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, Step, resources};
 use crate::modules::{Capability, Instant, SocketDeadline, SocketOwner, TaskOp};
 use crate::observe::coverage::ScalarEvent;
 use crate::simulation::{SleepRequest, Timer};
@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod channels;
 mod deadlines;
+mod frames;
 use channels::Channels;
+use frames::Frame;
+pub(super) use frames::Lowering;
 
 impl Kind {
     pub(super) fn contains_task(&self) -> bool {
@@ -77,13 +80,7 @@ struct Job {
     body: Block,
     frame: Frame,
     ceiling: BTreeSet<Capability>,
-    checkpoint: usize,
     next_child: u64,
-}
-
-enum Frame {
-    Captured(Vec<(usize, Scalar)>),
-    Parked(Vec<Scalar>),
 }
 
 #[derive(Default)]
@@ -203,9 +200,8 @@ impl Tasks {
         self.scopes.get_mut(&id).unwrap().spawn(
             path,
             Job {
-                checkpoint: body.steps.start,
+                frame: Frame::new(&body, captured),
                 body,
-                frame: Frame::Captured(captured),
                 ceiling,
                 next_child: 0,
             },
@@ -291,12 +287,8 @@ impl Plan {
                     unreachable!("typed task rights")
                 };
                 let body = body.unwrap();
-                let captured: Vec<_> = self.steps[body.steps.clone()]
-                    .iter()
-                    .flat_map(|step| std::iter::once(step.src).chain(step.op.operands()))
-                    .chain([body.result])
-                    .filter(|&slot| slot <= body.steps.start)
-                    .collect::<BTreeSet<_>>()
+                let captured: Vec<_> = self
+                    .task_captures(body)
                     .into_iter()
                     .map(|slot| (slot, run.values[slot].clone()))
                     .collect();
@@ -351,14 +343,13 @@ impl Plan {
             }
             TaskOp::Yield => {
                 if run.task_checkpoint.is_some()
+                    && run.tasks.actor.owned_scope.is_none()
                     && run
                         .provider
                         .as_ref()
                         .is_some_and(|provider| provider.schedules_tasks())
                 {
-                    // The virtual child saves its next instruction and lets
-                    // the dispatcher choose again with this child runnable.
-                    return Ok(Scalar::Unit);
+                    return Err(Exit::Yielded);
                 }
                 if let Some((id, _)) = run.tasks.actor.running
                     && run.tasks.timed_scopes.contains(&id)
@@ -541,80 +532,32 @@ impl Plan {
                 ..Actor::default()
             },
         );
-        let values = match job.frame {
-            Frame::Captured(captured) => {
-                let mut values = vec![Scalar::Unit; run.values.len()];
-                for (slot, value) in captured {
-                    values[slot] = value;
-                }
-                values
-            }
-            Frame::Parked(values) => values,
-        };
+        let values = job.frame.restore(run.values.len());
         let values = std::mem::replace(&mut run.values, values);
         let saved_ceiling = run.provider.as_deref_mut().and_then(|provider| {
             provider.set_task_path(&run.tasks.actor.path);
             provider.replace_task_ceiling(Some(job.ceiling.clone()))
         });
         run.tasks.active += 1;
-        // The child itself already catches propagation. Expose the outer
-        // Result region's statements as resumable without replaying its prefix.
-        let body = if job.body.result == job.body.steps.end
-            && let Some(Step {
-                op: ScalarOp::Boundary(inner),
-                ..
-            }) = job
-                .body
-                .result
-                .checked_sub(1)
-                .and_then(|i| self.steps.get(i))
-        {
-            Block {
-                steps: job.body.steps.start..inner.steps.end,
-                result: inner.result,
-            }
-        } else {
-            job.body.clone()
-        };
-        let exit = self.evaluate_steps_from::<RECORD>(
-            body.steps,
-            Some(&mut job.checkpoint),
-            virtual_turn,
-            run,
-            record,
-        );
+        let exit = self.resume_task::<RECORD>(&mut job.frame, virtual_turn, run, record);
         run.tasks.active -= 1;
         if let Some(provider) = run.provider.as_deref_mut() {
             provider.set_task_path(&actor.path);
             provider.replace_task_ceiling(saved_ceiling);
         }
-        let job_values = std::mem::replace(&mut run.values, values);
+        run.values = values;
         let exited = std::mem::replace(&mut run.tasks.actor, actor);
         job.next_child = exited.next_child;
         let mut outcome = match exit {
-            Ok(()) => Ok(Some(job_values[body.result].clone())),
+            Ok(value) => Ok(Some(value)),
             Err(Exit::Return(value)) => Ok(Some(value)),
             Err(Exit::Cancelled) => Ok(None),
             Err(Exit::Failure(failure)) => Err(failure),
             Err(Exit::Blocked(wait)) => {
-                job.frame = Frame::Parked(job_values);
                 run.tasks.scopes.get_mut(&id).unwrap().park(slot, job, wait);
                 return Ok(true);
             }
-            Err(Exit::Paused) => {
-                job.frame = Frame::Parked(job_values);
-                run.tasks
-                    .scopes
-                    .get_mut(&id)
-                    .unwrap()
-                    .yield_ready(slot, job);
-                return Ok(true);
-            }
-            Err(Exit::Yielded) => {
-                let mut values = job_values;
-                values[job.checkpoint + 1] = Scalar::Unit;
-                job.checkpoint += 1;
-                job.frame = Frame::Parked(values);
+            Err(Exit::Paused | Exit::Yielded) => {
                 run.tasks
                     .scopes
                     .get_mut(&id)
@@ -623,10 +566,6 @@ impl Plan {
                 return Ok(true);
             }
             Err(Exit::Sleeping(timer)) => {
-                let mut values = job_values;
-                values[job.checkpoint + 1] = Scalar::Unit;
-                job.checkpoint += 1;
-                job.frame = Frame::Parked(values);
                 run.tasks
                     .scopes
                     .get_mut(&id)
@@ -680,7 +619,7 @@ impl Plan {
             return Err(ExecutionFailure::unsupported_target(
                 step.op.name(),
                 "simulation",
-                "blocking child sleep requires a direct child statement",
+                "blocking child sleep requires a resumable region",
             )
             .into());
         }

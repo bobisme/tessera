@@ -1,8 +1,9 @@
 //! Source-linked inspection of ordinary `std.machine` steps.
 mod reachability;
 mod safety;
+mod temporal;
 
-use super::{Definition, Linked, Project, link::source_span};
+use super::{Definition, Linked, Project, link::source_span, semantic_diff::SnapshotId};
 use crate::{
     SourceSpan,
     composite::scalars::{Plan, machine as extract},
@@ -11,6 +12,7 @@ pub use reachability::{Query, Reachability};
 pub use safety::{InvariantCheck, InvariantQuery, MonitorCheck, MonitorQuery};
 use serde::Serialize;
 use std::path::Path;
+pub use temporal::{TemporalAssumptions, TemporalCheck, TemporalQuery};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options<'a> {
@@ -100,6 +102,9 @@ pub struct Diagnostic {
 pub struct Report {
     pub schema: &'static str,
     pub scope: &'static str,
+    pub subject: Subject,
+    pub query: serde_json::Value,
+    pub context_id: String,
     pub step: SourceSpan,
     pub initial: SourceSpan,
     pub terminal: SourceSpan,
@@ -117,13 +122,29 @@ pub struct Report {
     pub invariant: Option<InvariantCheck>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor: Option<MonitorCheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temporal: Option<TemporalCheck>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct Subject {
+    pub snapshot: SnapshotId,
+    tessera_version: &'static str,
+    target: &'static str,
+    step: String,
+    initial: String,
+    terminal: String,
+    event_field: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 enum Request<'a> {
     Inspect,
     Reachability(Query<'a>),
     Invariant(InvariantQuery<'a>),
     Monitor(MonitorQuery<'a>),
+    Temporal(TemporalQuery<'a>),
 }
 
 impl Report {
@@ -184,6 +205,14 @@ pub fn monitor_history(
     query: MonitorQuery<'_>,
 ) -> Result<Report, String> {
     inspect_impl(path.as_ref(), options, Request::Monitor(query))
+}
+
+pub fn check_temporal(
+    path: impl AsRef<Path>,
+    options: Options<'_>,
+    query: TemporalQuery<'_>,
+) -> Result<Report, String> {
+    inspect_impl(path.as_ref(), options, Request::Temporal(query))
 }
 
 fn checked<'a>(
@@ -372,9 +401,29 @@ fn inspect_impl(path: &Path, options: Options<'_>, request: Request<'_>) -> Resu
             ));
         }
     }
+    let subject = Subject {
+        snapshot: SnapshotId::of(&project)?,
+        tessera_version: env!("CARGO_PKG_VERSION"),
+        target: "cpu_interpreter",
+        step: options.step.into(),
+        initial: options.initial.into(),
+        terminal: options.terminal.into(),
+        event_field: options.event_field.map(str::to_owned),
+    };
+    let query = serde_json::to_value(&request).map_err(|error| error.to_string())?;
+    let context = serde_json::to_vec(&(&subject, &query)).map_err(|error| error.to_string())?;
+    let context_id = blake3::Hasher::new()
+        .update(b"tessera.machine.evidence-context.v1\0")
+        .update(&context)
+        .finalize()
+        .to_hex()
+        .to_string();
     let mut report = Report {
         schema: "tessera.machine.v1",
         scope: "constructor_overapproximation",
+        subject,
+        query,
+        context_id,
         step: step_site,
         initial: initial_site,
         terminal: terminal_site,
@@ -387,6 +436,7 @@ fn inspect_impl(path: &Path, options: Options<'_>, request: Request<'_>) -> Resu
         reachability: None,
         invariant: None,
         monitor: None,
+        temporal: None,
     };
     match request {
         Request::Inspect => {}
@@ -421,6 +471,26 @@ fn inspect_impl(path: &Path, options: Options<'_>, request: Request<'_>) -> Resu
             let history = checked(file, &history, |plan| model.validate_events(plan))?;
             report.monitor = Some(safety::monitor(
                 query, &report, &model, &step_plan, &init_plan, predicate, history,
+            )?);
+        }
+        Request::Temporal(query) => {
+            let trigger = load(query.trigger)?;
+            let trigger = checked(file, &trigger, |plan| model.validate_state_predicate(plan))?;
+            let goal = load(query.goal)?;
+            let goal = checked(file, &goal, |plan| model.validate_state_predicate(plan))?;
+            let selected = query.events.map(&load).transpose()?;
+            let events = selected
+                .as_ref()
+                .map(|entry| checked(file, entry, |plan| model.validate_events(plan)))
+                .transpose()?;
+            report.temporal = Some(temporal::check(
+                query,
+                &report,
+                &model,
+                &step_plan,
+                &init_plan,
+                [trigger, goal],
+                events,
             )?);
         }
     }

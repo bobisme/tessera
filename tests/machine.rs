@@ -4,6 +4,7 @@ use std::process::{Command, Output};
 const ORDER: &str = "examples/order-machine.tes";
 const DUPLICATE: &str = "tests/fixtures/machine/duplicate-shipment.tes";
 const COVERAGE: &str = "tests/fixtures/machine/coverage.tes";
+const TEMPORAL: &str = "tests/fixtures/machine/temporal-adequacy.tes";
 
 fn tessera(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -82,6 +83,115 @@ fn invariant(path: &str, predicate: &str, depth: &str, steps: &str, flags: &[&st
     ];
     args.extend_from_slice(flags);
     machine("check", path, &args)["invariant"].clone()
+}
+
+fn temporal(trigger: &str, depth: &str, steps: &str, flags: &[&str]) -> Value {
+    let mut args = vec![
+        "--trigger",
+        trigger,
+        "--goal",
+        "delivered",
+        "--max-depth",
+        depth,
+        "--max-steps",
+        steps,
+    ];
+    args.extend_from_slice(flags);
+    machine("check", TEMPORAL, &args)
+}
+
+#[test]
+fn temporal_check_replays_a_trigger_and_one_possible_response() {
+    let report = temporal(
+        "waiting",
+        "2",
+        "30",
+        &[
+            "--fairness",
+            "An enabled reply is eventually selected",
+            "--availability",
+            "The provider eventually replies",
+            "--retry",
+            "The host retries transient loss",
+        ],
+    );
+    let evidence = &report["temporal"];
+    let trigger = &evidence["trigger"];
+    let response = &evidence["response_from_witnessed_trigger"];
+    assert_eq!(trigger["status"], "reachable");
+    assert_eq!(trigger["witness"][0]["event"], "Request()");
+    assert_eq!(trigger["witness"][0]["commands"][0], "Send()");
+    assert_eq!(trigger["destination"], "Waiting(false)");
+    assert_eq!(response["status"], "reachable");
+    assert_eq!(response["source"], trigger["destination"]);
+    assert_eq!(response["witness"][0]["event"], "Reply()");
+    assert!(response["witness"][0]["arms"][0].is_object());
+    assert_eq!(response["destination"], "Delivered()");
+    assert_eq!(evidence["findings"], serde_json::json!([]));
+    assert_eq!(evidence["eventuality"], "unverified");
+    assert_eq!(
+        report["query"]["assumptions"]["retry"],
+        "The host retries transient loss"
+    );
+}
+
+#[test]
+fn temporal_check_distinguishes_vacuity_missing_fairness_and_an_unreachable_response() {
+    let report = temporal("waitingAfterRetry", "2", "30", &[]);
+    let evidence = &report["temporal"];
+    assert_eq!(evidence["trigger"]["status"], "unreachable");
+    assert_eq!(
+        evidence["findings"],
+        serde_json::json!(["missing_fairness", "unreachable_trigger"])
+    );
+    assert!(evidence["response_from_witnessed_trigger"].is_null());
+    assert_eq!(report["query"]["assumptions"]["fairness"], Value::Null);
+
+    let report = temporal("stranded", "2", "30", &[]);
+    let evidence = &report["temporal"];
+    assert_eq!(evidence["trigger"]["witness"][1]["event"], "GiveUp()");
+    assert_eq!(
+        evidence["response_from_witnessed_trigger"]["status"],
+        "unreachable"
+    );
+    assert_eq!(
+        evidence["findings"][1],
+        "unreachable_response_from_witnessed_trigger"
+    );
+}
+
+#[test]
+fn temporal_search_preserves_unknowns_from_each_bound_and_checked_failure() {
+    for (report, reason) in [
+        (temporal("waitingAfterRetry", "0", "30", &[]), "depth_limit"),
+        (temporal("waitingAfterRetry", "2", "0", &[]), "step_limit"),
+        (
+            temporal(
+                "waitingAfterRetry",
+                "2",
+                "30",
+                &["--events", "sampleRequests"],
+            ),
+            "incomplete_event_alphabet",
+        ),
+        (
+            temporal("checkedTrigger", "2", "30", &[]),
+            "execution_failure",
+        ),
+    ] {
+        let evidence = &report["temporal"];
+        assert_eq!(evidence["trigger"]["status"], "bounded_unknown");
+        assert_eq!(evidence["trigger"]["reason"], reason);
+        assert_eq!(evidence["findings"][1], "trigger_inconclusive");
+        assert!(evidence["response_from_witnessed_trigger"].is_null());
+    }
+    let report = temporal("waiting", "2", "30", &["--events", "sampleRequests"]);
+    assert_eq!(report["temporal"]["trigger"]["status"], "reachable");
+    assert_eq!(
+        report["temporal"]["response_from_witnessed_trigger"]["status"],
+        "bounded_unknown"
+    );
+    assert_eq!(report["temporal"]["findings"][1], "response_inconclusive");
 }
 
 #[test]

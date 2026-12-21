@@ -1,7 +1,9 @@
 //! Transactional review of a Git-backed source snapshot.
+mod authority;
 mod review_git;
 
 use crate::ci_evidence::{self, EvidenceReport, Policy};
+use authority::Authority;
 use review_git::{Git, Tree};
 use serde::Serialize;
 use std::{
@@ -15,13 +17,14 @@ use tessera::{
     simulation::native::{self, Axis, Exploration, Verdict},
 };
 
-pub const USAGE: &str = "tessera review PATCH --ref refs/tessera/review/NAME --simulate [--package DIR] [--require-proof REPORT | --reuse-proof REPORT] [--approve ID]";
+pub const USAGE: &str = "tessera review PATCH --ref refs/tessera/review/NAME --simulate [--package DIR] [--require-proof REPORT | --reuse-proof REPORT] [--attest AUTHOR.sig [--approve APPROVER.sig]]";
 
 struct Options<'a> {
     patch: &'a str,
     reference: &'a str,
     package: &'a Path,
     proof: Policy<'a>,
+    attest: Option<&'a str>,
     approve: Option<&'a str>,
 }
 
@@ -31,6 +34,7 @@ impl<'a> Options<'a> {
         let (mut patch, mut reference, mut package, mut proof, mut approve) =
             (None, None, None, None, None);
         let mut simulate = false;
+        let mut attest = None;
         while let Some(arg) = args.next() {
             let value = |value: Option<&'a str>| {
                 value
@@ -41,6 +45,7 @@ impl<'a> Options<'a> {
                 "--ref" if reference.is_none() => reference = Some(value(args.next())?),
                 "--package" if package.is_none() => package = Some(value(args.next())?),
                 "--approve" if approve.is_none() => approve = Some(value(args.next())?),
+                "--attest" if attest.is_none() => attest = Some(value(args.next())?),
                 "--require-proof" if proof.is_none() => {
                     proof = Some(Policy::RequireReport(Path::new(value(args.next())?)));
                 }
@@ -55,6 +60,12 @@ impl<'a> Options<'a> {
         let (Some(patch), Some(reference), true) = (patch, reference, simulate) else {
             return Err(format!("usage: {USAGE}"));
         };
+        if approve.is_some() && attest.is_none() {
+            return Err("publication requires both --attest and --approve signatures".into());
+        }
+        if attest.is_some() && proof.is_some() {
+            return Err("attested review requires locally checked proofs".into());
+        }
         let package = Path::new(package.unwrap_or("."));
         if !package.components().all(|part| {
             matches!(
@@ -72,6 +83,7 @@ impl<'a> Options<'a> {
             reference,
             package,
             proof: proof.unwrap_or(Policy::Prove),
+            attest,
             approve,
         })
     }
@@ -89,8 +101,24 @@ struct Report<'a> {
     ci: EvidenceReport,
     simulations: Vec<Simulation>,
     policy_failures: Vec<&'static str>,
-    approval: Option<String>,
+    assurance: Assurance,
     published: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Assurance {
+    policy: Option<Authority>,
+    policy_specification_changes: Vec<semantic_diff::SpecificationChange>,
+    author_verified: bool,
+    approval_verified: bool,
+    review_id: String,
+    signing: Option<Signing>,
+}
+
+#[derive(Serialize)]
+struct Signing {
+    author: String,
+    approval: String,
 }
 
 #[derive(Serialize)]
@@ -147,7 +175,19 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     let options = Options::parse(args)?;
     let git = Git::current()?;
+    let package: PathBuf = options
+        .package
+        .components()
+        .filter_map(|part| match part {
+            std::path::Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect();
     let base = git.tip(options.reference)?;
+    let authority = Authority::load(&git, options.reference, &package)?;
+    if options.attest.is_some() && authority.is_none() {
+        return Err("no protected review policy is installed for the publication ref".into());
+    }
     let patch = read(Path::new(options.patch))?;
     let tmp = tempfile::tempdir().map_err(|error| error.to_string())?;
     let tmp_path = tmp
@@ -162,14 +202,6 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     let after = tmp_path.join("after");
     old_tree.materialize(&scratch, &before)?;
     new_tree.materialize(&scratch, &after)?;
-    let package: PathBuf = options
-        .package
-        .components()
-        .filter_map(|part| match part {
-            std::path::Component::Normal(name) => Some(name),
-            _ => None,
-        })
-        .collect();
     let old_root = before.join(&package);
     let new_root = after.join(&package);
     validate_review_packages(&before, &old_root)?;
@@ -211,6 +243,17 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         }
     }
     let semantic_diff = semantic_diff::compare(&old, &new)?;
+    let mut policy_specification_changes = Vec::new();
+    if let Some(authority) = &authority
+        && authority.specification() != base
+    {
+        let pinned = tmp_path.join("specification");
+        Tree::load(&scratch, authority.specification())?.materialize(&scratch, &pinned)?;
+        let pinned_package = pinned.join(&package);
+        validate_review_packages(&pinned, &pinned_package)?;
+        policy_specification_changes =
+            semantic_diff::specification_changes(&semantic_diff::load(&pinned_package)?, &new)?;
+    }
 
     let prior_file = tmp_path.join("prior.json");
     let (prior_id, proof) = match options.proof {
@@ -240,15 +283,27 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         policy,
         prior_id,
         ci.proof_scope(),
+        authority.as_ref().map(|policy| &policy.commit),
     ))
     .map_err(|error| error.to_string())?;
-    let approval = blake3::Hasher::new_derive_key("Tessera source review approval v1")
+    let review_id = blake3::Hasher::new_derive_key("Tessera source review attestation v2")
         .update(&identity)
         .finalize()
         .to_hex()
         .to_string();
-    if options.approve.is_some_and(|id| id != approval) {
-        return Err("stale approval: review inputs changed; review the patch again".into());
+    let signing = Signing {
+        author: format!("tessera.source-review/v2 author {review_id}"),
+        approval: format!("tessera.source-review/v2 approval {review_id}"),
+    };
+    let mut author_verified = false;
+    let mut approval_verified = false;
+    if let (Some(policy), Some(signature)) = (&authority, options.attest) {
+        policy.attest(&signing.author, signature, false)?;
+        author_verified = true;
+        if let Some(signature) = options.approve {
+            policy.attest(&signing.approval, signature, true)?;
+            approval_verified = true;
+        }
     }
 
     let mut simulations = Vec::new();
@@ -266,15 +321,20 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     if !semantic_diff.authority.is_empty() {
         policy_failures.push("package authority changed");
     }
+    if !semantic_diff.specification_changes.is_empty() || !policy_specification_changes.is_empty() {
+        policy_failures.push("protected specification changed");
+    }
     if !ci.passed() {
         policy_failures.push("CI tests or required proof did not pass");
     }
     if simulations.is_empty() || simulations.iter().any(|result| !result.passed()) {
         policy_failures.push("simulation is missing, failed or inconclusive");
     }
+    let passed = policy_failures.is_empty();
+    let signable = passed && authority.is_some() && matches!(proof, Policy::Prove);
     let mut report = Report {
         schema: "tessera.source-review",
-        version: 1,
+        version: 2,
         reference: options.reference,
         base: &base,
         candidate_tree: &candidate,
@@ -282,21 +342,38 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
         semantic_diff,
         ci,
         simulations,
-        approval: policy_failures.is_empty().then_some(approval),
+        assurance: Assurance {
+            policy: authority,
+            policy_specification_changes,
+            author_verified,
+            approval_verified,
+            review_id,
+            signing: signable.then_some(signing),
+        },
         policy_failures,
         published: None,
     };
     if git.tip(options.reference)? != base {
         return Err("stale review: publication ref moved during validation".into());
     }
-    if options.approve.is_some() && report.approval.is_some() {
-        report.published = Some(git.publish(&scratch, options.reference, &base, &candidate)?);
+    if let Some(policy) = &report.assurance.policy
+        && signable
+        && approval_verified
+    {
+        report.published = Some(git.publish(
+            &scratch,
+            options.reference,
+            &base,
+            &candidate,
+            (&policy.policy_ref, &policy.commit),
+            &report.assurance.review_id,
+        )?);
     }
     println!(
         "{}",
         serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
     );
-    Ok(if report.approval.is_some() {
+    Ok(if passed {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

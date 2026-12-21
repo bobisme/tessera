@@ -1,0 +1,19 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+checked(x) ←
+  _ ← clock.sleep(clock.nanoseconds(5))
+  x + 1
+
+work(x) ←
+  _ ← print(f"before {x}")
+  if x > 0 then checked(x) else 0
+
+worker(unit) ← map(work, [9223372036854775807,2])
+
+run(unit) ←
+  child ← task.spawn(worker, ["io.stdout","time.timer"])
+  task.join(child)
+
+main() : () → Option (Seq Int) ← task.scope(run)

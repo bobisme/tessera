@@ -1,0 +1,8 @@
+Frozen source: 5/5 first submissions passed; 2,684 visible tokens (1,784 cold, 900 warm), median 497, range 419–790; 12 actions, no harness errors.
+Current CLI: 5/5 first submissions passed; 4,560 visible tokens (3,866 cold, 694 warm), median 914, range 792–1,027; 11 actions, no harness errors.
+Current editor: 5/5 first submissions passed; 8,851 visible tokens (7,689 cold, 1,162 warm), median 1,951, range 927–2,253; 18 actions, one checked overflow on a public sample.
+All three cohorts: 155 judge commands each (149 runs, five package checks and one graph inspection); 120 visible submit tokens each; no resubmissions.
+Editor coverage: four cold full views, six cold source fallbacks, four explicit source reads, no warm view requests; the participant results do not measure delta savings.
+Runner export: 23 shell calls in each current arm, including initial context requests; CLI had seven relay failures and three same-session resumptions, editor had no shell failures.
+Runner command and output text: 6,745 tokens for CLI and 9,549 for editor, including terminal markers and failure text. Comparable harness tokens exclude these wrapper costs.
+All ten current logs and all five frozen source logs replayed byte for byte using their original executables.

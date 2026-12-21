@@ -67,15 +67,13 @@ dependencies. Extend it to cover more proof subjects and dependency
 sources and to offer minimized counterexamples and rechecked repairs.
 Opening or inspecting code grants no application effects.
 
-Repeat the benchmark with fresh agent sessions on held-out shape errors,
-cross-module contracts, shared subexpressions, numerical failures and
-related edits. Compare cold and warm costs, actual success, navigation,
-tool errors, submissions, repairs and all visible tokens through verification.
-Publish unsuccessful runs and separate scripted controls.
-
 The [held-out repair harness](../../performance/authoring/repairs/README.md)
-freezes those five tasks and records source fallback where a derived view
-cannot render. Its CPU controls can run before collecting fresh agent trials.
+freezes five shape, contract, sharing, numerical and multi-edit tasks. In
+the [CLI and editor follow-up](../../performance/authoring/repairs/interface-trials/README.md),
+all first submissions passed. The frozen source, current CLI and current
+editor sessions used median 497, 914 and 1,951 visible tokens respectively.
+The editor fell back on six initial buffers. No participant requested a
+warm view, so measure delta costs on longer repairs with repeated navigation.
 
 ## Symbolic foundations
 
@@ -84,6 +82,12 @@ substitution and specialization. Begin with `Type`, `Nat` and `Identity`.
 Use constrained effect variables for callbacks. Try shape lists, protocol
 tags and record schemas as library types before assigning separate kinds.
 Keep ambiguous relationships explicit and explain both origins on mismatch.
+
+The [parameter-kind evaluation](../investigations/bn-v0u5/report.md) kept
+symbolic extents for fixed-rank contractions, structural key labels for
+explicit joins, and phantom `Type` tags for known transitions. Revisit
+dedicated kinds when a concrete rank-generic composition, schema transform,
+or transition relation shows an inference or safety improvement.
 
 ```tessera
 add(a, b) : Money currency × Money currency → Money currency
@@ -232,8 +236,9 @@ an explicit ignore and a rejection. The
 [HTTP queue](../../examples/packages/http-service/src/service.tes) models
 declare initial and terminal behavior in their own functions and variants.
 The library folds events for final state and scans for history, preserving
-command order. Future work can map independent instances and reuse unchanged
-prefixes. Parallelize composition only when associative summaries preserve
+command order. [Batching and explicit edits](../../GUIDE.md#batch-machines-and-reuse-history-prefixes)
+run independent scans and reuse snapshots from unchanged prefixes. Within a
+history, parallelize composition only when associative summaries preserve
 failures and observations.
 
 [`tessera machine inspect`](../../GUIDE.md#inspect-transition-coverage)

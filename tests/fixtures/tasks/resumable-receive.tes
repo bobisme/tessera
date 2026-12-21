@@ -1,0 +1,26 @@
+use std.task as task
+use std.io (printOrFail as print)
+
+awaitValue(receiver) ←
+  _ ← print("receiving")
+  task.receive(receiver)
+
+add(base, receiver) ←
+  match awaitValue(receiver)
+    Some(value) → base + value
+    None → base
+
+worker(receiver, unit) ←
+  base ← 20
+  if base > 0 then add(base, receiver) else 0
+
+run(unit) ←
+  fifo ← task.channel(1, 0)
+  child ← task.spawn(worker(fifo.receiver), ["io.stdout"])
+  _ ← task.yield()
+  _ ← task.yield()
+  _ ← print("sending")
+  _ ← discard(task.send(fifo.sender, 7))
+  task.join(child)
+
+main() : () → Option Int ← task.scope(run)

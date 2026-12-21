@@ -101,6 +101,7 @@ pub struct Review {
     pub after: SnapshotId,
     pub interface: api_diff::Review,
     pub authority: Vec<AuthorityChange>,
+    pub specification_changes: Vec<SpecificationChange>,
     pub retargeted_exports: Vec<ExportChange>,
     pub renames: Vec<Rename>,
     pub definitions: Vec<DefinitionChange>,
@@ -116,6 +117,30 @@ pub struct DefinitionId {
     pub package: Vec<String>,
     pub file: PathBuf,
     pub name: String,
+}
+
+/// A source-level mismatch with an existing specification, not an implication check.
+#[derive(Debug, Serialize)]
+pub struct SpecificationChange {
+    pub definition: DefinitionId,
+    pub reason: &'static str,
+    pub dependency: Option<DefinitionId>,
+    pub export: Option<String>,
+}
+
+/// Check protected clauses and their resolved dependencies without running programs.
+pub fn specification_changes(
+    old: &Project,
+    new: &Project,
+) -> Result<Vec<SpecificationChange>, String> {
+    let before = Inventory::new(old)?;
+    let after = Inventory::new(new)?;
+    Ok(inventory::specification_changes(
+        &before,
+        &after,
+        &before.exports()?,
+        &after.exports()?,
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -232,6 +257,8 @@ pub fn compare(old: &Project, new: &Project) -> Result<Review, String> {
     let renamed_to: BTreeSet<_> = mapped.values().copied().collect();
     let old_exports = a.exports()?;
     let new_exports = b.exports()?;
+    let specification_changes =
+        inventory::specification_changes(&a, &b, &old_exports, &new_exports);
     let retargeted_exports = old_exports
         .into_iter()
         .filter_map(|(name, before)| {
@@ -416,6 +443,7 @@ pub fn compare(old: &Project, new: &Project) -> Result<Review, String> {
         after,
         interface,
         authority,
+        specification_changes,
         retargeted_exports,
         renames,
         definitions,

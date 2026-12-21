@@ -1,0 +1,73 @@
+use std.machine (scanMachine, scanMachineBatch, scanMachineEdits)
+use std.segmented as segmented
+use std.seq (append)
+
+type Event ← Add(Int) | Ignore() | Reject(String) | Divide(Int)
+type Change ← ⟨state: Int ∥ commands: Seq Int⟩
+
+step(state, event) : Int × Event → Result (Option Change) String
+  effects
+  ← match event
+    Add(amount) → accepted(state + amount, state, amount)
+    Ignore → Ok(None())
+    Reject(reason) → Err(reason)
+    Divide(divisor) → accepted(quotient(state, divisor), state, divisor)
+
+accepted(state, prior, input) : Int × Int × Int → Result (Option Change) String ←
+  Ok(Some(⟨state: state ∥ commands: [prior,input]⟩))
+
+partOne() : () → Seq Event ← [Add(3), Ignore(), Reject("closed"), Add(2)]
+partTwo() : () → Seq Event ← [Reject("early"), Add(8)]
+noEvents() : () → Seq Event ← []
+noInitials() : () → Seq Int ← []
+
+batchAgrees() : () → Bool ←
+  first ← partOne()
+  second ← partTwo()
+  positions ← [0,0,4,4,6,6]
+  expected ← append(scanMachine(step, 1, first), scanMachine(step, 40, second))
+  match segmented.fromFlat(positions, append(first, second))
+    Ok(histories) →
+      match scanMachineBatch(step, [100,1,200,40,300], histories)
+        Ok(actual) → segmented.offsets(actual) = positions ∧ segmented.values(actual) = expected
+        Err(_) → false
+    Err(_) → false
+
+changes() : () → Seq (Int, Seq Event) ←
+  [(3,[Add(7)]), (1,[Reject("new"), Add(4)]), (4,[]), (2,[]), (0,[Add(9)]), (0,[]), (4,[Add(5)])]
+
+referenceHistory(index) : Int → Seq Event ←
+  match index
+    1 → [Add(3),Ignore(),Reject("closed"),Add(7)]
+    2 → [Add(3),Reject("new"),Add(4)]
+    4 → [Add(3),Ignore()]
+    5 → [Add(9)]
+    6 → []
+    7 → [Add(3),Ignore(),Reject("closed"),Add(2),Add(5)]
+    _ → partOne()
+
+editsAgree() : () → Bool ←
+  expected ← segmented.fromNested(map(index ↦ scanMachine(step, 1, referenceHistory(index)), [0,1,2,3,4,5,6,7]))
+  match scanMachineEdits(step, 1, partOne(), changes())
+    Ok(actual) → segmented.offsets(actual) = segmented.offsets(expected) ∧ segmented.values(actual) = segmented.values(expected)
+    Err(_) → false
+
+emptyAgrees() : () → Bool ←
+  match (scanMachineBatch(step, noInitials(), segmented.fromNested(noHistories())), scanMachineEdits(step, 10, noEvents(), extendEmpty()))
+    (Ok(batch), Ok(branches)) →
+      segmented.count(batch) = 0 ∧ segmented.offsets(branches) = emptyBranchOffsets() ∧ segmented.values(branches) = scanMachine(step, 10, [Add(1)])
+    _ → false
+
+noHistories() : () → Seq (Seq Event) ← []
+emptyBranchOffsets() : () → Seq Int ← [0,0,1]
+extendEmpty() : () → Seq (Int, Seq Event) ← [(0,[Add(1)])]
+badEdits() : () → Seq (Int, Seq Event) ← [(0,[Divide(0)]),(-1,[]),(2,[])]
+badHistories() : () → Seq (Seq Event) ← [[],[Divide(0)]]
+
+invalidInputs() : () → Bool ←
+  histories ← segmented.fromNested(badHistories())
+  match (scanMachineBatch(step, [10], histories), scanMachineEdits(step, 10, [Divide(0)], badEdits()))
+    (Err(count), Err(prefix)) → count = ⟨expected: 2 ∥ actual: 1⟩ ∧ prefix = ⟨index: 1 ∥ keep: -1 ∥ originalLength: 1⟩
+    _ → false
+
+main() : () → Bool ← batchAgrees() ∧ editsAgree() ∧ emptyAgrees() ∧ invalidInputs()

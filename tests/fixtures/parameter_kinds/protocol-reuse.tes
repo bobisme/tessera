@@ -1,0 +1,5 @@
+use transaction as tx
+
+main(id) : Int → (Int, Int) ←
+  open ← tx.begin(id)
+  (tx.committedId(tx.commit(open)), tx.committedId(tx.commit(open)))

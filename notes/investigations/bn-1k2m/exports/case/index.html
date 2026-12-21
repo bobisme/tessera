@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>What do current CLI and editor interfaces cost on the five frozen multi-package repairs?</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}nav.top{font-size:.9rem;border-bottom:1px solid #ccc;padding-bottom:.5rem}section{border-top:1px solid #ddd;margin-top:2rem}.banner{background:#f4f1e8;border:1px solid #d8cfb0;padding:.5rem 1rem}.caveat{font-weight:bold}pre{overflow-x:auto;background:#f6f6f6;padding:.5rem}pre.source span:target{background:#fff3b0}pre.source a{color:#777;text-decoration:none}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2rem .4rem;vertical-align:top}blockquote{border-left:4px solid #ccc;margin-left:0;padding-left:1rem}@media (prefers-color-scheme:dark){body{color:#e6e6e6;background:#161616}.banner{background:#2a271d;border-color:#5a5136}pre{background:#222}pre.source span:target{background:#4a4320}}</style>
+</head>
+<body>
+<nav class="top"><a href="index.html">Report</a> · <a href="case/index.html">Records</a> · <a href="case-report.md">Generated report</a> · <a href="export-manifest.json">Manifest</a></nav>
+<h1>What do current CLI and editor interfaces cost on the five frozen multi-package repairs?</h1>
+<p class="basis">Case <a href="case/index.html#case-14y"><code>case-14y</code></a> at snapshot 12, for the <code>internal</code> audience; the export is complete (export-manifest.json lists every file with its digest). Records: <a href="case/index.html">case/index.html</a>. The generated report: <a href="case-report.md">case-report.md</a>.</p>
+<p class="copy">A read-only copy of one case at one verified snapshot, for one audience. It shows only what that audience may see, cannot resume the investigation, and nothing edited here is recorded.</p>
+<section id="report-banner" class="banner">
+<p>Report checked at snapshot 11 (pass). Not reviewed.</p>
+<p>Final report for internal, check passed. Record <a href="case/index.html#rpt-3b7"><code>rpt-3b7</code></a> revision 2, digest <code>sha256:9c0d4236872a54363ce57ed83f94685413c3726505da0dc40c679640a51703ad</code>.</p>
+</section>
+<article id="report">
+<h1>What do current CLI and editor interfaces cost on the five frozen multi-package repairs?</h1>
+<p><strong>Final.</strong> Case <a href="case/index.html#case-14y"><code>case-14y</code></a>, closed 2026-12-21. Answer <a href="case/index.html#concl-wxs"><code>concl-wxs</code></a>, validated by a self-review in the same session (<a href="case/index.html#rev-2qe"><code>rev-2qe</code></a>). Full case: export.</p>
+<h2>Summary</h2>
+<p>All first submissions passed. The CLI used 4,560 visible tokens and the
+editor used 8,851, compared with 2,684 for frozen source (<a href="case/index.html#obs-21h"><code>obs-21h</code></a>).
+Most of the extra tokens came from initial context. Each cell had one
+session, and the source sessions used an older executable.</p>
+<p>Per-task transcripts
+give these token totals, including verification:</p>
+<table>
+<thead><tr><th>Task</th><th>Frozen source</th><th>Current CLI</th><th>Current editor</th></tr></thead>
+<tbody>
+<tr><td>Shape</td><td>790</td><td>895</td><td>1,764</td></tr>
+<tr><td>Contract</td><td>467</td><td>914</td><td>2,253</td></tr>
+<tr><td>Sharing</td><td>419</td><td>792</td><td>1,951</td></tr>
+<tr><td>Numerical</td><td>497</td><td>1,027</td><td>927</td></tr>
+<tr><td>Multi-edit</td><td>511</td><td>932</td><td>1,956</td></tr>
+</tbody>
+</table>
+<p><strong>What to do:</strong> Start repairs with source. Measure warm refresh costs on
+repairs that need repeated view requests.</p>
+<h2>Findings</h2>
+<h3>1. Initial context accounts for most of the increase</h3>
+<p>The editor delivered four full graphs. Six buffers fell back to source.
+The CLI supplied a context page alongside the two source buffers.</p>
+<p><code>performance/authoring/repairs/interface-trials/totals.txt</code> lines 1–3 (<a href="case/index.html#obs-21h"><code>obs-21h</code></a>):</p>
+<pre><code>Frozen source: 5/5 first submissions passed; 2,684 visible tokens (1,784 cold, 900 warm), median 497, range 419–790; 12 actions, no harness errors.
+Current CLI: 5/5 first submissions passed; 4,560 visible tokens (3,866 cold, 694 warm), median 914, range 792–1,027; 11 actions, no harness errors.
+Current editor: 5/5 first submissions passed; 8,851 visible tokens (7,689 cold, 1,162 warm), median 1,951, range 927–2,253; 18 actions, one checked overflow on a public sample.
+</code></pre>
+<h3>2. Verification cost was equal across the three cohorts</h3>
+<p>The private judge ran the same case counts and package checks.</p>
+<p><code>performance/authoring/repairs/interface-trials/totals.txt</code> line 4 (<a href="case/index.html#obs-3b5"><code>obs-3b5</code></a>):</p>
+<pre><code>All three cohorts: 155 judge commands each (149 runs, five package checks and one graph inspection); 120 visible submit tokens each; no resubmissions.
+</code></pre>
+<h2>What else we considered</h2>
+<p>Warm view savings (<a href="case/index.html#hyp-1w3"><code>hyp-1w3</code></a>) were ruled out as an explanation here
+because no participant asked for a warm view (<a href="case/index.html#obs-8q5"><code>obs-8q5</code></a>).</p>
+<h2>Limits</h2>
+<p>The relay failed seven CLI calls before they reached the trial
+(<a href="case/index.html#obs-2en"><code>obs-2en</code></a>). Three participants resumed in the same sessions. Shell
+command and output tokens, including failures, are counted separately.
+One session per cell and a historical source baseline limit inference.
+No warm view was requested. The private judge checks behavior on the
+supplied cases and uses no Lean proof.</p>
+<h2>What would change this</h2>
+<p>A replay mismatch or token-count correction could change these results.
+A concurrent replication with more sessions and more navigation could
+change which surface costs less.</p>
+<hr>
+<p>Terms: Cold means the initial context. Warm means requests and responses
+after that context. A token is a unit of text counted by <code>o200k_base</code>.</p>
+</article>
+</body>
+</html>

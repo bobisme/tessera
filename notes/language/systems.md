@@ -593,10 +593,11 @@ At `join`, a blocked owner channel operation, `yield`, or scope exit, the
 owner dispatches one runnable child of that scope. The virtual scheduler
 chooses among the sorted child spawn paths. A child returns control after a
 direct modeled operation or yield, on completion or blockage, or after 64
-direct instructions. Nested scalar control regions run within their
-instruction and remain subject to world fuel. Blocking child channel
-operations require a direct child statement; nested task scopes drive their
-own children.
+direct instructions. A nested helper or ordered callback can park at a
+timer, yield or blocked channel operation. The task saves its continuation
+and the live slots needed to finish it. Scope owners drive their own
+children; scoped file callbacks and stream pulls do not park their
+callback stacks. All scalar regions remain subject to world fuel.
 
 Use `World::task_choices()` to capture dispatches and `World::new_replay`
 to replay them against a fresh environment. Choice records include the
@@ -611,13 +612,12 @@ on first dispatch.
 
 Select `ProviderVersion::VirtualMonotonicV1` (`virtual-monotonic/1`) and
 grant monotonic reads and timers separately to use `std.time` with
-`std.task`. A direct child sleep parks that child. The scope admits due
+`std.task`. A child sleep in a resumable region parks that child. The scope admits due
 timers before dispatch and jumps to the next pending tick only when it
 cannot dispatch a child. A timed join or receive caps that idle jump at
 its deadline; readiness observed at the same tick wins and records `tied`.
 Cancellation removes the loser's pending timer. The monotonic domain is
-independent of wall corrections. A nested blocking child sleep requires
-a direct statement, as for a blocking channel operation.
+independent of wall corrections.
 
 Exact scalar replay artifacts refuse task scopes. Dispatch replay in
 `World` and the causal Rust scheduler transcript below use their own

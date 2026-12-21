@@ -1,0 +1,2 @@
+main(rows, weights) : Matrix Real r 2 × Matrix Real 3 1 → Matrix Real r 1
+  ← rows @ weights

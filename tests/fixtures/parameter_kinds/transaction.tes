@@ -1,0 +1,11 @@
+pub type Open ← Open()
+pub type Committed ← Committed()
+pub opaque type Transaction[state] ← Ticket(Int)
+
+pub begin(id) : Int → Transaction[Open] ← Ticket(id)
+
+pub commit(tx) : Transaction[Open] → Transaction[Committed] ← match tx
+  Ticket(id) → Ticket(id)
+
+pub committedId(tx) : Transaction[Committed] → Int ← match tx
+  Ticket(id) → id

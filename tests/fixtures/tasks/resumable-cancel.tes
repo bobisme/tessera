@@ -1,0 +1,21 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+park() ← clock.sleep(clock.nanoseconds(50))
+
+readLater(file) ←
+  _ ← park()
+  _ ← print("cancelled child continued")
+  task.readFile(file, 1)
+
+worker(unit) ←
+  file ← task.openFile("input")?
+  if true then readLater(file) else task.readFile(file, 0)
+
+run(unit) ←
+  start ← clock.monotonicNow()
+  child ← task.spawn(worker, ["fs.readFile","time.timer","io.stdout"])
+  task.joinUntil(child, clock.after(start, clock.nanoseconds(5)))
+
+main() : () → ⟨value: Option (Result Bytes IOError) ∥ timedOut: Bool ∥ tied: Bool⟩ ← task.scope(run)

@@ -1291,6 +1291,7 @@ pub(crate) struct Plan {
     has_secret_data: bool,
     signature: Option<SourceSpan>,
     ordering: Option<order::Ordering>,
+    continuations: tasks::Lowering,
     folds: folding::Folds,
     lints: Vec<String>,
 }
@@ -1321,6 +1322,16 @@ struct Evaluation<'inputs, 'provider, 'grants> {
 }
 
 impl Evaluation<'_, '_, '_> {
+    fn allows_folding<const RECORD: bool>(&self) -> bool {
+        !RECORD
+            && !self.reference
+            && self.output.is_none()
+            && self
+                .provider
+                .as_ref()
+                .is_none_or(|provider| !provider.requires_source_steps())
+    }
+
     fn parallel<const RECORD: bool>(&self) -> bool {
         !RECORD
             && !self.reference
@@ -2170,6 +2181,7 @@ impl Plan {
             .chain(&output_kinds)
             .any(Kind::is_secret);
         let mut plan = Self {
+            continuations: tasks::Lowering::new(&steps),
             inputs,
             extent_signature,
             slots,
@@ -2493,41 +2505,16 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<(), Exit> {
-        self.evaluate_steps_from::<RECORD>(range, None, false, run, record)
-    }
-
-    fn evaluate_steps_from<const RECORD: bool>(
-        &self,
-        range: Range<usize>,
-        mut checkpoint: Option<&mut usize>,
-        virtual_turn: bool,
-        run: &mut Evaluation<'_, '_, '_>,
-        record: &mut impl FnMut(ScalarEvent),
-    ) -> Result<(), Exit> {
-        const TASK_QUANTUM: usize = 64;
         let order = self
             .ordering
             .as_ref()
-            .filter(|order| !virtual_turn && !run.reference && order.contains(&range));
-        let allow_folding = !virtual_turn
-            && !RECORD
-            && !run.reference
-            && run.output.is_none()
-            && run
-                .provider
-                .as_ref()
-                .is_none_or(|provider| !provider.requires_source_steps());
+            .filter(|order| !run.reference && order.contains(&range));
+        let allow_folding = run.allows_folding::<RECORD>();
         let reference = order.is_none().then(|| self.block_steps(range.clone()));
         let planned = order
             .into_iter()
             .flat_map(|order| order.steps(range.clone()));
-        let start = checkpoint.as_deref().copied().unwrap_or(range.start);
-        let mut statements = planned
-            .chain(reference.into_iter().flatten())
-            .skip_while(|&i| i < start)
-            .enumerate()
-            .peekable();
-        while let Some((count, i)) = statements.next() {
+        for i in planned.chain(reference.into_iter().flatten()) {
             run.tasks.check_cancelled()?;
             // Observers and the fuel meter visit the selected block that a
             // folded control would otherwise elide.
@@ -2538,34 +2525,10 @@ impl Plan {
             if RECORD {
                 record(ScalarEvent::Expression(i, Progress::Enter(None)));
             }
-            let previous =
-                std::mem::replace(&mut run.task_checkpoint, checkpoint.as_ref().map(|_| i));
+            let previous = run.task_checkpoint.take();
             let result = self.evaluate_step::<RECORD>(i, run, record);
             run.task_checkpoint = previous;
-            if let Some(checkpoint) = checkpoint.as_deref_mut() {
-                *checkpoint = i;
-            }
-            if RECORD {
-                record(ScalarEvent::Expression(
-                    i,
-                    Progress::Finished(result.as_ref().err().and_then(Exit::failure_class)),
-                ));
-            }
-            let scalar = result?;
-            if RECORD && let Scalar::Bool(value) = scalar {
-                record(ScalarEvent::Boolean(i, value));
-            }
-            if let Some(output) = &mut run.output {
-                writeln!(output, "%{} : {} = {scalar}", i + 1, self.slots[i + 1]).unwrap();
-            }
-            run.values[i + 1] = scalar;
-            if virtual_turn
-                && statements.peek().is_some()
-                && (count + 1 == TASK_QUANTUM || self.steps[i].op.effect().is_some())
-            {
-                **checkpoint.as_mut().expect("resumable child") = i + 1;
-                return Err(Exit::Paused);
-            }
+            self.finish_step::<RECORD>(i, result, run, record)?;
         }
         Ok(())
     }
@@ -2576,6 +2539,11 @@ impl Plan {
         run: &mut Evaluation<'_, '_, '_>,
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
+        self.begin_step(i, run)?;
+        self.evaluate_step_body::<RECORD>(i, run, record)
+    }
+
+    fn begin_step(&self, i: usize, run: &mut Evaluation<'_, '_, '_>) -> Result<(), Exit> {
         let step = &self.steps[i];
         if run.worker
             && let Some(effect) = step.op.effect()
@@ -2594,6 +2562,40 @@ impl Plan {
                 failure
             })?;
         }
+        Ok(())
+    }
+
+    fn finish_step<const RECORD: bool>(
+        &self,
+        i: usize,
+        result: Result<Scalar, Exit>,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<(), Exit> {
+        if RECORD {
+            record(ScalarEvent::Expression(
+                i,
+                Progress::Finished(result.as_ref().err().and_then(Exit::failure_class)),
+            ));
+        }
+        let scalar = result?;
+        if RECORD && let Scalar::Bool(value) = scalar {
+            record(ScalarEvent::Boolean(i, value));
+        }
+        if let Some(output) = &mut run.output {
+            writeln!(output, "%{} : {} = {scalar}", i + 1, self.slots[i + 1]).unwrap();
+        }
+        run.values[i + 1] = scalar;
+        Ok(())
+    }
+
+    fn evaluate_step_body<const RECORD: bool>(
+        &self,
+        i: usize,
+        run: &mut Evaluation<'_, '_, '_>,
+        record: &mut impl FnMut(ScalarEvent),
+    ) -> Result<Scalar, Exit> {
+        let step = &self.steps[i];
         let values = &run.values;
         match &step.op {
             ScalarOp::Argument(index) => Ok(run.inputs[*index].clone()),

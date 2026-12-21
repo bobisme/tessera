@@ -90,8 +90,12 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
 
 /// These toolchain combinators are specialized and checked at each call.
 /// Explicit signatures cannot yet describe a higher-order parameter.
-pub(super) fn inferred_segmented_callback(file: &Path, name: &str) -> bool {
-    file == root().join("segmented.tes") && matches!(name, "mapValues" | "reduce" | "scanAfter")
+pub(super) fn inferred_scalar_callback(file: &Path, name: &str) -> bool {
+    match file.strip_prefix(root()).ok().and_then(Path::to_str) {
+        Some("segmented.tes") => matches!(name, "mapValues" | "reduce" | "scanAfter"),
+        Some("machine.tes") => matches!(name, "scanMachineBatch" | "scanMachineEdits"),
+        _ => false,
+    }
 }
 
 /// Only toolchain-owned declarations can introduce these intrinsics.

@@ -1,0 +1,14 @@
+list_ok (exit 0): ⟨result: Ok([17, 39])⟩
+dense_ok (exit 0): ⟨result: [[17], [39]]⟩
+list_bad (exit 1): entry returned Err("shape columns do not match weight length")
+dense_bad (exit 1): shape-dense-mismatch.tes:line 2: matmul requires equal batch and inner dimensions: ["r", "2"] @ ["3", "1"]
+join_ok (exit 0): ⟨result: [(1, "one", true), (1, "one", false)]⟩
+join_primitive_bad (exit 1): join.tes:line 6: join expects the same key type, got Int and String
+join_wrong_field (exit 0): ⟨result: [(2, "two", true)]⟩
+join_structural_ok (exit 0): ⟨result: [(⟨order: 1⟩, "one", true)]⟩
+join_structural_bad (exit 1): join.tes:line 6: join expects the same key type, got ⟨order: Int⟩ and ⟨receipt: Int⟩
+protocol_value_ok (exit 0): ⟨result: Ok(7)⟩
+protocol_typed_ok (exit 0): ⟨result: 7⟩
+protocol_value_bad (exit 1): entry returned Err("transaction already committed")
+protocol_typed_bad (exit 1): protocol-state-mismatch.tes:line 3: expected Transaction[Open@transaction.tes]@transaction.tes, got Transaction[Committed@transaction.tes]@transaction.tes
+protocol_reuse (exit 0): ⟨result: (7, 7)⟩

@@ -541,6 +541,12 @@ same revision. To reopen a `cause`, pass its `id` as `--failure ID` in place
 of the symbol or `--at` query. IDs refer to static causes from this command;
 they do not open runtime incidents or read trace payloads.
 
+On the [five measured package repairs](performance/authoring/repairs/interface-trials/README.md),
+adding a cold context page to the two source buffers increased median visible
+tokens from 497 in the frozen source arm to 914 in the current CLI arm. Both
+arms passed all five tasks on the first submission. Start with source and
+query context when you need compiler facts about a definition or failure.
+
 ### Discover a contract
 
 ```sh
@@ -759,7 +765,10 @@ The versioned reports identify the selected definition, edition, package
 version and resolved snapshot. Source clauses have module and one-based line
 locations. Possible effects and runtime conditions are static information;
 the manifest's adequacy counts and witnesses record what the bounded scalar
-probe actually observed. `weak` supplies counterexamples to candidate-uniqueness
+probe actually observed. Both queries set `specification_authority` to
+`not_checked`; [source review](#review-and-publish-a-source-patch) verifies
+the policy and signers used for promotion.
+`weak` supplies counterexamples to candidate-uniqueness
 and account binding. `strong` reports `no_findings_in_bounds`, and
 `beyondSamples` reports bounded absence of an admitted input. Neither absence
 is a proof. Finite conflicts, concrete witnesses and static authority gaps
@@ -1653,22 +1662,92 @@ collect coverage or run the separate spec or documentation suites.
 From a Git repository, create a dedicated publication ref from the commit
 you want to review. Use a unified diff with `a/` and `b/` paths relative to
 the repository root. Omit `--package` for a package at the repository root.
+Inspection works without an installed policy. Publication requires a
+policy and two detached Ed25519 signatures.
 
 ```sh
 git update-ref refs/tessera/review/repair HEAD
-tessera review change.diff --ref refs/tessera/review/repair --package app --simulate
-tessera review change.diff --ref refs/tessera/review/repair --package app --simulate --approve ID
-git show refs/tessera/review/repair
+tessera review change.diff --ref refs/tessera/review/repair --package app --simulate > review.json
 ```
 
-Read the review command's `tessera.source-review` JSON and use its `approval`
-value only after accepting the change and evidence. The review stages the
-entire patch in a temporary Git index and resolves the before and after
-trees separately. The report includes the changed paths and candidate tree,
+Review stages the entire patch in a temporary Git index and resolves the
+before and after trees separately. The `tessera.source-review` report includes
+the changed paths and candidate tree,
 the [semantic diff](#compare-package-behavior), CI evidence, and simulation
-results with exact trial coordinates. A missing or failing gate yields no
-approval. Native test failures include the test runner's counterexample
-when available; failed simulation trials include their execution evidence.
+results with exact trial coordinates. Native test failures include the test
+runner's counterexample when available; failed simulation trials include
+their execution evidence.
+
+#### Install the promotion policy
+
+Run the publishing command in an operator-controlled Git repository with
+trusted Tessera, Git, and Lean binaries and environment. Restrict direct
+writes to the Git directory (including refs, config and objects) to the
+operator or publishing service account. Authors submit the patch and
+signature files as data. Running against an author's writable clone does
+not enforce a publishing boundary.
+
+The operator pins a direct commit at `refs/tessera/policy/repair`, paired
+with `refs/tessera/review/repair`. The policy commit has two root blobs:
+`policy.json` and `policy.sig`. The JSON has these fields:
+
+```json
+{
+  "schema": "tessera.review-policy.v1",
+  "reference": "refs/tessera/review/repair",
+  "package": "app",
+  "specification": "FULL_COMMIT_OID",
+  "owner": "OWNER_RAW_PUBLIC_KEY_HEX",
+  "author": "AUTHOR_RAW_PUBLIC_KEY_HEX",
+  "approver": "APPROVER_RAW_PUBLIC_KEY_HEX"
+}
+```
+
+Use `"."` for the root package. `specification` refers to the owner's chosen
+baseline Git commit. Each key is 32 bytes written as 64 hex digits. The
+operator verifies enrollment and assigns the keys to separate custodians.
+The owner signs the exact JSON bytes; `policy.sig` is the raw 64-byte
+signature. For Ed25519 PEM keys, one way to sign and install the policy is:
+
+```sh
+# Specification owner, in their own signing environment
+openssl pkeyutl -sign -rawin -inkey owner.pem -in policy.json -out policy.sig
+
+# Repository operator, after verifying enrollment and policy
+baseline=$(jq -r '.specification' policy.json)
+policy_blob=$(git hash-object -w policy.json)
+signature_blob=$(git hash-object -w policy.sig)
+tree=$(printf '100644 blob %s\tpolicy.json\n100644 blob %s\tpolicy.sig\n' "$policy_blob" "$signature_blob" | git mktree)
+policy=$(git commit-tree "$tree" -p "$baseline" -m 'Install review policy')
+git update-ref refs/tessera/policy/repair "$policy"
+```
+
+#### Attest and publish
+
+After installing the policy, run the inspection again. A passing report
+with publishable evidence includes `assurance.signing.author` and
+`assurance.signing.approval`. Each signer signs the exact bytes of their
+own field without a trailing newline. For example, in each signer's own
+environment:
+
+```sh
+# Author
+jq -j '.assurance.signing.author' review.json > author.txt
+openssl pkeyutl -sign -rawin -inkey author.pem -in author.txt -out author.sig
+
+# Approver, after verifying the author attestation and reviewing the evidence
+jq -j '.assurance.signing.approval' review.json > approval.txt
+openssl pkeyutl -sign -rawin -inkey approver.pem -in approval.txt -out approval.sig
+```
+
+An operator can supply `--attest author.sig` alone to regenerate the report
+and verify authorship before sending it to the approver. To publish:
+
+```sh
+tessera review change.diff --ref refs/tessera/review/repair --package app --simulate \
+  --attest author.sig --approve approval.sig
+git show refs/tessera/review/repair
+```
 
 The gate runs the selected package's complete native unit, table and property
 suite, checks the eligible Lean 4.36.0 claims of its CI entry, and explores
@@ -1676,21 +1755,31 @@ every simulation declared in that package's production sources, using the
 declaring module's typed scalar `main`. `--simulate` authorizes virtual
 providers only. Each scenario runs its first two seeds,
 up to two declared fault masks and up to two schedules. By default the proof
-policy is `--prove` behavior. Pass `--require-proof REPORT` to require all
-current receipts from a trusted CI report or `--reuse-proof REPORT` to reuse
-compatible receipts and check remaining claims. Neither option skips tests
-or simulation.
+policy checks proofs locally. For inspection, `--require-proof REPORT` requires
+all current receipts from a CI report and `--reuse-proof REPORT` reuses
+compatible receipts and checks remaining claims. These flags still run tests
+and simulation. Publication requires local checking because caller-supplied
+reports are outside the operator's trust boundary.
 
-The approval binds the repository, publication ref, base commit, patch,
-candidate tree, package snapshots, Tessera build and proof policy/tool
-identity, including the bytes of any supplied proof report. Approval
-re-stages and rechecks the candidate. Git compares the ref with the reviewed
-base when publishing one commit, so a concurrent ref update cannot publish a
-partial patch or approve against an updated dependency. A dependency update
-on the publication ref requires a new review even if the patch still applies.
+Both signatures bind the repository, publication ref, base commit, patch,
+candidate tree, package snapshots, Tessera build, policy commit and proof
+checker identity. Publication restages and rechecks the candidate. Git locks
+and compares both refs in one transaction. Attestations are valid only for
+the exact reviewed inputs; restoring those inputs can make old signatures
+valid again. Use a new policy commit to revoke earlier attestations.
+The published commit records the review ID and policy commit in its message.
 Working tree files, the caller's index and checked-out branch are never used
 as evidence or modified. A late publication conflict may leave Git objects
 that no ref points to.
+
+The gate compares existing source specifications from both the policy
+baseline and current base against the candidate. It rejects changes to their
+clauses, declared signatures, protected exports, and resolved contract and
+type helpers (including transitive dependencies). This conservative
+comparison can reject equivalent rewrites. Specification changes require
+a separate operator-controlled transition. `assurance manifest` and
+`assurance assumptions` inventory declared clauses; the review report
+records the policy commit, baseline, keys and verification results.
 
 This command accepts regular `.tes` source edits in one selected package.
 Its local path dependencies must be committed in the same Git tree. Manifest,
@@ -1795,6 +1884,41 @@ tessera type "$variants/private_constructor.tes" # rejected: constructor is priv
 
 See [parameterized opaque variants](TYPES.md#parameterized-opaque-variants)
 for constructor inference, validation, and state typing.
+
+### Choose encodings for shapes, join keys, and protocol states
+
+Use a shared symbolic extent for a fixed-rank contraction. In
+`Matrix Real r k × Matrix Real k 1 → Matrix Real r 1`, both inner axes
+must agree. An ordinary `Seq Int` shape descriptor is useful when sizes
+are data; validate its rank, row count, row widths and weight length
+before doing the arithmetic.
+
+For joins, project keys explicitly. Two `Int` keys can type check even
+when one is a receipt ID and the other is an order ID. Carry the domain
+in the key type, for example `⟨order: Int⟩` and `⟨receipt: Int⟩`, so the
+join can reject the wrong field. The example specializes a helper against
+concrete records; it does not infer a table schema or a key relationship.
+
+When the state is known at a call site, use an opaque `Transaction[state]`
+with phantom `Open` and `Committed` types. When the state arrives as data,
+match a value variant and return a checked error for an invalid transition.
+The phantom argument checks the state of the value passed to `commit`.
+It does not consume the original `Open` value.
+
+```sh
+kinds=tests/fixtures/parameter_kinds
+printf '1 2 3 4 5 6\n' | tessera run "$kinds/shape-dense.tes" --dims r=2,k=2
+printf '%s\n' '[[2,2],[[1,2],[3,4]],[5,6]]' | tessera run "$kinds/shape-list.tes"
+tessera type "$kinds/shape-dense-mismatch.tes"          # conflicting inner extents
+printf '%s\n' '[[{"id":{"order":1},"label":"one"}],[{"orderId":{"order":1},"paid":true,"receiptId":{"receipt":2}}]]' |
+  tessera run "$kinds/join-structural-key.tes"
+tessera type "$kinds/join-structural-key-mismatch.tes"   # incompatible key labels
+printf '7\n' | tessera run "$kinds/protocol-typed.tes"
+tessera type "$kinds/protocol-state-mismatch.tes"       # expected Open, got Committed
+```
+
+See the [target matrix](notes/language/capability-matrix.md#shape-join-and-protocol-encodings)
+and the [evaluation](notes/investigations/bn-v0u5/report.md).
 
 ### Update a field across record shapes
 
@@ -2355,6 +2479,40 @@ report unresolved termination. The proof is about evaluation in the scalar
 interpreter; it gives no wall-clock bound or guarantee against host
 cancellation or other external limits.
 
+#### Batch machines and reuse history prefixes
+
+`scanMachineBatch(step, initials, histories)` takes event histories packed
+with `std.segmented.fromNested` or validated with `std.segmented.fromFlat`.
+Supply one initial state per segment, including empty segments. The result
+is `Ok` with packed snapshots at the same offsets as the events, or
+`Err(⟨expected, actual⟩)` with the segment count and initial-state count.
+
+`scanMachineEdits(step, initial, original, edits)` runs the original once.
+Each edit is `(keep, replacement)`: retain the first `keep` original events
+and replace everything after them with `replacement`. Every edit branches
+from the original. The first output segment is the original scan, followed by
+one segment per edit. A branch reuses the retained snapshots, including their
+commands and rejections. It starts the replacement at the state after the
+last retained event, or at `initial` when `keep` is zero. Use an empty
+replacement to truncate the history. A `keep` outside `0..length(original)`
+returns `Err(⟨index, keep, originalLength⟩)` for the first bad edit. Both
+helpers check their input metadata before running any transitions.
+
+Both helpers require a pure transition. Independent batch segments and edit
+branches can run in parallel on the CPU interpreter. Each history still
+scans events in order, and a checked execution failure is reported from the
+earliest failing segment and event. For edits, the original must complete
+successfully before any branch runs. A typed transition rejection remains
+part of the snapshots. Command lists remain data, including commands in
+reused snapshots. Prefix reuse lasts within one call; packed outputs still
+materialize every snapshot. Parallel prefix composition *within* a history
+would require checked associative summaries that preserve states, commands,
+and the first failure; the library uses ordered scans there.
+
+```sh
+tessera run examples/machine-batch.tes
+```
+
 #### Generate, shrink and replay histories with `std.test`
 
 `generateHistory(draw, root, count)` draws one event from each of `count`
@@ -2547,6 +2705,65 @@ With `stepFixed`, `safeState` proves both obligations, while `noDuplicate`
 still admits unreachable `Shipping(true)` as a preservation counterexample.
 These checks concern the pure transition and supplied observations; command
 intents do not establish external outcomes or eventual delivery.
+
+#### Check a temporal trigger and publish history evidence
+
+For a proposed “whenever `trigger` holds, eventually `goal` holds” claim,
+select two pure local `State → Bool` predicates:
+
+```sh
+tessera machine check tests/fixtures/machine/temporal-adequacy.tes \
+  --trigger waiting --goal delivered --max-depth 2 --max-steps 30 \
+  --fairness "An enabled reply is eventually selected" \
+  --availability "The provider eventually replies" \
+  --retry "The host retries transient loss"
+tessera machine check tests/fixtures/machine/temporal-adequacy.tes \
+  --trigger waitingAfterRetry --goal delivered --max-depth 2 --max-steps 30
+tessera machine check tests/fixtures/machine/temporal-adequacy.tes \
+  --trigger waiting --goal delivered --max-depth 2 --max-steps 30 --events sampleRequests
+```
+
+The first check replays `Request()` to reach `Waiting(false)`, then
+`Reply()` to reach `Delivered()`. It demonstrates one possible response to
+the first shortest trigger witness. It does not establish eventual response
+on all histories, including those that take `GiveUp()`. The goal may also
+hold at the trigger itself, giving an empty response witness.
+
+The second check finds `unreachable_trigger` only after closing the reachable
+space over a complete alphabet: `Waiting(true)` never occurs even though the
+`Waiting` constructor is reachable. It also reports `missing_fairness`.
+Selecting `stranded` as the trigger instead demonstrates a reachable trigger
+with no possible response. In the third check the sampled inputs suffice to
+exercise `waiting`, but absence of `delivered` is inconclusive.
+
+The trigger and response searches each have the same independent depth and
+transition-call limits and use the `machine check` alphabet rules above.
+Witness replay does not consume search calls. A call or depth limit, an
+incomplete alphabet, or a checked execution failure leaves a negative result
+`bounded_unknown`. Fairness, availability and retry declarations are optional
+caller-supplied text. An empty declaration is rejected. The checker flags
+missing fairness; it records availability and retry as unspecified when
+omitted. It neither verifies those declarations nor applies them to the event
+search. `eventuality` remains `unverified`.
+
+Use `assurance manifest PATH --machine check` with the same check options to
+publish the result, or use `--machine monitor` with the original monitor
+options for runtime history evidence:
+
+```sh
+tessera assurance manifest tests/fixtures/machine/duplicate-shipment.tes \
+  --machine monitor --monitor atMostOneDispatch --history monitorEvents --max-steps 8
+tessera assurance assumptions tests/fixtures/machine/temporal-adequacy.tes \
+  --machine check --trigger waitingAfterRetry --goal delivered --max-depth 2 --max-steps 30
+```
+
+The JSON binds evidence to the resolved source and package snapshot, selected
+machine definitions, query, declared assumptions, checked limits and Tessera
+version. `context_id` identifies those inputs; it is not a signed receipt.
+Manifest evidence includes the concrete witness and source sites.
+The assumptions view reports the same context and outstanding obligations
+without including the witness. Re-run the query after a source or query
+change. Neither command contacts an external provider.
 
 ## Run pure callbacks in parallel
 
@@ -3318,10 +3535,41 @@ stops the world; earlier effects stay committed.
 The Rust harness supplies arguments, environment, wall time and virtual
 timers through the world API. These are separate from entry arguments.
 Calling `advance_to_next_timer` jumps time and returns the due
-timers in stable order. `World` does not model the clock effects in
-`std.time`: preflight rejects them even in branches that would not run.
+timers in stable order. Select `ProviderVersion::VirtualMonotonicV1` for
+`std.time` clock effects and grant the required clock or timer rights.
+Preflight rejects missing models even in branches that would not run.
 See [deterministic simulation](notes/language/systems.md#deterministic-simulation)
 for the execution model.
+
+### Inspect resumable task calls
+
+In a spawned scalar task, ordinary calls through nested helpers, selected
+branches, `Result` boundaries, origin scopes, and ordered `map`, `tryFold`,
+`loopFuel`, `loopDecreasing`, and segmented callbacks can suspend. A simulated
+`sleep` or `yield` resumes after the operation; a
+blocked channel send or receive retries that operation after readiness.
+Completed arguments, earlier effects and completed iterations are not
+replayed. Ordered callbacks still visit items in input order and stop on
+the first checked failure. Segments reset the seed at each boundary;
+origin scopes retain their witnesses across resume and still reject
+callbacks that schedule tasks.
+
+Set `inspect` to `true` in `World::run` to see each parked task frame beside
+the scalar steps. A `task frame` line identifies the resume operation and
+lists the live slot numbers and types. The slot numbers are local to that
+lowered plan. A suspended loop also carries its progress and any partial
+result. Cancelling a child discards its continuation, removes its timer or
+channel wait and runs the task's existing resource cleanup.
+
+Run `cargo test --locked --offline --test resumable_frames` for
+[examples](tests/fixtures/tasks) of nested sleep and receive, an ordered
+map compared with a direct sequential run, cancellation with an owned
+file, and arithmetic failure after resume.
+
+Scope owners still drive their children directly. Scoped file callbacks and
+latent stream pulls do not park their callback stacks. Live providers keep
+their synchronous sleep behavior. Frames are in-memory interpreter state;
+these slot numbers and resume positions are not a checkpoint format.
 
 ### Run native simulation scenarios
 
@@ -3846,6 +4094,9 @@ To compare source and derived views on unfamiliar packages, run the
 It uses the real editor views for supported library buffers and reports
 source fallback for imports and F32. Edits and package verification use
 the same interface in every arm.
+In the [CLI and editor follow-up](performance/authoring/repairs/interface-trials/README.md),
+the editor arm used `tessera/viewDelta`; six of ten initial buffers fell
+back to source, and no participant requested a warm refresh.
 
 ## Record an integer run
 

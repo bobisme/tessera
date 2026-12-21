@@ -1,0 +1,36 @@
+type State ← Ready() | Waiting(Bool) | Delivered() | Stranded()
+type Event ← Request() | Reply() | GiveUp()
+type Command ← Send()
+type Rejection ← UnexpectedEvent()
+type Change ← ⟨state: State ∥ commands: Seq Command⟩
+type Decision ← Result (Option Change) Rejection
+
+initial() : () → State ← Ready()
+
+terminal(state) : State → Bool ← state = Delivered() ∨ state = Stranded()
+
+step(state, event) : State × Event → Decision ←
+  match (state, event)
+    (Ready, Request) → accept(Waiting(false), [Send()])
+    (Waiting(false), Reply) → accept(Delivered(), [])
+    (Waiting(false), GiveUp) → accept(Stranded(), [])
+    _ → Err(UnexpectedEvent())
+
+accept(state, commands) : State × Seq Command → Decision ←
+  Ok(Some(⟨state: state ∥ commands: commands⟩))
+
+waiting(state) : State → Bool ← state = Waiting(false)
+
+# The constructor is reachable, but this particular trigger is not.
+waitingAfterRetry(state) : State → Bool ← state = Waiting(true)
+
+stranded(state) : State → Bool ← state = Stranded()
+
+delivered(state) : State → Bool ← state = Delivered()
+
+sampleRequests() : () → Seq Event ← [Request()]
+
+checkedTrigger(state) : State → Bool ←
+  offset ← if waiting(state) then 1 else 0
+  flags ← [false]
+  flags[offset]

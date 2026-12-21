@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>performance/authoring/repairs/interface-trials/README.md (original, art-69o)</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}nav.top{font-size:.9rem;border-bottom:1px solid #ccc;padding-bottom:.5rem}section{border-top:1px solid #ddd;margin-top:2rem}.banner{background:#f4f1e8;border:1px solid #d8cfb0;padding:.5rem 1rem}.caveat{font-weight:bold}pre{overflow-x:auto;background:#f6f6f6;padding:.5rem}pre.source span:target{background:#fff3b0}pre.source a{color:#777;text-decoration:none}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2rem .4rem;vertical-align:top}blockquote{border-left:4px solid #ccc;margin-left:0;padding-left:1rem}@media (prefers-color-scheme:dark){body{color:#e6e6e6;background:#161616}.banner{background:#2a271d;border-color:#5a5136}pre{background:#222}pre.source span:target{background:#4a4320}}</style>
+</head>
+<body>
+<nav class="top"><a href="../index.html">Report</a> · <a href="../case/index.html">Records</a> · <a href="../case-report.md">Generated report</a> · <a href="../export-manifest.json">Manifest</a></nav>
+<h1>performance/authoring/repairs/interface-trials/README.md (original)</h1>
+<p>The retained bytes of artifact <a href="../case/index.html#art-69o"><code>art-69o</code></a> as text: 5525 bytes, 88 lines, digest <code>sha256:3f5bb0274a440552c7a0b6910bfe94d1854ac9fb2fcab83da2667cb8ed3e1548</code>. Each line has an anchor: <code>#L12</code> is line 12.</p>
+<pre class="source">
+<span id="L1"><a href="#L1">    1</a> # CLI and editor trials on the five frozen package repairs</span>
+<span id="L2"><a href="#L2">    2</a> </span>
+<span id="L3"><a href="#L3">    3</a> All ten current sessions passed the first submission. The frozen source</span>
+<span id="L4"><a href="#L4">    4</a> sessions also passed all five. CLI supplied both saved source buffers plus a</span>
+<span id="L5"><a href="#L5">    5</a> `tessera context report main --budget 1200` page. The editor arm asked the</span>
+<span id="L6"><a href="#L6">    6</a> real LSP `tessera/viewDelta` endpoint for graph views and showed source with</span>
+<span id="L7"><a href="#L7">    7</a> the endpoint error when a view was unavailable. Both used the frozen judge</span>
+<span id="L8"><a href="#L8">    8</a> and the same source-edit interface as the pilot.</span>
+<span id="L9"><a href="#L9">    9</a> </span>
+<span id="L10"><a href="#L10">   10</a> Each cell lists **cold + warm = total visible tokens** and links to a log.</span>
+<span id="L11"><a href="#L11">   11</a> </span>
+<span id="L12"><a href="#L12">   12</a> | Task | Frozen source | Current CLI | Current editor |</span>
+<span id="L13"><a href="#L13">   13</a> |---|---|---|---|</span>
+<span id="L14"><a href="#L14">   14</a> | Shape | [346 + 444 = 790](../pilot/shape-source.jsonl) | [792 + 103 = 895](shape-cli.jsonl) | [1,617 + 147 = 1,764](shape-editor.jsonl) |</span>
+<span id="L15"><a href="#L15">   15</a> | Contract | [376 + 91 = 467](../pilot/contract-source.jsonl) | [823 + 91 = 914](contract-cli.jsonl) | [2,064 + 189 = 2,253](contract-editor.jsonl) |</span>
+<span id="L16"><a href="#L16">   16</a> | Sharing | [329 + 90 = 419](../pilot/sharing-source.jsonl) | [702 + 90 = 792](sharing-cli.jsonl) | [1,792 + 159 = 1,951](sharing-editor.jsonl) |</span>
+<span id="L17"><a href="#L17">   17</a> | Numerical | [367 + 130 = 497](../pilot/numerical-source.jsonl) | [762 + 265 = 1,027](numerical-cli.jsonl) | [461 + 466 = 927](numerical-editor.jsonl) |</span>
+<span id="L18"><a href="#L18">   18</a> | Multi-edit | [366 + 145 = 511](../pilot/multi-source.jsonl) | [787 + 145 = 932](multi-cli.jsonl) | [1,755 + 201 = 1,956](multi-editor.jsonl) |</span>
+<span id="L19"><a href="#L19">   19</a> | **Total** | **2,684** | **4,560** | **8,851** |</span>
+<span id="L20"><a href="#L20">   20</a> </span>
+<span id="L21"><a href="#L21">   21</a> The CLI arm used 1.70× the frozen source tokens; the editor arm used 3.30×.</span>
+<span id="L22"><a href="#L22">   22</a> The editor was cheaper than CLI on the numerical task, where both editor</span>
+<span id="L23"><a href="#L23">   23</a> buffers fell back to source. On the other four tasks each editor participant</span>
+<span id="L24"><a href="#L24">   24</a> read the library source after receiving a full graph. The application fell</span>
+<span id="L25"><a href="#L25">   25</a> back in all five tasks. No participant asked to refresh a view, so these</span>
+<span id="L26"><a href="#L26">   26</a> runs give no estimate of warm delta savings. The numerical editor session</span>
+<span id="L27"><a href="#L27">   27</a> observed the intended checked overflow on a public example; it then passed</span>
+<span id="L28"><a href="#L28">   28</a> the private judge on its first submission. The CLI sessions had no harness</span>
+<span id="L29"><a href="#L29">   29</a> request errors.</span>
+<span id="L30"><a href="#L30">   30</a> </span>
+<span id="L31"><a href="#L31">   31</a> Each submission cost 24 visible tokens in all three cohorts. Private</span>
+<span id="L32"><a href="#L32">   32</a> verification cost 25/25/26/30/49 backend commands-by-task (149 case runs,</span>
+<span id="L33"><a href="#L33">   33</a> five checks, one extra graph inspection per cohort). Public checks and</span>
+<span id="L34"><a href="#L34">   34</a> samples are counted separately in the log footers. No resubmissions or</span>
+<span id="L35"><a href="#L35">   35</a> post-submission repairs were needed. No elapsed-time or proof cost is</span>
+<span id="L36"><a href="#L36">   36</a> inferred from backend command counts.</span>
+<span id="L37"><a href="#L37">   37</a> </span>
+<span id="L38"><a href="#L38">   38</a> ## Provenance and replay</span>
+<span id="L39"><a href="#L39">   39</a> </span>
+<span id="L40"><a href="#L40">   40</a> - Ten fresh OpenCode subagents, one `openai/gpt-6.2-sol` session per cell.</span>
+<span id="L41"><a href="#L41">   41</a>   [Runner records](runner.jsonl) include session IDs, model selection,</span>
+<span id="L42"><a href="#L42">   42</a>   actual shell inputs and outputs, and the provider usage recorded by OpenCode.</span>
+<span id="L43"><a href="#L43">   43</a>   The fixed prompt was the [pilot prompt](../pilot/README.md#provenance),</span>
+<span id="L44"><a href="#L44">   44</a>   with the command changed to `sh /home/bob/src/tessera/.maw/workspaces/bn-1k2m/target/interface-relays/CELL`.</span>
+<span id="L45"><a href="#L45">   45</a>   Restriction to the relay was by instruction. All recorded tool calls used</span>
+<span id="L46"><a href="#L46">   46</a>   the assigned relay.</span>
+<span id="L47"><a href="#L47">   47</a> - Current executable: Linux CPU debug build from `f4b37483`, SHA-256</span>
+<span id="L48"><a href="#L48">   48</a>   `83de8b549c4610060bdf857ce28ea65f3456603e6d6023486f7dcb0d3ac928b8`.</span>
+<span id="L49"><a href="#L49">   49</a>   The frozen source pilot used a different binary (`1a72aaa`).</span>
+<span id="L50"><a href="#L50">   50</a>   Both used seed 2903 and `tiktoken 0.12.0/o200k_base`. No control runs are</span>
+<span id="L51"><a href="#L51">   51</a>   pooled with either sample.</span>
+<span id="L52"><a href="#L52">   52</a> - The first CLI relay regenerated the temporary directory at each replay.</span>
+<span id="L53"><a href="#L53">   53</a>   Absolute context anchors and path-bound cursors changed, so seven calls</span>
+<span id="L54"><a href="#L54">   54</a>   across shape, contract and sharing were rejected before a request reached</span>
+<span id="L55"><a href="#L55">   55</a>   the trial. Those same three sessions resumed after the fix. The runner</span>
+<span id="L56"><a href="#L56">   56</a>   records retain rejected calls and outputs in sequence. The only follow-up</span>
+<span id="L57"><a href="#L57">   57</a>   prompt was: “The relay replay fault has been fixed. Continue the same</span>
+<span id="L58"><a href="#L58">   58</a>   trial through the same permitted relay, using the initial context already</span>
+<span id="L59"><a href="#L59">   59</a>   in your transcript. Do not ask for the initial context again; send your</span>
+<span id="L60"><a href="#L60">   60</a>   first JSON action. The tool restriction remains in effect. Return only</span>
+<span id="L61"><a href="#L61">   61</a>   terminal status.”</span>
+<span id="L62"><a href="#L62">   62</a> - Comparable visible tokens count one context and the actual accepted</span>
+<span id="L63"><a href="#L63">   63</a>   request/reply payloads. On that basis CLI used 4,560 and editor 8,851.</span>
+<span id="L64"><a href="#L64">   64</a>   Counting actual shell command strings and returned text instead, including</span>
+<span id="L65"><a href="#L65">   65</a>   wrappers and rejected calls, CLI used 6,745 and editor 9,549. This second</span>
+<span id="L66"><a href="#L66">   66</a>   count has no frozen source counterpart. Provider accounting in the runner</span>
+<span id="L67"><a href="#L67">   67</a>   records is separate; it includes prompt history and cache fields.</span>
+<span id="L68"><a href="#L68">   68</a> - Each current log replayed byte for byte with the current executable, and</span>
+<span id="L69"><a href="#L69">   69</a>   each source log replayed byte for byte with the pilot executable.</span>
+<span id="L70"><a href="#L70">   70</a>   Trials use the same tasks and judge as the pilot. With one session per cell,</span>
+<span id="L71"><a href="#L71">   71</a>   a prior baseline, a different binary, and interrupted CLI runs, use the</span>
+<span id="L72"><a href="#L72">   72</a>   results descriptively. The trial exercised the LSP protocol without an</span>
+<span id="L73"><a href="#L73">   73</a>   editor GUI.</span>
+<span id="L74"><a href="#L74">   74</a> </span>
+<span id="L75"><a href="#L75">   75</a> From the repository root after the [CPU setup](../README.md#cpu-setup-and-regression-controls):</span>
+<span id="L76"><a href="#L76">   76</a> </span>
+<span id="L77"><a href="#L77">   77</a> ```sh</span>
+<span id="L78"><a href="#L78">   78</a> harness=performance/authoring/repairs</span>
+<span id="L79"><a href="#L79">   79</a> &quot;$python&quot; &quot;$harness/interfaces.py&quot; target/debug/tessera controls</span>
+<span id="L80"><a href="#L80">   80</a> &quot;$python&quot; &quot;$harness/interfaces.py&quot; target/debug/tessera replay \</span>
+<span id="L81"><a href="#L81">   81</a>   &quot;$harness&quot;/interface-trials/{shape,contract,sharing,numerical,multi}-{cli,editor}.jsonl</span>
+<span id="L82"><a href="#L82">   82</a> ```</span>
+<span id="L83"><a href="#L83">   83</a> </span>
+<span id="L84"><a href="#L84">   84</a> Exact CLI replay requires the original executable and the same absolute</span>
+<span id="L85"><a href="#L85">   85</a> `TMPDIR` as the recorded context anchors. Use `controls` on a different</span>
+<span id="L86"><a href="#L86">   86</a> machine. Every scripted control rejects the unchanged starter and accepts</span>
+<span id="L87"><a href="#L87">   87</a> the prescribed repair. Regression tests also exercise real warm LSP deltas,</span>
+<span id="L88"><a href="#L88">   88</a> malformed actions and exact reconstruction of the path-bound CLI context.</span>
+</pre>
+</body>
+</html>

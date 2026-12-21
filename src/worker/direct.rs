@@ -127,7 +127,6 @@ fn pair_mutations() {
         ("f(x) ← x", "f(x) ←\n  unused ← x → take 1\n  x", false),
         ("f(x) ← x", "f(x) ←\n  unused ← x → product\n  x", false),
         ("f(x) ← x + x", "f(x) ← x - x", false),
-        ("f(x) ← ⟨a: x b: x⟩", "f(x) ← ⟨b: x a: x⟩", false),
         (
             "f(x) ← ⟨a: x → sum b: x → product⟩",
             "f(x) ←\n  z ← x → product\n  ⟨a: x → sum b: z⟩",
@@ -147,6 +146,15 @@ fn pair_mutations() {
     }
     assert!(backend.certify_pair(&a.graph_request()).is_err());
     assert!(backend.certify_pair(&request).unwrap().is_some());
+}
+
+#[test]
+fn reordered_result_fields_are_rejected_before_lean() {
+    let a = tessera::parse("f(x) ← ⟨a: x b: x⟩").unwrap();
+    let b = tessera::parse("f(x) ← ⟨b: x a: x⟩").unwrap();
+    for pair in [a.pair_request(&b), b.pair_request(&a)] {
+        assert_eq!(pair.unwrap_err(), "result product layouts differ");
+    }
 }
 
 #[test]

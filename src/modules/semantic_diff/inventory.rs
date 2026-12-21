@@ -1,4 +1,6 @@
-use super::{DefinitionId, Dependency, Location, Policy, Rename, hash, policy};
+use super::{
+    DefinitionId, Dependency, Location, Policy, Rename, SpecificationChange, hash, policy,
+};
 use crate::{
     SourceSpan,
     modules::{
@@ -8,7 +10,7 @@ use crate::{
     syntax_tree::compound_symbols,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -26,6 +28,98 @@ pub(super) struct Inventory<'a> {
     packages: BTreeMap<PathBuf, Vec<String>>,
     pub policies: BTreeMap<Vec<String>, Option<Policy>>,
     pub declarations: BTreeMap<DefinitionId, Declaration>,
+}
+
+pub(super) fn specification_changes(
+    old: &Inventory<'_>,
+    new: &Inventory<'_>,
+    old_exports: &BTreeMap<String, DefinitionId>,
+    new_exports: &BTreeMap<String, DefinitionId>,
+) -> Vec<SpecificationChange> {
+    let mut changes = Vec::new();
+    for (id, declaration) in &old.declarations {
+        let definition = old.project.definition(&declaration.target).unwrap();
+        if definition.spec.is_none() && definition.clauses.is_empty() {
+            continue;
+        }
+        let mut changed = |reason, dependency, export| {
+            changes.push(SpecificationChange {
+                definition: id.clone(),
+                reason,
+                dependency,
+                export,
+            });
+        };
+        let Some(candidate) = new.declarations.get(id) else {
+            changed("protected_definition_removed", None, None);
+            continue;
+        };
+        let next = new.project.definition(&candidate.target).unwrap();
+        if specification_header(definition) != specification_header(next)
+            || !specification_links(declaration).eq(specification_links(candidate))
+        {
+            changed("protected_specification_changed", None, None);
+        }
+        for (name, _) in old_exports.iter().filter(|(_, target)| *target == id) {
+            if new_exports.get(name) != Some(id) {
+                changed("protected_export_changed", None, Some(name.clone()));
+            }
+        }
+
+        let mut pending: Vec<_> = specification_links(declaration).map(|(_, id)| id).collect();
+        let mut visited = BTreeSet::new();
+        while let Some(dependency) = pending.pop() {
+            if !visited.insert(dependency) {
+                continue;
+            }
+            // Stdlib is supplied by the trusted Tessera build.
+            let Some(previous) = old.declarations.get(dependency) else {
+                continue;
+            };
+            if new
+                .declarations
+                .get(dependency)
+                .is_none_or(|next| previous.form != next.form || !links(previous).eq(links(next)))
+            {
+                changed(
+                    "protected_dependency_changed",
+                    Some(dependency.clone()),
+                    None,
+                );
+            }
+            pending.extend(previous.links.iter().map(|link| &link.target));
+        }
+    }
+    changes
+}
+
+fn texts(parts: &[Fragment]) -> Vec<&str> {
+    parts.iter().map(|part| part.text.as_str()).collect()
+}
+
+fn specification_header(definition: &Definition) -> impl PartialEq + '_ {
+    (
+        definition.public,
+        definition.parameters.as_deref().map(texts),
+        texts(&definition.signature),
+        definition.effects.as_deref().map(texts),
+        definition.no_suspend.is_some(),
+        definition.spec.is_some(),
+        texts(&definition.clauses),
+    )
+}
+
+fn links(declaration: &Declaration) -> impl Iterator<Item = (&'static str, &DefinitionId)> {
+    declaration
+        .links
+        .iter()
+        .map(|link| (link.kind, &link.target))
+}
+
+fn specification_links(
+    declaration: &Declaration,
+) -> impl Iterator<Item = (&'static str, &DefinitionId)> {
+    links(declaration).filter(|(kind, _)| matches!(*kind, "contract" | "type"))
 }
 
 impl<'a> Inventory<'a> {

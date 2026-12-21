@@ -1,0 +1,7 @@
+use join (joinBy)
+
+main(orders, payments)
+  : Seq ⟨id: Int ∥ label: String⟩ × Seq ⟨orderId: Int ∥ paid: Bool ∥ receiptId: Int⟩
+  → Seq (Int, String, Bool)
+  effects
+  ← joinBy(row ↦ row.id, row ↦ row.orderId, orders, payments)

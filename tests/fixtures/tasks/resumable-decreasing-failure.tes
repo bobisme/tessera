@@ -1,0 +1,21 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+use std.segmented as ragged
+
+stalled(left) ←
+  _ ← print(f"measure {left}")
+  _ ← clock.sleep(clock.nanoseconds(1))
+  if left = 0 then Stop(left) else Continue(left)
+
+advance(state, event) ←
+  _ ← loopDecreasing(stalled, event)
+  state + event
+
+work(histories, unit) ← ragged.reduce(advance, 0, ragged.fromNested(histories))
+
+run(histories, unit) ←
+  child ← task.spawn(work(histories), ["io.stdout","time.timer"])
+  task.join(child)
+
+main(histories) : Seq (Seq Int) → Option (Seq Int) ← task.scope(run(histories))

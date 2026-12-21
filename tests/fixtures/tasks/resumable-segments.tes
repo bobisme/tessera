@@ -1,0 +1,40 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+use std.origin as origin
+use std.segmented as ragged
+
+fuelStep(left) ←
+  _ ← print(f"fuel {left}")
+  _ ← clock.sleep(clock.nanoseconds(1))
+  if left = 0 then Stop(left) else Continue(left - 1)
+
+measureStep(left) ←
+  _ ← print(f"measure {left}")
+  _ ← clock.sleep(clock.nanoseconds(1))
+  if left = 0 then Stop(left) else Continue(left - 1)
+
+advance(state, event) ←
+  delta ← match loopFuel(fuelStep, 2, event)
+    Ok(_) → event
+    Err(left) → 0 - left
+  _ ← loopDecreasing(measureStep, event)
+  state + delta
+
+selectTotals(rows) ←
+  keep ← origin.mask(n ↦ n > 0, rows)
+  _ ← print("masked")
+  _ ← clock.sleep(clock.nanoseconds(1))
+  origin.select(keep, rows, origin.values)
+
+work(histories, unit) ←
+  events ← ragged.fromNested(histories)
+  prefixes ← ragged.scanAfter(advance, 10, events)
+  totals ← ragged.reduce(advance, 10, events)
+  (ragged.offsets(prefixes), ragged.values(prefixes), origin.withRows(totals, selectTotals))
+
+run(histories, unit) ←
+  child ← task.spawn(work(histories), ["io.stdout","time.timer"])
+  task.join(child)
+
+main(histories) : Seq (Seq Int) → Option (Seq Int, Seq Int, Seq Int) ← task.scope(run(histories))

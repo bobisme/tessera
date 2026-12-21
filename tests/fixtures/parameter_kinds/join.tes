@@ -1,0 +1,6 @@
+use std.origin as origin
+
+pub joinBy(leftKey, rightKey, left, right) ←
+  keyedLeft ← map(row ↦ (leftKey(row), row.label), left)
+  keyedRight ← map(row ↦ (rightKey(row), row.paid), right)
+  origin.withRows(keyedLeft, a ↦ origin.withRows(keyedRight, b ↦ origin.join(a, b, origin.values)))

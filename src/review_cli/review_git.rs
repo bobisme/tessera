@@ -86,10 +86,42 @@ impl Git {
             return Err("expected an existing direct publication ref".into());
         }
         let oid = self.text(&["show-ref", "--verify", "--hash", reference])?;
-        if self.text(&["cat-file", "-t", &oid])? != "commit" {
-            return Err("publication ref must point directly to a commit".into());
-        }
+        self.require_commit(&oid)?;
         Ok(oid)
+    }
+
+    pub(super) fn require_commit(&self, oid: &str) -> Result<(), String> {
+        let format = self.text(&["rev-parse", "--show-object-format"])?;
+        let len = if format == "sha256" { 64 } else { 40 };
+        if oid.len() != len
+            || !oid
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            || self.text(&["cat-file", "-t", oid])? != "commit"
+        {
+            return Err("expected a full Git commit object ID".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn policy_tip(&self, reference: &str) -> Result<Option<String>, String> {
+        let output = self
+            .command()
+            .args(["show-ref", "--exists", reference])
+            .output()
+            .map_err(|error| error.to_string())?;
+        match output.status.code() {
+            Some(0) => self.tip(reference).map(Some),
+            Some(2) => Ok(None),
+            _ => Err(format!(
+                "cannot look up protected review policy ref: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )),
+        }
+    }
+
+    pub(super) fn policy_blob(&self, commit: &str, file: &str) -> Result<Vec<u8>, String> {
+        self.run(&["cat-file", "blob", &format!("{commit}:{file}")], None)
     }
 
     pub(super) fn scratch(&self, dir: &Path) -> Result<Self, String> {
@@ -133,6 +165,8 @@ impl Git {
         reference: &str,
         base: &str,
         tree: &str,
+        policy: (&str, &str),
+        review_id: &str,
     ) -> Result<String, String> {
         let commit = scratch.text(&[
             "-c",
@@ -145,17 +179,28 @@ impl Git {
             base,
             "-m",
             "Apply approved Tessera source patch",
+            "-m",
+            &format!(
+                "Tessera-Review: {review_id}\nTessera-Review-Policy: {}",
+                policy.1
+            ),
         ])?;
         let pack = scratch.run(
             &["pack-objects", "--stdout", "--revs", "--no-reuse-object"],
             Some(format!("{commit}\n^{base}\n").as_bytes()),
         )?;
         self.run(&["unpack-objects"], Some(&pack))?;
-        self.compare_and_swap(reference, &commit, base)?;
+        self.compare_and_swap(reference, &commit, base, Some(policy))?;
         Ok(commit)
     }
 
-    fn compare_and_swap(&self, reference: &str, commit: &str, base: &str) -> Result<(), String> {
+    fn compare_and_swap(
+        &self,
+        reference: &str,
+        commit: &str,
+        base: &str,
+        policy: Option<(&str, &str)>,
+    ) -> Result<(), String> {
         let mut transaction = self
             .command()
             .args(["update-ref", "--stdin", "--no-deref"])
@@ -167,11 +212,14 @@ impl Git {
         let mut input = transaction.stdin.take().unwrap();
         let mut output = BufReader::new(transaction.stdout.take().unwrap());
         let result = (|| {
-            write!(
-                input,
-                "start\nupdate {reference} {commit} {base}\nprepare\n"
-            )
-            .map_err(|error| error.to_string())?;
+            writeln!(input, "start\nupdate {reference} {commit} {base}")
+                .map_err(|error| error.to_string())?;
+            if let Some((name, expected)) = policy {
+                writeln!(input, "verify {name} {expected}").map_err(|error| error.to_string())?;
+            }
+            input
+                .write_all(b"prepare\n")
+                .map_err(|error| error.to_string())?;
             let mut reply = String::new();
             for expected in ["start: ok\n", "prepare: ok\n"] {
                 reply.clear();
@@ -180,7 +228,8 @@ impl Git {
                     .map_err(|error| error.to_string())?;
                 if reply != expected {
                     return Err(
-                        "publication ref could not be locked at the reviewed commit".to_owned()
+                        "publication or policy ref could not be locked at the reviewed commit"
+                            .to_owned(),
                     );
                 }
             }
@@ -189,6 +238,11 @@ impl Git {
             // the destination lock while we confirm it is still direct.
             if self.tip(reference)? != base {
                 return Err("publication ref changed since review".to_owned());
+            }
+            if let Some((name, expected)) = policy
+                && self.tip(name)? != expected
+            {
+                return Err("policy ref changed since review".to_owned());
             }
             input
                 .write_all(b"commit\n")
@@ -338,18 +392,64 @@ mod tests {
         let base = commit("reviewed base");
         let newer = commit("new base");
         git.text(&["update-ref", REF, &newer]).unwrap();
-        assert!(git.compare_and_swap(REF, &base, &base).is_err());
+        assert!(git.compare_and_swap(REF, &base, &base, None).is_err());
         assert_eq!(git.tip(REF).unwrap(), newer);
 
         git.text(&["update-ref", TARGET, &base]).unwrap();
         git.text(&["symbolic-ref", REF, TARGET]).unwrap();
-        assert!(git.compare_and_swap(REF, &newer, &base).is_err());
+        assert!(git.compare_and_swap(REF, &newer, &base, None).is_err());
         assert_eq!(git.text(&["symbolic-ref", REF]).unwrap(), TARGET);
         assert_eq!(git.tip(TARGET).unwrap(), base);
 
         // Rejection must release the lock.
         git.text(&["update-ref", "--no-deref", REF, &base]).unwrap();
-        git.compare_and_swap(REF, &newer, &base).unwrap();
+        git.compare_and_swap(REF, &newer, &base, None).unwrap();
         assert_eq!(git.tip(REF).unwrap(), newer);
+    }
+
+    #[test]
+    fn prepared_publication_also_requires_the_same_direct_policy_ref() {
+        const REF: &str = "refs/tessera/review/change";
+        const POLICY: &str = "refs/tessera/policy/change";
+        const TARGET: &str = "refs/tessera/policy/target";
+        let dir = tempfile::tempdir().unwrap();
+        let git = Git(dir.path().to_owned());
+        git.text(&["init", "--bare", "--template="]).unwrap();
+        let tree = git.text(&["mktree"]).unwrap();
+        let commit = |message| {
+            git.text(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@localhost",
+                "commit-tree",
+                &tree,
+                "-m",
+                message,
+            ])
+            .unwrap()
+        };
+        let base = commit("base");
+        let next = commit("next");
+        let policy = commit("policy");
+        git.text(&["update-ref", REF, &base]).unwrap();
+        git.text(&["update-ref", POLICY, &next]).unwrap();
+        assert!(
+            git.compare_and_swap(REF, &next, &base, Some((POLICY, &policy)))
+                .is_err()
+        );
+        git.text(&["update-ref", TARGET, &policy]).unwrap();
+        git.text(&["symbolic-ref", POLICY, TARGET]).unwrap();
+        assert!(
+            git.compare_and_swap(REF, &next, &base, Some((POLICY, &policy)))
+                .is_err()
+        );
+        assert_eq!(git.tip(REF).unwrap(), base);
+        git.text(&["update-ref", "--no-deref", POLICY, &policy])
+            .unwrap();
+        git.compare_and_swap(REF, &next, &base, Some((POLICY, &policy)))
+            .unwrap();
+        assert_eq!(git.tip(REF).unwrap(), next);
+        assert_eq!(git.tip(POLICY).unwrap(), policy);
     }
 }

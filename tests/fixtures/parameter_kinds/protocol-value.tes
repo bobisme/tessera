@@ -1,0 +1,12 @@
+type Transaction ← Open(Int) | Committed(Int)
+
+main(id, alreadyCommitted) : Int × Bool → Result Int String ←
+  tx ← if alreadyCommitted then Committed(id) else Open(id)
+  match commit(tx)
+    Ok(Committed(committed)) → Ok(committed)
+    Ok(Open(_)) → Err("commit returned an open transaction")
+    Err(message) → Err(message)
+
+commit(tx) : Transaction → Result Transaction String ← match tx
+  Open(id) → Ok(Committed(id))
+  Committed(_) → Err("transaction already committed")

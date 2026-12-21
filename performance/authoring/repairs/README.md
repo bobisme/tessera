@@ -6,6 +6,10 @@ fixture; the scripted edit in `judge.py` is an executable positive fixture.
 Runtime inputs, the test for shared work and partial-edit controls distinguish
 behavioral failures from static failures.
 
+The [CLI and editor follow-up](interface-trials/README.md) uses the same
+fixtures and judge with `tessera context` and the LSP `tessera/viewDelta`
+endpoint. It compares current sessions with the frozen source logs.
+
 | Task | Starter problem | Verification |
 |---|---|---|
 | `shape` | Export and caller disagree on the size of the returned window | Package check, smallest three with duplicates, caller's short-input precondition |

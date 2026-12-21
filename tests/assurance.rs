@@ -3,6 +3,8 @@ use std::{fs, path::Path, process::Command};
 
 const RECEIPTS: &str = "examples/specs/adequacy.tes";
 const CONTRACT: &str = "examples/contract.tes";
+const TEMPORAL: &str = "tests/fixtures/machine/temporal-adequacy.tes";
+const DUPLICATE: &str = "tests/fixtures/machine/duplicate-shipment.tes";
 
 fn command(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tessera"));
@@ -32,6 +34,124 @@ fn example(args: &[&str]) -> Value {
 
 fn obligations(report: &Value) -> &[Value] {
     report["unresolved_obligations"].as_array().unwrap()
+}
+
+#[test]
+fn temporal_manifest_binds_source_assumptions_and_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("machine.tes");
+    let source = include_str!("fixtures/machine/temporal-adequacy.tes");
+    fs::write(&path, source).unwrap();
+    let report = |view, depth, fairness| {
+        query(
+            root,
+            &[
+                view,
+                "machine.tes",
+                "--machine",
+                "check",
+                "--trigger",
+                "waiting",
+                "--goal",
+                "delivered",
+                "--max-depth",
+                depth,
+                "--max-steps",
+                "30",
+                "--fairness",
+                fairness,
+            ],
+        )
+    };
+    let manifest = report("manifest", "2", "Reply is selected");
+    let assumptions = report("assumptions", "2", "Reply is selected");
+    let machine = &manifest["evidence"]["machine"];
+    assert_eq!(manifest["schema"], "tessera.assurance-manifest");
+    assert_eq!(assumptions["schema"], "tessera.assumptions");
+    assert!(assumptions.get("evidence").is_none());
+    assert!(manifest["context_id"].is_string());
+    assert_eq!(manifest["context_id"], machine["context_id"]);
+    assert_eq!(manifest["context_id"], assumptions["context_id"]);
+    assert_eq!(manifest["snapshot"], machine["subject"]["snapshot"]);
+    assert_eq!(manifest["assumptions"]["query"], machine["query"]);
+    assert_eq!(assumptions["assumptions"]["query"]["max_depth"], 2);
+    assert_eq!(
+        assumptions["assumptions"]["environmental_declarations"],
+        "caller_declared_unverified"
+    );
+    assert!(
+        obligations(&assumptions)
+            .iter()
+            .any(|entry| entry["kind"] == "eventuality" && entry["status"] == "unverified")
+    );
+    assert_ne!(
+        manifest["context_id"],
+        report("manifest", "1", "Reply is selected")["context_id"]
+    );
+    assert_ne!(
+        manifest["context_id"],
+        report("manifest", "2", "Retry is selected")["context_id"]
+    );
+
+    let edited = source.replace("Ready()\n", "Stranded()\n");
+    assert_ne!(edited, source);
+    fs::write(&path, edited).unwrap();
+    let changed = report("manifest", "2", "Reply is selected");
+    assert_ne!(manifest["snapshot"], changed["snapshot"]);
+    assert_ne!(manifest["context_id"], changed["context_id"]);
+    assert_eq!(
+        changed["evidence"]["machine"]["temporal"]["trigger"]["status"],
+        "unreachable"
+    );
+}
+
+#[test]
+fn machine_assurance_retains_history_counterexamples_and_setup_errors() {
+    let report = example(&[
+        "manifest",
+        DUPLICATE,
+        "--machine",
+        "monitor",
+        "--monitor",
+        "atMostOneDispatch",
+        "--history",
+        "monitorEvents",
+        "--max-steps",
+        "8",
+    ]);
+    let monitor = &report["evidence"]["machine"]["monitor"];
+    assert_eq!(monitor["status"], "counterexample");
+    assert_eq!(monitor["prefix"][5]["commands"][0], "Dispatch()");
+    assert_eq!(report["assumptions"]["query"]["history"], "monitorEvents");
+    assert_eq!(report["assumptions"]["query"]["max_steps"], 8);
+
+    let report = output(
+        command(Path::new(env!("CARGO_MANIFEST_DIR"))).args([
+            "assurance",
+            "manifest",
+            TEMPORAL,
+            "--machine",
+            "check",
+            "--trigger",
+            "absent",
+            "--goal",
+            "delivered",
+            "--max-depth",
+            "2",
+            "--max-steps",
+            "30",
+        ]),
+        1,
+    );
+    assert_eq!(report["status"], "unavailable");
+    assert!(
+        report["setup_error"]
+            .as_str()
+            .unwrap()
+            .contains("no local machine definition 'absent'")
+    );
+    assert!(report.get("evidence").is_none());
 }
 
 #[test]
@@ -128,6 +248,10 @@ fn finite_conflicts_and_search_exhaustion_stay_distinct() {
         "requires"
     );
     assert_eq!(closed["assumptions"]["source_clauses"][0]["line"], 25);
+    assert_eq!(
+        closed["assumptions"]["specification_authority"],
+        "not_checked"
+    );
 
     let beyond = example(&["assumptions", RECEIPTS, "--only", "beyondSamples"]);
     assert_eq!(beyond["assumptions"]["adequacy"]["status"], "inconclusive");

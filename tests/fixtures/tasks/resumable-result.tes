@@ -1,0 +1,20 @@
+use std.task as task
+use std.time as clock
+use std.io (printOrFail as print)
+
+check(x) : Int → Result Int String ←
+  _ ← print(f"checking {x}")
+  _ ← clock.sleep(clock.nanoseconds(5))
+  if x == 2 then Err("stop") else Ok(x)
+
+step(total, x) : Int × Int → Result Int String ←
+  value ← check(x)?
+  Ok(total + value)
+
+worker(unit) ← tryFold(step, 0, [1,2,3])
+
+run(unit) ←
+  child ← task.spawn(worker, ["io.stdout","time.timer"])
+  task.join(child)
+
+main() : () → Option (Result Int String) ← task.scope(run)

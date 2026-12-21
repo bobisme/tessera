@@ -9,7 +9,7 @@ use serde::Serialize;
 const MAX_FINITE_STATES: usize = 1024;
 const MAX_MONITOR_STEPS: usize = 256;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct InvariantQuery<'a> {
     pub invariant: &'a str,
     pub events: Option<&'a str>,
@@ -17,7 +17,7 @@ pub struct InvariantQuery<'a> {
     pub max_steps: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct MonitorQuery<'a> {
     pub monitor: &'a str,
     pub history: &'a str,
@@ -365,7 +365,7 @@ pub(super) fn monitor(
     })
 }
 
-fn test(plan: &OrderedPlan<'_>, args: &[Scalar]) -> Result<bool, ExecutionFailure> {
+pub(super) fn test(plan: &OrderedPlan<'_>, args: &[Scalar]) -> Result<bool, ExecutionFailure> {
     let Scalar::Bool(value) = plan.run_machine::<false>(args, |_| {})? else {
         unreachable!("checked Boolean machine predicate");
     };

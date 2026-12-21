@@ -398,8 +398,9 @@ impl Plan {
                     return Err(ExecutionFailure::new(
                         FailureClass::UnsupportedTarget,
                         op.name(),
-                        "blocking channel operations require a direct child statement or a scope owner",
-                    ).into());
+                        "blocking channel operations require a resumable region or a scope owner",
+                    )
+                    .into());
                 }
                 if !self.task_turn::<RECORD>(scope, run, record)? {
                     return Err(deadlock(op.name()).into());

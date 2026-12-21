@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>performance/authoring/repairs/interface-trials/totals.txt (derivative, art-2u5)</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}nav.top{font-size:.9rem;border-bottom:1px solid #ccc;padding-bottom:.5rem}section{border-top:1px solid #ddd;margin-top:2rem}.banner{background:#f4f1e8;border:1px solid #d8cfb0;padding:.5rem 1rem}.caveat{font-weight:bold}pre{overflow-x:auto;background:#f6f6f6;padding:.5rem}pre.source span:target{background:#fff3b0}pre.source a{color:#777;text-decoration:none}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2rem .4rem;vertical-align:top}blockquote{border-left:4px solid #ccc;margin-left:0;padding-left:1rem}@media (prefers-color-scheme:dark){body{color:#e6e6e6;background:#161616}.banner{background:#2a271d;border-color:#5a5136}pre{background:#222}pre.source span:target{background:#4a4320}}</style>
+</head>
+<body>
+<nav class="top"><a href="../index.html">Report</a> · <a href="../case/index.html">Records</a> · <a href="../case-report.md">Generated report</a> · <a href="../export-manifest.json">Manifest</a></nav>
+<h1>performance/authoring/repairs/interface-trials/totals.txt (derivative)</h1>
+<p>The retained bytes of artifact <a href="../case/index.html#art-2u5"><code>art-2u5</code></a> as text: 1268 bytes, 8 lines, digest <code>sha256:6a1a19c8b5d7c7784069df80f4447c663600d9680969019ba25d536fa58f4dca</code>. Each line has an anchor: <code>#L12</code> is line 12.</p>
+<pre class="source">
+<span id="L1"><a href="#L1">    1</a> Frozen source: 5/5 first submissions passed; 2,684 visible tokens (1,784 cold, 900 warm), median 497, range 419–790; 12 actions, no harness errors.</span>
+<span id="L2"><a href="#L2">    2</a> Current CLI: 5/5 first submissions passed; 4,560 visible tokens (3,866 cold, 694 warm), median 914, range 792–1,027; 11 actions, no harness errors.</span>
+<span id="L3"><a href="#L3">    3</a> Current editor: 5/5 first submissions passed; 8,851 visible tokens (7,689 cold, 1,162 warm), median 1,951, range 927–2,253; 18 actions, one checked overflow on a public sample.</span>
+<span id="L4"><a href="#L4">    4</a> All three cohorts: 155 judge commands each (149 runs, five package checks and one graph inspection); 120 visible submit tokens each; no resubmissions.</span>
+<span id="L5"><a href="#L5">    5</a> Editor coverage: four cold full views, six cold source fallbacks, four explicit source reads, no warm view requests; the participant results do not measure delta savings.</span>
+<span id="L6"><a href="#L6">    6</a> Runner export: 23 shell calls in each current arm, including initial context requests; CLI had seven relay failures and three same-session resumptions, editor had no shell failures.</span>
+<span id="L7"><a href="#L7">    7</a> Runner command and output text: 6,745 tokens for CLI and 9,549 for editor, including terminal markers and failure text. Comparable harness tokens exclude these wrapper costs.</span>
+<span id="L8"><a href="#L8">    8</a> All ten current logs and all five frozen source logs replayed byte for byte using their original executables.</span>
+</pre>
+</body>
+</html>

@@ -160,6 +160,228 @@ pub(super) fn invalid_offset(offsets: &[Scalar], len: usize) -> Option<usize> {
     None
 }
 
+/// Progress at the boundary between ordered callback invocations. The
+/// callback's current arguments live in scalar slots, not in this cursor.
+pub(super) struct Cursor {
+    index: u64,
+    count: u64,
+    segment: usize,
+    measure: Option<i64>,
+    output: Vec<Scalar>,
+}
+
+pub(super) enum Advance {
+    Invoke,
+    Done(Scalar),
+}
+
+impl Cursor {
+    pub(super) fn new(
+        step: &super::Step,
+        repeat: &Repeat,
+        values: &[Scalar],
+    ) -> Result<Self, Exit> {
+        let count = match &values[step.src] {
+            Scalar::Int(n) => {
+                let n = u64::try_from(*n).map_err(|_| {
+                    let what = match repeat.kind {
+                        Repetition::LoopFuel => "loopFuel budget",
+                        Repetition::LoopDecreasing => "loopDecreasing initial measure",
+                        _ => "iterate count",
+                    };
+                    failure(step, format!("{what} must be nonnegative"))
+                })?;
+                n + u64::from(repeat.kind == Repetition::LoopDecreasing)
+            }
+            Scalar::Seq(items) => items.len() as u64,
+            Scalar::Dense { shape, .. } => shape[0] as u64,
+            _ => unreachable!("checked repetition input"),
+        };
+        if let Some(id) = repeat.offsets {
+            let offsets = offsets(&values[id]);
+            if invalid_offset(offsets, count as usize).is_some()
+                || offsets.last().and_then(offset) != Some(count as usize)
+            {
+                return Err(failure(step, "expected valid segment offsets".into()).into());
+            }
+        }
+        let capacity = match repeat.kind {
+            Repetition::SegmentScan => count as usize,
+            Repetition::SegmentReduce => offsets(&values[repeat.offsets.unwrap()]).len() - 1,
+            _ => 0,
+        };
+        Ok(Self {
+            index: 0,
+            count,
+            segment: 1,
+            measure: None,
+            output: Vec::with_capacity(capacity),
+        })
+    }
+
+    pub(super) fn start(
+        &mut self,
+        step: &super::Step,
+        repeat: &Repeat,
+        values: &mut [Scalar],
+        recycle: bool,
+    ) -> Advance {
+        let state = seed(repeat, values);
+        self.next(step, repeat, values, state, false, recycle)
+    }
+
+    pub(super) fn complete(
+        &mut self,
+        step: &super::Step,
+        repeat: &Repeat,
+        plan: &Plan,
+        values: &mut [Scalar],
+        recycle: bool,
+    ) -> Result<Advance, Exit> {
+        let next = &values[repeat.body.result];
+        let (next, stop) = if repeat.kind.takes_transition() {
+            let Scalar::Transition { stop, state } = next else {
+                unreachable!("checked transition");
+            };
+            (state.as_ref(), *stop)
+        } else {
+            (next, false)
+        };
+        if let Some(previous) = self.measure
+            && !stop
+        {
+            let value = measure(next);
+            if !(0..previous).contains(&value) {
+                return Err(failure(
+                    step,
+                    format!(
+                        "loop measure must decrease and remain nonnegative: {previous} → {value}"
+                    ),
+                )
+                .into());
+            }
+        }
+        if let Some(id) = repeat.seed {
+            let actual = match &plan.slots[repeat.body.result] {
+                Kind::Transition(kind) if repeat.kind.takes_transition() => kind,
+                actual => actual,
+            };
+            if &plan.slots[id] != actual {
+                collections::check_value(next, &plan.slots[id]).map_err(|e| failure(step, e))?;
+            }
+        }
+        let next = next.clone();
+        self.index += 1;
+        if matches!(repeat.kind, Repetition::Scan | Repetition::SegmentScan) {
+            self.output.push(next.clone());
+        }
+        Ok(self.next(step, repeat, values, next, stop, recycle))
+    }
+
+    fn next(
+        &mut self,
+        step: &super::Step,
+        repeat: &Repeat,
+        values: &mut [Scalar],
+        mut state: Scalar,
+        stop: bool,
+        recycle: bool,
+    ) -> Advance {
+        if let Some(id) = repeat.offsets {
+            while let Some(end) = offsets(&values[id]).get(self.segment) {
+                if self.index < offset(end).unwrap() as u64 {
+                    break;
+                }
+                if repeat.kind == Repetition::SegmentReduce {
+                    self.output.push(state.clone());
+                }
+                self.segment += 1;
+                if self.segment < offsets(&values[id]).len()
+                    && (self.index < self.count || repeat.kind == Repetition::SegmentReduce)
+                {
+                    state = seed(repeat, values);
+                }
+            }
+        }
+        if stop || self.index == self.count {
+            return Advance::Done(match repeat.kind {
+                kind if kind.collects() => Scalar::Seq(std::mem::take(&mut self.output).into()),
+                Repetition::LoopFuel if stop => Scalar::ok(state),
+                Repetition::LoopFuel => Scalar::Result(Err(state.into())),
+                _ => state,
+            });
+        }
+        self.measure = (repeat.kind == Repetition::LoopDecreasing).then(|| measure(&state));
+        if let Some(id) = repeat.state {
+            let previous = std::mem::replace(&mut values[id], state);
+            if recycle {
+                values[repeat.body.result] = previous;
+            }
+        }
+        if let Some(id) = repeat.item {
+            values[id] = collections::major_item(&values[step.src], self.index as usize)
+                .expect("index is within repetition input");
+        }
+        Advance::Invoke
+    }
+
+    /// Slots needed by the driver (as distinct from callback captures).
+    pub(super) fn remaining_sources(
+        &self,
+        step: &super::Step,
+        repeat: &Repeat,
+        values: &[Scalar],
+    ) -> impl Iterator<Item = usize> {
+        let has_next_item = self.may_repeat() && repeat.item.is_some();
+        let later_segment = repeat.offsets.is_some_and(|id| {
+            let offsets = offsets(&values[id]);
+            if repeat.kind == Repetition::SegmentScan {
+                // Trailing empty segments contribute nothing to a scan.
+                offset(&offsets[self.segment]).unwrap() < self.count as usize
+            } else {
+                self.segment + 1 < offsets.len()
+            }
+        });
+        [
+            has_next_item.then_some(step.src),
+            repeat.offsets,
+            repeat.seed.filter(|_| later_segment),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    pub(super) fn may_repeat(&self) -> bool {
+        self.index + 1 < self.count
+    }
+}
+
+fn offsets(value: &Scalar) -> &[Scalar] {
+    let Scalar::Seq(offsets) = value else {
+        unreachable!("checked offsets");
+    };
+    offsets
+}
+
+fn seed(repeat: &Repeat, values: &[Scalar]) -> Scalar {
+    repeat.seed.map_or(Scalar::Unit, |id| values[id].clone())
+}
+
+fn measure(state: &Scalar) -> i64 {
+    let Scalar::Int(value) = state else {
+        unreachable!("checked integer measure");
+    };
+    *value
+}
+
+fn failure(step: &super::Step, message: String) -> ExecutionFailure {
+    super::resources::at(
+        step,
+        step.op.name(),
+        ExecutionFailure::new(FailureClass::Precondition, step.op.name(), message),
+    )
+}
+
 impl Plan {
     pub(super) fn recycles_map(&self, repeat: &Repeat) -> bool {
         !self.has_secret_data
@@ -178,154 +400,20 @@ impl Plan {
         record: &mut impl FnMut(ScalarEvent),
     ) -> Result<Scalar, Exit> {
         let step = &self.steps[i];
-        let failure = |message: String| {
-            let mut failure =
-                ExecutionFailure::new(FailureClass::Precondition, repeat.kind.name(), message);
-            failure.declaration = step.origin.clone().map(Box::new);
-            failure.call = step.call.clone().map(Box::new);
-            failure
-        };
-        let input = run.values[step.src].clone();
-        let count = match &input {
-            Scalar::Int(n) => {
-                let n = u64::try_from(*n).map_err(|_| {
-                    let what = match repeat.kind {
-                        Repetition::LoopFuel => "loopFuel budget",
-                        Repetition::LoopDecreasing => "loopDecreasing initial measure",
-                        _ => "iterate count",
-                    };
-                    failure(format!("{what} must be nonnegative"))
-                })?;
-                // Up to n backedges plus the final step at zero.
-                n + u64::from(repeat.kind == Repetition::LoopDecreasing)
-            }
-            Scalar::Seq(items) => items.len() as u64,
-            Scalar::Dense { shape, .. } => shape[0] as u64,
-            _ => unreachable!("checked repetition input"),
-        };
-        let seed = repeat
-            .seed
-            .map_or(Scalar::Unit, |id| run.values[id].clone());
-        let offsets = if let Some(id) = repeat.offsets {
-            let Scalar::Seq(offsets) = &run.values[id] else {
-                unreachable!("checked offsets");
-            };
-            // Also protect direct scalar lowering, which does not link the
-            // private Tessera wrapper or check its opaque constructor.
-            if invalid_offset(offsets, count as usize).is_some()
-                || offsets.last().and_then(offset) != Some(count as usize)
-            {
-                return Err(failure("expected valid segment offsets".into()).into());
-            }
-            Some(offsets.clone())
-        } else {
-            None
-        };
-        let mut prefixes = match repeat.kind {
-            Repetition::SegmentScan => Vec::with_capacity(count as usize),
-            Repetition::SegmentReduce => Vec::with_capacity(offsets.as_ref().unwrap().len() - 1),
-            _ => Vec::new(),
-        };
         // Only recycle a map result defined by this iteration. A returned
         // capture can be an earlier slot outside the body, even another map.
-        let result = repeat.body.result;
         let recycle =
             !RECORD && !run.reference && run.output.is_none() && self.recycles_map(repeat);
-        let mut state = seed.clone();
-        let mut advance = |index, state: &mut Scalar| -> Result<bool, Exit> {
-            let previous_measure = if repeat.kind == Repetition::LoopDecreasing {
-                let Scalar::Int(measure) = *state else {
-                    unreachable!("checked integer measure");
-                };
-                Some(measure)
-            } else {
-                None
-            };
-            if let Some(id) = repeat.state {
-                let previous =
-                    std::mem::replace(&mut run.values[id], std::mem::replace(state, Scalar::Unit));
-                if recycle {
-                    // The current state remains readable throughout the
-                    // callback. Offer only the older state to the next map.
-                    run.values[result] = previous;
-                }
-            }
-            if let Some(id) = repeat.item {
-                run.values[id] = collections::major_item(&input, index as usize)
-                    .expect("index is within repetition input");
-            }
-            self.evaluate_steps::<RECORD>(repeat.body.steps.clone(), run, record)?;
-            let next = &run.values[repeat.body.result];
-            let (next, stop) = if repeat.kind.takes_transition() {
-                let Scalar::Transition { stop, state } = next else {
-                    unreachable!("checked transition");
-                };
-                (state.as_ref(), *stop)
-            } else {
-                (next, false)
-            };
-            if let Some(previous_measure) = previous_measure
-                && !stop
-            {
-                let Scalar::Int(measure) = *next else {
-                    unreachable!("checked integer measure");
-                };
-                if !(0..previous_measure).contains(&measure) {
-                    return Err(failure(format!(
-                        "loop measure must decrease and remain nonnegative: {previous_measure} → {measure}"
-                    ))
-                    .into());
-                }
-            }
-            if let Some(id) = repeat.seed {
-                let actual = match &self.slots[repeat.body.result] {
-                    Kind::Transition(kind) if repeat.kind.takes_transition() => kind,
-                    actual => actual,
-                };
-                if &self.slots[id] != actual {
-                    collections::check_value(next, &self.slots[id]).map_err(failure)?;
-                }
-            }
-            *state = next.clone();
-            Ok(stop)
-        };
-        if let Some(offsets) = offsets {
-            let mut start = 0;
-            for end in offsets[1..]
-                .iter()
-                .map(|value| offset(value).unwrap() as u64)
-            {
-                state = seed.clone();
-                for index in start..end {
-                    advance(index, &mut state)?;
-                    if repeat.kind == Repetition::SegmentScan {
-                        prefixes.push(state.clone());
-                    }
-                }
-                if repeat.kind == Repetition::SegmentReduce {
-                    prefixes.push(state.clone());
-                }
-                start = end;
-            }
-        } else {
-            for index in 0..count {
-                let stop = advance(index, &mut state)?;
-                if repeat.kind == Repetition::Scan {
-                    prefixes.push(state.clone());
-                }
-                if stop {
-                    return Ok(if repeat.kind == Repetition::LoopFuel {
-                        Scalar::Result(Ok(state.into()))
-                    } else {
-                        state
-                    });
+        let mut cursor = Cursor::new(step, repeat, &run.values)?;
+        let mut next = cursor.start(step, repeat, &mut run.values, recycle);
+        loop {
+            match next {
+                Advance::Done(value) => return Ok(value),
+                Advance::Invoke => {
+                    self.evaluate_steps::<RECORD>(repeat.body.steps.clone(), run, record)?;
+                    next = cursor.complete(step, repeat, self, &mut run.values, recycle)?;
                 }
             }
         }
-        Ok(match repeat.kind {
-            kind if kind.collects() => Scalar::Seq(prefixes.into()),
-            Repetition::LoopFuel => Scalar::Result(Err(state.into())),
-            _ => state,
-        })
     }
 }

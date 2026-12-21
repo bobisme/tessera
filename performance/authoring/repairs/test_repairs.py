@@ -1,11 +1,14 @@
 """Regression controls for judge discrimination and workspace isolation."""
 
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
+from interfaces import cli_directory, relay, requests, run
 from judge import LIB, MAIN, scripted_edits
 from run import Tape, Trial, wire
 
@@ -58,6 +61,48 @@ class RepairRegression(unittest.TestCase):
         self.assertEqual(self.submit(trial)["failures"], {"sharing": 1})
         trial.edit(scripted_edits("sharing", trial.original))
         self.assertTrue(self.submit(trial)["passed"])
+
+    def test_cli_relay_retains_path_bound_context_and_counts_errors(self):
+        with tempfile.TemporaryDirectory() as scratch, redirect_stdout(io.StringIO()):
+            log = Path(scratch) / "trial.jsonl"
+            relay(BINARY, "test", "shape", "cli", log, None)
+            relay(BINARY, "test", "shape", "cli", log, wire({"action": "context"}))
+            relay(BINARY, "test", "shape", "cli", log, "{")
+            original = log.read_text()
+            rows = [json.loads(row) for row in original.splitlines()]
+            context = json.loads(rows[0]["text"])["entryContext"]["context"]
+            refresh = json.loads(rows[2]["text"])["context"]
+            self.assertEqual(context, refresh)
+            self.assertLessEqual(context["cost"], context["budget"])
+            replay, summary = run(
+                BINARY, "test", "shape", "cli", requests(rows), directory=cli_directory(rows)
+            )
+            self.assertEqual(replay, original)
+            self.assertEqual(summary["errorsByAction"], {"malformed": 1})
+            self.assertEqual(summary["callsByAction"], {"context": 1, "malformed": 1})
+
+    def test_editor_reuses_delta_base_across_rejected_import_and_source_edit(self):
+        trial = self.trial("shape")
+        actions = [
+            {"action": "view", "path": MAIN},
+            {"action": "view", "path": LIB},
+            {"action": "submit"},
+            {"action": "edit", "files": scripted_edits("shape", trial.original)},
+            {"action": "view", "path": LIB},
+            {"action": "submit"},
+        ]
+        transcript, summary = run(BINARY, "test", "shape", "editor", list(map(wire, actions)))
+        rows = [json.loads(row) for row in transcript.splitlines()]
+        cached = json.loads(rows[4]["text"])["view"]
+        self.assertEqual(cached["patch"], [])
+        self.assertEqual(cached["base"], cached["handle"])
+        refreshed = json.loads(rows[10]["text"])["view"]
+        self.assertNotEqual(refreshed["handle"], cached["handle"])
+        self.assertEqual(summary["views"]["warm:fallback"], 1)
+        self.assertEqual([score["passed"] for score in summary["attempts"]], [False, True])
+        self.assertEqual(summary["backendCalls"]["run:judge"], 48)
+        self.assertEqual(summary["callsByAction"]["submit"], 2)
+        self.assertEqual(sum(summary["tokensByAction"].values()), summary["warmExchangeTokens"])
 
 
 if __name__ == "__main__":

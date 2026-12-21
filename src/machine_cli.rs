@@ -1,8 +1,12 @@
-use tessera::modules::machine::{self, InvariantQuery, MonitorQuery, Options, Query};
+use tessera::modules::machine::{
+    self, InvariantQuery, MonitorQuery, Options, Query, Report, TemporalAssumptions, TemporalQuery,
+};
 
 pub const USAGE: &str = "\
 tessera machine inspect PATH [--to CASE --max-depth N --max-steps N [--from CASE] [--events NAME]]
 tessera machine check PATH --invariant NAME --max-depth N --max-steps N [--events NAME]
+tessera machine check PATH --trigger NAME --goal NAME --max-depth N --max-steps N [--events NAME]
+    [--fairness TEXT] [--availability TEXT] [--retry TEXT]
 tessera machine monitor PATH --monitor NAME --history NAME --max-steps N
 All commands accept [--step NAME] [--initial NAME] [--terminal NAME] [--event-field NAME]";
 
@@ -13,12 +17,19 @@ pub fn run(args: &[String]) -> Result<String, String> {
     let [command, path, flags @ ..] = args else {
         return Err(format!("usage: {USAGE}"));
     };
-    if !matches!(command.as_str(), "inspect" | "check" | "monitor") || path.starts_with('-') {
+    let report = run_report(command, path, flags)?;
+    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+}
+
+pub(crate) fn run_report(command: &str, path: &str, flags: &[String]) -> Result<Report, String> {
+    if !matches!(command, "inspect" | "check" | "monitor") || path.starts_with('-') {
         return Err(format!("usage: {USAGE}"));
     }
     let mut options = Options::default();
     let (mut from, mut to, mut events) = (None, None, None);
     let (mut invariant, mut monitor, mut history) = (None, None, None);
+    let (mut trigger, mut goal) = (None, None);
+    let mut assumptions = TemporalAssumptions::default();
     let (mut max_depth, mut max_steps) = (None, None);
     let mut seen = std::collections::BTreeSet::new();
     for pair in flags.chunks(2) {
@@ -40,6 +51,19 @@ pub fn run(args: &[String]) -> Result<String, String> {
             );
             continue;
         }
+        let assumption = match flag.as_str() {
+            "--fairness" if command == "check" => Some(&mut assumptions.fairness),
+            "--availability" if command == "check" => Some(&mut assumptions.availability),
+            "--retry" if command == "check" => Some(&mut assumptions.retry),
+            _ => None,
+        };
+        if let Some(assumption) = assumption {
+            if name.trim().is_empty() || name.starts_with("--") {
+                return Err(format!("{flag} requires a nonempty declaration"));
+            }
+            *assumption = Some(name.as_str());
+            continue;
+        }
         if !tessera::source::identifier(name) {
             return Err(format!("usage: {USAGE}"));
         }
@@ -52,12 +76,14 @@ pub fn run(args: &[String]) -> Result<String, String> {
             "--to" if command == "inspect" => to = Some(name.as_str()),
             "--events" if command != "monitor" => events = Some(name.as_str()),
             "--invariant" if command == "check" => invariant = Some(name.as_str()),
+            "--trigger" if command == "check" => trigger = Some(name.as_str()),
+            "--goal" if command == "check" => goal = Some(name.as_str()),
             "--monitor" if command == "monitor" => monitor = Some(name.as_str()),
             "--history" if command == "monitor" => history = Some(name.as_str()),
             _ => return Err(format!("usage: {USAGE}")),
         }
     }
-    let report = match (command.as_str(), to, max_depth, max_steps) {
+    match (command, to, max_depth, max_steps) {
         ("inspect", Some(to), Some(max_depth), Some(max_steps)) => machine::inspect_reachability(
             path,
             options,
@@ -68,14 +94,21 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 max_depth,
                 max_steps,
             },
-        )?,
+        ),
         ("inspect", None, None, None) if from.is_none() && events.is_none() => {
-            machine::inspect(path, options)?
+            machine::inspect(path, options)
         }
         ("inspect", ..) => {
-            return Err("a reachability query requires --to, --max-depth and --max-steps".into());
+            Err("a reachability query requires --to, --max-depth and --max-steps".into())
         }
-        ("check", _, Some(max_depth), Some(max_steps)) if let Some(invariant) = invariant => {
+        ("check", _, Some(max_depth), Some(max_steps))
+            if let Some(invariant) = invariant
+                && trigger.is_none()
+                && goal.is_none()
+                && assumptions.fairness.is_none()
+                && assumptions.availability.is_none()
+                && assumptions.retry.is_none() =>
+        {
             machine::check_invariant(
                 path,
                 options,
@@ -85,7 +118,23 @@ pub fn run(args: &[String]) -> Result<String, String> {
                     max_depth,
                     max_steps,
                 },
-            )?
+            )
+        }
+        ("check", _, Some(max_depth), Some(max_steps))
+            if let (None, Some(trigger), Some(goal)) = (invariant, trigger, goal) =>
+        {
+            machine::check_temporal(
+                path,
+                options,
+                TemporalQuery {
+                    trigger,
+                    goal,
+                    events,
+                    max_depth,
+                    max_steps,
+                    assumptions,
+                },
+            )
         }
         ("monitor", _, _, Some(max_steps))
             if let (Some(monitor), Some(history)) = (monitor, history) =>
@@ -98,9 +147,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
                     history,
                     max_steps,
                 },
-            )?
+            )
         }
-        _ => return Err(format!("usage: {USAGE}")),
-    };
-    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+        _ => Err(format!("usage: {USAGE}")),
+    }
 }

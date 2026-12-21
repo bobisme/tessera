@@ -10,7 +10,7 @@ const MAX_DEPTH: usize = 256;
 pub(super) const MAX_STEPS: usize = 10_000;
 pub(super) const MAX_EVENTS: usize = 1024;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Query<'a> {
     pub from: Option<&'a str>,
     pub to: &'a str,

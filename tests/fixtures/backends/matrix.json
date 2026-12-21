@@ -61,6 +61,69 @@
     "dims": "m=1,n=1",
     "reject": {"all": {"line": 2, "reason": "matmul requires equal batch and inner dimensions"}}
   },
+  "kind_shape_list": {
+    "source": "tests/fixtures/parameter_kinds/shape-list.tes",
+    "dependencies": ["stdlib/1/seq.tes"],
+    "input": "[[2,2],[[1,2],[3,4]],[5,6]]"
+  },
+  "kind_shape_dense": {
+    "source": "tests/fixtures/parameter_kinds/shape-dense.tes",
+    "input": "1 2 3 4 5 6",
+    "dims": "r=2,k=2"
+  },
+  "kind_shape_dense_mismatch": {
+    "source": "tests/fixtures/parameter_kinds/shape-dense-mismatch.tes",
+    "input": "1 2 3 4 5 6 7",
+    "dims": "r=2",
+    "reject": {"all": {"line": 2, "reason": "matmul requires equal batch and inner dimensions"}}
+  },
+  "kind_join_records": {
+    "source": "tests/fixtures/parameter_kinds/join-records.tes",
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "input": "[[{\"id\":1,\"label\":\"one\"},{\"id\":2,\"label\":\"two\"}],[{\"orderId\":1,\"paid\":true,\"receiptId\":2}]]"
+  },
+  "kind_join_key_mismatch": {
+    "source": "tests/fixtures/parameter_kinds/join-key-mismatch.tes",
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "input": "[[],[]]",
+    "reject": {"all": {"line": 6, "reason": "join expects the same key type, got Int and String"}}
+  },
+  "kind_join_wrong_field": {
+    "source": "tests/fixtures/parameter_kinds/join-wrong-field.tes",
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "input": "[[{\"id\":1,\"label\":\"one\"},{\"id\":2,\"label\":\"two\"}],[{\"orderId\":1,\"paid\":true,\"receiptId\":2}]]"
+  },
+  "kind_join_structural_key": {
+    "source": "tests/fixtures/parameter_kinds/join-structural-key.tes",
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "input": "[[{\"id\":{\"order\":1},\"label\":\"one\"}],[{\"orderId\":{\"order\":1},\"paid\":true,\"receiptId\":{\"receipt\":2}}]]"
+  },
+  "kind_join_structural_key_mismatch": {
+    "source": "tests/fixtures/parameter_kinds/join-structural-key-mismatch.tes",
+    "dependencies": ["tests/fixtures/parameter_kinds/join.tes", "stdlib/1/origin.tes"],
+    "input": "[[],[]]",
+    "reject": {"all": {"line": 6, "reason": "join expects the same key type, got ⟨order: Int⟩ and ⟨receipt: Int⟩"}}
+  },
+  "kind_protocol_value": {
+    "source": "tests/fixtures/parameter_kinds/protocol-value.tes",
+    "input": "7 false"
+  },
+  "kind_protocol_typed": {
+    "source": "tests/fixtures/parameter_kinds/protocol-typed.tes",
+    "dependencies": ["tests/fixtures/parameter_kinds/transaction.tes"],
+    "input": "7"
+  },
+  "kind_protocol_state_mismatch": {
+    "source": "tests/fixtures/parameter_kinds/protocol-state-mismatch.tes",
+    "dependencies": ["tests/fixtures/parameter_kinds/transaction.tes"],
+    "input": "7",
+    "reject": {"all": {"line": 3, "reason": "expected Transaction\\[Open@"}}
+  },
+  "kind_protocol_reuse": {
+    "source": "tests/fixtures/parameter_kinds/protocol-reuse.tes",
+    "dependencies": ["tests/fixtures/parameter_kinds/transaction.tes"],
+    "input": "7"
+  },
   "f32": {
     "source": "examples/energy.tes",
     "input": "1.5 -2.25",
@@ -268,6 +331,18 @@
     "source": "tests/fixtures/machine/zero-progress.tes",
     "input": "2",
     "reject": {"interpreter": {"line": 2, "reason": "loop measure must decrease and remain nonnegative"}}
+  },
+  "machine_batch": {
+    "source": "examples/machine-batch.tes",
+    "dependencies": ["stdlib/1/machine.tes", "stdlib/1/segmented.tes", "stdlib/1/seq.tes"]
+  },
+  "machine_effectful_prefix": {
+    "source": "tests/fixtures/backends/machine-effectful-prefix.tes",
+    "dependencies": ["stdlib/1/machine.tes", "stdlib/1/segmented.tes", "stdlib/1/seq.tes", "stdlib/1/io.tes"],
+    "reject": {
+      "all": {"line": 65, "reason": "parMap callback must be pure; it can perform io.stdout"},
+      "editor": {"line": 1, "reason": "parMap callback must be pure; it can perform io.stdout"}
+    }
   },
   "error_sets": {
     "source": "tests/fixtures/error-sets/handled.tes",

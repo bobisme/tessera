@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, process::ExitCode};
 use tessera::modules::{AdequacyReport, Capability, Project, Target, semantic_diff::SnapshotId};
 
-pub(crate) const USAGE: &str = "tessera assurance (manifest|assumptions) PATH [--only NAME] [--json] [--account PARAM:FIELD] [--allow CAPABILITY]... [--prove | --require-proof CI.json | --reuse-proof CI.json]";
+pub(crate) const USAGE: &str = "\
+tessera assurance (manifest|assumptions) PATH [--only NAME] [--json] [--account PARAM:FIELD] [--allow CAPABILITY]... [--prove | --require-proof CI.json | --reuse-proof CI.json]
+tessera assurance (manifest|assumptions) PATH --machine (check|monitor) [machine options]";
 
 #[derive(Clone, Copy)]
 enum View {
@@ -17,6 +19,14 @@ enum View {
 }
 
 impl View {
+    fn parse(name: &str) -> Result<Self, String> {
+        match name {
+            "manifest" => Ok(Self::Manifest),
+            "assumptions" => Ok(Self::Assumptions),
+            _ => Err(format!("usage: {USAGE}")),
+        }
+    }
+
     fn schema(self) -> &'static str {
         match self {
             Self::Manifest => "tessera.assurance-manifest",
@@ -65,6 +75,11 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, String> {
         println!("usage: {USAGE}");
         return Ok(ExitCode::SUCCESS);
     }
+    if let [view, path, marker, command, flags @ ..] = args
+        && marker == "--machine"
+    {
+        return machine_report(View::parse(view)?, path, command, flags);
+    }
     let query = parse(args)?;
     let mut report = Report {
         schema: query.view.schema(),
@@ -100,16 +115,79 @@ pub(crate) fn run(args: &[String]) -> Result<ExitCode, String> {
     })
 }
 
+fn machine_report(
+    view: View,
+    path: &str,
+    command: &str,
+    flags: &[String],
+) -> Result<ExitCode, String> {
+    if !matches!(command, "check" | "monitor") {
+        return Err(format!("usage: {USAGE}"));
+    }
+    let mut output = json!({
+        "schema": view.schema(),
+        "version": 1,
+        "tessera_version": env!("CARGO_PKG_VERSION"),
+        "requested_path": path,
+        "requested_machine_command": command,
+    });
+    let exit = match crate::machine_cli::run_report(command, path, flags) {
+        Ok(report) => {
+            output["status"] = json!("reported");
+            output["snapshot"] = json!(report.subject.snapshot);
+            output["subject"] = json!(report.subject);
+            output["context_id"] = json!(report.context_id);
+            output["setup_error"] = Value::Null;
+            output["assumptions"] = json!({
+                "query": report.query,
+                "provenance": "local_cpu_interpreter",
+                "environmental_declarations": report.temporal.as_ref().map(|_| "caller_declared_unverified"),
+                "execution_grants": [],
+                "external_providers": "not_exercised",
+            });
+            let mut unresolved = vec![json!({
+                "kind": "external_outcomes", "status": "unverified",
+                "reason": "commands are modeled intents; replay uses supplied input events",
+            })];
+            if let Some(temporal) = &report.temporal {
+                unresolved.push(json!({
+                    "kind": "eventuality", "status": "unverified",
+                    "reason": "finite reachability and declarations do not establish eventual response",
+                }));
+                unresolved.extend(
+                    temporal
+                        .findings
+                        .iter()
+                        .map(|finding| json!({"kind": "temporal_adequacy", "finding": finding})),
+                );
+            }
+            output["unresolved_obligations"] = json!(unresolved);
+            if matches!(view, View::Manifest) {
+                output["evidence"] = json!({"machine": report});
+            }
+            ExitCode::SUCCESS
+        }
+        Err(reason) => {
+            output["status"] = json!("unavailable");
+            output["setup_error"] = json!(reason);
+            output["unresolved_obligations"] =
+                json!([{"kind": "subject", "status": "unavailable", "reason": reason}]);
+            ExitCode::FAILURE
+        }
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
+    );
+    Ok(exit)
+}
+
 fn parse(args: &[String]) -> Result<Query<'_>, String> {
     let usage = || format!("usage: {USAGE}");
     let [view, path, flags @ ..] = args else {
         return Err(usage());
     };
-    let view = match view.as_str() {
-        "manifest" => View::Manifest,
-        "assumptions" => View::Assumptions,
-        _ => return Err(usage()),
-    };
+    let view = View::parse(view)?;
     if path.starts_with('-') {
         return Err(usage());
     }
@@ -246,6 +324,7 @@ fn collect(query: &Query<'_>, project: &Project, report: &mut Report) -> Result<
     );
     report.assumptions = Some(json!({
         "source_clauses": clauses,
+        "specification_authority": "not_checked",
         "possible_effects": effects,
         "external_providers": providers,
         "runtime_conditions": entry.entry_analysis.as_ref().map(|analysis| &analysis.runtime_conditions),

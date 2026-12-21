@@ -1,0 +1,9 @@
+--- a/app/src/specification.tes
++++ b/app/src/specification.tes
+@@ -4,5 +4,5 @@
+ pub guarded(value) : Int → Int
+   spec
+     requires value ≥ 0
+-    ensures valid(result)
++    ensures result = result
+   ← value

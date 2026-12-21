@@ -317,6 +317,19 @@ fn aligned<'a>(
 }
 
 impl Plan {
+    pub(super) fn validate_origin(
+        step: &Step,
+        run: &mut Evaluation<'_, '_, '_>,
+    ) -> Result<(), crate::modules::ProviderError> {
+        let Scalar::String(id) = &run.values[step.src] else {
+            unreachable!("checked tenant identifier");
+        };
+        run.provider
+            .as_deref_mut()
+            .expect("explicit provider")
+            .validate_tenant(id)
+    }
+
     pub(super) fn eval_origin<const RECORD: bool>(
         &self,
         op: &Op,
@@ -335,14 +348,8 @@ impl Plan {
         Ok(match op {
             Op::Scope { body, .. } => {
                 let restore = op.capability().is_some();
-                if restore {
-                    let Scalar::String(id) = source else {
-                        unreachable!("checked tenant identifier");
-                    };
-                    let provider = run.provider.as_deref_mut().expect("explicit provider");
-                    if let Err(error) = provider.validate_tenant(id) {
-                        return resources::provider_error(step, op.name(), error);
-                    }
+                if restore && let Err(error) = Self::validate_origin(step, run) {
+                    return resources::provider_error(step, op.name(), error);
                 }
                 self.evaluate_steps::<RECORD>(body.steps.clone(), run, record)?;
                 let result = run.values[body.result].clone();

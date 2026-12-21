@@ -1,0 +1,15 @@
+use std.origin as origin
+use std.task as task
+use std.time as clock
+
+audit(tenant) ←
+  _ ← clock.sleep(clock.nanoseconds(1))
+  origin.tenantId(tenant)
+
+work(unit) ← origin.restoreTenant("acme", audit)
+
+run(unit) ←
+  child ← task.spawn(work, ["tenant.restore","time.timer"])
+  task.join(child)
+
+main() : () → Option (Result String IOError) ← task.scope(run)

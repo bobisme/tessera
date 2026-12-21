@@ -1,0 +1,8 @@
+positive(value) : Int → Bool ← value ≥ 0
+valid(value) : Int → Bool ← positive(value)
+
+pub guarded(value) : Int → Int
+  spec
+    requires value ≥ 0
+    ensures valid(result)
+  ← value

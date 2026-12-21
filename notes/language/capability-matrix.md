@@ -58,6 +58,7 @@ for the report, dependency keys and trust boundary.
 | Resolved subject, source clauses, possible effects and host declarations | `assurance manifest` and `assurance assumptions`; no providers or Lean needed by default | No device analysis or execution |
 | Local list-model proof applications and receipts | Same proof scope as `test --ci`; proof flags require Lean 4.36.0 for checker identification or elaboration | No GPU proof coverage |
 | Specification adequacy | Pure scalar `Result` probe with explicit finite bounds, observations and negative/inconclusive cases; static authority comparison | No GPU probe |
+| Specification owner and promotion authority | Standalone queries report `specification_authority: not_checked`; [source review](#package-semantic-review) verifies the protected policy and separate attestations | Not required |
 | Deployment, native executable correctness and temporal guarantees | Unverified by these queries | Unverified |
 
 Run `cargo test --locked --offline --test assurance` for the CPU-only
@@ -244,12 +245,14 @@ These fixtures exercise the interpreter prototype for
 | `http_queue_machine` | A | A | A | A | A† | U | A |
 | `machine_effect_bound` | R | R | R | R | R | R | R |
 | `parcel_history` | A | A | A | A | U | U | A |
+| `machine_batch` | A | A | A | A | U | U | A |
+| `machine_effectful_prefix` | R | R | R | R | R | R | R |
 
 The positive rows use ordered repetition, which compiles to native CPU loops.
 † The complete HTTP queue entry builds and runs, but can exceed the matrix
 runner's 120-second timeout. The focused deployment test selects the
 package's smaller `oversized` entry.
-The negative row reports an `io.stdout` capability outside
+`machine_effect_bound` reports an `io.stdout` capability outside
 the concrete caller's empty `effects` bound before execution or lowering.
 `check` acceptance does not establish transition coverage or other
 machine properties.
@@ -275,6 +278,20 @@ accept the source. Only running the negative fixture exposes its progress
 violation. The interpreter and obligations report require no CUDA or Lean.
 The wait fixture hands control back with a request and a resume position;
 it does not bind a provider or establish availability.
+
+### Machine batches
+
+[`machine_batch`](../../examples/machine-batch.tes) checks independent packed
+histories and edits against full sequential scans. `machine_effectful_prefix`
+rejects an effectful transition through `parMap`, before the original history
+can run. The CPU interpreter requires no CUDA; standalone CPU builds cannot
+lower `parMap`, and CUDA Tree rejects the ordered sequence graph. The
+`machine_history` tests also compare the first checked failure against
+sequential scans with competing overflows and division by zero.
+
+```sh
+python3 tests/capability_matrix.py --fixture machine_batch --fixture machine_effectful_prefix
+```
 
 ## Bounded byte data probes
 
@@ -345,6 +362,8 @@ run in `cargo test --locked --test machine`.
 | Temporal property over concrete ordered decisions | `machine monitor`; checks the empty prefix through the earliest failure or the end of the supplied history | Not used | Not used |
 | Reachable state invariant | `machine check`; shortest failing prefix, exhaustive reachable closure with a complete alphabet, or bounded unknown | Not used | Not used |
 | Inductive state invariant | `machine check`; checks the initial value and all preserving pairs in supported finite domains | Not used | Not used |
+| Temporal specification adequacy | `machine check --trigger NAME --goal NAME`; checks for a reachable trigger and a possible response from one witnessed trigger, flags omitted fairness, preserves bounded unknowns | Not used | Not used |
+| History evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine check` or `--machine monitor`; resolved snapshot, query limits, declarations and source-linked evidence | Not used | Not used |
 
 [`duplicate-shipment.tes`](../../tests/fixtures/machine/duplicate-shipment.tes)
 demonstrates a runtime failure on a second dispatch intent, a passing fixed
@@ -353,6 +372,13 @@ failed preservation obligation. `tests/machine.rs` checks empty prefixes,
 depth and call limits, partial alphabets, and checked execution failure.
 See the [guide](../../GUIDE.md#monitor-a-history-and-check-an-inductive-invariant)
 for the finite fragment and evidence scopes.
+
+[`temporal-adequacy.tes`](../../tests/fixtures/machine/temporal-adequacy.tes)
+exercises a witnessed trigger and response, an unreachable trigger, and an
+inconclusive sampled search. The checks do not establish liveness or provider
+behavior. Run `cargo test --offline --locked --test machine --test assurance`
+for both CPU report surfaces. See the
+[guide](../../GUIDE.md#check-a-temporal-trigger-and-publish-history-evidence).
 
 ## Specification adequacy
 
@@ -386,6 +412,14 @@ In the three derived arms the importing application buffer always falls back
 to source. The view probe is buffer-scoped; it neither resolves packages nor
 tests the complete LSP diagnostics. The benchmark's judge uses package-aware
 CLI commands instead.
+
+The [CLI and editor follow-up](../../performance/authoring/repairs/interface-trials/README.md)
+exercised current CPU tooling against the same fixtures:
+
+| Surface | Initial repair context | Verification |
+|---|---|---|
+| CLI `context` | Package-aware `main` page returned for all five tasks, alongside both source buffers | Five first-submission passes |
+| Editor `viewDelta` | Cold graph for four integer library buffers; source fallback for importing apps and both F32 buffers | Five first-submission passes; no participant requested a warm delta |
 
 ## Symbolic helper signatures
 
@@ -486,6 +520,15 @@ callback and stream calls. Suspension is conservatively inferred across
 provider bindings; this check does not introduce new target support for
 provider-backed code.
 
+| Feature | CPU interpreter | Native CPU | CUDA lowering |
+|---|---|---|---|
+| In-memory task frames for nested scalar calls | Spawned tasks can park with live slots through selected control flow, `Result` boundaries, origin scopes, and ordered repetitions including fuel, decreasing measures, and segmented callbacks. Simulated timers and yields resume after the operation; blocked channels retry at readiness. | Unsupported | Unsupported |
+| Task frame inspection and cancellation | `World::run(..., true, ...)` lists retained slot numbers and types; cancellation drops the frame and runs task cleanup. | Unsupported | Unsupported |
+| Durable frame schemas and restore | Unsupported; interpreter slot and instruction indices are plan-local. | Unsupported | Unsupported |
+
+See [resumable task calls](../../GUIDE.md#inspect-resumable-task-calls) for
+examples and limits. Pure direct execution does not allocate task frames.
+
 ## Checked refinements
 
 | Feature | Scalar CPU interpreter | Native CPU | CUDA lowering |
@@ -499,6 +542,46 @@ construction across re-exports, empty and out-of-range input, guarantees lost
 after a transformation, opaque constructor visibility and branch-local
 evidence. The report does not certify arbitrary predicates or establish
 backend parity. See [how to inspect refinements](../../GUIDE.md#narrow-values-and-inspect-refinement-obligations).
+
+## Shape, join, and protocol encodings
+
+These are the measured paths for the
+[parameter-kind fixtures](../../tests/fixtures/parameter_kinds). `R*` marks
+a rejection with the expected reason but an unmatched editor range:
+the join errors mention `join.tes:line 6`, while the editor attaches
+them to line 1 of the entry. `U` means unsupported; no GPU device
+execution was attempted.
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `kind_shape_list` | A | A | A | A | U | U | A |
+| `kind_shape_dense` | A | A | A | A | A | U | A |
+| `kind_shape_dense_mismatch` | R | R | R | R | R | R | R |
+| `kind_join_records` | A | A | A | A | U | U | A |
+| `kind_join_key_mismatch` | R | R | R | R | R | R | R* |
+| `kind_join_wrong_field` | A | A | A | A | U | U | A |
+| `kind_join_structural_key` | A | A | A | A | U | U | A |
+| `kind_join_structural_key_mismatch` | R | R | R | R | R | R | R* |
+| `kind_protocol_value` | A | A | A | A | U | U | A |
+| `kind_protocol_typed` | A | A | A | A | U | U | A |
+| `kind_protocol_state_mismatch` | R | R | R | R | R | R | R |
+| `kind_protocol_reuse` | A | A | A | A | U | U | A |
+
+`kind_join_wrong_field` and `kind_protocol_reuse` expose limits of the
+accepted encodings. The CPU-only test below asserts the results and tests
+bad shape descriptors and committed value states at run time. See the
+[guide](../../GUIDE.md#choose-encodings-for-shapes-join-keys-and-protocol-states)
+for runnable commands.
+
+```sh
+cargo test --locked --offline --test parameter_kinds
+python3 tests/capability_matrix.py \
+  --fixture kind_shape_list --fixture kind_shape_dense --fixture kind_shape_dense_mismatch \
+  --fixture kind_join_records --fixture kind_join_key_mismatch --fixture kind_join_wrong_field \
+  --fixture kind_join_structural_key --fixture kind_join_structural_key_mismatch \
+  --fixture kind_protocol_value --fixture kind_protocol_typed \
+  --fixture kind_protocol_state_mismatch --fixture kind_protocol_reuse
+```
 
 ## Scoped origins
 
@@ -609,12 +692,14 @@ approval gate for patches to committed package sources.
 | Review surface | CPU-hosted CLI | Native artifact | CUDA |
 |---|---|---|---|
 | Stage and compare | Ordinary unified diff in a private Git index; reports the static semantic diff | Not required | Not required |
-| Check | Full package native unit/table/property suite; selected Lean 4.36.0 claims with optional CI receipt reuse; bounded virtual simulations | No executable proof or live integration checks | Not required |
-| Publish | Explicit approval and a compare-and-swap of one dedicated Git ref; same-tree local dependencies only | Not required | Not required |
+| Check | Full package native unit/table/property suite, selected Lean 4.36.0 claims, bounded virtual simulations. Caller-supplied CI receipts are inspection-only. | No executable proof or live integration checks | Not required |
+| Specification authority | Owner-signed baseline pinned by an operator-protected Git ref; conservative guard against changes to existing clauses, exports and resolved specification dependencies | No logical implication check | Not required |
+| Publish | Distinct author and approver signatures, local proof recheck, and one Git transaction comparing both policy and publication refs; same-tree local dependencies only | Not required | Not required |
 
 Fixtures in [source-review](../../tests/fixtures/source-review) exercise
-approval and publication, failed tests and simulation, stale transitive
-dependencies, stale strict proof receipts, and blocked test edits. Run
+signed publication, self-approval and forged policy rejection, weakened
+clauses and transitive predicates, stale dependency and policy attestations,
+failed checks, stale strict proof receipts, and blocked test edits. Run
 `mise x lean@4.36.0 -- cargo test --locked --offline --test source_review -- --include-ignored`.
 
 ## Billing recovery simulation

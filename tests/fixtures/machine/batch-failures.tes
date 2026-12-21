@@ -1,0 +1,30 @@
+use std.machine (scanMachine, scanMachineBatch, scanMachineEdits)
+use std.segmented (fromNested, values)
+use std.seq (append)
+
+type Change ← ⟨state: Int ∥ commands: Seq Int⟩
+
+step(state, event) : Int × Int → Result (Option Change) String ←
+  next ← if event < 0 then quotient(state, event + 1) else state + event
+  Ok(Some(⟨state: next ∥ commands: []⟩))
+
+batch(parts) : Seq (Seq Int) → Int ←
+  initials ← map(part ↦ 0, parts)
+  match scanMachineBatch(step, initials, fromNested(parts))
+    Ok(out) → length(values(out))
+    Err(_) → -1
+
+sequentialBatch(parts) : Seq (Seq Int) → Int ←
+  length(values(fromNested(map(part ↦ scanMachine(step, 0, part), parts))))
+
+edits(original, parts) : Seq Int × Seq (Seq Int) → Int ←
+  changes ← map(part ↦ (1, part), parts)
+  match scanMachineEdits(step, 0, original, changes)
+    Ok(out) → length(values(out))
+    Err(_) → -1
+
+sequentialEdits(original, parts) : Seq Int × Seq (Seq Int) → Int ←
+  base ← scanMachine(step, 0, original)
+  prefix ← slice(0, 1, original)
+  revised ← map(part ↦ scanMachine(step, 0, append(prefix, part)), parts)
+  length(base) + length(values(fromNested(revised)))
