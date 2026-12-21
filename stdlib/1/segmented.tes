@@ -1,0 +1,52 @@
+use super.seq (concat, scanWithSeed)
+
+## Contiguous values and checked half-open offsets. Equal offsets mark empty segments.
+pub opaque type Segments[item] ← SegmentStorage(Seq Int, Seq (Type item))
+pub type Error ← MissingOffsets() | InvalidOffset(Int, Int) | WrongEnd(Int, Int)
+
+## Check offsets without rebuilding the input buffers. Report the first bad offset.
+pub fromFlat(offsets, values) : Seq Int × Seq (Type item) → Result (Segments[Type item]) Error ←
+  if length(offsets) = 0 then Err(MissingOffsets()) else checkOffsets(offsets, values)
+
+checkOffsets(offsets, values) ←
+  match badSegmentOffset(offsets, values)
+    Some(index) → Err(InvalidOffset(index, offsets[index]))
+    None() → checkEnd(offsets, values)
+
+checkEnd(offsets, values) ←
+  last ← offsets[length(offsets)-1]
+  if last = length(values) then Ok(SegmentStorage(offsets, values)) else Err(WrongEnd(length(values), last))
+
+## Pack one level of nested strict sequences, retaining every empty segment.
+pub fromNested(parts) : Seq (Seq (Type item)) → Segments[Type item] ←
+  offsets ← scanWithSeed((at, part) ↦ at + length(part), 0, parts)
+  SegmentStorage(offsets, concat(parts))
+
+## Return the immutable offset buffer.
+pub offsets(segments) : Segments[Type item] → Seq Int ← match segments
+  SegmentStorage(positions, _) → positions
+
+## Return the immutable flat value buffer.
+pub values(segments) : Segments[Type item] → Seq (Type item) ← match segments
+  SegmentStorage(_, items) → items
+
+## Count segments, including empty ones.
+pub count(segments) : Segments[Type item] → Int ← length(offsets(segments)) - 1
+
+## Materialize one segment. Invalid zero-based indexes return None.
+pub get(index, segments) : Int × Segments[Type item] → Option (Seq (Type item)) ←
+  if index < 0 or index ≥ count(segments) then None() else Some(getValid(index, offsets(segments), values(segments)))
+
+getValid(index, positions, items) ← slice(positions[index], positions[index+1], items)
+
+## Map each value in flat order, keeping the same boundaries.
+pub mapValues(mapper, segments) ← match segments
+  SegmentStorage(positions, items) → SegmentStorage(positions, map(mapper, items))
+
+## Fold from seed once per segment. An empty segment produces seed.
+pub reduce(step, seed, segments) ← match segments
+  SegmentStorage(positions, items) → reduceSegments(step, seed, positions, items)
+
+## Scan after each item, restarting from seed at every boundary.
+pub scanAfter(step, seed, segments) ← match segments
+  SegmentStorage(positions, items) → SegmentStorage(positions, scanSegments(step, seed, positions, items))

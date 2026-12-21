@@ -3205,3 +3205,11 @@
 1797814593357377	tessera-i5b	itc:AQ		item.assign	bn-v0u5	{"action":"assign","agent":"tessera-i5b"}	blake3:tsUUqH70HGf3ZLSkh0yGGZjjfw-AjK7Mw-3P3F_j1DA
 1797814593386417	tessera-i5b	itc:AQ		item.move	bn-6v0b	{"state":"doing"}	blake3:PBlH10aYFQ1_OkcgBV5aRUXiWPi75INSD-8iWVzUI-c
 1797814593398589	tessera-i5b	itc:AQ		item.assign	bn-6v0b	{"action":"assign","agent":"tessera-i5b"}	blake3:adAwVVBJ6AWeqil_clTAMgEhrtBY7pLbSmGwlV6CVGw
+1797814727246098	tessera-i5b	itc:AQ		item.move	bn-cma3	{"reason":"Reviewed offset validation, ordered reductions and scans, isolated package review, gated Git ref publication. Six integrated suites passed with ignored Lean checks and strict Clippy.","state":"done"}	blake3:884SOF8KxbYPrFF-4Kai7XiGGv7wAbQf17an_YwbZeY
+1797814727292840	tessera-i5b	itc:AQ		item.move	bn-36h2	{"reason":"Reviewed offset validation, ordered reductions and scans, isolated package review, gated Git ref publication. Six integrated suites passed with ignored Lean checks and strict Clippy.","state":"done"}	blake3:b3qAvClPnJqMJb7BGMvPV7In3qJeIRVSfYDrvcENP3w
+1797814727390514	tessera-i5b	itc:AQ		item.move	bn-1k2m	{"state":"doing"}	blake3:9cCv9hkhNtZqEK2Wy1OkmQ-WIW4Ew5XAQdjzwg2CJcQ
+1797814727459211	tessera-i5b	itc:AQ		item.assign	bn-1k2m	{"action":"assign","agent":"tessera-i5b"}	blake3:0ZFu1dTQmvikCu1eS2v66pOmkU-PdsD15_RG-nuPNAQ
+1797814727489974	tessera-i5b	itc:AQ		item.move	bn-26mb	{"state":"doing"}	blake3:JoIKKHxG8X3wofJjOfuPEBCWgd8AQjF5iHQwHa0vIvI
+1797814727514267	tessera-i5b	itc:AQ		item.assign	bn-26mb	{"action":"assign","agent":"tessera-i5b"}	blake3:R1E03oIKyN46or7rFtuxgurycK6sHBanFUjRxm7j0ts
+1797814727545646	tessera-i5b	itc:AQ		item.move	bn-1wb0	{"state":"doing"}	blake3:b7nESeAo9JzK9csXs8s-MmWW8JLukts_piEU6ndVsbs
+1797814727570799	tessera-i5b	itc:AQ		item.assign	bn-1wb0	{"action":"assign","agent":"tessera-i5b"}	blake3:GVXqSVjkbg4155A2nYE3CrebBFA58fOiBpUPerHz3bs

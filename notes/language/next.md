@@ -58,13 +58,14 @@ provides a read-only comparison of resolved package snapshots. It compares
 available static facts, including suspension summaries, and flags evidence
 for rechecking. Full behavior equivalence remains unknown.
 
-`tessera review change.diff` should stage an ordinary patch in isolation.
-Show changed behavior, sharing, failure order, schemas, authority and
-proof dependencies. Run affected checks and authorized simulations;
-offer a minimized counterexample and rechecked repair on failure. Applying
-an approved patch must compare all relevant snapshots again and leave
-the tree untouched on mismatch. Opening or inspecting code grants no
-application effects.
+[`tessera review`](../../GUIDE.md#review-and-publish-a-source-patch) stages an
+ordinary Git patch in isolation, includes the semantic diff, and checks
+the selected package's CPU tests, CI proofs and authorized virtual
+simulations. Approval rechecks the candidate and atomically updates a
+dedicated Git ref. The first implementation accepts same-tree local
+dependencies. Extend it to cover more proof subjects and dependency
+sources and to offer minimized counterexamples and rechecked repairs.
+Opening or inspecting code grants no application effects.
 
 Repeat the benchmark with fresh agent sessions on held-out shape errors,
 cross-module contracts, shared subexpressions, numerical failures and

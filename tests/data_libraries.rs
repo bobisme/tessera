@@ -120,3 +120,79 @@ fn ordered_scan_preserves_its_first_checked_failure() {
     assert_eq!(error["class"], "arithmetic", "{error}");
     assert_eq!(error["operation"], "add", "{error}");
 }
+
+#[test]
+fn segmented_strings_and_histories_keep_boundaries_and_reset_state() {
+    let fixture = "segmented.tes";
+    assert_eq!(
+        run(fixture, r#"[[[2,3],[],[7],[]],[["é",""],[],["🎉"]]]"#),
+        "⟨offsets: [0, 2, 2, 3, 3], count: 4, scanned: [8, 5, 3], totals: [5, 10, 3, 10], labels: [1, 0, 1], empty: Some([]), missing: None⟩",
+    );
+    assert_eq!(
+        run(fixture, "[[],[]]"),
+        "⟨offsets: [0], count: 0, scanned: [], totals: [], labels: [], empty: None, missing: None⟩",
+    );
+}
+
+#[test]
+fn segmented_offsets_reject_the_first_invalid_position() {
+    for (input, expected) in [
+        ("[[0],[]]", "Ok([])"),
+        ("[[0,0,0],[]]", "Ok([0, 0])"),
+        ("[[0,2,2,3],[4,5,6]]", "Ok([9, 0, 6])"),
+        ("[[],[]]", "Err(MissingOffsets())"),
+        ("[[1,2],[4,5]]", "Err(InvalidOffset(0, 1))"),
+        ("[[0,-1,3],[4,5,6]]", "Err(InvalidOffset(1, -1))"),
+        ("[[0,2,1,4],[4,5,6]]", "Err(InvalidOffset(2, 1))"),
+        (
+            "[[0,9223372036854775807],[4]]",
+            "Err(InvalidOffset(1, 9223372036854775807))",
+        ),
+        ("[[0,1],[4,5]]", "Err(WrongEnd(2, 1))"),
+    ] {
+        assert_eq!(
+            run("segmented-offsets.tes", input),
+            format!("⟨checked: {expected}⟩"),
+            "{input}",
+        );
+    }
+}
+
+#[test]
+fn segmented_repetitions_match_the_first_nested_failure() {
+    for (nested, flat) in [("scanNested", "scanFlat"), ("reduceNested", "reduceFlat")] {
+        for (input, operation) in [
+            ("[[[],[9223372036854775807,1],[-1]]]", "add"),
+            ("[[[],[-1],[9223372036854775807,1]]]", "quotient"),
+        ] {
+            let failure = |entry| {
+                let output = cli(
+                    "run",
+                    "segmented-failures.tes",
+                    input,
+                    &["--only", entry, "--json"],
+                );
+                assert!(!output.status.success(), "{entry}");
+                serde_json::from_slice::<serde_json::Value>(&output.stderr).unwrap()
+            };
+            let nested = failure(nested);
+            let flat = failure(flat);
+            assert_eq!(flat["class"], "arithmetic", "{flat}");
+            assert_eq!(flat["operation"], operation, "{flat}");
+            assert_eq!(flat["class"], nested["class"]);
+            assert_eq!(flat["operation"], nested["operation"]);
+            assert_eq!(flat["declaration"], nested["declaration"]);
+        }
+    }
+}
+
+#[test]
+fn segmented_storage_constructor_is_private() {
+    let output = cli("type", "backends/segmented-private.tes", "", &[]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("private name 'SegmentStorage'"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+}

@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b-sub-ab2","case_id":"case-174","command_id":"batch-e53db42b1704ac80aaeb718d431513c2.source-1","extract_text":true,"paths":["target/tmp/segmented-release.log"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"segmented-release.log","verification_limits":[]}}

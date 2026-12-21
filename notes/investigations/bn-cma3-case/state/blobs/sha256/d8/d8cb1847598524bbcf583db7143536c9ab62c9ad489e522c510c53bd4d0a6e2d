@@ -1,0 +1,14 @@
+rustc 1.100.1 (20ddd0171 2026-11-25)
+Model name:                              AMD Ryzen Threadripper 9970X 32-Cores
+
+running 1 test
+test compare_segmented_with_nested_loops ... many-short nested: 4096 segments / 16380 values; 9.005 ms/run; 1.819 Mvalues/s; 62793 alloc/realloc calls; 29967552 requested bytes
+many-short packed: 4096 segments / 16380 values; 8.020 ms/run; 2.043 Mvalues/s; 45541 alloc/realloc calls; 23834016 requested bytes
+many-short flat: 4096 segments / 16380 values; 6.808 ms/run; 2.406 Mvalues/s; 34610 alloc/realloc calls; 18169538 requested bytes
+skewed nested: 513 segments / 19444 values; 8.082 ms/run; 2.406 Mvalues/s; 39518 alloc/realloc calls; 36393717 requested bytes
+skewed packed: 513 segments / 19444 values; 7.881 ms/run; 2.467 Mvalues/s; 37656 alloc/realloc calls; 26473901 requested bytes
+skewed flat: 513 segments / 19444 values; 7.355 ms/run; 2.644 Mvalues/s; 36713 alloc/realloc calls; 21291951 requested bytes
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+

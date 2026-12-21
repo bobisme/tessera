@@ -145,6 +145,33 @@ line. `cargo test --test data_libraries` checks exact outputs, including
 zip mismatches, invalid indexes and widths, empty inputs, repeated map
 keys and the first scan overflow.
 
+## Segmented sequences
+
+These fixtures exercise [`std.segmented`](../../GUIDE.md#store-ragged-sequences-with-stdsegmented).
+Rerun with:
+
+```sh
+python3 tests/capability_matrix.py --fixture segmented \
+  --fixture segmented_invalid_offsets --fixture segmented_private
+```
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `segmented` | A | A | A | A | U | U | A |
+| `segmented_invalid_offsets` | A | A | A | A | U | U | A |
+| `segmented_private` | R | R | R | R | R | R | R |
+
+Invalid input offsets produce a typed `Err` inside the successful CLI
+run. Attempting to import the opaque constructor is rejected at the import.
+The CPU interpreter does not require CUDA. Standalone build and
+`cuda-tree` lowering do not support these fixtures. `tessera plan` shows
+the repeated callback and segment offsets. Runtime `inspect` retains its
+existing restriction on programs that construct opaque values.
+
+`cargo test --test data_libraries` checks validation, empty segments,
+nested strings, ragged histories and first checked failures against nested
+loops. See the [allocation and throughput comparison](../investigations/bn-cma3-case/report.md).
+
 ## Restricted record rows
 
 These probes use typed scalar entries and check each helper call against its
@@ -493,6 +520,20 @@ Run `cargo test --locked --offline --test semantic_diff` for the
 [two-package comparison](../../tests/fixtures/semantic-diff), staged
 snapshots, ambiguous and changed renames, a missing implementation, and
 a rejected snapshot.
+
+[`review`](../../GUIDE.md#review-and-publish-a-source-patch) adds an
+approval gate for patches to committed package sources.
+
+| Review surface | CPU-hosted CLI | Native artifact | CUDA |
+|---|---|---|---|
+| Stage and compare | Ordinary unified diff in a private Git index; reports the static semantic diff | Not required | Not required |
+| Check | Full package native unit/table/property suite; selected Lean 4.36.0 claims with optional CI receipt reuse; bounded virtual simulations | No executable proof or live integration checks | Not required |
+| Publish | Explicit approval and a compare-and-swap of one dedicated Git ref; same-tree local dependencies only | Not required | Not required |
+
+Fixtures in [source-review](../../tests/fixtures/source-review) exercise
+approval and publication, failed tests and simulation, stale transitive
+dependencies, stale strict proof receipts, and blocked test edits. Run
+`mise x lean@4.36.0 -- cargo test --locked --offline --test source_review -- --include-ignored`.
 
 ## Billing recovery simulation
 

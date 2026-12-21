@@ -1,0 +1,22 @@
+use std.segmented as ragged
+use std.segmented (Error)
+use std.seq (concat)
+
+type Output ← (Seq Int, Seq Int, Seq Int)
+
+nested(parts) : Seq (Seq String) → Result Output Error ←
+  mapped ← map(part ↦ map(length, part), parts)
+  Ok((concat(mapped), concat(map(part ↦ scan(add, 0, part), mapped)), map(part ↦ fold(add, 0, part), mapped)))
+
+packed(parts) : Seq (Seq String) → Result Output Error ← Ok(evaluate(ragged.fromNested(parts)))
+
+flat(offsets, items) : Seq Int × Seq String → Result Output Error ←
+  segments ← ragged.fromFlat(offsets, items)?
+  Ok(evaluate(segments))
+
+evaluate(segments) ←
+  mapped ← ragged.mapValues(length, segments)
+  scanned ← ragged.scanAfter(add, 0, mapped)
+  (ragged.values(mapped), ragged.values(scanned), ragged.reduce(add, 0, mapped))
+
+add(state, value) ← state + value

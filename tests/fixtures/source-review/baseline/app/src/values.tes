@@ -1,0 +1,2 @@
+use numbers (copy)
+pub values(xs) ← copy(xs)

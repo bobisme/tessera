@@ -843,8 +843,8 @@ impl<'a> Parser<'a> {
             return Some(call.arity());
         }
         if self.scalars.is_some() {
-            if Repetition::named(name).is_some() {
-                return Some(3);
+            if let Some(kind) = Repetition::named(name) {
+                return Some(kind.arity());
             }
             if matches!(name, "Continue" | "Stop") {
                 return Some(1);
@@ -1522,7 +1522,13 @@ impl<'a> Parser<'a> {
             (self.scalar_value(args[2].0, &args[2].1)?, count)
         } else {
             let seed = self.scalar_value(args[1].0, &args[1].1)?;
-            (seed, self.scalar_value(args[2].0, &args[2].1)?)
+            let (input, span) = args.last().expect("checked repetition arity");
+            (seed, self.scalar_value(*input, span)?)
+        };
+        let offsets = if kind.segmented() {
+            Some(self.scalar_value(args[2].0, &args[2].1)?.slot(site.line)?)
+        } else {
+            None
         };
         let mut state = None;
         let mut item = None;
@@ -1550,6 +1556,7 @@ impl<'a> Parser<'a> {
             ScalarOp::Repeat(Repeat {
                 kind,
                 seed: Some(seed.slot(site.line)?),
+                offsets,
                 state,
                 item,
                 body,
@@ -1600,6 +1607,7 @@ impl<'a> Parser<'a> {
             input,
             ScalarOp::Repeat(Repeat {
                 kind: Repetition::For,
+                offsets: None,
                 seed: None,
                 state: None,
                 item,

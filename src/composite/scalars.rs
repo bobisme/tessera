@@ -802,24 +802,25 @@ impl ScalarOp {
     }
 
     fn operands(&self) -> impl Iterator<Item = usize> + '_ {
-        let mut extra = [None; 2];
+        let mut extra = [None; 3];
         match self {
             Self::Binary(_, rhs) => extra[0] = Some(*rhs),
-            Self::Text(_, args) => extra = *args,
-            Self::Host(_, args) => extra = *args,
+            Self::Text(_, args) | Self::Host(_, args) => extra[..2].copy_from_slice(args),
             Self::Task(_, body) => extra[0] = body.as_ref().map(|body| body.result),
             Self::Channel(_, arg) => extra[0] = *arg,
             Self::Origin(op) => extra[0] = op.operand(),
-            Self::Select { arms, .. } => extra = arms.each_ref().map(|arm| Some(arm.result)),
+            Self::Select { arms, .. } => {
+                extra[..2].copy_from_slice(&arms.each_ref().map(|arm| Some(arm.result)));
+            }
             Self::Logical { rhs, .. } => extra[0] = Some(rhs.result),
             Self::Sum(Sum::GetOr(fallback)) => extra[0] = Some(*fallback),
             Self::Stream(op) => extra[0] = op.operand(),
             Self::MapErr { mapper, .. } => extra[0] = Some(mapper.result),
             Self::Map { body, .. } => extra[0] = Some(body.result),
             Self::WithFile { body, .. } => extra[0] = Some(body.result),
-            Self::TryFold { seed, body, .. } => extra = [Some(*seed), Some(body.result)],
+            Self::TryFold { seed, body, .. } => extra = [Some(*seed), Some(body.result), None],
             Self::Contract { result, .. } => extra[0] = *result,
-            Self::Repeat(repeat) => extra = [repeat.seed, Some(repeat.body.result)],
+            Self::Repeat(repeat) => extra = [repeat.seed, Some(repeat.body.result), repeat.offsets],
             _ => {}
         }
         let (elements, links) = match self {
@@ -1182,6 +1183,7 @@ impl ScalarOp {
             })?,
             Self::Repeat(ref repeat) => repeat.kind.kind(
                 &slots[src],
+                repeat.offsets.map(|id| &slots[id]),
                 repeat.seed.map(|id| &slots[id]),
                 &slots[repeat.body.result],
             )?,
@@ -1502,7 +1504,7 @@ fn collection_contexts(
             }
             ScalarOp::Repeat(repeat) => {
                 if let Some(id) = repeat.seed {
-                    let hint = if repeat.kind == Repetition::Scan {
+                    let hint = if repeat.kind.collects() {
                         hint.as_ref().and_then(Kind::element)
                     } else {
                         hint
@@ -2260,8 +2262,11 @@ impl Plan {
                         if let Some(seed) = repeat.seed {
                             write!(text, ", seed %{seed}").unwrap();
                         }
+                        if let Some(offsets) = repeat.offsets {
+                            write!(text, ", offsets %{offsets} (reset seed per segment)").unwrap();
+                        }
                         write!(text, " (repeat region 0 → %{})", repeat.body.result).unwrap();
-                        if repeat.kind == Repetition::Scan {
+                        if matches!(repeat.kind, Repetition::Scan | Repetition::SegmentScan) {
                             text.push_str(" (retains each prefix)");
                         } else if self.recycles_map(repeat) {
                             text.push_str(" (can reuse exclusive previous map buffer)");

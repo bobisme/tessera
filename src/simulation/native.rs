@@ -306,10 +306,21 @@ pub fn list(path: &Path) -> Result<Vec<String>, String> {
     Ok(load(path)?.1.into_iter().map(|case| case.name).collect())
 }
 
+pub fn has_cases(source: &str) -> bool {
+    crate::modules::simulation_regions(source).next().is_some()
+}
+
 /// Parse all scenarios and compile the selected application once before
 /// running any trial. No file outside the virtual world is used at runtime.
 pub fn run(path: &Path, only: Option<&str>, exploration: Exploration) -> Result<Report, String> {
-    run_cases(path, only, exploration, false)
+    run_cases(path, only, exploration, false, true)
+}
+
+/// Run a review fixture's explicitly selected module with virtual providers.
+/// Like `run`, this compiles only a typed scalar `main`. The fixture need not
+/// be the package's deployment entry.
+pub fn run_review_module(path: &Path, exploration: Exploration) -> Result<Report, String> {
+    run_cases(path, None, exploration, false, false)
 }
 
 /// Execute the baseline and bounded, review-only trials in fresh virtual worlds.
@@ -318,7 +329,7 @@ pub fn run_with_fault_suggestions(
     only: Option<&str>,
     exploration: Exploration,
 ) -> Result<Report, String> {
-    run_cases(path, only, exploration, true)
+    run_cases(path, only, exploration, true, true)
 }
 
 fn run_cases(
@@ -326,6 +337,7 @@ fn run_cases(
     only: Option<&str>,
     exploration: Exploration,
     suggest_faults: bool,
+    package_entry: bool,
 ) -> Result<Report, String> {
     let (project, mut cases) = load(path)?;
     if let Some(name) = only {
@@ -338,7 +350,7 @@ fn run_cases(
         .iter()
         .map(|case| exploration.coordinates(case))
         .collect::<Result<Vec<_>, _>>()?;
-    let linked = project.link_entry(None, true)?;
+    let linked = project.link_entry(None, package_entry)?;
     let plan = compile(&linked).map_err(|failure| failure.to_string())?;
     let cases = cases
         .into_iter()

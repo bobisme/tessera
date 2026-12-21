@@ -34,6 +34,7 @@ pub(crate) enum TextOp {
     Index,
     Slice,
     ConcatSeq,
+    BadSegmentOffset,
     Stack,
     Filter,
     EqualEach,
@@ -72,6 +73,7 @@ impl TextOp {
             "length" => Self::Length,
             "slice" => Self::Slice,
             "concatSeq" => Self::ConcatSeq,
+            "badSegmentOffset" => Self::BadSegmentOffset,
             "stack" => Self::Stack,
             "filter" => Self::Filter,
             "equalEach" => Self::EqualEach,
@@ -117,6 +119,7 @@ impl TextOp {
             Self::Index => "index",
             Self::Slice => "slice",
             Self::ConcatSeq => "concatSeq",
+            Self::BadSegmentOffset => "badSegmentOffset",
             Self::Stack => "stack",
             Self::Filter => "filter",
             Self::EqualEach => "equalEach",
@@ -144,6 +147,7 @@ impl TextOp {
             Self::Index
             | Self::Normalize
             | Self::SplitLiteral
+            | Self::BadSegmentOffset
             | Self::GetOr
             | Self::Filter
             | Self::EqualEach
@@ -201,6 +205,9 @@ impl TextOp {
                 extras.all(Kind::integer)
             }
             Self::GetOr | Self::RuneIds | Self::SplitLiteral => extras.eq([&String]),
+            Self::BadSegmentOffset => extras
+                .next()
+                .is_some_and(super::repetition::integer_offsets),
             Self::Filter => match extras.next() {
                 Some(Seq(el)) => **el == Bool,
                 Some(Dense(el, shape)) => **el == Bool && shape.len() == 1,
@@ -215,6 +222,7 @@ impl TextOp {
                 Self::SplitLiteral => "unicodeSplitLiteral expects a String separator".into(),
                 Self::Normalize => "unicodeNormalize expects an Int form".into(),
                 Self::Filter => "filter expects a Seq Bool or Vec Bool mask".into(),
+                Self::BadSegmentOffset => "badSegmentOffset expects Seq Int offsets".into(),
                 _ => format!("{} expects Int offsets", self.name()),
             });
         }
@@ -238,6 +246,7 @@ impl TextOp {
             (Self::ConcatSeq, Seq(part)) if matches!(part.as_ref(), Seq(_)) => {
                 part.as_ref().clone()
             }
+            (Self::BadSegmentOffset, Seq(_)) => Kind::Option(Kind::INT.into()),
             (Self::Stack, _) => return value.stack_kind(hint),
             (Self::Filter, Seq(_)) => value.clone(),
             (Self::Filter, Dense(el, shape)) if shape.len() == 1 => {
@@ -382,6 +391,15 @@ impl TextOp {
                     items.iter().cloned()
                 })
                 .collect()),
+            (Self::BadSegmentOffset, Seq(items)) => {
+                let Seq(offsets) = extra.next().expect("checked operand") else {
+                    unreachable!("checked offset type");
+                };
+                Scalar::Option(
+                    super::repetition::invalid_offset(&offsets, items.len())
+                        .map(|index| Int(index as i64).into()),
+                )
+            }
             (Self::Index, _) => {
                 let index = offset()?;
                 match value {

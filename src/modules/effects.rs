@@ -791,7 +791,8 @@ impl Analysis<'_> {
                 }
                 let callback_arity = match name.as_str() {
                     "map" | "mapRows" | "parMap" | "iterate" | "mapErr" => 1,
-                    "fold" | "scan" | "foldWhile" | "tryFold" => 2,
+                    "fold" | "scan" | "foldWhile" | "tryFold" | "reduceSegments"
+                    | "scanSegments" => 2,
                     _ => 0,
                 };
                 if callback_arity != 0 {

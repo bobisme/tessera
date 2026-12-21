@@ -18,6 +18,7 @@ pub use self.origin
 pub use self.path
 pub use self.random
 pub use self.refine
+pub use self.segmented
 pub use self.seq
 pub use self.sim
 pub use self.stats

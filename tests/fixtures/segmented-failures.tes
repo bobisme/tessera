@@ -1,0 +1,16 @@
+use std.segmented as ragged
+use std.seq as seq
+
+scanFlat(histories) : Seq (Seq Int) → Seq Int ←
+  ragged.values(ragged.scanAfter(advance, 0, ragged.fromNested(histories)))
+
+scanNested(histories) : Seq (Seq Int) → Seq Int ←
+  seq.concat(map(history ↦ scan(advance, 0, history), histories))
+
+reduceFlat(histories) : Seq (Seq Int) → Seq Int ←
+  ragged.reduce(advance, 0, ragged.fromNested(histories))
+
+reduceNested(histories) : Seq (Seq Int) → Seq Int ←
+  map(history ↦ fold(advance, 0, history), histories)
+
+advance(state, event) : Int × Int → Int ← if event = -1 then quotient(state, 0) else state + event

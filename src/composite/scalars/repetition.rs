@@ -8,6 +8,8 @@ pub(crate) enum Repetition {
     Iterate,
     FoldWhile,
     For,
+    SegmentReduce,
+    SegmentScan,
 }
 
 impl Repetition {
@@ -17,6 +19,8 @@ impl Repetition {
             "scan" => Self::Scan,
             "iterate" => Self::Iterate,
             "foldWhile" => Self::FoldWhile,
+            "reduceSegments" => Self::SegmentReduce,
+            "scanSegments" => Self::SegmentScan,
             _ => return None,
         })
     }
@@ -28,17 +32,40 @@ impl Repetition {
             Self::Iterate => "iterate",
             Self::FoldWhile => "foldWhile",
             Self::For => "for",
+            Self::SegmentReduce => "reduceSegments",
+            Self::SegmentScan => "scanSegments",
         }
+    }
+
+    pub(crate) fn segmented(self) -> bool {
+        matches!(self, Self::SegmentReduce | Self::SegmentScan)
+    }
+
+    pub(crate) fn arity(self) -> usize {
+        if self.segmented() { 4 } else { 3 }
+    }
+
+    pub(super) fn collects(self) -> bool {
+        self == Self::Scan || self.segmented()
     }
 
     pub(super) fn kind(
         self,
         input: &Kind,
+        offsets: Option<&Kind>,
         state: Option<&Kind>,
         result: &Kind,
     ) -> Result<Kind, String> {
         let operation = self.name();
         input.require_public(operation)?;
+        if let Some(offsets) = offsets {
+            offsets.require_public(operation)?;
+            if !matches!(input, Kind::Seq(_)) || !integer_offsets(offsets) {
+                return Err(format!(
+                    "{operation} expects Seq Int offsets and flat Seq values"
+                ));
+            }
+        }
         if self == Self::Iterate && !input.integer() {
             return Err(format!("iterate needs an Int count, got {input}"));
         }
@@ -66,7 +93,7 @@ impl Repetition {
                 "{operation} state type must be invariant: seed has type {state}, step returns {next}"
             ));
         }
-        Ok(if self == Self::Scan {
+        Ok(if self.collects() {
             Kind::seq(state.clone())
         } else {
             state.clone()
@@ -78,9 +105,35 @@ impl Repetition {
 pub(crate) struct Repeat {
     pub kind: Repetition,
     pub seed: Option<usize>,
+    pub offsets: Option<usize>,
     pub state: Option<usize>,
     pub item: Option<usize>,
     pub body: Block,
+}
+
+pub(super) fn integer_offsets(kind: &Kind) -> bool {
+    matches!(kind, Kind::Seq(element) if element.integer())
+}
+
+fn offset(value: &Scalar) -> Option<usize> {
+    let Scalar::Int(value) = value else {
+        unreachable!("checked Int offset");
+    };
+    usize::try_from(*value).ok()
+}
+
+/// An empty offset buffer and a wrong final offset are checked separately.
+pub(super) fn invalid_offset(offsets: &[Scalar], len: usize) -> Option<usize> {
+    let mut previous = 0;
+    for (index, value) in offsets.iter().enumerate() {
+        match offset(value) {
+            Some(at) if at >= previous && at <= len && (index != 0 || at == 0) => {
+                previous = at;
+            }
+            _ => return Some(index),
+        }
+    }
+    None
 }
 
 impl Plan {
@@ -116,18 +169,39 @@ impl Plan {
             Scalar::Dense { shape, .. } => shape[0] as u64,
             _ => unreachable!("checked repetition input"),
         };
-        let mut state = repeat
+        let seed = repeat
             .seed
             .map_or(Scalar::Unit, |id| run.values[id].clone());
-        let mut prefixes = Vec::new();
+        let offsets = if let Some(id) = repeat.offsets {
+            let Scalar::Seq(offsets) = &run.values[id] else {
+                unreachable!("checked offsets");
+            };
+            // Also protect direct scalar lowering, which does not link the
+            // private Tessera wrapper or check its opaque constructor.
+            if invalid_offset(offsets, count as usize).is_some()
+                || offsets.last().and_then(offset) != Some(count as usize)
+            {
+                return Err(failure("expected valid segment offsets".into()).into());
+            }
+            Some(offsets.clone())
+        } else {
+            None
+        };
+        let mut prefixes = match repeat.kind {
+            Repetition::SegmentScan => Vec::with_capacity(count as usize),
+            Repetition::SegmentReduce => Vec::with_capacity(offsets.as_ref().unwrap().len() - 1),
+            _ => Vec::new(),
+        };
         // Only recycle a map result defined by this iteration. A returned
         // capture can be an earlier slot outside the body, even another map.
         let result = repeat.body.result;
         let recycle =
             !RECORD && !run.reference && run.output.is_none() && self.recycles_map(repeat);
-        for index in 0..count {
+        let mut state = seed.clone();
+        let mut advance = |index, state: &mut Scalar| -> Result<bool, Exit> {
             if let Some(id) = repeat.state {
-                let previous = std::mem::replace(&mut run.values[id], state);
+                let previous =
+                    std::mem::replace(&mut run.values[id], std::mem::replace(state, Scalar::Unit));
                 if recycle {
                     // The current state remains readable throughout the
                     // callback. Offer only the older state to the next map.
@@ -158,15 +232,39 @@ impl Plan {
                     collections::check_value(next, &self.slots[id]).map_err(failure)?;
                 }
             }
-            state = next.clone();
-            if repeat.kind == Repetition::Scan {
-                prefixes.push(state.clone());
+            *state = next.clone();
+            Ok(stop)
+        };
+        if let Some(offsets) = offsets {
+            let mut start = 0;
+            for end in offsets[1..]
+                .iter()
+                .map(|value| offset(value).unwrap() as u64)
+            {
+                state = seed.clone();
+                for index in start..end {
+                    advance(index, &mut state)?;
+                    if repeat.kind == Repetition::SegmentScan {
+                        prefixes.push(state.clone());
+                    }
+                }
+                if repeat.kind == Repetition::SegmentReduce {
+                    prefixes.push(state.clone());
+                }
+                start = end;
             }
-            if stop {
-                break;
+        } else {
+            for index in 0..count {
+                let stop = advance(index, &mut state)?;
+                if repeat.kind == Repetition::Scan {
+                    prefixes.push(state.clone());
+                }
+                if stop {
+                    break;
+                }
             }
         }
-        Ok(if repeat.kind == Repetition::Scan {
+        Ok(if repeat.kind.collects() {
             Scalar::Seq(prefixes.into())
         } else {
             state

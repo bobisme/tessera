@@ -171,6 +171,22 @@
       "editor": {"line": 1, "reason": "Real is not a hashable key"}
     }
   },
+  "segmented": {
+    "source": "tests/fixtures/segmented.tes",
+    "dependencies": ["stdlib/1/segmented.tes", "stdlib/1/seq.tes"],
+    "input": "[[[2,3],[],[7],[]],[[\"é\",\"\"],[],[\"🎉\"]]]"
+  },
+  "segmented_invalid_offsets": {
+    "source": "tests/fixtures/segmented-offsets.tes",
+    "dependencies": ["stdlib/1/segmented.tes", "stdlib/1/seq.tes"],
+    "input": "[[0,2,1,4],[4,5,6]]"
+  },
+  "segmented_private": {
+    "source": "tests/fixtures/backends/segmented-private.tes",
+    "dependencies": ["stdlib/1/segmented.tes"],
+    "input": "[[0],[]]",
+    "reject": {"all": {"line": 1, "reason": "private name 'SegmentStorage'"}}
+  },
   "billing_recovery": {
     "source": "examples/packages/billing-recovery/src/scenarios.tes",
     "dependencies": [

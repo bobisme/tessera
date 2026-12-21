@@ -241,6 +241,19 @@ pub(crate) fn simulation_regions(source: &str) -> impl Iterator<Item = (usize, &
     })
 }
 
+/// Preserve executable evidence declarations while reviewing production edits.
+pub fn native_evidence_source(source: &str) -> Vec<&str> {
+    let native = NativeSource::new(source);
+    native
+        .regions
+        .iter()
+        .map(|region| {
+            let tokens = &native.scan.tokens[region.tokens.clone()];
+            &source[tokens[0].span.start..tokens.last().unwrap().span.end]
+        })
+        .collect()
+}
+
 /// The shared tree retains native suites as token sequences. Check their
 /// declaration boundaries and row identities with the discovery parser too.
 pub(crate) fn verify_test_layout(before: &str, after: &str) -> Result<(), String> {

@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b-sub-ab2","case_id":"case-174","command_id":"batch-9c29988250fdd8ed379daae6998af44c.source-1","extract_text":true,"paths":["tests/segmented_benchmark.rs"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"segmented_benchmark.rs","verification_limits":[]}}

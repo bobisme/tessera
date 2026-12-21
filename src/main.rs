@@ -12,6 +12,7 @@ mod plan_test_cli;
 mod random_cli;
 mod replay_cli;
 mod restricted;
+mod review_cli;
 mod roundtrip_cli;
 mod service;
 mod simulation_cli;
@@ -1573,7 +1574,8 @@ fn execute(
         "{help}\n       tessera plan PROGRAM.tes (--dictionary | --dictionary-source)\n         --dictionary-source includes fingerprints; use only with public sources\n       tessera events check FILE"
     );
     let help = format!(
-        "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       tessera semantic-diff OLD NEW\n       {CODEC_USAGE}\n       {}",
+        "{help}\n       tessera api-diff OLD NEW [--consumer PATH]\n       tessera semantic-diff OLD NEW\n       {}\n       {CODEC_USAGE}\n       {}",
+        review_cli::USAGE,
         migration_cli::USAGE
     );
     let help = format!(
@@ -2301,6 +2303,7 @@ fn main() -> ExitCode {
             case_cli::repair(&args[2..])
         }
         Some("sim") => simulation_cli::run(&args[1..]),
+        Some("review") => review_cli::run(&args[1..]),
         Some("coverage") => coverage_cli::run(&args[1..], true),
         Some("replay") => replay_cli::run(&args[1..]),
         Some("migrate") => migration_cli::run(&args[1..]).map(|()| ExitCode::SUCCESS),

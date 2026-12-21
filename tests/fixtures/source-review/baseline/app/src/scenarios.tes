@@ -1,0 +1,28 @@
+use message (message)
+use std.fs (tryWriteText)
+use std.sim
+
+main(path) : String → Result Unit IOError ← tryWriteText(path, message())
+
+sim "publish the expected message in the virtual world"
+  setup
+    sim.model("text-files/1")
+    sim.grantWrite("review.out")
+  run
+    outcome ← main("review.out")
+  expect
+    outcome is Ok
+    sim.file("review.out") = "reviewed"
+
+sim "failed write preserves the existing virtual file"
+  setup
+    sim.model("text-files/1")
+    sim.grantWrite("review.out")
+    sim.writeFile("review.out", "prior")
+  fault
+    next writeText("review.out") fails Unavailable
+  run
+    outcome ← main("review.out")
+  expect
+    outcome = Err(Unavailable)
+    sim.file("review.out") = "prior"

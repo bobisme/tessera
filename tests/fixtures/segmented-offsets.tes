@@ -1,0 +1,8 @@
+use std.segmented as ragged
+use std.segmented (Error)
+
+main(offsets, values) : Seq Int × Seq Int → ⟨checked: Result (Seq Int) Error⟩ ←
+  checked ← match ragged.fromFlat(offsets, values)
+    Ok(segments) → Ok(ragged.reduce((total, value) ↦ total + value, 0, segments))
+    Err(error) → Err(error)
+  ⟨checked: checked⟩

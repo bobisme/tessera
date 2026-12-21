@@ -1,0 +1,4 @@
+use std.segmented (SegmentStorage)
+
+main(offsets, values) : Seq Int × Seq Int → Int ←
+  length(SegmentStorage(offsets, values))

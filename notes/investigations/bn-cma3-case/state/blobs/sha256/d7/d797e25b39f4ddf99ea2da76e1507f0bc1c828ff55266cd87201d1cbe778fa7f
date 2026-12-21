@@ -1,0 +1,41 @@
+   Compiling tessera v0.1.0 (/home/bob/src/tessera/.maw/workspaces/bn-cma3)
+    Finished `test` profile [unoptimized] target(s) in 22.41s
+     Running tests/data_libraries.rs (target/debug/build/tessera/af326779b309e1cd/out/data_libraries-af326779b309e1cd)
+
+running 8 tests
+test segmented_storage_constructor_is_private ... ok
+test ordered_scan_preserves_its_first_checked_failure ... ok
+test map_changes_and_aggregation_preserve_order_and_duplicate_values ... ok
+test segmented_strings_and_histories_keep_boundaries_and_reset_state ... ok
+test grouping_rejects_unhashable_keys_before_execution ... ok
+test indexed_transforms_preserve_order_and_report_boundaries ... ok
+test segmented_repetitions_match_the_first_nested_failure ... ok
+test segmented_offsets_reject_the_first_invalid_position ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+
+     Running tests/repetition.rs (target/debug/build/tessera/30b3d7e59fb7ad98/out/repetition-30b3d7e59fb7ad98)
+
+running 12 tests
+test checks_dynamic_state_shape_before_accepting_the_next_state ... ok
+test direct_and_partially_applied_lambdas_use_lexical_capture ... ok
+test dense_cells_partial_steps_and_nested_loops ... ok
+test static_checks_include_unused_callbacks_and_body ... ok
+test repetition_cannot_disclose_classified_cardinality_or_state ... ok
+test results_and_plan_through_cli ... ok
+test transition_cannot_make_an_instant_serializable ... ok
+test nested_matches_share_the_repetition_order_for_time_and_random ... ok
+test scoped_callbacks_capture_each_loop_item_and_keep_early_exits_local ... ok
+test optimized_and_reference_commit_only_ordered_steps ... ok
+test map_inside_fold_keeps_callback_effects_and_the_first_failure ... ok
+test propagation_exits_the_enclosing_function_across_both_loops ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/segmented_benchmark.rs (target/debug/build/tessera/ee7fe7da9a6f4a81/out/segmented_benchmark-ee7fe7da9a6f4a81)
+
+running 1 test
+test compare_segmented_with_nested_loops ... ignored, allocation and wall-time measurement; run alone on a pinned core
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

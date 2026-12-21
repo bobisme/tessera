@@ -44,7 +44,7 @@ impl Policy<'_> {
 }
 
 #[derive(Serialize)]
-struct EvidenceReport {
+pub(crate) struct EvidenceReport {
     schema: &'static str,
     version: u32,
     outcome: Status,
@@ -197,6 +197,33 @@ struct PriorProof {
 }
 
 pub fn run(path: &str, seed: u64, policy: Policy<'_>) -> Result<ExitCode, String> {
+    let report = evaluate(Path::new(path), seed, policy);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+    );
+    Ok(if report.passed() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+impl EvidenceReport {
+    pub(crate) fn passed(&self) -> bool {
+        self.outcome == Status::Passed
+    }
+
+    pub(crate) fn proof_scope(&self) -> Option<(&str, &str)> {
+        self.entry
+            .proof
+            .scope
+            .as_ref()
+            .map(|scope| (scope.tool.as_str(), scope.policy.as_str()))
+    }
+}
+
+pub(crate) fn evaluate(path: &Path, seed: u64, policy: Policy<'_>) -> EvidenceReport {
     let mut report = EvidenceReport {
         schema: SCHEMA,
         version: VERSION,
@@ -244,15 +271,7 @@ pub fn run(path: &str, seed: u64, policy: Policy<'_>) -> Result<ExitCode, String
         }
         Err(error) => report.setup_error = Some(error),
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-    );
-    Ok(if report.outcome == Status::Passed {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    report
 }
 
 pub(crate) fn relative_module(project: &Project, file: &Path) -> PathBuf {

@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b-sub-ab2","case_id":"case-174","command_id":"batch-9c29988250fdd8ed379daae6998af44c.source-3","extract_text":true,"paths":["target/tmp/test.log"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"test.log","verification_limits":[]}}

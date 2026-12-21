@@ -1,0 +1,12 @@
+--- a/app/src/values.tes
++++ b/app/src/values.tes
+@@ -1,2 +1,2 @@
+ use numbers (copy)
+-pub values(xs) ← copy(xs)
++pub values(xs) ← copy(xs) → sort
+--- a/app/src/message.tes
++++ b/app/src/message.tes
+@@ -1 +1,2 @@
+-pub message() : String ← "reviewed"
++messageText() : String ← "reviewed"
++pub message() : String ← messageText()

@@ -5,7 +5,6 @@
 use super::{
     Block, Kind, Plan, ScalarOp, Sum, TextOp,
     patterns::Projection,
-    repetition::Repetition,
     streams::{self, StreamOp},
 };
 use crate::modules::{ChannelOp, HostOp, NetworkOp, TaskOp, variants::LinkedTypes};
@@ -199,7 +198,7 @@ impl Check<'_> {
                 ScalarOp::Repeat(repeat) => {
                     self.take(i, src, floor, moves)?;
                     if let Some(seed) = repeat.seed {
-                        if repeat.kind == Repetition::Scan && self.places[seed].is_some() {
+                        if repeat.kind.collects() && self.places[seed].is_some() {
                             return Err(self.error(i, "cannot retain a history of affine states"));
                         }
                         self.take(i, seed, floor, moves)?;

@@ -419,6 +419,13 @@ impl Project {
         Self::package_from_overlays(Workspace::discover(path)?, BTreeMap::new())
     }
 
+    /// Is this file among the resolved sources owned by the selected package?
+    pub fn owns_source(&self, file: &Path) -> bool {
+        self.files
+            .get(file)
+            .is_some_and(|resolved| resolved.package_root == self.workspace.root)
+    }
+
     /// [`Project::load_package`] with editor buffers in place of disk files,
     /// so every module that might import a name is resolved.
     pub fn package_from_overlays(

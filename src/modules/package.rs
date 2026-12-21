@@ -395,6 +395,52 @@ fn read_manifest(root: &Path, file: &Path) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
+/// Preflight an isolated, regular-file-only checkout before invoking any
+/// resolver. Every dependency must be a local path inside the same snapshot.
+pub fn validate_review_packages(snapshot: &Path, root: &Path) -> Result<(), String> {
+    use std::{collections::BTreeSet, path::Component};
+
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![root.to_owned()];
+    while let Some(package) = pending.pop() {
+        if !seen.insert(package.clone()) {
+            continue;
+        }
+        let file = package.join(MANIFEST);
+        let manifest = read_manifest(&package, &file)
+            .map_err(|error| format!("{}: {error}", file.display()))?;
+        for (alias, dep) in manifest.dependencies {
+            let invalid = || {
+                format!(
+                    "{}: dependency {alias} must stay inside the Git snapshot",
+                    file.display()
+                )
+            };
+            let path = dep
+                .path
+                .as_deref()
+                .filter(|path| !path.trim().is_empty())
+                .ok_or_else(invalid)?;
+            if dep.git.is_some() || dep.branch.is_some() || dep.tag.is_some() || dep.rev.is_some() {
+                return Err(invalid());
+            }
+            let mut child = package.clone();
+            for component in Path::new(path).components() {
+                match component {
+                    Component::Normal(part) => child.push(part),
+                    Component::CurDir => {}
+                    Component::ParentDir if child != snapshot => {
+                        child.pop();
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            pending.push(child);
+        }
+    }
+    Ok(())
+}
+
 impl Dependency {
     fn resolve(
         &self,

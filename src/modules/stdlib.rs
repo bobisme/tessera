@@ -49,6 +49,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "random.tes" => Some(include_str!("../../stdlib/1/random.tes")),
         "refine.tes" => Some(include_str!("../../stdlib/1/refine.tes")),
         "seq.tes" => Some(include_str!("../../stdlib/1/seq.tes")),
+        "segmented.tes" => Some(include_str!("../../stdlib/1/segmented.tes")),
         "sim.tes" => Some(include_str!("../../stdlib/1/sim.tes")),
         "stats.tes" => Some(include_str!("../../stdlib/1/stats.tes")),
         "task.tes" => Some(include_str!("../../stdlib/1/task.tes")),
@@ -78,9 +79,18 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
         Some("json.tes") => crate::composite::scalars::JsonOp::named(name).is_some(),
         Some("random.tes") => crate::composite::scalars::RandomOp::named(name).is_some(),
         Some("seq.tes") => name == "concatSeq",
+        Some("segmented.tes") => {
+            matches!(name, "badSegmentOffset" | "reduceSegments" | "scanSegments")
+        }
         Some("collections.tes") => matches!(name, "groupEntries" | "storeOptionalEntry"),
         _ => false,
     }
+}
+
+/// These toolchain combinators are specialized and checked at each call.
+/// Explicit signatures cannot yet describe a higher-order parameter.
+pub(super) fn inferred_segmented_callback(file: &Path, name: &str) -> bool {
+    file == root().join("segmented.tes") && matches!(name, "mapValues" | "reduce" | "scanAfter")
 }
 
 /// Only toolchain-owned declarations can introduce these intrinsics.

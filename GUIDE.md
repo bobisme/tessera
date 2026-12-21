@@ -1612,6 +1612,59 @@ contracts stay visible even when a local claim is confirmed. Neither proof
 mode certifies the executable or other execution targets. CI mode does not
 collect coverage or run the separate spec or documentation suites.
 
+### Review and publish a source patch
+
+From a Git repository, create a dedicated publication ref from the commit
+you want to review. Use a unified diff with `a/` and `b/` paths relative to
+the repository root. Omit `--package` for a package at the repository root.
+
+```sh
+git update-ref refs/tessera/review/repair HEAD
+tessera review change.diff --ref refs/tessera/review/repair --package app --simulate
+tessera review change.diff --ref refs/tessera/review/repair --package app --simulate --approve ID
+git show refs/tessera/review/repair
+```
+
+Read the review command's `tessera.source-review` JSON and use its `approval`
+value only after accepting the change and evidence. The review stages the
+entire patch in a temporary Git index and resolves the before and after
+trees separately. The report includes the changed paths and candidate tree,
+the [semantic diff](#compare-package-behavior), CI evidence, and simulation
+results with exact trial coordinates. A missing or failing gate yields no
+approval. Native test failures include the test runner's counterexample
+when available; failed simulation trials include their execution evidence.
+
+The gate runs the selected package's complete native unit, table and property
+suite, checks the eligible Lean 4.36.0 claims of its CI entry, and explores
+every simulation declared in that package's production sources, using the
+declaring module's typed scalar `main`. `--simulate` authorizes virtual
+providers only. Each scenario runs its first two seeds,
+up to two declared fault masks and up to two schedules. By default the proof
+policy is `--prove` behavior. Pass `--require-proof REPORT` to require all
+current receipts from a trusted CI report or `--reuse-proof REPORT` to reuse
+compatible receipts and check remaining claims. Neither option skips tests
+or simulation.
+
+The approval binds the repository, publication ref, base commit, patch,
+candidate tree, package snapshots, Tessera build and proof policy/tool
+identity, including the bytes of any supplied proof report. Approval
+re-stages and rechecks the candidate. Git compares the ref with the reviewed
+base when publishing one commit, so a concurrent ref update cannot publish a
+partial patch or approve against an updated dependency. A dependency update
+on the publication ref requires a new review even if the patch still applies.
+Working tree files, the caller's index and checked-out branch are never used
+as evidence or modified. A late publication conflict may leave Git objects
+that no ref points to.
+
+This command accepts regular `.tes` source edits in one selected package.
+Its local path dependencies must be committed in the same Git tree. Manifest,
+lockfile, inline test and simulation declaration edits are rejected, and
+external or Git dependencies are unsupported. Production helpers used by
+checks can still change and remain part of the review. The gate does not
+check reverse dependents outside the selected package, live integrations,
+other targets, full behavior equivalence, or all schedules. It reports
+failures without inventing a repair.
+
 ### Test coverage and changed sites
 
 ```sh
@@ -2100,6 +2153,36 @@ echo '[[["b",1],["a",2]],[["a",8],["c",3]],[["b",5],["b",5]],["ba","ab","bc"]]' 
 
 These examples run on the CPU interpreter; see the
 [target matrix](notes/language/capability-matrix.md#sequence-and-collection-transforms).
+
+### Store ragged sequences with `std.segmented`
+
+`Segments[T]` stores one immutable offset sequence and one immutable flat
+value sequence. Offsets start at zero, never decrease and end at the
+number of values. `[0,3,3,5]` describes three segments: three items, an
+empty segment and two items. `[0]` describes zero segments.
+
+| Helper | Result |
+|---|---|
+| `fromFlat(offsets, values)` | Returns `Ok(segments)` using the existing buffers. Returns `Err(MissingOffsets())` for no offsets, `Err(InvalidOffset(index, value))` for the first nonzero start, decreasing or out-of-range offset, or `Err(WrongEnd(expected, actual))` if a valid final offset is short. |
+| `fromNested(parts)` | Packs a `Seq (Seq T)` in outer then inner order, preserving every empty segment. |
+| `offsets(segments)` / `values(segments)` | Return the corresponding buffer. |
+| `count(segments)` / `get(index, segments)` | Count every segment, or copy the values in one zero-based segment. `get` returns `None()` for an invalid index and `Some([])` for an empty segment. |
+| `mapValues(mapper, segments)` | Maps each item once, preserving offsets. The mapper may change the element type. |
+| `reduce(step, seed, segments)` | Ordered left fold from the seed in each segment. Returns one item per segment, including the seed for each empty segment. |
+| `scanAfter(step, seed, segments)` | Starts each segment with the seed and emits the state after each item. Retains offsets and emits nothing for empty segments. |
+
+Callbacks run in segment order, then item order, and stop at the first
+checked failure. One level is packed; storing text preserves each string
+as a value. Scan and reduction traverse the flat buffer directly without
+materializing a sequence per segment.
+
+```sh
+echo '[[[2,3],[],[7],[]],[["é",""],[],["🎉"]]]' | tessera run tests/fixtures/segmented.tes
+echo '[[0,2,1,4],[4,5,6]]' | tessera run tests/fixtures/segmented-offsets.tes
+```
+
+These operations use the CPU interpreter. See the
+[target matrix](notes/language/capability-matrix.md#segmented-sequences).
 
 ### Model state machines with `std.machine`
 
