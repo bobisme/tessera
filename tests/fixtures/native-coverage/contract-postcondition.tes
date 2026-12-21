@@ -1,0 +1,6 @@
+pub main(input)
+  spec
+    requires input nonempty
+    ensures result nondecreasing
+    ensures length result = 2
+  ← input → take 3

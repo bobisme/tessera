@@ -29,8 +29,8 @@ failures, effects, deployment, tasks, providers, durability and applications.
 
 The runner builds a fresh standalone Rust CPU executable for each executable
 row, executes it and the interpreter, and checks output or structured failure
-class, operation, declaration span and logical index. The known composite
-contract build rejection is checked separately. Deployment and GPU rows are
+class, operation, declaration span and logical index. Rows may still name
+a documented stock build rejection, which is checked separately. Deployment and GPU rows are
 not executed by this runner; `native_deployment` contains the standalone and
 dependency-inventory tests, including an ignored namespace isolation release
 gate. The runner does not check effect ordering.
@@ -133,9 +133,10 @@ Other existing gates cover substantially more than this seed inventory:
 | Array views, gradients and memory | `tests/array_view.rs`, `tests/gradients.rs`, `tests/memory.rs` | `bn-368a`, `bn-1fq0` |
 | Unicode and collections | `tests/std_text.rs`, `tests/collections.rs` | `bn-1w26` |
 
-Existing differences are not trial regressions: the interpreter executes
-`examples/contract.tes`, while stock CPU rejects its composite contracts.
-For sum overflow the interpreter and stock declaration objects agree, but
+Existing differences are not trial regressions. Top-level vector contracts
+such as `examples/contract.tes` build on all three CPU paths (bn-3bnx);
+helper-scoped clauses, rank properties and real-valued targets still refuse
+to build. For sum overflow the interpreter and stock declaration objects agree, but
 the human-readable message line differs (see `notes/investigations/native-oracle-samples.json`).
 Trial launcher input parsing and diagnostics are narrower still; see
 `performance/native-ir/README.md`. CPU-only does not mean host-independent:

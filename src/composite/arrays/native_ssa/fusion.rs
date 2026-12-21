@@ -58,6 +58,10 @@ impl NativeArray<'_> {
         for &(_, slot) in &self.fields {
             last_use[slot] = Some(self.steps.len());
         }
+        // A promise observes its slot at the publication boundary.
+        for clause in &self.contracts {
+            last_use[clause.slot] = Some(self.steps.len());
+        }
         if let Some(plan) = ranked {
             for (&index, guards) in &plan.guards {
                 for guard in guards {
@@ -213,6 +217,7 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::SumAxis { .. } => "axis-reduction",
         Kernel::Length => "length",
         Kernel::Positive => "filter",
+        Kernel::Sort => "sort",
         Kernel::Matmul => "matmul",
         Kernel::SwapAxes { .. } => "layout-change",
         Kernel::GradientSquare { .. } => "reverse-pass",

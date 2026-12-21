@@ -78,6 +78,10 @@ fn uses(program: &Array<'_>) -> Result<Vec<usize>, Refusal> {
     for &(_, slot) in &program.fields {
         *last.get_mut(slot).ok_or(Refusal::InvalidSchedule)? = n;
     }
+    // Promises observe their slot after the last boundary too.
+    for clause in &program.contracts {
+        *last.get_mut(clause.slot).ok_or(Refusal::InvalidSchedule)? = n;
+    }
     Ok(last)
 }
 

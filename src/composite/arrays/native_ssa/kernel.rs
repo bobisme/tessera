@@ -43,6 +43,7 @@ pub(super) fn compile(
             true,
         ),
         Kernel::Positive => (vec![buffer, buffer], vec![Type::I64], true, true, false),
+        Kernel::Sort => (vec![buffer, buffer], vec![], true, true, false),
         Kernel::GradientSquare => (vec![buffer, ty, buffer], vec![], true, true, true),
         Kernel::Matmul => (
             vec![
@@ -157,6 +158,10 @@ pub(super) fn compile(
                 vec![]
             }
             Kernel::Positive => vec![builder.positive(args[0], args[1])?],
+            Kernel::Sort => {
+                builder.heap_sort(args[0], args[1])?;
+                vec![]
+            }
             Kernel::GradientSquare => {
                 builder.gradient_square(args[0], args[2], element)?;
                 vec![]
@@ -523,6 +528,99 @@ impl LoopBuilder<'_, '_> {
             Ok(Some(b.b.params(join)?[0]))
         })?;
         Ok(result.unwrap())
+    }
+
+    /// Copy `source` into the private destination, then sort it ascending in
+    /// place with an O(n log n), allocation-free heap sort. Integer order is
+    /// total, so the result equals the interpreter's sort.
+    fn heap_sort(&mut self, source: ValueId, dest: ValueId) -> Result<(), Error> {
+        let n = self.one(Op::Len(source))?;
+        self.exact_len(dest, n)?;
+        self.fold(n, None, |b, i, _| {
+            let x = b.load(source, i, i)?;
+            b.store(dest, i, x, i)?;
+            Ok(None)
+        })?;
+        let zero = self.int(0)?;
+        let one = self.int(1)?;
+        let two = self.int(2)?;
+        let bounds = self.sites.bounds.unwrap();
+        // Build a max-heap by sifting each parent, from the last to the root.
+        let parents = self.checked(Math::Div, n, two, bounds, zero)?;
+        self.fold(parents, None, |b, i, _| {
+            let remaining = b.one(Op::WrapSub(parents, i))?;
+            let root = b.one(Op::WrapSub(remaining, one))?;
+            b.sift(dest, root, n)?;
+            Ok(None)
+        })?;
+        // Move the maximum behind the shrinking heap. With n = 0 the limit
+        // is -1 and the loop does not run.
+        let last = self.one(Op::WrapSub(n, one))?;
+        self.fold(last, None, |b, i, _| {
+            let end = b.one(Op::WrapSub(last, i))?;
+            let top = b.load(dest, zero, end)?;
+            let tail = b.load(dest, end, end)?;
+            b.store(dest, zero, tail, end)?;
+            b.store(dest, end, top, end)?;
+            b.sift(dest, zero, end)?;
+            Ok(None)
+        })?;
+        Ok(())
+    }
+
+    /// Restore the max-heap property below `root` within `heap[..end]`.
+    fn sift(&mut self, heap: ValueId, root: ValueId, end: ValueId) -> Result<(), Error> {
+        let bounds = self.sites.bounds.unwrap();
+        let one = self.int(1)?;
+        let two = self.int(2)?;
+        let head = self.block(&[Type::I64])?;
+        let done = self.block(&[])?;
+        self.end(Terminator::Jump(Edge::new(head, [root])))?;
+        self.current = head;
+        let at = self.b.params(head)?[0];
+        let doubled = self.checked(Math::Mul, at, two, bounds, at)?;
+        let left_index = self.checked(Math::Add, doubled, one, bounds, at)?;
+        let has_left = self.one(Op::Compare(Compare::Lt, left_index, end))?;
+        let children = self.block(&[])?;
+        self.end(Terminator::Branch(
+            has_left,
+            Edge::new(children, []),
+            Edge::new(done, []),
+        ))?;
+        self.current = children;
+        let left = self.load(heap, left_index, at)?;
+        // left_index < end, so the successor index cannot overflow.
+        let right_index = self.one(Op::WrapAdd(left_index, one))?;
+        let has_right = self.one(Op::Compare(Compare::Lt, right_index, end))?;
+        let pick = self.block(&[Type::I64, Type::I64])?;
+        let right_child = self.block(&[])?;
+        self.end(Terminator::Branch(
+            has_right,
+            Edge::new(right_child, []),
+            Edge::new(pick, [left_index, left]),
+        ))?;
+        self.current = right_child;
+        let right = self.load(heap, right_index, at)?;
+        let larger = self.one(Op::Compare(Compare::Gt, right, left))?;
+        let index = self.one(Op::Select(larger, right_index, left_index))?;
+        let value = self.one(Op::Select(larger, right, left))?;
+        self.end(Terminator::Jump(Edge::new(pick, [index, value])))?;
+        self.current = pick;
+        let picked = self.b.params(pick)?.to_vec();
+        let top = self.load(heap, at, at)?;
+        let smaller = self.one(Op::Compare(Compare::Lt, top, picked[1]))?;
+        let exchange = self.block(&[])?;
+        self.end(Terminator::Branch(
+            smaller,
+            Edge::new(exchange, []),
+            Edge::new(done, []),
+        ))?;
+        self.current = exchange;
+        self.store(heap, at, picked[1], at)?;
+        self.store(heap, picked[0], top, at)?;
+        self.end(Terminator::Jump(Edge::new(head, [picked[0]])))?;
+        self.current = done;
+        Ok(())
     }
 
     fn binary(&mut self, args: &[ValueId], math: Math, dense: [bool; 2]) -> Result<(), Error> {

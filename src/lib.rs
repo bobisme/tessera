@@ -14,6 +14,7 @@ mod task;
 pub use check::{ComparisonFailure, FailureSearch};
 pub mod composite;
 mod contract;
+pub(crate) mod contract_rules;
 pub mod crypto;
 pub mod durable;
 mod failure;

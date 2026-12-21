@@ -186,6 +186,7 @@ impl Program {
         trials: usize,
         budget: FoldBudget,
     ) -> Result<Self, crate::ExecutionFailure> {
+        let original = source;
         let source = &crate::source::strip(&crate::modules::production_source(source))?;
         if scalars::recognized(source) {
             return Self::parse_linked_scalars(source, &Default::default(), budget);
@@ -204,6 +205,11 @@ impl Program {
                 scalars: None,
             });
         }
+        if (crate::report_header(source) || !Self::uses_extensions(source))
+            && crate::parser::has_contract_header(source)?
+        {
+            return Self::contracted(original);
+        }
         let (graph, input) = types::parse(source)?;
         let schedule = Schedule::new(&graph);
         Ok(Self {
@@ -217,6 +223,34 @@ impl Program {
             scalars: None,
         })
     }
+    /// A program the interpreter evaluates as an ordinary graph with
+    /// top-level `requires`/`ensures` clauses. Use the interpreter's own
+    /// frontend so CPU builds check exactly the clauses `tessera run` checks.
+    /// The algebraic planners are not derived: every evaluation of this
+    /// program admits the input, runs the ordered body and then checks each
+    /// promise. Helper-scoped clauses still have no build lowering.
+    fn contracted(source: &str) -> Result<Self, crate::ExecutionFailure> {
+        let graph = crate::parse(source)?;
+        if !graph.helper_contracts.is_empty() {
+            return Err("contracts are not supported for composite programs".into());
+        }
+        Ok(Self {
+            circuit: None,
+            regions: None,
+            recurrences: None,
+            schedule: Schedule::new(&graph),
+            graph,
+            input: types::Input::default(),
+            arrays: None,
+            scalars: None,
+        })
+    }
+
+    /// Whether evaluation must check top-level contract clauses.
+    pub(crate) fn has_contracts(&self) -> bool {
+        !self.graph.contracts.is_empty()
+    }
+
     pub(crate) fn parse_linked_scalars(
         source: &str,
         linked: &crate::modules::variants::LinkedTypes,
@@ -446,7 +480,7 @@ impl Program {
             return self.run_dims_with_failure(xs, "", false);
         }
         self.check_input(xs)?;
-        if self.graph.output_layout.is_some() {
+        if self.graph.output_layout.is_some() || self.has_contracts() {
             return self
                 .graph
                 .run_with_failure(xs.to_vec(), false, ToString::to_string)

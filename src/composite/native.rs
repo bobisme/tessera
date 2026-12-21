@@ -54,6 +54,14 @@ impl Sites<'_> {
         self.failure_site(failure)
     }
 
+    /// The complete diagnostic the interpreter reports for this failure.
+    pub(super) fn remap(&self, failure: ExecutionFailure) -> ExecutionFailure {
+        match self.0 {
+            Some(linked) => linked.execution_failure(failure),
+            None => failure,
+        }
+    }
+
     pub(super) fn failure_site(&self, failure: ExecutionFailure) -> String {
         let encode = |span: Option<Box<SourceSpan>>| {
             span.map(|span| serde_json::to_string(&span).expect("source span serialization"))
@@ -365,7 +373,24 @@ if use{src} {{for &x in v{src}.iter() {{
         artifact.checked_stdio();
         let input = sites.site("input", self.graph.span(1), None);
         writeln!(artifact.rust, "const INPUT_SITE: Site = {input};").unwrap();
-        self.vector_kernel(&mut artifact, choice, None)?;
+        if self.has_contracts() {
+            // Every run admits the input, evaluates the ordered body and
+            // checks each promise with its interpreter diagnostic. There is
+            // no unchecked fast kernel to bypass a clause.
+            artifact.include(
+                "contract_rules",
+                &[
+                    "\nmod contract_rules {\n",
+                    include_str!("../contract_rules.rs"),
+                    "\n}\n",
+                ],
+            );
+            artifact
+                .rust
+                .push_str("\npub fn kernel(_:&[i64])->Option<String>{None}\n");
+        } else {
+            self.vector_kernel(&mut artifact, choice, None)?;
+        }
         self.vector_kernel(&mut artifact, NativePlan::Materialized, Some(&sites))?;
         artifact.include("vector_driver", &[DRIVER]);
         Ok(artifact)
@@ -397,6 +422,9 @@ if use{src} {{for &x in v{src}.iter() {{
             if let Some((lo, hi)) = self.input.range {
                 let msg = format!("expected {} elements in {lo}..{hi}", self.input.element());
                 writeln!(code, "if v0.iter().any(|x|!({lo}i64..={hi}i64).contains(x)){{return Err(INPUT_SITE.fail(FailureClass::Precondition,{msg:?}))}}").unwrap();
+            }
+            if let Some(sites) = sites {
+                code.push_str(&self.contract_checks(sites, true)?);
             }
         } else if choice == NativePlan::Materialized {
             code.push_str("\npub fn kernel(v0:&[i64])->Option<String>{");
@@ -675,7 +703,8 @@ if use{src} {{for &x in v{src}.iter() {{
                 artifact.include(component, sources);
             }
         }
-        if typed {
+        if let Some(sites) = sites {
+            code.push_str(&self.contract_checks(sites, false)?);
             writeln!(code, "Ok(format!({:?}))\n}}", self.output_format()).unwrap();
             writeln!(
                 artifact.rust,
@@ -703,6 +732,62 @@ if use{src} {{for &x in v{src}.iter() {{
         artifact.rust.push_str(&code);
         Ok(())
     }
+    /// Checked Rust for the top-level preconditions (before any node runs)
+    /// or postconditions (after all nodes), in declaration order.
+    fn contract_checks(&self, sites: &Sites<'_>, requires: bool) -> Result<String, String> {
+        const MARKER: &str = "\u{1f}contract-value\u{1f}";
+        let mut code = String::new();
+        let counted = "match c{Some((u,o,p))=>f.with_counts(u,o,p),None=>f}";
+        let clauses = self
+            .graph
+            .contract_templates(MARKER)
+            .map_err(|message| match sites.0 {
+                Some(linked) => linked.diagnostic(message),
+                None => message,
+            })?;
+        for clause in clauses {
+            if clause.requires != requires {
+                continue;
+            }
+            let rule = format!("contract_rules::Rule::{:?}", clause.rule);
+            let site = sites.failure_site(clause.failure.clone());
+            let message = sites.remap(clause.failure).message;
+            if requires {
+                writeln!(
+                    code,
+                    "if let Some(c)=contract_rules::requires({rule},v0){{let f={site}.fail(FailureClass::Precondition,{message:?});return Err({counted});}}"
+                )
+                .unwrap();
+                continue;
+            }
+            let slot = clause.slot;
+            let output = if self.graph.ty(slot) == Ty::Int {
+                format!("contract_rules::Output::Int(v{slot})")
+            } else {
+                format!("contract_rules::Output::Vector(&v{slot}[..])")
+            };
+            let (before, after) = message
+                .split_once(MARKER)
+                .ok_or("contract diagnostic lost its value marker")?;
+            let unevaluable = match clause.evaluation {
+                Some(failure) => {
+                    let site = sites.failure_site(failure.clone());
+                    let message = sites.remap(failure).message;
+                    format!(
+                        "return Err({site}.fail(FailureClass::PredicateEvaluation,{message:?}))"
+                    )
+                }
+                None => "unreachable!(\"only reductions evaluate a formula\")".into(),
+            };
+            writeln!(
+                code,
+                "{{let out={output};match contract_rules::ensures({rule},v0,out){{contract_rules::Verdict::Holds=>{{}}contract_rules::Verdict::Fails(c)=>{{let f={site}.fail(FailureClass::Postcondition,format!(\"{{}}{{out}}{{}}\",{before:?},{after:?}));return Err({counted});}}contract_rules::Verdict::Unevaluable=>{unevaluable},}}}}"
+            )
+            .unwrap();
+        }
+        Ok(code)
+    }
+
     pub(super) fn output_format(&self) -> String {
         crate::products::render_outputs(
             &self.graph.outputs,

@@ -173,8 +173,14 @@ artifact creation.
 Scalar `Result` contracts run in pure and supported ordered CPU executables.
 The deployment fixtures compare the first failure and source/call spans,
 including the related clause for a predicate evaluation error, and verify
-that later effects are skipped. Legacy vector contracts in the baseline
-below and predicates using interpreter-only operations remain unsupported.
+that later effects are skipped. Top-level vector `requires`/`ensures`
+clauses, including promises on fields of a flat named record, now build with
+stock Rust and both packaged emitters (bn-3bnx), so the `contract` and
+`contract_precondition` CPU build cells in the baseline below are superseded.
+The per-row coverage gate compares all four paths on a failing precondition,
+postcondition and predicate evaluation. Helper-scoped clauses, rank
+properties, real-valued targets and predicates using interpreter-only
+operations remain unsupported.
 
 ## Measured baseline
 

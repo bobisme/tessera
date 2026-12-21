@@ -1,5 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 
+#[path = "native_cli/contracts.rs"]
+mod contracts;
 #[path = "../examples/native-runtime-distribution.rs"]
 #[allow(dead_code)]
 mod distribution;
@@ -372,6 +374,7 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         let Some(path) = path else { continue };
         let destination = root.join(backend);
         flat::verify(root, backend, path, &build);
+        contracts::verify(root, backend, path, &build);
         tasks::verify(root, backend, path, &build);
         provider::verify(root, backend, path, |source, dest| {
             build(backend, source, dest, path)

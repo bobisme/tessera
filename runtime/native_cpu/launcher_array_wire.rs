@@ -10,6 +10,9 @@ pub const FUSION: &[u8; 4] = b"FUSE";
 pub const FIELDS: &[u8; 4] = b"FLDS";
 /// Bound the published record so formatting cannot be amplified by metadata.
 pub const MAX_FIELDS: usize = 64;
+/// Optional last trailing section, after `FUSION` and `FIELDS`: top-level
+/// contract clauses in declaration order.
+pub const CONTRACTS: &[u8; 4] = b"CTRS";
 
 /// Encode the count as the same nonnegative value returned by SSA `len`.
 pub fn buffer_count(len: usize) -> Option<u64> {
@@ -37,6 +40,8 @@ pub enum Action {
     Take = 15,
     /// Checked Real `exp` over a canonical dense operand.
     Exp = 16,
+    /// Ascending integer-vector sort into private staging.
+    Sort = 17,
 }
 
 impl Action {
@@ -58,6 +63,7 @@ impl Action {
             14 => Self::SumAxis,
             15 => Self::Take,
             16 => Self::Exp,
+            17 => Self::Sort,
             _ => return None,
         })
     }
@@ -147,6 +153,19 @@ pub struct Fusion {
     pub reduce: bool,
 }
 
+/// A top-level contract clause, checked at the entry boundary. The rule tag
+/// and parameter use the shared `contract_rules` encoding.
+pub struct Contract<'a> {
+    pub ensures: bool,
+    /// The published slot a promise observes; the input slot 0 otherwise.
+    pub slot: usize,
+    pub tag: u8,
+    pub param: u64,
+    pub diagnostic: Diagnostic<'a>,
+    /// Reported when a reduction's declared formula cannot be evaluated.
+    pub evaluation: Option<Diagnostic<'a>>,
+}
+
 pub struct Array<'a> {
     pub element: Kind,
     pub vector: bool,
@@ -163,6 +182,7 @@ pub struct Array<'a> {
     pub inputs: Vec<Vec<&'a str>>,
     pub boundaries: Vec<Boundary<'a>>,
     pub fusions: Vec<Fusion>,
+    pub contracts: Vec<Contract<'a>>,
 }
 
 impl<'a> Array<'a> {
@@ -234,7 +254,7 @@ impl<'a> Array<'a> {
                     return None;
                 }
                 if matches!(action, Action::Slice) && operands != 3
-                    || matches!(action, Action::Exp) && operands != 1
+                    || matches!(action, Action::Exp | Action::Sort) && operands != 1
                     || matches!(action, Action::Reshape | Action::Flatten | Action::Take)
                         && operands != 0
                 {
@@ -404,6 +424,45 @@ impl<'a> Array<'a> {
         }) {
             return None;
         }
+        let mut contracts = Vec::new();
+        if !cursor.0.is_empty() {
+            cursor.0 = cursor.0.strip_prefix(CONTRACTS)?;
+            let clauses = cursor.number()?;
+            if clauses == 0 || clauses > cursor.0.len() {
+                return None;
+            }
+            contracts.try_reserve_exact(clauses).ok()?;
+            for _ in 0..clauses {
+                let ensures = match cursor.byte()? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                };
+                let slot = cursor.number()?;
+                // Published slots stay materialized and are never reused.
+                if ensures && !fields.iter().any(|&(_, field)| field == slot)
+                    || !ensures && slot != 0
+                {
+                    return None;
+                }
+                let tag = cursor.byte()?;
+                let param = cursor.wide()? as u64;
+                let diagnostic = Diagnostic::decode(&mut cursor)?;
+                let evaluation = match cursor.byte()? {
+                    0 => None,
+                    1 if ensures => Some(Diagnostic::decode(&mut cursor)?),
+                    _ => return None,
+                };
+                contracts.push(Contract {
+                    ensures,
+                    slot,
+                    tag,
+                    param,
+                    diagnostic,
+                    evaluation,
+                });
+            }
+        }
         if !cursor.0.is_empty() {
             return None;
         }
@@ -421,6 +480,7 @@ impl<'a> Array<'a> {
             inputs,
             boundaries,
             fusions,
+            contracts,
         })
     }
 }

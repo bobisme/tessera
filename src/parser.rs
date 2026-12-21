@@ -380,6 +380,11 @@ fn lower_with_calls<'a>(
 
 type Headers<'a> = Vec<(usize, &'a str)>;
 
+/// Whether the program declares leading `requires`/`ensures` clauses.
+pub(crate) fn has_contract_header(source: &str) -> Result<bool, String> {
+    Ok(!tokens(source, false, None, None)?.1.is_empty())
+}
+
 fn tokens(
     source: &str,
     composite: bool,

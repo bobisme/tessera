@@ -1126,3 +1126,71 @@ int main(void) {{
         execute("Cranelift");
     }
 }
+
+#[test]
+fn vector_sort_matches_the_reference_graph() {
+    use Constant::I64 as I;
+    let inputs: &[&[i64]] = &[
+        &[],
+        &[7],
+        &[3, -1, 3, 0],
+        &[i64::MAX, i64::MIN, 0, -1, 1, i64::MAX],
+        &[5, 4, 3, 2, 1, 0, -1, -2, -3],
+        &[2, 2, 2, 1, 1, 1, 3, 3, 3, 0, 0],
+    ];
+    for source in [
+        "f(xs) ← xs → sort",
+        "f(xs) ← xs → sort → take 3",
+        "f(xs) ← xs → take 2 → sort",
+    ] {
+        let program = Program::parse(source).unwrap();
+        let entry = program.native_array(None).unwrap();
+        for xs in inputs {
+            let encoded = xs.iter().copied().map(I).collect::<Vec<_>>();
+            let got = run(&entry, &encoded, "", &mut vec![]);
+            let expected =
+                program
+                    .graph
+                    .run_with_failure(xs.to_vec(), false, |value| match value {
+                        crate::Value::Vector(ys) => ys.clone(),
+                        other => panic!("unexpected {other:?}"),
+                    });
+            match (got, expected) {
+                (Ok((Value::Dense(cells), shape)), Ok(output)) => {
+                    let want = &output.fields[0].1;
+                    assert_eq!(shape, vec![want.len()], "{source} {xs:?}");
+                    assert_eq!(cells, want.iter().copied().map(I).collect::<Vec<_>>());
+                }
+                (Err(native), Err(reference)) => {
+                    assert_eq!(native, reference, "{source} {xs:?}");
+                    assert_eq!(native.class, FailureClass::Bounds);
+                }
+                (got, expected) => panic!(
+                    "{source} {xs:?}: {got:?} vs {:?}",
+                    expected.map(|output| output.fields)
+                ),
+            }
+        }
+    }
+}
+
+#[test]
+fn contracted_vector_entries_refuse_the_in_process_runner() {
+    let program = Program::parse("requires input nonempty\nf(xs) ← xs → sort").unwrap();
+    assert!(program.has_contracts());
+    let entry = program.native_array(None).unwrap();
+    let Err(error) = entry.bind_flat(1, "") else {
+        panic!("the kernel runner cannot check contract clauses");
+    };
+    assert_eq!(error.class, FailureClass::UnsupportedTarget);
+    assert_eq!(error.operation.as_deref(), Some("contract"));
+    // Clauses without a shared rule are refused when lowering, not skipped.
+    let rank = Program::parse("ensures result ∈ input\nf(xs) ← xs → sum").unwrap();
+    let Err(error) = rank.native_array(None) else {
+        panic!("rank properties have no native contract rule");
+    };
+    assert!(
+        error.message.contains("not supported by CPU builds"),
+        "{error:?}"
+    );
+}

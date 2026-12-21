@@ -277,7 +277,15 @@ Limits of the pure launcher:
   is admitted and calls the C library `exp` that the interpreter's
   `f64::exp` binds, so its executable links `libm`; F32 `exp`, `sqrt`,
   `abs` and `sign` refuse. Vector support is the unrefined integer
-  `positive`/`sum`/`length`/checked pointwise subset. Text supports Unicode
+  `positive`/`sum`/`length`/checked pointwise subset plus checked `take`
+  prefix views and `sort` (an SSA heap sort into private staging).
+  Top-level `requires`/`ensures` clauses on integer vectors are checked by
+  the launcher with the interpreter's own predicates
+  (`src/contract_rules.rs`): preconditions after input admission and before
+  any stage, then promises on published fields, in declaration order,
+  before anything is published. Each failure reports the interpreter's
+  class, operation, message, counts and span. Helper-scoped clauses, rank
+  properties and real-valued targets refuse. Text supports Unicode
   scalar length, root-locale Unicode lowercase using the interpreter's pinned
   ICU data, scalar slicing with static offsets, byte slicing with an explicit
   checked result branch, and split followed by a field count. Lowercase

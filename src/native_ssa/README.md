@@ -323,6 +323,15 @@ logical order and reports the first non-finite lane; the rank-zero form
 uses lane 0. As with arithmetic stages, a failure publishes nothing and
 stops any later stage. Fusion treats `exp` as a region barrier.
 
+Integer vectors also admit `sort`, an allocation-free heap sort that copies
+its operand into the private staging buffer. Fusion treats it as a region
+barrier. Top-level contract clauses are not lowered to SSA: they are
+entry-boundary checks in the packaged launcher, evaluated by the same
+`contract_rules` source as the interpreter and stock Rust. A promised slot
+is always published, so fusion keeps it materialized and buffer reuse never
+overwrites it. The in-process kernel runner refuses contracted entries
+rather than running them unchecked.
+
 For dense ranks two through eight, [axis reductions](../../notes/language/native-cpu-axis-reduction.md)
 iterate output cells in row-major order and report the failing input's
 logical index. A zero-length reduction axis contributes the additive identity.

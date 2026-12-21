@@ -35,6 +35,7 @@ enum Kernel {
         axis: usize,
     },
     Positive,
+    Sort,
     Matmul,
     GradientSquare,
     SwapAxes {
@@ -91,6 +92,10 @@ pub(crate) struct NativeArray<'a> {
     result: usize,
     /// Published `(name, slot)` pairs in stock rendering order.
     fields: Vec<(String, usize)>,
+    /// Top-level clauses checked by the packaged launcher at the entry
+    /// boundary: preconditions after input admission, before any stage,
+    /// and promises on published slots before anything is published.
+    contracts: Vec<crate::contract::ClauseTemplate>,
 }
 
 /// Stock output fields when every printed field is a whole slot. Nested
@@ -230,13 +235,10 @@ impl<'a> NativeArray<'a> {
         linked: Option<&'a Linked>,
     ) -> Result<Self, ExecutionFailure> {
         let fields = published_fields(&graph.outputs, graph.output_layout.as_ref(), "vectors")?;
-        if input.range.is_some()
-            || !graph.contracts.is_empty()
-            || !graph.helper_contracts.is_empty()
-        {
+        if input.range.is_some() {
             return Err(unsupported(
                 "entry",
-                "native vectors require unrefined inputs without contracts",
+                "native vectors require unrefined inputs",
             ));
         }
         let mut entry = Self::new(
@@ -245,6 +247,24 @@ impl<'a> NativeArray<'a> {
             ssa::Scalar::I64,
             fields,
         );
+        let refuse_contract = |message: String| {
+            let failure = unsupported("contract", message);
+            match linked {
+                Some(linked) => linked.execution_failure(failure),
+                None => failure,
+            }
+        };
+        entry.contracts = graph
+            .contract_templates(crate::native_ssa::launcher::array_wire::DETAIL)
+            .map_err(refuse_contract)?;
+        if let Some(clause) = entry.contracts.iter().find(|clause| {
+            !clause.requires && !entry.fields.iter().any(|&(_, slot)| slot == clause.slot)
+        }) {
+            return Err(refuse_contract(format!(
+                "{}: native vectors check promises on published fields only",
+                clause.text
+            )));
+        }
         for (index, node) in graph.nodes.iter().enumerate() {
             let src = node.source;
             if let Op::Take(count) = node.op {
@@ -255,6 +275,7 @@ impl<'a> NativeArray<'a> {
             }
             let (kernel, args) = match node.op {
                 Op::Positive => (Kernel::Positive, vec![src]),
+                Op::Sort => (Kernel::Sort, vec![src]),
                 Op::Length => (Kernel::Length, vec![src]),
                 Op::Sum => (Kernel::Sum, vec![src]),
                 Op::Binary(op, rhs) if matches!(node.ty, Ty::Int | Ty::Vector) => {
@@ -289,6 +310,7 @@ impl<'a> NativeArray<'a> {
             steps: Vec::new(),
             result: fields[0].1,
             fields,
+            contracts: Vec::new(),
         }
     }
 
@@ -381,6 +403,14 @@ impl<'a> NativeArray<'a> {
         count: usize,
         dims: &str,
     ) -> Result<BoundArray<'_, 'a>, ExecutionFailure> {
+        if !self.contracts.is_empty() {
+            // Clauses are entry-boundary checks over published values. Only
+            // the packaged launcher can see them; never run without them.
+            return Err(unsupported(
+                "contract",
+                "the in-process kernel runner does not check contract clauses",
+            ));
+        }
         let binding = match self.source {
             Source::Ranked(plan) => {
                 bind::InputBinding::flat(plan, count, dims).map_err(|error| self.remap(error))?
@@ -536,6 +566,10 @@ impl<'a> NativeArray<'a> {
         let mut scalars = vec![];
         let (shape, capacity) = match stage.kernel {
             Kernel::Positive => (vec![], Some(shapes[stage.operands[0]][0])),
+            Kernel::Sort => {
+                let len = shapes[stage.operands[0]][0];
+                (vec![len], Some(len))
+            }
             Kernel::GradientSquare => {
                 let shape = shapes[stage.operands[0]].clone();
                 let count =

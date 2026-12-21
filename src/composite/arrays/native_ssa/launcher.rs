@@ -204,6 +204,7 @@ impl NativeArray<'_> {
             };
             let action = match stage.kernel {
                 Kernel::Positive => Action::Filter,
+                Kernel::Sort => Action::Sort,
                 Kernel::Length if self.element == ssa::Scalar::F32 => Action::LengthF32,
                 Kernel::Sum => Action::Sum,
                 Kernel::SumAxis { .. } => Action::SumAxis,
@@ -286,6 +287,32 @@ impl NativeArray<'_> {
             for (name, slot) in &self.fields {
                 append_text(&mut bytes, name)?;
                 append_count(&mut bytes, *slot)?;
+            }
+        }
+        if !self.contracts.is_empty() {
+            bytes.extend_from_slice(array_wire::CONTRACTS);
+            append_count(&mut bytes, self.contracts.len())?;
+            for clause in &self.contracts {
+                let (tag, param) = clause.rule.encode();
+                bytes.push(u8::from(!clause.requires));
+                append_count(&mut bytes, clause.slot)?;
+                bytes.push(tag);
+                bytes.extend_from_slice(&param.to_le_bytes());
+                // A precondition message is static; a promise names the
+                // observed result where the marker appears.
+                let marker = if clause.requires {
+                    ""
+                } else {
+                    array_wire::DETAIL
+                };
+                template(&mut bytes, &self.remap(clause.failure.clone()), marker)?;
+                match &clause.evaluation {
+                    Some(failure) => {
+                        bytes.push(1);
+                        template(&mut bytes, &self.remap(failure.clone()), "")?;
+                    }
+                    None => bytes.push(0),
+                }
             }
         }
         Launcher::array(self.module.functions.len(), bytes)

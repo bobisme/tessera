@@ -1,5 +1,5 @@
+use crate::contract_rules::{self as rules, Output, Rule, Verdict};
 use crate::{ExecutionFailure, FailureClass, Graph, Ty, Value};
-use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Predicate {
@@ -67,13 +67,10 @@ impl Metric {
     pub(crate) fn result(self, xs: &[i64]) -> Option<Value> {
         let sum = || xs.iter().copied().try_fold(0i64, i64::checked_add);
         let integer = match self {
-            Self::Count => xs.len() as i64,
-            Self::Sum => sum()?,
+            Self::Count | Self::Sum | Self::Product | Self::Energy => {
+                self.rule().expect("shared integer formula").formula(xs)?
+            }
             Self::Distance => crate::indexed::distance(xs).ok()?,
-            Self::Product => xs.iter().copied().try_fold(1i64, i64::checked_mul)?,
-            Self::Energy => xs
-                .iter()
-                .try_fold(0i64, |s, &x| s.checked_add(x.checked_mul(x)?))?,
             Self::Mean | Self::Variance if !xs.is_empty() => {
                 let mean = sum()? as f64 / xs.len() as f64;
                 let expected = if self == Self::Mean {
@@ -89,6 +86,17 @@ impl Metric {
             _ => return None,
         };
         Some(Value::Int(integer))
+    }
+
+    /// The formula shared with CPU builds, if it has one.
+    pub(crate) fn rule(self) -> Option<Rule> {
+        Some(match self {
+            Self::Count => Rule::Count,
+            Self::Sum => Rule::Sum,
+            Self::Product => Rule::Product,
+            Self::Energy => Rule::Energy,
+            Self::Distance | Self::Mean | Self::Variance => return None,
+        })
     }
 
     fn accepts(self, xs: &[i64], value: &Value) -> Option<bool> {
@@ -144,7 +152,7 @@ fn relational_oracle() {
                 available.swap_remove(i);
                 true
             });
-            assert_eq!(submultiset(xs, ys), included);
+            assert_eq!(rules::submultiset(xs, ys), included);
             slots[1] = Value::Vector(ys.clone());
             assert_eq!(graph.contracts[0].holds(&slots), sorted == candidate);
             let n = ys.len();
@@ -212,78 +220,41 @@ impl std::fmt::Display for Predicate {
     }
 }
 
-// Count the requested output, so checking a short prefix uses space
-// proportional to the number of distinct output elements.
-fn submultiset(input: &[i64], output: &[i64]) -> bool {
-    if output.len() > input.len() {
-        return false;
+impl Predicate {
+    /// The integer rule shared with CPU builds, if this predicate has one.
+    pub(crate) fn rule(self) -> Option<Rule> {
+        Some(match self {
+            Rank(_) => return None,
+            Reduction(metric) => return metric.rule(),
+            Length(n) => Rule::Length(n),
+            InputLength => Rule::InputLength,
+            Permutation => Rule::Permutation,
+            Submultiset => Rule::Submultiset,
+            Smallest => Rule::Smallest,
+            Largest => Rule::Largest,
+            SmallestPositive => Rule::SmallestPositive,
+            LargestPositive => Rule::LargestPositive,
+            Frequent(desc) => Rule::Frequent(desc),
+            FrequencyOrder(desc) => Rule::FrequencyOrder(desc),
+            FirstTies => Rule::FirstTies,
+            AtLeast(n) => Rule::AtLeast(n),
+            DistinctCount(n) => Rule::DistinctCount(n),
+            PositiveCount(n) => Rule::PositiveCount(n),
+            Positive => Rule::Positive,
+            Nonnegative => Rule::Nonnegative,
+            Distinct => Rule::Distinct,
+            Asc => Rule::Asc,
+            Desc => Rule::Desc,
+        })
     }
-    if output.is_empty() {
-        return true;
-    }
-    let mut needed = HashMap::new();
-    for &v in output {
-        *needed.entry(v).or_insert(0usize) += 1;
-    }
-    for v in input {
-        if let Some(n) = needed.get_mut(v) {
-            *n -= 1;
-            if *n == 0 {
-                needed.remove(v);
-                if needed.is_empty() {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
-// Check each clause independently of the execution sort. For each count,
-// the selected keys must form a prefix of its first-seen bucket for ties.
-fn frequency_test(p: Predicate, xs: &[i64], ys: &[i64]) -> bool {
-    let mut counts = HashMap::new();
-    let mut keys = Vec::new();
-    for &x in xs {
-        let n = counts.entry(x).or_insert(0usize);
-        if *n == 0 {
-            keys.push(x);
-        }
-        *n += 1;
-    }
-    if ys.iter().any(|y| !counts.contains_key(y)) {
-        return false;
-    }
-    match p {
-        Frequent(desc) => {
-            let selected: HashSet<_> = ys.iter().copied().collect();
-            if selected.len() != ys.len() {
-                return false;
-            }
-            let values = ys.iter().map(|y| counts[y]);
-            let cutoff = if desc { values.min() } else { values.max() };
-            cutoff.is_none_or(|c| {
-                keys.iter().all(|x| {
-                    selected.contains(x) || if desc { counts[x] <= c } else { counts[x] >= c }
-                })
-            })
-        }
-        FrequencyOrder(desc) => ys.windows(2).all(|w| {
-            if desc {
-                counts[&w[0]] >= counts[&w[1]]
-            } else {
-                counts[&w[0]] <= counts[&w[1]]
-            }
-        }),
-        FirstTies => {
-            let mut buckets = HashMap::<usize, Vec<i64>>::new();
-            for x in keys.into_iter().rev() {
-                buckets.entry(counts[&x]).or_default().push(x);
-            }
-            ys.iter()
-                .all(|y| buckets.get_mut(&counts[y]).unwrap().pop() == Some(*y))
-        }
-        _ => unreachable!(),
+/// An integer clause target evaluated by the shared rules.
+fn integer_output(value: &Value) -> Option<Output<'_>> {
+    match value {
+        Value::Vector(xs) => Some(Output::Vector(xs)),
+        Value::Int(x) => Some(Output::Int(*x)),
+        _ => None,
     }
 }
 
@@ -291,32 +262,12 @@ impl Clause {
     fn test<T: PartialOrd + Copy>(&self, xs: &[T], zero: T) -> bool {
         match self.predicate {
             Length(n) => xs.len() == n,
-            Rank(_) | Reduction(_) | InputLength | Permutation | Submultiset | Smallest
-            | Largest | SmallestPositive | LargestPositive | Frequent(_) | FrequencyOrder(_)
-            | FirstTies => {
-                unreachable!("relational output predicate")
-            }
             AtLeast(n) => xs.len() >= n,
             Positive => xs.iter().all(|&x| x > zero),
             Nonnegative => xs.iter().all(|&x| x >= zero),
             Asc => xs.is_sorted(),
             Desc => xs.windows(2).all(|w| w[0] >= w[1]),
-            Distinct | DistinctCount(_) | PositiveCount(_) => unreachable!("integer predicate"),
-        }
-    }
-
-    fn integers(&self, xs: &[i64]) -> bool {
-        match self.predicate {
-            Distinct => {
-                let mut seen = HashSet::new();
-                xs.iter().all(|x| seen.insert(x))
-            }
-            DistinctCount(n) => {
-                let mut seen = HashSet::new();
-                xs.iter().filter(|&&x| seen.insert(x)).take(n).count() == n
-            }
-            PositiveCount(n) => xs.iter().filter(|&&x| x > 0).take(n).count() == n,
-            _ => self.test(xs, 0),
+            _ => unreachable!("integer or relational predicate"),
         }
     }
 
@@ -331,53 +282,30 @@ impl Clause {
         if let Reduction(m) = self.predicate {
             return matches!(input,Value::Vector(xs) if m.accepts(xs,value) == Some(true));
         }
-        if matches!(self.predicate, Frequent(_) | FrequencyOrder(_) | FirstTies) {
-            let (Value::Vector(xs), Value::Vector(ys)) = (input, value) else {
-                unreachable!()
-            };
-            return frequency_test(self.predicate, xs, ys);
+        if let (Some(rule), Value::Vector(xs), Some(output)) =
+            (self.predicate.rule(), input, integer_output(value))
+        {
+            return rules::accepts(rule, xs, output);
         }
-        if matches!(
-            self.predicate,
-            Permutation | Submultiset | Smallest | Largest | SmallestPositive | LargestPositive
-        ) {
-            let (Value::Vector(input), Value::Vector(output)) = (input, value) else {
-                unreachable!("integer relation")
-            };
-            if self.predicate == Permutation && input.len() != output.len() {
-                return false;
-            }
-            let filtered = matches!(self.predicate, SmallestPositive | LargestPositive);
-            if (filtered && output.iter().any(|&x| x <= 0)) || !submultiset(input, output) {
-                return false;
-            }
-            // Inclusion accounts for duplicates at the cutoff. Every
-            // occurrence strictly better than the cutoff must be present.
-            let better = |bound: i64, small: bool| {
-                let count = |xs: &[i64]| {
-                    xs.iter()
-                        .filter(|&&v| {
-                            (!filtered || v > 0) && if small { v < bound } else { v > bound }
-                        })
-                        .count()
-                };
-                count(input) == count(output)
-            };
-            return match self.predicate {
-                Smallest | SmallestPositive => output.iter().max().is_none_or(|&v| better(v, true)),
-                Largest | LargestPositive => output.iter().min().is_none_or(|&v| better(v, false)),
-                _ => true,
-            };
-        }
+        // Clauses that only inspect the target hold for any input value,
+        // as before the rules were shared.
         if self.predicate == InputLength {
             return value.len() == input.len();
         }
+        if let (Some(rule), Some(output)) = (self.predicate.rule(), integer_output(value)) {
+            if !rule.relational() {
+                return rules::accepts(rule, &[], output);
+            }
+        }
         match value {
-            Value::Vector(xs) => self.integers(xs),
             Value::Reals(xs) => self.test(xs, 0.0),
-            Value::Int(x) => self.test(&[*x], 0),
             Value::Real(x) => self.test(&[*x], 0.0),
-            Value::Counts(_) | Value::Bool(_) | Value::Record(_) | Value::Tuple(_) => {
+            Value::Vector(_)
+            | Value::Int(_)
+            | Value::Counts(_)
+            | Value::Bool(_)
+            | Value::Record(_)
+            | Value::Tuple(_) => {
                 unreachable!("unsupported contract target")
             }
         }
@@ -606,25 +534,15 @@ impl Graph {
 
 impl Clause {
     pub(crate) fn precondition_failure(&self, xs: &[i64]) -> Option<ExecutionFailure> {
-        if self.integers(xs) {
-            return None;
-        }
+        let counts = rules::requires(self.predicate.rule().expect("integer requirement"), xs)?;
         let failure = ExecutionFailure::new(
             FailureClass::Precondition,
             "requires",
             format!("{} failed", self.text),
         );
-        Some(match self.predicate {
-            Length(n) | AtLeast(n) => failure.with_counts("elements", xs.len(), n),
-            PositiveCount(n) => {
-                let count = xs.iter().filter(|&&v| v > 0).count();
-                failure.with_counts("positive_elements", count, n)
-            }
-            DistinctCount(n) => {
-                let count = xs.iter().collect::<HashSet<_>>().len();
-                failure.with_counts("distinct_elements", count, n)
-            }
-            _ => failure,
+        Some(match counts {
+            Some((unit, observed, permitted)) => failure.with_counts(unit, observed, permitted),
+            None => failure,
         })
     }
 
@@ -634,15 +552,28 @@ impl Clause {
         value: &Value,
     ) -> Option<ExecutionFailure> {
         let c = self;
+        if let (Some(rule), Value::Vector(xs), Some(output)) =
+            (c.predicate.rule(), input, integer_output(value))
+        {
+            return match rules::ensures(rule, xs, output) {
+                Verdict::Holds => None,
+                Verdict::Unevaluable => Some(c.evaluation_failure(rule.metric().unwrap())),
+                Verdict::Fails(counts) => {
+                    let failure = c.unmet(value);
+                    Some(match counts {
+                        Some((unit, observed, permitted)) => {
+                            failure.with_counts(unit, observed, permitted)
+                        }
+                        None => failure,
+                    })
+                }
+            };
+        }
         let failure = if let (Reduction(metric), Value::Vector(xs)) = (c.predicate, input) {
             match metric.accepts(xs, value) {
                 Some(true) => return None,
                 Some(false) => None,
-                None => Some(ExecutionFailure::new(
-                    FailureClass::PredicateEvaluation,
-                    metric.tag(),
-                    format!("{} could not be evaluated", c.text),
-                )),
+                None => Some(c.evaluation_failure(metric.tag())),
             }
         } else if c.accepts(input, value) {
             return None;
@@ -650,11 +581,7 @@ impl Clause {
             None
         };
         Some(failure.unwrap_or_else(|| {
-            let failure = ExecutionFailure::new(
-                FailureClass::Postcondition,
-                "ensures",
-                format!("{} failed: got {value}", c.text),
-            );
+            let failure = c.unmet(value);
             match c.predicate {
                 Length(n) | AtLeast(n) => failure.with_counts("elements", value.len().unwrap(), n),
                 InputLength => {
@@ -663,6 +590,82 @@ impl Clause {
                 _ => failure,
             }
         }))
+    }
+
+    fn unmet(&self, value: &impl std::fmt::Display) -> ExecutionFailure {
+        ExecutionFailure::new(
+            FailureClass::Postcondition,
+            "ensures",
+            format!("{} failed: got {value}", self.text),
+        )
+    }
+
+    fn evaluation_failure(&self, operation: &str) -> ExecutionFailure {
+        ExecutionFailure::new(
+            FailureClass::PredicateEvaluation,
+            operation,
+            format!("{} could not be evaluated", self.text),
+        )
+    }
+}
+
+/// A top-level clause prepared for a CPU build. Diagnostics are complete
+/// interpreter failures (before linked remapping). In a postcondition message
+/// the observed value appears where the build's marker was supplied.
+pub(crate) struct ClauseTemplate {
+    /// The authored clause, prefixed by its line.
+    pub text: String,
+    pub requires: bool,
+    pub rule: Rule,
+    pub slot: usize,
+    pub failure: ExecutionFailure,
+    /// The reduction formula itself failed, e.g. a checked sum overflowed.
+    pub evaluation: Option<ExecutionFailure>,
+}
+
+impl Graph {
+    /// Prepare every top-level clause, in declaration order, for a CPU build.
+    /// Clauses outside the shared integer rules are refused, never skipped.
+    pub(crate) fn contract_templates(&self, marker: &str) -> Result<Vec<ClauseTemplate>, String> {
+        if !self.helper_contracts.is_empty() {
+            return Err("contracts are not supported for composite programs".into());
+        }
+        let declared = |mut failure: ExecutionFailure, c: &Clause| {
+            failure.declaration = self.span(c.line).map(Box::new);
+            failure
+        };
+        self.contracts
+            .iter()
+            .map(|c| {
+                let rule = c
+                    .predicate
+                    .rule()
+                    .filter(|_| matches!(self.ty(c.slot), Ty::Vector | Ty::Int))
+                    .ok_or_else(|| {
+                        format!("{}: contract is not supported by CPU builds", c.text)
+                    })?;
+                let requires = c.output.is_none();
+                let failure = if requires {
+                    ExecutionFailure::new(
+                        FailureClass::Precondition,
+                        "requires",
+                        format!("{} failed", c.text),
+                    )
+                } else {
+                    c.unmet(&marker)
+                };
+                Ok(ClauseTemplate {
+                    text: c.text.clone(),
+                    requires,
+                    rule,
+                    slot: c.slot,
+                    failure: declared(failure, c),
+                    evaluation: rule
+                        .metric()
+                        .map(|metric| declared(c.evaluation_failure(metric), c)),
+                })
+            })
+            .collect()
     }
 }
 
@@ -701,4 +704,67 @@ impl Graph {
         }
         Ok(())
     }
+}
+
+#[test]
+fn shared_rules_round_trip_and_agree_with_clause_typing() {
+    let predicates = [
+        "length = 3",
+        "length = input",
+        "length ≥ 2",
+        "nonempty",
+        "distinct-count ≥ 2",
+        "positive-count ≥ 1",
+        "positive",
+        "nonnegative",
+        "distinct",
+        "nondecreasing",
+        "nonincreasing",
+        "permutation-of input",
+        "submultiset-of input",
+        "smallest-of input",
+        "largest-of input",
+        "smallest-of positive-input",
+        "largest-of positive-input",
+        "most-frequent-of input",
+        "least-frequent-of input",
+        "frequency-nonincreasing",
+        "frequency-nondecreasing",
+        "ties-by-first-occurrence",
+        "count-of input",
+        "sum-of input",
+        "product-of input",
+        "sum-of-squares-of input",
+    ];
+    let mut admitted = 0;
+    for predicate in predicates {
+        for (body, scalar) in [("xs → sort", false), ("xs → sum", true)] {
+            for target in ["requires input", "ensures result"] {
+                let Ok(graph) = crate::parse(&format!("{target} {predicate}\nf(xs) ← {body}"))
+                else {
+                    continue;
+                };
+                let clause = &graph.contracts[0];
+                let rule = clause
+                    .predicate
+                    .rule()
+                    .expect("every listed predicate is shared");
+                let (tag, param) = rule.encode();
+                assert_eq!(Rule::decode(tag, param), Some(rule), "{predicate}");
+                // The launcher refuses metadata outside interpreter typing.
+                assert!(
+                    rule.admits(clause.output.is_none(), scalar && clause.output.is_some()),
+                    "{target} {predicate} on {body}"
+                );
+                admitted += 1;
+            }
+        }
+    }
+    assert!(admitted >= predicates.len(), "{admitted}");
+    for (tag, param) in [(0, 0), (26, 0), (255, 0), (6, 1), (22, 7)] {
+        assert_eq!(Rule::decode(tag, param), None, "{tag} {param}");
+    }
+    assert!(!Rule::Permutation.admits(true, false));
+    assert!(!Rule::Distinct.admits(false, true));
+    assert!(!Rule::Sum.admits(false, false));
 }

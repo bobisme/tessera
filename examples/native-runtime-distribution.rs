@@ -135,6 +135,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         runtime_dir.join("../../src/composite/arrays/runtime.rs"),
         runtime_dir.join("../../src/composite/arrays/failure.rs"),
         runtime_dir.join("../../src/failure_class.rs"),
+        runtime_dir.join("../../src/contract_rules.rs"),
     ] {
         let bytes =
             fs::read(&file).map_err(|e| format!("read runtime source {}: {e}", file.display()))?;

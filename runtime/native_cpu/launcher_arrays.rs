@@ -3,7 +3,8 @@
 #![allow(dead_code)] // Only the launcher-relevant subset of the shared runtime runs here.
 
 use super::array_wire::{
-    Action, Array, Boundary, Diagnostic, Extent, Fusion, Stage, ViewAxis, ViewFactor, buffer_count,
+    Action, Array, Boundary, Contract, Diagnostic, Extent, Fusion, Stage, ViewAxis, ViewFactor,
+    buffer_count,
 };
 use super::wire::Kind;
 use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
@@ -11,6 +12,8 @@ use std::{borrow::Cow, fmt::Write as _, str::FromStr};
 
 #[path = "../../src/array_view.rs"]
 mod array_view;
+#[path = "../../src/contract_rules.rs"]
+mod contract_rules;
 #[path = "launcher_views.rs"]
 mod view_ops;
 use array_view::LIMIT;
@@ -25,11 +28,18 @@ define_failure_class!();
 trait Cell: Element + Default + FromStr + 'static {
     fn encode(self) -> u64;
     fn decode(bits: u64) -> Option<Self>;
+    /// Contract clauses are defined over integer vectors only.
+    fn integers(_: &[Self]) -> Option<&[i64]> {
+        None
+    }
 }
 
 impl Cell for i64 {
     fn encode(self) -> u64 {
         self as u64
+    }
+    fn integers(cells: &[Self]) -> Option<&[i64]> {
+        Some(cells)
     }
     fn decode(bits: u64) -> Option<Self> {
         Some(bits as i64)
@@ -199,6 +209,8 @@ fn evaluate<T: Cell>(
     let mut allocations = 0usize;
     let mut reuses = 0usize;
     let mut roots = vec![Some(admit(0)?)];
+    // Preconditions follow input admission and precede every stage.
+    check_requirements(program, &inputs[0].cells)?;
     let mut slots = vec![0usize];
     let mut shapes = vec![roots[0].as_ref().expect("admitted root").shape.clone()];
     let mut ranges = vec![0..roots[0].as_ref().expect("admitted root").cells.len()];
@@ -410,8 +422,17 @@ fn evaluate<T: Cell>(
         ranges.push(0..value.cells.len());
         roots.push(Some(value));
     }
-    // Every stage has succeeded. Format all fields, in source order, before
-    // returning anything for publication; a protocol error publishes none.
+    // Every stage has succeeded. Check every promise, in declaration order,
+    // before formatting any field.
+    check_promises(program, &inputs[0].cells, |slot| {
+        let root = roots.get(*slots.get(slot)?)?.as_ref()?;
+        Some((
+            root.cells.get(ranges.get(slot)?.clone())?,
+            shapes.get(slot)?.is_empty(),
+        ))
+    })?;
+    // Format all fields, in source order, before returning anything for
+    // publication; a protocol error publishes none.
     let mut rendered = String::from("⟨");
     for (position, &(name, slot)) in program.fields.iter().enumerate() {
         let result = roots
@@ -454,6 +475,71 @@ fn evaluate<T: Cell>(
         );
     }
     Ok(rendered)
+}
+
+/// Decode a clause's shared rule, rejecting any the interpreter's typing would
+/// not allow on this target.
+fn contract_rule(
+    clause: &Contract<'static>,
+    scalar: bool,
+) -> Result<contract_rules::Rule, Failure<'static>> {
+    contract_rules::Rule::decode(clause.tag, clause.param)
+        .filter(|rule| {
+            rule.admits(!clause.ensures, scalar)
+                && (clause.ensures && rule.metric().is_some()) == clause.evaluation.is_some()
+        })
+        .ok_or_else(protocol)
+}
+
+/// Check `requires` clauses on the admitted input, in declaration order.
+fn check_requirements<T: Cell>(
+    program: &Array<'static>,
+    input: &[T],
+) -> Result<(), Failure<'static>> {
+    for clause in program.contracts.iter().filter(|clause| !clause.ensures) {
+        let rule = contract_rule(clause, false)?;
+        let xs = T::integers(input).ok_or_else(protocol)?;
+        if let Some(counts) = contract_rules::requires(rule, xs) {
+            let mut failure = describe(&clause.diagnostic, "precondition", "");
+            failure.counts = counts;
+            return Err(failure);
+        }
+    }
+    Ok(())
+}
+
+/// Check `ensures` clauses in declaration order against the original input.
+/// `published` returns a slot's cells and whether it is a scalar.
+fn check_promises<'v, T: Cell>(
+    program: &Array<'static>,
+    input: &[T],
+    published: impl Fn(usize) -> Option<(&'v [T], bool)>,
+) -> Result<(), Failure<'static>> {
+    use contract_rules::{Output, Verdict};
+    for clause in program.contracts.iter().filter(|clause| clause.ensures) {
+        let (cells, scalar) = published(clause.slot).ok_or_else(protocol)?;
+        let rule = contract_rule(clause, scalar)?;
+        let xs = T::integers(input).ok_or_else(protocol)?;
+        let output = match (scalar, T::integers(cells).ok_or_else(protocol)?) {
+            (true, &[y]) => Output::Int(y),
+            (true, _) => return Err(protocol()),
+            (false, ys) => Output::Vector(ys),
+        };
+        match contract_rules::ensures(rule, xs, output) {
+            Verdict::Holds => {}
+            Verdict::Unevaluable => {
+                let site = clause.evaluation.as_ref().ok_or_else(protocol)?;
+                return Err(describe(site, "predicate_evaluation", ""));
+            }
+            Verdict::Fails(counts) => {
+                let mut failure =
+                    describe(&clause.diagnostic, "postcondition", &output.to_string());
+                failure.counts = counts;
+                return Err(failure);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn render<T: Cell>(out: &mut String, shape: &[usize], cells: &mut impl Iterator<Item = T>) {
@@ -712,6 +798,16 @@ fn invoke<T: Cell>(
             failure_limit = Some(input.cells.len());
             count
         }
+        Action::Sort => {
+            let [source] = operands else {
+                return Err(protocol());
+            };
+            if !vector || source.shape.len() != 1 {
+                return Err(protocol());
+            }
+            result_shape.clone_from(&source.shape);
+            source.cells.len()
+        }
         Action::Filter | Action::Sum | Action::LengthF32 => {
             let [source] = operands else {
                 return Err(protocol());
@@ -746,6 +842,7 @@ fn invoke<T: Cell>(
         stage.action,
         Action::Pointwise
             | Action::Filter
+            | Action::Sort
             | Action::Matmul
             | Action::SwapAxes
             | Action::GradientSquare
@@ -784,6 +881,7 @@ fn invoke<T: Cell>(
                 result_shape = vec![written];
             }
             Action::Pointwise
+            | Action::Sort
             | Action::Matmul
             | Action::SwapAxes
             | Action::GradientSquare

@@ -250,6 +250,7 @@ fn reuse_falls_back_for_incompatible_or_unsupported_array_plans() {
 }
 
 mod axis;
+mod contracts;
 mod fields;
 mod fusion;
 mod views;

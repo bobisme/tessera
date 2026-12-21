@@ -122,6 +122,7 @@ fn explain_array(
                     Action::LengthF32 => "length-f32",
                     Action::Pointwise => "pointwise",
                     Action::Filter => "filter",
+                    Action::Sort => "sort",
                     Action::Matmul => "matmul",
                     Action::SwapAxes => "swap-axes",
                     Action::GradientSquare => "gradient-square",
@@ -142,6 +143,19 @@ fn explain_array(
                 .unwrap();
             }
         }
+    }
+    for clause in &array.contracts {
+        let (kind, when) = if clause.ensures {
+            ("ensures", "before-publish")
+        } else {
+            ("requires", "after-input-admission")
+        };
+        writeln!(
+            out,
+            "; contract: {kind} slot={} rule-tag={} parameter={} checked={when} operation={}",
+            clause.slot, clause.tag, clause.param, clause.diagnostic.operation
+        )
+        .unwrap();
     }
     if let [_] = array.fields.as_slice() {
         writeln!(out, "; ordered: publish slot={}", array.result).unwrap();
