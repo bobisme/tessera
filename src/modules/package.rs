@@ -107,6 +107,9 @@ pub fn supported_edition(requested: &str) -> Result<&'static str, String> {
 /// Editors and source-only commands need the owner's grammar even when
 /// dependencies are unavailable. Never traverse or fetch dependencies here.
 pub fn source_edition(file: &Path, requested: Option<&str>) -> Result<&'static str, String> {
+    if file.starts_with(super::stdlib::root()) {
+        return Ok(super::stdlib::EDITION);
+    }
     if file != Path::new("-") {
         let real = canonical(file)?;
         let dir = if real.is_dir() {
@@ -241,6 +244,9 @@ impl Workspace {
         tests: bool,
         observe: bool,
     ) -> Result<Self, String> {
+        if let Some(workspace) = Self::standard_library(input) {
+            return Ok(workspace);
+        }
         let path = canonical(input)?;
         let dir = if path.is_dir() {
             path.as_path()
@@ -288,6 +294,22 @@ impl Workspace {
             root: root.to_owned(),
             packages,
             observation_git,
+        })
+    }
+}
+
+impl Workspace {
+    /// The toolchain package with one of its own modules as the entry, so
+    /// an editor can check a standard library source.
+    fn standard_library(entry: &Path) -> Option<Self> {
+        super::stdlib::source(entry)?;
+        let root = super::stdlib::root().to_owned();
+        Some(Self {
+            lock_changes: vec![],
+            entry: entry.to_owned(),
+            root: root.clone(),
+            packages: BTreeMap::from([(root, super::stdlib::package())]),
+            observation_git: BTreeMap::new(),
         })
     }
 }

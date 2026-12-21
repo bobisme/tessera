@@ -1786,6 +1786,96 @@ fn hover_shows_effects_for_local_and_imported_definitions() {
 }
 
 #[test]
+fn provider_backed_helpers_are_checked_at_call_sites() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::start("lsp", false);
+    client.call("initialize", json!({"capabilities":{}}));
+    client.notify("initialized", json!({}));
+    // A helper beside `main`, and a library file whose last definition
+    // would otherwise be linked as an entry.
+    for (name, text) in [
+        (
+            "app.tes",
+            "use std.io (printOrFail as print)\n\nnotice() ← print(\"once\")\n\nmain(x) : Int → Int ← x + 1\n",
+        ),
+        (
+            "lib.tes",
+            "use std.io (printOrFail as print)\n\npub publish(text) ← text → print\n",
+        ),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        let uri = format!("file://{}", path.display());
+        client.notify(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
+        );
+        let published = client.read();
+        assert_eq!(published["method"], "textDocument/publishDiagnostics");
+        assert_eq!(published["params"]["diagnostics"], json!([]), "{name}");
+    }
+    client.finish();
+}
+
+#[test]
+fn editor_checks_a_standard_library_checkout() {
+    // A checkout of `stdlib/1`, edited in place.
+    let dir = tempfile::tempdir().unwrap();
+    let mut pending = vec![std::path::PathBuf::from("stdlib/1")];
+    while let Some(from) = pending.pop() {
+        let to = dir.path().join(&from);
+        std::fs::create_dir_all(&to).unwrap();
+        for item in std::fs::read_dir(&from).unwrap().flatten() {
+            if item.path().is_dir() {
+                pending.push(item.path());
+            } else {
+                std::fs::copy(item.path(), to.join(item.file_name())).unwrap();
+            }
+        }
+    }
+    let edition = dir.path().canonicalize().unwrap().join("stdlib/1");
+    let stats = edition.join("stats.tes");
+    let text = std::fs::read_to_string(&stats).unwrap();
+    let uri = format!("file://{}", stats.display());
+    let mut client = Client::start("lsp", false);
+    client.call("initialize", json!({"capabilities":{}}));
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
+    );
+    let published = client.read();
+    assert_eq!(published["params"]["diagnostics"], json!([]));
+    // `array.sum` leads to the checkout, not to the embedded copy.
+    let line = text.lines().position(|l| l.contains("array.sum")).unwrap();
+    let character = text.lines().nth(line).unwrap().find("sum").unwrap();
+    let location = client.call(
+        "textDocument/definition",
+        json!({"textDocument":{"uri":uri},"position":{"line":line,"character":character}}),
+    );
+    let target = location["uri"].as_str().unwrap();
+    assert!(
+        target.starts_with(&format!("file://{}/", edition.display())),
+        "{location}"
+    );
+    // Resolution errors in the edited buffer are still reported.
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument":{"uri":uri,"version":2},
+            "contentChanges":[{"text":format!("use super.missing as gone\n{text}")}]
+        }),
+    );
+    let published = client.read();
+    let diagnostics = published["params"]["diagnostics"].as_array().unwrap();
+    assert!(
+        diagnostics.iter().any(|d| d["message"].as_str().unwrap().contains("missing")),
+        "{published}"
+    );
+    client.finish();
+}
+
+#[test]
 fn no_suspend_lsp_rechecks_calls_when_a_provider_adapter_changes() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.tes");

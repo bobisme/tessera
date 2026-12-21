@@ -154,6 +154,27 @@ pub(super) fn test_intrinsic(target: &super::Target) -> Option<&'static str> {
     }
 }
 
+/// The embedded identity of a toolchain source checked out on disk as
+/// `…/stdlib/1/REL.tes`, with the directory that holds the edition. Lets an
+/// editor check the standard library while it is being changed.
+pub fn embedded_path(file: &Path) -> Option<(PathBuf, PathBuf)> {
+    let edition = file.ancestors().find(|dir| {
+        dir.file_name().is_some_and(|name| name == EDITION)
+            && dir
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == "stdlib")
+    })?;
+    let embedded = root().join(file.strip_prefix(edition).ok()?);
+    source(&embedded)?;
+    Some((edition.to_owned(), embedded))
+}
+
+/// Where an embedded source lives under a checkout's edition directory.
+pub fn disk_path(edition: &Path, embedded: &Path) -> Option<PathBuf> {
+    Some(edition.join(embedded.strip_prefix(root()).ok()?))
+}
+
 pub(super) fn local_file(relative: &Path) -> Option<PathBuf> {
     let path = if relative.as_os_str().is_empty() {
         root().join("lib.tes")

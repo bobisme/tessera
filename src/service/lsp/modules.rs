@@ -40,9 +40,15 @@ pub(super) fn path(uri: &str) -> Option<PathBuf> {
             b
         });
     }
-    PathBuf::from(String::from_utf8(bytes).ok()?)
+    let file = PathBuf::from(String::from_utf8(bytes).ok()?)
         .canonicalize()
-        .ok()
+        .ok()?;
+    // A checkout's `stdlib/1` sources are the toolchain package.
+    if let Some((edition, embedded)) = tessera::modules::std_embedded_path(&file) {
+        *STD_CHECKOUT.lock().unwrap() = Some(edition);
+        return Some(embedded);
+    }
+    Some(file)
 }
 
 /// The sites of one name in one file, for package-wide references and rename.
@@ -78,8 +84,20 @@ pub(super) enum Export<'a> {
     Import(usize),
 }
 
+/// The `stdlib/<edition>` directory of the last standard library source
+/// opened from a checkout, used to turn embedded identities back into files.
+static STD_CHECKOUT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The checkout file for an embedded standard library identity, if one is open.
+fn std_checkout_file(embedded: &Path) -> Option<PathBuf> {
+    let edition = STD_CHECKOUT.lock().unwrap().clone()?;
+    tessera::modules::std_disk_path(&edition, embedded).filter(|file| file.is_file())
+}
+
 fn file_uri(path: &Path) -> String {
     use std::fmt::Write;
+    let checkout = std_checkout_file(path);
+    let path = checkout.as_deref().unwrap_or(path);
     let mut uri = "file://".to_owned();
     for &b in path.as_os_str().as_encoded_bytes() {
         if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
@@ -105,6 +123,26 @@ impl Server {
     fn load(&self, entry: &Path, whole: bool) -> Result<Project, String> {
         let workspace = Workspace::discover(entry)?;
         let mut overlays = std::collections::BTreeMap::new();
+        let mut checkout = std::collections::BTreeMap::new();
+        // Editing the standard library: its other modules come from the same
+        // checkout, not from the copy embedded when this server was built.
+        if let Some(edition) = STD_CHECKOUT.lock().unwrap().clone()
+            && tessera::modules::std_source(entry).is_some()
+        {
+            let mut dirs = vec![edition];
+            while let Some(dir) = dirs.pop() {
+                for item in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    let file = item.path();
+                    if file.is_dir() {
+                        dirs.push(file);
+                    } else if let Some((_, embedded)) = tessera::modules::std_embedded_path(&file)
+                        && let Ok(text) = std::fs::read_to_string(&file)
+                    {
+                        checkout.insert(embedded, text);
+                    }
+                }
+            }
+        }
         let mut unsynced = BTreeSet::new();
         for (uri, doc) in &self.docs {
             let Some(file) = path(uri) else {
@@ -123,6 +161,9 @@ impl Server {
             if overlays.insert(file, doc.source.clone()).is_some() {
                 return Err("conflicting buffers for one module".into());
             }
+        }
+        for (file, text) in checkout {
+            overlays.entry(file).or_insert(text);
         }
         let project = if whole {
             Project::package_from_overlays(workspace, overlays)?
@@ -164,11 +205,21 @@ impl Server {
             let result = self.project(&entry).and_then(|project| {
                 deps = Some(project.files.keys().cloned().collect());
                 let selected = project.entry_definition(None);
-                for def in &project.files[&entry].module.definitions {
+                // Standard library definitions are generic or lower built-ins
+                // at their call sites, so only resolution applies here.
+                let definitions = if tessera::modules::std_source(&entry).is_some() {
+                    &[][..]
+                } else {
+                    &project.files[&entry].module.definitions[..]
+                };
+                for def in definitions {
                     if def.is_hole() || def.is_type_declaration() {
                         continue;
                     }
                     if def.name.text != "main" && project.check_symbolic_helper(&entry, def)? {
+                        continue;
+                    }
+                    if def.name.text != "main" && project.provider_helper(&entry, def)? {
                         continue;
                     }
                     if !selected.is_some_and(|entry| entry.name == def.name)
@@ -528,10 +579,12 @@ impl Server {
             .docs
             .iter()
             .find(|(u, _)| path(u).as_ref() == Some(&target.module));
-        let (dest, source) = if let Some(source) = tessera::modules::std_source(&target.module) {
-            (target.module.display().to_string(), source.to_owned())
-        } else if let Some((u, d)) = open {
+        let (dest, source) = if let Some((u, d)) = open {
             (u.clone(), d.source.clone())
+        } else if let Some(file) = std_checkout_file(&target.module) {
+            (file_uri(&file), std::fs::read_to_string(&file).ok()?)
+        } else if let Some(source) = tessera::modules::std_source(&target.module) {
+            (target.module.display().to_string(), source.to_owned())
         } else {
             (
                 file_uri(&target.module),

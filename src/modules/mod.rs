@@ -93,7 +93,7 @@ mod stdlib;
 mod syntax;
 pub use package::*;
 pub use resolve::*;
-pub use stdlib::{EDITION, PRELUDE, source as std_source};
+pub use stdlib::{EDITION, PRELUDE, disk_path as std_disk_path, embedded_path as std_embedded_path, source as std_source};
 pub use syntax::*;
 mod aliases;
 pub(crate) mod variants;

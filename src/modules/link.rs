@@ -940,13 +940,7 @@ impl Project {
             definition: Some(main.name.text.clone()),
         };
         let reachable = self.reachable(&start);
-        let repetition = self.reaches_repetition(&reachable);
-        let provider_entry = reachable.iter().any(|target| host_op(target).is_some())
-            && (has_scalar_signature(
-                &self.with_expanded_signature(entry, main)?,
-                repetition || self.reaches_record_update(&reachable),
-            ) || self.uses_nominal_types(&reachable, &self.nominal_names())?
-                || self.uses_secret_types(&reachable)?);
+        let provider_entry = self.provider_entry(entry, main, &reachable)?;
         for target in &reachable {
             let def = self
                 .definition(target)
@@ -967,6 +961,41 @@ impl Project {
             }
         }
         Ok(self.lower(start, reachable, true, false)?)
+    }
+
+    /// Whether `main` can link the host-provided declarations it reaches:
+    /// it reaches one and its signature or types give the provider a typed
+    /// scalar boundary.
+    fn provider_entry(
+        &self,
+        entry: &Path,
+        main: &Definition,
+        reachable: &BTreeSet<Target>,
+    ) -> Result<bool, String> {
+        if !reachable.iter().any(|target| host_op(target).is_some()) {
+            return Ok(false);
+        }
+        let repetition = self.reaches_repetition(reachable);
+        Ok(has_scalar_signature(
+            &self.with_expanded_signature(entry, main)?,
+            repetition || self.reaches_record_update(reachable),
+        ) || self.uses_nominal_types(reachable, &self.nominal_names())?
+            || self.uses_secret_types(reachable)?)
+    }
+
+    /// A helper that reaches a host-provided declaration but cannot link it
+    /// on its own, such as `notice() ← print("once")`. Its body is checked
+    /// when an entry that calls it links.
+    pub fn provider_helper(&self, file: &Path, def: &Definition) -> Result<bool, String> {
+        if def.is_hole() {
+            return Ok(false);
+        }
+        let reachable = self.reachable(&Target {
+            module: file.to_owned(),
+            definition: Some(def.name.text.clone()),
+        });
+        Ok(reachable.iter().any(|target| host_op(target).is_some())
+            && !self.provider_entry(file, def, &reachable)?)
     }
 
     /// Embedded host declarations are implemented by an explicit provider.

@@ -131,6 +131,14 @@ fn check_project(
                 note(&format!("{label}: record rows checked at call sites"));
                 continue;
             }
+            // A file without `main` falls back to its last definition, which
+            // may be a library helper rather than a runnable entry.
+            if (!selected || def.name.text != "main") && project.provider_helper(source, def)? {
+                note(&format!(
+                    "{label}: provider-backed helper checked at call sites"
+                ));
+                continue;
+            }
             if !selected && !def.is_hole() && project.uses_contextual_origins(source, def) {
                 note(&format!(
                     "{label}: scoped origin helper checked at call sites"

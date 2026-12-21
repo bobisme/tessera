@@ -400,6 +400,7 @@ impl Project {
         let entry = project.workspace.entry.clone();
         let package = &project.workspace.packages[&root];
         if package.version.is_some()
+            && root != stdlib::root()
             && Some(&entry) != package.library.as_ref()
             && Some(&entry) != package.main.as_ref()
         {
@@ -800,7 +801,8 @@ impl Project {
             return Err(format!("module import cycle back to {}", file.display()));
         }
         stack.push(file.to_owned());
-        let text = if root == stdlib::root() {
+        // An editor buffer may replace a toolchain source while it is edited.
+        let text = if root == stdlib::root() && !self.overlays.contains_key(file) {
             stdlib::source(file)
                 .ok_or_else(|| format!("unknown toolchain source {}", file.display()))?
                 .to_owned()
