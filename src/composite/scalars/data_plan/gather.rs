@@ -60,8 +60,7 @@ impl Plan {
         let ascii =
             items.len() >= 8 && text.len() <= items.len().saturating_mul(32) && text.is_ascii();
         let mut cursor = Cursor::default();
-        let mut result = Vec::with_capacity(items.len());
-        for value in items.iter() {
+        let runes = items.iter().map(|value| {
             run.tasks.check_cancelled()?;
             let index = value_ops::offset(value).map_err(|e| self.steps[site].failure(e))?;
             let rune = if ascii {
@@ -69,12 +68,21 @@ impl Plan {
             } else {
                 cursor.get(text, index, items.len() >= 8)
             };
-            let rune = rune.ok_or_else(|| {
-                self.steps[site].failure(format!("index {index} is out of bounds"))
-            })?;
-            result.push(Scalar::Rune(rune));
+            rune.ok_or_else(|| self.steps[site].failure(format!("index {index} is out of bounds")))
+        });
+        if self.data.direct_strings.contains(&(map + 1)) {
+            let mut result = String::with_capacity(items.len());
+            for rune in runes {
+                result.push(rune?);
+            }
+            Ok(Scalar::String(result.into()))
+        } else {
+            let mut result = Vec::with_capacity(items.len());
+            for rune in runes {
+                result.push(Scalar::Rune(rune?));
+            }
+            Ok(Scalar::Seq(result.into()))
         }
-        Ok(Scalar::Seq(result.into()))
     }
 }
 

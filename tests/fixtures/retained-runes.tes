@@ -1,0 +1,3 @@
+main(text, positions) : String × Seq Int → ⟨output: String ∥ runes: Seq Rune⟩ ←
+  selected ← map(i ↦ text[i], positions)
+  ⟨output: fromRunes(selected) ∥ runes: selected⟩

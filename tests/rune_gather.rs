@@ -14,6 +14,11 @@ fn gathers_match_source_including_first_error() {
         .link()
         .unwrap();
     let plan = linked.scalar_plan().unwrap();
+    assert!(plan.explain().contains("direct UTF-8 output"));
+    let mut buffered = linked.scalar_plan().unwrap();
+    buffered.materialize_gathered_runes();
+    assert!(buffered.explain().contains("UTF-8 scalar cursor"));
+    assert!(!buffered.explain().contains("direct UTF-8 output"));
     assert!(
         plan.explain().contains("UTF-8 scalar cursor"),
         "{}",
@@ -41,6 +46,7 @@ fn gathers_match_source_including_first_error() {
             let raw = serde_json::to_string(&(&s, &positions)).unwrap();
             let expected = plan.reference(&raw, false, &mut bindings);
             assert_eq!(plan.run(&raw, false, &mut bindings), expected, "{raw}");
+            assert_eq!(buffered.run(&raw, false, &mut bindings), expected);
             assert_eq!(strict.run(&raw, false, &mut bindings), expected);
         }
     }
@@ -49,4 +55,22 @@ fn gathers_match_source_including_first_error() {
         plan.run(raw, true, &mut bindings),
         plan.reference(raw, true, &mut bindings)
     );
+}
+
+#[test]
+fn retained_runes_still_materialize() {
+    let linked = Project::load("tests/fixtures/retained-runes.tes")
+        .unwrap()
+        .link()
+        .unwrap();
+    let plan = linked.scalar_plan().unwrap();
+    assert!(plan.explain().contains("UTF-8 scalar cursor"));
+    assert!(!plan.explain().contains("direct UTF-8 output"));
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    let raw = r#"["aλ文",[2,1,1]]"#;
+    let result = plan.run(raw, false, &mut bindings).unwrap();
+    assert_eq!(result, plan.reference(raw, false, &mut bindings).unwrap());
+    assert!(result.0.contains("文λλ"));
 }

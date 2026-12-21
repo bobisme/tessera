@@ -8,6 +8,7 @@ mod gather;
 
 #[derive(Default)]
 pub(super) struct DataPlan {
+    pub direct_strings: BTreeSet<usize>, // fromRunes steps fed by a private gather
     pub gathers: BTreeMap<usize, usize>, // ordered map step -> captured string slot
     pub field_counts: BTreeMap<usize, (usize, usize)>, // length step -> text and separator slots
     pub deferred_splits: BTreeSet<usize>,
@@ -28,7 +29,15 @@ impl DataPlan {
             return data;
         }
         let mut uses = vec![0; plan.slots.len()];
+        // Consecutive steps can straddle a lazy arm or callback. Never
+        // forward a string destination across those evaluation boundaries.
+        let mut boundary = vec![false; plan.slots.len()];
         for step in &plan.steps {
+            for block in step.op.nested() {
+                boundary[block.steps.start] = true;
+                boundary[block.steps.end] = true;
+                boundary[block.result] = true;
+            }
             for operand in std::iter::once(step.src).chain(step.op.operands()) {
                 uses[operand] += 1;
             }
@@ -52,6 +61,14 @@ impl DataPlan {
                 && matches!(plan.slots[index.src], Kind::String)
             {
                 data.gathers.insert(i, index.src);
+                if uses[i + 1] == 1
+                    && !boundary[i + 1]
+                    && let Some(next) = plan.steps.get(i + 1)
+                    && next.src == i + 1
+                    && matches!(next.op, ScalarOp::Text(super::TextOp::FromRunes, _))
+                {
+                    data.direct_strings.insert(i + 1);
+                }
             }
             if matches!(step.op, ScalarOp::Text(super::TextOp::Length, _)) {
                 data.plan_fields(plan, i, &uses);

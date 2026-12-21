@@ -2461,6 +2461,12 @@ impl Plan {
                         write!(text, " = {} %{}", op.name(), step.src).unwrap();
                         if optimize
                             && self.data.enabled
+                            && self.data.direct_strings.contains(&(i - 1))
+                        {
+                            text.push_str(" [direct UTF-8 output; no rune sequence]");
+                        }
+                        if optimize
+                            && self.data.enabled
                             && self.data.field_counts.contains_key(&(i - 1))
                         {
                             text.push_str(" [fused split/trim/filter count; borrowed fields]");
@@ -2861,6 +2867,15 @@ impl Plan {
                 self.slots[i + 1].clone(),
                 |x| run.warnings.push(runtime::warn(step.line, x)),
             ),
+            ScalarOp::Text(TextOp::FromRunes, _)
+                if self.data_optimizations(run)
+                    && self.data.direct_strings.contains(&i)
+                    && matches!(values[step.src], Scalar::Unit) =>
+            {
+                // A fused gather has already written this destination. A
+                // folded producer instead leaves an ordinary sequence.
+                Ok(std::mem::replace(&mut run.values[i + 1], Scalar::Unit))
+            }
             ScalarOp::Text(TextOp::SplitLiteral, _)
                 if self.data_optimizations(run) && self.data.deferred_splits.contains(&i) =>
             {
@@ -3140,7 +3155,14 @@ impl Plan {
                 if let Some(&source) = self.data.gathers.get(&i)
                     && self.data_optimizations(run)
                 {
-                    return self.gather(i, source, body.result - 1, run);
+                    let output = self.gather(i, source, body.result - 1, run)?;
+                    if self.data.direct_strings.contains(&(i + 1)) {
+                        // The only consumer is the immediately following
+                        // fromRunes. Keep failures at the index site.
+                        run.values[i + 2] = output;
+                        return Ok(Scalar::Unit);
+                    }
+                    return Ok(output);
                 }
                 if let Some(&select) = self.data.filters.get(&i)
                     && self.data_optimizations(run)
@@ -3306,6 +3328,10 @@ impl Plan {
 
     pub(crate) fn disable_data_optimizations(&mut self) {
         self.data.enabled = false;
+    }
+
+    pub(crate) fn materialize_gathered_runes(&mut self) {
+        self.data.direct_strings.clear();
     }
 
     pub(super) fn run(

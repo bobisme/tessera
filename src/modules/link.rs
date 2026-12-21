@@ -100,6 +100,12 @@ impl OrderedPlan<'_> {
         self.scalar.disable_data_optimizations();
     }
 
+    /// Keep UTF-8 indexing optimizations but materialize the rune sequence
+    /// before `fromRunes`, for comparisons against direct string output.
+    pub fn materialize_gathered_runes(&mut self) {
+        self.scalar.materialize_gathered_runes();
+    }
+
     pub fn cpu_artifact(&self) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
         self.native_artifact(None)
     }
