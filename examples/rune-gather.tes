@@ -1,0 +1,2 @@
+main(text, positions) : String × Seq Int → String ←
+  fromRunes(map(i ↦ text[i], positions))

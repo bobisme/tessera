@@ -1,44 +1,8 @@
 //! Run on one pinned CPU. Allocation counters are off during timing.
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    hint::black_box,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
-    time::Instant,
-};
-use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider, Project};
-
-struct Counting;
-static ENABLED: AtomicBool = AtomicBool::new(false);
-static CALLS: AtomicUsize = AtomicUsize::new(0);
-static BYTES: AtomicUsize = AtomicUsize::new(0);
-fn charge(bytes: usize) {
-    if ENABLED.load(Relaxed) {
-        CALLS.fetch_add(1, Relaxed);
-        BYTES.fetch_add(bytes, Relaxed);
-    }
-}
-// SAFETY: all pointer and layout arguments pass unchanged to System.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        charge(l.size());
-        unsafe { System.alloc(l) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        unsafe { System.dealloc(p, l) }
-    }
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        charge(n);
-        unsafe { System.realloc(p, l, n) }
-    }
-}
-#[global_allocator]
-static ALLOC: Counting = Counting;
-struct Pure;
-impl EffectProvider for Pure {
-    fn supports(&self, _: Capability) -> bool {
-        false
-    }
-}
+mod bench_support;
+use bench_support::{BYTES, CALLS, ENABLED, Pure};
+use std::{hint::black_box, sync::atomic::Ordering::Relaxed, time::Instant};
+use tessera::modules::{EffectBindings, EffectGrants, Project};
 
 fn main() {
     let linked = Project::load("examples/field-count.tes")

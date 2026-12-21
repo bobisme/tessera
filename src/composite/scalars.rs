@@ -2576,7 +2576,11 @@ impl Plan {
                             step.src,
                             body.result
                         )
-                        .unwrap()
+                        .unwrap();
+                        if optimize && self.data.enabled && self.data.gathers.contains_key(&(i - 1))
+                        {
+                            text.push_str(" [UTF-8 scalar cursor; lazy checkpoints]");
+                        }
                     }
                     ScalarOp::ParSum => {
                         let scheduling = if optimize {
@@ -3117,6 +3121,11 @@ impl Plan {
                 body,
                 parallel,
             } => {
+                if let Some(&source) = self.data.gathers.get(&i)
+                    && self.data_optimizations(run)
+                {
+                    return self.gather(i, source, body.result - 1, run);
+                }
                 if let Some(&select) = self.data.filters.get(&i)
                     && self.data_optimizations(run)
                 {

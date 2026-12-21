@@ -236,7 +236,7 @@ pub(super) fn mask(
     })
 }
 
-fn offset(value: &Scalar) -> Result<usize, String> {
+pub(super) fn offset(value: &Scalar) -> Result<usize, String> {
     let Scalar::Int(i) = value else {
         unreachable!("checked Int offset");
     };

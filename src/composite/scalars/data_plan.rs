@@ -4,9 +4,11 @@ use super::{Binary, Evaluation, Kind, Plan, ScalarOp, origins::Op, runtime::Bran
 use crate::{ExecutionLimits, modules::EffectBindings};
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod fields;
+mod gather;
 
 #[derive(Default)]
 pub(super) struct DataPlan {
+    pub gathers: BTreeMap<usize, usize>, // ordered map step -> captured string slot
     pub field_counts: BTreeMap<usize, (usize, usize)>, // length step -> text and separator slots
     pub deferred_splits: BTreeSet<usize>,
     pub filters: BTreeMap<usize, usize>, // ordered map step -> select step
@@ -35,6 +37,22 @@ impl DataPlan {
             uses[*slot] += 1;
         }
         for (i, step) in plan.steps.iter().enumerate() {
+            if let ScalarOp::Map {
+                item,
+                body,
+                parallel: false,
+            } = &step.op
+                && let [param, index] = &plan.steps[body.steps.clone()]
+                && matches!(param.op, ScalarOp::MapItem)
+                && *item == body.steps.start + 1
+                && body.result == body.steps.end
+                && let ScalarOp::Text(super::TextOp::Index, [Some(offset), None]) = index.op
+                && offset == *item
+                && index.src <= body.steps.start
+                && matches!(plan.slots[index.src], Kind::String)
+            {
+                data.gathers.insert(i, index.src);
+            }
             if matches!(step.op, ScalarOp::Text(super::TextOp::Length, _)) {
                 data.plan_fields(plan, i, &uses);
             }
