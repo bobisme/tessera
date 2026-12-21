@@ -2080,3 +2080,26 @@ fn canonical_aliases_and_escaping_sources() {
             .contains("escapes package")
     );
 }
+
+#[test]
+fn separate_signature_line_is_rejected_with_the_corrected_definition() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("old.tes");
+    std::fs::write(&file, "# sum\nf : Vec Int n → Int\n\nf(xs) ← sum xs\n").unwrap();
+    for command in ["run", "check", "plan"] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tessera"))
+            .arg(command)
+            .arg(&file)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{command}");
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            error.contains(
+                "old.tes:2:1: write the signature on the definition: `f(xs) : Vec Int n → Int ← …`"
+            ),
+            "{command}: {error}"
+        );
+    }
+}

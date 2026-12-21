@@ -4,8 +4,7 @@
 compatible triples of dimensions:
 
 ```tessera
-multiply : Matrix Int m k × Matrix Int k n → Matrix Int m n
-multiply(a, b) ← a @ b
+multiply(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b
 ```
 
 `k` occurs in both operands, so it has the same value in both. The compiler
@@ -174,8 +173,7 @@ reverse differentiation of floating-point arrays.
 An entry signature or reshape can write a product of dimensions with `*`:
 
 ```tessera
-unpack : Matrix Int batch*context 2 → Array Int [batch,context,2]
-unpack(x) ← x → reshape [batch,_,2]
+unpack(x) : Matrix Int batch*context 2 → Array Int [batch,context,2] ← x → reshape [batch,_,2]
 ```
 
 `--dims batch=3` lets input length infer `context` if the count is exactly
@@ -229,8 +227,7 @@ Each query has `d` features. The result contains one dot product for each
 query–key pair in the same batch.
 
 ```tessera
-scores : Array Real [b,q,d] × Array Real [b,k,d] → Array Real [b,q,k]
-scores(query, key) ← einsum[bqd,bkd→bqk](query, key)
+scores(query, key) : Array Real [b,q,d] × Array Real [b,k,d] → Array Real [b,q,k] ← einsum[bqd,bkd→bqk](query, key)
 ```
 
 ```sh
@@ -340,8 +337,7 @@ for F32 embedding, causal attention and cross-entropy examples. In the
 observation and `w` contains one weight per feature:
 
 ```tessera
-fit : Matrix Real n d × Vec Real d × Vec Real n → ⟨loss: Real ∥ gradient: Vec Real d ∥ next: Vec Real d⟩
-fit(x,w,y) ←
+fit(x,w,y) : Matrix Real n d × Vec Real d × Vec Real n → ⟨loss: Real ∥ gradient: Vec Real d ∥ next: Vec Real d⟩ ←
   error ← einsum[ij,j→i](x,w) - y
   loss ← sum (error²)
   dw ← grad(loss,w)

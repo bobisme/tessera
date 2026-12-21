@@ -4,7 +4,8 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
-use tessera::composite::Program;
+
+include!("support/typed.rs");
 
 const ENERGY: &str = include_str!("../examples/energy.tes");
 const GRAD: &str = include_str!("../examples/gpu-gradient.tes");
@@ -34,19 +35,19 @@ fn batch_input() -> Vec<f32> {
 
 #[test]
 fn batched_reference() {
-    let model = Program::parse(BATCH).unwrap();
+    let model = parse_typed(BATCH).unwrap();
     let gpu = model.ptx(true).unwrap();
     assert!(gpu.contains(".entry attention_"));
     let shared = BATCH.replace("p @ values", "p @ p");
     assert!(
-        !Program::parse(&shared)
+        !parse_typed(&shared)
             .unwrap()
             .ptx(true)
             .unwrap()
             .contains(".entry attention_")
     );
     assert_eq!(
-        Program::parse(include_str!("../examples/batched.tes"))
+        parse_typed(include_str!("../examples/batched.tes"))
             .unwrap()
             .ptx(true)
             .unwrap()
@@ -75,7 +76,7 @@ fn batched_device() {
     let dir = tempfile::tempdir().unwrap();
     let exe = compile(dir.path(), BATCH, "cuda-tree");
     let xs = batch_input();
-    let expected = numbers(&Program::parse(BATCH).unwrap().run_f32(&xs, "n=6").unwrap());
+    let expected = numbers(&parse_typed(BATCH).unwrap().run_f32(&xs, "n=6").unwrap());
     let text = |xs: &[f32]| xs.iter().map(f32::to_string).collect::<Vec<_>>().join(" ");
     let actual = numbers(&execute(&exe, "n=6", &text(&xs)).unwrap());
     assert_eq!(actual.len(), 42);
@@ -259,7 +260,7 @@ fn tf32_products() {
         .collect::<Vec<_>>();
     let dims = "m=16,k=16,n=24";
     let text = xs.iter().map(f32::to_string).collect::<Vec<_>>().join(" ");
-    let expected = Program::parse(&src).unwrap().run_f32(&xs, dims).unwrap();
+    let expected = parse_typed(&src).unwrap().run_f32(&xs, dims).unwrap();
     assert_eq!(numbers(&run(dims, &text).unwrap()), numbers(&expected));
     assert!(
         run("m=1,k=1,n=1", "1 1")
@@ -285,35 +286,35 @@ fn reduction_laws() {
 }
 #[test]
 fn precision_and_export_without_driver() {
-    let p = Program::parse(SUM).unwrap();
+    let p = parse_typed(SUM).unwrap();
     assert_eq!(
         p.run_f32(&[16777216., 1., -16777216.], "").unwrap(),
         "⟨result: 0⟩"
     );
-    let f64p = Program::parse(&SUM.replace("F32", "F64")).unwrap();
+    let f64p = parse_typed(&SUM.replace("F32", "F64")).unwrap();
     assert_eq!(
         f64p.run_real(&[16777216., 1., -16777216.], "").unwrap(),
         "⟨result: 1⟩"
     );
     assert!(p.run_real(&[], "").is_err());
-    let energy = Program::parse(ENERGY).unwrap();
+    let energy = parse_typed(ENERGY).unwrap();
     assert!(energy.run_f32(&[f32::MAX], "").is_err());
     assert!(energy.run_f32(&[f32::NAN], "").is_err());
     assert!(energy.ptx(true).unwrap().contains("bar.sync"));
     assert!(!energy.ptx(false).unwrap().contains("bar.sync"));
     for src in [DOT, BIAS, SWAP, MAP, GRAD, FIT] {
-        assert!(Program::parse(src).unwrap().ptx(false).is_ok())
+        assert!(parse_typed(src).unwrap().ptx(false).is_ok())
     }
     assert!(
-        Program::parse(include_str!("../examples/attention.tes"))
+        parse_typed(include_str!("../examples/attention.tes"))
             .unwrap()
             .ptx(false)
             .is_err()
     );
-    assert!(Program::parse(&SUM.replacen("F32", "F64", 1)).is_err());
-    assert!(Program::parse(&SUM.replace("sum x", "sum (x × 1e80)")).is_err());
+    assert!(parse_typed(&SUM.replacen("F32", "F64", 1)).is_err());
+    assert!(parse_typed(&SUM.replace("sum x", "sum (x × 1e80)")).is_err());
     assert!(energy.gpu_rust("cublas").is_err());
-    let fit = Program::parse(FIT).unwrap();
+    let fit = parse_typed(FIT).unwrap();
     let code = fit.ptx(true).unwrap();
     assert!(code.contains(".entry collapse(") && code.contains(".entry sgd("));
     assert_eq!(
@@ -340,7 +341,7 @@ fn independent_builds() {
 }
 
 fn compare(src: &str, target: &str, dims: &str, text: &str) {
-    let p = Program::parse(src).unwrap();
+    let p = parse_typed(src).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let bin = compile(dir.path(), src, target);
     let want = if p.f32_inputs() {
@@ -501,7 +502,7 @@ fn persistent() {
 
 #[test]
 fn dense_schedule() {
-    let p = Program::parse(MLP).unwrap();
+    let p = parse_typed(MLP).unwrap();
     let code = p.ptx(true).unwrap();
     for (prefix, n) in [
         ("product_", 2),
@@ -517,8 +518,8 @@ fn dense_schedule() {
     let duplicate = BOTH
         .replace("da: Matrix Real m k", "da: Matrix Real k n")
         .replace("grad(loss,a)", "grad(loss,b)");
-    assert!(Program::parse(&duplicate).unwrap().ptx(false).is_err());
-    assert!(Program::parse(BOTH).unwrap().ptx(false).is_ok());
+    assert!(parse_typed(&duplicate).unwrap().ptx(false).is_err());
+    assert!(parse_typed(BOTH).unwrap().ptx(false).is_ok());
 }
 
 fn numbers(text: &str) -> Vec<f32> {
@@ -528,7 +529,7 @@ fn numbers(text: &str) -> Vec<f32> {
 }
 #[test]
 fn sequence_reference() {
-    let p = Program::parse(LM).unwrap();
+    let p = parse_typed(LM).unwrap();
     assert!(p.ptx(false).unwrap_err().contains("cuda-tree"));
     let ptx = p.ptx(true).unwrap();
     assert!(ptx.contains("adamw") && !ptx.contains(".f64") && !ptx.contains('$'));
@@ -544,29 +545,29 @@ fn sequence_reference() {
     let mut invalid = data.clone();
     invalid[0] = 0.25;
     assert!(p.run_f32(&invalid, dims).is_err());
-    let ce =
-        Program::parse("f : Matrix F32 t v × Vec F32 t → Vec F32 t\nf(x,y) ← crossEntropy(x,y)")
-            .unwrap();
+    let ce = parse_typed("f : Matrix F32 t v × Vec F32 t → Vec F32 t\nf(x,y) ← crossEntropy(x,y)")
+        .unwrap();
     assert_eq!(
         ce.run_f32(&[10000., -10000., 1.], "t=1").unwrap(),
         "⟨result: [20000]⟩"
     );
     assert!(ce.run_f32(&[1., 2., 2.], "t=1").is_err());
     let causal =
-        Program::parse("f : Matrix F32 t t → Matrix F32 t t\nf(x) ← causalSoftmax(x)").unwrap();
+        parse_typed("f : Matrix F32 t t → Matrix F32 t t\nf(x) ← causalSoftmax(x)").unwrap();
     assert_eq!(
         causal.run_f32(&[0., 1000., 2., 2.], "t=2").unwrap(),
         "⟨result: [[1, 0], [0.5, 0.5]]⟩"
     );
     assert!(
-        Program::parse(
+        parse_typed(
             "f : Matrix F32 v d × Vec F32 t → Vec F32 t\nf(x,y) ← grad(sum (embedding(x,y)),y)"
         )
         .is_err()
     );
     // Check every CPU adjoint against a separate numerical derivative.
-    let objective = LM.split_once("  ⟨ de:").unwrap().0;
-    let loss = Program::parse(&format!(
+    let model = typed(LM);
+    let objective = model.split_once("  ⟨ de:").unwrap().0;
+    let loss = parse_typed(&format!(
         "{}→ F32\n{}  loss",
         objective.split_once('→').unwrap().0,
         objective.split_once('\n').unwrap().1
@@ -585,13 +586,14 @@ fn sequence_reference() {
 
 #[test]
 fn decoder_reference() {
-    let model = Program::parse(DECODER).unwrap();
+    let model = parse_typed(DECODER).unwrap();
     let data = decoder_inputs();
     let grad = numbers(&model.run_f32(&data, DECODER_DIMS).unwrap());
     assert_eq!(grad.len(), data.len() - 8);
     assert!(model.ptx(true).unwrap().contains("VARIANCE:"));
-    let objective = DECODER.split_once("  ⟨ de:").unwrap().0;
-    let loss = Program::parse(&format!(
+    let source = typed(DECODER);
+    let objective = source.split_once("  ⟨ de:").unwrap().0;
+    let loss = parse_typed(&format!(
         "{}→ F32\n{}  loss",
         objective.split_once('→').unwrap().0,
         objective.split_once('\n').unwrap().1
@@ -617,8 +619,7 @@ fn decoder_reference() {
         );
         offset += count;
     }
-    let norm =
-        Program::parse("f : Matrix F32 t d → Matrix F32 t d\nf(x) ← x → layerNorm 1").unwrap();
+    let norm = parse_typed("f : Matrix F32 t d → Matrix F32 t d\nf(x) ← x → layerNorm 1").unwrap();
     assert_eq!(
         norm.run_f32(&[f32::MAX; 3], "t=1").unwrap(),
         "⟨result: [[0, 0, 0]]⟩"
@@ -639,7 +640,7 @@ fn decoder_device() {
         .collect::<Vec<_>>()
         .join(" ");
     let expected = numbers(
-        &Program::parse(DECODER)
+        &parse_typed(DECODER)
             .unwrap()
             .run_f32(&data, DECODER_DIMS)
             .unwrap(),
@@ -690,7 +691,7 @@ fn sequence_training() {
     let dir = tempfile::tempdir().unwrap();
     let exe = compile(dir.path(), LM, "cuda-tree");
     let mut s = Session::new(&exe, SMALL_DIMS, SMALL);
-    let expected = Program::parse(LM)
+    let expected = parse_typed(LM)
         .unwrap()
         .run_f32(&numbers(SMALL), SMALL_DIMS)
         .unwrap();
@@ -772,7 +773,7 @@ fn dense_training() {
         .split_whitespace()
         .map(|v| v.parse::<f64>().unwrap())
         .collect::<Vec<_>>();
-    let p = Program::parse(MLP).unwrap();
+    let p = parse_typed(MLP).unwrap();
     assert_eq!(s.send("run"), p.reference_real(&data, XOR_DIMS).unwrap());
     let grad = p.real_outputs(&data, XOR_DIMS).unwrap();
     for (j, (start, end)) in [(12, 21), (21, 24)].into_iter().enumerate() {

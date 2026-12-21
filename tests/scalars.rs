@@ -7,6 +7,8 @@ use tessera::{
     composite::{FoldBudget, Program},
 };
 
+include!("support/typed.rs");
+
 fn run(command: &mut Command, input: &str) -> Output {
     let mut child = command
         .stdin(Stdio::piped())
@@ -48,8 +50,7 @@ fn build(dir: &Path, source: &str) -> (std::path::PathBuf, std::path::PathBuf) {
 
 #[test]
 fn scalar_conversions_and_products_share_checked_execution() {
-    let source = "f : Int → (Byte, ⟨ok: Bool ∥ unit: Unit⟩)
-f(x) ←
+    let source = "f(x) : Int → (Byte, ⟨ok: Bool ∥ unit: Unit⟩) ←
   p ← (toByte(x), ⟨ok: x = 7 ∥ unit: ()⟩)
   (value, rest) ← p
   (value, rest)";
@@ -70,7 +71,7 @@ f(x) ←
 
 #[test]
 fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
-    let program = Program::parse("f : Int → Byte\nf(x) ← toByte(quotient(x, 2))").unwrap();
+    let program = parse_typed("f(x) : Int → Byte ← toByte(quotient(x, 2))").unwrap();
     let plan = program.primitive_plan();
     let names = plan["slots"]
         .as_array()
@@ -91,12 +92,11 @@ fn scalar_lowering_reports_conversions_and_rejects_array_only_targets() {
 #[test]
 fn scalar_boundaries_agree_in_interpreter_and_generated_cpu() {
     let source = "
-f : Byte × Int × Real × F32 × Bool × Unit → ⟨wide: Int ∥ narrow: Byte ∥ quotient: Int ∥ real: Real ∥ single: F32 ∥ flag: Bool ∥ nothing: Unit⟩
-f(b, i, r, s, flag, u) ←
+f(b, i, r, s, flag, u) : Byte × Int × Real × F32 × Bool × Unit → ⟨wide: Int ∥ narrow: Byte ∥ quotient: Int ∥ real: Real ∥ single: F32 ∥ flag: Bool ∥ nothing: Unit⟩ ←
   ⟨wide: b + 1 ∥ narrow: toByte(i) ∥ quotient: quotient(-7, i) ∥ real: i / r ∥ single: s + 1.0 ∥ flag: not(flag) ∥ nothing: u⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
-    let program = Program::parse(source).unwrap();
+    let program = parse_typed(source).unwrap();
     let ok = "255 2 4.0 16777216 true ()";
     let expected = "⟨wide: 256, narrow: 2, quotient: -3, real: 0.5, single: 16777216, flag: false, nothing: ()⟩";
     assert_eq!(program.run_scalars(ok, false).unwrap().0, expected);
@@ -174,11 +174,10 @@ f(b, i, r, s, flag, u) ←
 #[test]
 fn signed_minimum_and_real_conversion_boundaries() {
     let source = "
-f : Int × Real → ⟨integral: Int ∥ mixed: Real ∥ minimum: Int ∥ unsignedZero: Bool⟩
-f(i, r) ← ⟨integral: toInt(r) ∥ mixed: i + r ∥ minimum: -9223372036854775808 ∥ unsignedZero: 0.0 = -0.0⟩";
+f(i, r) : Int × Real → ⟨integral: Int ∥ mixed: Real ∥ minimum: Int ∥ unsignedZero: Bool⟩ ← ⟨integral: toInt(r) ∥ mixed: i + r ∥ minimum: -9223372036854775808 ∥ unsignedZero: 0.0 = -0.0⟩";
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(dir.path(), source);
-    let program = Program::parse(source).unwrap();
+    let program = parse_typed(source).unwrap();
     for (input, warns) in [
         ("9007199254740992 -9223372036854775808", false),
         ("9007199254740993 0", true),
@@ -214,38 +213,35 @@ f(i, r) ← ⟨integral: toInt(r) ∥ mixed: i + r ∥ minimum: -922337203685477
 #[test]
 fn typed_scalar_errors_and_explicit_conversions() {
     for (source, message) in [
-        ("f : Int → Bool\nf(x) ← not(x)", "not needs Bool"),
-        ("f : Bool → Int\nf(x) ← x + 1", "needs numbers"),
-        ("f : Unit → Bool\nf(x) ← x = 0", "same kind"),
-        ("f : Byte → Byte\nf(x) ← x + 1", "inferred result: Int"),
+        ("f(x) : Int → Bool ← not(x)", "not needs Bool"),
+        ("f(x) : Bool → Int ← x + 1", "needs numbers"),
+        ("f(x) : Unit → Bool ← x = 0", "same kind"),
+        ("f(x) : Byte → Byte ← x + 1", "inferred result: Int"),
         (
-            "f : F32 × Real → F32\nf(x, y) ← x + y",
+            "f(x, y) : F32 × Real → F32 ← x + y",
             "explicit numeric conversion",
         ),
         (
-            "f : F32 × Int → F32\nf(x, y) ← x + y",
+            "f(x, y) : F32 × Int → F32 ← x + y",
+            "explicit numeric conversion",
+        ),
+        ("f(x) : F32 → F32 ← x + 1.0e40", "literal outside F32 range"),
+        (
+            "f(x) : F32 → ⟨a: Int ∥ b: F32⟩ ←\n  p ← ⟨v: 1⟩\n  ⟨a: p.v + 2 ∥ b: x + p.v⟩",
             "explicit numeric conversion",
         ),
         (
-            "f : F32 → F32\nf(x) ← x + 1.0e40",
-            "literal outside F32 range",
-        ),
-        (
-            "f : F32 → ⟨a: Int ∥ b: F32⟩\nf(x) ←\n  p ← ⟨v: 1⟩\n  ⟨a: p.v + 2 ∥ b: x + p.v⟩",
-            "explicit numeric conversion",
-        ),
-        (
-            "f : () → Int\nf() ← 9223372036854775808",
+            "f() : () → Int ← 9223372036854775808",
             "integer literal out of range",
         ),
     ] {
         assert!(
-            Program::parse(source).err().unwrap().contains(message),
+            parse_typed(source).err().unwrap().contains(message),
             "{source}"
         );
     }
-    let source = "f : F64 × F32 → Real\nf(r,s) ← toReal(s + toF32(r))";
-    let program = Program::parse(source).unwrap();
+    let source = "f(r,s) : F64 × F32 → Real ← toReal(s + toF32(r))";
+    let program = parse_typed(source).unwrap();
     assert_eq!(
         program.run_scalars("1.5 2.25", false).unwrap().0,
         "⟨result: 3.75⟩"
@@ -257,21 +253,21 @@ fn typed_scalar_errors_and_explicit_conversions() {
             .to_string()
             .contains("non-finite F32")
     );
-    let source = "f : () → Unit\nf() ← ()";
+    let source = "f() : () → Unit ← ()";
     assert_eq!(
-        Program::parse(source)
+        parse_typed(source)
             .unwrap()
             .run_scalars("", false)
             .unwrap()
             .0,
         "⟨result: ()⟩"
     );
-    let source = "f : Int → Int\nf(x) ← quotient(x, -1)";
+    let source = "f(x) : Int → Int ← quotient(x, -1)";
     let dir = tempfile::tempdir().unwrap();
     let (_, executable) = build(dir.path(), source);
     let input = "-9223372036854775808";
     assert!(
-        Program::parse(source)
+        parse_typed(source)
             .unwrap()
             .run_scalars(input, false)
             .unwrap_err()
@@ -335,24 +331,24 @@ fn optimized_cpu_preserves_lazy_if_and_strict_where() {
 
     for (source, input, message) in [
         (
-            "f : Real → Real\nf(x) ← where(x = 0.0, 0.0, 1.0 ÷ x)",
+            "f(x) : Real → Real ← where(x = 0.0, 0.0, 1.0 ÷ x)",
             "0",
             "division by zero",
         ),
         (
-            "f : Bool → Int\nf(flag) ← where(flag, quotient(1, 0), toInt(1.5))",
+            "f(flag) : Bool → Int ← where(flag, quotient(1, 0), toInt(1.5))",
             "false",
             "division by zero",
         ),
         (
-            "f : Real → Real\nf(x) ← if x > 0.0 then 0.0 else 1.0 ÷ x",
+            "f(x) : Real → Real ← if x > 0.0 then 0.0 else 1.0 ÷ x",
             "0",
             "division by zero",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (file, executable) = build(dir.path(), source);
-        let failure = Program::parse(source)
+        let failure = parse_typed(source)
             .unwrap()
             .run_scalars(input, false)
             .unwrap_err();
@@ -372,9 +368,8 @@ fn optimized_cpu_preserves_lazy_if_and_strict_where() {
 #[test]
 fn boolean_precedence_comparison_chains_and_branch_local_helper_calls() {
     let source = "
-f : Int × Bool → ⟨logic: Bool ∥ chain: Bool ∥ once: Bool ∥ shared: Int⟩
 inc(x) ← x + 1
-f(n, b) ←
+f(n, b) : Int × Bool → ⟨logic: Bool ∥ chain: Bool ∥ once: Bool ∥ shared: Int⟩ ←
   ⟨logic: b or false and quotient(n, 0) = 1
     ∥ chain: 1 < n <= 9007199254740993 != quotient(n, n)
     ∥ once: 0.0 < n + 0.0 ≤ 1.0e17 ≠ 0.0
@@ -420,7 +415,7 @@ f(n, b) ←
     let dir = tempfile::tempdir().unwrap();
     let (file, executable) = build(
         dir.path(),
-        "f : Int → Bool\nf(n) ← (n < 0 && false) ∨ (0 < n < quotient(n, 0))",
+        "f(n) : Int → Bool ← (n < 0 && false) ∨ (0 < n < quotient(n, 0))",
     );
     for cmd in [
         tessera().arg("run").arg(&file),
@@ -452,7 +447,7 @@ fn control_flow_checks_unselected_operands_and_arms() {
         ("Vec Int n → Int", "if x then 1 else 2", "scalar Bool"),
     ] {
         let source = format!("f : {signature}\nf(x) ← {expression}");
-        let error = Program::parse(&source).err().unwrap();
+        let error = parse_typed(&source).err().unwrap();
         assert!(error.contains(message), "{source}: {error}");
     }
 }
@@ -478,7 +473,7 @@ fn optional_folding_and_budget_fallback_agree_with_reference_and_generated_cpu()
     );
     let expected = "⟨safe: 42, result: 43⟩";
     let standard = FoldBudget::default();
-    let reference = Program::parse(source).unwrap();
+    let reference = parse_typed(source).unwrap();
     let failure = reference.run_scalars("1", true).unwrap_err();
     assert_eq!(failure.class, FailureClass::Arithmetic);
     assert_eq!(failure.declaration.as_ref().unwrap().line, 7);
@@ -513,12 +508,12 @@ fn optional_folding_and_budget_fallback_agree_with_reference_and_generated_cpu()
             "specialization budget exhausted",
         ),
     ] {
-        let program = Program::parse_with_fold_budget(source, budget).unwrap();
+        let program = Program::parse_with_fold_budget(&typed(source), budget).unwrap();
         let explanation = program.explain();
         assert!(explanation.contains(reason), "{explanation}");
         assert_eq!(
             explanation,
-            Program::parse_with_fold_budget(source, budget)
+            Program::parse_with_fold_budget(&typed(source), budget)
                 .unwrap()
                 .explain()
         );
@@ -557,7 +552,7 @@ fn optional_folding_and_budget_fallback_agree_with_reference_and_generated_cpu()
 fn folding_does_not_drop_checked_work_from_selected_or_strict_arms() {
     for body in ["if true then bad(x) else 0", "where(false, bad(x), 0)"] {
         let source =
-            format!("f : Int → Int\nbad(x) ←\n  _ ← 9223372036854775807 + 1\n  7\nf(x) ← {body}");
+            format!("bad(x) ←\n  _ ← 9223372036854775807 + 1\n  7\nf(x) : Int → Int ← {body}");
         let dir = tempfile::tempdir().unwrap();
         let (file, kernel) = build(dir.path(), &source);
         for out in [

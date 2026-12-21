@@ -179,3 +179,16 @@ fn deep_syntax_is_diagnosed_and_the_next_definition_survives() {
     let items = &tree.nodes[tree.root].children;
     assert_eq!(tree.text(items[1]), "next ← 1");
 }
+
+#[test]
+fn axis_labels_and_dimension_products_parse() {
+    for source in [
+        "trace(x) : Matrix Real n n → Real ← einsum[ii→](x)\n",
+        "f(x, w) ← einsum[ij,j→i](x, w)\n",
+        "f(x) : Matrix Int batch*context 2 → Array Int [batch,context,2] ← x → reshape [batch,_,2]\n",
+    ] {
+        let tree = parse(source);
+        assert!(tree.problems.is_empty(), "{source}: {:?}", tree.problems);
+        assert_eq!(crate::format::format(source).unwrap(), source);
+    }
+}

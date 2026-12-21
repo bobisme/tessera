@@ -1,6 +1,8 @@
 use std::{fmt::Write, fs, process::Command};
 use tessera::composite::Program;
 
+include!("support/typed.rs");
+
 const FIT: &str = include_str!("../examples/gradient.tes");
 const STEP: &str = include_str!("../examples/attention-step.tes");
 const DIMS: &str = "b=1,t=3,m=4,h=2,d=2";
@@ -52,7 +54,7 @@ fn pairing_laws() {
 }
 #[test]
 fn attention_step() {
-    let p = Program::parse(STEP).unwrap();
+    let p = parse_typed(STEP).unwrap();
     let mut x = data(96);
     let y = run(&p, &x, DIMS);
     let fields = p.real_outputs(&x, DIMS).unwrap();
@@ -76,7 +78,7 @@ fn attention_step() {
         .map(|(new, old)| (old - new) / 0.001)
         .collect::<Vec<_>>();
     let forward = include_str!("../examples/self-attention.tes");
-    let predict = Program::parse(forward).unwrap();
+    let predict = parse_typed(forward).unwrap();
     let objective = |xs: &[f64]| {
         numbers(&predict.reference_real(&xs[..84], DIMS).unwrap())
             .iter()
@@ -110,11 +112,11 @@ fn finite_differences() {
         "(x → flatten)²",
     ] {
         let src = format!("f : Matrix Real 3 4 → Matrix Real 3 4\nf(x) ← grad(sum ({body}),x)");
-        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let p = parse_typed(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
         let gradient = run(&p, &x, "");
         assert_eq!(gradient.len(), 12);
         let loss =
-            Program::parse(&format!("f : Matrix Real 3 4 → Real\nf(x) ← sum ({body})")).unwrap();
+            parse_typed(&format!("f : Matrix Real 3 4 → Real\nf(x) ← sum ({body})")).unwrap();
         check(&x, &gradient, 0, |x| {
             numbers(&loss.reference_real(x, "").unwrap())[0]
         });
@@ -123,7 +125,7 @@ fn finite_differences() {
 
 #[test]
 fn sliced_and_compacted_primals_scatter_gradients_in_logical_order() {
-    let train = Program::parse(
+    let train = parse_typed(
         "f : Matrix Real 2 3 → Matrix Real 2 3
 f(x) ←
   window ← x → transpose → sliceAxis 0 1 3 → compact
@@ -138,21 +140,21 @@ f(x) ←
 }
 #[test]
 fn fanout_and_failures() {
-    let p = Program::parse(FIT).unwrap();
+    let p = parse_typed(FIT).unwrap();
     let y = run(&p, &[1., 2., 3., 4., 0., 0., 1., 2.], "n=2,d=2");
     assert_eq!(y, [5., -14., -20., 0.7000000000000001, 1.]);
     let p =
-        Program::parse("f : Vec Real n × Vec Real n → Vec Real n\nf(x,y) ← grad(sum (x → sqrt),y)")
+        parse_typed("f : Vec Real n × Vec Real n → Vec Real n\nf(x,y) ← grad(sum (x → sqrt),y)")
             .unwrap();
     assert_eq!(run(&p, &[0., 0., 1., 2.], ""), [0., 0.]);
-    let p = Program::parse("f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x² + x²),x)").unwrap();
+    let p = parse_typed("f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x² + x²),x)").unwrap();
     assert_eq!(run(&p, &[1., -3.], ""), [4., -12.]);
     assert!(run(&p, &[], "").is_empty());
     for expr in ["grad(x,x)", "grad(sum x,x²)", "grad(sum (grad(sum x,x)),x)"] {
-        assert!(Program::parse(&format!("f : Vec Real n → Vec Real n\nf(x) ← {expr}")).is_err());
+        assert!(parse_typed(&format!("f : Vec Real n → Vec Real n\nf(x) ← {expr}")).is_err());
     }
     for body in ["x → abs", "x → sqrt", "x → sign", "x × 1e308 × 1e308"] {
-        let p = Program::parse(&format!(
+        let p = parse_typed(&format!(
             "f : Vec Real n → Vec Real n\nf(x) ← grad(sum ({body}),x)"
         ))
         .unwrap();
@@ -168,7 +170,7 @@ fn native() {
         ("f : Matrix Real 3 4 → Matrix Real 3 4\nf(x) ← grad(sum ((x @ (x → transpose) → softmax 1)²),x)","",12),
         ("f : Vec Real n → Vec Real n\nf(x) ← grad(sum (x → abs),x)","",3)
     ].into_iter().enumerate(){
-        let p=Program::parse(src).unwrap();
+        let p=parse_typed(src).unwrap();
         let mut code=p.rust().unwrap();
         writeln!(code,"#[test] fn test(){{").unwrap();
         for x in [data(n),vec![0.;n],vec![f64::MAX;n]]{

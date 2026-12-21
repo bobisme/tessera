@@ -1,2 +1,1 @@
-multiply : Matrix F32 m k × Matrix F32 k n → Matrix F32 m n
-multiply(x,y) ← x @ y
+multiply(x,y) : Matrix F32 m k × Matrix F32 k n → Matrix F32 m n ← x @ y

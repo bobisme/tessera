@@ -1,2 +1,1 @@
-mean : Vec Int n → Real
-mean(x) ← sum x ÷ length x
+mean(x) : Vec Int n → Real ← sum x ÷ length x

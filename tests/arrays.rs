@@ -1,5 +1,7 @@
 use std::{fmt::Write, fs, process::Command};
-use tessera::{composite::Program, types::describe};
+use tessera::types::describe;
+
+include!("support/typed.rs");
 
 const MM: &str = include_str!("../examples/matmul.tes");
 const GRAM: &str = include_str!("../examples/gram.tes");
@@ -22,11 +24,11 @@ const EXACT: &str =
 
 #[test]
 fn checked_product_and_exact_quotient_match_concrete_reshapes() {
-    let unpack = Program::parse(UNPACK).unwrap();
-    let exact = Program::parse(EXACT).unwrap();
+    let unpack = parse_typed(UNPACK).unwrap();
+    let exact = parse_typed(EXACT).unwrap();
     for b in 0..5 {
         for c in 0..7 {
-            let concrete = Program::parse(&format!(
+            let concrete = parse_typed(&format!(
                 "f : Matrix Int {} 2 → Array Int [{b},{c},2]\nf(x) ← x → reshape [{b},{c},2]",
                 b * c
             ))
@@ -51,7 +53,7 @@ fn checked_product_and_exact_quotient_match_concrete_reshapes() {
             assert_eq!(result, exact.reference_dims(&data, &dims));
             if b != 0 && n % b == 0 {
                 let c = n / b;
-                let concrete = Program::parse(&format!(
+                let concrete = parse_typed(&format!(
                     "f : Matrix Int {n} 2 → Array Int [{b},{c},2]\nf(x) ← x → reshape [{b},{c},2]"
                 ))
                 .unwrap();
@@ -83,15 +85,14 @@ fn checked_product_and_exact_quotient_match_concrete_reshapes() {
         );
     }
     assert!(
-        Program::parse("f : Vec Int n*n → Int\nf(x) ← sum x")
+        parse_typed("f : Vec Int n*n → Int\nf(x) ← sum x")
             .unwrap()
             .run_dims(&[1, 2, 3, 4], "")
             .unwrap_err()
             .contains("ambiguous shape")
     );
-    let pack =
-        Program::parse("f : Array Int [b,c,2] → Matrix Int c*b 2\nf(x) ← x → reshape [b*c,2]")
-            .unwrap();
+    let pack = parse_typed("f : Array Int [b,c,2] → Matrix Int c*b 2\nf(x) ← x → reshape [b*c,2]")
+        .unwrap();
     assert_eq!(pack.run_dims(&[], "b=0,c=3").unwrap(), "⟨result: []⟩");
     assert!(
         pack.run_dims(&[], &format!("b={},c=2", usize::MAX))
@@ -123,7 +124,7 @@ fn lean() {
 }
 
 fn check(src: &str, x: &[i64], dims: &str, value: &str) {
-    let p = Program::parse(src).unwrap();
+    let p = parse_typed(src).unwrap();
     let expected = format!("⟨result: {value}⟩");
     assert_eq!(p.run_dims(x, dims).unwrap(), expected);
     assert_eq!(p.reference_dims(x, dims).unwrap(), expected);
@@ -213,11 +214,11 @@ fn views_and_axes() {
         "[[0, 4], [4, 0]]",
     );
     assert_eq!(
-        Program::parse(RGB).unwrap().run_dims(&data, "w=2").unwrap(),
+        parse_typed(RGB).unwrap().run_dims(&data, "w=2").unwrap(),
         "⟨totals: [22, 26, 30], brightness: [[6, 15], [24, 33]]⟩"
     );
     assert!(
-        describe(GRAM)
+        describe(&typed(GRAM))
             .unwrap()
             .contains("Matrix Int features features")
     );
@@ -226,7 +227,7 @@ fn views_and_axes() {
 #[test]
 fn output_views_keep_backing_after_program_and_input_drop() {
     let outputs = {
-        let program = Program::parse(
+        let program = parse_typed(
             "f : Vec Int n → ⟨slice: Vec Int 2 ∥ copy: Vec Int 2 ∥ other: Vec Int 2⟩
 pack : Vec Int 2 → Vec Int 2
 pack(x) ← x → compact
@@ -251,7 +252,7 @@ f(x) ←
 
 #[test]
 fn rectangular_products() {
-    let p = Program::parse(MM).unwrap();
+    let p = parse_typed(MM).unwrap();
     for m in [1, 2, 3, 4, 5, 8] {
         for k in 1..=6 {
             for n in [1, 2, 3, 4, 5, 6, 7, 15, 16, 17, 32, 48] {
@@ -282,7 +283,7 @@ fn rectangular_products() {
 
 #[test]
 fn signed_tile_boundaries() {
-    let p = Program::parse(MM).unwrap();
+    let p = parse_typed(MM).unwrap();
     for x in [
         i32::MIN as i64 - 1,
         i32::MIN as i64,
@@ -343,17 +344,17 @@ fn reject() {
         let err = describe(&format!("f : {sig}\nf(x) ← {body}")).unwrap_err();
         assert!(err.contains(why), "{err}");
     }
-    let mm = Program::parse(MM).unwrap();
+    let mm = parse_typed(MM).unwrap();
     for dims in ["", "m=1,m=1", "m=1,j=1", "m=1,k=2,n=1", "m=0,n=0", "k=-2"] {
         assert!(mm.run_dims(&[1, 2], dims).is_err(), "{dims}");
     }
     assert!(
-        Program::parse(RGB)
+        parse_typed(RGB)
             .unwrap()
             .run_dims(&[256, 0, 0], "w=1")
             .is_err()
     );
-    assert!(Program::parse(PACK).unwrap().run(&[1; 4]).is_err());
+    assert!(parse_typed(PACK).unwrap().run(&[1; 4]).is_err());
     assert!(mm.run_dims(&[i64::MAX, 2], "m=1,n=1").is_err());
     assert!(mm.run_dims(&[i64::MAX, 1, -1, 1, 1, 1], "m=1,n=1").is_err());
     check(
@@ -363,7 +364,7 @@ fn reject() {
         "[[9223372036854775806]]",
     );
     assert!(
-        Program::parse(SUM)
+        parse_typed(SUM)
             .unwrap()
             .run_dims(&[i64::MAX, 1, -1], "m=1")
             .is_err()
@@ -396,7 +397,7 @@ fn standalone() {
     .iter()
     .enumerate()
     {
-        let p = Program::parse(src).unwrap();
+        let p = parse_typed(src).unwrap();
         let mut code = p.rust().unwrap();
         writeln!(code, "#[test] fn case_{i}(){{").unwrap();
         for xs in [

@@ -1,4 +1,6 @@
-use tessera::{composite::Program, modules::Project};
+use tessera::modules::Project;
+
+include!("support/typed.rs");
 
 const INLINE: &str = include_str!("../examples/stacked.tes");
 const FUNCTIONS: &str = include_str!("../examples/stacked-functions.tes");
@@ -40,7 +42,7 @@ fn extracted_blocks_keep_the_inline_plan_and_training_results() {
         assert_eq!(INLINE.matches(operation).count(), repetitions);
         assert_eq!(FUNCTIONS.matches(operation).count(), 1);
     }
-    let inline = Program::parse(&with_loss(INLINE)).unwrap();
+    let inline = parse_typed(&with_loss(INLINE)).unwrap();
     let linked = link(FUNCTIONS);
     let functions = linked.composite_program().unwrap();
     let slots = |text: &str| {

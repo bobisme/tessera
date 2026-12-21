@@ -208,11 +208,12 @@ There were no internal errors in this run.
 | `import_cross_package` | A | A | A | A | A | U | A |
 | `import_missing_export` | R | R | R | R | R | R | R |
 
-The smallest disagreements to rerun are `f32` (valid separate signature,
-rejected by `check`), `helpers_bad_arity` (`check` reports an earlier helper
+The smallest disagreements to rerun are `helpers_bad_arity` (`check` reports an earlier helper
 body error; LSP describes the extra argument but its range starts on line 1),
 `indexed_free_axis` (unsupported by `check`, wrong reason in the editor),
 and `precision_mismatch` (correct reason, missing line outside the editor).
+The original run also listed `f32`, which used a separate signature line;
+that form has since been removed (`bn-12se`).
 See the [investigation report](../investigations/bn-39oa.md) for
 evidence from the original epoch (`1a6b8a0`) and the paired signature
 controls. An unsupported `check` fragment

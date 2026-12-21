@@ -1,6 +1,5 @@
 use tessera::{
     FailureClass,
-    composite::Program,
     observe::{
         CapturePolicy, Classification,
         Grant::Metadata,
@@ -8,13 +7,15 @@ use tessera::{
     },
 };
 
+include!("support/typed.rs");
+
 fn grant() -> CapturePolicy {
     CapturePolicy::new(Metadata, Metadata, Metadata, Metadata)
 }
 
 #[test]
 fn only_executed_lazy_arms_count_and_a_taken_arm_can_fail() {
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Int → Int\nf(x) ← if x < 0 then (if quotient(1, x + 1) = 0 then 8 else 9) else x",
     )
     .unwrap();
@@ -77,7 +78,7 @@ fn only_executed_lazy_arms_count_and_a_taken_arm_can_fail() {
 #[test]
 fn logical_and_chain_gates_follow_short_circuiting() {
     let program =
-        Program::parse("f : Int → Bool\nf(n) ← n < 0 or (n > 0 and 1 < n <= 2 != quotient(n, n))")
+        parse_typed("f : Int → Bool\nf(n) ← n < 0 or (n > 0 and 1 < n <= 2 != quotient(n, n))")
             .unwrap();
     let mut coverage = ScalarCoverage::new(&program, grant(), Classification::Public).unwrap();
     for raw in ["-1", "0", "1", "2", "3"] {
@@ -113,8 +114,7 @@ fn logical_and_chain_gates_follow_short_circuiting() {
 
 #[test]
 fn strict_where_is_not_a_lazy_branch() {
-    let program =
-        Program::parse("f : Bool → Int\nf(flag) ← where(flag, quotient(1, 0), 1)").unwrap();
+    let program = parse_typed("f : Bool → Int\nf(flag) ← where(flag, quotient(1, 0), 1)").unwrap();
     let mut coverage = ScalarCoverage::new(&program, grant(), Classification::Public).unwrap();
     assert_eq!(
         coverage.run("false").unwrap_err().class,
@@ -127,7 +127,7 @@ fn strict_where_is_not_a_lazy_branch() {
 
 #[test]
 fn source_coverage_counts_a_folded_control_and_its_selected_steps() {
-    let program = Program::parse(include_str!("fixtures/optional-folding.tes")).unwrap();
+    let program = parse_typed(include_str!("fixtures/optional-folding.tes")).unwrap();
     assert!(program.explain().contains("folded if to 42"));
     let mut coverage = ScalarCoverage::new(&program, grant(), Classification::Public).unwrap();
     assert_eq!(coverage.run("0"), program.run_scalars("0", false));

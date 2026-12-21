@@ -1,7 +1,6 @@
-f : Int → ⟨safe: Int ∥ result: Int⟩
 inner(x) ← 6 × 7 + x
 outer(x) ← inner(x)
-f(n) ←
+f(n) : Int → ⟨safe: Int ∥ result: Int⟩ ←
   safe ← if true then 6 × 7 else quotient(1, 0)
   base ← outer(1)
   ⟨safe: safe ∥ result: if n = 0 then base else quotient(base, 0)⟩

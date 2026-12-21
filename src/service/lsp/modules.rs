@@ -51,6 +51,66 @@ pub(super) fn path(uri: &str) -> Option<PathBuf> {
     Some(file)
 }
 
+/// Types of `def` and of the values its linked program names in `file`, as
+/// (name, one-based line, type).
+fn types(
+    linked: &tessera::modules::Linked,
+    file: &Path,
+    def: &tessera::modules::Definition,
+) -> Vec<(String, usize, String)> {
+    let mut found = vec![];
+    if !def.signature.is_empty() {
+        let parts: Vec<&str> = def
+            .signature
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect();
+        let signature = parts.join(" ");
+        let ty = signature.trim_start_matches(':').trim().to_owned();
+        found.push((def.name.text.clone(), def.name.line + 1, ty));
+    }
+    let values = tessera::types::bindings(&linked.source).unwrap_or_default();
+    found.extend(values.into_iter().filter_map(|(name, line, ty)| {
+        let (origin, line) = linked.origin(line)?;
+        (origin == file).then_some((name, line, ty))
+    }));
+    found
+}
+
+/// Types in a typed array program that has no file yet, or its error.
+/// Package analysis needs a file; other unsaved modules are left alone.
+pub(super) fn unsaved(source: &str) -> Result<Vec<(String, usize, String)>, String> {
+    let authored = |e: String| {
+        let e = e.replace("restricted.tes:", "");
+        if e.starts_with(|c: char| c.is_ascii_digit()) {
+            format!("line {e}")
+        } else {
+            e
+        }
+    };
+    let module = tessera::modules::parse("restricted.tes", source).map_err(authored)?;
+    if module.imports.iter().any(|i| i.path[0].text != "std")
+        || module.definitions.iter().any(|def| def.is_hole())
+    {
+        return Ok(vec![]);
+    }
+    let project = Project::from_restricted_source(source.into()).map_err(authored)?;
+    let entry = project.workspace.entry.clone();
+    let Some(def) = project.entry_definition(None) else {
+        return Ok(vec![]);
+    };
+    let linked = project.link().map_err(authored)?;
+    if linked.requires_linked_scalars()
+        || !tessera::composite::Program::uses_extensions(&linked.source)
+    {
+        return Ok(vec![]);
+    }
+    linked
+        .composite_program()
+        .map_err(|e| authored(linked.diagnostic(e)))?;
+    Ok(types(&linked, &entry, def))
+}
+
 /// The sites of one name in one file, for package-wide references and rename.
 pub(super) struct Sites {
     pub uri: String,
@@ -202,6 +262,7 @@ impl Server {
             };
             let mut deps = None;
             let mut sites = vec![];
+            let mut bindings = vec![];
             let mut hidden = vec![];
             let text = self.docs[&uri].source.clone();
             let result = self.project(&entry).and_then(|project| {
@@ -255,7 +316,12 @@ impl Server {
                             hidden.push((name, found));
                         }
                     }
-                    // Checks in this file's own lines, not in imported helpers.
+                    // Report on this file's own lines, not on imported helpers.
+                    for found in types(&linked, &entry, def) {
+                        if !bindings.contains(&found) {
+                            bindings.push(found);
+                        }
+                    }
                     for (line, what) in
                         tessera::types::failure_sites_at_calls(&linked.source, &|name| {
                             linked.source_name(name).unwrap_or(name).to_owned()
@@ -275,6 +341,7 @@ impl Server {
             });
             let doc = self.docs.get_mut(&uri).unwrap();
             doc.failures = if result.is_ok() { sites } else { vec![] };
+            doc.bindings = if result.is_ok() { bindings } else { vec![] };
             doc.hidden = if result.is_ok() { hidden } else { vec![] };
             let warnings: Vec<Value> = doc
                 .hidden

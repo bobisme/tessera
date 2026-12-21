@@ -282,6 +282,16 @@ fn normalization_actions(doc: &Document, uri: &str, requested: &Value) -> Result
     Ok(actions)
 }
 
+/// Whether the definition whose header starts on this line has a signature,
+/// after its parameters or on the next line.
+fn signed(lines: &[&str], line: usize) -> bool {
+    let header = lines[line].split('←').next().unwrap();
+    header.contains(':')
+        || lines
+            .get(line + 1)
+            .is_some_and(|next| next.trim_start().starts_with(':'))
+}
+
 // The inferred type of a declared name, when the parser recorded it.
 fn binding_type(doc: &Document, symbol: &tessera::names::Symbol) -> Option<String> {
     let line = symbol.declaration.line + 1;
@@ -324,25 +334,26 @@ impl Server {
                     // `binding ← sim.writeHandle(…)`, with this binding's name.
                     let entry = vocabulary::entry(Role::Run, value)?;
                     let call = entry.usage.rsplit('←').next().unwrap_or(entry.usage);
-                    return text(format!("{name} ← {} — run action\n\n{}", call.trim(), entry.doc));
+                    return text(format!(
+                        "{name} ← {} — run action\n\n{}",
+                        call.trim(),
+                        entry.doc
+                    ));
                 }
-                let result = tessera::modules::parse_edition(
-                    uri,
-                    &doc.source,
-                    tessera::modules::EDITION,
-                )
-                .ok()
-                .and_then(|module| {
-                    let main = module.definitions.iter().find(|d| d.name.text == "main")?;
-                    let signature = main
-                        .signature
-                        .iter()
-                        .map(|part| part.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    Some(signature.rsplit_once('→')?.1.trim().to_owned())
-                })
-                .map_or(String::new(), |ty| format!(" : {ty}"));
+                let result =
+                    tessera::modules::parse_edition(uri, &doc.source, tessera::modules::EDITION)
+                        .ok()
+                        .and_then(|module| {
+                            let main = module.definitions.iter().find(|d| d.name.text == "main")?;
+                            let signature = main
+                                .signature
+                                .iter()
+                                .map(|part| part.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            Some(signature.rsplit_once('→')?.1.trim().to_owned())
+                        })
+                        .map_or(String::new(), |ty| format!(" : {ty}"));
                 text(format!(
                     "{name}{result}\n\nThe outcome of this run's `main(...)` call, or `Crashed` if an injected crash stopped it. Compare it in `expect` with `{name} is Ok | Err | Crashed`, `{name} = Err(ERROR)` or `sim.output({name}) = \"…\"`, and retain it with `sim.acknowledge(\"{name}\")`."
                 ))
@@ -566,8 +577,15 @@ impl Server {
                         doc.summary = Some(summaries.join("\n"));
                     }
                 }
-                if tessera::modules::has_interface(&code) && modules::path(uri).is_some() {
-                    doc.module = Some(modules::State::new(issues.clone()));
+                if tessera::modules::has_interface(&code) {
+                    if modules::path(uri).is_some() {
+                        doc.module = Some(modules::State::new(issues.clone()));
+                    } else if issues.is_empty() {
+                        match modules::unsaved(&doc.source) {
+                            Ok(bindings) => doc.bindings = bindings,
+                            Err(e) => parse_diagnostics(&doc.source, e, &mut issues),
+                        }
+                    }
                 }
                 self.docs.insert(uri.into(), doc);
                 return diagnostics(uri, version, issues);
@@ -1195,6 +1213,10 @@ impl Server {
                         continue;
                     };
                     let d = symbol.declaration;
+                    // A written signature already gives these types.
+                    if symbol.kind != tessera::names::Kind::Binding && signed(&lines, d.line) {
+                        continue;
+                    }
                     // Parameters: `f(xs: T)`. Bindings and definitions: `name: T ←`
                     // or `f(xs): T ←`, just before the arrow.
                     let col = if symbol.kind == tessera::names::Kind::Parameter {

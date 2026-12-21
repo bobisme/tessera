@@ -367,6 +367,7 @@ fn space(
     let mut brackets = 0usize; // inside `[...]`: no spaces at all
     let mut index_list = false; // the `i,j` after `∑`
     let mut colon_seen = false;
+    let mut arrow_seen = false;
     let sig = top
         && (signature(tokens)
             || tokens
@@ -403,6 +404,9 @@ fn space(
             false
         } else if brackets > 0 && t != "]" || a == "[" {
             false
+        } else if (sig || tokens[0].0 == ":") && !arrow_seen && (t == "*" || a == "*") {
+            // A dimension product in a type: `Vec F32 batch*context`.
+            false
         } else if t == ":" {
             let first = sig && !colon_seen;
             colon_seen = true;
@@ -437,6 +441,7 @@ fn space(
             "[" => brackets += 1,
             "]" => brackets = brackets.saturating_sub(1),
             "∑" => index_list = true,
+            "←" => arrow_seen = true,
             _ => {}
         }
         // A minus is unary where no operand precedes it.

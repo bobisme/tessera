@@ -530,7 +530,14 @@ fn embedding_gathers_rows_and_stops_at_the_first_bad_token() {
 fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     let encode = |x: f64| Constant::F64(x.to_bits());
     let dense = "f : Matrix Real m n → Matrix Real m n\nf(x) ← exp x\n";
-    let inputs = [0.0, -0.0, 1e-300, 709.782712893384, -745.1332191019411, -746.0];
+    let inputs = [
+        0.0,
+        -0.0,
+        1e-300,
+        709.782712893384,
+        -745.1332191019411,
+        -746.0,
+    ];
     let (got, lanes) = ranked(dense, &inputs, "m=2,n=3", encode);
     let Ok((Value::Dense(cells), shape)) = got else {
         panic!("{got:?}")
@@ -540,7 +547,12 @@ fn checked_exp_matches_reference_bits_and_first_failing_lane() {
     assert!(lanes.is_empty());
     // Row-major logical lanes: the first nonfinite cell wins, and a failed
     // exp prevents the following reduction.
-    let (got, lanes) = ranked(dense, &[1.0, 2.0, 3.0, 4.0, 710.0, 1000.0], "m=2,n=3", encode);
+    let (got, lanes) = ranked(
+        dense,
+        &[1.0, 2.0, 3.0, 4.0, 710.0, 1000.0],
+        "m=2,n=3",
+        encode,
+    );
     assert_eq!(got.unwrap_err().operation.as_deref(), Some("exp"));
     assert_eq!(lanes, [Some(4)]);
     let then_sum = "f : Vec Real n → Real\nf(x) ← sum (exp x)\n";
@@ -719,10 +731,23 @@ fn vector_take_is_a_checked_prefix_view_matching_the_interpreter() {
     let rows: &[(&str, &[&[i64]])] = &[
         (
             "f(xs) ← xs → take 3 → sum\n",
-            &[&[1, 2, 3, 400], &[1, 2, 3], &[], &[1, 2], &[max, 1, 7], &[1, 2, 3, max, max]],
+            &[
+                &[1, 2, 3, 400],
+                &[1, 2, 3],
+                &[],
+                &[1, 2],
+                &[max, 1, 7],
+                &[1, 2, 3, max, max],
+            ],
         ),
-        ("f(xs) ← xs → take 3 → take 2\n", &[&[5, 6, 7, 8], &[5, 6], &[-4, 9, 1]]),
-        ("f(xs) ← (xs → take 2) + (xs → take 2)\n", &[&[1, 2, 3], &[1], &[max, 0]]),
+        (
+            "f(xs) ← xs → take 3 → take 2\n",
+            &[&[5, 6, 7, 8], &[5, 6], &[-4, 9, 1]],
+        ),
+        (
+            "f(xs) ← (xs → take 2) + (xs → take 2)\n",
+            &[&[1, 2, 3], &[1], &[max, 0]],
+        ),
         ("f(xs) ← xs → take 0 → length\n", &[&[], &[1, 2]]),
         ("f(xs) ← xs → take 18446744073709551615 → sum\n", &[&[1]]),
     ];
@@ -730,7 +755,10 @@ fn vector_take_is_a_checked_prefix_view_matching_the_interpreter() {
         let program = Program::parse(source).unwrap();
         let entry = program.native_array(None).unwrap();
         assert!(
-            entry.steps.iter().any(|step| matches!(step, StepAction::Take { .. })),
+            entry
+                .steps
+                .iter()
+                .any(|step| matches!(step, StepAction::Take { .. })),
             "{source}"
         );
         for xs in *inputs {
@@ -884,7 +912,9 @@ fn linked_ranked_failure_keeps_both_authored_spans() {
     assert_eq!(sites[0].1, Some(1));
 }
 
-const MATMUL: &str = include_str!("../../../../examples/matmul.tes");
+/// `examples/matmul.tes` as the linker lowers it.
+const MATMUL: &str =
+    "multiply : Matrix Int m k × Matrix Int k n → Matrix Int m n\nmultiply(a, b) ← a @ b\n";
 
 #[test]
 fn matrix_products_return_rectangular_and_batched_row_major_results() {

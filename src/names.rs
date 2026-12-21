@@ -1544,12 +1544,40 @@ mod tests {
             }
             let src = std::fs::read_to_string(&path).unwrap();
             let code = crate::source::strip(&src).unwrap();
-            if crate::types::describe(&code).is_err() {
+            let mut reached = None;
+            let types = if crate::modules::has_interface(&code) {
+                // Read through the linker, and map back to authored lines.
+                let Ok(linked) = crate::modules::Project::load(&path).and_then(|p| p.link()) else {
+                    continue;
+                };
+                if !crate::composite::arrays::recognized(&linked.source) {
+                    continue;
+                }
+                // Tests and definitions the entry does not use are not linked.
+                reached = Some(
+                    (1..=linked.source.lines().count())
+                        .filter_map(|line| Some(linked.origin(line)?.1))
+                        .collect::<HashSet<_>>(),
+                );
+                crate::types::bindings(&linked.source)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(name, line, ty)| Some((name, linked.origin(line)?.1, ty)))
+                    .collect()
+            } else {
+                crate::types::bindings(&code).unwrap_or_default()
+            };
+            if types.is_empty() {
                 continue;
             }
-            let types = crate::types::bindings(&code).unwrap();
             let lines: Vec<&str> = src.lines().collect();
             for s in symbols(&src) {
+                if reached
+                    .as_ref()
+                    .is_some_and(|lines| !lines.contains(&(s.declaration.line + 1)))
+                {
+                    continue;
+                }
                 let line = lines[s.declaration.line];
                 // Record and option bindings have no single slot; a function
                 // parameter such as apply(g, x)'s g has no value type.

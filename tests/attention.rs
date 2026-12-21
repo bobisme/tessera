@@ -1,5 +1,6 @@
 use std::{fmt::Write, fs, process::Command};
-use tessera::composite::Program;
+
+include!("support/typed.rs");
 const ATT: &str = include_str!("../examples/attention.tes");
 const BLOCK: &str = include_str!("../examples/self-attention.tes");
 const MAP: &str = "f : Vec Real n → Vec Real n\nf(x) ← ((x × 0.5 + -1.0) → exp → sqrt) / 2";
@@ -36,7 +37,7 @@ fn row_fusion() {
 #[test]
 fn operations() {
     let test = |sig: &str, body: &str, x: &[f64]| {
-        Program::parse(&format!("f : {sig} → {sig}\nf(x) ← {body}"))
+        parse_typed(&format!("f : {sig} → {sig}\nf(x) ← {body}"))
             .unwrap()
             .run_real(x, "")
     };
@@ -62,10 +63,7 @@ fn operations() {
         &[0., 0.],
     );
     close(
-        &Program::parse(MAP)
-            .unwrap()
-            .run_real(&[2., 6.], "")
-            .unwrap(),
+        &parse_typed(MAP).unwrap().run_real(&[2., 6.], "").unwrap(),
         &[0.5, 0.5 * std::f64::consts::E],
     );
     close(
@@ -87,12 +85,12 @@ fn operations() {
         MAP.replace("exp", "softmax 1"),
         MAP.replace("0.5", "1e999"),
     ] {
-        assert!(Program::parse(&bad).is_err(), "{bad}");
+        assert!(parse_typed(&bad).is_err(), "{bad}");
     }
 }
 #[test]
 fn ordered_attention() {
-    let p = Program::parse(ATT).unwrap();
+    let p = parse_typed(ATT).unwrap();
     for (b, h, q, k, d, v) in [
         (1, 1, 1, 1, 1, 1),
         (2, 3, 5, 7, 3, 4),
@@ -144,7 +142,7 @@ fn ordered_attention() {
 }
 #[test]
 fn layer() {
-    let p = Program::parse(BLOCK).unwrap();
+    let p = parse_typed(BLOCK).unwrap();
     let mut xs = vec![1., 2., 3., 4.];
     // Zero query/key projections give uniform attention. Identity
     // value/output projections give [2,3] before the residual.
@@ -167,7 +165,7 @@ fn standalone() {
     .into_iter()
     .enumerate()
     {
-        let p = Program::parse(src).unwrap();
+        let p = parse_typed(src).unwrap();
         let mut code = p.rust().unwrap();
         writeln!(code, "#[test] fn test(){{").unwrap();
         for x in [values(n), vec![f64::MAX; n]] {

@@ -8,10 +8,15 @@ pub fn has_main(text: &str) -> bool {
     })
 }
 
-/// Dispatch only on new declaration forms. A legacy `name : Type` above
-/// `name(x) ← ...` still goes through the existing typed frontend.
+/// Dispatch on declaration forms that only the module parser reads. It also
+/// takes a removed `name : Type` line above `name(x) ← …`, to reject it with
+/// the corrected definition. The linker still emits such lines for the typed
+/// frontends, so this must only see text a user wrote.
 pub fn has_interface(text: &str) -> bool {
     let scan = crate::source::scan(text);
+    if text.lines().any(|line| separate_signature(line).is_some()) {
+        return true;
+    }
     let mut prev = None;
     for t in scan.tokens {
         let value = &text[t.span];
@@ -28,6 +33,13 @@ pub fn has_interface(text: &str) -> bool {
         prev = Some((t.line, value));
     }
     false
+}
+
+/// Split a top-level `name : Type` line that defines nothing.
+fn separate_signature(line: &str) -> Option<(&str, &str)> {
+    let (name, rest) = line.split_at(crate::source::name_len(line));
+    let ty = rest.trim_start().strip_prefix(':')?;
+    (identifier(name) && !line.contains('←')).then(|| (name, ty.trim()))
 }
 
 /// Zero-based line and half-open UTF-8 byte columns in the original file.
@@ -655,6 +667,25 @@ pub(super) fn parse_code(file: &Path, text: &str, edition: &str) -> Result<Modul
             });
             module.definitions.extend(constructors);
             continue;
+        }
+        if start == i
+            && let Some((name, ty)) = separate_signature(head.rest)
+        {
+            let header = lines[i..]
+                .iter()
+                .filter(|line| line.column == 0)
+                .filter_map(|line| line.rest.split_once('←'))
+                .map(|(header, _)| header.trim_end())
+                .find(|header| {
+                    header
+                        .strip_prefix(name)
+                        .is_some_and(|rest| rest.trim_start().starts_with('('))
+                });
+            if let Some(header) = header {
+                return Err(head.error(&format!(
+                    "write the signature on the definition: `{header} : {ty} ← …`"
+                )));
+            }
         }
         module.definitions.push(definition(
             head,

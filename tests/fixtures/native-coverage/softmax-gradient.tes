@@ -1,2 +1,1 @@
-f : Matrix Real 3 4 → Matrix Real 3 4
-f(x) ← grad(sum ((x @ (x → transpose) → softmax 1)²),x)
+f(x) : Matrix Real 3 4 → Matrix Real 3 4 ← grad(sum ((x @ (x → transpose) → softmax 1)²),x)

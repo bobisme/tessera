@@ -1,5 +1,6 @@
 use std::{fmt::Write, fs, process::Command};
-use tessera::composite::Program;
+
+include!("support/typed.rs");
 
 const MM: &str = include_str!("../examples/real-product.tes");
 const SCORES: &str = include_str!("../examples/scores.tes");
@@ -25,7 +26,7 @@ const OUTER: &str = "f : Vec Real m × Vec Real n → Matrix Real m n\nf(x,y) �
 const BIAS: &str = "f : Matrix Real m n × Vec Real n → Vec Real m\nf(x,y) ← (x + y)² → sumAxis 1";
 
 fn compare(src: &str, x: &[f64], dims: &str, expected: &str) {
-    let p = Program::parse(src).unwrap();
+    let p = parse_typed(src).unwrap();
     let want = format!("⟨result: {expected}⟩");
     assert_eq!(p.reference_real(x, dims).unwrap(), want);
     assert_eq!(p.run_real(x, dims).unwrap(), want);
@@ -51,7 +52,7 @@ fn examples() {
         "",
         "[1.5, 3, 2, 4]",
     );
-    let p = Program::parse("f : Matrix Int n n → Int\nf(x) ← einsum[ii→](x)").unwrap();
+    let p = parse_typed("f : Matrix Int n n → Int\nf(x) ← einsum[ii→](x)").unwrap();
     assert_eq!(p.run_dims(&[2, 1, 0, 5], "n=2").unwrap(), "⟨result: 7⟩");
     assert!(p.run_dims(&[i64::MAX, 1, 0, 1], "n=2").is_err());
 }
@@ -132,9 +133,9 @@ fn errors() {
         TRACE.replace("→ Real", "→ Int"),
         TRACE.replace("n n", "n m"),
     ] {
-        assert!(Program::parse(&src).is_err(), "{src}");
+        assert!(parse_typed(&src).is_err(), "{src}");
     }
-    let p = Program::parse(MM).unwrap();
+    let p = parse_typed(MM).unwrap();
     for x in [
         &[f64::MAX, 2.][..],
         &[f64::MAX, f64::MAX, -f64::MAX, 1., 1., 1.],
@@ -162,7 +163,7 @@ fn native() {
     .into_iter()
     .enumerate()
     {
-        let p = Program::parse(src).unwrap();
+        let p = parse_typed(src).unwrap();
         let mut code = p.rust().unwrap();
         writeln!(code, "#[test] fn verify(){{").unwrap();
         for xs in [

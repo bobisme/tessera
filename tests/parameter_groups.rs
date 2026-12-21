@@ -1,7 +1,9 @@
 use tessera::array_view::ArrayView;
 use tessera::composite::{
-    AdamWOptions, ArrayRecord, GroupedAdamW, InputGroup, ParameterTie, Program, TensorLeaf,
+    AdamWOptions, ArrayRecord, GroupedAdamW, InputGroup, ParameterTie, TensorLeaf,
 };
+
+include!("support/typed.rs");
 
 fn field<T>(name: &str, value: T) -> (String, T) {
     (name.into(), value)
@@ -40,7 +42,7 @@ fn blocks() -> InputGroup {
 
 #[test]
 fn named_blocks_bind_axes_and_execute_in_flat_argument_order() {
-    let program = Program::parse(TWO_BLOCKS).unwrap();
+    let program = parse_typed(TWO_BLOCKS).unwrap();
     let grouped = program.group_inputs(&blocks()).unwrap();
     let first = tensor(&[2, 3], &[1., 2., 3., 4., 5., 6.]);
     let second = tensor(&[3, 1], &[7., 8., 9.]);
@@ -87,12 +89,12 @@ f(x,witness) ←
     let packed = source.replace("window → reshape", "window → compact → reshape");
     let expected = "⟨loss: 1518, dx: [[0, 4, 6], [0, 10, 12], [0, 16, 18], [0, 22, 24], [0, 28, 30], [0, 34, 36]]⟩";
     for source in [source, &packed] {
-        let forward = Program::parse(source).unwrap();
+        let forward = parse_typed(source).unwrap();
         let grouped = forward.group_inputs(&schema).unwrap();
         let gradients = grouped.gradients("result", &[&["weights"]]).unwrap();
         let result = gradients.run_f32(&grouped_input(6, 3)).unwrap();
         assert_eq!(result.loss, 1518.);
-        let explicit = Program::parse(
+        let explicit = parse_typed(
             &source
                 .replace("→ F32\n", &format!("→ {objective}\n"))
                 .replace(
@@ -145,7 +147,7 @@ f(x,witness) ←
 
 #[test]
 fn rejects_invalid_schema_and_values() {
-    let program = Program::parse(TWO_BLOCKS).unwrap();
+    let program = parse_typed(TWO_BLOCKS).unwrap();
     for (schema, expected) in [
         (InputGroup::Record(vec![]), "no field"),
         (
@@ -198,7 +200,7 @@ fn rejects_invalid_schema_and_values() {
 
 #[test]
 fn selected_leaves_keep_precision_and_distinguish_equal_inputs() {
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Vec Real 1 × Vec Real 1 × Vec Real 1 → Real
 f(x,y,z) ←
   alias ← x
@@ -244,7 +246,7 @@ f(x,y,z) ←
 
 #[test]
 fn grouped_gradient_of_offset_broadcast_scatter_and_map_diagnostic() {
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Matrix Real 2 3 × Vec Real q → Real
 f(x,y) ←
   view ← x → sliceAxis 1 1 3 → transpose
@@ -276,7 +278,7 @@ f(x,y) ←
     assert_eq!(failure.class, tessera::FailureClass::Bounds);
     assert!(failure.message.contains("broadcast mismatch"));
 
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Matrix Real 2 3 → Real
 f(x) ← sum (mapRows(sum,x))",
     )
@@ -293,9 +295,9 @@ f(x) ← sum (mapRows(sum,x))",
 
 #[test]
 fn grouped_backward_preserves_checked_failure() {
-    let program = Program::parse("f : Vec Real 1 → Real\nf(x) ← sum (x → abs)").unwrap();
+    let program = parse_typed("f : Vec Real 1 → Real\nf(x) ← sum (x → abs)").unwrap();
     let explicit =
-        Program::parse("f : Vec Real 1 → Vec Real 1\nf(x) ← grad(sum (x → abs),x)").unwrap();
+        parse_typed("f : Vec Real 1 → Vec Real 1\nf(x) ← grad(sum (x → abs),x)").unwrap();
     let group = InputGroup::Record(vec![field("weight", input("x"))]);
     let grouped = program.group_inputs(&group).unwrap();
     let value = record(vec![field("weight", tensor(&[1], &[0.]))]);
@@ -314,7 +316,7 @@ fn grouped_backward_preserves_checked_failure() {
 
 #[test]
 fn ties_are_explicit_canonical_and_share_one_optimizer_slot() {
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Vec Real n × Vec Real n × Vec Real n → Real
 f(a,b,c) ←
   alias ← a
@@ -431,8 +433,7 @@ f(a,b,c) ←
 
 #[test]
 fn rejects_invalid_ties_without_inferring_ties_from_values() {
-    let program =
-        Program::parse("f : Vec F32 n × Vec F32 m → F32\nf(a,b) ← sum a + sum b").unwrap();
+    let program = parse_typed("f : Vec F32 n × Vec F32 m → F32\nf(a,b) ← sum a + sum b").unwrap();
     let schema = InputGroup::Record(vec![field("a", input("a")), field("b", input("b"))]);
     let a: &[&str] = &["a"];
     let b: &[&str] = &["b"];
@@ -445,7 +446,7 @@ fn rejects_invalid_ties_without_inferring_ties_from_values() {
     }
     let ties = [ParameterTie { paths: &[a, b] }];
     let static_shape =
-        Program::parse("f : Vec F32 1 × Vec F32 2 → F32\nf(a,b) ← sum a + sum b").unwrap();
+        parse_typed("f : Vec F32 1 × Vec F32 2 → F32\nf(a,b) ← sum a + sum b").unwrap();
     assert!(static_shape.group_inputs_with_ties(&schema, &ties).is_err());
     let group = program.group_inputs_with_ties(&schema, &ties).unwrap();
     for value in [tensor(&[2], &[0., 1.]), tensor(&[1], &[-0.])] {
@@ -461,7 +462,7 @@ fn rejects_invalid_ties_without_inferring_ties_from_values() {
 
 #[test]
 fn tied_f32_contributions_follow_reverse_order_at_input_precision() {
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Vec F32 1 × Vec F32 1 × Vec F32 1 × Vec F32 1 → F32
 f(a,b,pos,neg) ←
   x ← sum (a * pos)
@@ -504,7 +505,7 @@ f(a,b,pos,neg) ←
 
 #[test]
 fn failed_adamw_step_with_finite_gradient_does_not_publish_earlier_slots() {
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Vec F32 1 × Vec F32 1 × Vec F32 1 → F32
 f(a,b,scale) ← sum (a + b * scale)",
     )
@@ -684,11 +685,12 @@ fn replace_last_gradient(value: &mut ArrayRecord<f32>, replacement: f32) {
 
 #[test]
 fn decoder_gradients_match_explicit_record_through_checkpoint_and_rollback() {
-    let explicit = Program::parse(DECODER).unwrap();
-    let (signature, body) = DECODER.split_once('\n').unwrap();
+    let explicit = parse_typed(DECODER).unwrap();
+    let source = typed(DECODER);
+    let (signature, body) = source.split_once('\n').unwrap();
     let signature = signature.split_once('→').unwrap().0;
     let forward = body.split_once("  ⟨").unwrap().0;
-    let program = Program::parse(&format!("{signature}→ F32\n{forward}  loss")).unwrap();
+    let program = parse_typed(&format!("{signature}→ F32\n{forward}  loss")).unwrap();
     let grouped = program.group_inputs(&decoder_schema()).unwrap();
     let request = grouped.gradients("result", &[&["weights"]]).unwrap();
     let tied_ids = [ParameterTie {

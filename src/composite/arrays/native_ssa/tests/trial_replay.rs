@@ -17,7 +17,7 @@ fn source(name: &str) -> &'static str {
         "nested" => include_str!("../../../../../performance/native-ir/fixtures/nested.tes"),
         "dot" => include_str!("../../../../../performance/native-ir/fixtures/dot.tes"),
         "broadcast" => include_str!("../../../../../performance/native-ir/fixtures/broadcast.tes"),
-        "matmul" => include_str!("../../../../../examples/matmul.tes"),
+        "matmul" => MATMUL,
         "mat-sum" => include_str!("../../../../../performance/native-ir/fixtures/mat-sum.tes"),
         "new" => NEW,
         _ => panic!("unknown trial fixture {name}"),

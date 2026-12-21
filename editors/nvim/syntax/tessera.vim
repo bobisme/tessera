@@ -47,10 +47,6 @@ syntax match tesTypeName /\<\u\k*\>/
 syntax keyword tesType Vec Matrix Array Seq Map Set Int Real F32 F64 UInt8 Byte Bool Unit Rune String Bytes Option Result Stream Key Path Instant Timestamp Duration Secret
 syntax keyword tesConstructor Some None Ok Err Continue Stop
 
-" One-line signatures: `name : Vec Int n × … → …`
-syntax match tesSignature /^\k\+\s\+:\s.*$/ contains=tesSignatureName,tesType,tesTypeName,tesPipe,tesOperator,tesNumber,tesRecord,tesField
-syntax match tesSignatureName /^\k\+/ contained
-
 " Definitions: a top-level name, optionally after `pub`, in either the
 " one-line form `f(xs) ← …` or the module form with a hanging header.
 syntax match tesDefinition /\%(^\|^pub\s\+\)\@<=\k\+\ze\s*\%((\|:\|←\|$\)/
@@ -128,7 +124,6 @@ highlight default link tesPredicate Function
 highlight default link tesTypeName Type
 highlight default link tesType Type
 highlight default link tesConstructor Constant
-highlight default link tesSignatureName Function
 highlight default link tesDefinition Function
 highlight default link tesBinding Identifier
 highlight default link tesAssign Statement

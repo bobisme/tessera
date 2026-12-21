@@ -1,2 +1,1 @@
-trace : Matrix Real n n → Real
-trace(x) ← einsum[ii→](x)
+trace(x) : Matrix Real n n → Real ← einsum[ii→](x)

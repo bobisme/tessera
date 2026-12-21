@@ -5,6 +5,8 @@ use std::{
 };
 use tessera::{ExecutionFailure, composite::Program};
 
+include!("support/typed.rs");
+
 const PROJECT: &str = "project : Matrix F32 k n × Matrix F32 m k → Matrix F32 m n";
 const BODY: &str = "project(w,x) ← x @ w";
 const IMPORT: &str = include_str!("fixtures/array-helpers/projection.tes");
@@ -22,7 +24,7 @@ fn local_calls_specialize_independently_and_share_operands() {
          {PROJECT}\n{BODY}\n\
          f(a,b) ← ⟨a: project(a,a) ∥ b: b → project(b)⟩"
     );
-    let plan = Program::parse(&source).unwrap();
+    let plan = parse_typed(&source).unwrap();
     assert!(!plan.explain().contains("CPU forward shares"));
     let input = [1., 2., 3., 4., 1., 0., 0., 0., 2., 0., 0., 0., 3.];
     assert_eq!(
@@ -38,7 +40,7 @@ fn local_calls_specialize_independently_and_share_operands() {
 pass : Vec F32 n → Vec F32 _
 pass(x) ← x
 f(a,b) ← ⟨a: pass a ∥ b: b → pass⟩";
-    let plan = Program::parse(source).unwrap();
+    let plan = parse_typed(source).unwrap();
     assert_eq!(
         plan.run_f32(&[1., 2., 3., 4., 5.], "").unwrap(),
         "⟨a: [1, 2], b: [3, 4, 5]⟩"
@@ -53,7 +55,7 @@ pack : Vec F32 local → Matrix F32 local 1
 fixed(x) ← x
 pack(x) ← x → reshape [local,1]
 f(x) ← ⟨same: fixed(x) ∥ col: pack(x → flatten)⟩";
-    let plan = Program::parse(source).unwrap();
+    let plan = parse_typed(source).unwrap();
     assert_eq!(
         plan.run_f32(&[1., 2., 3., 4., 5., 6.], "").unwrap(),
         "⟨same: [[1, 2], [3, 4], [5, 6]], col: [[1], [2], [3], [4], [5], [6]]⟩"
@@ -67,7 +69,7 @@ f(x) ← ⟨same: fixed(x) ∥ col: pack(x → flatten)⟩";
 pack : Vec F32 local → Matrix F32 local 1
 pack(x) ← x → reshape [local,1]
 f(x) ← pack(x → flatten)";
-    let plan = Program::parse(source).unwrap();
+    let plan = parse_typed(source).unwrap();
     assert_eq!(plan.run_f32(&[1., 2.], "").unwrap(), "⟨result: [[1], [2]]⟩");
     assert!(
         rejected(&source.replace("reshape [local,1]", "reshape [m,1]"))
@@ -82,7 +84,7 @@ fn preserves_strict_argument_evaluation_and_repeated_reverse_contributions() {
 project : Matrix F32 k n × Matrix F32 m k → Matrix F32 m n
 project(w,x) ← x @ w
 f(x) ← grad(sum project(x,x), x)";
-    let plan = Program::parse(source).unwrap();
+    let plan = parse_typed(source).unwrap();
     assert_eq!(
         plan.run_f32(&[1., 2., 3., 4.], "").unwrap(),
         "⟨result: [[7, 11], [9, 13]]⟩"
@@ -94,7 +96,7 @@ first(x,y) ← x
 f(a,b) ← first(
     a / 0,
     b / 0)";
-    let plan = Program::parse(source).unwrap();
+    let plan = parse_typed(source).unwrap();
     assert!(
         plan.run_real(&[1., 2., 3., 4.], "")
             .unwrap_err()
@@ -104,7 +106,7 @@ f(a,b) ← first(
         "first(\n    a / 0,\n    b / 0)",
         "(b / 0)\n    → first(a / 0)",
     );
-    let plan = Program::parse(&source).unwrap();
+    let plan = parse_typed(&source).unwrap();
     assert!(
         plan.run_real(&[1., 2., 3., 4.], "")
             .unwrap_err()
@@ -165,7 +167,7 @@ fn validates_rank_kind_arity_rigid_dimensions_and_lexical_scope() {
     assert!(rejected(&source).message.contains("f → project → project"));
     let source = format!("{signature}\n{PROJECT}\n{BODY}\nf(k,x) ← project(k,x)");
     // The helper's k is not a dimension binding in its caller.
-    assert!(Program::parse(&source).is_ok());
+    assert!(parse_typed(&source).is_ok());
 }
 
 fn cli(root: &Path, args: &[&str], input: &str) -> std::process::Output {
@@ -196,8 +198,8 @@ fn command(process: &mut Command, input: &str) -> std::process::Output {
 #[test]
 fn nested_sharing_matches_inline_cpu_gradient_and_finite_differences() {
     let source = include_str!("fixtures/array-helpers/shared-loss.tes");
-    let helper = Program::parse(source).unwrap();
-    let inline = Program::parse(include_str!("fixtures/array-helpers/inline-loss.tes")).unwrap();
+    let helper = parse_typed(source).unwrap();
+    let inline = parse_typed(include_str!("fixtures/array-helpers/inline-loss.tes")).unwrap();
     let plan = helper.explain();
     assert!(plan.contains("CPU forward shares call 1"), "{plan}");
     assert!(plan.contains("inside call 3"), "{plan}");
@@ -244,7 +246,7 @@ fn nested_sharing_matches_inline_cpu_gradient_and_finite_differences() {
 
 #[test]
 fn budgeted_sharing_retains_one_backing_allocation_for_the_shared_copy() {
-    let plan = Program::parse(include_str!("fixtures/array-helpers/shared-view.tes")).unwrap();
+    let plan = parse_typed(include_str!("fixtures/array-helpers/shared-view.tes")).unwrap();
     // The input and the logical row-major copy each require 48 bytes.
     let budget = tessera::memory::Budget::new(96);
     assert_eq!(
@@ -314,7 +316,7 @@ f(x) ←
   first ← check(x)
   second ← check(x)
   x → abs";
-    let helper = Program::parse(source).unwrap();
+    let helper = parse_typed(source).unwrap();
     assert!(helper.explain().contains("CPU forward shares call 1"));
     let input = [i64::MIN, -1];
     for inspect in [false, true] {
@@ -328,9 +330,9 @@ f(x) ←
 root : Vec Real n → Vec Real n
 root(x) ← x → sqrt
 f(x) ← grad(sum (root(x) + root(x)),x)";
-    let helper = Program::parse(source).unwrap();
+    let helper = parse_typed(source).unwrap();
     let inline =
-        Program::parse("f : Vec Real 1 → Vec Real 1\nf(x) ← grad(sum ((x → sqrt) + (x → sqrt)),x)")
+        parse_typed("f : Vec Real 1 → Vec Real 1\nf(x) ← grad(sum ((x → sqrt) + (x → sqrt)),x)")
             .unwrap();
     assert!(helper.explain().contains("CPU forward shares call 1"));
     for failure in [
@@ -347,7 +349,7 @@ f(x) ← grad(sum (root(x) + root(x)),x)";
 
 #[test]
 fn guarded_and_reverse_call_bodies_are_not_reused() {
-    let helper = Program::parse(
+    let helper = parse_typed(
         "f : Matrix Real m 2 → Vec Real 6
 fixed : Vec Real 6 → Vec Real 6
 fixed(x) ← x²
@@ -363,7 +365,7 @@ f(x) ←
     let failure = helper.run_real(&[1., 2.], "").unwrap_err();
     assert!(failure.contains("6 conflicts with 2"), "{failure}");
 
-    let helper = Program::parse(
+    let helper = parse_typed(
         "f : Vec Real n → Vec Real n
 derivative : Vec Real n → Vec Real n
 derivative(x) ← grad(sum (x²),x)
@@ -376,7 +378,7 @@ f(x) ← derivative(x) + derivative(x)",
 
 #[test]
 fn shared_forward_values_keep_reverse_rounding() {
-    let helper = Program::parse(
+    let helper = parse_typed(
         "f : Vec Real 1 → Vec Real 1
 scale : Vec Real n → Vec Real n
 scale(x) ← x × 0.1

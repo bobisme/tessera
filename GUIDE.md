@@ -526,8 +526,7 @@ and effects. Private dependency bodies and their callers are out of scope.
 Secret-dependent context is reduced to its declaration and an omission reason.
 If package-wide discovery fails, the report falls back to the entry's import
 closure. When that cannot resolve, only an entry-anchored diagnostic category
-is available. Some legacy source forms, such as separate signatures, are
-accepted by other frontends but are outside this resolver-based view.
+is available.
 
 `--budget` defaults to 1200. It charges one unit per UTF-8 byte of the entire
 compact JSON response, including its newline, as a conservative proxy for
@@ -1640,7 +1639,7 @@ variance(xs) ←
   sum ((xs - μ)²) ÷ length xs
 ```
 
-`#` starts a comment that runs to the end of the line, in programs and specifications alike. A `#` inside a string, rune or `"""` block is part of the literal. A line beginning with `##` in column one documents the next top-level declaration, and `tessera lsp` shows that text when you hover over the declaration or a use of it. The declaration can be a one-line definition, a module definition such as `pub f(xs)` with a hanging signature, `spec` and `←`, an import, a type, a test or a property. Plain comment lines, header contract clauses and a separate signature line may sit between the documentation and its declaration. A blank line, an indented `##` or anything else is an error. Line numbers in messages count comment lines, so they match the file you wrote. Commands that print source, such as `synth --source`, print it without comments.
+`#` starts a comment that runs to the end of the line, in programs and specifications alike. A `#` inside a string, rune or `"""` block is part of the literal. A line beginning with `##` in column one documents the next top-level declaration, and `tessera lsp` shows that text when you hover over the declaration or a use of it. The declaration can be a one-line definition, a module definition such as `pub f(xs)` with a hanging signature, `spec` and `←`, an import, a type, a test or a property. Plain comment lines and header contract clauses may sit between the documentation and its declaration. A blank line, an indented `##` or anything else is an error. Line numbers in messages count comment lines, so they match the file you wrote. Commands that print source, such as `synth --source`, print it without comments.
 
 One scanner reads source for the parsers, the formatter and the editor. It follows the [lexical design](notes/language/foundations.md#reading-source). It reports an unterminated string or rune at its opening quote, an unknown escape, an underscore that does not separate digits and an invisible bidirectional control outside a literal. An unterminated quote stops at the end of its line, so the next definition still reads normally.
 
@@ -3429,8 +3428,7 @@ search. Fairness in deployment remains unverified.
 Use `parMap` for independent calls on the CPU interpreter:
 
 ```tessera
-f : Seq Int → Seq Int
-f(xs) ← xs → parMap(x ↦ x × x)
+f(xs) : Seq Int → Seq Int ← xs → parMap(x ↦ x × x)
 ```
 
 `parMap(mapper, items)` returns a result for each item in input order.

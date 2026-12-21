@@ -27,6 +27,19 @@ fn input(value: &Value) -> Result<Vec<i64>> {
     serde_json::from_value(value.clone()).map_err(|_| Error::params("expected i64 input array"))
 }
 
+/// The client sent text, not a file, so drop the placeholder file name.
+fn authored(mut failure: ExecutionFailure) -> ExecutionFailure {
+    let spans = [&mut failure.declaration, &mut failure.call];
+    for span in spans.into_iter().flatten() {
+        span.file = None;
+    }
+    for span in &mut failure.related {
+        span.file = None;
+    }
+    failure.message = failure.message.replace("restricted.tes:", "");
+    failure
+}
+
 fn claims(graph: &Graph) -> BTreeSet<tessera::verification::Claim> {
     graph
         .obligations()
@@ -50,14 +63,17 @@ pub(super) struct Revision {
 
 enum Body {
     Graph(Box<Graph>),
-    Array(Box<tessera::composite::Program>),
+    Array(
+        Box<tessera::composite::Program>,
+        Option<Box<tessera::modules::Linked>>,
+    ),
 }
 
 impl Revision {
     pub(super) fn graph(&self) -> Result<&Graph> {
         match &self.body {
             Body::Graph(graph) => Ok(graph),
-            Body::Array(_) => Err(Error::params("method requires a list-model graph revision")),
+            Body::Array(..) => Err(Error::params("method requires a list-model graph revision")),
         }
     }
 
@@ -128,7 +144,7 @@ impl Engine {
 
     pub fn describe(&self, id: u64) -> Result<Value> {
         let r = self.get(id)?;
-        if matches!(r.body, Body::Array(_)) {
+        if matches!(r.body, Body::Array(..)) {
             return Ok(
                 json!({"revision":id,"parent":r.parent,"head":self.heads[&r.root],
                 "sharedNodes":0,"graphCertified":false,"selectionCertified":false,
@@ -212,8 +228,15 @@ impl Engine {
         source: String,
         scope: Option<&str>,
     ) -> Result<u64> {
-        if let Some(array) = tessera::composite::Program::parse_array(&source)? {
-            return self.insert_body(parent, source, Body::Array(Box::new(array)), scope);
+        let linked = if tessera::modules::has_interface(&source) {
+            let project = tessera::modules::Project::from_restricted_source(source.clone())?;
+            Some(Box::new(project.link()?))
+        } else {
+            None
+        };
+        let code = linked.as_ref().map_or(&source, |linked| &linked.source);
+        if let Some(array) = tessera::composite::Program::parse_array(code)? {
+            return self.insert_body(parent, source, Body::Array(Box::new(array), linked), scope);
         }
         self.parse_graph(parent, source, scope)
     }
@@ -401,15 +424,22 @@ impl Engine {
                     Some(Value::Bool(b)) => *b,
                     _ => return Err(Error::params("expected boolean inspect")),
                 };
-                if let Body::Array(array) = &r.body {
+                if let Body::Array(array, linked) = &r.body {
                     let dims = p
                         .get("dims")
                         .map(|_| text(p, "dims"))
                         .transpose()?
                         .unwrap_or("");
-                    let mut run = array
-                        .run_array_json(&p["input"], dims, inspect)
-                        .map_err(|failure| Error::execution(-32000, failure))?;
+                    let mut run =
+                        array
+                            .run_array_json(&p["input"], dims, inspect)
+                            .map_err(|failure| {
+                                let failure = match linked {
+                                    Some(linked) => authored(linked.execution_failure(failure)),
+                                    None => failure,
+                                };
+                                Error::execution(-32000, failure)
+                            })?;
                     run["revision"] = json!(id);
                     return Ok(run);
                 }

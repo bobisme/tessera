@@ -1,7 +1,7 @@
 use std::{fs, process::Command};
 use tessera::{
     FailureClass,
-    composite::{ArrayRecord, InputGroup, NativePlan, Program, TensorLeaf},
+    composite::{ArrayRecord, InputGroup, NativePlan, TensorLeaf},
     observe::{
         CapturePolicy, Classification, Grant, Mode,
         arrays::{
@@ -10,6 +10,8 @@ use tessera::{
         },
     },
 };
+
+include!("support/typed.rs");
 
 #[test]
 fn specialized_closures_capture_logical_strided_and_compacted_values() {
@@ -23,7 +25,7 @@ f(x) ←
   b ← pack(first → compact)
   c ← pack(offset)
   ⟨strided: a().flat ∥ compacted: b().copied ∥ offset: c().flat⟩";
-    let plan = Program::parse(source).unwrap();
+    let plan = parse_typed(source).unwrap();
     let input = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
     let expected = "⟨strided: [1, 5, 2, 6], compacted: [1, 5, 2, 6], offset: [5, 9, 6, 10]⟩";
     assert_eq!(plan.run_dims(&input, "").unwrap(), expected);
@@ -69,7 +71,7 @@ fn recorder(capacity: usize) -> ArrayRecorder {
 
 #[test]
 fn records_actual_product_fallback_and_empty_work() {
-    let plan = Program::parse(MATMUL).unwrap();
+    let plan = parse_typed(MATMUL).unwrap();
     let mut recorder = recorder(8);
     let dims = "m=1,k=1,n=1";
     let cases = [
@@ -148,7 +150,7 @@ fn records_actual_product_fallback_and_empty_work() {
 
 #[test]
 fn records_first_failed_guard_including_terminal_boundary() {
-    let plan = Program::parse(GUARD).unwrap();
+    let plan = parse_typed(GUARD).unwrap();
     let grouped = plan
         .group_inputs(&InputGroup::Record(vec![(
             "weight".into(),
@@ -188,7 +190,7 @@ fn records_first_failed_guard_including_terminal_boundary() {
 
 #[test]
 fn records_one_fused_attention_duration_and_reference_selection() {
-    let plan = Program::parse(ATTENTION).unwrap();
+    let plan = parse_typed(ATTENTION).unwrap();
     let mut recorder = recorder(8);
     let input = [1., 2., 3.];
     let dims = "b=1,h=1,q=1,k=1,d=1,v=1";
@@ -297,7 +299,7 @@ fn compile_generated(source: &str, assertions: &str) {
 
 #[test]
 fn generated_variants_keep_results_and_first_failure() {
-    let plan = Program::parse(ATTENTION).unwrap();
+    let plan = parse_typed(ATTENTION).unwrap();
     let common = r#"
         let dims = "b=1,h=1,q=1,k=1,d=1,v=1";
         let xs = [1., 2., 3.];
@@ -350,7 +352,7 @@ fn generated_variants_keep_results_and_first_failure() {
             ),
         );
     }
-    let plan = Program::parse(GUARD).unwrap();
+    let plan = parse_typed(GUARD).unwrap();
     compile_generated(
         &plan.rust_array_observed(NativePlan::Auto).unwrap(),
         r#"
@@ -376,7 +378,7 @@ fn generated_variants_keep_results_and_first_failure() {
 
 #[test]
 fn observes_reuse_without_recounting_the_selected_work() {
-    let plan = Program::parse(REUSED).unwrap();
+    let plan = parse_typed(REUSED).unwrap();
     let input = [1, 2, 3, 4, 5, 6];
     let mut recorder = recorder(16);
     for (mode, native, path, count) in [
@@ -429,7 +431,7 @@ fn observes_reuse_without_recounting_the_selected_work() {
 
 #[test]
 fn observed_slice_and_compact_use_logical_elements_in_both_runtimes() {
-    let plan = Program::parse(
+    let plan = parse_typed(
         "f : Matrix Int m 3 → ⟨rows: Vec Int 3 ∥ columns: Vec Int 2 ∥ empty: Int⟩
 f(x) ←
   rows ← x → sliceAxis 0 1 3
@@ -516,7 +518,7 @@ fn observed_specializations_record_each_call_and_its_actual_path() {
 project : Matrix Int 1 1 × Matrix Int 1 1 → Matrix Int 1 1
 project(w,x) ← x @ w
 main(a,b,x) ← ⟨a: project(a,x) ∥ b: project(b,x) ∥ again: project(a,x)⟩";
-    let plan = Program::parse(source).unwrap();
+    let plan = parse_typed(source).unwrap();
     let rust = plan.rust_array_observed(NativePlan::Auto).unwrap();
     assert_eq!(rust.matches("fn helper_").count(), 1);
     compile_generated(
@@ -547,7 +549,7 @@ main(a,b,x) ← ⟨a: project(a,x) ∥ b: project(b,x) ∥ again: project(a,x)�
 
 #[test]
 fn recorded_reshape_checks_logical_slice_length_before_and_after_compact() {
-    let plan = Program::parse(
+    let plan = parse_typed(
         "f : Matrix Int b*c 3 × Vec Int b → ⟨view: Matrix Int b _ ∥ packed: Matrix Int b _⟩
 f(x,witness) ←
   window ← x → sliceAxis 1 1 3
@@ -617,7 +619,7 @@ f(x,witness) ←
 
 #[test]
 fn observes_mapping_as_one_step_including_empty_and_failing_callbacks() {
-    let plan = Program::parse(
+    let plan = parse_typed(
         "f : Matrix Int m 2 → Matrix Int m 2
 inc(x) ← x + 1
 row(x) ← map(inc,x)
@@ -684,7 +686,7 @@ f(x) ← mapRows(row,x)",
 
 #[test]
 fn native_maps_specialize_lambda_code_without_sharing_captures_or_rows() {
-    let plan = Program::parse(
+    let plan = parse_typed(
         "f : Matrix Int m 2 × Vec Int 1 × Vec Int 1 → ⟨a: Matrix Int m 2 ∥ b: Matrix Int m 2⟩
 shift(k) ← row ↦ row + k + 1
 f(x,a,b) ← ⟨a: mapRows(shift(a),x) ∥ b: x → mapRows(shift(b))⟩",
@@ -727,7 +729,7 @@ f(x,a,b) ← ⟨a: mapRows(shift(a),x) ∥ b: x → mapRows(shift(b))⟩",
 
 #[test]
 fn observed_native_broadcast_preserves_zero_extent_with_a_dynamic_singleton() {
-    let plan = Program::parse(
+    let plan = parse_typed(
         "f : Matrix Real a 3 × Matrix Real b 3 → Matrix Real _ 3
 f(x,y) ← x+y",
     )

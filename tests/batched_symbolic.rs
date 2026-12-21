@@ -4,7 +4,9 @@ use std::{
     path::Path,
     process::{Command, Output, Stdio},
 };
-use tessera::{FailureClass, composite::Program};
+use tessera::FailureClass;
+
+include!("support/typed.rs");
 
 const BATCHED: &str = include_str!("../examples/batched-symbolic.tes");
 const MODEL: &str = "v=5,d=3,f=7";
@@ -100,8 +102,8 @@ fn shakespeare_python_windows_match_independent_rank_two_sequences() {
 }
 
 fn match_independent_rows(batch: usize, context: usize, vocabulary: usize, data: &[f32]) {
-    let batched = Program::parse(BATCHED).unwrap();
-    let unbatched = Program::parse(
+    let batched = parse_typed(BATCHED).unwrap();
+    let unbatched = parse_typed(
         &BATCHED
             .replace("batch*context", "context")
             .replace("[batch,context,32]", "[context,32]"),
@@ -200,7 +202,7 @@ fn standalone_cpu_matches_reference_and_rejects_invalid_shapes_and_allocations()
     let dir = tempfile::tempdir().unwrap();
     let executable = dir.path().join("batched");
     build("cpu", &executable);
-    let source = Program::parse(BATCHED).unwrap();
+    let source = parse_typed(BATCHED).unwrap();
     for (batch, context) in CASES {
         let data = inputs(batch, context);
         // The executable infers batch from the flat token count.
@@ -260,7 +262,7 @@ fn standalone_cuda_tree_matches_cpu() {
     let dir = tempfile::tempdir().unwrap();
     let executable = dir.path().join("batched-cuda");
     build("cuda-tree", &executable);
-    let source = Program::parse(BATCHED).unwrap();
+    let source = parse_typed(BATCHED).unwrap();
     for (batch, context) in CASES {
         let data = inputs(batch, context);
         let dims = format!("context={context},{MODEL}");

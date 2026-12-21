@@ -1068,6 +1068,19 @@ impl Parser<'_> {
         Ok(self.branch(kind, children))
     }
 
+    /// Axis labels such as `[ij,jk→ik]`. The output of `[ii→]` is empty.
+    fn subscripts(&mut self) -> Parsed {
+        let mut children = vec![self.expect("[")?];
+        while self.peek() != "]" {
+            children.push(match self.peek() {
+                "," | "→" => self.leaf(),
+                _ => self.name()?,
+            });
+        }
+        children.push(self.expect("]")?);
+        Ok(self.branch(NodeKind::List, children))
+    }
+
     fn parenthesized(&mut self, mut item: impl FnMut(&mut Self) -> Parsed) -> Parsed {
         let node = self.delimited(NodeKind::Tuple, |p| item(p))?;
         let children = &self.tree.nodes[node].children;
@@ -1171,6 +1184,15 @@ impl Parser<'_> {
                     let dot = self.leaf();
                     let member = self.name()?;
                     atom = self.branch(NodeKind::Access, vec![atom, dot, member]);
+                }
+                // A dimension may be a product, as in `Vec F32 batch*context`.
+                while self.peek() == "*" {
+                    let star = self.leaf();
+                    let factor = match self.peek_kind() {
+                        Some(Kind::Name) => self.name()?,
+                        _ => self.number("expected a dimension after '*'")?,
+                    };
+                    atom = self.branch(NodeKind::TypeProduct, vec![atom, star, factor]);
                 }
                 if self.peek() != "[" {
                     return Ok(atom);
@@ -1334,6 +1356,10 @@ impl Parser<'_> {
                 "[" if self.tree.text(value) == "toInt" => {
                     let bounds = self.delimited(NodeKind::List, |p| p.type_bound(depth + 1))?;
                     self.branch(NodeKind::TypeIndex, vec![value, bounds])
+                }
+                "[" if self.tree.text(value) == "einsum" => {
+                    let axes = self.subscripts()?;
+                    self.branch(NodeKind::Index, vec![value, axes])
                 }
                 "[" => {
                     let indices = self.delimited(NodeKind::List, |p| p.expr(0, depth + 1))?;

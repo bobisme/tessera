@@ -64,14 +64,13 @@ inlined helper work. They do not limit the required frontend or runtime.
 
 ## Specify a boundary
 
-Put an optional signature for the final function on the first nonblank line.
+Write an optional signature after a function's parameters, before `←`.
 Here is [examples/typed.tes](examples/typed.tes):
 
 ```tessera
-report : Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩
 square(x) ← x²
 apply(g, x) ← g(x)
-report(x) ←
+report(x) : Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩ ←
   stats ← ⟨rows: x → rowSum 4 ∥ squares: x → apply(square)⟩
   ⟨rows: stats.rows ∥ power: sum stats.squares⟩
 ```
@@ -118,8 +117,7 @@ order. Supply `true` or `false` for `Bool` and `()` for a `Unit` argument.
 `not` requires `Bool`; `=` and `≠` compare values of the same kind.
 
 ```tessera
-inc : Byte → Int
-inc(x) ← x + 1
+inc(x) : Byte → Int ← x + 1
 ```
 
 Input `255` produces `256`: arithmetic widens integer refinements to `Int`.
@@ -221,8 +219,7 @@ step returns `Ok(Some((item, nextState)))` to yield, `Ok(None)` to end, or
 `Result`-returning mapper only for a yielded item.
 
 ```tessera
-firstTwo : Seq Int → Result (Seq Int) Never
-firstTwo(xs) ←
+firstTwo(xs) : Seq Int → Result (Seq Int) Never ←
   xs → streamFrom → mapStream(x ↦ Ok(x + 1)) → takeUpTo(2)
 ```
 
@@ -355,8 +352,7 @@ insertion order.
 ### Scalar control flow
 
 ```tessera
-reciprocalOrZero : Real → Real
-reciprocalOrZero(x) ← if x = 0 then 0.0 else 1.0 ÷ x
+reciprocalOrZero(x) : Real → Real ← if x = 0 then 0.0 else 1.0 ÷ x
 ```
 
 `if` requires a scalar `Bool`. Both arms must have a common scalar type,

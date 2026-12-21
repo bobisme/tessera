@@ -1,2 +1,1 @@
-f : Matrix Int 2 3 → Matrix Int 2 3
-f(x) ← x → abs
+f(x) : Matrix Int 2 3 → Matrix Int 2 3 ← x → abs

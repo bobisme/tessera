@@ -1,4 +1,2 @@
-main : Matrix Int 2 3 → ⟨a: Vec Int 6 ∥ b: Vec Int 6⟩
-pack : Matrix Int m n → Vec Int _
-pack(x) ← x → transpose → flatten
-main(x) ← ⟨a: pack(x) ∥ b: pack(x)⟩
+pack(x) : Matrix Int m n → Vec Int _ ← x → transpose → flatten
+main(x) : Matrix Int 2 3 → ⟨a: Vec Int 6 ∥ b: Vec Int 6⟩ ← ⟨a: pack(x) ∥ b: pack(x)⟩

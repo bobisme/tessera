@@ -8,6 +8,8 @@ use tessera::{
     },
 };
 
+include!("support/typed.rs");
+
 fn coverage(program: &Program, mode: Mode) -> ArrayCoverage<'_> {
     let grant = Grant::Metadata;
     ArrayCoverage::new(
@@ -22,7 +24,7 @@ fn coverage(program: &Program, mode: Mode) -> ArrayCoverage<'_> {
 #[test]
 fn product_evidence_distinguishes_shape_tile_fallback_and_overflow() {
     use BoundaryCase::{Empty, Overflow, Singleton, Unaligned};
-    let program = Program::parse(include_str!("../examples/matmul.tes")).unwrap();
+    let program = parse_typed(include_str!("../examples/matmul.tes")).unwrap();
     let mut coverage = coverage(&program, Mode::Optimized);
     assert_eq!(coverage.report().boundary_cases.reached, 0);
     for (input, dims) in [
@@ -71,7 +73,7 @@ fn product_evidence_distinguishes_shape_tile_fallback_and_overflow() {
 
 #[test]
 fn records_only_reached_guards_and_counts_replayed_paths_once() {
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Matrix F32 m 2 → Matrix F32 m 2
 fixed : Matrix F32 3 2 → Matrix F32 3 2
 fixed(x) ← x
@@ -90,7 +92,7 @@ f(x) ← fixed(x)",
     assert_eq!(guard.boundaries[&BoundaryCase::Incompatible].value, 1);
     assert_eq!(guard.counts.as_ref().unwrap().attempts.value, 2);
 
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Matrix Int m n → Vec Int n
 f(x) ← x → sumAxis 0",
     )
@@ -121,7 +123,7 @@ f(x) ← x → sumAxis 0",
 
 #[test]
 fn empty_map_counts_one_physical_site_and_no_callback_hits() {
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Matrix Int m 2 → Matrix Int m 2
 inc(x) ← x + 1
 row(x) ← map(inc,x)

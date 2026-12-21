@@ -1,6 +1,5 @@
-report : Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩
 square(x) ← x²
 apply(g, x) ← g(x)
-report(x) ←
+report(x) : Vec UInt8 8 → ⟨rows: Vec Int 2 ∥ power: Int⟩ ←
   stats ← ⟨rows: x → rowSum 4 ∥ squares: x → apply(square)⟩
   ⟨rows: stats.rows ∥ power: sum stats.squares⟩

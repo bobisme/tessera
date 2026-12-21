@@ -409,7 +409,7 @@ mod tests {
                 "vector plans are not supported by native SSA",
             ),
             (
-                include_str!("../../examples/matmul.tes"),
+                "multiply : Matrix Int m k × Matrix Int k n → Matrix Int m n\nmultiply(a, b) ← a @ b\n",
                 "array plans are not supported by native SSA",
             ),
             (

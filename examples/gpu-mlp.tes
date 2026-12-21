@@ -1,5 +1,4 @@
-train : Matrix Real n d × Matrix Real d h × Matrix Real h k × Matrix Real n k → ⟨dw: Matrix Real d h ∥ dv: Matrix Real h k⟩
-train(x,w,v,target) ←
+train(x,w,v,target) : Matrix Real n d × Matrix Real d h × Matrix Real h k × Matrix Real n k → ⟨dw: Matrix Real d h ∥ dv: Matrix Real h k⟩ ←
   z ← x @ w
   hidden ← z / ((1.0 + z²) → sqrt)
   prediction ← hidden @ v

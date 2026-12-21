@@ -7,6 +7,8 @@ use std::{
 use serde_json::Value;
 use tessera::FailureClass;
 
+include!("support/typed.rs");
+
 const CLI: &str = env!("CARGO_BIN_EXE_tessera");
 const SEEDS: [u64; 4] = [0, 1, 42, 0x9e3779b97f4a7c15];
 const FLOAT_SUM: &str = "tests/fixtures/backends/sum-f32.tes";
@@ -358,18 +360,15 @@ fn cpu_agrees_with_interpreter() {
 
 #[test]
 fn native_views_preserve_sharing_and_typed_bounds_at_execution_boundaries() {
-    let source = "f : Vec Int n × Vec Int m → ⟨a: Vec Int 2 ∥ b: Vec Int 2 ∥ checked: Vec Int 2⟩
-window : Vec Int k → Vec Int 2
-pin : Vec Int 2 → Vec Int 2
-window(x) ← x → sliceAxis 0 1 3
-pin(y) ← y
-f(x,y) ←
+    let source = "window(x) : Vec Int k → Vec Int 2 ← x → sliceAxis 0 1 3
+pin(y) : Vec Int 2 → Vec Int 2 ← y
+f(x,y) : Vec Int n × Vec Int m → ⟨a: Vec Int 2 ∥ b: Vec Int 2 ∥ checked: Vec Int 2⟩ ←
   a ← window(x)
   b ← window(x) → compact
   checked ← pin(y)
   ⟨a: a ∥ b: b ∥ checked: checked⟩
 ";
-    let program = tessera::composite::Program::parse(source).unwrap();
+    let program = parse_typed(source).unwrap();
     assert!(program.explain().contains("CPU forward shares call"));
     let generated = program.rust().unwrap();
     assert_eq!(generated.matches(".slice_path(0,1,3,").count(), 1);

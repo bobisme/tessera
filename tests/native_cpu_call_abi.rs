@@ -11,7 +11,8 @@ use std::{
     path::Path,
     process::{Command, Output},
 };
-use tessera::composite::Program;
+
+include!("support/typed.rs");
 
 fn checked(command: &mut Command) -> Output {
     let output = command
@@ -50,7 +51,7 @@ fn independently_compiled_c_consumer_and_rust_producer_agree() {
     let output = checked(&mut Command::new(executable));
     let native: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
 
-    let reference = Program::parse(include_str!("fixtures/native_cpu_abi/abs.tes")).unwrap();
+    let reference = parse_typed(include_str!("fixtures/native_cpu_abi/abs.tes")).unwrap();
     let input = [-1, i64::MIN, -3, 4, -5, 6];
     let failure = reference
         .run_dims_with_failure(&input, "", true)

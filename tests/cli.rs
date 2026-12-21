@@ -184,7 +184,7 @@ fn structured_planning_rejection_and_array_size_limit() {
     let source = dir.path().join("array.tes");
     let input = dir.path().join("empty.txt");
     let artifact = dir.path().join("native");
-    std::fs::write(&source, "f : Vec F32 n → F32\nf(xs) ← sum xs\n").unwrap();
+    std::fs::write(&source, "f(xs) : Vec F32 n → F32 ← sum xs\n").unwrap();
     std::fs::write(&input, "").unwrap();
 
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -218,7 +218,7 @@ fn structured_planning_rejection_and_array_size_limit() {
     let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
     assert_eq!(error["class"], "arithmetic");
     assert_eq!(error["operation"], "sum");
-    assert_eq!(error["declaration"]["line"], 2);
+    assert_eq!(error["declaration"]["line"], 1);
 
     let result = Command::new(env!("CARGO_BIN_EXE_tessera"))
         .arg("build")

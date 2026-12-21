@@ -1,8 +1,7 @@
 use std::{fmt::Write, fs, process::Command};
-use tessera::{
-    composite::{Program, Workload},
-    types::describe,
-};
+use tessera::{composite::Workload, types::describe};
+
+include!("support/typed.rs");
 
 const HELPERS: &str = "identity(v) ← v
 square(v) ← v²
@@ -24,7 +23,7 @@ fn documented_examples() {
         .link()
         .unwrap();
     assert!(linked.source.contains("Vec Int 256"));
-    let mut snippets = blocks.map(|s| Program::parse(s).unwrap());
+    let mut snippets = blocks.map(|s| parse_typed(s).unwrap());
     let report = snippets.next().unwrap();
     assert_eq!(
         report.run(&[1, 2, 3, 4, 5, 6, 7, 8]).unwrap(),
@@ -49,7 +48,7 @@ fn documented_examples() {
 
 #[test]
 fn scalar_helpers_accept_data_arguments_and_keep_piped_callbacks() {
-    let program = Program::parse(
+    let program = parse_typed(
         "f : Int → Int\n\
          apply(g, x) ← g(x)\n\
          square(x) ← x × x\n\
@@ -71,7 +70,7 @@ fn typed_programs() {
             "report : {sig}\n{HELPERS}\nreport(x) ←\n  {}",
             body.replace("; ", "\n  ")
         );
-        let p = Program::parse(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let p = parse_typed(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
         describe(&src).unwrap();
         let mut code = p.rust().unwrap();
         writeln!(code, "#[test] fn compare_{name}(){{").unwrap();
@@ -159,7 +158,7 @@ fn failures() {
 }
 #[test]
 fn guards() {
-    let compact = Program::parse(
+    let compact = parse_typed(
         "f : Vec Int[100..163] n → Int\nf(x) ← x → frequencies → keysByCount(desc) → length",
     )
     .unwrap();
@@ -169,7 +168,7 @@ fn guards() {
     assert!(describe("f : Vec Int[10..1] n → Int\nf(x) ← sum x").is_err());
     assert!(describe("f : Vec UInt8 2 → UInt8\nf(x) ← sum x").is_err());
     let src = include_str!("../examples/bytes.tes");
-    let p = Program::parse(src).unwrap();
+    let p = parse_typed(src).unwrap();
     assert!(p.explain().contains("fused with sum"));
     assert_eq!(p.run(&[0, 255]).unwrap(), "⟨result: 255⟩");
     assert!(p.inspect(&[-1]).is_err());
@@ -184,11 +183,11 @@ fn guards() {
     assert!(live.replace(0, 256).is_err());
     assert_eq!(live.values().unwrap(), "⟨result: 3⟩");
     assert!(
-        describe(include_str!("../examples/typed-mean.tes"))
+        describe(&typed(include_str!("../examples/typed-mean.tes")))
             .unwrap()
             .contains("n > 0")
     );
-    let dynamic = Program::parse("f : Vec Int n → Vec Int n\nf(x) ← x + (x → positive)").unwrap();
+    let dynamic = parse_typed("f : Vec Int n → Vec Int n\nf(x) ← x + (x → positive)").unwrap();
     assert!(dynamic.run(&[-1, 2]).is_err());
 }
 

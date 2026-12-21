@@ -1,2 +1,1 @@
-grams : Array Int [batch,rows,cols] → Array Int [batch,cols,cols]
-grams(x) ← (x → transpose) @ x
+grams(x) : Array Int [batch,rows,cols] → Array Int [batch,cols,cols] ← (x → transpose) @ x

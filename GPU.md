@@ -21,8 +21,7 @@ the deployment host if the CPU differs.
 ## First program
 
 ```tessera
-energy : Vec F32 n → F32
-energy(x) ← sum (x²)
+energy(x) : Vec F32 n → F32 ← sum (x²)
 ```
 
 ```sh

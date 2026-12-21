@@ -524,16 +524,16 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             Value::Null,
         ),
         (
-            "f : Matrix Int m k × Matrix Int k n → Matrix Int m n\nf(a,b) ← a @ b\n",
+            "f(a,b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
             json!([max, 2]),
             "m=1,k=1,n=1",
             "arithmetic",
             "matmul",
-            2,
+            1,
             Value::Null,
         ),
         (
-            "f : Matrix Int m k × Matrix Int k n → Matrix Int m n\nf(a,b) ← a @ b\n",
+            "f(a,b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
             json!([1]),
             "m=1,k=1,n=1",
             "precondition",
@@ -542,39 +542,39 @@ fn native_cpu_cli_and_service_report_the_same_failure_sites() {
             json!({"unit":"elements","observed":1,"permitted":2}),
         ),
         (
-            "f : Matrix Int n 2 → Vec Int n\nf(a) ← a → sumAxis 1\n",
+            "f(a) : Matrix Int n 2 → Vec Int n ← a → sumAxis 1\n",
             json!([max, 1]),
             "n=1",
             "arithmetic",
             "sumAxis",
-            2,
+            1,
             Value::Null,
         ),
         (
-            "f : Matrix Real n 1 → Real\nf(a) ← sum (a → softmax 0)\n",
+            "f(a) : Matrix Real n 1 → Real ← sum (a → softmax 0)\n",
             json!([]),
             "n=0",
             "bounds",
             "softmax",
-            2,
+            1,
             Value::Null,
         ),
         (
-            "f : Vec Real n → Vec Real n\nf(x) ←\n  loss ← x → abs → sum\n  grad(loss,x)\n",
+            "f(x) : Vec Real n → Vec Real n ←\n  loss ← x → abs → sum\n  grad(loss,x)\n",
             json!([0]),
             "n=1",
             "arithmetic",
             "abs",
-            3,
+            2,
             Value::Null,
         ),
         (
-            "f : Matrix Int m k × Matrix Int k n → Matrix Int m n\nf(a,b) ← a @ b\n",
+            "f(a,b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
             json!([]),
             "m=5000,k=0,n=5000",
             "resource_limit",
             "matmul",
-            2,
+            1,
             json!({"unit":"elements","observed":25_000_000,"permitted":16_777_216}),
         ),
     ];
@@ -1229,11 +1229,11 @@ fn editor_reads_typed_composite_and_specification_documents() {
     let (diag, hover) = open(
         &mut c,
         "file:///mm.tes",
-        "## Product.\nmultiply : Matrix Int m k × Matrix Int k n → Matrix Int m n\nmultiply(a, b) ← a @ b\n",
+        "multiply(a, b) : Matrix Int m k × Matrix Int k n → Matrix Int m n ← a @ b\n",
     );
     assert_eq!(diag, json!([]), "{diag}");
     assert!(
-        hover.contains("Type: Matrix Int m k × Matrix Int k n → Matrix Int m n"),
+        hover.contains("multiply : Matrix Int m k × Matrix Int k n → Matrix Int m n"),
         "{hover}"
     );
     // Indexed reduction and stages: composite frontend.
@@ -1248,9 +1248,9 @@ fn editor_reads_typed_composite_and_specification_documents() {
     let (diag, _) = open(
         &mut c,
         "file:///bad.tes",
-        "# typed\nf : Matrix Real n d → Matrix Real n d\nf(x) ← x → sqrtt\n",
+        "# typed\nf(x) : Matrix Real n d → Matrix Real n d ← x → sqrtt\n",
     );
-    assert_eq!(diag[0]["range"]["start"]["line"], 2, "{diag}");
+    assert_eq!(diag[0]["range"]["start"]["line"], 1, "{diag}");
     // Specifications: verdict in hover, ambiguity as a warning.
     let (diag, hover) = open(
         &mut c,
@@ -1646,7 +1646,7 @@ fn editor_shows_inferred_types_of_names() {
     c.call("initialize", json!({"capabilities":{}}));
     c.notify("initialized", json!({}));
     let uri = "file:///typed.tes";
-    let text = "f : Matrix Real n d × Matrix Real d h → Matrix Real n h\nf(x, w) ←\n  z ← x @ w\n  z / ((1.0 + z²) → sqrt)\n";
+    let text = "f(x, w) : Matrix Real n d × Matrix Real d h → Matrix Real n h ←\n  z ← x @ w\n  z / ((1.0 + z²) → sqrt)\n";
     c.notify(
         "textDocument/didOpen",
         json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
@@ -1668,12 +1668,11 @@ fn editor_shows_inferred_types_of_names() {
             )
         })
         .collect();
-    assert!(labels.contains(&(1, 3, ": Matrix Real n d")), "{hints}");
-    assert!(labels.contains(&(1, 6, ": Matrix Real d h")), "{hints}");
-    assert!(labels.contains(&(2, 3, ": Matrix Real n h")), "{hints}");
+    // The signature already shows the parameter types.
+    assert_eq!(labels, [(1, 3, ": Matrix Real n h")], "{hints}");
     let hover = c.call(
         "textDocument/hover",
-        json!({"textDocument":{"uri":uri},"position":{"line":3,"character":2}}),
+        json!({"textDocument":{"uri":uri},"position":{"line":2,"character":2}}),
     );
     assert!(
         hover["contents"]["value"]
@@ -1869,7 +1868,9 @@ fn editor_checks_a_standard_library_checkout() {
     let published = client.read();
     let diagnostics = published["params"]["diagnostics"].as_array().unwrap();
     assert!(
-        diagnostics.iter().any(|d| d["message"].as_str().unwrap().contains("missing")),
+        diagnostics
+            .iter()
+            .any(|d| d["message"].as_str().unwrap().contains("missing")),
         "{published}"
     );
     client.finish();
@@ -1903,7 +1904,10 @@ fn hover_explains_simulation_scenarios() {
             "textDocument/hover",
             json!({"textDocument":{"uri":uri},"position":{"line":line,"character":col}}),
         );
-        answer["contents"]["value"].as_str().unwrap_or("").to_owned()
+        answer["contents"]["value"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
     };
     for (needle, nth, expected) in [
         ("sim ", 0, "scenario keyword"),
@@ -1942,11 +1946,25 @@ fn editor_warns_of_hidden_preconditions_and_declares_them() {
     // Public definitions only: a private helper's callers see its body.
     // `top` can declare its precondition. A spec on `mean` would stop its
     // callers from checking, so it is information with no fix.
-    let diagnostics = published["params"]["diagnostics"].as_array().unwrap().clone();
+    let diagnostics = published["params"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .clone();
     assert_eq!(diagnostics.len(), 2, "{published}");
     let mean = &diagnostics[1];
-    assert_eq!((mean["severity"].clone(), mean["range"]["start"]["line"].clone()), (json!(3), json!(2)));
-    assert!(mean["message"].as_str().unwrap().contains("unless `requires xs nonempty`"));
+    assert_eq!(
+        (
+            mean["severity"].clone(),
+            mean["range"]["start"]["line"].clone()
+        ),
+        (json!(3), json!(2))
+    );
+    assert!(
+        mean["message"]
+            .as_str()
+            .unwrap()
+            .contains("unless `requires xs nonempty`")
+    );
     let diagnostics = vec![diagnostics[0].clone()];
     assert_eq!(diagnostics[0]["severity"], 2);
     assert_eq!(diagnostics[0]["range"]["start"]["character"], 4);
@@ -1993,7 +2011,9 @@ fn editor_warns_of_hidden_preconditions_and_declares_them() {
     );
     fixed[line] = &replaced;
     let fixed = fixed.join("\n");
-    assert!(fixed.starts_with("pub top(xs)\n  spec\n    requires xs length ≥ 3\n  ← xs → take 3\n"));
+    assert!(
+        fixed.starts_with("pub top(xs)\n  spec\n    requires xs length ≥ 3\n  ← xs → take 3\n")
+    );
     // `mean` offers no fix.
     let line_two = json!({"start":{"line":2,"character":0},"end":{"line":2,"character":0}});
     let actions = client.call(
@@ -2404,7 +2424,9 @@ fn editor_shows_where_calculations_can_fail() {
             .map(|d| d["message"].as_str().unwrap())
             .collect();
         let expected: &[&str] = if text == module_src {
-            &["public mean can fail unless `requires xs nonempty`, which callers cannot see; a spec on this kind of definition would stop its callers from checking, so document it instead"]
+            &[
+                "public mean can fail unless `requires xs nonempty`, which callers cannot see; a spec on this kind of definition would stop its callers from checking, so document it instead",
+            ]
         } else {
             &[]
         };

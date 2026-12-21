@@ -1,5 +1,4 @@
-train : Vec F32 t × Vec F32 t × Matrix F32 v d × Matrix F32 t d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d f × Matrix F32 f d × Matrix F32 d v → ⟨de: Matrix F32 v d ∥ dp: Matrix F32 t d ∥ dq1: Matrix F32 d 16 ∥ dk1: Matrix F32 d 16 ∥ dv1: Matrix F32 d 16 ∥ do1: Matrix F32 16 d ∥ dq2: Matrix F32 d 16 ∥ dk2: Matrix F32 d 16 ∥ dv2: Matrix F32 d 16 ∥ do2: Matrix F32 16 d ∥ dup: Matrix F32 d f ∥ ddown: Matrix F32 f d ∥ dout: Matrix F32 d v⟩
-train(tokens,labels,emb,pos,q1,k1,v1,o1,q2,k2,v2,o2,up,down,out) ←
+train(tokens,labels,emb,pos,q1,k1,v1,o1,q2,k2,v2,o2,up,down,out) : Vec F32 t × Vec F32 t × Matrix F32 v d × Matrix F32 t d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 d 16 × Matrix F32 16 d × Matrix F32 d f × Matrix F32 f d × Matrix F32 d v → ⟨de: Matrix F32 v d ∥ dp: Matrix F32 t d ∥ dq1: Matrix F32 d 16 ∥ dk1: Matrix F32 d 16 ∥ dv1: Matrix F32 d 16 ∥ do1: Matrix F32 16 d ∥ dq2: Matrix F32 d 16 ∥ dk2: Matrix F32 d 16 ∥ dv2: Matrix F32 d 16 ∥ do2: Matrix F32 16 d ∥ dup: Matrix F32 d f ∥ ddown: Matrix F32 f d ∥ dout: Matrix F32 d v⟩ ←
   x ← embedding(emb,tokens) + pos
   a ← x → layerNorm 1
   p1 ← causalSoftmax(((a @ q1) @ ((a @ k1) → transpose)) × 0.25)
