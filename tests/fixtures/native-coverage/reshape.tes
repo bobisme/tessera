@@ -1,0 +1,1 @@
+main(x) : Matrix Int m n → Matrix Int n m ← x → reshape [n,m]

@@ -1,0 +1,3 @@
+main(x) : Matrix Real m n → Matrix Real m n ←
+  y ← x → flatten
+  grad(sum (y * y),x)

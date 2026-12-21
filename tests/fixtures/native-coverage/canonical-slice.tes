@@ -1,0 +1,1 @@
+main(x) : Matrix Int m n → Matrix Int 2 n ← x → sliceAxis 0 1 3

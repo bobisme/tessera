@@ -90,6 +90,17 @@ cells. The suite mapping names missing packaged evidence explicitly; even a
 passing representative cannot replace an unmapped part of a larger suite.
 In particular, the generic ordered-host-effects refusal does not demonstrate
 an `openFile`-specific refusal from the packaged emitters.
+The canonical view, reshape, shared square-sum gradient and scalar Unicode
+lowercase rows pin their output without claiming coverage of the corresponding
+full Rust suites. For example, the `2×3` to `3×2` reshape keeps input order
+rather than transposing it, and the gradient row checks that both edges of the
+square contribute to the same input.
+
+The flat collection rows cover an order-sensitive fold, an integer sequence
+map and ordered map entries after duplicate-key replacement. Capturing
+closures and row pipelines in the collections suite still lack packaged
+evidence.
+
 The source-removal smoke case does not replace the isolated distribution
 release test. This gate reports coverage and parity only.
 
