@@ -66,8 +66,12 @@ pub(super) enum Shape {
 }
 
 impl Shape {
-    pub(super) fn of(kind: &Kind, types: &LinkedTypes) -> Result<Self, &'static str> {
-        let shape = Self::for_kind(kind, types, 0, &Cell::new(512))?;
+    pub(super) fn of_profile(
+        kind: &Kind,
+        types: &LinkedTypes,
+        effects: bool,
+    ) -> Result<Self, &'static str> {
+        let shape = Self::for_kind(kind, types, 0, &Cell::new(512), effects)?;
         if shape.width() > 256 {
             return Err("aggregate layout exceeds 256 SSA values");
         }
@@ -79,6 +83,7 @@ impl Shape {
         types: &LinkedTypes,
         depth: usize,
         budget: &Cell<usize>,
+        effects: bool,
     ) -> Result<Self, &'static str> {
         if depth == 32 {
             return Err("recursive or deeply nested aggregate layout");
@@ -88,7 +93,7 @@ impl Shape {
             .checked_sub(1)
             .ok_or("aggregate layout is too complex")?;
         budget.set(remaining);
-        let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget);
+        let child = |kind: &Kind| Self::for_kind(kind, types, depth + 1, budget, effects);
         let nominal = |ids: &[Nominal]| {
             let mut cases = Vec::new();
             for id in ids {
@@ -113,6 +118,12 @@ impl Shape {
         Ok(match kind {
             Kind::Unit | Kind::Bottom => Self::Empty,
             Kind::String => Self::Leaf(Type::TEXT),
+            Kind::Bytes | Kind::IoError if effects => Self::Leaf(Type::I64),
+            _ if effects
+                && (super::effects::file_stream(kind) || super::effects::byte_sequence(kind)) =>
+            {
+                Self::Leaf(Type::I64)
+            }
             Kind::Tuple(fields) => {
                 Self::Product(fields.iter().map(child).collect::<Result<_, _>>()?)
             }

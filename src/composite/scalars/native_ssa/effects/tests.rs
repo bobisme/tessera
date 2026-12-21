@@ -1,0 +1,905 @@
+use super::*;
+use crate::{
+    FailureClass,
+    modules::{
+        Capability, EffectGrants, EffectProvider, IoError, Project, ProviderError, ReadOutput,
+        ReadRequest, ScopedFile,
+    },
+    native_ssa::llvm,
+    observe::{
+        CapturePolicy, Classification,
+        Grant::Metadata as Capture,
+        effects::{EffectTrace, Record},
+    },
+};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::{CStr, CString, OsStr, c_void},
+    fs,
+    num::NonZeroU64,
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    process::Command,
+    rc::Rc,
+};
+
+type Entry = unsafe extern "C" fn(*const u64, *mut u64, *mut u64) -> u32;
+
+struct Library(*mut c_void);
+
+impl Library {
+    fn load(path: &Path) -> Self {
+        let path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        assert!(
+            !handle.is_null(),
+            "{}",
+            unsafe { CStr::from_ptr(libc::dlerror()) }.to_string_lossy()
+        );
+        Self(handle)
+    }
+
+    fn entry(&self) -> Entry {
+        let address = unsafe { libc::dlsym(self.0, c"effect_test_entry".as_ptr()) };
+        assert!(!address.is_null(), "missing effect_test_entry");
+        unsafe { std::mem::transmute::<*mut c_void, Entry>(address) }
+    }
+}
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        unsafe { libc::dlclose(self.0) };
+    }
+}
+
+fn command(command: &mut Command) {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+struct Objects {
+    dir: tempfile::TempDir,
+}
+
+impl Objects {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/effects_v1.rs");
+        command(
+            Command::new("rustc")
+                .current_dir(dir.path())
+                .args([
+                    "--edition=2024",
+                    "--crate-type=lib",
+                    "--emit=obj",
+                    "-C",
+                    "panic=abort",
+                    "-C",
+                    "opt-level=2",
+                    "-C",
+                    "relocation-model=pic",
+                    "-o",
+                    "bridge.o",
+                ])
+                .arg(path),
+        );
+        Self { dir }
+    }
+
+    fn run(&self, module: Verified<'_>, id: FunctionId, mut check: impl FnMut(Entry, &str)) {
+        let path = self.dir.path();
+        let admitted = super::admitted(module);
+        // The compiler deliberately hides private entry symbols from dynamic
+        // lookup. Export only this test-specific forwarding symbol.
+        fs::write(
+            path.join("test-entry.c"),
+            format!(
+                "#include <stdint.h>\n\
+             extern uint32_t tessera_fn_{id}(const uint64_t *, uint64_t *, uint64_t *);\n\
+             uint32_t effect_test_entry(const uint64_t *a, uint64_t *r, uint64_t *f) {{\n\
+                 return tessera_fn_{id}(a,r,f);\n\
+             }}\n",
+                id = id.0,
+            ),
+        )
+        .unwrap();
+        let execute = |backend: &str, check: &mut dyn FnMut(Entry, &str)| {
+            command(Command::new("cc").current_dir(path).args([
+                "-shared",
+                "-Wl,-z,defs",
+                "-o",
+                "program.so",
+                "kernel.o",
+                "bridge.o",
+                "test-entry.c",
+            ]));
+            let library = Library::load(&path.join("program.so"));
+            check(library.entry(), backend);
+        };
+        #[cfg(feature = "native-cranelift")]
+        {
+            fs::write(
+                path.join("kernel.o"),
+                crate::native_ssa::clif::emit(module, &admitted).unwrap(),
+            )
+            .unwrap();
+            execute("Cranelift", &mut check);
+        }
+        use llvm::toolchain::{Clang, Error, Optimization};
+        let clang = match Clang::discover() {
+            Ok(clang) => clang,
+            Err(Error::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("skipping LLVM effect replay: clang-23 is unavailable");
+                return;
+            }
+            Err(error) => panic!("{error}"),
+        };
+        let ir = path.join("kernel.ll");
+        fs::write(&ir, llvm::emit(module, &admitted).unwrap()).unwrap();
+        for level in [Optimization::O0, Optimization::O3] {
+            clang
+                .compile_object(&ir, &path.join("kernel.o"), level)
+                .unwrap();
+            execute(&format!("LLVM {level:?}"), &mut check);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Faults {
+    step_budget: Option<usize>,
+    no_stdout: bool,
+    read: bool,
+    cancel_read: bool,
+    join: bool,
+    release: bool,
+    write: bool,
+}
+
+type Events = Rc<RefCell<Vec<String>>>;
+
+struct Provider {
+    steps: usize,
+    events: Events,
+    live: Rc<Cell<usize>>,
+    faults: Faults,
+}
+
+impl EffectProvider for Provider {
+    fn requires_source_steps(&self) -> bool {
+        true
+    }
+
+    fn before_step(&mut self) -> Result<(), ExecutionFailure> {
+        self.steps += 1;
+        if let Some(limit) = self.faults.step_budget
+            && self.steps > limit
+        {
+            return Err(ExecutionFailure::new(
+                FailureClass::ResourceLimit,
+                "source fuel",
+                "source step budget exhausted",
+            )
+            .with_counts("source_steps", self.steps, limit));
+        }
+        Ok(())
+    }
+    fn supports(&self, capability: Capability) -> bool {
+        if capability == Capability::Stdout && self.faults.no_stdout {
+            return false;
+        }
+        matches!(
+            capability,
+            Capability::Stdout
+                | Capability::ReadFile
+                | Capability::ReadText
+                | Capability::WriteText
+                | Capability::ReplaceFileAtomic
+        )
+    }
+
+    fn print(&mut self, text: &str) -> Result<(), ProviderError> {
+        self.events.borrow_mut().push(format!("print:{text}"));
+        Ok(())
+    }
+
+    fn write_text(&mut self, path: &str, text: &str) -> Result<(), ProviderError> {
+        self.events
+            .borrow_mut()
+            .push(format!("write:{path}:{text}"));
+        if self.faults.write {
+            Err(IoError::DiskFull.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn open_read(&mut self, path: &OsStr) -> Result<Box<dyn ScopedFile>, ProviderError> {
+        let path = path.to_str().unwrap().to_owned();
+        self.events.borrow_mut().push(format!("{path}:open"));
+        self.live.set(self.live.get() + 1);
+        Ok(Box::new(File {
+            path,
+            live: Rc::clone(&self.live),
+            events: Rc::clone(&self.events),
+            faults: self.faults,
+            joined: false,
+            reads: 0,
+        }))
+    }
+    fn supports_bounded_read(&self) -> bool {
+        true
+    }
+
+    fn read_bounded(
+        &mut self,
+        path: &OsStr,
+        request: ReadRequest,
+    ) -> Result<ReadOutput, ProviderError> {
+        let ReadRequest::Bytes(limit) = request else {
+            panic!("expected byte request")
+        };
+        self.events
+            .borrow_mut()
+            .push(format!("{}:bounded:{limit}", path.to_str().unwrap()));
+        let bytes = vec![1, 0, 255];
+        if bytes.len() > limit {
+            Err(IoError::LimitExceeded.into())
+        } else {
+            Ok(ReadOutput::Bytes(bytes))
+        }
+    }
+
+    fn replace_file_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), ProviderError> {
+        self.events
+            .borrow_mut()
+            .push(format!("replace:{path}:{bytes:?}"));
+        if self.faults.write {
+            Err(IoError::DiskFull.into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+struct File {
+    path: String,
+    events: Events,
+    live: Rc<Cell<usize>>,
+    faults: Faults,
+    reads: usize,
+    joined: bool,
+}
+
+impl ScopedFile for File {
+    fn read_up_to(&mut self, limit: u64) -> Result<Vec<u8>, ProviderError> {
+        assert!(!self.joined);
+        self.events
+            .borrow_mut()
+            .push(format!("{}:read:{limit}", self.path));
+        if self.faults.cancel_read {
+            return Err(ProviderError::Abort(ExecutionFailure::new(
+                FailureClass::HostAbort,
+                "readUpTo",
+                "provider cancelled the read",
+            )));
+        }
+        if self.faults.read {
+            return Err(IoError::Interrupted.into());
+        }
+        self.reads += 1;
+        Ok(if limit != 0 && self.reads == 1 {
+            vec![7]
+        } else {
+            vec![]
+        })
+    }
+
+    fn join_pending(&mut self) -> Result<(), ProviderError> {
+        assert!(!self.joined);
+        self.joined = true;
+        self.events.borrow_mut().push(format!("{}:join", self.path));
+        if self.faults.join {
+            Err(IoError::Interrupted.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn release(self: Box<Self>) -> Result<(), ProviderError> {
+        assert!(self.joined);
+        self.events
+            .borrow_mut()
+            .push(format!("{}:release", self.path));
+        self.live.set(self.live.get() - 1);
+        if self.faults.release {
+            Err(IoError::Closed.into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+type Outcome = Result<(String, Vec<String>), ExecutionFailure>;
+type Observation = (Outcome, Vec<String>, Vec<Record>, usize);
+
+fn observe(
+    grants: &EffectGrants,
+    faults: Faults,
+    invoke: impl FnOnce(&mut EffectBindings<'_>) -> Outcome,
+) -> Observation {
+    let mut provider = Provider {
+        events: Default::default(),
+        live: Default::default(),
+        faults,
+        steps: 0,
+    };
+    let mut trace = EffectTrace::new(
+        CapturePolicy::new(Capture, Capture, Capture, Capture),
+        Classification::Public,
+        128,
+        NonZeroU64::MIN,
+    )
+    .unwrap();
+    let outcome = invoke(
+        &mut EffectBindings::new(&mut provider, grants, grants, grants)
+            .with_trace(&mut trace)
+            .at_virtual_tick(0),
+    );
+    assert_eq!(provider.live.get(), 0, "scope resource leaked");
+    assert_eq!(trace.health().capacity_drops, 0);
+    let events = provider.events.borrow().clone();
+    (
+        outcome,
+        events,
+        trace.pending().copied().collect(),
+        provider.steps,
+    )
+}
+
+fn compare(objects: &Objects, linked: &Linked, cases: &[(&str, EffectGrants, Faults, &[&str])]) {
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    plan.with_native_effects(|verified, id, native| {
+        objects.run(verified.ssa(), id, |entry, backend| {
+            for &(input, ref grants, faults, expected_events) in cases {
+                let reference = observe(grants, faults, |bindings| {
+                    plan.with_bindings(bindings, |bindings| {
+                        plan.scalar_plan()
+                            .run_ordered(input, false, Some(bindings), true, true)
+                    })
+                });
+                let emitted = observe(grants, faults, |bindings| unsafe {
+                    native.run_entry(input, bindings, entry)
+                });
+                assert_eq!(reference.1, expected_events, "reference {input}");
+                assert_eq!(emitted, reference, "{backend} {input}");
+            }
+        });
+    })
+    .unwrap();
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+#[test]
+fn native_effects_replay_first_failures_with_one_committed_print() {
+    let objects = Objects::new();
+    let project = Project::load(fixture("first-failure-order.tes")).unwrap();
+    for entry in ["bindings", "arguments", "pipeline", "fields"] {
+        let linked = project.link_entry(Some(entry), false).unwrap();
+        compare(
+            &objects,
+            &linked,
+            &[
+                (
+                    "9223372036854775807",
+                    EffectGrants::default().stdout(),
+                    Faults::default(),
+                    &["print:committed"],
+                ),
+                (
+                    "1",
+                    EffectGrants::default().stdout(),
+                    Faults::default(),
+                    &["print:committed"],
+                ),
+                ("1", EffectGrants::default(), Faults::default(), &[]),
+                (
+                    "invalid integer",
+                    EffectGrants::default().stdout(),
+                    Faults {
+                        no_stdout: true,
+                        ..Default::default()
+                    },
+                    &[],
+                ),
+            ],
+        );
+    }
+}
+
+fn source(text: &str) -> (tempfile::TempDir, Linked) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("entry.tes");
+    fs::write(&path, text).unwrap();
+    let linked = Project::load(&path).unwrap().link().unwrap();
+    (dir, linked)
+}
+
+#[test]
+fn native_effects_scope_partial_reads_early_returns_and_release() {
+    let objects = Objects::new();
+    let (_dir, linked) = source(
+        r#"
+use std.fs as fs
+use std.io (printOrFail)
+main(path, n) : String × Int → Result Int IOError ←
+  _ ← printOrFail("before")
+  count ← fs.withFile(path, ReadOnly, file ↦ useFile(file, n))?
+  _ ← printOrFail("after")
+  Ok(count)
+useFile(file, n) ←
+  head ← fs.readUpTo(4, file)?
+  _ ← printOrFail("inside")
+  tail ← fs.readUpTo(4, file)?
+  Ok(length(head) + length(tail) + quotient(4,n))
+"#,
+    );
+    let grants = || EffectGrants::default().stdout().read("data");
+    let complete = [
+        "print:before",
+        "data:open",
+        "data:read:4",
+        "print:inside",
+        "data:read:4",
+        "data:join",
+        "data:release",
+    ];
+    let early = [
+        "print:before",
+        "data:open",
+        "data:read:4",
+        "data:join",
+        "data:release",
+    ];
+    compare(
+        &objects,
+        &linked,
+        &[
+            (
+                r#"["data",2]"#,
+                grants(),
+                Faults::default(),
+                &[complete.as_slice(), &["print:after"]].concat(),
+            ),
+            (
+                r#"["data",0]"#,
+                grants(),
+                Faults {
+                    join: true,
+                    release: true,
+                    ..Default::default()
+                },
+                &complete,
+            ),
+            (
+                r#"["data",2]"#,
+                grants(),
+                Faults {
+                    read: true,
+                    release: true,
+                    ..Default::default()
+                },
+                &early,
+            ),
+            (
+                r#"["data",2]"#,
+                grants(),
+                Faults {
+                    cancel_read: true,
+                    ..Default::default()
+                },
+                &early,
+            ),
+            (
+                r#"["data",2]"#,
+                grants(),
+                Faults {
+                    release: true,
+                    ..Default::default()
+                },
+                &complete,
+            ),
+            (
+                r#"["data",2]"#,
+                EffectGrants::default().stdout(),
+                Faults::default(),
+                &["print:before"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn native_effects_unwind_nested_scopes_inside_out() {
+    let objects = Objects::new();
+    let (_dir, linked) = source(
+        r#"
+use std.fs as fs
+main(n) : Int → Result Int IOError ← fs.withFile("outer", ReadOnly, file ↦ outer(file, n))
+outer(file, n) ←
+  bytes ← fs.readUpTo(3, file)?
+  inner ← fs.withFile("inner", ReadOnly, file ↦ finish(file, n))?
+  Ok(length(bytes) + inner)
+finish(file, n) ←
+  bytes ← fs.readUpTo(2, file)?
+  Ok(length(bytes) + quotient(1, n))
+"#,
+    );
+    let events = [
+        "outer:open",
+        "outer:read:3",
+        "inner:open",
+        "inner:read:2",
+        "inner:join",
+        "inner:release",
+        "outer:join",
+        "outer:release",
+    ];
+    compare(
+        &objects,
+        &linked,
+        &[
+            (
+                "0",
+                EffectGrants::default().read("outer").read("inner"),
+                Faults {
+                    join: true,
+                    release: true,
+                    ..Default::default()
+                },
+                &events,
+            ),
+            (
+                "1",
+                EffectGrants::default().read("outer").read("inner"),
+                Faults::default(),
+                &events,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn native_effects_write_result_and_later_output_follow_production_order() {
+    let objects = Objects::new();
+    let (_dir, linked) = source(
+        r#"
+use std.fs (tryWriteText)
+use std.io (printOrFail)
+main(path, text) : String × String → Result Int IOError ←
+  _ ← printOrFail("before")
+  _ ← tryWriteText(path, text)?
+  _ ← printOrFail("after")
+  Ok(9)
+"#,
+    );
+    let grants = || EffectGrants::default().stdout().write("output");
+    compare(
+        &objects,
+        &linked,
+        &[
+            (
+                r#"["output","é\u0000"]"#,
+                grants(),
+                Faults::default(),
+                &["print:before", "write:output:é\0", "print:after"],
+            ),
+            (
+                r#"["output","value"]"#,
+                grants(),
+                Faults {
+                    write: true,
+                    ..Default::default()
+                },
+                &["print:before", "write:output:value"],
+            ),
+            (
+                r#"["output","value"]"#,
+                EffectGrants::default().stdout(),
+                Faults::default(),
+                &["print:before"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn native_effects_transfer_actual_bounded_bytes_to_atomic_replacement() {
+    let objects = Objects::new();
+    let (_dir, linked) = source(
+        r#"
+use std.fs (tryReadBytes, replaceFileAtomic)
+use std.io (printOrFail)
+main(limit) : Int → Result Bytes IOError ←
+  bytes ← tryReadBytes("data", limit)?
+  _ ← replaceFileAtomic("output", bytes)?
+  _ ← printOrFail("after")
+  Ok(bytes)
+"#,
+    );
+    let grants = || {
+        EffectGrants::default()
+            .stdout()
+            .read("data")
+            .write("output")
+    };
+    compare(
+        &objects,
+        &linked,
+        &[
+            (
+                "3",
+                grants(),
+                Faults::default(),
+                &[
+                    "data:bounded:3",
+                    "replace:output:[1, 0, 255]",
+                    "print:after",
+                ],
+            ),
+            ("2", grants(), Faults::default(), &["data:bounded:2"]),
+            (
+                "3",
+                grants(),
+                Faults {
+                    write: true,
+                    ..Default::default()
+                },
+                &["data:bounded:3", "replace:output:[1, 0, 255]"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn native_effects_refuse_unsupported_operations_before_consumer() {
+    let (_dir, linked) = source(
+        r#"
+use std.fs (tryReadText)
+main(n) : Int → Int ←
+  if n = 0 then 1 else
+    match tryReadText("data")
+      Ok(_) → 2
+      Err(_) → 3
+"#,
+    );
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let error = plan
+        .with_native_effects(|_, _, _| panic!("unsupported provider operation reached emitter"))
+        .unwrap_err();
+    assert_eq!(error.class, FailureClass::UnsupportedTarget);
+    assert_eq!(error.operation.as_deref(), Some("tryReadText"));
+}
+
+#[test]
+fn native_effects_keep_captured_lambda_steps_and_failure_provenance() {
+    let objects = Objects::new();
+    let (_dir, linked) = source(
+        r#"
+use std.io (printOrFail)
+make(n) ← x ↦ quotient(x, n)
+main(n) : Int → Int ←
+  _ ← printOrFail("before")
+  divide ← make(n)
+  result ← divide(12)
+  _ ← printOrFail("after")
+  result
+"#,
+    );
+    compare(
+        &objects,
+        &linked,
+        &[
+            (
+                "3",
+                EffectGrants::default().stdout(),
+                Faults::default(),
+                &["print:before", "print:after"],
+            ),
+            (
+                "0",
+                EffectGrants::default().stdout(),
+                Faults::default(),
+                &["print:before"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn native_effects_refuse_buffer_capture_before_emission() {
+    let (_dir, linked) = source(
+        r#"
+use std.io (printOrFail)
+main(text, n) : String × Int → Unit ←
+  emit ← x ↦ printOrFail(text)
+  emit(n)
+"#,
+    );
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let failure = plan
+        .with_native_effects(|_, _, _| panic!("buffer capture reached effect emitter"))
+        .unwrap_err();
+    assert_eq!(failure.class, FailureClass::UnsupportedTarget);
+    assert_eq!(failure.operation.as_deref(), Some("closure"));
+    assert!(
+        failure.message.contains("cannot capture a buffer"),
+        "{failure:?}"
+    );
+    assert!(
+        failure.declaration.is_some() && failure.call.is_some(),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn native_effects_consume_lazy_file_streams_once() {
+    let objects = Objects::new();
+    let (_dir, linked) = source(
+        r#"
+use std.fs (streamFile)
+main(path, size, bound) : String × Int × Int → Result (Seq Bytes) IOError ←
+  takeUpTo(bound, streamFile(size, path))
+"#,
+    );
+    let grants = || EffectGrants::default().read("data");
+    let short = &["data:open", "data:read:4", "data:join", "data:release"];
+    let eof = &[
+        "data:open",
+        "data:read:4",
+        "data:read:4",
+        "data:join",
+        "data:release",
+    ];
+    compare(
+        &objects,
+        &linked,
+        &[
+            (r#"["data",4,1]"#, grants(), Faults::default(), short),
+            (r#"["data",4,8]"#, grants(), Faults::default(), eof),
+            (r#"["data",4,0]"#, grants(), Faults::default(), &[]),
+            (r#"["data",4,-1]"#, grants(), Faults::default(), &[]),
+            (r#"["data",0,1]"#, grants(), Faults::default(), &[]),
+            (
+                r#"["data",4,1]"#,
+                EffectGrants::default(),
+                Faults::default(),
+                &[],
+            ),
+            (
+                r#"["data",4,8]"#,
+                grants(),
+                Faults {
+                    cancel_read: true,
+                    release: true,
+                    ..Default::default()
+                },
+                short,
+            ),
+            (
+                r#"["data",4,8]"#,
+                grants(),
+                Faults {
+                    join: true,
+                    release: true,
+                    ..Default::default()
+                },
+                eof,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn native_effects_cancel_without_opening_file() {
+    let objects = Objects::new();
+    let (_dir, linked) = source(
+        r#"
+use std.fs (streamFile)
+main(path) : String → Unit ← cancelStream(streamFile(4, path))
+"#,
+    );
+    compare(
+        &objects,
+        &linked,
+        &[
+            (
+                r#"["data"]"#,
+                EffectGrants::default().read("data"),
+                Faults::default(),
+                &[],
+            ),
+            (
+                r#"["missing"]"#,
+                EffectGrants::default(),
+                Faults::default(),
+                &[],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn native_effects_meter_executed_steps_and_pulls_before_dispatch() {
+    let objects = Objects::new();
+    let (_dir, linked) = source(
+        r#"
+use std.fs (streamFile)
+use std.io (printOrFail)
+main(n) : Int → Result Int IOError ←
+  _ ← printOrFail("before")
+  k ← if n = 0 then 2 + 3 else quotient(4,n)
+  chunks ← takeUpTo(k, streamFile(4, "data"))?
+  _ ← printOrFail("after")
+  Ok(length(chunks))
+"#,
+    );
+    let plan = linked.ordered_plan().unwrap().unwrap();
+    let grants = EffectGrants::default().stdout().read("data");
+    plan.with_native_effects(|verified, id, native| {
+        objects.run(verified.ssa(), id, |entry, backend| {
+            for input in ["0", "2"] {
+                let reference = |faults| {
+                    observe(&grants, faults, |bindings| {
+                        plan.run_entry(input, false, bindings)
+                    })
+                };
+                let complete = reference(Faults::default());
+                assert!(complete.0.is_ok(), "{complete:?}");
+                let mut interrupted_pull = false;
+                for budget in 0..=complete.3 {
+                    let faults = Faults {
+                        step_budget: Some(budget),
+                        ..Default::default()
+                    };
+                    let expected = reference(faults);
+                    let emitted = observe(&grants, faults, |bindings| unsafe {
+                        native.run_entry(input, bindings, entry)
+                    });
+                    assert_eq!(
+                        emitted, expected,
+                        "{backend}: input {input}, budget {budget}"
+                    );
+                    if expected.1
+                        == [
+                            "print:before",
+                            "data:open",
+                            "data:read:4",
+                            "data:join",
+                            "data:release",
+                        ]
+                    {
+                        let failure = expected.0.unwrap_err();
+                        assert_eq!(failure.class, FailureClass::ResourceLimit);
+                        assert!(failure.declaration.is_some());
+                        interrupted_pull = true;
+                    }
+                }
+                assert!(
+                    interrupted_pull,
+                    "{backend}: did not exercise failure between pulls"
+                );
+            }
+        });
+    })
+    .unwrap();
+}

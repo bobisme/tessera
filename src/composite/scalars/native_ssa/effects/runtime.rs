@@ -1,0 +1,491 @@
+use super::*;
+use crate::composite::scalars::{
+    Exit, host_value, resources,
+    streams::{Stream, StreamOp},
+};
+use crate::modules::ScopedFile;
+use crate::{FailureClass, products::render_outputs};
+use std::{
+    ffi::{OsStr, c_void},
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
+};
+
+use super::wire as bridge;
+
+type Entry = unsafe extern "C" fn(*const u64, *mut u64, *mut u64) -> u32;
+
+pub(crate) struct Invocation<'a> {
+    pub(super) ordered: &'a OrderedPlan<'a>,
+    pub(super) plan: &'a EffectPlan<'a>,
+    pub(super) module: Verified<'a>,
+    pub(super) entry: FunctionId,
+}
+
+impl Invocation<'_> {
+    /// Execute exactly one matching emitted entry. `entry` must implement
+    /// this verified signature and link the approved synchronous shims.
+    #[allow(dead_code)]
+    pub(crate) unsafe fn run_entry(
+        &self,
+        raw: &str,
+        bindings: &mut EffectBindings<'_>,
+        entry: Entry,
+    ) -> Result<(String, Vec<String>), ExecutionFailure> {
+        self.ordered.with_bindings(bindings, |provider| {
+            if provider.schedules_tasks() {
+                return Err(unsupported(
+                    "entry",
+                    "native effects do not support task scheduling",
+                ));
+            }
+            let source = self.plan.source;
+            source.check_flow(provider, false)?;
+            let (inputs, output_kinds) = source.read_inputs(raw)?;
+            let mut run = Run {
+                source,
+                provider,
+                scopes: vec![],
+                errors: vec![],
+                values: vec![],
+                failure: None,
+            };
+            let mut args = Vec::new();
+            for input in &inputs {
+                match input {
+                    Scalar::Int(i) => args.push(*i as u64),
+                    Scalar::Bool(b) => args.push(u64::from(*b)),
+                    Scalar::Real(x) => args.push(x.to_bits()),
+                    Scalar::F32(x) => args.push(x.to_bits().into()),
+                    Scalar::String(s) => args.extend(text_words(s)),
+                    Scalar::Bytes(_) => args.push(run.remember(input.clone())),
+                    _ => return Err(protocol("unsupported admitted input")),
+                }
+            }
+            let mut context = bridge::Context {
+                state: (&mut run as *mut Run<'_, '_, '_>).cast(),
+                dispatch,
+            };
+            args.push((&mut context as *mut bridge::Context) as u64);
+            args.extend(self.plan.literals.iter().flat_map(|text| text_words(text)));
+            let result_count = self.module.functions[self.entry.0].signature.results.len();
+            let mut words = vec![0; result_count];
+            let mut failure = [0; 3];
+            let status = unsafe { entry(args.as_ptr(), words.as_mut_ptr(), failure.as_mut_ptr()) };
+            match status {
+                0 if run.failure.is_none() && run.scopes.is_empty() => (),
+                1 => {
+                    let site = SiteId(failure[0] as usize);
+                    let exact = match run.failure.take() {
+                        Some((index, failure))
+                            if self
+                                .module
+                                .failure_sites
+                                .get(site.0)
+                                .and_then(|site| site.origin)
+                                .and_then(|origin| self.module.origins[origin.0].graph_slot)
+                                == Some(index + 1) =>
+                        {
+                            failure
+                        }
+                        Some(_) => protocol("host diagnostic does not match the returned site"),
+                        None => self
+                            .module
+                            .static_failure(site)
+                            .unwrap_or_else(|| protocol("missing native failure diagnostic")),
+                    };
+                    return Err(run.unwind(exact));
+                }
+                _ => return Err(run.unwind(protocol("invalid native effect exit"))),
+            }
+            let mut decoded = vec![Scalar::Unit; source.slots.len()];
+            let mut at = 0;
+            for ((_, slot), kind) in source.outputs.iter().zip(output_kinds.iter()) {
+                decoded[*slot] = decode(kind, &words, &mut at, &run)?;
+            }
+            if at != words.len() {
+                return Err(protocol("unexpected native result width"));
+            }
+            source.check_outputs(&decoded, &output_kinds)?;
+            source.check_entry_result(&decoded)?;
+            Ok((
+                render_outputs(
+                    &source.outputs,
+                    source.structured.then_some(&source.result_layout),
+                    |slot| decoded[*slot].to_string(),
+                ),
+                source.lints().to_vec(),
+            ))
+        })
+    }
+}
+
+fn text_words(s: &str) -> [u64; 2] {
+    [s.as_ptr() as u64, s.len() as u64]
+}
+
+struct Scope {
+    slot: usize,
+    step: usize,
+    file: Box<dyn ScopedFile>,
+}
+
+struct Run<'plan, 'run, 'grants> {
+    source: &'plan Plan,
+    provider: &'run mut EffectBindings<'grants>,
+    scopes: Vec<Scope>,
+    errors: Vec<Arc<Scalar>>,
+    values: Vec<Scalar>,
+    failure: Option<(usize, ExecutionFailure)>,
+}
+
+unsafe extern "C" fn dispatch(state: *mut c_void, transport: u64, args: *const u64, out: *mut u64) {
+    // The corresponding word frame is owned by `Invocation::run_entry`.
+    let run = unsafe { &mut *state.cast::<Run<'_, '_, '_>>() };
+    let index = unsafe { args.read() } as usize;
+    let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
+        run.dispatch(transport, index, args.add(1))
+    }))
+    .unwrap_or_else(|_| Err(protocol("effect provider panicked").into()));
+    let words = match outcome {
+        Ok(Scalar::Result(Err(error))) => {
+            run.errors.push(error);
+            [1, run.errors.len() as u64]
+        }
+        Ok(Scalar::Result(Ok(value))) => run.payload(index, value.as_ref()),
+        Ok(value) => run.payload(index, &value),
+        Err(Exit::Failure(failure)) => {
+            run.failure = Some((index, failure));
+            [2, 0]
+        }
+        _ => {
+            run.failure = Some((index, protocol("unexpected scoped effect exit")));
+            [2, 0]
+        }
+    };
+    unsafe { out.cast::<[u64; 2]>().write(words) };
+}
+
+impl Run<'_, '_, '_> {
+    fn remember(&mut self, value: Scalar) -> u64 {
+        self.values.push(value);
+        self.values.len() as u64
+    }
+
+    fn value(&self, id: u64) -> Result<&Scalar, ExecutionFailure> {
+        id.checked_sub(1)
+            .and_then(|id| self.values.get(id as usize))
+            .ok_or_else(|| protocol("invalid native value reference"))
+    }
+
+    fn payload(&mut self, index: usize, value: &Scalar) -> [u64; 2] {
+        match value {
+            Scalar::Bytes(_) | Scalar::Seq(_) | Scalar::Stream(_) => {
+                [0, self.remember(value.clone())]
+            }
+            Scalar::Int(value) => [0, *value as u64],
+            Scalar::Unit => [0, 0],
+            _ => {
+                self.failure = Some((index, protocol("unexpected native effect payload")));
+                [2, 0]
+            }
+        }
+    }
+
+    /// Each selector comes from one typed site in the verified module.
+    unsafe fn dispatch(
+        &mut self,
+        transport: u64,
+        index: usize,
+        args: *const u64,
+    ) -> Result<Scalar, Exit> {
+        let step = self
+            .source
+            .steps
+            .get(index)
+            .ok_or_else(|| protocol("unknown native effect site"))?;
+        if transport == bridge::CONTROL && unsafe { args.read() } == bridge::STEP {
+            resources::before_provider_step(step, self.provider)?;
+            return Ok(Scalar::Unit);
+        }
+        match (&step.op, transport) {
+            (
+                ScalarOp::Host(
+                    op @ (HostOp::Print
+                    | HostOp::TryPrint
+                    | HostOp::PrintOrFail
+                    | HostOp::PrintError),
+                    _,
+                ),
+                bridge::TEXT,
+            ) => {
+                let text = unsafe { read_text(args) }?;
+                self.provider.replay_site(index);
+                let result = if matches!(op, HostOp::PrintError) {
+                    self.provider.print_error(text)
+                } else {
+                    self.provider.print(text)
+                };
+                self.host(step, *op, result, |()| Scalar::Unit)
+            }
+            (
+                ScalarOp::Host(op @ (HostOp::WriteText | HostOp::TryWriteText), _),
+                bridge::TWO_TEXTS,
+            ) => {
+                let path = unsafe { read_text(args) }?;
+                let text = unsafe { read_text(args.add(2)) }?;
+                self.provider.replay_site(index);
+                let result = self.provider.write_text(OsStr::new(path), text);
+                self.host(step, *op, result, |()| Scalar::Unit)
+            }
+            (ScalarOp::Host(HostOp::ReplaceFileAtomic, _), bridge::TEXT_WORD) => {
+                let path = unsafe { read_text(args) }?;
+                let Scalar::Bytes(bytes) = self.value(unsafe { args.add(2).read() })?.clone()
+                else {
+                    return Err(protocol("expected native bytes for atomic replacement").into());
+                };
+                self.provider.replay_site(index);
+                let outcome = self.provider.replace_file_atomic(OsStr::new(path), &bytes);
+                self.host(step, HostOp::ReplaceFileAtomic, outcome, |()| Scalar::Unit)
+            }
+            (
+                ScalarOp::Host(op @ (HostOp::ReadBytes | HostOp::TryReadBytes), _),
+                bridge::TEXT_WORD,
+            ) => {
+                let path = unsafe { read_text(args) }?;
+                let limit = unsafe { args.add(2).read() } as i64;
+                self.provider.replay_site(index);
+                let outcome = self
+                    .provider
+                    .read_bounded(Some(OsStr::new(path)), limit, false);
+                self.host(step, *op, outcome, |value| match value {
+                    crate::modules::ReadOutput::Bytes(bytes) => Scalar::Bytes(bytes.into()),
+                    crate::modules::ReadOutput::Text(text) => Scalar::String(text.into()),
+                })
+            }
+            (ScalarOp::WithFile { scope, .. }, bridge::TEXT) => {
+                let path = unsafe { read_text(args) }?;
+                if self.scopes.iter().any(|live| live.slot == *scope) {
+                    return Err(protocol("native file scope already acquired").into());
+                }
+                match self.provider.open_read(OsStr::new(path)) {
+                    Ok(file) => {
+                        self.scopes.push(Scope {
+                            slot: *scope,
+                            step: index,
+                            file,
+                        });
+                        Ok(Scalar::Unit)
+                    }
+                    Err(error) => resources::provider_error(step, "withFile.acquire", error),
+                }
+            }
+            (ScalarOp::WithFile { scope, .. }, bridge::CONTROL) => {
+                let [phase, tag, id] = unsafe { args.cast::<[u64; 3]>().read() };
+                if phase != 1
+                    || self.scopes.last().map(|live| (live.slot, live.step))
+                        != Some((*scope, index))
+                {
+                    return Err(protocol("native file scope is not the current scope").into());
+                }
+                let incoming = match tag {
+                    0 => Scalar::ok(Scalar::Unit),
+                    1 => Scalar::Result(Err(io_error(&self.errors, id)?)),
+                    _ => return Err(protocol("invalid scoped Result tag").into()),
+                };
+                let live = self.scopes.pop().expect("checked file scope");
+                self.finish(live, Ok(incoming))
+            }
+            (ScalarOp::ReadUpTo { scope }, bridge::CONTROL) => {
+                let [phase, count, _] = unsafe { args.cast::<[u64; 3]>().read() };
+                if phase != 0 {
+                    return Err(protocol("invalid native scoped read selector").into());
+                }
+                let count = resources::read_count(step, count as i64)?;
+                let file = self
+                    .scopes
+                    .iter_mut()
+                    .rev()
+                    .find(|live| live.slot == *scope)
+                    .ok_or_else(|| protocol("native read outside its file scope"))?;
+                match self.provider.read_file(file.file.as_mut(), count) {
+                    Ok(bytes) => Ok(Scalar::ok(Scalar::Bytes(bytes.into()))),
+                    Err(error) => resources::provider_error(step, "readUpTo", error),
+                }
+            }
+            (ScalarOp::Text(TextOp::Length, _), bridge::CONTROL) => {
+                let id = unsafe { args.add(1).read() };
+                match self.value(id)? {
+                    value @ (Scalar::Bytes(_) | Scalar::Seq(_)) => Ok(value.length()),
+                    _ => Err(protocol("expected native bytes or a byte sequence").into()),
+                }
+            }
+            (ScalarOp::Stream(StreamOp::File { .. }), bridge::TEXT_WORD) => {
+                let path = unsafe { read_text(args) }?;
+                let count = unsafe { args.add(2).read() } as i64;
+                Ok(Scalar::Stream(Stream::file(
+                    step,
+                    index,
+                    Scalar::String(path.into()),
+                    count,
+                )?))
+            }
+            (ScalarOp::Stream(StreamOp::Take(_) | StreamOp::Cancel), bridge::CONTROL) => {
+                let [_, id, bound] = unsafe { args.cast::<[u64; 3]>().read() };
+                let Scalar::Stream(stream) = self.value(id)?.clone() else {
+                    return Err(protocol("expected a native file stream").into());
+                };
+                if matches!(step.op, ScalarOp::Stream(StreamOp::Take(_))) {
+                    stream.take_file(self.source, step, bound as i64, self.provider)
+                } else {
+                    stream.cancel(step)
+                }
+            }
+            _ => Err(protocol("native effect selector does not match its typed site").into()),
+        }
+    }
+
+    fn host<T>(
+        &self,
+        step: &Step,
+        op: HostOp,
+        result: Result<T, crate::modules::ProviderError>,
+        bare: impl FnOnce(T) -> Scalar,
+    ) -> Result<Scalar, Exit> {
+        let mut scalar = host_value(op, result, bare).map_err(|mut failure| {
+            failure.operation.get_or_insert_with(|| op.name().into());
+            failure.declaration = step.origin.clone().map(Box::new);
+            failure.call = step.call.clone().map(Box::new);
+            failure
+        })?;
+        resources::locate_modeled(&mut scalar, step, op.name(), !self.scopes.is_empty());
+        Ok(scalar)
+    }
+
+    fn finish(&mut self, live: Scope, outcome: Result<Scalar, Exit>) -> Result<Scalar, Exit> {
+        resources::finish_file(
+            &self.source.steps[live.step],
+            ["withFile.join", "withFile.release"],
+            self.provider,
+            live.file,
+            outcome,
+        )
+    }
+
+    fn unwind(&mut self, mut primary: ExecutionFailure) -> ExecutionFailure {
+        while let Some(live) = self.scopes.pop() {
+            let Err(Exit::Failure(failure)) = self.finish(live, Err(primary.into())) else {
+                unreachable!("file finalization preserves a checked failure");
+            };
+            primary = failure;
+        }
+        primary
+    }
+}
+
+unsafe fn read_text<'a>(words: *const u64) -> Result<&'a str, ExecutionFailure> {
+    let [address, len] = unsafe { words.cast::<[u64; 2]>().read() };
+    if len == 0 {
+        return Ok("");
+    }
+    if address == 0 || len > isize::MAX as u64 || address.checked_add(len).is_none() {
+        return Err(protocol("invalid native text span"));
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, len as usize) };
+    std::str::from_utf8(bytes).map_err(|_| protocol("native effect input is not UTF-8"))
+}
+
+fn io_error(errors: &[Arc<Scalar>], id: u64) -> Result<Arc<Scalar>, ExecutionFailure> {
+    id.checked_sub(1)
+        .and_then(|id| errors.get(id as usize))
+        .cloned()
+        .ok_or_else(|| protocol("invalid native I/O error reference"))
+}
+
+pub(super) fn can_publish(kind: &Kind) -> bool {
+    if byte_sequence(kind) {
+        return true;
+    }
+    match kind {
+        Kind::Unit | Kind::Bottom | Kind::IoError | Kind::Bytes => true,
+        Kind::Result(ok, err) => can_publish(ok) && can_publish(err),
+        Kind::Option(item) => can_publish(item),
+        Kind::Tuple(items) => items.iter().all(can_publish),
+        Kind::Record(fields) => fields.iter().all(|(_, field)| can_publish(field)),
+        _ => scalar_type(kind).is_some(),
+    }
+}
+
+fn width(kind: &Kind) -> usize {
+    match kind {
+        Kind::Unit | Kind::Bottom => 0,
+        Kind::Result(ok, err) => 1 + width(ok) + width(err),
+        Kind::Option(item) => 1 + width(item),
+        Kind::Tuple(items) => items.iter().map(width).sum(),
+        Kind::Record(fields) => fields.iter().map(|(_, field)| width(field)).sum(),
+        _ => 1,
+    }
+}
+
+fn decode(
+    kind: &Kind,
+    words: &[u64],
+    at: &mut usize,
+    run: &Run<'_, '_, '_>,
+) -> Result<Scalar, ExecutionFailure> {
+    let start = *at;
+    let count = width(kind);
+    let mut lane = start;
+    let word = || {
+        words
+            .get(start)
+            .copied()
+            .ok_or_else(|| protocol("truncated native result"))
+    };
+    let value = match kind {
+        Kind::Unit => Scalar::Unit,
+        Kind::Int(_) => Scalar::Int(word()? as i64),
+        Kind::F32 => Scalar::F32(f32::from_bits(word()? as u32)),
+        Kind::Real => Scalar::Real(f64::from_bits(word()?)),
+        Kind::Bool => match word()? {
+            0 => Scalar::Bool(false),
+            1 => Scalar::Bool(true),
+            _ => return Err(protocol("invalid native Boolean")),
+        },
+        Kind::IoError => (*io_error(&run.errors, word()?)?).clone(),
+        Kind::Bytes | Kind::Seq(_) => run.value(word()?)?.clone(),
+        Kind::Option(item) => match word()? {
+            0 => Scalar::Option(None),
+            1 => Scalar::Option(Some(decode(item, words, &mut (start + 1), run)?.into())),
+            _ => return Err(protocol("invalid native Option tag")),
+        },
+        Kind::Result(ok, err) => match word()? {
+            0 => Scalar::ok(decode(ok, words, &mut (start + 1), run)?),
+            1 => Scalar::Result(Err(
+                decode(err, words, &mut (start + 1 + width(ok)), run)?.into()
+            )),
+            _ => return Err(protocol("invalid native Result tag")),
+        },
+        Kind::Tuple(items) => Scalar::Tuple(
+            items
+                .iter()
+                .map(|item| decode(item, words, &mut lane, run))
+                .collect::<Result<Vec<_>, _>>()?
+                .into(),
+        ),
+        Kind::Record(fields) => Scalar::Record(
+            fields
+                .iter()
+                .map(|(name, kind)| Ok((name.clone(), decode(kind, words, &mut lane, run)?)))
+                .collect::<Result<Vec<_>, ExecutionFailure>>()?
+                .into(),
+        ),
+        _ => return Err(protocol("unsupported native result kind")),
+    };
+    *at = start + count;
+    Ok(value)
+}
+
+fn protocol(message: &str) -> ExecutionFailure {
+    ExecutionFailure::new(FailureClass::Diagnostic, "native effects", message)
+}

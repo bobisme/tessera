@@ -63,6 +63,76 @@ impl Stream {
             .take()
             .ok_or_else(|| "stream was already consumed".into())
     }
+
+    pub(super) fn file(step: &Step, index: usize, path: Scalar, count: i64) -> Result<Self, Exit> {
+        let count = u64::try_from(count)
+            .ok()
+            .filter(|count| *count > 0)
+            .ok_or_else(|| {
+                precondition(step, "streamFile", "streamFile needs a positive chunk size")
+            })?;
+        Ok(Self::new(Continuation(Producer {
+            source: Source::File {
+                path,
+                count,
+                site: index,
+            },
+            mappers: vec![],
+        })))
+    }
+
+    pub(super) fn cancel(&self, step: &Step) -> Result<Scalar, Exit> {
+        drop(
+            self.take()
+                .map_err(|error| precondition(step, "cancelStream", error))?,
+        );
+        Ok(Scalar::Unit)
+    }
+
+    pub(super) fn take_file(
+        &self,
+        plan: &Plan,
+        step: &Step,
+        bound: i64,
+        provider: &mut EffectBindings<'_>,
+    ) -> Result<Scalar, Exit> {
+        let bound = take_bound(step, bound)?;
+        let continuation = self
+            .take()
+            .map_err(|error| precondition(step, "takeUpTo", error))?;
+        let mut open = None;
+        let result = consume_pulls(
+            continuation,
+            |producer| {
+                resources::before_provider_step(step, provider).map_err(Exit::from)?;
+                let Source::File { path, count, site } = &producer.source else {
+                    unreachable!("native stream producer is a file");
+                };
+                read_chunk(*count, path, *site, &plan.steps[*site], &mut open, provider)
+            },
+            |pull| collect_items(bound, pull),
+        );
+        finish_consumption(plan, Some(provider), open, result)
+    }
+}
+
+fn precondition(step: &Step, op: &str, message: impl Into<String>) -> Exit {
+    resources::at(
+        step,
+        op,
+        ExecutionFailure::new(FailureClass::Precondition, op, message),
+    )
+    .into()
+}
+
+fn take_bound(step: &Step, bound: i64) -> Result<usize, Exit> {
+    usize::try_from(bound).map_err(|_| {
+        precondition(
+            step,
+            "takeUpTo",
+            "takeUpTo needs a nonnegative bound in range",
+        )
+    })
 }
 
 struct Producer {
@@ -406,6 +476,61 @@ fn read_chunk(
     Ok((!bytes.is_empty()).then(|| Scalar::Bytes(bytes.into())))
 }
 
+fn consume_pulls(
+    continuation: Continuation<Producer>,
+    mut advance: impl FnMut(&mut Producer) -> Result<Option<Scalar>, PullError>,
+    consume: impl FnOnce(
+        &mut dyn FnMut() -> Result<Option<Scalar>, PullError>,
+    ) -> Result<Scalar, PullError>,
+) -> Result<Scalar, Exit> {
+    let mut continuation = Some(continuation);
+    let result = consume(&mut || {
+        let Some(current) = continuation.take() else {
+            return Ok(None);
+        };
+        let next = current.pull(&mut advance)?;
+        Ok(next.map(|(item, next)| {
+            continuation = Some(next);
+            item
+        }))
+    });
+    match result {
+        Ok(value) => Ok(Scalar::ok(value)),
+        Err(PullError::Expected(error)) => Ok(Scalar::Result(Err(error))),
+        Err(PullError::Exit(exit)) => Err(*exit),
+    }
+}
+
+fn finish_consumption(
+    plan: &Plan,
+    provider: Option<&mut EffectBindings<'_>>,
+    open: Option<OpenFile>,
+    result: Result<Scalar, Exit>,
+) -> Result<Scalar, Exit> {
+    match open {
+        Some(OpenFile { site, file }) => resources::finish_file(
+            &plan.steps[site],
+            ["streamFile.join", "streamFile.release"],
+            provider.expect("an open stream has a provider"),
+            file,
+            result,
+        ),
+        None => result,
+    }
+}
+
+fn collect_items(
+    bound: usize,
+    pull: &mut dyn FnMut() -> Result<Option<Scalar>, PullError>,
+) -> Result<Scalar, PullError> {
+    let mut items = Vec::new();
+    for _ in 0..bound {
+        let Some(item) = pull()? else { break };
+        items.push(item);
+    }
+    Ok(Scalar::Seq(items.into()))
+}
+
 impl Plan {
     fn invoke_stream<const RECORD: bool>(
         &self,
@@ -493,41 +618,17 @@ impl Plan {
         ) -> Result<Scalar, PullError>,
     ) -> Result<Scalar, Exit> {
         let mut open = None;
-        let mut continuation = Some(continuation);
-        let result = consume(&mut || {
-            let Some(current) = continuation.take() else {
-                return Ok(None);
-            };
-            if let Some(provider) = run.provider.as_deref_mut() {
-                provider.before_step().map_err(|mut error| {
-                    error.declaration = step.origin.clone().map(Box::new);
-                    error.call = step.call.clone().map(Box::new);
-                    Exit::Failure(error)
-                })?;
-            }
-            let next = current
-                .pull(|producer| self.advance_stream::<RECORD>(producer, &mut open, run, record))?;
-            Ok(next.map(|(item, next)| {
-                continuation = Some(next);
-                item
-            }))
-        });
-        let result = match result {
-            Ok(value) => Ok(Scalar::ok(value)),
-            Err(PullError::Expected(error)) => Ok(Scalar::Result(Err(error))),
-            Err(PullError::Exit(exit)) => Err(*exit),
-        };
-        if let Some(OpenFile { site, file }) = open {
-            resources::finish_file(
-                &self.steps[site],
-                ["streamFile.join", "streamFile.release"],
-                run.provider.as_deref_mut().expect("explicit provider"),
-                file,
-                result,
-            )
-        } else {
-            result
-        }
+        let result = consume_pulls(
+            continuation,
+            |producer| {
+                if let Some(provider) = run.provider.as_deref_mut() {
+                    resources::before_provider_step(step, provider).map_err(Exit::from)?;
+                }
+                self.advance_stream::<RECORD>(producer, &mut open, run, record)
+            },
+            consume,
+        );
+        finish_consumption(self, run.provider.as_deref_mut(), open, result)
     }
 
     pub(super) fn eval_stream<const RECORD: bool>(
@@ -573,15 +674,7 @@ impl Plan {
                 let Scalar::Int(count) = run.values[*count] else {
                     unreachable!("checked streamFile size");
                 };
-                let count = u64::try_from(count)
-                    .ok()
-                    .filter(|count| *count > 0)
-                    .ok_or_else(|| failure("streamFile needs a positive chunk size".into()))?;
-                stream(Source::File {
-                    path: input.clone(),
-                    count,
-                    site: index,
-                })
+                Scalar::Stream(Stream::file(step, index, input.clone(), count)?)
             }
             StreamOp::Unfold(region) => stream(Source::Unfold {
                 state: input.clone(),
@@ -597,22 +690,18 @@ impl Plan {
             }
             StreamOp::Item | StreamOp::State => run.values[index + 1].clone(),
             StreamOp::Cancel => {
-                drop(take()?);
-                Scalar::Unit
+                let Scalar::Stream(stream) = input else {
+                    unreachable!("checked stream input")
+                };
+                stream.cancel(step)?
             }
             StreamOp::Take(bound) => {
                 let Scalar::Int(bound) = run.values[*bound] else {
                     unreachable!("checked stream bound");
                 };
-                let bound = usize::try_from(bound)
-                    .map_err(|_| failure("takeUpTo needs a nonnegative bound in range".into()))?;
+                let bound = take_bound(step, bound)?;
                 return self.consume_stream::<RECORD>(step, take()?, run, record, |pull| {
-                    let mut items = Vec::new();
-                    for _ in 0..bound {
-                        let Some(item) = pull()? else { break };
-                        items.push(item);
-                    }
-                    Ok(Scalar::Seq(items.into()))
+                    collect_items(bound, pull)
                 });
             }
             StreamOp::WordFrequencies(limits) => {

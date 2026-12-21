@@ -1,0 +1,35 @@
+//! Private synchronous transport to an invocation's production provider.
+#[path = "effects_wire.rs"]
+mod wire;
+use wire::{CONTROL, Context, TEXT, TEXT_WORD, TWO_TEXTS};
+
+// The generated call's first word is a live invocation context. All word
+// arrays are sized by the verified external signature. No callback outlives
+// its synchronous caller.
+unsafe fn forward(kind: u64, args: *const u64, results: *mut u64) -> u32 {
+    unsafe {
+        let context = &*(args.read() as *const Context);
+        (context.dispatch)(context.state, kind, args.add(1), results);
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_text_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(TEXT, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_two_texts_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(TWO_TEXTS, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_control_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(CONTROL, a, r) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_text_word_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    unsafe { forward(TEXT_WORD, a, r) }
+}

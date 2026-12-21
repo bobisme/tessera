@@ -130,7 +130,7 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    fn result_boundary(
+    pub(super) fn result_boundary(
         &mut self,
         builder: &mut Builder<'_>,
         block: &mut BlockId,

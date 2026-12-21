@@ -14,6 +14,7 @@ use crate::{ExecutionFailure, SourceSpan};
 mod aggregate;
 mod aggregate_calls;
 mod aggregate_publish;
+pub(crate) mod effects;
 mod lower;
 #[cfg(test)]
 mod tests;
@@ -47,6 +48,7 @@ enum Operation<'a> {
     },
     Aggregate,
     Text(text::Operation<'a>),
+    Effect(effects::Action),
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +63,7 @@ enum BinaryOp {
 
 struct Prepared<'a> {
     op: Operation<'a>,
+    meter: Option<(FunctionId, SiteId)>,
     shape: aggregate::Shape,
     metadata: Metadata,
     failure: Option<SiteId>,
@@ -120,7 +123,7 @@ impl Plan {
         linked: Option<&Linked>,
         array_lowering: Option<&mut ArrayLowering<'_>>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, array_lowering, false, false, None, false)
+        self.lower_native(linked, array_lowering, false, false, None, false, None)
     }
 
     pub(in crate::composite) fn lower_native_aggregates(
@@ -128,7 +131,7 @@ impl Plan {
         linked: &Linked,
         owned_cases: Option<&[(usize, usize)]>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(Some(linked), None, false, true, owned_cases, false)
+        self.lower_native(Some(linked), None, false, true, owned_cases, false, None)
     }
 
     /// Already-admitted immutable UTF-8 arguments. The caller links only
@@ -137,14 +140,15 @@ impl Plan {
         &self,
         linked: Option<&Linked>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, None, true, false, None, false)
+        self.lower_native(linked, None, true, false, None, false, None)
     }
 
     pub(in crate::composite) fn lower_native_snapshots(
         &self,
         linked: &Linked,
     ) -> Result<(Module, FunctionId), ExecutionFailure> {
-        let (module, entry, _) = self.lower_native(Some(linked), None, false, false, None, true)?;
+        let (module, entry, _) =
+            self.lower_native(Some(linked), None, false, false, None, true, None)?;
         Ok((module, entry))
     }
 
@@ -163,10 +167,20 @@ impl Plan {
         aggregates: bool,
         owned_cases: Option<&[(usize, usize)]>,
         snapshots: bool,
+        host: Option<&effects::EffectPlan<'_>>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
         use aggregate::Shape;
 
         self.check_disclosure(snapshots)?;
+        if snapshots && host.is_some() {
+            return Err(remap(
+                linked,
+                unsupported(
+                    "snapshots",
+                    "native snapshots do not support ordered host effects",
+                ),
+            ));
+        }
         let with_arrays = array_lowering.is_some();
         let scalar_or_text = |kind: &Kind| {
             plain_type(kind).or_else(|| {
@@ -197,12 +211,13 @@ impl Plan {
         let types = linked
             .and_then(|linked| linked.linked_types.as_ref())
             .unwrap_or(&empty);
-        let input_shapes = self
+        let layout = |kind| Shape::of_profile(kind, types, host.is_some());
+        let mut input_shapes = self
             .inputs
             .iter()
             .map(|kind| {
                 if aggregates {
-                    return Shape::of(kind, types).map_err(|why| {
+                    return layout(kind).map_err(|why| {
                         signature_error(format!("native SSA input type {kind}: {why}"))
                     });
                 }
@@ -214,6 +229,9 @@ impl Plan {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if let Some(host) = host {
+            input_shapes.extend(host.hidden_inputs());
+        }
         let mut outputs = self.output_kinds.iter();
         let results = if aggregates {
             self.result_layout
@@ -221,7 +239,7 @@ impl Plan {
                     let kind = outputs.next().expect("typed result layout leaf");
                     Ok((
                         *slot,
-                        Shape::of(kind, types).map_err(|why| {
+                        layout(kind).map_err(|why| {
                             signature_error(format!("native SSA result type {kind}: {why}"))
                         })?,
                     ))
@@ -327,14 +345,20 @@ impl Plan {
                     remap(linked, failure)
                 };
                 let shape = if aggregates {
-                    Shape::of(&self.slots[index + 1], types).map_err(refuse)?
+                    layout(&self.slots[index + 1]).map_err(refuse)?
                 } else {
                     scalar_type(&self.slots[index + 1])
                         .or_else(|| scalar_or_text(&self.slots[index + 1]))
                         .or_else(|| dense_type(&self.slots[index + 1]))
                         .map_or(Shape::Empty, Shape::Leaf)
                 };
-                let op = if let Some(op) = text
+                let op = if let Some(op) = host
+                    .map(|host| host.operation(index, &origin, &mut module, &mut contracts))
+                    .transpose()?
+                    .flatten()
+                {
+                    Operation::Effect(op)
+                } else if let Some(op) = text
                     .as_ref()
                     .filter(|_| !aggregates || matches!(step.op, ScalarOp::Text(..)))
                     .map(|text| text.operation(index, step, &origin, &mut module, &mut contracts))
@@ -406,6 +430,9 @@ impl Plan {
                         .map_err(refuse)?
                 };
                 let origin = module.add_origin(origin);
+                let meter = host
+                    .map(|_| effects::EffectPlan::meter(&mut module, &mut contracts, origin))
+                    .transpose()?;
                 let mut site = |message: &str| {
                     module
                         .add_failure_site(FailureSite {
@@ -420,6 +447,7 @@ impl Plan {
                 can_fail |= failure.is_some() || divide_by_zero.is_some();
                 Ok(Prepared {
                     op,
+                    meter,
                     shape,
                     metadata: Metadata {
                         origin: Some(origin),
@@ -437,8 +465,8 @@ impl Plan {
                 .any(|step| matches!(step.op, Operation::Text(_)));
         aggregate_calls::check_environments(self, &steps, &input_shapes)
             .map_err(|failure| remap(linked, failure))?;
-        // Keep instrumented bodies expanded so every requested slot is visible.
-        let calls = if !uses_text && !with_arrays && !snapshots {
+        // Keep instrumented bodies expanded for snapshots and source-step metering.
+        let calls = if !uses_text && !with_arrays && !snapshots && host.is_none() {
             aggregate_calls::outline(
                 self,
                 &steps,
@@ -498,7 +526,7 @@ impl Plan {
         if collectors.is_some() {
             effects.insert(crate::native_ssa::Effect::Host);
         }
-        if with_text || uses_text {
+        if with_text || uses_text || host.is_some() {
             effects.extend(
                 module
                     .functions

@@ -140,6 +140,53 @@ the admitted products and variants of those values. It refuses recursive
 layouts and incompatible owner joins before emission. Optional owned
 publication is an entry boundary, not a callable internal result contract.
 
+### Ordered provider calls
+
+`OrderedPlan::with_native_effects` lowers the typed plan to a private verified
+entry and provides its invocation context. Before running the entry, the
+context applies the same provider preflight, package restrictions, and flow
+checks as the interpreter. The emitted body performs the supported
+calls in source order through the approved `nc_effect_*_v1` shims. A modeled
+I/O error is an ordinary `Result`; a provider abort uses a checked failure
+site and the invocation's dynamic diagnostic.
+
+The profile supports stdout/stderr, text writes, file byte reads, atomic
+replacement, read-only `withFile`/`readUpTo`, and `streamFile` consumed by
+`takeUpTo` or `cancelStream`. File streams open on the first pull and share
+the interpreter's one-shot continuation. A zero-item take or cancellation
+before a pull acquires no handle. `takeUpTo` preserves the actual byte
+chunks and finalizes the file before returning. Scopes join before release;
+checked failures unwind active scopes inside out and preserve the primary
+failure and cleanup diagnostics. Stream transforms and task scheduling
+are outside this profile. Lambda applications stay expanded in ordered
+effects so their source-step charges and failure provenance remain visible.
+Capturing buffers is refused, and native snapshots cannot be combined with
+ordered host effects.
+
+The entry calls the production provider's `before_step` hook before each
+executed typed step and each stream pull, including the pull that sees EOF.
+A refused charge stops execution before the step or pull and retains the
+step's declaration and call spans. This meters provider source steps;
+it does not expose an `ExecutionLimits` work/memory configuration.
+
+The standalone LLVM/Cranelift launcher still rejects ordered host effects.
+It has no versioned contract for passing a production provider context to
+the entry. A standalone effect runtime needs all of the following before
+the linker can admit the effect imports:
+
+- Launcher arguments and metadata that construct `EffectBindings` with the
+  production provider, explicit operator grants (including the rooted
+  directory), package ceilings, delegated grants and flow policy.
+- A typed site table and invocation ABI that bind each import to its
+  capability, provenance and operands, and marshal owned effect results,
+  dynamic diagnostics and cleanup failures across the launcher boundary.
+- A verified runtime-package component for the bridge/provider and an
+  inventory that reports its capabilities and storage requirements.
+
+Adding the forwarding shims to the current scalar launcher would leave
+these contracts undefined. The existing ordered Rust build remains the
+standalone path for supported effectful programs.
+
 ## Captured environments and bounded calls
 
 When a statically resolved lambda application has a by-value native layout,

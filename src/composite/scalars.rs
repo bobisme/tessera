@@ -2789,11 +2789,7 @@ impl Plan {
             .into());
         }
         if let Some(provider) = run.provider.as_deref_mut() {
-            provider.before_step().map_err(|mut failure| {
-                failure.declaration = step.origin.clone().map(Box::new);
-                failure.call = step.call.clone().map(Box::new);
-                failure
-            })?;
+            resources::before_provider_step(step, provider)?;
         }
         Ok(())
     }

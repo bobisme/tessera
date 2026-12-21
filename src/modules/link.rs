@@ -180,6 +180,10 @@ impl OrderedPlan<'_> {
         &self.scalar
     }
 
+    pub(crate) fn linked(&self) -> &Linked {
+        self.linked
+    }
+
     pub(crate) fn run_machine<const TRACE: bool>(
         &self,
         args: &[scalars::Scalar],
@@ -347,7 +351,7 @@ impl OrderedPlan<'_> {
         })
     }
 
-    fn with_bindings<T>(
+    pub(crate) fn with_bindings<T>(
         &self,
         bindings: &mut EffectBindings<'_>,
         run: impl FnOnce(&mut EffectBindings<'_>) -> Result<T, ExecutionFailure>,

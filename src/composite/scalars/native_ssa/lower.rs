@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 mod aggregates;
+mod effects;
 
 #[derive(Clone, Copy)]
 pub(super) enum Publication<'a> {
@@ -302,12 +303,16 @@ impl<'a> Lowering<'a> {
                 self.slots[index + 1] = Some(values);
                 continue;
             }
+            if let Some((control, failure)) = self.steps[index].meter {
+                self.meter_step(builder, &mut block, index, control, failure)?;
+            }
             let values = match self.steps[index].op {
                 Operation::Argument(argument) => self.params[argument].clone(),
                 Operation::Select { arms, lazy } => {
                     self.select(builder, &mut block, index, arms, lazy)?
                 }
                 Operation::Aggregate => self.aggregate(builder, &mut block, index)?,
+                Operation::Effect(op) => self.effect(builder, &mut block, index, op)?,
                 Operation::Text(text::Operation::Elided) => continue,
                 Operation::Text(op) => vec![text::emit_op(
                     op,
@@ -428,7 +433,8 @@ impl<'a> Lowering<'a> {
             Operation::Argument(_)
             | Operation::Select { .. }
             | Operation::Aggregate
-            | Operation::Text(_) => {
+            | Operation::Text(_)
+            | Operation::Effect(_) => {
                 unreachable!("handled by the region lowering")
             }
             Operation::Constant(value) => emit(builder, *block, Op::Const(value)),

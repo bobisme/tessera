@@ -49,6 +49,17 @@ pub(super) fn at(step: &Step, operation: &str, mut failure: ExecutionFailure) ->
     failure
 }
 
+pub(super) fn before_provider_step(
+    step: &Step,
+    provider: &mut EffectBindings<'_>,
+) -> Result<(), ExecutionFailure> {
+    provider.before_step().map_err(|mut failure| {
+        failure.declaration = step.origin.clone().map(Box::new);
+        failure.call = step.call.clone().map(Box::new);
+        failure
+    })
+}
+
 fn modeled(step: &Step, operation: &str, error: IoError) -> ExecutionFailure {
     at(
         step,
@@ -180,7 +191,17 @@ pub(super) fn eval_read(
     let Scalar::Int(count) = run.values[step.src] else {
         unreachable!("checked readUpTo count")
     };
-    let limit = u64::try_from(count).map_err(|_| {
+    let limit = read_count(step, count)?;
+    let provider = run.provider.as_deref_mut().expect("explicit provider");
+    let file = run.files.get_mut(&scope).expect("active file scope");
+    match provider.read_file(file.as_mut(), limit) {
+        Ok(bytes) => Ok(Scalar::ok(Scalar::Bytes(bytes.into()))),
+        Err(error) => provider_error(step, "readUpTo", error),
+    }
+}
+
+pub(super) fn read_count(step: &Step, count: i64) -> Result<u64, ExecutionFailure> {
+    u64::try_from(count).map_err(|_| {
         at(
             step,
             "readUpTo",
@@ -190,13 +211,7 @@ pub(super) fn eval_read(
                 "readUpTo expects a nonnegative byte count",
             ),
         )
-    })?;
-    let provider = run.provider.as_deref_mut().expect("explicit provider");
-    let file = run.files.get_mut(&scope).expect("active file scope");
-    match provider.read_file(file.as_mut(), limit) {
-        Ok(bytes) => Ok(Scalar::ok(Scalar::Bytes(bytes.into()))),
-        Err(error) => provider_error(step, "readUpTo", error),
-    }
+    })
 }
 
 impl Plan {

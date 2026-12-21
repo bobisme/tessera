@@ -73,6 +73,54 @@ fn ordered_native_build_rejects_file_channels_without_an_artifact() {
 }
 
 #[test]
+fn ssa_cli_refuses_file_streams_before_publishing_an_artifact() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("pull");
+    let dump = dir.path().join("pull.ssa");
+    for backend in ["llvm", "cranelift"] {
+        if backend == "cranelift" && !cfg!(feature = "native-cranelift") {
+            continue;
+        }
+        for mode in ["--native-fusion", "--native-snapshots"] {
+            let result = cli()
+                .args([
+                    "build",
+                    "tests/fixtures/native-deployment/file-pulls.tes",
+                    "--only",
+                    "zero",
+                    mode,
+                    "--json",
+                    "--backend",
+                    backend,
+                    "--dump-ssa",
+                ])
+                .arg(&dump)
+                .arg("--runtime-dir")
+                .arg(dir.path())
+                .arg("--runtime-requirement")
+                .arg(dir.path().join("missing-requirement.json"))
+                .arg("-o")
+                .arg(&binary)
+                .output()
+                .unwrap();
+            let diagnostic = failure(&result);
+            assert_eq!(
+                diagnostic["class"], "unsupported_target",
+                "{backend} {mode}"
+            );
+            assert!(
+                diagnostic["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("ordered host effects"),
+                "{backend} {mode}: {diagnostic}"
+            );
+            assert!(!binary.exists() && !dump.exists());
+        }
+    }
+}
+
+#[test]
 fn scoped_rows_with_effects_use_ordered_grants_and_failure_order() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("report.tes");
@@ -97,7 +145,15 @@ emit(row) : Int → Int ←
     for component in ["ordered_bindings", "process_stdout", "scalar_row_origins"] {
         assert!(components.contains(&json!(component)), "{inventory}");
     }
-    let denied = run(Command::new(&binary).arg("--json"), "invalid input");
+    // Missing grants can terminate the process before it reads stdin.
+    // Stage malformed input before spawning so denial cannot race a pipe write.
+    let malformed = directory.path().join("malformed");
+    fs::write(&malformed, "invalid input").unwrap();
+    let denied = Command::new(&binary)
+        .arg("--json")
+        .stdin(fs::File::open(malformed).unwrap())
+        .output()
+        .unwrap();
     let diagnostic = failure(&denied);
     assert_eq!(diagnostic["class"], "missing_provider");
     assert_eq!(diagnostic["operation"], "io.stdout");
