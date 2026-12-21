@@ -566,6 +566,26 @@ Prepend the lines you want to keep to the existing source, then run `check`. `--
 
 `suggest` refuses detected contradictions and unconfirmed existing promises. It describes properties of the current implementation; a bug can also satisfy those properties. Keep independent examples and review the [synthesis limits](verification/README.md#spike-7-contract-synthesis).
 
+### Hidden preconditions in public definitions
+
+`tessera check` reports a public definition that fails on some inputs its
+`spec` does not exclude. Callers cannot see a definition's body, so they
+cannot anticipate a precondition it does not declare. In
+[the stats package](examples/packages/stats/src/basic.tes), `mean` divides
+by the length of its input:
+
+```text
+basic.tes:2:5: note: public mean can fail unless `requires xs nonempty`, which callers cannot see; …
+```
+
+Before suggesting a clause, `check` applies it to a copy and checks a caller
+that passes the same requirement on. When that caller checks, the report is
+a warning that names the clause, and the editor offers it as a quick fix.
+Today callers of a definition with a `spec` only check when its body is a
+list pipeline (`sort`, `take`, `reverse`, `positive`, frequency ranking).
+For other definitions, such as `mean`, the report is a note: document the
+condition instead. Private helpers and dependency packages are not reported.
+
 ### Declare an entry contract
 
 ```tessera
@@ -5514,6 +5534,7 @@ In an editor, `tessera lsp` also shows the inferred type of every parameter, loc
 - **Native tests.** Save new files once, then run a unit test, property, table or individual row from its code lens. The runner uses open buffers, including unsaved changes to imported helpers. Neovim shows results beside the selected cases. Properties use seed `0`.
 - **Semantic highlighting.** Tokens come from the same scanner and resolver as the compiler: parameters, bindings, shape variables, imports, namespaces, types, constructors, prelude names, keywords, strings, numbers, comments and documentation, with `declaration` and `public` modifiers.
 - **Standard library sources.** A file under a checkout's `stdlib/1` is checked as the `std` package, with its other modules read from the same checkout rather than the copy built into `tessera`. Imports and names resolve, and go to definition stays in the checkout. Its definitions are checked where programs call them, so the editor reports resolution errors only.
+- **Hidden preconditions.** A public definition that fails on inputs its `spec` does not exclude is reported as in [`tessera check`](#hidden-preconditions-in-public-definitions): a warning with a quick fix that adds the `requires` clause (creating the `spec` block if needed) when callers still check afterwards, otherwise an information note.
 - **Simulation scenarios.** In a `sim` block, hover explains each section, `sim.…` directive and inspector, fault keyword, selected operation, outcome and modeled error by where it appears. On `main(...)` it shows `main`'s hover, and on a run binding it shows `main`'s result type or the handle action that made it. References and highlighting cover `main(...)` calls and the scenario's own bindings. Rename refuses both, because the harness requires `main` by name and refers to bindings in text such as `sim.acknowledge("retry")`. Operation names after `next`, `at` and `after` select standard operations, so renaming an import alias leaves them unchanged.
 
 ## Two ways to write Day 1

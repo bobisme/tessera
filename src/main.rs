@@ -230,6 +230,26 @@ fn check_project(
             }
             let graph = tessera::parse(&linked.source)
                 .map_err(|e| format!("{label}: {}", linked.diagnostic(e)))?;
+            // Only the checked package's own definitions; dependencies are
+            // their authors' to declare.
+            let own = &project.workspace.packages[&project.workspace.root];
+            if def.public
+                && source.starts_with(&own.source)
+                && let Ok(text) = std::fs::read_to_string(source)
+            {
+                let found =
+                    tessera::lint::checked_hidden_preconditions(project, source, &text, def, &graph);
+                for hidden in found {
+                    eprintln!(
+                        "{}:{}:{}: {}: {}",
+                        source.display(),
+                        def.name.line + 1,
+                        def.name.start + 1,
+                        if hidden.declarable { "warning" } else { "note" },
+                        tessera::lint::message(&def.name.text, &hidden)
+                    );
+                }
+            }
             checked_entry |= selected;
             check(
                 &label,

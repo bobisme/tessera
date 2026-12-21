@@ -23,6 +23,8 @@ struct Document {
     module: Option<modules::State>,
     // Checks inference could not discharge: (zero-based line, what).
     failures: Vec<(usize, String)>,
+    // Undeclared preconditions of public definitions, by definition name.
+    hidden: Vec<(tessera::names::Span, tessera::lint::HiddenPrecondition)>,
 }
 
 /// Failure sites with zero-based lines.
@@ -212,6 +214,44 @@ fn parse_diagnostics(source: &str, message: String, issues: &mut Vec<Value>) {
     } else {
         issues.extend(tree.problems.iter().map(|p| source_diagnostic(source, p)));
     }
+}
+
+/// The warning for a public definition's undeclared precondition.
+fn hidden_diagnostic(
+    source: &str,
+    name: tessera::names::Span,
+    hidden: &tessera::lint::HiddenPrecondition,
+) -> Value {
+    let what = &source.lines().nth(name.line).unwrap_or("")[name.start..name.end];
+    // Information when the clause cannot be declared yet: nothing to fix.
+    json!({"range":range(source, name),"severity":if hidden.declarable { 2 } else { 3 },
+        "source":"tessera","message":tessera::lint::message(what, hidden)})
+}
+
+/// Quick fixes that declare undeclared preconditions on the requested lines.
+fn precondition_actions(doc: &Document, uri: &str, requested: &Value) -> Vec<Value> {
+    let lines = requested["start"]["line"].as_u64().unwrap_or(0) as usize
+        ..=requested["end"]["line"].as_u64().unwrap_or(u64::MAX) as usize;
+    let position = |(line, column): (usize, usize)| {
+        let text = doc.source.lines().nth(line).unwrap_or("");
+        json!({"line":line,"character":text[..column.min(text.len())].encode_utf16().count()})
+    };
+    doc.hidden
+        .iter()
+        .filter(|(name, hidden)| {
+            hidden.declarable && (requested.is_null() || lines.contains(&name.line))
+        })
+        .map(|(name, hidden)| {
+            json!({
+                "title":format!("Declare `{}`", hidden.requirement),
+                "kind":"quickfix","isPreferred":true,
+                "diagnostics":[hidden_diagnostic(&doc.source, *name, hidden)],
+                "edit":{"documentChanges":[{"textDocument":{"uri":uri,"version":doc.version},
+                    "edits":[{"range":{"start":position(hidden.start),"end":position(hidden.end)},
+                        "newText":hidden.text}]}]}
+            })
+        })
+        .collect()
 }
 
 fn normalization_actions(doc: &Document, uri: &str, requested: &Value) -> Result<Vec<Value>> {
@@ -431,6 +471,7 @@ impl Server {
             bindings: vec![],
             module: None,
             failures: vec![],
+            hidden: vec![],
         };
         let edition = match modules::path(uri)
             .map(|path| tessera::modules::source_edition(&path, None))
@@ -1237,7 +1278,9 @@ impl Server {
                 if !doc.valid {
                     let mut fixes =
                         if only.is_none_or(|kinds| kinds.iter().any(|k| k == "quickfix")) {
-                            normalization_actions(doc, uri, &p["range"])?
+                            let mut fixes = normalization_actions(doc, uri, &p["range"])?;
+                            fixes.extend(precondition_actions(doc, uri, &p["range"]));
+                            fixes
                         } else {
                             vec![]
                         };

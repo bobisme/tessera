@@ -34,6 +34,7 @@ pub use inference::spec::{
 pub use inference::{Analysis, Safety, Suggestions};
 pub mod format;
 pub mod modules;
+pub mod lint;
 pub mod names;
 mod native_ssa;
 mod numeric;

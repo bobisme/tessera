@@ -202,6 +202,8 @@ impl Server {
             };
             let mut deps = None;
             let mut sites = vec![];
+            let mut hidden = vec![];
+            let text = self.docs[&uri].source.clone();
             let result = self.project(&entry).and_then(|project| {
                 deps = Some(project.files.keys().cloned().collect());
                 let selected = project.entry_definition(None);
@@ -240,7 +242,18 @@ impl Server {
                             .composite_program()
                             .map_err(|e| linked.diagnostic(e))?;
                     } else {
-                        tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+                        let graph =
+                            tessera::parse(&linked.source).map_err(|e| linked.diagnostic(e))?;
+                        let name = tessera::names::Span {
+                            line: def.name.line,
+                            start: def.name.start,
+                            end: def.name.end,
+                        };
+                        for found in tessera::lint::checked_hidden_preconditions(
+                            &project, &entry, &text, def, &graph,
+                        ) {
+                            hidden.push((name, found));
+                        }
                     }
                     // Checks in this file's own lines, not in imported helpers.
                     for (line, what) in
@@ -259,9 +272,16 @@ impl Server {
             });
             let doc = self.docs.get_mut(&uri).unwrap();
             doc.failures = if result.is_ok() { sites } else { vec![] };
+            doc.hidden = if result.is_ok() { hidden } else { vec![] };
+            let warnings: Vec<Value> = doc
+                .hidden
+                .iter()
+                .map(|(name, found)| super::hidden_diagnostic(&doc.source, *name, found))
+                .collect();
             let state = doc.module.as_mut().unwrap();
             state.dependencies = deps;
             let mut issues = state.base.clone();
+            issues.extend(warnings);
             if let Err(message) = result {
                 let location = message
                     .strip_prefix(&format!("{}:", entry.display()))

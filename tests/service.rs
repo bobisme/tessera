@@ -1925,6 +1925,98 @@ fn hover_explains_simulation_scenarios() {
 }
 
 #[test]
+fn editor_warns_of_hidden_preconditions_and_declares_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("lib.tes");
+    let text = "pub top(xs) ← xs → take 3\n\npub mean(xs) ← sum xs ÷ length xs\n\nhalf(xs) ← sum xs ÷ length xs\n";
+    std::fs::write(&file, text).unwrap();
+    let uri = format!("file://{}", file.display());
+    let mut client = Client::start("lsp", false);
+    client.call("initialize", json!({"capabilities":{}}));
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
+    );
+    let published = client.read();
+    // Public definitions only: a private helper's callers see its body.
+    // `top` can declare its precondition. A spec on `mean` would stop its
+    // callers from checking, so it is information with no fix.
+    let diagnostics = published["params"]["diagnostics"].as_array().unwrap().clone();
+    assert_eq!(diagnostics.len(), 2, "{published}");
+    let mean = &diagnostics[1];
+    assert_eq!((mean["severity"].clone(), mean["range"]["start"]["line"].clone()), (json!(3), json!(2)));
+    assert!(mean["message"].as_str().unwrap().contains("unless `requires xs nonempty`"));
+    let diagnostics = vec![diagnostics[0].clone()];
+    assert_eq!(diagnostics[0]["severity"], 2);
+    assert_eq!(diagnostics[0]["range"]["start"]["character"], 4);
+    assert!(
+        diagnostics[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("declare `requires xs length ≥ 3`"),
+        "{published}"
+    );
+    let actions = client.call(
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":uri},"range":diagnostics[0]["range"],
+            "context":{"diagnostics":diagnostics,"only":["quickfix"]}}),
+    );
+    let fix = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["title"] == "Declare `requires xs length ≥ 3`")
+        .unwrap_or_else(|| panic!("{actions}"));
+    let edit = &fix["edit"]["documentChanges"][0]["edits"][0];
+    let lines: Vec<&str> = text.split('\n').collect();
+    let start = &edit["range"]["start"];
+    let end = &edit["range"]["end"];
+    assert_eq!(start["line"], end["line"]);
+    let line = start["line"].as_u64().unwrap() as usize;
+    let unit = |c: &Value| {
+        let units = c.as_u64().unwrap() as usize;
+        lines[line]
+            .char_indices()
+            .map(|(at, _)| at)
+            .chain([lines[line].len()])
+            .find(|&at| lines[line][..at].encode_utf16().count() == units)
+            .unwrap()
+    };
+    let (from, to) = (unit(&start["character"]), unit(&end["character"]));
+    let mut fixed = lines.clone();
+    let replaced = format!(
+        "{}{}{}",
+        &lines[line][..from],
+        edit["newText"].as_str().unwrap(),
+        &lines[line][to..]
+    );
+    fixed[line] = &replaced;
+    let fixed = fixed.join("\n");
+    assert!(fixed.starts_with("pub top(xs)\n  spec\n    requires xs length ≥ 3\n  ← xs → take 3\n"));
+    // `mean` offers no fix.
+    let line_two = json!({"start":{"line":2,"character":0},"end":{"line":2,"character":0}});
+    let actions = client.call(
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":uri},"range":line_two,"context":{"diagnostics":[],"only":["quickfix"]}}),
+    );
+    assert_eq!(actions, json!([]));
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":fixed}]}),
+    );
+    let published = client.read();
+    let left: Vec<_> = published["params"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["severity"].clone())
+        .collect();
+    assert_eq!(left, [json!(3)], "{published}");
+    client.finish();
+}
+
+#[test]
 fn no_suspend_lsp_rechecks_calls_when_a_provider_adapter_changes() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.tes");
@@ -2120,7 +2212,14 @@ fn editor_renames_public_names_across_the_package() {
             json!({"textDocument":{"uri":uri(name),"version":1,"text":source}}),
         );
         let msg = c.read();
-        assert_eq!(msg["params"]["diagnostics"], json!([]), "{msg}");
+        // `mean` may warn of its undeclared precondition, but nothing fails.
+        let errors = msg["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["severity"] == 1)
+            .count();
+        assert_eq!(errors, 0, "{msg}");
     }
     let at = json!({"textDocument":{"uri":uri("basic.tes")},"position":{"line":0,"character":5}});
     let refs = c.call(
@@ -2296,7 +2395,20 @@ fn editor_shows_where_calculations_can_fail() {
             json!({"textDocument":{"uri":uri,"version":1,"text":text}}),
         );
         let msg = c.read();
-        assert_eq!(msg["params"]["diagnostics"], json!([]), "{msg}");
+        // Failure sites are hints, not diagnostics. Only the module's public
+        // `mean` warns that callers cannot see its nonempty precondition.
+        let messages: Vec<&str> = msg["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["message"].as_str().unwrap())
+            .collect();
+        let expected: &[&str] = if text == module_src {
+            &["public mean can fail unless `requires xs nonempty`, which callers cannot see; a spec on this kind of definition would stop its callers from checking, so document it instead"]
+        } else {
+            &[]
+        };
+        assert_eq!(messages, expected, "{msg}");
         let hints = c.call(
             "textDocument/inlayHint",
             json!({"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":0}}}),
