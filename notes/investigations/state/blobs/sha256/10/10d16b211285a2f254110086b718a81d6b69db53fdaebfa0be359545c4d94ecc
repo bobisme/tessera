@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-3u0","command_id":"batch-81cb8f6fa22e67b8402ea335a8986344.source-1","extract_text":true,"paths":["ordered-adverse.txt"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"ordered-adverse.txt","verification_limits":[]}}

@@ -1,0 +1,3 @@
+program rows failures interpreter_miss rust_miss clif_miss llvm_miss rust_diff clif_diff llvm_diff private_lane_matches
+sum 89 38 0 0 0 0 38 0 0 38
+matmul 47 26 0 0 0 0 26 0 0 26
