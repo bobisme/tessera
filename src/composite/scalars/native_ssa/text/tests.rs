@@ -227,6 +227,30 @@ fn source_length_and_split_count() {
 }
 
 #[test]
+fn lower_intermediate_has_verified_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("entry.tes");
+    fs::write(
+        &path,
+        "use std.text (lower)\nmain(text) : String → Int ← length(lower(text))\n",
+    )
+    .unwrap();
+    let linked = Project::load(&path).unwrap().link().unwrap();
+    let plan = linked.scalar_plan().unwrap();
+    let (module, _, contracts) = plan.scalar_plan().lower_native_text(Some(&linked)).unwrap();
+    let verified = module.verify().unwrap();
+    verified.verify_storage(&contracts).unwrap();
+    let names = native_ssa::text::admitted(verified)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"nc_unicode_lower_v1"), "{names:?}");
+    assert!(names.contains(&"nc_utf8_release_v1"), "{names:?}");
+    let dump = verified.dump(None);
+    assert!(dump.contains("nc_utf8_release_v1"), "{dump}");
+}
+
+#[test]
 fn collection_boundary_unicode_split_count_inventory() {
     use serde_json::json;
     // The count is the only supported consumer of split's sequence today.

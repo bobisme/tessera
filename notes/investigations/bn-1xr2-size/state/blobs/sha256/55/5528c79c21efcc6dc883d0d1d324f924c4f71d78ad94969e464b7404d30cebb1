@@ -1,0 +1,13 @@
+   Compiling tessera v0.1.0 (/home/bob/src/tessera/.maw/workspaces/native-unicode)
+    Finished `test` profile [unoptimized] target(s) in 0.36s
+     Running tests/native_unicode.rs (target/debug/build/tessera/a47e669da75de73d/out/native_unicode-a47e669da75de73d)
+
+running 1 test
+ordinary scalar cranelift: 714088 bytes, unicode lower symbol: true
+ordinary scalar llvm: 714080 bytes, unicode lower symbol: true
+unicode scalar cranelift: 718184 bytes
+unicode scalar llvm: 718176 bytes
+test packaged_contextual_lowercase_matches_interpreter_and_stock ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 15.60s
+

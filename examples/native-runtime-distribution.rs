@@ -100,6 +100,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         source.with_file_name("Cargo.toml"),
         source.with_file_name("Cargo.lock"),
         source.with_file_name("utf8_v1.rs"),
+        source.with_file_name("unicode_v1.rs"),
         source.with_file_name("launcher_wire.rs"),
         source.with_file_name("launcher_snapshot.rs"),
         source.with_file_name("launcher_array_wire.rs"),

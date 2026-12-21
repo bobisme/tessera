@@ -13,6 +13,8 @@ mod reuse;
 mod snapshot;
 #[path = "utf8_v1.rs"]
 mod utf8;
+#[path = "unicode_v1.rs"]
+mod unicode;
 #[path = "launcher_wire.rs"]
 mod wire;
 

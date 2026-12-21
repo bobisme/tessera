@@ -227,8 +227,10 @@ Limits of this implementation:
   lowering. Arrays require one flat result, unrefined homogeneous numeric
   inputs and rank at most eight; vector support is the unrefined integer
   `positive`/`sum`/`length`/checked pointwise subset. Text supports Unicode
-  scalar length, scalar slicing with static offsets, byte slicing with an
-  explicit checked result branch, and split followed by a field count.
+  scalar length, root-locale Unicode lowercase using the interpreter's pinned
+  ICU data, scalar slicing with static offsets, byte slicing with an explicit
+  checked result branch, and split followed by a field count. Lowercase
+  intermediates are owned and released on normal and checked-failure exits.
   General JSON values, materialized split sequences, structured results,
   callbacks, effects and plans requiring scalar warnings still refuse
   before code generation. Empty scalar input succeeds

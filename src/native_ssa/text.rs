@@ -9,6 +9,7 @@ pub(crate) enum Helper {
     Length,
     Slice,
     SplitCount,
+    Lower,
     Copy,
     Release,
 }
@@ -25,10 +26,11 @@ pub(crate) const OWNED_TEXT: ResultMode = ResultMode::Allocate {
 const OWNED: (Type, ResultMode) = (Type::TEXT, OWNED_TEXT);
 
 impl Helper {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Length,
         Self::Slice,
         Self::SplitCount,
+        Self::Lower,
         Self::Copy,
         Self::Release,
     ];
@@ -55,6 +57,12 @@ impl Helper {
             ),
             Self::Copy => (
                 "nc_utf8_copy_v1",
+                &[LOAN],
+                &[OWNED, STATUS],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
+            Self::Lower => (
+                "nc_unicode_lower_v1",
                 &[LOAN],
                 &[OWNED, STATUS],
                 &[Effect::ReadMemory, Effect::Host],
@@ -98,7 +106,7 @@ impl Helper {
 /// Admit exact signatures from the fixed runtime registry, never arbitrary
 /// external declarations found in the compiled source module.
 pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
-    static SPECS: std::sync::LazyLock<[(&str, Signature, Contract); 5]> =
+    static SPECS: std::sync::LazyLock<[(&str, Signature, Contract); 6]> =
         std::sync::LazyLock::new(|| Helper::ALL.map(Helper::spec));
     SPECS
         .iter()

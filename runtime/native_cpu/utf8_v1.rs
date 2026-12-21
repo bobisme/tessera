@@ -11,7 +11,7 @@ const RANGE: u64 = 1;
 const INVALID_UTF8: u64 = 2;
 const ALLOCATION: u64 = 3;
 
-unsafe fn text<'a>(address: u64, bytes: u64) -> Option<&'a str> {
+pub(super) unsafe fn text<'a>(address: u64, bytes: u64) -> Option<&'a str> {
     if bytes == 0 {
         return Some("");
     }

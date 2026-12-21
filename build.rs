@@ -34,6 +34,7 @@ fn main() {
         "runtime/native_cpu/launcher_arrays.rs",
         "runtime/native_cpu/launcher_reuse.rs",
         "runtime/native_cpu/utf8_v1.rs",
+        "runtime/native_cpu/unicode_v1.rs",
         "runtime/native_cpu/Cargo.toml",
         "runtime/native_cpu/Cargo.lock",
         "runtime/native_cpu/build_launcher.rs",

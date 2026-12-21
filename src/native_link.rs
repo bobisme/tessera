@@ -364,7 +364,12 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         .map(|path| absolute(path))
         .collect::<Result<Vec<_>, _>>()?;
     let output = Command::new(request.cc)
-        .args(["-Wl,--no-undefined", "-Wl,-z,noexecstack", "-o"])
+        .args([
+            "-Wl,--no-undefined",
+            "-Wl,--gc-sections",
+            "-Wl,-z,noexecstack",
+            "-o",
+        ])
         .arg(&binary)
         .arg(emitter)
         .args(launchers)

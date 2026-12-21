@@ -11,6 +11,9 @@ crate-type = ["staticlib"]
 
 [dependencies]
 serde_json = { version = "=1.0.157", features = ["raw_value"] }
+icu_casemap = "=2.4.0"
+icu_locale_core = "=2.4.0"
+writeable = "=0.6.4"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tessera_launcher_test_allocations)'] }

@@ -49,6 +49,7 @@ pub(super) struct Call {
     pub(super) tagged: bool,
     pub(super) invalid: SiteId,
     pub(super) range: Option<SiteId>,
+    pub(super) allocation: Option<SiteId>,
 }
 
 pub(super) struct Plan<'a> {
@@ -134,6 +135,7 @@ impl<'a> Plan<'a> {
                 return Ok(Some(Operation::CountedSplit));
             }
             TextOp::Length if *input == Kind::String => (Helper::Length, None, None),
+            TextOp::Lower if *input == Kind::String => (Helper::Lower, None, None),
             TextOp::SplitLiteral if split.is_some() => (Helper::SplitCount, None, None),
             TextOp::SplitLiteral => {
                 return Err(refuse(
@@ -182,6 +184,17 @@ impl<'a> Plan<'a> {
                 )
             })
             .transpose()?;
+        let allocation = if matches!(op, TextOp::Lower) {
+            Some(site(
+                module,
+                origin,
+                FailureClass::HostAbort,
+                step.op.name(),
+                "host allocator refused native text result",
+            )?)
+        } else {
+            None
+        };
         Ok(Some(Operation::Call(Call {
             callee,
             source,
@@ -190,6 +203,7 @@ impl<'a> Plan<'a> {
             tagged: slice == Some(true) || split.is_some(),
             invalid,
             range,
+            allocation,
         })))
     }
 

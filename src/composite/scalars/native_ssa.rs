@@ -600,6 +600,9 @@ impl Plan {
         let has_taken = input_modes
             .iter()
             .any(|mode| matches!(mode, Param::Take(_)));
+        let has_owned_text_operation = steps.iter().any(|step| {
+            matches!(step.op, Operation::Text(text::Operation::Call(call)) if call.allocation.is_some())
+        });
         let mut releases: Vec<_> = publication.iter().map(|copy| copy.release).collect();
         if has_sequence_allocation {
             releases.push(sequence::declare(
@@ -608,7 +611,7 @@ impl Plan {
                 &mut contracts,
             )?);
         }
-        if (has_taken || has_sorted_text) && publication.is_none() {
+        if (has_taken || has_sorted_text || has_owned_text_operation) && publication.is_none() {
             releases.push(
                 crate::native_ssa::text::Helper::Release
                     .declare(&mut module, &mut contracts)
