@@ -2622,6 +2622,10 @@ impl Plan {
                         {
                             text.push_str(" [UTF-8 scalar cursor; lazy checkpoints]");
                         }
+                        if optimize && self.data.enabled && self.data.markers.contains_key(&(i - 1))
+                        {
+                            text.push_str(" [shared literal search]");
+                        }
                     }
                     ScalarOp::ParSum => {
                         let scheduling = if optimize {
@@ -3171,6 +3175,20 @@ impl Plan {
                 body,
                 parallel,
             } => {
+                if let Some(markers) = self.data.markers.get(&i)
+                    && self.data_optimizations(run)
+                {
+                    let rows = sums::linear_items(&values[step.src]);
+                    let mut output = Vec::with_capacity(rows.len());
+                    for row in rows.iter() {
+                        run.tasks.check_cancelled()?;
+                        let Scalar::String(line) = row else {
+                            unreachable!("checked text map")
+                        };
+                        output.push(Scalar::Bool(markers.contains(line.as_bytes())));
+                    }
+                    return Ok(Scalar::Seq(output.into()));
+                }
                 if let Some(&source) = self.data.gathers.get(&i)
                     && self.data_optimizations(run)
                 {

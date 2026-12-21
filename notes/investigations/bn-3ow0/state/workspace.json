@@ -1,0 +1,11 @@
+{
+  "schema_version": "inv.workspace.v1",
+  "schema_family": "inv.record.v0-alpha",
+  "workspace_id": "ws-5z4ihn46",
+  "genesis_sequence": 0,
+  "format": {
+    "version": 2,
+    "read_requires": 2,
+    "write_requires": 2
+  }
+}

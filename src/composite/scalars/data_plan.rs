@@ -5,9 +5,11 @@ use crate::{ExecutionLimits, modules::EffectBindings};
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod fields;
 mod gather;
+mod markers;
 
 #[derive(Default)]
 pub(super) struct DataPlan {
+    pub markers: BTreeMap<usize, markers::Markers>,
     pub direct_strings: BTreeSet<usize>, // fromRunes steps fed by a private gather
     pub gathers: BTreeMap<usize, usize>, // ordered map step -> captured string slot
     pub field_counts: BTreeMap<usize, (usize, usize)>, // length step -> text and separator slots
@@ -51,6 +53,15 @@ impl DataPlan {
                 body,
                 parallel: false,
             } = &step.op
+                && let Some(markers) = markers::recognize(plan, *item, body)
+            {
+                data.markers.insert(i, markers);
+            }
+            if let ScalarOp::Map {
+                item,
+                body,
+                parallel: false,
+            } = &step.op
                 && let [param, index] = &plan.steps[body.steps.clone()]
                 && matches!(param.op, ScalarOp::MapItem)
                 && *item == body.steps.start + 1
@@ -77,6 +88,7 @@ impl DataPlan {
                 && let Some((map, derive)) = plan.filter_steps(i, mask, &uses)
             {
                 data.filters.insert(map, i);
+                data.markers.remove(&map);
                 data.elided_masks.insert(derive);
                 data.selected.insert(i);
             }
