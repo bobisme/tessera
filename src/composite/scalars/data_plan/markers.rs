@@ -388,8 +388,6 @@ fn scan(
             }
             Ok(())
         };
-        // A one-byte UTF-8 separator is ASCII. Its positions and their
-        // successors are scalar boundaries. Keep the final empty record.
         if let [byte] = separator.as_bytes() {
             let mut start = 0;
             for end in memchr::memchr_iter(*byte, log.as_bytes()) {
@@ -397,6 +395,8 @@ fn scan(
                 start = end + 1;
             }
             visit(&log[start..])?;
+        } else if (2..=4).contains(&separator.len()) {
+            short_records(log, separator, visit)?;
         } else {
             log.split(separator.as_ref()).try_for_each(visit)?;
         }
@@ -427,4 +427,35 @@ fn scan(
     } else {
         Ok((select.map(|s| s + 1), Scalar::Seq(output.into())))
     }
+}
+
+// Only complete UTF-8 matches become slice boundaries. Probe the less
+// common endpoint in a bounded sample, then check at most four bytes per
+// candidate. Longer separators retain str::split's linear search.
+fn short_records(
+    log: &str,
+    separator: &str,
+    mut visit: impl FnMut(&str) -> Result<(), Exit>,
+) -> Result<(), Exit> {
+    let bytes = log.as_bytes();
+    let needle = separator.as_bytes();
+    let last = needle.len() - 1;
+    let sample = &bytes[..bytes.len().min(128)];
+    let frequency = |i: usize| memchr::memchr_iter(needle[i], sample).count();
+    let offset = if frequency(last) < frequency(0) {
+        last
+    } else {
+        0
+    };
+    let mut start = 0;
+    for pos in memchr::memchr_iter(needle[offset], bytes) {
+        let Some(end) = pos.checked_sub(offset) else {
+            continue;
+        };
+        if end >= start && bytes[end..].starts_with(needle) {
+            visit(&log[start..end])?;
+            start = end + needle.len();
+        }
+    }
+    visit(&log[start..])
 }

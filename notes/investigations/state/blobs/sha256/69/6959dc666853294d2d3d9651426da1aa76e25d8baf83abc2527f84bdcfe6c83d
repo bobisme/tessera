@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-3r5","command_id":"endpoint-count","extract_text":true,"content":{"kind":"stdin","name":"final-summary.tsv"},"schema_version":"inv.ingest.v1","source":{"title":"Adaptive endpoint trial"}}

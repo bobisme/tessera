@@ -2,6 +2,52 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn borrowed_split_matches_nonoverlapping_utf8_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    // An empty needle retains every record, exposing leading, interior
+    // and trailing empties as well as any misplaced boundary.
+    std::fs::write(
+        &file,
+        include_str!("../examples/log-error.tes").replace("ERROR", ""),
+    )
+    .unwrap();
+    let project = Project::load(&file).unwrap();
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    for entry in ["main", "count"] {
+        let linked = project.link_entry(Some(entry), false).unwrap();
+        let plan = linked.scalar_plan().unwrap();
+        assert!(plan.explain().contains("borrowed records"));
+        for (log, sep) in [
+            ("aaaaaaa", "aa"),
+            ("abababa", "aba"),
+            ("abcabcab", "abc"),
+            ("ZEEEEZEZEE", "EZ"),
+            ("💡👩💡👨👨👨👨", "💡"),
+            ("\r\n\rx\r\n\r\n", "\r\n"),
+            ("λμλλλλλ", "λλ"),
+            ("λμλ", "λ"),
+            ("👩💡💡👨💡", "💡"),
+            ("文文字文", "文"),
+            ("", "💡"),
+            ("a\0b\0", "\0"),
+            ("💡λ💡λ💡", "💡λ"),
+            ("x", ""),
+            ("a", "aaaa"),
+        ] {
+            let raw = serde_json::to_string(&(log, sep)).unwrap();
+            assert_eq!(
+                plan.run(&raw, false, &mut bindings).unwrap(),
+                plan.reference(&raw, false, &mut bindings).unwrap(),
+                "{entry} {raw}"
+            );
+        }
+    }
+}
+
+#[test]
 fn two_runtime_queries_follow_their_own_scope_and_order() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");

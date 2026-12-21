@@ -1,0 +1,79 @@
+diff --git a/examples/record_count_probe.rs b/examples/record_count_probe.rs
+index 5397a082..bf971f43 100644
+--- a/examples/record_count_probe.rs
++++ b/examples/record_count_probe.rs
+@@ -15,2 +15 @@ fn rust(raw: &str, finders: &[Finder<'_>; 2], matched: bool) -> String {
+-    let keep = |line: &str| {
+-        let s = line.as_bytes();
++    let keep = |s: &[u8]| {
+@@ -25 +24 @@ fn rust(raw: &str, finders: &[Finder<'_>; 2], matched: bool) -> String {
+-            count += i64::from(keep(&log[start..end]));
++            count += i64::from(keep(&log.as_bytes()[start..end]));
+@@ -28 +27 @@ fn rust(raw: &str, finders: &[Finder<'_>; 2], matched: bool) -> String {
+-        count += i64::from(keep(&log[start..]));
++        count += i64::from(keep(&log.as_bytes()[start..]));
+@@ -46 +45 @@ fn rust(raw: &str, finders: &[Finder<'_>; 2], matched: bool) -> String {
+-                count += i64::from(keep(&log[start..end]));
++                count += i64::from(keep(&bytes[start..end]));
+@@ -50 +49,8 @@ fn rust(raw: &str, finders: &[Finder<'_>; 2], matched: bool) -> String {
+-        count += i64::from(keep(&log[start..]));
++        count += i64::from(keep(&bytes[start..]));
++    } else if matched {
++        let mut start = 0;
++        for (end, _) in log.match_indices(&sep) {
++            count += i64::from(keep(&log.as_bytes()[start..end]));
++            start = end + sep.len();
++        }
++        count += i64::from(keep(&log.as_bytes()[start..]));
+@@ -53 +59 @@ fn rust(raw: &str, finders: &[Finder<'_>; 2], matched: bool) -> String {
+-            count += i64::from(keep(line));
++            count += i64::from(keep(line.as_bytes()));
+diff --git a/src/composite/scalars/data_plan/markers.rs b/src/composite/scalars/data_plan/markers.rs
+index 0fae1aaf..cdc0c3f9 100644
+--- a/src/composite/scalars/data_plan/markers.rs
++++ b/src/composite/scalars/data_plan/markers.rs
+@@ -381 +381,3 @@ fn scan(
+-        let mut visit = |line: &str| -> Result<(), Exit> {
++        // Only selected records need a string slice. The checked searches
++        // and the count consume bytes directly.
++        let mut visit = |start: usize, end: usize| -> Result<(), Exit> {
+@@ -383 +385 @@ fn scan(
+-            let hit = keep(line.as_bytes());
++            let hit = keep(&log.as_bytes()[start..end]);
+@@ -387 +389 @@ fn scan(
+-                output.push(Scalar::String(line.into()));
++                output.push(Scalar::String(log[start..end].into()));
+@@ -390,0 +393 @@ fn scan(
++        let mut start = 0;
+@@ -392 +394,0 @@ fn scan(
+-            let mut start = 0;
+@@ -394 +396 @@ fn scan(
+-                visit(&log[start..end])?;
++                visit(start, end)?;
+@@ -397 +398,0 @@ fn scan(
+-            visit(&log[start..])?;
+@@ -399 +400 @@ fn scan(
+-            short_records(log, separator, visit)?;
++            start = short_records(log, separator, &mut visit)?;
+@@ -401 +402,4 @@ fn scan(
+-            log.split(separator.as_ref()).try_for_each(visit)?;
++            for (end, _) in log.match_indices(separator.as_ref()) {
++                visit(start, end)?;
++                start = end + separator.len();
++            }
+@@ -402,0 +407 @@ fn scan(
++        visit(start, log.len())?;
+@@ -434 +439 @@ fn scan(
+-// candidate. Longer separators retain str::split's linear search.
++// candidate. Return the start of the final (possibly empty) record.
+@@ -438,2 +443,2 @@ fn short_records(
+-    mut visit: impl FnMut(&str) -> Result<(), Exit>,
+-) -> Result<(), Exit> {
++    mut visit: impl FnMut(usize, usize) -> Result<(), Exit>,
++) -> Result<usize, Exit> {
+@@ -456 +461 @@ fn short_records(
+-            visit(&log[start..end])?;
++            visit(start, end)?;
+@@ -460 +465 @@ fn short_records(
+-    visit(&log[start..])
++    Ok(start)

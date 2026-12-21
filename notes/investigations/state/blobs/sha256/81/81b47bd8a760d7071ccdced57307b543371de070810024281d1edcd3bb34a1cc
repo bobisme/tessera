@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-3r5","command_id":"interleaved-count","extract_text":true,"content":{"kind":"stdin","name":"summary.tsv"},"schema_version":"inv.ingest.v1","source":{"title":"Adjacent batch count comparison"}}

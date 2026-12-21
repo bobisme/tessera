@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-3r5","command_id":"prior-count","extract_text":true,"content":{"kind":"stdin","name":"prior.tsv"},"schema_version":"inv.ingest.v1","source":{"title":"Prior CPU 7 dense count and Rust control"}}
