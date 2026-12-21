@@ -2856,16 +2856,10 @@ impl Plan {
             ScalarOp::ArrayCall(call, args) => {
                 return call
                     .run(args.iter().map(|&id| &values[id]), run.optimize)
-                    .map_err(|mut failure| {
-                        failure.related = failure
-                            .related
-                            .into_vec()
-                            .into_iter()
-                            .chain(failure.call.take().map(|span| *span))
-                            .chain(step.call.clone())
-                            .collect();
-                        failure.call = step.origin.clone().map(Box::new);
-                        failure.into()
+                    .map_err(|failure| {
+                        crate::composite::arrays::ArrayCall::at_scalar_call(
+                            failure, step.origin.clone(), step.call.clone(),
+                        ).into()
                     });
             }
             ScalarOp::Collection(elements) => collections::literal(

@@ -14,7 +14,7 @@ pub(super) fn compile(
     kernel: Kernel,
     element: Scalar,
     scalar_sum: bool,
-    slot: usize,
+    name: &str,
     operation: &str,
     origin: Origin,
 ) -> Result<(FunctionId, Sites), Error> {
@@ -95,7 +95,7 @@ pub(super) fn compile(
         })
         .transpose()?;
     let function = module.declare(
-        format!("slot{slot}_{operation}"),
+        name,
         Signature {
             params,
             results,
@@ -300,6 +300,11 @@ impl LoopBuilder<'_, '_> {
         }
         let n = self.one(Op::Len(source))?;
         let result = self.fold(n, Some((Type::Scalar(element), zero)), |b, i, acc| {
+            // The loop head proves i < len. Record the lower bound on the
+            // success edge as well for the storage verifier.
+            let lower = b.int(0)?;
+            let negative = b.one(Op::Compare(Compare::Lt, i, lower))?;
+            b.guard(negative, b.sites.bounds.unwrap(), Some(i))?;
             let x = b.load(source, i, i)?;
             b.checked(Math::Add, acc.unwrap(), x, site, i).map(Some)
         })?;

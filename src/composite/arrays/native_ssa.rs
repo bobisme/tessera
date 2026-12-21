@@ -8,6 +8,7 @@ use crate::native_ssa as ssa;
 
 mod bind;
 mod kernel;
+pub(crate) mod retained;
 #[cfg(test)]
 mod tests;
 
@@ -118,44 +119,8 @@ impl<'a> NativeArray<'a> {
                 entry.steps.push(StepAction::Input(input));
                 continue;
             }
-            let (kernel, args) = match step.op {
-                IntLiteral(value) => (Kernel::Literal(ssa::Constant::I64(value)), vec![]),
-                Literal(value) => {
-                    let value = if element == ssa::Scalar::F32 {
-                        let value = value as f32;
-                        if !value.is_finite() {
-                            return Err(entry.refuse(index, "non-finite F32 literal"));
-                        }
-                        ssa::Constant::F32(value.to_bits())
-                    } else {
-                        ssa::Constant::F64(value.to_bits())
-                    };
-                    (Kernel::Literal(value), vec![])
-                }
-                Sum => (Kernel::Sum, vec![step.src]),
-                Length => (Kernel::Length, vec![step.src]),
-                Matmul(rhs) => (Kernel::Matmul, vec![step.src, rhs]),
-                Swap(a, b) => (
-                    Kernel::SwapAxes {
-                        axes: [a, b],
-                        rank: plan.slots[step.src].len(),
-                    },
-                    vec![step.src],
-                ),
-                Binary(op, rhs) => {
-                    let math = match op {
-                        "+" => ssa::Math::Add,
-                        "-" => ssa::Math::Sub,
-                        "*" => ssa::Math::Mul,
-                        "/" => ssa::Math::Div,
-                        _ => return Err(entry.refuse(index, "unsupported pointwise operator")),
-                    };
-                    let dense = [step.src, rhs].map(|slot| !plan.slots[slot].is_empty());
-                    let rank = plan.slots[index + 1].len();
-                    (Kernel::Binary { math, dense, rank }, vec![step.src, rhs])
-                }
-                _ => return Err(entry.refuse(index, "outside the native array subset")),
-            };
+            let (kernel, args) = ranked_kernel(plan, index, element)
+                .map_err(|reason| entry.refuse(index, reason))?;
             // A scalar tensor already holds its sum except for Real signed
             // zero: the reference starts at +0 and performs one addition.
             let scalar_sum = matches!(kernel, Kernel::Sum) && plan.slots[step.src].is_empty();
@@ -256,7 +221,7 @@ impl<'a> NativeArray<'a> {
             operation,
             self.element,
             scalar_sum,
-            index + 1,
+            &format!("slot{}_{name}", index + 1),
             name,
             origin,
         )
@@ -424,15 +389,10 @@ impl<'a> NativeArray<'a> {
                     };
                     return self.array_failure(index, TensorFailure::arithmetic(reason));
                 }
-                let reason = match kernel {
-                    Kernel::Sum => "sum overflow",
-                    Kernel::Binary { .. } => "elementwise overflow or division by zero",
-                    _ => unreachable!("kernel has no arithmetic failure"),
-                };
                 self.array_failure(
                     index,
                     TensorFailure::ArithmeticAt {
-                        reason,
+                        reason: kernel.indexed_failure_reason(),
                         index: lane,
                     },
                 )
@@ -639,4 +599,60 @@ fn protocol_error() -> ExecutionFailure {
         "native array kernel",
         "invalid private kernel reply",
     )
+}
+
+impl Kernel {
+    fn indexed_failure_reason(self) -> &'static str {
+        match self {
+            Self::Sum => "sum overflow",
+            Self::Binary { .. } => "elementwise overflow or division by zero",
+            _ => unreachable!("kernel has no indexed arithmetic failure"),
+        }
+    }
+}
+
+fn ranked_kernel(
+    plan: &Plan,
+    index: usize,
+    element: ssa::Scalar,
+) -> Result<(Kernel, Vec<usize>), &'static str> {
+    let step = &plan.steps[index];
+    Ok(match step.op {
+        IntLiteral(value) => (Kernel::Literal(ssa::Constant::I64(value)), vec![]),
+        Literal(value) => {
+            let value = if element == ssa::Scalar::F32 {
+                let value = value as f32;
+                if !value.is_finite() {
+                    return Err("non-finite F32 literal");
+                }
+                ssa::Constant::F32(value.to_bits())
+            } else {
+                ssa::Constant::F64(value.to_bits())
+            };
+            (Kernel::Literal(value), vec![])
+        }
+        Sum => (Kernel::Sum, vec![step.src]),
+        Length => (Kernel::Length, vec![step.src]),
+        Matmul(rhs) => (Kernel::Matmul, vec![step.src, rhs]),
+        Swap(a, b) => (
+            Kernel::SwapAxes {
+                axes: [a, b],
+                rank: plan.slots[step.src].len(),
+            },
+            vec![step.src],
+        ),
+        Binary(op, rhs) => {
+            let math = match op {
+                "+" => ssa::Math::Add,
+                "-" => ssa::Math::Sub,
+                "*" => ssa::Math::Mul,
+                "/" => ssa::Math::Div,
+                _ => return Err("unsupported pointwise operator"),
+            };
+            let dense = [step.src, rhs].map(|slot| !plan.slots[slot].is_empty());
+            let rank = plan.slots[index + 1].len();
+            (Kernel::Binary { math, dense, rank }, vec![step.src, rhs])
+        }
+        _ => return Err("outside the native array subset"),
+    })
 }

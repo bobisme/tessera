@@ -58,6 +58,48 @@ impl ArrayCall {
         self.plan.inputs.len()
     }
 
+    /// Specialize the same ranked plan and dimension binder used at runtime.
+    pub(super) fn bind_fixed(&self, shapes: &[Vec<usize>]) -> Result<(&Plan, &Linked), String> {
+        if shapes.len() != self.arity() {
+            return Err(format!(
+                "array crossing to {}: wrong argument count",
+                self.name
+            ));
+        }
+        self.bind_axes(shapes.iter().map(Vec::as_slice))?;
+        Ok((&self.plan, &self.linked))
+    }
+
+    fn bind_axes<'a>(&self, shapes: impl Iterator<Item = &'a [usize]>) -> Result<Bindings, String> {
+        let mut dims = Bindings::new();
+        for (index, (input, shape)) in self.plan.inputs.iter().zip(shapes).enumerate() {
+            bind_dense_axes(
+                &self.name,
+                index,
+                &super::refs(&input.shape),
+                shape.iter().copied().map(Some),
+                &mut dims,
+            )?;
+        }
+        Ok(dims)
+    }
+
+    pub(crate) fn at_scalar_call(
+        mut failure: ExecutionFailure,
+        invocation: Option<SourceSpan>,
+        caller: Option<SourceSpan>,
+    ) -> ExecutionFailure {
+        failure.related = failure
+            .related
+            .into_vec()
+            .into_iter()
+            .chain(failure.call.take().map(|span| *span))
+            .chain(caller)
+            .collect();
+        failure.call = invocation.map(Box::new);
+        failure
+    }
+
     pub(crate) fn kind<'a>(&self, args: impl Iterator<Item = &'a Kind>) -> Result<Kind, String> {
         let element = match &self.plan.inputs[0] {
             Input { single: true, .. } => Kind::F32,
@@ -129,22 +171,14 @@ impl ArrayCall {
                 _ => unreachable!("checked dense argument"),
             })
             .collect();
-        let mut dims = Bindings::new();
-        for (i, (input, (shape, _))) in self.plan.inputs.iter().zip(&args).enumerate() {
-            bind_dense_axes(
-                &self.name,
-                i,
-                &super::refs(&input.shape),
-                shape.iter().copied().map(Some),
-                &mut dims,
-            )
+        let dims = self
+            .bind_axes(args.iter().map(|(shape, _)| *shape))
             .map_err(|e| {
                 self.linked.remap_execution_failure(
                     self.plan
                         .input_failure("array_call_shape", TensorFailure::precondition(e)),
                 )
             })?;
-        }
         match &self.plan.inputs[0] {
             Input { single: true, .. } => self.run_typed(
                 &args,

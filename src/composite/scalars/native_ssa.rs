@@ -67,12 +67,13 @@ struct Prepared<'a> {
 /// buffers, in argument order, with one ABI value per argument. Any result uses
 /// one ABI value as well. Callee failure sites must use the callee's authored
 /// declaration and this invocation's mapped call context.
-#[allow(dead_code)] // The ranked adapter is pending.
 pub(in crate::composite) struct RetainedArrayCall<'a> {
     pub(in crate::composite) callee: &'a ArrayCall,
     pub(in crate::composite) args: &'a [&'a Kind],
     pub(in crate::composite) result: &'a Kind,
     pub(in crate::composite) origin: &'a Origin,
+    pub(in crate::composite) invocation: Option<&'a SourceSpan>,
+    pub(in crate::composite) caller: Option<&'a SourceSpan>,
 }
 
 pub(in crate::composite) type ArrayLowering<'a> = dyn FnMut(
@@ -203,6 +204,8 @@ impl Plan {
                             args: &args_kinds,
                             result,
                             origin: &origin,
+                            invocation: step.origin.as_ref(),
+                            caller: step.call.as_ref(),
                         },
                         &mut module,
                         &mut contracts,
@@ -468,9 +471,11 @@ fn dense_type(kind: &Kind) -> Option<Type> {
     let Kind::Dense(cell, shape) = kind else {
         return None;
     };
-    if shape.iter().any(Option::is_none) {
+    if shape.is_empty() || shape.len() > 8 {
         return None;
     }
+    let extents = shape.iter().copied().collect::<Option<Vec<_>>>()?;
+    crate::array_view::element_count(&extents).ok()?;
     match plain_type(cell)? {
         Type::Scalar(element) => Some(Type::Buffer(element)),
         Type::Buffer(_) => None,

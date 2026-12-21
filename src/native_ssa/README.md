@@ -64,11 +64,19 @@ order. Unsupported typed steps refuse before the consumer runs, even if they
 appear inside a dead region. Launcher admission and metering are outside this
 kernel boundary.
 
-The scalar frontend expands ordinary scalar helpers. Retained ranked helper
-calls can use a typed adapter for fixed-shape, read-only dense arguments. The
-adapter must define the specialized callee in the same module with a storage
-contract and call-site-specific failure origins. The current scalar entry
-supplies no ranked adapter.
+The scalar frontend expands ordinary scalar helpers. The private
+`Linked::with_native_ranked_calls` boundary specializes retained ranked helpers
+in the same module, with fixed-shape read-only dense loans and one scalar result.
+The admitted ranked steps are dense arguments, `flatten` and `compact` on
+canonical storage, `length`, literals, checked `sum`, and scalar arithmetic.
+The adapter checks the specialized shapes before calling the consumer and
+refuses refined inputs, dense results, and stages that need writable buffers.
+The caller supplies already-admitted, canonical buffers; the callee also checks
+their flat lengths against the specialization. Calls run only on the selected
+scalar path, and ranked operations run in plan order. The diagnostic decoder
+uses the returned site and lane to recover the authored operation, crossing
+call, and related helper spans. The scalar launcher continues to use the
+scalar-only boundary.
 
 ## Ordered array reference path
 
