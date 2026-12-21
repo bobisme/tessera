@@ -691,6 +691,51 @@ main(n) : Int → Int ←
 }
 
 #[test]
+fn native_effects_do_not_combine_with_snapshots_or_flat_collections() {
+    let (_dir, linked) = source(
+        "use std.io (printOrFail)\nmain(n) : Int → Int ←\n  _ ← printOrFail(\"before\")\n  n\n",
+    );
+    let refusal = linked
+        .with_snapshot_launcher(|_, _| panic!("effectful snapshot reached emitter"))
+        .unwrap_err();
+    assert_eq!(refusal.class, FailureClass::UnsupportedTarget);
+    assert!(
+        refusal.message.contains("ordered host effects"),
+        "{refusal:?}"
+    );
+
+    for kind in ["Seq Int", "Map Int Int"] {
+        let (_dir, linked) = source(&format!(
+            "use std.io (printOrFail)\nmain(items) : {kind} → Int ←\n  _ ← printOrFail(\"before\")\n  length(items)\n",
+        ));
+        let refusal = if kind == "Seq Int" {
+            linked.with_native_sequence(|_, _| panic!("effectful sequence reached emitter"))
+        } else {
+            linked.with_native_tables(|_, _| panic!("effectful table reached emitter"))
+        }
+        .unwrap_err();
+        assert_eq!(refusal.class, FailureClass::UnsupportedTarget);
+        assert!(
+            refusal.message.contains("ordered host effects"),
+            "{refusal:?}"
+        );
+        let refusal = linked
+            .ordered_plan()
+            .unwrap()
+            .unwrap()
+            .with_native_effects(|_, _, _| panic!("flat collection reached effect emitter"))
+            .unwrap_err();
+        assert_eq!(refusal.class, FailureClass::UnsupportedTarget);
+        assert!(
+            refusal
+                .message
+                .contains(&format!("unsupported native effect input {kind}")),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
 fn native_effects_keep_captured_lambda_steps_and_failure_provenance() {
     let objects = Objects::new();
     let (_dir, linked) = source(

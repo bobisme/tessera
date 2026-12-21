@@ -151,7 +151,7 @@ fn compare(source: &str, cases: &[serde_json::Value], check_text_output: bool) {
     }
 }
 
-fn run_fixture(
+pub(in crate::composite::scalars::native_ssa) fn run_fixture(
     root: &Path,
     verified: crate::native_ssa::Verified<'_>,
     admitted: &[(&str, &Signature)],
@@ -176,7 +176,9 @@ fn run_fixture(
     };
     #[cfg(feature = "native-cranelift")]
     {
-        assert!(native_ssa::clif::emit(verified, &[]).is_err());
+        if !admitted.is_empty() {
+            assert!(native_ssa::clif::emit(verified, &[]).is_err());
+        }
         fs::write(&object, native_ssa::clif::emit(verified, admitted).unwrap()).unwrap();
         execute();
     }
@@ -185,7 +187,7 @@ fn run_fixture(
         Err(llvm::toolchain::Error::Launch { source, .. })
             if source.kind() == std::io::ErrorKind::NotFound =>
         {
-            eprintln!("skipping LLVM UTF-8 objects: clang-23 is unavailable");
+            eprintln!("skipping LLVM fixture objects: clang-23 is unavailable");
             return;
         }
         Err(error) => panic!("{error}"),
@@ -221,6 +223,25 @@ fn source_length_and_split_count() {
             json!(["😀\0e\u{301}", ""]),
         ],
         false,
+    );
+}
+
+#[test]
+fn collection_boundary_unicode_split_count_inventory() {
+    use serde_json::json;
+    // The count is the only supported consumer of split's sequence today.
+    // `compare` checks the production interpreter, storage verification and
+    // both emitted object backends; it does not claim a general Seq adapter.
+    compare_int_results(
+        "use std.text (split)\nmain(text, sep) : String × String → Int ←\n  match split(text, sep)\n    Ok(fields) → length(fields)\n    Err(_) → -1\n",
+        &[
+            json!(["", ","]),
+            json!(["a,,b,", ","]),
+            json!(["e\u{301}é", "é"]),
+            json!(["Σςσ", "σ"]),
+            json!(["猫\0猫", "\0"]),
+            json!(["x", ""]),
+        ],
     );
 }
 

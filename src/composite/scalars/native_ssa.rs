@@ -16,6 +16,11 @@ mod aggregate_calls;
 mod aggregate_publish;
 pub(crate) mod effects;
 mod lower;
+mod sequence;
+mod tables;
+pub(in crate::composite) use sequence::failure as sequence_failure;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod retention_tests;
 #[cfg(test)]
 mod tests;
 pub(in crate::composite) mod text;
@@ -49,6 +54,8 @@ enum Operation<'a> {
     Aggregate,
     Text(text::Operation<'a>),
     Effect(effects::Action),
+    Sequence(sequence::Operation<'a>),
+    Table(tables::Operation),
 }
 
 #[derive(Clone, Copy)]
@@ -68,6 +75,19 @@ struct Prepared<'a> {
     metadata: Metadata,
     failure: Option<SiteId>,
     divide_by_zero: Option<SiteId>,
+}
+
+#[derive(Clone, Copy)]
+// Select a single entry ABI. Collection spans, snapshot collectors, and
+// ordered provider contexts cannot be combined by the lowerer.
+enum Profile<'host, 'plan> {
+    Primitive,
+    Text,
+    Aggregates,
+    Sequence,
+    Tables,
+    Snapshots,
+    Effects(&'host effects::EffectPlan<'plan>),
 }
 
 /// A specialization request for an existing ranked helper. The adapter must
@@ -123,7 +143,7 @@ impl Plan {
         linked: Option<&Linked>,
         array_lowering: Option<&mut ArrayLowering<'_>>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, array_lowering, false, false, None, false, None)
+        self.lower_native(linked, array_lowering, Profile::Primitive, None)
     }
 
     pub(in crate::composite) fn lower_native_aggregates(
@@ -131,7 +151,7 @@ impl Plan {
         linked: &Linked,
         owned_cases: Option<&[(usize, usize)]>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(Some(linked), None, false, true, owned_cases, false, None)
+        self.lower_native(Some(linked), None, Profile::Aggregates, owned_cases)
     }
 
     /// Already-admitted immutable UTF-8 arguments. The caller links only
@@ -140,15 +160,28 @@ impl Plan {
         &self,
         linked: Option<&Linked>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
-        self.lower_native(linked, None, true, false, None, false, None)
+        self.lower_native(linked, None, Profile::Text, None)
+    }
+
+    pub(in crate::composite) fn lower_native_sequence(
+        &self,
+        linked: &Linked,
+    ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
+        self.lower_native(Some(linked), None, Profile::Sequence, None)
+    }
+
+    pub(in crate::composite) fn lower_native_tables(
+        &self,
+        linked: &Linked,
+    ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
+        self.lower_native(Some(linked), None, Profile::Tables, None)
     }
 
     pub(in crate::composite) fn lower_native_snapshots(
         &self,
         linked: &Linked,
     ) -> Result<(Module, FunctionId), ExecutionFailure> {
-        let (module, entry, _) =
-            self.lower_native(Some(linked), None, false, false, None, true, None)?;
+        let (module, entry, _) = self.lower_native(Some(linked), None, Profile::Snapshots, None)?;
         Ok((module, entry))
     }
 
@@ -163,24 +196,22 @@ impl Plan {
         &self,
         linked: Option<&Linked>,
         mut array_lowering: Option<&mut ArrayLowering<'_>>,
-        with_text: bool,
-        aggregates: bool,
+        profile: Profile<'_, '_>,
         owned_cases: Option<&[(usize, usize)]>,
-        snapshots: bool,
-        host: Option<&effects::EffectPlan<'_>>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
         use aggregate::Shape;
 
+        let snapshots = matches!(profile, Profile::Snapshots);
         self.check_disclosure(snapshots)?;
-        if snapshots && host.is_some() {
-            return Err(remap(
-                linked,
-                unsupported(
-                    "snapshots",
-                    "native snapshots do not support ordered host effects",
-                ),
-            ));
-        }
+        let with_text = matches!(profile, Profile::Text);
+        let with_tables = matches!(profile, Profile::Tables);
+        let with_sequence = matches!(profile, Profile::Sequence | Profile::Tables);
+        let host = match profile {
+            Profile::Effects(host) => Some(host),
+            _ => None,
+        };
+        let aggregates =
+            matches!(profile, Profile::Aggregates | Profile::Effects(_)) || with_sequence;
         let with_arrays = array_lowering.is_some();
         let scalar_or_text = |kind: &Kind| {
             plain_type(kind).or_else(|| {
@@ -211,13 +242,30 @@ impl Plan {
         let types = linked
             .and_then(|linked| linked.linked_types.as_ref())
             .unwrap_or(&empty);
-        let layout = |kind| Shape::of_profile(kind, types, host.is_some());
+        let shape_of = |kind: &Kind| {
+            if with_sequence && sequence::is_sequence(kind) {
+                Ok(Shape::Leaf(sequence::BUFFER))
+            } else if let Some(ty) = tables::storage(kind).filter(|_| with_tables) {
+                Ok(Shape::Leaf(ty))
+            } else {
+                if with_sequence && matches!(kind, Kind::Seq(_) | Kind::Map(..) | Kind::Set(_)) {
+                    return Err(
+                        "native collections require admitted flat Int layouts; shared element owners are not modeled",
+                    );
+                }
+                let shape = Shape::of_profile(kind, types, host.is_some())?;
+                if matches!(profile, Profile::Sequence) && shape.types().contains(&Type::TEXT) {
+                    return Err("native Seq Int lowering does not admit String values");
+                }
+                Ok(shape)
+            }
+        };
         let mut input_shapes = self
             .inputs
             .iter()
             .map(|kind| {
                 if aggregates {
-                    return layout(kind).map_err(|why| {
+                    return shape_of(kind).map_err(|why| {
                         signature_error(format!("native SSA input type {kind}: {why}"))
                     });
                 }
@@ -239,7 +287,7 @@ impl Plan {
                     let kind = outputs.next().expect("typed result layout leaf");
                     Ok((
                         *slot,
-                        layout(kind).map_err(|why| {
+                        shape_of(kind).map_err(|why| {
                             signature_error(format!("native SSA result type {kind}: {why}"))
                         })?,
                     ))
@@ -274,14 +322,26 @@ impl Plan {
                 .collect()
         };
         let mut result_types = aggregate::result_types(&results);
-        let aggregate_publication = if aggregates && result_types.contains(&Type::TEXT) {
-            Some(
-                aggregate_publish::Publication::plan(&results)
-                    .map_err(|why| signature_error(why.into()))?,
-            )
-        } else {
-            None
-        };
+        let publishes_sequence = with_sequence && result_types == [sequence::BUFFER];
+        if with_sequence && result_types.contains(&sequence::BUFFER) && !publishes_sequence {
+            return Err(signature_error(
+                "native Seq Int publication requires one sequence result".into(),
+            ));
+        }
+        let aggregate_publication =
+            if aggregates && !with_tables && result_types.contains(&Type::TEXT) {
+                Some(
+                    aggregate_publish::Publication::plan(&results)
+                        .map_err(|why| signature_error(why.into()))?,
+                )
+            } else {
+                None
+            };
+        if with_tables && result_types.contains(&Type::TEXT) && result_types != [Type::TEXT] {
+            return Err(signature_error(
+                "native table text publication requires one String result".into(),
+            ));
+        }
         let result_modes = if let Some(publication) = &aggregate_publication {
             publication.result_modes(result_types.len())
         } else {
@@ -290,6 +350,8 @@ impl Plan {
                 .map(|&ty| {
                     if ty == Type::TEXT {
                         crate::native_ssa::text::OWNED_TEXT
+                    } else if with_sequence && ty == sequence::BUFFER {
+                        sequence::OWNED
                     } else {
                         ResultMode::Scalar
                     }
@@ -302,15 +364,19 @@ impl Plan {
         let name = linked
             .and_then(|source| source.entry_name.as_deref())
             .unwrap_or("entry");
-        // The packaged linker requires tessera_fn_0 before external helpers.
-        let reserved_entry = (with_text || snapshots || !self.closures.is_empty())
+        // Reserve the entry before any private runtime declarations.
+        let reserved_entry = (with_text || with_sequence || snapshots || !self.closures.is_empty())
             .then(|| module.declare(name, Signature::default()))
             .transpose()
             .map_err(invalid_ssa)?;
         let mut contracts = Contracts::new();
         let mut effects = std::collections::BTreeSet::new();
         let mut can_fail = false;
-        let text = (with_text || aggregates).then(|| text::Plan::new(self));
+        let text = matches!(
+            profile,
+            Profile::Text | Profile::Aggregates | Profile::Tables | Profile::Effects(_)
+        )
+        .then(|| text::Plan::new(self));
         let entry_metadata = Metadata {
             origin: Some(module.add_origin(mapped_origin(
                 linked,
@@ -345,14 +411,28 @@ impl Plan {
                     remap(linked, failure)
                 };
                 let shape = if aggregates {
-                    layout(&self.slots[index + 1]).map_err(refuse)?
+                    shape_of(&self.slots[index + 1]).map_err(refuse)?
                 } else {
                     scalar_type(&self.slots[index + 1])
                         .or_else(|| scalar_or_text(&self.slots[index + 1]))
                         .or_else(|| dense_type(&self.slots[index + 1]))
                         .map_or(Shape::Empty, Shape::Leaf)
                 };
-                let op = if let Some(op) = host
+                let table_op = if with_tables {
+                    tables::operation(self, step, index, &origin, &mut module, &mut contracts)?
+                } else {
+                    None
+                };
+                let seq_op = if with_sequence && table_op.is_none() {
+                    sequence::operation(self, step, index, &origin, &mut module, &mut contracts)?
+                } else {
+                    None
+                };
+                let op = if let Some(op) = table_op {
+                    Operation::Table(op)
+                } else if let Some(op) = seq_op {
+                    Operation::Sequence(op)
+                } else if let Some(op) = host
                     .map(|host| host.operation(index, &origin, &mut module, &mut contracts))
                     .transpose()?
                     .flatten()
@@ -466,7 +546,8 @@ impl Plan {
         aggregate_calls::check_environments(self, &steps, &input_shapes)
             .map_err(|failure| remap(linked, failure))?;
         // Keep instrumented bodies expanded for snapshots and source-step metering.
-        let calls = if !uses_text && !with_arrays && !snapshots && host.is_none() {
+        let calls = if !uses_text && !with_arrays && !with_sequence && !snapshots && host.is_none()
+        {
             aggregate_calls::outline(
                 self,
                 &steps,
@@ -482,12 +563,51 @@ impl Plan {
         let publication = (aggregate_publication.is_some() || result_types == [Type::TEXT])
             .then(|| text::Publication::new(&mut module, &mut contracts, &entry_metadata))
             .transpose()?;
+        let sequence_publication = publishes_sequence
+            .then(|| sequence::Publication::new(&mut module, &mut contracts, &entry_metadata))
+            .transpose()?;
+        let has_map_loop = steps.iter().any(|step| {
+            matches!(step.op, Operation::Sequence(sequence::Operation::Loop(spec)) if spec.allocation.is_some())
+        });
+        let has_sequence_allocation = publishes_sequence
+            || has_map_loop
+            || steps.iter().any(|step| {
+                matches!(
+                    step.op,
+                    Operation::Table(tables::Operation::Call {
+                        mode: tables::Call::Build {
+                            storage: sequence::BUFFER,
+                            ..
+                        } | tables::Call::Change { .. },
+                        ..
+                    })
+                )
+            });
+        let has_sorted_text = steps.iter().any(|step| {
+            matches!(
+                step.op,
+                Operation::Table(tables::Operation::Call {
+                    mode: tables::Call::Build {
+                        storage: Type::TEXT,
+                        ..
+                    },
+                    ..
+                })
+            )
+        });
         let has_taken = input_modes
             .iter()
             .any(|mode| matches!(mode, Param::Take(_)));
-        let mut release = publication.map(|copy| copy.release);
-        if has_taken && release.is_none() {
-            release = Some(
+        let mut releases: Vec<_> = publication.iter().map(|copy| copy.release).collect();
+        if has_sequence_allocation {
+            releases.push(sequence::declare(
+                sequence::Helper::Release,
+                &mut module,
+                &mut contracts,
+            )?);
+        }
+        if (has_taken || has_sorted_text) && publication.is_none() {
+            releases.push(
                 crate::native_ssa::text::Helper::Release
                     .declare(&mut module, &mut contracts)
                     .map_err(invalid_ssa)?,
@@ -526,7 +646,7 @@ impl Plan {
         if collectors.is_some() {
             effects.insert(crate::native_ssa::Effect::Host);
         }
-        if with_text || uses_text || host.is_some() {
+        if with_text || uses_text || with_sequence || host.is_some() {
             effects.extend(
                 module
                     .functions
@@ -534,6 +654,15 @@ impl Plan {
                     .flat_map(|f| f.signature.effects.iter().copied()),
             );
             can_fail |= !module.failure_sites.is_empty();
+        }
+        if has_map_loop {
+            effects.insert(crate::native_ssa::Effect::WriteMemory);
+        }
+        if steps
+            .iter()
+            .any(|step| matches!(step.op, Operation::Sequence(sequence::Operation::Loop(_))))
+        {
+            effects.insert(crate::native_ssa::Effect::ReadMemory);
         }
         let signature = Signature {
             params,
@@ -585,10 +714,14 @@ impl Plan {
                     &results,
                     metadata,
                     aggregates,
-                    publication.map(|copy| match &aggregate_publication {
-                        Some(plan) => lower::Publication::Aggregate(copy, plan, &taken),
-                        None => lower::Publication::Text(copy),
-                    }),
+                    sequence_publication
+                        .map(lower::Publication::Sequence)
+                        .or_else(|| {
+                            publication.map(|copy| match &aggregate_publication {
+                                Some(plan) => lower::Publication::Aggregate(copy, plan, &taken),
+                                None => lower::Publication::Text(copy),
+                            })
+                        }),
                 )
             })
             .map_err(invalid_ssa)?;
@@ -600,11 +733,11 @@ impl Plan {
                     results: result_modes,
                 },
             );
-            if let Some(release) = release {
+            if !releases.is_empty() {
                 module = crate::native_ssa::storage::cleanup::insert(
                     module.verify().map_err(invalid_ssa)?,
                     &contracts,
-                    &[release],
+                    &releases,
                     &Default::default(),
                 )
                 .map_err(text::storage_failure)?;

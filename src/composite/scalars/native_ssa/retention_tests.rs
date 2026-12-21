@@ -1,0 +1,284 @@
+use super::text::tests::run_fixture;
+use crate::{
+    FailureClass,
+    modules::{Linked, Project},
+    native_ssa::{
+        self, FunctionId, Op, Terminator, Verified,
+        storage::{StorageProblem, StorageVerified},
+    },
+};
+use std::{fmt::Write, fs, path::Path};
+
+fn linked(root: &Path, source: &str) -> Linked {
+    let path = root.join("entry.tes");
+    fs::write(&path, source).unwrap();
+    Project::load(&path).unwrap().link().unwrap()
+}
+
+#[test]
+fn nested_shared_elements_are_rejected_before_emission() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            "main(items) : Seq (Seq Int) → Seq Int ← items[0]\n",
+            "[[[1,2]]]",
+        ),
+        (
+            "main(items) : Seq (Map Int Int) → Map Int Int ← items[0]\n",
+            "[[[[1,2]]]]",
+        ),
+        (
+            "main(items) : Map Int (Seq Int) → Seq Int ← mapGet(1, items)\n",
+            "[[[1,[2,3]]]]",
+        ),
+        (
+            "main(items) : Map Int (Map Int Int) → Map Int Int ← mapGet(1, items)\n",
+            "[[[1,[[2,3]]]]]",
+        ),
+        (
+            "main(items) : Seq String → String ← items[0]\n",
+            r#"[["borrowed"]]"#,
+        ),
+        (
+            "main(items) : Map Int String → String ← mapGet(1, items)\n",
+            r#"[[[1,"borrowed"]]]"#,
+        ),
+        (
+            "main(items) : Seq Int → Seq Int ← map(ignored ↦ map(x ↦ x + 1, items), items)[0]\n",
+            "[[1,2]]",
+        ),
+    ];
+    for (source, input) in cases {
+        let linked = linked(dir.path(), source);
+        // First establish that these are valid production programs extracting
+        // a value, rather than syntax or type errors that also fail natively.
+        linked
+            .scalar_plan()
+            .unwrap()
+            .scalar_plan()
+            .run_ordered(input, false, None, true, false)
+            .unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+        let consume = |_: StorageVerified<'_>, _: FunctionId| {
+            panic!("shared element reached a native consumer: {source}")
+        };
+        for failure in [
+            linked.with_native_sequence(consume).unwrap_err(),
+            linked.with_native_tables(consume).unwrap_err(),
+        ] {
+            assert_eq!(failure.class, FailureClass::UnsupportedTarget);
+            assert!(
+                failure
+                    .message
+                    .contains("shared element owners are not modeled"),
+                "{failure:?}"
+            );
+            assert_eq!(failure.declaration.unwrap().line, 1);
+        }
+    }
+}
+
+fn execute_fixture(root: &Path, module: Verified<'_>, entry: FunctionId, code: &str) {
+    let mut admitted = native_ssa::sequence::admitted(module);
+    admitted.extend(native_ssa::text::admitted(module));
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
+    let mut fixture = String::from("#![allow(dead_code)]\n");
+    for name in ["sequence_i64_v1", "utf8_v1", "table_i64_v1"] {
+        writeln!(
+            fixture,
+            "#[path={:?}] mod {name};",
+            runtime.join(format!("{name}.rs"))
+        )
+        .unwrap();
+    }
+    writeln!(fixture,
+        "unsafe extern \"C\" {{ fn tessera_fn_{}(a: *const u64, r: *mut u64, f: *mut u64) -> u32; }}\n\
+         fn invoke(args: &[u64], out: &mut [u64; 3], failure: &mut [u64; 4]) -> u32 {{\n\
+             unsafe {{ tessera_fn_{}(args.as_ptr(), out.as_mut_ptr(), failure.as_mut_ptr()) }}\n\
+         }}\n{code}", entry.0, entry.0,
+    ).unwrap();
+    run_fixture(root, module, &admitted, fixture);
+}
+
+fn reject_returned_loan(checked: StorageVerified<'_>, entry: FunctionId) {
+    let mut altered = (*checked.ssa()).clone();
+    let body = altered.functions[entry.0].body.as_mut().unwrap();
+    let loan = body.blocks[0].params[0];
+    let values = body
+        .blocks
+        .iter_mut()
+        .find_map(|block| match &mut block.exit.as_mut().unwrap().term {
+            Terminator::Return(values) => Some(values),
+            _ => None,
+        })
+        .unwrap();
+    values[0] = loan;
+    assert!(matches!(
+        altered.verify().unwrap().verify_storage(checked.contracts()).unwrap_err().kind,
+        StorageProblem::EscapingView(value) if value == loan
+    ));
+}
+
+#[test]
+fn borrowed_ordered_table_views_publish_independent_spans() {
+    let dir = tempfile::tempdir().unwrap();
+    for (source, words) in [
+        (
+            "main(items) : Map Int Int → Seq (Int, Int) ← mapEntries(items)\n",
+            vec![7, 23, -3, 4],
+        ),
+        (
+            "main(items) : Set Int → Seq Int ← setItems(items)\n",
+            vec![7, -3, 4],
+        ),
+    ] {
+        let linked = linked(dir.path(), source);
+        linked.with_native_tables(|checked, entry| {
+            reject_returned_loan(checked, entry);
+            let code = format!(r#"
+use sequence_i64_v1::{{accounting, nc_seq_i64_release_v1}};
+fn main() {{
+    let expected: &[i64] = &{words:?};
+    let bytes = std::mem::size_of_val(expected);
+    let mut input = expected.to_vec();
+    let mut out = [71,72,73];
+    let mut failure = [91,92,93,94];
+    assert_eq!(invoke(&[input.as_ptr() as u64, input.len() as u64], &mut out, &mut failure), 0);
+    assert_ne!(out[0], input.as_ptr() as u64);
+    assert_eq!(out[1..], [input.len() as u64,73]);
+    assert_eq!(failure, [91,92,93,94]);
+    input.fill(i64::MIN);
+    drop(input);
+    assert_eq!(unsafe {{ std::slice::from_raw_parts(out[0] as *const i64, out[1] as usize) }}, expected);
+    assert_eq!(accounting::counts(), (1, 0, bytes));
+    assert_eq!(accounting::peak_bytes(), bytes);
+    assert_eq!(accounting::release_calls(), 0);
+    unsafe {{ nc_seq_i64_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }}
+    assert_eq!(accounting::counts(), (1, 1, 0));
+    assert_eq!(accounting::release_calls(), 1);
+}}"#);
+            execute_fixture(dir.path(), checked.ssa(), entry, &code);
+        }).unwrap();
+    }
+}
+
+#[test]
+fn sequence_copy_and_checked_exits_have_bounded_owners() {
+    let dir = tempfile::tempdir().unwrap();
+    let linked = linked(
+        dir.path(),
+        "main(items, i) : Seq Int × Int → Seq Int ←\n  staged ← map(x ↦ x + 1, items)\n  if staged[i] = 0 then staged else items\n",
+    );
+    linked.with_native_sequence(|checked, entry| {
+        let module = checked.ssa();
+        let failure_site = |class, operation| module.failure_sites.iter().position(|site| {
+            site.class == class && site.operation == operation
+        }).unwrap();
+        let bounds = failure_site(FailureClass::Bounds, "index");
+        let copy = failure_site(FailureClass::HostAbort, "sequence result");
+        let mut altered = (*module).clone();
+        let release = FunctionId(altered.functions.iter().position(|f| f.name == "nc_seq_i64_release_v1").unwrap());
+        let block = altered.functions[entry.0].body.as_mut().unwrap().blocks.iter_mut().find(|block| {
+            matches!(block.exit.as_ref().unwrap().term, Terminator::Fail { site, .. } if site.0 == bounds)
+        }).unwrap();
+        let before = block.instructions.len();
+        block.instructions.retain(|inst| !matches!(inst.op, Op::Call(id, _) if id == release));
+        assert_eq!(block.instructions.len() + 1, before);
+        assert!(matches!(
+            altered.verify().unwrap().verify_storage(checked.contracts()).unwrap_err().kind,
+            StorageProblem::LeakedOwner(_)
+        ));
+        let code = format!(r#"
+use sequence_i64_v1::{{accounting, nc_seq_i64_release_v1}};
+fn main() {{
+    let mut input = vec![4_i64, 8];
+    let mut out = [71,72,73];
+    let mut failure = [91,92,93,94];
+    let mut args = [input.as_ptr() as u64, input.len() as u64, 99];
+    assert_eq!(invoke(&args, &mut out, &mut failure), 1);
+    assert_eq!(out, [71,72,73]);
+    assert_eq!(failure, [{bounds},1,99,94]);
+    assert_eq!(accounting::counts(), (1,1,0));
+    assert_eq!(accounting::release_calls(), 1);
+    assert_eq!(accounting::peak_bytes(), 16);
+
+    args[2] = 0;
+    accounting::deny_after(1);
+    assert_eq!(invoke(&args, &mut out, &mut failure), 1);
+    assert_eq!(out, [71,72,73]);
+    assert_eq!(failure, [{copy},0,0,94]);
+    assert_eq!(accounting::counts(), (2,2,0));
+    // The refused result is an empty owner and has one no-op release.
+    assert_eq!(accounting::release_calls(), 3);
+    assert_eq!(accounting::peak_bytes(), 16);
+
+    failure = [91,92,93,94];
+    assert_eq!(invoke(&args, &mut out, &mut failure), 0);
+    assert_eq!(failure, [91,92,93,94]);
+    assert_eq!(out[1..], [2,73]);
+    assert_ne!(out[0], args[0]);
+    assert_eq!(accounting::counts(), (4,3,16));
+    assert_eq!(accounting::release_calls(), 4);
+    assert_eq!(accounting::peak_bytes(), 32);
+    input.fill(0);
+    drop(input);
+    assert_eq!(unsafe {{ std::slice::from_raw_parts(out[0] as *const i64, 2) }}, &[4,8]);
+    unsafe {{ nc_seq_i64_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }}
+    assert_eq!(accounting::counts(), (4,4,0));
+    assert_eq!(accounting::release_calls(), 5);
+}}"#);
+        execute_fixture(dir.path(), module, entry, &code);
+    }).unwrap();
+}
+
+#[test]
+fn sorted_text_cleanup_releases_the_intermediate_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let linked = linked(
+        dir.path(),
+        "main(items) : Map Int Int → String ← serializeSorted(mapInsert(7, 99, items))\n",
+    );
+    linked.with_native_tables(|checked, entry| {
+        let module = checked.ssa();
+        let sorted = module.failure_sites.iter().position(|site| {
+            site.class == FailureClass::HostAbort && site.operation == "serializeSorted"
+        }).unwrap();
+        let code = format!(r#"
+use sequence_i64_v1::accounting as words;
+use utf8_v1::accounting as text;
+fn main() {{
+    let mut input = vec![7_i64,23,-3,4];
+    let args = [input.as_ptr() as u64,input.len() as u64];
+    let mut out = [71,72,73];
+    let mut failure = [91,92,93,94];
+    text::deny_next();
+    assert_eq!(invoke(&args, &mut out, &mut failure), 1);
+    assert_eq!(out, [71,72,73]);
+    assert_eq!(failure, [{sorted},0,0,94]);
+    assert_eq!(words::counts(), (1,1,0));
+    assert_eq!(words::release_calls(), 1);
+    assert_eq!(words::peak_bytes(), 32);
+    assert_eq!(text::counts(), (0,0));
+    assert_eq!(text::release_calls(), 1);
+    assert_eq!(text::bytes(), (0,0));
+
+    failure = [91,92,93,94];
+    assert_eq!(invoke(&args, &mut out, &mut failure), 0);
+    assert_eq!(failure, [91,92,93,94]);
+    assert_eq!(words::counts(), (2,2,0));
+    assert_eq!(words::release_calls(), 2);
+    assert_eq!(words::peak_bytes(), 32);
+    let json = b"[[-3,4],[7,99]]";
+    assert_eq!(out[1..], [json.len() as u64,73]);
+    assert_eq!(text::counts(), (1,0));
+    assert_eq!(text::bytes(), (json.len(),json.len()));
+    input.fill(0);
+    drop(input);
+    assert_eq!(unsafe {{ std::slice::from_raw_parts(out[0] as *const u8, json.len()) }}, json);
+    unsafe {{ utf8_v1::nc_utf8_release_v1(out.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut()); }}
+    assert_eq!(text::counts(), (1,1));
+    assert_eq!(text::release_calls(), 2);
+    assert_eq!(text::bytes(), (0,json.len()));
+}}"#);
+        execute_fixture(dir.path(), module, entry, &code);
+    }).unwrap();
+}

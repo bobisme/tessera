@@ -211,6 +211,44 @@ writable captures and owned results are refused. The result must pass the
 ordinary SSA and storage verifiers. Tessera source call cycles still fail
 at resolution, and the raw SSA emitters accept no cyclic call graph.
 
+## Flat integer sequences
+
+`Linked::with_native_sequence` lowers admitted `Seq Int` arguments as borrowed
+`(address, element count)` words. It lowers the linked body of `std.seq.get`,
+checked indexing, and ordered map and fold with static, capture-free callbacks.
+The callback runs only for the current element; the first checked failure
+leaves the result words untouched. Decode the signed index in a bounds
+failure's lane word with `Linked::native_sequence_failure`.
+
+An independent sequence result transfers to the caller, which releases it
+with `nc_seq_i64_release_v1`. Other sequence owners are cleaned up by verified
+SSA on both return and failure. Admit only the exact versioned runtime
+signatures from `native_ssa::sequence::admitted`. This private entry does not
+wire sequence input or output into the CLI launcher.
+
+## Ordered integer tables
+
+`Linked::with_native_tables` admits `Map Int Int` and `Set Int` through the
+same private word ABI. A map's span contains interleaved key/value words; a
+set's span contains key words. The count is the number of `i64` words and
+must be even for pair spans.
+Admitted table inputs already have unique keys in insertion order; constructor
+inputs (`Seq (Int, Int)` and `Seq Int`) may contain duplicates. `mapEntries`
+and `setItems` view that order, and `serializeSorted` explicitly orders by key.
+
+The runtime uses production `Table` storage for lookup, updates, and sorting.
+It materializes that storage from the flat span for each helper invocation.
+Results transfer independent word spans (sequence release) or UTF-8 spans
+(text release). As with the sequence adapter, callers link only the exact
+runtime declarations and supply already-admitted input words.
+
+Neither profile admits collection elements that carry a shared owner, such as
+`Seq (Seq Int)`, `Seq String`, or `Map Int (Seq Int)`. A borrowed flat span
+must be copied before publication; an already independent owner can instead
+transfer. The storage verifier rejects both returning a loan and dropping a
+live owner on a checked exit. The test accounting measures only payload bytes
+owned by the word ABI, excluding borrowed inputs and temporary Rust storage.
+
 ## Ordered array reference path
 
 `Program::native_array` lowers the ranked plan or integer vector graph

@@ -286,7 +286,7 @@ fn protected_source(step: &Step, policy: &FlowPolicy) -> Option<Capability> {
     Plan::required_capabilities(step).find(|&capability| policy.protects(capability))
 }
 
-fn operands(step: &Step) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn operands(step: &Step) -> impl Iterator<Item = usize> + '_ {
     let source = match &step.op {
         ScalarOp::Argument(_)
         | ScalarOp::Constant(..)

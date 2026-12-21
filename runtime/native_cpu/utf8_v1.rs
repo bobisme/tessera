@@ -109,7 +109,7 @@ pub unsafe extern "C" fn nc_utf8_copy_v1(args: *const u64, out: *mut u64, _: *mu
             } else {
                 unsafe { ptr::copy_nonoverlapping(s.as_ptr(), copy, s.len()) };
                 #[cfg(test)]
-                accounting::acquire();
+                accounting::acquire(s.len());
                 [copy as u64, bytes, VALID]
             }
         }
@@ -128,17 +128,20 @@ pub unsafe extern "C" fn nc_utf8_release_v1(args: *const u64, _: *mut u64, _: *m
         let layout = alloc::Layout::array::<u8>(bytes as usize).expect("runtime-owned byte length");
         unsafe { alloc::dealloc(address as *mut u8, layout) };
         #[cfg(test)]
-        accounting::release();
+        accounting::release(bytes as usize);
     }
     0
 }
 
 #[cfg(test)]
+#[allow(dead_code)] // Individual runtime fixtures use different accounting controls.
 pub mod accounting {
     use std::cell::Cell;
     thread_local! {
         static COUNTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
         static RELEASE_CALLS: Cell<usize> = const { Cell::new(0) };
+        // Payload only: allocation metadata and the borrowed source are excluded.
+        static BYTES: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
         static DENY_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
     }
     pub fn counts() -> (usize, usize) {
@@ -146,6 +149,9 @@ pub mod accounting {
     }
     pub fn release_calls() -> usize {
         RELEASE_CALLS.get()
+    }
+    pub fn bytes() -> (usize, usize) {
+        BYTES.get()
     }
     pub fn deny_next() {
         deny_after(0);
@@ -166,13 +172,24 @@ pub mod accounting {
             }
         }
     }
-    pub(super) fn acquire() {
+    pub(super) fn acquire(bytes: usize) {
         let (a, r) = COUNTS.get();
         COUNTS.set((a + 1, r));
+        let (live, peak) = BYTES.get();
+        let live = live
+            .checked_add(bytes)
+            .expect("test byte accounting overflow");
+        BYTES.set((live, peak.max(live)));
     }
-    pub(super) fn release() {
+    pub(super) fn release(bytes: usize) {
         let (a, r) = COUNTS.get();
         COUNTS.set((a, r + 1));
+        let (live, peak) = BYTES.get();
+        BYTES.set((
+            live.checked_sub(bytes)
+                .expect("unbalanced test byte accounting"),
+            peak,
+        ));
     }
     pub(super) fn release_call() {
         RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);

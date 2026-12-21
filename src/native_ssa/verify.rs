@@ -19,8 +19,16 @@ impl Verified<'_> {
     /// Dynamic data is left to the caller for sites without a static message.
     pub(crate) fn static_failure(&self, id: SiteId) -> Option<crate::ExecutionFailure> {
         let site = self.failure_sites.get(id.0)?;
-        let mut failure =
-            crate::ExecutionFailure::new(site.class, &site.operation, site.message.as_ref()?);
+        self.failure_with_message(id, site.message.as_ref()?)
+    }
+
+    pub(crate) fn failure_with_message(
+        &self,
+        id: SiteId,
+        message: &str,
+    ) -> Option<crate::ExecutionFailure> {
+        let site = self.failure_sites.get(id.0)?;
+        let mut failure = crate::ExecutionFailure::new(site.class, &site.operation, message);
         if let Some(origin) = site.origin.and_then(|origin| self.origins.get(origin.0)) {
             failure.declaration = origin.operation.clone().map(Box::new);
             failure.call = origin.inlined_at.first().cloned().map(Box::new);

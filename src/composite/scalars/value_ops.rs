@@ -240,7 +240,7 @@ pub(super) fn offset(value: &Scalar) -> Result<usize, String> {
     let Scalar::Int(i) = value else {
         unreachable!("checked Int offset");
     };
-    usize::try_from(*i).map_err(|_| format!("offset {i} is out of bounds"))
+    usize::try_from(*i).map_err(|_| index_bounds_message(*i))
 }
 
 pub(super) fn byte_offsets(starts: impl Iterator<Item = usize>, end: usize) -> Scalar {
@@ -275,7 +275,15 @@ pub(super) fn index(value: &Scalar, index: &Scalar) -> Result<Scalar, String> {
         Scalar::Bytes(b) => b.get(index).map(|&byte| Scalar::Int(i64::from(byte))),
         _ => major_item(value, index),
     }
-    .ok_or_else(|| format!("index {index} is out of bounds"))
+    .ok_or_else(|| index_bounds_message(index as i64))
+}
+
+pub(super) fn index_bounds_message(index: i64) -> String {
+    if usize::try_from(index).is_err() {
+        format!("offset {index} is out of bounds")
+    } else {
+        format!("index {index} is out of bounds")
+    }
 }
 
 pub(super) fn slice(value: &Scalar, start: &Scalar, end: &Scalar) -> Result<Scalar, String> {

@@ -297,11 +297,8 @@ impl OrderedPlan<'_> {
         let (module, entry, contracts) = self.scalar_plan().lower_native(
             Some(linked),
             None,
-            false,
-            true,
+            super::Profile::Effects(&plan),
             None,
-            false,
-            Some(&plan),
         )?;
         let verified = module
             .verify()

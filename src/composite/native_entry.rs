@@ -109,6 +109,65 @@ impl Linked {
         self.with_aggregate_inputs(None, consume)
     }
 
+    /// Private Seq Int entry over admitted, initialized i64 spans. Result
+    /// spans transfer independent ownership and use nc_seq_i64_release_v1.
+    #[allow(dead_code)]
+    pub(crate) fn with_native_sequence<T>(
+        &self,
+        consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        self.with_native_flat_collections(false, consume)
+    }
+
+    /// Private ordered Int map/set adapter. In the word ABI, a map uses
+    /// interleaved key/value words and a set uses key words in insertion order.
+    #[allow(dead_code)]
+    pub(crate) fn with_native_tables<T>(
+        &self,
+        consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        self.with_native_flat_collections(true, consume)
+    }
+
+    fn with_native_flat_collections<T>(
+        &self,
+        tables: bool,
+        consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
+    ) -> Result<T, ExecutionFailure> {
+        let program = self.native_ssa_program()?;
+        let plan = program.scalars.as_ref().ok_or_else(|| {
+            unsupported("entry", "collection lowering requires a typed scalar plan")
+        })?;
+        let (module, entry, contracts) = if tables {
+            plan.lower_native_tables(self)?
+        } else {
+            plan.lower_native_sequence(self)?
+        };
+        let verified = module
+            .verify()
+            .map_err(invalid_ssa)?
+            .verify_storage(&contracts)
+            .map_err(|error| {
+                ExecutionFailure::new(
+                    FailureClass::Diagnostic,
+                    "native SSA storage",
+                    error.to_string(),
+                )
+            })?;
+        Ok(consume(verified, entry))
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn native_sequence_failure(
+        &self,
+        module: Verified<'_>,
+        site: native_ssa::SiteId,
+        lane: Option<u64>,
+    ) -> Option<ExecutionFailure> {
+        super::scalars::native_ssa::sequence_failure(module, site, lane)
+            .map(|failure| self.execution_failure(failure))
+    }
+
     /// Transfer the active text owners of a typed aggregate input. Case pairs
     /// identify the flattened SSA tag lane and the admitted discriminant.
     #[allow(dead_code)]

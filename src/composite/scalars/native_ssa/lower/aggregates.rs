@@ -220,6 +220,7 @@ impl<'a> Lowering<'a> {
             *block,
             index,
             branch,
+            false,
             |lowering, builder, end, slot| {
                 let result = lowering.widen(builder, end, slot, shape, metadata)?;
                 builder.terminate(
@@ -239,10 +240,12 @@ impl<'a> Lowering<'a> {
         mut current: BlockId,
         index: usize,
         branch: &Match,
+        terminal: bool,
         mut finish: impl FnMut(&Self, &mut Builder<'_>, BlockId, usize) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let source = self.plan.steps[index].src;
         let metadata = &self.steps[index].metadata;
+        let owners = terminal.then(|| self.collection_owners.clone());
         for (index, (arm, [bindings, body])) in branch
             .arms
             .iter()
@@ -282,6 +285,9 @@ impl<'a> Lowering<'a> {
             };
             let end = self.region_steps(builder, selected, body.steps.clone())?;
             finish(self, builder, end, body.result)?;
+            if let Some(owners) = &owners {
+                self.restore_collection_owners(owners);
+            }
             if let Some(miss) = miss {
                 current = miss;
             }
