@@ -19,6 +19,8 @@ use std::fmt::Write;
 use std::ops::Range;
 
 pub(crate) mod adequacy;
+#[cfg(test)]
+mod admission_trial;
 mod affine;
 mod bytes;
 pub(crate) use bytes::ByteOp;

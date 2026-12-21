@@ -1,0 +1,26 @@
+
+running 1 test
+test composite::scalars::admission_trial::compare_admission_paths ... case	json_bytes	phase	median_ns
+tiny	18	parse	128
+tiny	18	convert	158
+tiny	18	prepared	756
+tiny	18	parsed_run	903
+tiny	18	full	1059
+gather	128160	parse	260721
+gather	128160	convert	357998
+gather	128160	prepared	827630
+gather	128160	parsed_run	1170032
+gather	128160	full	1796691
+logs	164518	parse	197298
+logs	164518	convert	241278
+logs	164518	prepared	507898
+logs	164518	parsed_run	744524
+logs	164518	full	942276
+fields	150739	parse	71969
+fields	150739	convert	1280
+fields	150739	prepared	48431
+fields	150739	parsed_run	49284
+fields	150739	full	121330
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 161 filtered out; finished in 2.18s

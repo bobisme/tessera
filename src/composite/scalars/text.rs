@@ -407,6 +407,13 @@ pub(super) fn input(kind: &Kind, value: &serde_json::Value) -> Result<Scalar, St
         }
     };
     let scalar = match kind {
+        // Parsed JSON integers already have the exact representation used by
+        // Int. Avoid formatting and reparsing each position in a sequence.
+        // Other numeric representations keep the launcher's existing rules.
+        Kind::Int(range) if value.is_i64() => value
+            .as_i64()
+            .filter(|n| range.is_none_or(|(lo, hi)| (lo..=hi).contains(n)))
+            .map(Scalar::Int),
         Kind::String => value.as_str().map(|s| Scalar::String(s.into())),
         Kind::Rune => rune(value).map(Scalar::Rune),
         Kind::Bytes => value.as_array().and_then(|items| {
