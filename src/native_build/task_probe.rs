@@ -7,6 +7,8 @@ use std::{
     process::{Output, Stdio},
 };
 
+mod scheduler_object;
+
 fn stage_host(
     plan: &OrderedPlan<'_>,
     backend: Backend,
