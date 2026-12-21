@@ -2,6 +2,68 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn exclusion_keeps_exactly_the_nonmatching_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    let rows = ["", "λ文", "e\u{301}", "é", "ERROR", "ERROR", "a", ""];
+    for query in ["", "λ文", "é", "ERROR", "longer than any line"] {
+        for literal in [false, true] {
+            let source = if literal {
+                include_str!("../examples/log-error.tes")
+                    .replace("ERROR", query)
+                    .replace("≠ None()", "= None()")
+            } else {
+                include_str!("../examples/log-exclude.tes").to_owned()
+            };
+            std::fs::write(&file, source).unwrap();
+            let project = Project::load(&file).unwrap();
+            let flags = rows.map(|s| !s.contains(query));
+            let kept: Vec<_> = rows
+                .iter()
+                .zip(flags)
+                .filter_map(|(s, keep)| keep.then_some(*s))
+                .collect();
+            for entry in ["flags", "main", "count"] {
+                let linked = project.link_entry(Some(entry), false).unwrap();
+                let plan = linked.scalar_plan().unwrap();
+                assert!(plan.explain().contains("exclude matches"));
+                assert_eq!(
+                    plan.explain().contains("borrowed records"),
+                    entry != "flags"
+                );
+                assert_eq!(
+                    plan.explain().contains("direct marker count"),
+                    entry == "count"
+                );
+                let mut args = if entry == "flags" {
+                    vec![serde_json::json!(rows)]
+                } else {
+                    vec![serde_json::json!(rows.join("💡")), serde_json::json!("💡")]
+                };
+                if !literal {
+                    args.push(serde_json::json!(query));
+                }
+                let raw = serde_json::to_string(&args).unwrap();
+                let expected = plan.reference(&raw, false, &mut bindings).unwrap();
+                assert_eq!(plan.run(&raw, false, &mut bindings).unwrap(), expected);
+                match entry {
+                    "flags" => assert_eq!(expected.0, format!("⟨result: {flags:?}⟩")),
+                    "count" => assert_eq!(expected.0, format!("⟨result: Ok({})⟩", kept.len())),
+                    _ => assert_eq!(expected.0, format!("⟨result: Ok({kept:?})⟩")),
+                }
+                let mut strict = linked.scalar_plan().unwrap();
+                strict.require_verified_optimizations();
+                assert!(!strict.explain().contains("exclude matches"));
+                assert_eq!(strict.run(&raw, false, &mut bindings).unwrap(), expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn runtime_query_is_local_to_each_invocation() {
     let project = Project::load("examples/log-query.tes").unwrap();
     let grants = EffectGrants::default();
@@ -172,12 +234,24 @@ fn single_literal_leaves_spans_and_fallible_branches_alone() {
             "Seq Bool",
             r#"text.find(line, "ERROR") ≠ None() ∨ line[99] = 'x'"#,
         ),
-        ("Seq Bool", r#"text.find(line, "ERROR") = None()"#),
+        (
+            "Seq Bool",
+            r#"text.find(line, "ERROR") = None() ∧ line[99] = 'x'"#,
+        ),
+        (
+            "Seq Bool",
+            r#"text.find(line, "ERROR") = None() ∨ text.find(line, "X") ≠ None()"#,
+        ),
+        (
+            "Seq Bool",
+            r#"text.find(line, "ERROR") ≠ None() ∨ text.find(line, "X") = None()"#,
+        ),
     ] {
         std::fs::write(&file,format!("use std.text as text\nuse std.bytes (Span)\nmain(lines) : Seq String → {kind} ← map(line ↦ {expr}, lines)\n")).unwrap();
         let linked = Project::load(&file).unwrap().link().unwrap();
         let plan = linked.scalar_plan().unwrap();
         assert!(!plan.explain().contains("prepared literal search"));
+        assert!(!plan.explain().contains("shared literal search"));
         for raw in [r#"[["λERROR"]]"#, r#"[["λERROR","miss"]]"#] {
             let expected = plan.reference(raw, false, &mut bindings);
             assert_eq!(

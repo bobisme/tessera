@@ -19,7 +19,13 @@ fn search(query: &str) -> impl FnMut(&str) -> bool + '_ {
 }
 
 fn main() {
-    let project = Project::load("examples/log-query.tes").unwrap();
+    let exclude = std::env::args().any(|arg| arg == "--exclude");
+    let project = Project::load(if exclude {
+        "examples/log-exclude.tes"
+    } else {
+        "examples/log-query.tes"
+    })
+    .unwrap();
     let grants = EffectGrants::default();
     println!("entry\tcase\tpath\tcalls\tbytes\tmedian_ns");
     for entry in ["flags", "main", "count"] {
@@ -39,8 +45,16 @@ fn main() {
             ("tiny", "WARN".to_owned()),
             ("rare", "ERROR".to_owned()),
             ("unicode", "λ文".to_owned()),
-            ("long", format!("{}b", "a".repeat(255))),
-            ("oversize", "x".repeat(8192)),
+            if exclude {
+                ("common", "INFO".to_owned())
+            } else {
+                ("long", format!("{}b", "a".repeat(255)))
+            },
+            if exclude {
+                ("absent", "DEBUG".to_owned())
+            } else {
+                ("oversize", "x".repeat(8192))
+            },
         ] {
             let lines: Vec<_> = match case {
                 "tiny" | "oversize" => vec!["ok".to_owned(), "WARN".into()],
@@ -72,14 +86,14 @@ fn main() {
                     if entry == "flags" {
                         let (rows, q): (Vec<String>, String) = serde_json::from_str(raw).unwrap();
                         let mut contains = search(&q);
-                        let flags: Vec<_> = rows.iter().map(|s| contains(s)).collect();
+                        let flags: Vec<_> = rows.iter().map(|s| contains(s) != exclude).collect();
                         return format!("⟨result: {flags:?}⟩");
                     }
                     let (log, sep, q): (String, String, String) =
                         serde_json::from_str(raw).unwrap();
                     assert!(!sep.is_empty());
                     let mut contains = search(&q);
-                    let hits = log.split(&sep).filter(|s| contains(s));
+                    let hits = log.split(&sep).filter(|s| contains(s) != exclude);
                     return if entry == "count" {
                         format!("⟨result: Ok({})⟩", hits.count())
                     } else {

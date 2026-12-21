@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-2on","command_id":"ingest-exclusion","extract_text":true,"content":{"kind":"stdin","name":"medians.tsv"},"schema_version":"inv.ingest.v1","source":{"title":"Exclusion paired medians"}}
