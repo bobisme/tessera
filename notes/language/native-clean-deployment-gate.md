@@ -2,12 +2,13 @@
 
 `tests/native_distribution_deploy.rs` exercises the actual scalar
 `tessera build --backend cranelift` and `--backend llvm` paths against a
-prebuilt v1 runtime package and `native-launcher-v1`. The separate
+prebuilt v1 runtime package with `native-launcher-v1` and the opt-in
+`native-provider-v1` stdio launcher. The separate
 [four-way conformance gate](../../tests/fixtures/native_conformance.md)
 compares admitted program behavior against the interpreter and Rust.
 The deployment fixtures cover scalar/helper, scalar snapshots, UTF-8,
-filtered vector outputs and reduction, and ranked transpose/matrix
-multiplication, not effects or arbitrary programs.
+filtered vector outputs and reduction, ranked transpose/matrix
+multiplication, flat sequences, and ordered stdout and stderr.
 
 On Linux x86-64 GNU with GCC, clang-23, `nm` (distribution assembly only), `readelf`, `strace`,
 bubblewrap and unprivileged user/network namespaces:
@@ -75,6 +76,13 @@ launcher requirement and corrupted launcher objects are rejected before
 publishing an executable. The system library
 comparison covers direct dependencies, not a recursive closure.
 
+For each emitter the gate also traces application compilation with
+`--native-effects` and checks the verified launcher and `host_effects`
+inventory. The resulting executable runs in the separate namespace. The
+interpreter comparison checks explicit grants, committed output, and the
+first checked diagnostic. Missing `ordered-stdio` and corrupted or absent
+provider components fail before publishing an executable.
+
 In the recorded local run both ordinary and snapshot artifacts on both
 backends reported the loader
 `/lib64/ld-linux-x86-64.so.2` and direct dependencies `ld-linux-x86-64.so.2`,
@@ -96,9 +104,10 @@ Capture-off needs no writable capture mount. These observed direct ELF
 dependencies do not prove a recursive library
 closure or compatibility with other libc versions.
 
-The gate targets Linux x86-64 glibc only. The tested distribution selects the
-`native-launcher-v1` and `cpu-core-v1`; the launcher advertises `text` and
-`snapshot` for the approved UTF-8 and scalar snapshot adapters. Snapshots
+The gate targets Linux x86-64 glibc only. Builds select `cpu-core-v1` and
+`native-launcher-v1`, or `native-provider-v1` when ordered stdio is requested.
+The distribution advertises `text`, `snapshot`, `flat-collections`, and
+`ordered-stdio` for those profiles. Snapshots
 are opt-in and require an instrumented artifact and a new writable capture
 path. Source-level inspection still requires the Tessera CLI. Optional storage,
 other runtime adapters and other platforms are not qualified. Rust CPU remains the default/reference

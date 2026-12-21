@@ -15,6 +15,9 @@ icu_casemap = "=2.4.0"
 icu_locale_core = "=2.4.0"
 writeable = "=0.6.4"
 
+[features]
+ordered-provider = []
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tessera_launcher_test_allocations)'] }
 

@@ -369,10 +369,14 @@ impl Plan {
             .and_then(|source| source.entry_name.as_deref())
             .unwrap_or("entry");
         // Reserve the entry before any private runtime declarations.
-        let reserved_entry = (with_text || with_sequence || snapshots || !self.closures.is_empty())
-            .then(|| module.declare(name, Signature::default()))
-            .transpose()
-            .map_err(invalid_ssa)?;
+        let reserved_entry = (with_text
+            || with_sequence
+            || snapshots
+            || host.is_some()
+            || !self.closures.is_empty())
+        .then(|| module.declare(name, Signature::default()))
+        .transpose()
+        .map_err(invalid_ssa)?;
         let mut contracts = Contracts::new();
         let mut effects = std::collections::BTreeSet::new();
         let mut can_fail = false;

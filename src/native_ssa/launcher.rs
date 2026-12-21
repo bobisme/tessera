@@ -8,16 +8,23 @@ use std::fmt::Write;
 pub(crate) mod array_wire;
 pub(crate) mod explain;
 pub(crate) mod flat;
+#[path = "../../runtime/native_cpu/provider_wire.rs"]
+pub(crate) mod provider_wire;
 #[path = "../../runtime/native_cpu/launcher_reuse.rs"]
 mod reuse;
 #[path = "../../runtime/native_cpu/launcher_wire.rs"]
 mod wire;
 
-enum ScalarProfile {
+enum ScalarProfile<'a> {
     Primitive,
     Snapshot,
     Text {
         memory_refusal: Option<ExecutionFailure>,
+    },
+    Provider {
+        payload: &'a [u8],
+        inputs: usize,
+        result: Type,
     },
 }
 
@@ -27,6 +34,7 @@ pub(crate) struct Launcher {
     text: bool,
     snapshots: bool,
     flat: bool,
+    provider: Option<u8>,
     bytes: Vec<u8>,
 }
 
@@ -99,41 +107,86 @@ impl Launcher {
         )
     }
 
+    pub(crate) fn provider(
+        module: Verified<'_>,
+        entry: FunctionId,
+        linked: &Linked,
+        admission: ExecutionFailure,
+        slots: usize,
+        payload: &[u8],
+        inputs: usize,
+        result: Type,
+    ) -> Result<Self, ExecutionFailure> {
+        Self::scalar(
+            module,
+            entry,
+            linked,
+            admission,
+            slots,
+            ScalarProfile::Provider {
+                payload,
+                inputs,
+                result,
+            },
+        )
+    }
+
     fn scalar(
         module: Verified<'_>,
         entry: FunctionId,
         linked: &Linked,
         admission: ExecutionFailure,
         slots: usize,
-        profile: ScalarProfile,
+        profile: ScalarProfile<'_>,
     ) -> Result<Self, ExecutionFailure> {
         let text = matches!(profile, ScalarProfile::Text { .. });
         let snapshots = matches!(profile, ScalarProfile::Snapshot);
+        let channels = if let ScalarProfile::Provider { payload, .. } = profile {
+            let provider =
+                provider_wire::Provider::decode(payload, slots, module.failure_sites.len())
+                    .ok_or_else(|| unsupported("invalid standalone provider metadata"))?;
+            Some(
+                provider
+                    .sites
+                    .iter()
+                    .flatten()
+                    .fold(0, |mask, site| mask | site.channel),
+            )
+        } else {
+            None
+        };
+        let provider = channels.is_some();
         let function = module
             .functions
             .get(entry.0)
             .ok_or_else(|| unsupported("missing entry"))?;
-        let [result] = function.signature.results.as_slice() else {
-            return Err(unsupported("the launcher requires one scalar result"));
+        let (params, result) = if let ScalarProfile::Provider { inputs, result, .. } = profile {
+            (&function.signature.params[..inputs], result)
+        } else {
+            let [result] = function.signature.results.as_slice() else {
+                return Err(unsupported("the launcher requires one scalar result"));
+            };
+            (function.signature.params.as_slice(), *result)
         };
         let mut bytes = match profile {
             ScalarProfile::Primitive => wire::MAGIC,
             ScalarProfile::Text { .. } => wire::TEXT_MAGIC,
             ScalarProfile::Snapshot => wire::SNAPSHOT_MAGIC,
+            ScalarProfile::Provider { .. } => wire::PROVIDER_MAGIC,
         }
         .to_vec();
-        append_count(&mut bytes, function.signature.params.len())?;
+        append_count(&mut bytes, params.len())?;
         append_count(&mut bytes, slots)?;
         append_count(&mut bytes, module.failure_sites.len())?;
         let encode = |ty| {
-            if text && ty == Type::TEXT {
+            if (text || provider) && ty == Type::TEXT {
                 Ok(wire::Kind::String)
             } else {
                 tag(ty)
             }
         };
-        bytes.push(encode(*result)? as u8);
-        for &param in &function.signature.params {
+        bytes.push(encode(result)? as u8);
+        for &param in params {
             bytes.push(encode(param)? as u8);
         }
         append_text(&mut bytes, &admission.message)?;
@@ -142,7 +195,7 @@ impl Launcher {
             None => String::new(),
         };
         append_text(&mut bytes, &declaration)?;
-        if let ScalarProfile::Text { memory_refusal } = profile {
+        if let ScalarProfile::Text { memory_refusal } = &profile {
             if let Some(failure) = memory_refusal {
                 append_text(&mut bytes, &failure.to_string())?;
                 append_text(&mut bytes, &json(failure)?)?;
@@ -169,10 +222,16 @@ impl Launcher {
                 .collect();
             append_text(&mut bytes, &json(locations)?)?;
         }
-        let admitted = match (text, snapshots) {
-            (true, _) => text::admitted(module),
-            (_, true) => snapshot::admitted(module),
-            _ => Vec::new(),
+        let admitted = if let ScalarProfile::Provider { payload, .. } = profile {
+            append_count(&mut bytes, payload.len())?;
+            bytes.extend_from_slice(payload);
+            crate::composite::scalars::admitted_provider_imports(module)
+        } else if text {
+            text::admitted(module)
+        } else if snapshots {
+            snapshot::admitted(module)
+        } else {
+            Vec::new()
         };
         for function in &module.functions {
             let Some(body) = &function.body else {
@@ -183,8 +242,8 @@ impl Launcher {
                     "the launcher does not admit this external call",
                 ));
             };
-            if (!text && !snapshots && !function.signature.effects.is_empty())
-                || (snapshots
+            if (!text && !snapshots && !provider && !function.signature.effects.is_empty())
+                || ((snapshots || provider)
                     && function
                         .signature
                         .effects
@@ -194,7 +253,9 @@ impl Launcher {
                     .value_types
                     .iter()
                     .chain(&function.signature.results)
-                    .any(|&ty| matches!(ty, Type::Buffer(_)) && (!text || ty != Type::TEXT))
+                    .any(|&ty| {
+                        matches!(ty, Type::Buffer(_)) && (!(text || provider) || ty != Type::TEXT)
+                    })
             {
                 return Err(unsupported(
                     "the scalar launcher does not admit buffer or effectful functions",
@@ -212,14 +273,29 @@ impl Launcher {
             }
         }
         for index in 0..module.failure_sites.len() {
-            let failure = module.static_failure(SiteId(index)).ok_or_else(|| {
-                unsupported(
-                    "the scalar launcher requires a static diagnostic at every failure site",
-                )
-            })?;
+            let failure = module
+                .static_failure(SiteId(index))
+                .or_else(|| {
+                    provider
+                        .then(|| {
+                            module.failure_with_message(
+                                SiteId(index),
+                                "missing native provider diagnostic",
+                            )
+                        })
+                        .flatten()
+                })
+                .ok_or_else(|| {
+                    unsupported(
+                        "the scalar launcher requires a static diagnostic at every failure site",
+                    )
+                })?;
             let failure = linked.execution_failure(failure);
             append_text(&mut bytes, &failure.to_string())?;
             append_text(&mut bytes, &json(failure)?)?;
+        }
+        if bytes.len() > wire::MAX_METADATA_BYTES {
+            return Err(unsupported("launcher metadata exceeds its size limit"));
         }
         Ok(Self {
             entry,
@@ -228,6 +304,7 @@ impl Launcher {
             text,
             snapshots,
             flat: false,
+            provider: channels,
         })
     }
 
@@ -242,6 +319,7 @@ impl Launcher {
             text: false,
             snapshots: false,
             flat: false,
+            provider: None,
         })
     }
 
@@ -255,6 +333,21 @@ impl Launcher {
 
     pub(crate) fn uses_flat(&self) -> bool {
         self.flat
+    }
+
+    pub(crate) fn uses_provider(&self) -> bool {
+        self.provider.is_some()
+    }
+
+    pub(crate) fn host_effects(&self) -> Vec<&'static str> {
+        let mask = self.provider.unwrap_or_default();
+        [
+            (provider_wire::STDOUT, "io.stdout"),
+            (provider_wire::STDERR, "io.stderr"),
+        ]
+        .into_iter()
+        .filter_map(|(flag, name)| (mask & flag != 0).then_some(name))
+        .collect()
     }
 
     /// Assemble this source into a metadata `.o` (e.g. `cc -c metadata.s`).

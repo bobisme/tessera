@@ -50,6 +50,8 @@ pub struct LinkReport {
     pub target: String,
     pub cpu_policy: CpuPolicy,
     pub runtime_components: BTreeSet<String>,
+    /// Host capabilities selected by a verified launcher profile.
+    pub host_effects: Vec<&'static str>,
     pub elf_interpreter: Option<String>,
     /// Direct DT_NEEDED entries; transitive dependencies are not inspected.
     pub system_libraries: BTreeSet<String>,
@@ -265,6 +267,7 @@ fn inspect(path: &Path, request: &LinkRequest<'_>) -> Result<LinkReport, String>
         target: request.target.into(),
         cpu_policy: request.cpu_policy,
         runtime_components: request.runtime_requirement.components.clone(),
+        host_effects: Vec::new(),
         elf_interpreter: interpreter,
         system_libraries: libraries,
     })

@@ -20,6 +20,8 @@ use std::{
 
 const CORE: &str = "cpu-core-v1";
 pub const LAUNCHER_COMPONENT: &str = "native-launcher-v1";
+pub const PROVIDER_COMPONENT: &str = "native-provider-v1";
+pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
@@ -112,15 +114,22 @@ pub fn build_snapshots(
     build_entry(linked, options, Mode::Snapshot)
 }
 
+/// Build an explicitly authorized ordered stdio entry.
+pub fn build_effects(
+    linked: &Linked,
+    options: &Options<'_>,
+) -> Result<(LinkReport, Timings), ExecutionFailure> {
+    build_entry(linked, options, Mode::Provider)
+}
+
 #[derive(PartialEq, Eq)]
 enum Mode {
     Scalar,
     Ordered,
     Fused,
     Snapshot,
+    Provider,
 }
-
-pub const FLAT_COLLECTION_FEATURE: &str = crate::native_ssa::launcher::flat::FEATURE;
 
 fn build_entry(
     linked: &Linked,
@@ -155,7 +164,17 @@ fn build_entry(
                 backend.unavailable("the packaged runtime does not advertise flat collections")
             );
         }
-        requirement.components = BTreeSet::from([LAUNCHER_COMPONENT.into()]);
+        let launcher_component = if launcher.uses_provider() {
+            if !requirement.identity.features.contains("ordered-stdio") {
+                return Err(
+                    backend.unavailable("the packaged runtime does not advertise ordered stdio")
+                );
+            }
+            PROVIDER_COMPONENT
+        } else {
+            LAUNCHER_COMPONENT
+        };
+        requirement.components = BTreeSet::from([launcher_component.into()]);
         let mut launcher_objects =
             runtime_package::verified_components(options.runtime_directory, &requirement)
                 .map_err(|e| stage("runtime", &e))?;
@@ -194,7 +213,9 @@ fn build_entry(
             )
         };
         let kernel = scratch.join("kernel.o");
-        let admitted = if launcher.uses_snapshots() {
+        let admitted = if launcher.uses_provider() {
+            crate::composite::scalars::admitted_provider_imports(module)
+        } else if launcher.uses_snapshots() {
             crate::native_ssa::snapshot::admitted(module)
         } else if launcher.uses_flat() {
             crate::native_ssa::launcher::flat::admitted(module)
@@ -251,7 +272,7 @@ fn build_entry(
         timings.metadata_assemble = start.elapsed();
 
         let start = Instant::now();
-        let report = native_link::link(&LinkRequest {
+        let mut report = native_link::link(&LinkRequest {
             target: TARGET,
             cpu_policy: CpuPolicy::X86_64Baseline,
             emitter_object: &kernel,
@@ -262,6 +283,7 @@ fn build_entry(
             cc,
         })
         .map_err(|e| scratch_error("link", &e))?;
+        report.host_effects = launcher.host_effects();
         timings.link_publish = start.elapsed();
         Ok((report, timings))
     };
@@ -271,6 +293,16 @@ fn build_entry(
         }
         Mode::Snapshot => {
             linked.with_snapshot_launcher(|module, launcher| emit(module, launcher, &[]))?
+        }
+        Mode::Provider => {
+            let ordered = linked.ordered_plan()?.ok_or_else(|| {
+                ExecutionFailure::unsupported_target(
+                    "entry",
+                    "native-ssa",
+                    "--native-effects requires an ordered host entry",
+                )
+            })?;
+            ordered.with_standalone_provider(|module, launcher| emit(module, launcher, &[]))?
         }
         Mode::Ordered | Mode::Fused => {
             linked.with_native_launcher(mode == Mode::Fused, options.dump_ssa.is_some(), emit)?

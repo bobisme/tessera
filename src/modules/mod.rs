@@ -67,6 +67,7 @@ mod network_state;
 mod provider;
 pub use bounded_read::{DEFAULT_READ_LIMIT, ReadOutput, ReadRequest};
 pub use directory_provider::{DirectoryProvider, ReplaceError, ReplaceStage};
+pub(crate) use provider::stdio;
 mod file_write;
 pub use file_write::{WriteAllError, write_all};
 pub use network::{

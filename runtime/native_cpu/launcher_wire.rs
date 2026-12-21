@@ -4,6 +4,7 @@
 pub const MAGIC: &[u8; 8] = b"TSLAUN01";
 pub const TEXT_MAGIC: &[u8; 8] = b"TSLAUNT1";
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"TSLAUNS1";
+pub const PROVIDER_MAGIC: &[u8; 8] = b"TSLAUNE1";
 pub const MAX_METADATA_BYTES: usize = 4 * 1024 * 1024;
 
 #[repr(u8)]
@@ -48,6 +49,7 @@ pub struct Metadata<'a> {
     pub declaration: &'a str,
     pub memory_refusal: Option<(&'a str, &'a str)>,
     pub snapshot_map: Option<&'a str>,
+    pub provider: Option<&'a [u8]>,
     site_count: usize,
     sites: &'a [u8],
 }
@@ -57,13 +59,16 @@ impl<'a> Metadata<'a> {
         if bytes.len() > MAX_METADATA_BYTES {
             return None;
         }
-        let (text, snapshots, payload) = if let Some(payload) = bytes.strip_prefix(TEXT_MAGIC) {
-            (true, false, payload)
-        } else if let Some(payload) = bytes.strip_prefix(SNAPSHOT_MAGIC) {
-            (false, true, payload)
-        } else {
-            (false, false, bytes.strip_prefix(MAGIC)?)
-        };
+        let (text, snapshots, provider, payload) =
+            if let Some(payload) = bytes.strip_prefix(TEXT_MAGIC) {
+                (true, false, false, payload)
+            } else if let Some(payload) = bytes.strip_prefix(SNAPSHOT_MAGIC) {
+                (false, true, false, payload)
+            } else if let Some(payload) = bytes.strip_prefix(PROVIDER_MAGIC) {
+                (false, false, true, payload)
+            } else {
+                (false, false, false, bytes.strip_prefix(MAGIC)?)
+            };
         let mut cursor = Cursor(payload);
         let param_count = cursor.number()?;
         let slots = cursor.number()?;
@@ -74,7 +79,7 @@ impl<'a> Metadata<'a> {
             return None;
         }
         let has_text = matches!(result, Kind::String) || params.contains(&(Kind::String as u8));
-        if has_text != text {
+        if !provider && has_text != text {
             return None;
         }
         let message_prefix = cursor.text()?;
@@ -92,6 +97,12 @@ impl<'a> Metadata<'a> {
         };
         let snapshot_map = if snapshots {
             Some(cursor.text()?)
+        } else {
+            None
+        };
+        let provider = if provider {
+            let len = cursor.number()?;
+            Some(cursor.take(len)?)
         } else {
             None
         };
@@ -114,6 +125,7 @@ impl<'a> Metadata<'a> {
             declaration,
             memory_refusal,
             snapshot_map,
+            provider,
             site_count,
             sites,
         })
@@ -129,6 +141,10 @@ impl<'a> Metadata<'a> {
             cursor.text()?;
         }
         Some((cursor.text()?, cursor.text()?))
+    }
+
+    pub fn site_count(&self) -> usize {
+        self.site_count
     }
 }
 

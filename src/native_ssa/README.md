@@ -169,23 +169,20 @@ A refused charge stops execution before the step or pull and retains the
 step's declaration and call spans. This meters provider source steps;
 it does not expose an `ExecutionLimits` work/memory configuration.
 
-The standalone LLVM/Cranelift launcher still rejects ordered host effects.
-It has no versioned contract for passing a production provider context to
-the entry. A standalone effect runtime needs all of the following before
-the linker can admit the effect imports:
+The packaged LLVM/Cranelift path admits ordered stdout and stderr with
+`--native-effects`. This selects the verified `native-provider-v1` component;
+the executable still needs explicit `--stdout` and/or `--stderr` bindings.
+Compiler metadata captures production preflight diagnostics and the
+intersection of reachable package ceilings. Typed sites bind the synchronous
+v1 imports to channels, result modes and checked failure sites. The
+standalone launcher shares the production line-write routine, including
+flush and I/O error mapping. Checked failures leave earlier writes committed.
 
-- Launcher arguments and metadata that construct `EffectBindings` with the
-  production provider, explicit operator grants (including the rooted
-  directory), package ceilings, delegated grants and flow policy.
-- A typed site table and invocation ABI that bind each import to its
-  capability, provenance and operands, and marshal owned effect results,
-  dynamic diagnostics and cleanup failures across the launcher boundary.
-- A verified runtime-package component for the bridge/provider and an
-  inventory that reports its capabilities and storage requirements.
-
-Adding the forwarding shims to the current scalar launcher would leave
-these contracts undefined. The existing ordered Rust build remains the
-standalone path for supported effectful programs.
+See the [standalone provider contract](../../runtime/native_cpu/launcher-v1.md#ordered-stdout-and-stderr)
+for the supported signature and runtime profile. File scopes, file streams,
+tasks and other capabilities remain available only through their existing
+paths. The opt-in provider has no rooted directory or handle ownership
+contract and refuses such programs before publishing an executable or dump.
 
 ## Captured environments and bounded calls
 

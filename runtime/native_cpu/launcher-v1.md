@@ -232,7 +232,7 @@ refusal. The allocation-free scalar subset has no later logical allocations. For
 and vectors, `--max-memory`, `--max-work`, and `--require-termination`
 return the same structured admission refusal as stock.
 
-Limits of this implementation:
+Limits of the pure launcher:
 
 - Scalar and array operation support is bounded by their checked native
   lowering. Arrays require one flat result, unrefined homogeneous numeric
@@ -255,6 +255,38 @@ Limits of this implementation:
   ingress allocation behavior, without a separate byte quota.
 - Provider grants, interactive tracing and the CLI's terminal decoration are
   outside the executable profile.
+
+### Ordered stdout and stderr
+
+An explicit native backend can package a supported ordered entry with
+`--native-effects`. The distribution advertises `ordered-stdio` and carries
+the separately verified `native-provider-v1` launcher. Pure builds still
+select `native-launcher-v1`; their wire formats and command options are
+unchanged.
+
+```sh
+target/debug/tessera build "$stage/ordered.tes" --backend llvm \
+  --native-effects --runtime-dir "$stage/runtime" \
+  --runtime-requirement "$stage/requirement.json" \
+  --dependency-inventory -o "$stage/ordered"
+"$stage/ordered" --stdout --stderr < "$stage/input.txt"
+```
+
+The inventory identifies the launcher and required `host_effects`. The
+runtime binds only the explicitly granted streams. It checks missing
+providers before opening input, intersects those grants with the compiled
+package ceilings, and preserves committed writes up to a checked failure.
+Modeled write errors remain `Result` values; a returned `Err` or an
+unmodeled write failure uses the production diagnostic and source spans.
+
+This profile admits `print`, `tryPrint`, `printOrFail`, and `printError`.
+Inputs may be unrefined primitive scalars or `String`; the entry result may
+be one unrefined primitive or `Unit`, optionally in `Result … IOError`.
+It uses the v1 native call frame, a separate `TSLAUNE1` metadata format,
+and typed synchronous helper sites. Application compilation still needs
+only the selected native emitter and system C/ELF tools. File scopes,
+streams, tasks, other host capabilities, fusion, snapshots and execution
+limits are outside the standalone profile and refuse explicitly.
 
 ## Verification
 

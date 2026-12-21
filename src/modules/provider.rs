@@ -1500,13 +1500,21 @@ impl<W: Write> EffectProvider for StreamProvider<W> {
     }
 }
 
+#[path = "../../runtime/native_cpu/stdio_v1.rs"]
+pub(crate) mod stdio;
+
+impl From<stdio::WriteError> for IoError {
+    fn from(error: stdio::WriteError) -> Self {
+        match error {
+            stdio::WriteError::Denied => Self::Denied,
+            stdio::WriteError::BrokenPipe => Self::BrokenPipe,
+            stdio::WriteError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 fn write_line(writer: &mut impl Write, text: &str) -> Result<(), ProviderError> {
-    writeln!(writer, "{text}")
-        .and_then(|()| writer.flush())
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::BrokenPipe => IoError::BrokenPipe.into(),
-            _ => IoError::Unavailable.into(),
-        })
+    stdio::write_line(writer, text).map_err(|error| IoError::from(error).into())
 }
 
 /// Deterministic in-memory files, process inputs and streams. It never

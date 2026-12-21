@@ -110,6 +110,29 @@ timings when generated; a failed build may not produce them. Compare with
 `tessera run` and the Rust backend. For intermediate scalar values, see
 [snapshot capture](../../runtime/native_cpu/launcher-v1.md#inspect-and-verify-a-scalar-artifact).
 
+### Opt in to ordered stdout and stderr
+
+Add `--native-effects` to an explicit Cranelift or LLVM build to select the
+verified `native-provider-v1` launcher. Grant `--stdout` and/or `--stderr`
+when running the resulting executable; the flags do not override package
+ceilings. For example, after staging the runtime above:
+
+```sh
+"$TESSERA" build tests/fixtures/first-failure-order.tes --only bindings \
+  --backend llvm --native-effects --require-first-failure \
+  --runtime-dir "$WORK/runtime" --runtime-requirement "$WORK/requirement.json" \
+  --dependency-inventory -o "$WORK/ordered"
+printf '9223372036854775807\n' | "$WORK/ordered" --stdout --json
+```
+
+This prints `committed`, reports the first overflow with its source and call
+spans, and exits unsuccessfully. The later print does not run. The inventory
+lists the required host effects. The CLI conformance test also runs the
+fixture's `arguments` and `pipeline` entries; its multi-field `fields` result
+is outside the current standalone profile. See the
+[provider profile](../../runtime/native_cpu/launcher-v1.md#ordered-stdout-and-stderr)
+for other admitted operations and explicit refusals.
+
 ## Explicit rollback
 
 Choose a **different output path** for the stock build; do not replace a

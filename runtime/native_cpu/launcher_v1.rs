@@ -7,23 +7,37 @@
 mod array_wire;
 #[path = "launcher_arrays.rs"]
 mod arrays;
+#[cfg(feature = "ordered-provider")]
+#[path = "effects_v1.rs"]
+mod effects;
 #[path = "launcher_flat.rs"]
 mod flat;
 #[path = "launcher_flat_wire.rs"]
 mod flat_wire;
+#[cfg(feature = "ordered-provider")]
+#[path = "launcher_provider.rs"]
+mod provider;
 #[path = "launcher_reuse.rs"]
 mod reuse;
+mod sequence_i64_v1;
 #[path = "launcher_snapshot.rs"]
 mod snapshot;
+mod table_i64_v1;
 #[path = "utf8_v1.rs"]
 mod utf8_v1;
 use utf8_v1 as utf8;
-mod sequence_i64_v1;
-mod table_i64_v1;
 #[path = "unicode_v1.rs"]
 mod unicode;
 #[path = "launcher_wire.rs"]
 mod wire;
+#[cfg(feature = "ordered-provider")]
+use effects::wire as effects_wire;
+#[cfg(feature = "ordered-provider")]
+#[path = "provider_wire.rs"]
+mod provider_wire;
+#[cfg(feature = "ordered-provider")]
+#[path = "stdio_v1.rs"]
+mod stdio;
 
 use std::{
     ffi::{CStr, c_char, c_int},
@@ -170,6 +184,8 @@ struct Options<'a> {
     termination: bool,
     dims: Option<&'a str>,
     snapshot: Option<&'a str>,
+    #[cfg(feature = "ordered-provider")]
+    grants: u8,
 }
 
 impl Options<'_> {
@@ -190,6 +206,19 @@ fn options<'a>(args: &[&'a CStr], options: &mut Options<'a>) -> Result<(), Failu
     let mut args = args.iter().map(|arg| arg.to_str().unwrap());
     while let Some(arg) = args.next() {
         if arg == "--json" && !std::mem::replace(&mut seen_json, true) {
+            continue;
+        }
+        #[cfg(feature = "ordered-provider")]
+        if matches!(arg, "--stdout" | "--stderr") {
+            let flag = if arg == "--stdout" {
+                provider_wire::STDOUT
+            } else {
+                provider_wire::STDERR
+            };
+            if options.grants & flag != 0 {
+                return Err(Failure::diagnostic(format!("duplicate flag {arg}")));
+            }
+            options.grants |= flag;
             continue;
         }
         if arg == "--dims" {
@@ -324,6 +353,17 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         );
     }
     let metadata = Metadata::decode(bytes).ok_or_else(invalid)?;
+    #[cfg(not(feature = "ordered-provider"))]
+    if metadata.provider.is_some() {
+        return Err(invalid().into());
+    }
+    #[cfg(feature = "ordered-provider")]
+    let mut provider = Some(provider::Invocation::prepare(
+        metadata.provider.ok_or_else(invalid)?,
+        metadata.slots,
+        metadata.site_count(),
+        &options,
+    )?);
     let snapshot = options
         .snapshot
         .map(|path| {
@@ -453,12 +493,20 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
             }
         }
     }
+    #[cfg(feature = "ordered-provider")]
+    let context_slot = args.len();
+    #[cfg(feature = "ordered-provider")]
+    let context = provider.as_mut().unwrap().prepare_call(&mut args);
+    #[cfg(feature = "ordered-provider")]
+    {
+        args[context_slot] = (&raw const context) as u64;
+    }
     let input = if args.is_empty() {
         ptr::null()
     } else {
         args.as_ptr()
     };
-    let mut result = [0; 2];
+    let mut result = [0; 3];
     let mut failure = [0; 3];
     let capture = snapshot
         .map(|(path, map)| snapshot::Capture::start(path, map, metadata.slots))
@@ -467,6 +515,10 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
     // The live JSON values back all text loans; results and failures are disjoint.
     let status =
         unsafe { tessera_launcher_entry_v1(input, result.as_mut_ptr(), failure.as_mut_ptr()) };
+    #[cfg(feature = "ordered-provider")]
+    if let Some(provider) = provider.take() {
+        return provider.finish(result, status, failure, &metadata);
+    }
     let snapshot_result = capture
         .map(|capture| {
             let diagnostic = if status == 1 && failure[1..] == [0, 0] {
@@ -485,7 +537,7 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
             let value = if matches!(metadata.result, Kind::String) {
                 // A verified text entry returns an independent owner. Decode
                 // and release it before publishing any bytes to stdout.
-                unsafe { owned_text(result) }
+                unsafe { owned_text([result[0], result[1]]) }
             } else {
                 format_result(metadata.result, result[0])
             }

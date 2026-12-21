@@ -17,19 +17,32 @@ pub(crate) const ROOTS: &[&str] = &[
     "-Wl,-u,nc_seq_i64_get_v1,-u,nc_seq_i64_alloc_v1,-u,nc_seq_i64_copy_v1,-u,nc_seq_i64_release_v1",
     "-Wl,-u,nc_table_i64_build_v1,-u,nc_table_i64_change_v1,-u,nc_table_i64_query_v1,-u,nc_table_i64_pair_v1,-u,nc_table_i64_sorted_v1",
 ];
+pub(crate) const PROVIDER_ROOTS: &[&str] = &["-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1"];
 
 pub(crate) fn cargo() -> std::ffi::OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
 pub(crate) fn archive(source: &Path, target_dir: &Path) -> (Command, PathBuf) {
+    archive_with_provider(source, target_dir, false)
+}
+
+pub(crate) fn archive_with_provider(
+    source: &Path,
+    target_dir: &Path,
+    provider: bool,
+) -> (Command, PathBuf) {
     let mut command = Command::new(cargo());
     command
         .args(CARGO_ARGS)
         .arg("--manifest-path")
         .arg(source.join("Cargo.toml"))
         .arg("--target-dir")
-        .arg(target_dir)
+        .arg(target_dir);
+    if provider {
+        command.args(["--features", "ordered-provider"]);
+    }
+    command
         .arg("--")
         .args(FLAGS)
         // A distribution build must not borrow an enclosing invocation's

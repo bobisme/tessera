@@ -157,6 +157,7 @@ impl Launcher {
             text: false,
             snapshots: false,
             flat: true,
+            provider: None,
             bytes,
         })
     }

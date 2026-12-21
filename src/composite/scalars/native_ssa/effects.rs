@@ -8,6 +8,7 @@ use crate::modules::{EffectBindings, OrderedPlan};
 use crate::native_ssa::{Effect, Verified, storage::StorageVerified};
 
 mod runtime;
+mod standalone;
 #[path = "../../../../runtime/native_cpu/effects_wire.rs"]
 mod wire;
 
@@ -318,8 +319,10 @@ impl OrderedPlan<'_> {
     }
 }
 
-#[allow(dead_code)] // The private consumer links these symbols; standalone packaging is separate.
-pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
+fn admitted_helpers(
+    module: Verified<'_>,
+    include: impl Fn(&str) -> bool,
+) -> Vec<(&'static str, &'static Signature)> {
     static SPECS: std::sync::LazyLock<[(&str, Signature); 4]> = std::sync::LazyLock::new(|| {
         [
             Helper::Text,
@@ -331,11 +334,23 @@ pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Sign
     });
     let mut admitted = crate::native_ssa::text::admitted(module);
     admitted.extend(SPECS.iter().filter_map(|(name, signature)| {
-        module
-            .functions
-            .iter()
-            .any(|f| f.body.is_none() && f.name == *name && f.signature == *signature)
-            .then_some((*name, signature))
+        (include(name)
+            && module
+                .functions
+                .iter()
+                .any(|f| f.body.is_none() && f.name == *name && f.signature == *signature))
+        .then_some((*name, signature))
     }));
     admitted
+}
+
+#[cfg(test)]
+pub(crate) fn admitted(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
+    admitted_helpers(module, |_| true)
+}
+
+pub(crate) fn admitted_stdio(module: Verified<'_>) -> Vec<(&'static str, &'static Signature)> {
+    admitted_helpers(module, |name| {
+        matches!(name, "nc_effect_text_v1" | "nc_effect_control_v1")
+    })
 }

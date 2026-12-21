@@ -146,16 +146,28 @@ fn build(root: &Path, backend: &str, input: &str, output: &str) -> Output {
 }
 
 fn traced_build(root: &Path, backend: &str, fixture: &str, snapshots: bool) -> Output {
+    let (suffix, flags) = if snapshots {
+        ("-snapshot", &["--native-snapshots"][..])
+    } else {
+        ("", &[][..])
+    };
+    traced_profile(root, backend, fixture, suffix, flags)
+}
+
+fn traced_profile(
+    root: &Path,
+    backend: &str,
+    fixture: &str,
+    suffix: &str,
+    flags: &[&str],
+) -> Output {
     let mut sandbox = build_sandbox(root);
     sandbox.args([
         "/compiler/tessera",
         "build",
         &format!("/inputs/{fixture}.tes"),
         "-o",
-        &format!(
-            "/output/{backend}-{fixture}{}",
-            if snapshots { "-snapshot" } else { "" }
-        ),
+        &format!("/output/{backend}-{fixture}{suffix}"),
         "--backend",
         backend,
         "--runtime-dir",
@@ -164,13 +176,10 @@ fn traced_build(root: &Path, backend: &str, fixture: &str, snapshots: bool) -> O
         "/config/requirement.json",
         "--dependency-inventory",
     ]);
-    if snapshots {
-        sandbox.arg("--native-snapshots");
-    }
-    let trace_path = root.join("output").join(format!(
-        "{backend}-{fixture}{}.execve",
-        if snapshots { "-snapshot" } else { "" }
-    ));
+    sandbox.args(flags);
+    let trace_path = root
+        .join("output")
+        .join(format!("{backend}-{fixture}{suffix}.execve"));
     let mut trace = Command::new("/usr/bin/strace");
     trace
         .args(["-f", "-qq", "-e", "trace=execve", "-o"])
@@ -212,21 +221,27 @@ fn traced_build(root: &Path, backend: &str, fixture: &str, snapshots: bool) -> O
             );
         }
     }
-    println!(
-        "{backend}/{fixture}{} build execve paths: {programs:?}",
-        if snapshots { "-snapshot" } else { "" }
-    );
+    println!("{backend}/{fixture}{suffix} build execve paths: {programs:?}");
     result
 }
 
 fn inventory(binary: &Path, backend: &str, report: &Value) -> clean_cpu::Elf {
+    inventory_with_launcher(binary, backend, report, "native-launcher-v1")
+}
+
+fn inventory_with_launcher(
+    binary: &Path,
+    backend: &str,
+    report: &Value,
+    launcher: &str,
+) -> clean_cpu::Elf {
     assert_eq!(report["version"], 1);
     assert_eq!(report["target"], "cpu");
     assert_eq!(report["os"], "linux");
     assert_eq!(report["arch"], "x86_64");
     assert_eq!(report["target_cpu"], "x86-64-baseline");
     assert_eq!(report["backend"], backend);
-    assert_eq!(report["launcher"], "native-launcher-v1");
+    assert_eq!(report["launcher"], launcher);
     assert_eq!(report["runtime_components"], json!(["cpu-core-v1"]));
     assert_eq!(report["external_services"], json!([]));
     assert_eq!(report["storage"], json!([]));
@@ -356,15 +371,19 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     )
     .unwrap();
     fs::write(
+        root.join("inputs/unsupported.tes"),
+        "f(n) : Int → Int ← toByte(n)\n",
+    )
+    .unwrap();
+    fs::write(
         root.join("inputs/flat.tes"),
         "main(xs, i) : Seq Int × Int → Seq Int ← if xs[i] > 0 then map(x ↦ x + 1, xs) else xs\n",
     )
     .unwrap();
     fs::write(
-        root.join("inputs/unsupported.tes"),
-        "f(n) : Int → Int ← toByte(n)\n",
-    )
-    .unwrap();
+        root.join("inputs/provider.tes"),
+        "use std.io (printOrFail as print, printError)\nmain(n) : Int → Int ←\n  _ ← print(\"before\")\n  r ← match printError(\"diagnostic\")\n    Ok(_) → quotient(4, n)\n    Err(_) → -1\n  _ ← print(\"after\")\n  r\n",
+    ).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
     let requirement = distribution::build(&root.join("runtime"), &source, "cc").unwrap();
     let identity: Value = serde_json::from_str(&requirement).unwrap();
@@ -745,6 +764,39 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
             }
         }
 
+        let result = traced_profile(root, backend, "provider", "", &["--native-effects"]);
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["host_effects"], json!(["io.stdout", "io.stderr"]));
+        let executable = root.join("output").join(format!("{backend}-provider"));
+        let elf = inventory_with_launcher(&executable, backend, &report, "native-provider-v1");
+        for (input, grants, stdout) in [
+            (
+                "2",
+                &["--stdout", "--stderr"][..],
+                "before\nafter\n⟨result: 2⟩\n",
+            ),
+            ("0", &["--stdout", "--stderr"][..], "before\n"),
+            ("malformed", &["--stdout"][..], ""),
+        ] {
+            let expected = run(
+                build_sandbox(root)
+                    .args(["/compiler/tessera", "run", "/inputs/provider.tes", "--json"])
+                    .args(grants),
+                input.as_bytes(),
+            );
+            let actual = run(
+                execution_sandbox(&executable, &elf)
+                    .arg("--json")
+                    .args(grants),
+                input.as_bytes(),
+            );
+            assert_eq!(actual.stdout, stdout.as_bytes(), "{backend}: {actual:?}");
+            assert_eq!(
+                (actual.status, actual.stdout, actual.stderr),
+                (expected.status, expected.stdout, expected.stderr)
+            );
+        }
+
         let rejected = build(
             root,
             backend,
@@ -764,6 +816,51 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     }
     let requirement_path = root.join("requirement.json");
     let original = fs::read(&requirement_path).unwrap();
+    let mut no_provider: Value = serde_json::from_slice(&original).unwrap();
+    no_provider["identity"]["features"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|feature| feature != "ordered-stdio");
+    fs::write(&requirement_path, serde_json::to_vec(&no_provider).unwrap()).unwrap();
+    for backend in ["cranelift", "llvm"] {
+        let binary = format!("{backend}-missing-provider");
+        let result = provider_build(root, backend, &binary);
+        assert!(!result.status.success() && !root.join("output").join(binary).exists());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("does not advertise ordered stdio")
+        );
+    }
+    fs::write(&requirement_path, &original).unwrap();
+    // The identity advertises the provider, but the manifest must also
+    // contain the independently selected and verified provider object.
+    let manifest_path = root.join("runtime/runtime-manifest.json");
+    let original_manifest = fs::read(&manifest_path).unwrap();
+    let mut missing_component: Value = serde_json::from_slice(&original_manifest).unwrap();
+    for field in ["components", "component_requirements"] {
+        assert!(
+            missing_component[field]
+                .as_object_mut()
+                .unwrap()
+                .remove("native-provider-v1")
+                .is_some()
+        );
+    }
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec(&missing_component).unwrap(),
+    )
+    .unwrap();
+    for backend in ["cranelift", "llvm"] {
+        let binary = format!("{backend}-missing-provider-object");
+        let result = provider_build(root, backend, &binary);
+        assert!(!result.status.success() && !root.join("output").join(binary).exists());
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("native-provider-v1") && stderr.contains("is missing"),
+            "{stderr}"
+        );
+    }
+    fs::write(&manifest_path, &original_manifest).unwrap();
     // Model a matching legacy requirement that does not advertise the new
     // capability. This exercises the CLI capability check before linking.
     let mut old_snapshot: Value = serde_json::from_slice(&original).unwrap();
@@ -930,6 +1027,22 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     } else {
         println!("historical package skew not supplied; synthetic capability control only");
     }
+    let provider = root.join("runtime/provider-launcher-v1.o");
+    let original_provider = fs::read(&provider).unwrap();
+    let mut tampered = original_provider.clone();
+    *tampered.last_mut().unwrap() ^= 1;
+    fs::write(&provider, tampered).unwrap();
+    for backend in ["cranelift", "llvm"] {
+        let binary = format!("{backend}-corrupt-provider");
+        let result = provider_build(root, backend, &binary);
+        assert!(!result.status.success() && !root.join("output").join(binary).exists());
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("native-provider-v1") && stderr.contains("corrupted"),
+            "{stderr}"
+        );
+    }
+    fs::write(&provider, original_provider).unwrap();
     let launcher = root.join("runtime/launcher-v1.o");
     let mut corrupt = fs::read(&launcher).unwrap();
     *corrupt.last_mut().unwrap() ^= 1;
@@ -946,4 +1059,25 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                 .exists()
         );
     }
+}
+
+fn provider_build(root: &Path, backend: &str, name: &str) -> Output {
+    run(
+        build_sandbox(root).args([
+            "/compiler/tessera",
+            "build",
+            "/inputs/provider.tes",
+            "-o",
+            &format!("/output/{name}"),
+            "--backend",
+            backend,
+            "--runtime-dir",
+            "/runtime-package",
+            "--runtime-requirement",
+            "/config/requirement.json",
+            "--native-effects",
+            "--json",
+        ]),
+        b"",
+    )
 }

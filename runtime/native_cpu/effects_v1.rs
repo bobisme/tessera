@@ -1,6 +1,6 @@
 //! Private synchronous transport to an invocation's production provider.
 #[path = "effects_wire.rs"]
-mod wire;
+pub(crate) mod wire;
 use wire::{CONTROL, Context, TEXT, TEXT_WORD, TWO_TEXTS};
 
 // The generated call's first word is a live invocation context. All word

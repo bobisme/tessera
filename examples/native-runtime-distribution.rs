@@ -11,9 +11,10 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
-use tessera::native_build::LAUNCHER_COMPONENT as LAUNCHER;
+use tessera::native_build::{LAUNCHER_COMPONENT as LAUNCHER, PROVIDER_COMPONENT as PROVIDER};
 
 const LAUNCHER_FILE: &str = "launcher-v1.o";
+const PROVIDER_FILE: &str = "provider-launcher-v1.o";
 const STRIP_FLAGS: &[&str] = &["--strip-debug"];
 
 fn executable(name: &str) -> Result<PathBuf, String> {
@@ -112,6 +113,11 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         source.with_file_name("launcher_arrays.rs"),
         source.with_file_name("launcher_views.rs"),
         source.with_file_name("launcher_reuse.rs"),
+        source.with_file_name("launcher_provider.rs"),
+        source.with_file_name("provider_wire.rs"),
+        source.with_file_name("effects_v1.rs"),
+        source.with_file_name("effects_wire.rs"),
+        source.with_file_name("stdio_v1.rs"),
         runtime_dir.join("../../src/array_view.rs"),
         runtime_dir.join("../../src/observe/array_paths.rs"),
         runtime_dir.join("../../src/composite/arrays/runtime.rs"),
@@ -141,6 +147,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         .chain(launcher_build::CARGO_ARGS)
         .chain(launcher_build::FLAGS)
         .chain(launcher_build::ROOTS)
+        .chain(launcher_build::PROVIDER_ROOTS)
         .chain(STRIP_FLAGS)
     {
         digest.update(flag.as_bytes());
@@ -155,6 +162,7 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             "text".into(),
             "snapshot".into(),
             tessera::native_build::FLAT_COLLECTION_FEATURE.into(),
+            "ordered-stdio".into(),
         ]),
         abi: "tessera-native-cpu-v1.0".into(),
         toolchain: format!(
@@ -163,7 +171,12 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             digest.finalize()
         ),
     };
-    for name in ["cpu-core-v1.o", LAUNCHER_FILE, "runtime-manifest.json"] {
+    for name in [
+        "cpu-core-v1.o",
+        LAUNCHER_FILE,
+        PROVIDER_FILE,
+        "runtime-manifest.json",
+    ] {
         match fs::symlink_metadata(root.join(name)) {
             Ok(_) => {
                 return Err(format!(
@@ -209,7 +222,21 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             .arg(&launcher_object)
             .arg(&archive),
     )?;
-    checked(Command::new(strip).args(STRIP_FLAGS).arg(&launcher_object))?;
+    checked(Command::new(&strip).args(STRIP_FLAGS).arg(&launcher_object))?;
+    let provider_object = stage.join(PROVIDER_FILE);
+    let (mut command, archive) =
+        launcher_build::archive_with_provider(runtime_dir, &stage.join("launcher-target"), true);
+    checked(&mut command)?;
+    checked(
+        Command::new(&cc)
+            .arg("-r")
+            .args(launcher_build::ROOTS)
+            .args(launcher_build::PROVIDER_ROOTS)
+            .arg("-o")
+            .arg(&provider_object)
+            .arg(&archive),
+    )?;
+    checked(Command::new(strip).args(STRIP_FLAGS).arg(&provider_object))?;
     let system = BTreeSet::from(["x86_64-linux-gnu-sysv".to_string()]);
     package::create(
         stage,
@@ -218,10 +245,12 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             components: BTreeMap::from([
                 ("cpu-core-v1".into(), "cpu-core-v1.o".into()),
                 (LAUNCHER.into(), LAUNCHER_FILE.into()),
+                (PROVIDER.into(), PROVIDER_FILE.into()),
             ]),
             component_requirements: BTreeMap::from([
                 ("cpu-core-v1".into(), system.clone()),
                 (LAUNCHER.into(), system.clone()),
+                (PROVIDER.into(), system.clone()),
             ]),
             component_dependencies: BTreeMap::new(),
         },
@@ -234,7 +263,12 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
         available_system_requirements: system,
     };
     package::verify(stage, &requirement)?;
-    for file in ["cpu-core-v1.o", LAUNCHER_FILE, "runtime-manifest.json"] {
+    for file in [
+        "cpu-core-v1.o",
+        LAUNCHER_FILE,
+        PROVIDER_FILE,
+        "runtime-manifest.json",
+    ] {
         fs::hard_link(stage.join(file), root.join(file))
             .map_err(|e| format!("publish {file}: {e}"))?;
     }

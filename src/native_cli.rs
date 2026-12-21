@@ -10,6 +10,7 @@ pub(super) struct Options {
     pub(super) timings: bool,
     fuse: bool,
     snapshots: bool,
+    effects: bool,
     runtime_dir: Option<String>,
     runtime_requirement: Option<String>,
     dump_ssa: Option<String>,
@@ -36,6 +37,19 @@ impl Options {
         let snapshots = args
             .extract_if(.., |arg| arg == "--native-snapshots")
             .count();
+        let effects = args.extract_if(.., |arg| arg == "--native-effects").count();
+        if effects > 1 {
+            return Err("duplicate --native-effects".into());
+        }
+        if effects != 0 && backend.is_none() {
+            return Err("--native-effects requires --backend cranelift or llvm".into());
+        }
+        if effects != 0 && (fuse != 0 || snapshots != 0) {
+            return Err(
+                "--native-effects cannot be combined with --native-fusion or --native-snapshots"
+                    .into(),
+            );
+        }
         if snapshots > 1 {
             return Err("duplicate --native-snapshots".into());
         }
@@ -67,6 +81,7 @@ impl Options {
             timings: timings == 1,
             fuse: fuse == 1,
             snapshots: snapshots == 1,
+            effects: effects == 1,
         })
     }
 
@@ -100,7 +115,9 @@ impl Options {
             };
             path.canonicalize().ok()
         });
-        let build = if self.snapshots {
+        let build = if self.effects {
+            native_build::build_effects
+        } else if self.snapshots {
             native_build::build_snapshots
         } else if self.fuse {
             native_build::build_fused
@@ -135,7 +152,7 @@ impl Options {
         if !inventory {
             return Ok(format!("Built {destination}"));
         }
-        Ok(serde_json::to_string_pretty(&serde_json::json!({
+        let mut inventory = serde_json::json!({
             "version": 1,
             "artifact": destination,
             "backend": backend.name(),
@@ -145,13 +162,17 @@ impl Options {
             "target_cpu": "x86-64-baseline",
             "profile": "production",
             "runtime_components": report.runtime_components,
-            "launcher": native_build::LAUNCHER_COMPONENT,
+            "launcher": if self.effects { native_build::PROVIDER_COMPONENT } else { native_build::LAUNCHER_COMPONENT },
             "elf_interpreter": report.elf_interpreter,
             "system_libraries": report.system_libraries,
             "external_services": [],
             "storage": [],
-        }))
-        .map_err(|e| format!("dependency inventory: {e}"))?)
+        });
+        if self.effects {
+            inventory["host_effects"] = serde_json::json!(report.host_effects);
+        }
+        Ok(serde_json::to_string_pretty(&inventory)
+            .map_err(|e| format!("dependency inventory: {e}"))?)
     }
 }
 
