@@ -1,4 +1,6 @@
 use super::*;
+#[path = "../../../runtime/native_cpu/build_launcher.rs"]
+mod launcher_build;
 use crate::{
     FailureClass,
     modules::{EffectBindings, EffectGrants, Project, VirtualProvider},
@@ -26,32 +28,16 @@ fn checked(command: &mut Command) {
 }
 
 fn distribution_launcher(root: &Path) -> PathBuf {
-    let archive = root.join("liblauncher.a");
     let object = root.join("launcher-v1.o");
-    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/launcher_v1.rs");
-    checked(
-        Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .args([
-                "--edition=2024",
-                "--crate-type=staticlib",
-                "-C",
-                "panic=abort",
-                "-C",
-                "relocation-model=pic",
-                "-C",
-                "lto=fat",
-                "-O",
-                "-Dwarnings",
-                "--cfg",
-                "tessera_launcher_test_allocations",
-            ])
-            .arg(runtime)
-            .arg("-o")
-            .arg(&archive),
-    );
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu");
+    let (mut command, archive) = launcher_build::archive(&runtime, &root.join("launcher-target"));
+    command.args(["--cfg", "tessera_launcher_test_allocations", "-Dwarnings"]);
+    checked(&mut command);
     checked(
         Command::new("cc")
-            .args(["-r", "-Wl,--gc-sections,-u,main", "-o"])
+            .arg("-r")
+            .args(launcher_build::ROOTS)
+            .arg("-o")
             .arg(&object)
             .arg(&archive),
     );
@@ -363,7 +349,7 @@ fn unsupported_scalar_flags(executable: &Path) {
 }
 
 #[test]
-fn linked_launcher_rejects_vector_array_and_unicode_value_entries_before_generation() {
+fn linked_scalar_launcher_rejects_vector_array_and_effectful_entries() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("main.tes");
     for (source, reason) in [
@@ -372,7 +358,10 @@ fn linked_launcher_rejects_vector_array_and_unicode_value_entries_before_generat
             "main(xs) : Matrix Int 2 0 → Matrix Int 2 0 ← xs\n",
             "array plans",
         ),
-        ("main(x) : String → Int ← length(x)\n", "input type String"),
+        (
+            "use std.io (print)\nmain(text) : String → Result Unit IOError ← print(text)\n",
+            "ordered host effects",
+        ),
     ] {
         fs::write(&entry, source).unwrap();
         let linked = Project::load(&entry).unwrap().link().unwrap();

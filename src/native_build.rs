@@ -121,6 +121,9 @@ fn build_entry(
         let start = Instant::now();
         let mut requirement =
             load_requirement(options.runtime_requirement).map_err(|e| stage("runtime", &e))?;
+        if launcher.uses_text() && !requirement.identity.features.contains("text") {
+            return Err(backend.unavailable("the packaged runtime does not advertise text"));
+        }
         requirement.components = BTreeSet::from([LAUNCHER_COMPONENT.into()]);
         let mut launcher_objects =
             runtime_package::verified_components(options.runtime_directory, &requirement)
@@ -158,10 +161,15 @@ fn build_entry(
             )
         };
         let kernel = scratch.join("kernel.o");
+        let admitted = if launcher.uses_text() {
+            crate::native_ssa::text::admitted(module)
+        } else {
+            Vec::new()
+        };
         let start = Instant::now();
         match clang {
             Some(clang) => {
-                let ir = llvm::emit(module, &[]).map_err(|e| stage("lower LLVM IR", &e))?;
+                let ir = llvm::emit(module, &admitted).map_err(|e| stage("lower LLVM IR", &e))?;
                 let path = scratch.join("kernel.ll");
                 fs::write(&path, ir).map_err(|e| stage("stage LLVM IR", &e))?;
                 clang
@@ -171,7 +179,7 @@ fn build_entry(
             None => {
                 #[cfg(feature = "native-cranelift")]
                 {
-                    let bytes = crate::native_ssa::clif::emit(module, &[])
+                    let bytes = crate::native_ssa::clif::emit(module, &admitted)
                         .map_err(|e| stage("emit object", &e))?;
                     fs::write(&kernel, bytes).map_err(|e| stage("stage object", &e))?;
                 }

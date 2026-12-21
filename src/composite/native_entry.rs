@@ -159,6 +159,39 @@ impl Linked {
         program: &Program,
         consume: impl FnOnce(Verified<'_>, FunctionId, native_ssa::launcher::Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
+        if let Some(plan) = &program.scalars
+            && plan.has_native_text_signature()
+        {
+            let (module, entry, contracts) = plan.lower_native_text(Some(self))?;
+            let verified = module
+                .verify()
+                .map_err(invalid_ssa)?
+                .verify_storage(&contracts)
+                .map_err(|error| {
+                    ExecutionFailure::new(
+                        FailureClass::Diagnostic,
+                        "native SSA storage",
+                        error.to_string(),
+                    )
+                })?;
+            let (admission, slots) = plan.launcher_admission(self)?;
+            let memory_refusal = plan
+                .check_execution_limits(crate::ExecutionLimits {
+                    memory: Some(0),
+                    ..Default::default()
+                })
+                .err()
+                .map(|error| self.execution_failure(error));
+            let launcher = native_ssa::launcher::Launcher::text(
+                verified,
+                entry,
+                self,
+                admission,
+                slots,
+                memory_refusal,
+            )?;
+            return Ok(consume(verified.ssa(), entry, launcher));
+        }
         program.with_native_ssa(Some(self), |module, entry| {
             let plan = program.scalars.as_ref().expect("verified scalar entry");
             let (admission, slots) = plan.launcher_admission(self)?;
@@ -284,8 +317,8 @@ mod tests {
                 "array plans are not supported by native SSA",
             ),
             (
-                "f : String → Int\nf(x) ← length x\n",
-                "native SSA does not support input type String",
+                "f : Seq Int → Int\nf(x) ← length x\n",
+                "native SSA does not support input type Seq Int",
             ),
         ] {
             let program = Program::parse(source).unwrap();

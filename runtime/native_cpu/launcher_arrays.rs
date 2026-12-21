@@ -110,7 +110,7 @@ pub(super) fn run(
         Kind::I64 => evaluate::<i64>(&program, &raw, path, dims),
         Kind::F32 => evaluate::<f32>(&program, &raw, path, dims),
         Kind::F64 => evaluate::<f64>(&program, &raw, path, dims),
-        Kind::Bool => Err(protocol()),
+        Kind::Bool | Kind::String => Err(protocol()),
     }?)
 }
 

@@ -1,0 +1,20 @@
+[package]
+name = "tessera-native-launcher"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "tessera_native_launcher"
+path = "launcher_v1.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+serde_json = { version = "=1.0.157", features = ["raw_value"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tessera_launcher_test_allocations)'] }
+
+[profile.release]
+panic = "abort"
+lto = "fat"

@@ -9,9 +9,17 @@ pub(crate) mod array_wire;
 #[path = "../../runtime/native_cpu/launcher_wire.rs"]
 mod wire;
 
+enum ScalarProfile {
+    Primitive,
+    Text {
+        memory_refusal: Option<ExecutionFailure>,
+    },
+}
+
 pub(crate) struct Launcher {
     entry: FunctionId,
     array_functions: Option<usize>,
+    text: bool,
     bytes: Vec<u8>,
 }
 
@@ -23,6 +31,59 @@ impl Launcher {
         admission: ExecutionFailure,
         slots: usize,
     ) -> Result<Self, ExecutionFailure> {
+        Self::scalar(
+            module,
+            entry,
+            linked,
+            admission,
+            slots,
+            ScalarProfile::Primitive,
+        )
+    }
+
+    pub(crate) fn text(
+        verified: storage::StorageVerified<'_>,
+        entry: FunctionId,
+        linked: &Linked,
+        admission: ExecutionFailure,
+        slots: usize,
+        memory_refusal: Option<ExecutionFailure>,
+    ) -> Result<Self, ExecutionFailure> {
+        let contract = verified.contracts().get(&entry).ok_or_else(|| {
+            unsupported("the text launcher requires a storage contract for its entry")
+        })?;
+        if contract
+            .params
+            .iter()
+            .any(|mode| !matches!(mode, storage::Param::Scalar | storage::Param::Read))
+            || !matches!(
+                contract.results.as_slice(),
+                [storage::ResultMode::Scalar] | [text::OWNED_TEXT]
+            )
+        {
+            return Err(unsupported(
+                "the text launcher requires read loans and independent results",
+            ));
+        }
+        Self::scalar(
+            verified.ssa(),
+            entry,
+            linked,
+            admission,
+            slots,
+            ScalarProfile::Text { memory_refusal },
+        )
+    }
+
+    fn scalar(
+        module: Verified<'_>,
+        entry: FunctionId,
+        linked: &Linked,
+        admission: ExecutionFailure,
+        slots: usize,
+        profile: ScalarProfile,
+    ) -> Result<Self, ExecutionFailure> {
+        let text = matches!(profile, ScalarProfile::Text { .. });
         let function = module
             .functions
             .get(entry.0)
@@ -30,13 +91,20 @@ impl Launcher {
         let [result] = function.signature.results.as_slice() else {
             return Err(unsupported("the launcher requires one scalar result"));
         };
-        let mut bytes = wire::MAGIC.to_vec();
+        let mut bytes = if text { wire::TEXT_MAGIC } else { wire::MAGIC }.to_vec();
         append_count(&mut bytes, function.signature.params.len())?;
         append_count(&mut bytes, slots)?;
         append_count(&mut bytes, module.failure_sites.len())?;
-        bytes.push(tag(*result)? as u8);
+        let encode = |ty| {
+            if text && ty == Type::TEXT {
+                Ok(wire::Kind::String)
+            } else {
+                tag(ty)
+            }
+        };
+        bytes.push(encode(*result)? as u8);
         for &param in &function.signature.params {
-            bytes.push(tag(param)? as u8);
+            bytes.push(encode(param)? as u8);
         }
         append_text(&mut bytes, &admission.message)?;
         let declaration = match admission.declaration {
@@ -44,20 +112,35 @@ impl Launcher {
             None => String::new(),
         };
         append_text(&mut bytes, &declaration)?;
-        // Metadata contains only static diagnostics. Reject any dynamic lane,
-        // buffers or imports instead of guessing at a runtime convention.
+        if let ScalarProfile::Text { memory_refusal } = profile {
+            if let Some(failure) = memory_refusal {
+                append_text(&mut bytes, &failure.to_string())?;
+                append_text(&mut bytes, &json(failure)?)?;
+            } else {
+                append_text(&mut bytes, "")?;
+                append_text(&mut bytes, "")?;
+            }
+        }
+        let admitted = if text {
+            text::admitted(module)
+        } else {
+            Vec::new()
+        };
         for function in &module.functions {
             let Some(body) = &function.body else {
+                if admitted.contains(&(function.name.as_str(), &function.signature)) {
+                    continue;
+                }
                 return Err(unsupported(
-                    "the scalar launcher does not admit external calls",
+                    "the launcher does not admit this external call",
                 ));
             };
-            if !function.signature.effects.is_empty()
+            if (!text && !function.signature.effects.is_empty())
                 || body
                     .value_types
                     .iter()
                     .chain(&function.signature.results)
-                    .any(|ty| matches!(ty, Type::Buffer(_)))
+                    .any(|&ty| matches!(ty, Type::Buffer(_)) && (!text || ty != Type::TEXT))
             {
                 return Err(unsupported(
                     "the scalar launcher does not admit buffer or effectful functions",
@@ -88,6 +171,7 @@ impl Launcher {
             entry,
             bytes,
             array_functions: None,
+            text,
         })
     }
 
@@ -99,7 +183,12 @@ impl Launcher {
             entry: FunctionId(0),
             array_functions: Some(functions),
             bytes,
+            text: false,
         })
+    }
+
+    pub(crate) fn uses_text(&self) -> bool {
+        self.text
     }
 
     /// Assemble this source into a metadata `.o` (e.g. `cc -c metadata.s`).

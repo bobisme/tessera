@@ -4,7 +4,7 @@
 `tessera build --backend cranelift` and `--backend llvm` paths against a
 prebuilt v1 runtime package and `native-launcher-v1`. This is a **preparatory
 release gate**, not full conformance: `bn-3q71` remains open pending
-`bn-1pf5`. The fixtures cover scalar/helper, filtered vector outputs and
+`bn-1pf5`. The fixtures cover scalar/helper, UTF-8, filtered vector outputs and
 reduction, and ranked transpose/matrix multiplication, not effects or
 arbitrary programs.
 
@@ -44,7 +44,10 @@ its own private network namespace. Negative controls omit the loader and
 Scalar, vector-output, vector-reduction and ranked-array successes, including zero-depth matrix
 products, an untaken division trap, division by zero, integer overflow and
 malformed input are compared to the interpreter, including full structured
-error JSON. The unsupported scalar `toByte` operation, ABI-version skew, the old scalar-only
+error JSON. The original `text.tes` fixture runs through both namespaces on
+each emitter; all eight frozen inputs and malformed UTF-8/JSON cases compare
+status, stdout and stderr to stock in plain and JSON modes. The unsupported
+scalar `toByte` operation, ABI-version skew, the old scalar-only
 launcher requirement and corrupted launcher objects are rejected before
 publishing an executable. The system library
 comparison covers direct dependencies, not a recursive closure.
@@ -57,6 +60,7 @@ These are observations for this host and distribution, not a fixed allowlist
 for every supported host.
 
 The gate targets Linux x86-64 glibc only. The tested distribution selects the
-`native-launcher-v1` and `cpu-core-v1`; optional storage, Unicode/runtime adapters
-and other platforms are not qualified. Rust CPU remains the default/reference
+`native-launcher-v1` and `cpu-core-v1`; the launcher advertises `text` for the
+approved UTF-8 adapter. Optional storage, other runtime adapters and other
+platforms are not qualified. Rust CPU remains the default/reference
 implementation. The test has not had independent review.

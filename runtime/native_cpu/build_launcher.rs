@@ -1,0 +1,44 @@
+//! Distribution-time build shared by the package builder and launcher tests.
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+pub(crate) const TARGET: &str = "x86_64-unknown-linux-gnu";
+pub(crate) const CARGO_ARGS: &[&str] =
+    &["rustc", "--release", "--locked", "--target", TARGET, "-j4"];
+pub(crate) const FLAGS: &[&str] = &["-Crelocation-model=pic", "-Ctarget-cpu=x86-64"];
+pub(crate) const ROOTS: &[&str] = &[
+    "-Wl,--gc-sections,-u,main",
+    "-Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1",
+];
+
+pub(crate) fn cargo() -> std::ffi::OsString {
+    env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
+}
+
+pub(crate) fn archive(source: &Path, target_dir: &Path) -> (Command, PathBuf) {
+    let mut command = Command::new(cargo());
+    command
+        .args(CARGO_ARGS)
+        .arg("--manifest-path")
+        .arg(source.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(target_dir)
+        .arg("--")
+        .args(FLAGS)
+        // A distribution build must not borrow an enclosing invocation's
+        // flags or wrappers for its independently identified launcher.
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTFLAGS")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("RUSTC_WORKSPACE_WRAPPER");
+    if let Some(rustc) = env::var_os("RUSTC") {
+        command.env("RUSTC", rustc);
+    }
+    let archive = target_dir
+        .join(TARGET)
+        .join("release/libtessera_native_launcher.a");
+    (command, archive)
+}

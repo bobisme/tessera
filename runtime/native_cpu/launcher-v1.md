@@ -1,6 +1,6 @@
 # Precompiled native CPU launcher
 
-This launcher runs pure primitive scalar and ordered whole-buffer kernels under the private
+This launcher runs pure primitive scalar, UTF-8 and ordered whole-buffer kernels under the private
 `tessera_fn_N` ABI on x86-64 GNU/Linux. Production Rust remains the reference
 for execution behavior.
 
@@ -85,15 +85,18 @@ buffers; fusion stages none. See the
 [fusion contract](../../src/native_ssa/README.md#opt-in-pointwise-fusion) for
 admission and replay behavior.
 
-The distribution builder uses these equivalent launcher build steps
-(from `runtime/native_cpu`):
+The distribution builder uses the locked manifest in `runtime/native_cpu`
+to compile a static launcher archive with the same JSON parser as stock.
+It then partially links the archive, retaining `main` and the approved
+`nc_utf8_*_v1` helpers referenced by generated kernels:
 
 ```sh
-rustc --edition 2024 --crate-type staticlib \
-  --target=x86_64-unknown-linux-gnu \
-  -C panic=abort -C relocation-model=pic -C target-cpu=x86-64 -C lto=fat -O \
-  launcher_v1.rs -o liblauncher-v1.a
-cc -r -Wl,--gc-sections,-u,main -o launcher-v1.o liblauncher-v1.a
+cargo rustc --release --locked -j4 --manifest-path runtime/native_cpu/Cargo.toml \
+  --target x86_64-unknown-linux-gnu --target-dir "$stage/launcher-target" \
+  -- -Crelocation-model=pic -Ctarget-cpu=x86-64
+cc -r -Wl,--gc-sections,-u,main \
+  -Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1 \
+  -o launcher-v1.o "$stage/launcher-target/x86_64-unknown-linux-gnu/release/libtessera_native_launcher.a"
 strip --strip-debug launcher-v1.o
 ```
 
@@ -121,7 +124,11 @@ cc kernel.o metadata.o launcher-v1.o -o application
 
 Use one generated module and exactly one metadata object per executable.
 The unchanged scalar `TSLAUN01` table and tail-jump shim still work with
-this launcher. `TSLAUN02` describes array/vector inputs, the result slot,
+this launcher. `TSLAUNT1` adds a UTF-8 tag and an optional diagnostic for
+unsupported memory contracts. It uses the same tail jump, passing text
+as two words (address and byte length) and a text result as one independent
+owner released before publishing output. Text builds require the verified
+package's `text` feature. `TSLAUN02` describes array/vector inputs, the result slot,
 ordered input, guard and kernel stages, and diagnostics. Its shim consumes
 one function ID before forwarding the remaining words to the unchanged
 private ABI. Neither table uses Rust layout. Link a table only with the
@@ -142,7 +149,9 @@ Invalid status, lane or site values are infrastructure failures.
 ## Execution profile
 
 `application [INPUT|-] [--dims m=2,n=3] [--json]` uses stock UTF-8
-whitespace-separated input from a file or stdin. `--dims` applies to ranked
+whitespace-separated input from a file or stdin, or a JSON argument array
+if any argument is a `String`. JSON escapes (including `\u0000`) and
+Unicode scalar decoding follow the stock interpreter. `--dims` applies to ranked
 arrays only. Scalars check arity before values; arrays parse the entire
 input before shape binding and apply finite-value checks at input admission.
 Results use stock scalar and dense formatting, including `[]` for any empty
@@ -152,8 +161,10 @@ been removed; ranked arrays still observe stock shape/resource limits,
 including limits on nonzero extents of empty shapes.
 
 `--max-memory=N` on scalars charges the stock scalar slot table and argument
-vector in `memory_units`, after parsing and before execution. The
-allocation-free scalar subset has no later logical allocations. For arrays
+vector in `memory_units`, after parsing and before execution. For admitted
+text plans it also charges decoded string payloads by byte length; plans
+with operations outside the stock execution contract retain the stock
+refusal. The allocation-free scalar subset has no later logical allocations. For arrays
 and vectors, `--max-memory`, `--max-work`, and `--require-termination`
 return the same structured admission refusal as stock.
 
@@ -162,9 +173,12 @@ Limits of this implementation:
 - Scalar and array operation support is bounded by their checked native
   lowering. Arrays require one flat result, unrefined homogeneous numeric
   inputs and rank at most eight; vector support is the unrefined integer
-  `positive`/`sum`/`length`/checked pointwise subset. Text and JSON values,
-  structured results, callbacks, effects and plans requiring scalar
-  warnings still refuse before code generation. Empty scalar input succeeds
+  `positive`/`sum`/`length`/checked pointwise subset. Text supports Unicode
+  scalar length, scalar slicing with static offsets, byte slicing with an
+  explicit checked result branch, and split followed by a field count.
+  General JSON values, materialized split sequences, structured results,
+  callbacks, effects and plans requiring scalar warnings still refuse
+  before code generation. Empty scalar input succeeds
   for zero-argument entries, and NUL is preserved and rejected in a numeric
   word.
 - Scalar `--max-work` and `--require-termination` are still unsupported;

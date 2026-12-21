@@ -7,6 +7,8 @@
 mod array_wire;
 #[path = "launcher_arrays.rs"]
 mod arrays;
+#[path = "utf8_v1.rs"]
+mod utf8;
 #[path = "launcher_wire.rs"]
 mod wire;
 
@@ -246,6 +248,7 @@ fn parse(kind: Kind, word: &str) -> Result<u64, String> {
                 .then(|| value.to_bits())
                 .ok_or_else(|| "non-finite Real value".into())
         }
+        Kind::String => Err(expected()),
     }
 }
 
@@ -312,6 +315,11 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         )
         .into());
     }
+    if options.memory.is_some()
+        && let Some((message, json)) = metadata.memory_refusal
+    {
+        return Err(Rejection::Static { message, json });
+    }
     let raw = read_input(options.input.unwrap_or("-"))?;
     let precondition = |message: String| Failure {
         declaration: metadata.declaration,
@@ -322,7 +330,17 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         )
     };
     let words = raw.split_whitespace();
-    let actual = words.clone().count();
+    let json_args = metadata
+        .params
+        .contains(&(Kind::String as u8))
+        .then(|| {
+            serde_json::from_str::<Vec<serde_json::Value>>(&raw)
+                .map_err(|error| precondition(format!("expected a JSON argument array: {error}")))
+        })
+        .transpose()?;
+    let actual = json_args
+        .as_ref()
+        .map_or_else(|| words.clone().count(), Vec::len);
     let expected = metadata.params.len();
     if actual != expected {
         return Err(precondition(format!(
@@ -331,19 +349,58 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         .into());
     }
     let mut args = Vec::new();
-    args.try_reserve_exact(expected)
-        .map_err(|_| Failure::internal("host allocator refused scalar arguments"))?;
-    for (i, (word, &tag)) in words.zip(metadata.params).enumerate() {
-        let kind = Kind::decode(tag).expect("validated metadata");
-        args.push(
-            parse(kind, word).map_err(|why| precondition(format!("argument {}: {why}", i + 1)))?,
-        );
+    args.try_reserve_exact(
+        expected
+            + metadata
+                .params
+                .iter()
+                .filter(|&&tag| tag == Kind::String as u8)
+                .count(),
+    )
+    .map_err(|_| Failure::internal("host allocator refused scalar arguments"))?;
+    if let Some(values) = &json_args {
+        for (i, (value, &tag)) in values.iter().zip(metadata.params).enumerate() {
+            let kind = Kind::decode(tag).expect("validated metadata");
+            let expected = || {
+                precondition(format!(
+                    "argument {}: expected {}",
+                    i + 1,
+                    kind.stock_name()
+                ))
+            };
+            if matches!(kind, Kind::String) {
+                let text = value.as_str().ok_or_else(expected)?;
+                args.extend([text.as_ptr() as u64, text.len() as u64]);
+            } else if value.is_number() || value.is_boolean() {
+                args.push(parse(kind, &value.to_string()).map_err(|_| expected())?);
+            } else {
+                return Err(expected().into());
+            }
+        }
+    } else {
+        debug_assert!(!metadata.text || matches!(metadata.result, Kind::String));
+        for (i, (word, &tag)) in words.zip(metadata.params).enumerate() {
+            let kind = Kind::decode(tag).expect("validated metadata");
+            args.push(
+                parse(kind, word)
+                    .map_err(|why| precondition(format!("argument {}: {why}", i + 1)))?,
+            );
+        }
     }
     if let Some(permitted) = options.memory {
         // Scalar Meter::admit charges the slot table, then the argument
         // vector. The admitted primitive scalar subset has no dynamic units.
         let slot_units = 1 + metadata.slots;
-        for observed in [slot_units, slot_units + 1 + expected] {
+        let base = slot_units + 1 + expected;
+        let text_units = json_args
+            .iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .scan(base, |sum, value| {
+                *sum += 1 + value.len();
+                Some(*sum)
+            });
+        for observed in [slot_units, base].into_iter().chain(text_units) {
             if observed > permitted {
                 let mut failure =
                     Failure::resource("memory_units", "memory_units", observed, permitted);
@@ -358,15 +415,20 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
     } else {
         args.as_ptr()
     };
-    let mut result = 0;
+    let mut result = [0; 2];
     let mut failure = [0; 3];
     // SAFETY: The linked body signature is verified before metadata emission.
-    // Its primitive arguments, one result slot and failure slots are disjoint.
-    match unsafe { tessera_launcher_entry_v1(input, &mut result, failure.as_mut_ptr()) } {
+    // The live JSON values back all text loans; results and failures are disjoint.
+    match unsafe { tessera_launcher_entry_v1(input, result.as_mut_ptr(), failure.as_mut_ptr()) } {
         0 => {
-            let value = format_result(metadata.result, result).ok_or_else(|| {
-                Failure::internal("native kernel returned an invalid scalar word")
-            })?;
+            let value = if matches!(metadata.result, Kind::String) {
+                // A verified text entry returns an independent owner. Decode
+                // and release it before publishing any bytes to stdout.
+                unsafe { owned_text(result) }
+            } else {
+                format_result(metadata.result, result[0])
+            }
+            .ok_or_else(|| Failure::internal("native kernel returned an invalid scalar word"))?;
             Ok(format!("⟨result: {value}⟩\n"))
         }
         1 if failure[1..] == [0, 0] => {
@@ -377,6 +439,21 @@ fn run(options: Options<'_>) -> Result<String, Rejection<'static>> {
         }
         _ => Err(Failure::internal("native kernel returned an invalid failure status").into()),
     }
+}
+
+/// The words came from the storage-verified entry's owned text result.
+unsafe fn owned_text(result: [u64; 2]) -> Option<String> {
+    let [address, bytes] = result;
+    if bytes == 0 {
+        return (address == 0).then(|| String::from("\"\""));
+    }
+    if address == 0 || bytes > isize::MAX as u64 || address.checked_add(bytes).is_none() {
+        return None;
+    }
+    let payload = unsafe { slice::from_raw_parts(address as *const u8, bytes as usize) };
+    let value = str::from_utf8(payload).ok().map(|text| format!("{text:?}"));
+    unsafe { utf8::nc_utf8_release_v1(result.as_ptr(), ptr::null_mut(), ptr::null_mut()) };
+    value
 }
 
 /// The SysV C runtime supplies `argc` and `argv`. Rust/Cargo are not needed

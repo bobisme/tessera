@@ -1,4 +1,6 @@
 //! Build the v1 core and native launcher once when assembling a distribution.
+#[path = "../runtime/native_cpu/build_launcher.rs"]
+mod launcher_build;
 #[path = "../src/native_runtime_package.rs"]
 mod package;
 use package::{Identity, Requirement, Spec};
@@ -12,18 +14,7 @@ use std::{
 use tessera::native_build::LAUNCHER_COMPONENT as LAUNCHER;
 
 const LAUNCHER_FILE: &str = "launcher-v1.o";
-const PARTIAL_LINK_FLAGS: &[&str] = &["-r", "-Wl,--gc-sections,-u,main"];
 const STRIP_FLAGS: &[&str] = &["--strip-debug"];
-const LAUNCHER_FLAGS: &[&str] = &[
-    "--edition=2024",
-    "--crate-type=staticlib",
-    "--target=x86_64-unknown-linux-gnu",
-    "-Cpanic=abort",
-    "-Crelocation-model=pic",
-    "-Ctarget-cpu=x86-64",
-    "-Clto=fat",
-    "-O",
-];
 
 fn executable(name: &str) -> Result<PathBuf, String> {
     let path = Path::new(name);
@@ -105,6 +96,10 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
     for file in [
         source.to_path_buf(),
         launcher.clone(),
+        source.with_file_name("build_launcher.rs"),
+        source.with_file_name("Cargo.toml"),
+        source.with_file_name("Cargo.lock"),
+        source.with_file_name("utf8_v1.rs"),
         source.with_file_name("launcher_wire.rs"),
         source.with_file_name("launcher_array_wire.rs"),
         source.with_file_name("launcher_arrays.rs"),
@@ -127,14 +122,16 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
     );
     digest.update(output(&assembler, &["--version"])?);
     digest.update(output(rustc, &["-vV"])?);
+    digest.update(output(Path::new(&launcher_build::cargo()), &["--version"])?);
     for tool in [&linker, &strip] {
         digest.update(fs::read(tool).map_err(|e| format!("read tool {}: {e}", tool.display()))?);
         digest.update(output(tool, &["--version"])?);
     }
     for flag in flags
         .iter()
-        .chain(LAUNCHER_FLAGS)
-        .chain(PARTIAL_LINK_FLAGS)
+        .chain(launcher_build::CARGO_ARGS)
+        .chain(launcher_build::FLAGS)
+        .chain(launcher_build::ROOTS)
         .chain(STRIP_FLAGS)
     {
         digest.update(flag.as_bytes());
@@ -142,7 +139,12 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
     }
     let identity = Identity {
         target: target.into(),
-        features: BTreeSet::from(["base".into(), "array".into(), "scalar".into()]),
+        features: BTreeSet::from([
+            "base".into(),
+            "array".into(),
+            "scalar".into(),
+            "text".into(),
+        ]),
         abi: "tessera-native-cpu-v1.0".into(),
         toolchain: format!(
             "tessera-build:{};runtime-sha256:{:x}",
@@ -184,18 +186,14 @@ pub(crate) fn build(root: &Path, source: &Path, compiler: &str) -> Result<String
             String::from_utf8_lossy(&undefined.stderr)
         ));
     }
-    let archive = stage.join("launcher.a");
     let launcher_object = stage.join(LAUNCHER_FILE);
-    checked(
-        Command::new(rustc)
-            .args(LAUNCHER_FLAGS)
-            .arg(&launcher)
-            .arg("-o")
-            .arg(&archive),
-    )?;
+    let (mut command, archive) =
+        launcher_build::archive(runtime_dir, &stage.join("launcher-target"));
+    checked(&mut command)?;
     checked(
         Command::new(&cc)
-            .args(PARTIAL_LINK_FLAGS)
+            .arg("-r")
+            .args(launcher_build::ROOTS)
             .arg("-o")
             .arg(&launcher_object)
             .arg(&archive),

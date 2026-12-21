@@ -171,6 +171,7 @@ fn traced_build(root: &Path, backend: &str, fixture: &str) -> Output {
         .arg(sandbox.get_program())
         .args(sandbox.get_args());
     let result = run(&mut trace, b"");
+    ok(&result);
     let log = fs::read_to_string(&trace_path).expect("strace must record subprocesses");
     for tool in ["cc", "readelf"] {
         assert!(
@@ -328,12 +329,24 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
     )
     .unwrap();
     fs::write(
+        root.join("inputs/text.tes"),
+        include_str!("../performance/native-ir/fixtures/text.tes"),
+    )
+    .unwrap();
+    fs::write(
         root.join("inputs/unsupported.tes"),
         "f(n) : Int → Int ← toByte(n)\n",
     )
     .unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
     let requirement = distribution::build(&root.join("runtime"), &source, "cc").unwrap();
+    let identity: Value = serde_json::from_str(&requirement).unwrap();
+    assert!(
+        identity["identity"]["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("text"))
+    );
     fs::write(root.join("requirement.json"), requirement).unwrap();
     let probe_exe = root.join("absence-probe");
     let compiled = Command::new("cc")
@@ -519,6 +532,51 @@ fn real_cli_build_and_execution_are_isolated_for_both_backends() {
                         "{backend}/{fixture} {input:?} {args:?}"
                     );
                 }
+            }
+        }
+
+        let result = traced_build(root, backend, "text");
+        ok(&result);
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let executable = root.join("output").join(format!("{backend}-text"));
+        let elf = inventory(&executable, backend, &report);
+        let frozen: Vec<Value> = serde_json::from_str(include_str!(
+            "../src/composite/arrays/native_ssa/tests/trial_inputs.json"
+        ))
+        .unwrap();
+        let mut inputs: Vec<Vec<u8>> = frozen
+            .iter()
+            .filter(|row| row["name"] == "text")
+            .map(|row| serde_json::to_vec(&json!([row["input"]])).unwrap())
+            .collect();
+        assert_eq!(inputs.len(), 8);
+        let errors: &[&[u8]] = &[
+            b"[\"\xff\"]",
+            b"[\"a\0b\"]",
+            br#"["\ud800"]"#,
+            b"[]",
+            b"[false]",
+        ];
+        inputs.extend(errors.iter().map(|bytes| bytes.to_vec()));
+        for (index, input) in inputs.iter().enumerate() {
+            for flags in [&[][..], &["--json"][..]] {
+                let reference = run(
+                    build_sandbox(root)
+                        .args(["/compiler/tessera", "run", "/inputs/text.tes"])
+                        .args(flags),
+                    input,
+                );
+                let actual = run(execution_sandbox(&executable, &elf).args(flags), input);
+                assert_eq!(
+                    actual.status.code(),
+                    Some(i32::from(index >= 8)),
+                    "{backend}/text case {index}: {actual:?}"
+                );
+                assert_eq!(
+                    (actual.status, actual.stdout, actual.stderr),
+                    (reference.status, reference.stdout, reference.stderr),
+                    "{backend}/text case {index} {flags:?}"
+                );
             }
         }
 

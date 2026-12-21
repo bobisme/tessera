@@ -133,12 +133,18 @@ impl Plan {
 
     /// Already-admitted immutable UTF-8 arguments. The caller links only
     /// `native_ssa::text::admitted` and releases any returned owned text.
-    #[allow(dead_code)] // The standalone scalar launcher does not admit text.
     pub(crate) fn lower_native_text(
         &self,
         linked: Option<&Linked>,
     ) -> Result<(Module, FunctionId, Contracts), ExecutionFailure> {
         self.lower_native(linked, None, true, false, None)
+    }
+
+    pub(in crate::composite) fn has_native_text_signature(&self) -> bool {
+        self.inputs
+            .iter()
+            .chain(&self.output_kinds)
+            .any(|kind| *kind == Kind::String)
     }
 
     fn lower_native(
@@ -255,6 +261,14 @@ impl Plan {
         result_types.resize(result_modes.len(), Type::BOOL);
 
         let mut module = Module::default();
+        let name = linked
+            .and_then(|source| source.entry_name.as_deref())
+            .unwrap_or("entry");
+        // The packaged linker requires tessera_fn_0 before external text helpers.
+        let reserved_entry = with_text
+            .then(|| module.declare(name, Signature::default()))
+            .transpose()
+            .map_err(invalid_ssa)?;
         let mut contracts = Contracts::new();
         let mut effects = std::collections::BTreeSet::new();
         let mut can_fail = false;
@@ -396,9 +410,6 @@ impl Plan {
                 })
             })
             .collect::<Result<Vec<_>, ExecutionFailure>>()?;
-        let name = linked
-            .and_then(|source| source.entry_name.as_deref())
-            .unwrap_or("entry");
         let uses_text = params.contains(&Type::TEXT)
             || result_types.contains(&Type::TEXT)
             || steps
@@ -450,17 +461,18 @@ impl Plan {
             );
             can_fail |= !module.failure_sites.is_empty();
         }
-        let entry = module
-            .declare(
-                name,
-                Signature {
-                    params,
-                    results: result_types,
-                    effects,
-                    can_fail: can_fail || !calls.is_empty(),
-                },
-            )
-            .map_err(invalid_ssa)?;
+        let signature = Signature {
+            params,
+            results: result_types,
+            effects,
+            can_fail: can_fail || !calls.is_empty(),
+        };
+        let entry = if let Some(id) = reserved_entry {
+            module.functions[id.0].signature = signature;
+            id
+        } else {
+            module.declare(name, signature).map_err(invalid_ssa)?
+        };
         module
             .define(entry, entry_metadata.clone(), |builder| {
                 let start = builder.entry();

@@ -123,6 +123,9 @@ impl<'a> Array<'a> {
     pub fn decode(bytes: &'a [u8]) -> Option<Self> {
         let mut cursor = Cursor(bytes.strip_prefix(MAGIC)?);
         let element = Kind::decode(cursor.byte()?)?;
+        if !matches!(element, Kind::I64 | Kind::F32 | Kind::F64) {
+            return None;
+        }
         let (vector, vector_len) = match cursor.byte()? {
             0 => (false, None),
             1 => (true, None),

@@ -2,6 +2,7 @@
 #![allow(dead_code)] // Each side uses a different half of this module.
 
 pub const MAGIC: &[u8; 8] = b"TSLAUN01";
+pub const TEXT_MAGIC: &[u8; 8] = b"TSLAUNT1";
 pub const MAX_METADATA_BYTES: usize = 4 * 1024 * 1024;
 
 #[repr(u8)]
@@ -11,6 +12,7 @@ pub enum Kind {
     F32 = 2,
     F64 = 3,
     Bool = 4,
+    String = 5,
 }
 
 impl Kind {
@@ -20,6 +22,7 @@ impl Kind {
             2 => Self::F32,
             3 => Self::F64,
             4 => Self::Bool,
+            5 => Self::String,
             _ => return None,
         })
     }
@@ -30,16 +33,19 @@ impl Kind {
             Self::F32 => "F32",
             Self::F64 => "Real",
             Self::Bool => "Bool",
+            Self::String => "String",
         }
     }
 }
 
 pub struct Metadata<'a> {
+    pub text: bool,
     pub params: &'a [u8],
     pub result: Kind,
     pub slots: usize,
     pub message_prefix: &'a str,
     pub declaration: &'a str,
+    pub memory_refusal: Option<(&'a str, &'a str)>,
     site_count: usize,
     sites: &'a [u8],
 }
@@ -49,7 +55,12 @@ impl<'a> Metadata<'a> {
         if bytes.len() > MAX_METADATA_BYTES {
             return None;
         }
-        let mut cursor = Cursor(bytes.strip_prefix(MAGIC)?);
+        let (text, payload) = if let Some(payload) = bytes.strip_prefix(TEXT_MAGIC) {
+            (true, payload)
+        } else {
+            (false, bytes.strip_prefix(MAGIC)?)
+        };
+        let mut cursor = Cursor(payload);
         let param_count = cursor.number()?;
         let slots = cursor.number()?;
         let site_count = cursor.number()?;
@@ -58,8 +69,23 @@ impl<'a> Metadata<'a> {
         if params.iter().any(|&tag| Kind::decode(tag).is_none()) || slots == 0 {
             return None;
         }
+        let has_text = matches!(result, Kind::String) || params.contains(&(Kind::String as u8));
+        if has_text != text {
+            return None;
+        }
         let message_prefix = cursor.text()?;
         let declaration = cursor.text()?;
+        let memory_refusal = if text {
+            let message = cursor.text()?;
+            let json = cursor.text()?;
+            match (message.is_empty(), json.is_empty()) {
+                (true, true) => None,
+                (false, false) => Some((message, json)),
+                _ => return None,
+            }
+        } else {
+            None
+        };
         let sites = cursor.0;
         for _ in 0..site_count {
             cursor.text()?;
@@ -71,11 +97,13 @@ impl<'a> Metadata<'a> {
             return None;
         }
         Some(Self {
+            text,
             params,
             result,
             slots,
             message_prefix,
             declaration,
+            memory_refusal,
             site_count,
             sites,
         })
