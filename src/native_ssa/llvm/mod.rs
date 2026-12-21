@@ -1,0 +1,573 @@
+//! Textual LLVM lowering for the private native CPU v1 object convention.
+//! The caller must admit buffers and helpers and supply private writable staging.
+
+use super::*;
+use std::fmt::{self, Write};
+
+pub(crate) mod toolchain;
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod tests;
+
+const TARGET: &str = "x86_64-pc-linux-gnu";
+const DATA_LAYOUT: &str =
+    "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
+const FUNCTION_PREFIX: &str = "tessera_fn_";
+const BUFFER: &str = "{ i64, i64 }";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct InvalidExternalSymbol(String);
+
+impl fmt::Display for InvalidExternalSymbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid native external symbol {:?}", self.0)
+    }
+}
+
+impl std::error::Error for InvalidExternalSymbol {}
+
+pub(crate) fn emit(module: Verified<'_>) -> Result<String, InvalidExternalSymbol> {
+    let mut ir = String::new();
+    writeln!(ir, "target datalayout = \"{DATA_LAYOUT}\"").unwrap();
+    writeln!(ir, "target triple = \"{TARGET}\"\n").unwrap();
+    for math in ["add", "sub", "mul"] {
+        writeln!(
+            ir,
+            "declare {{ i64, i1 }} @llvm.s{math}.with.overflow.i64(i64, i64)"
+        )
+        .unwrap();
+    }
+    ir.push_str("declare void @llvm.trap()\n");
+
+    let symbols = module
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(id, function)| {
+            if function.body.is_some() {
+                return Ok(format!("{FUNCTION_PREFIX}{id}"));
+            }
+            let name = &function.name;
+            let mut bytes = name.bytes();
+            if bytes
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+                && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                && !name.starts_with(FUNCTION_PREFIX)
+            {
+                Ok(name.clone())
+            } else {
+                Err(InvalidExternalSymbol(name.clone()))
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (function, symbol) in module.functions.iter().zip(&symbols) {
+        if let Some(body) = &function.body {
+            writeln!(
+                ir,
+                "\ndefine i32 @{symbol}(ptr %args, ptr %results, ptr %failure) {{"
+            )
+            .unwrap();
+            FunctionEmitter {
+                ir: &mut ir,
+                body,
+                module,
+                symbols: &symbols,
+            }
+            .emit();
+            ir.push_str("}\n");
+        } else {
+            writeln!(ir, "declare i32 @{symbol}(ptr, ptr, ptr)").unwrap();
+        }
+    }
+    Ok(ir)
+}
+
+fn scalar_type(scalar: Scalar) -> &'static str {
+    match scalar {
+        Scalar::I64 => "i64",
+        Scalar::F32 => "float",
+        Scalar::F64 => "double",
+        Scalar::Bool => "i1",
+    }
+}
+
+fn llvm_type(ty: Type) -> &'static str {
+    match ty {
+        Type::Scalar(scalar) => scalar_type(scalar),
+        Type::Buffer(_) => BUFFER,
+    }
+}
+
+fn word_count(types: &[Type]) -> usize {
+    types
+        .iter()
+        .map(|ty| match ty {
+            Type::Scalar(_) => 1,
+            Type::Buffer(_) => 2,
+        })
+        .sum()
+}
+
+fn edge_name(block: usize, index: usize) -> String {
+    format!("edge{block}_{index}")
+}
+
+struct Name(ValueId);
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "%v{}", self.0.1)
+    }
+}
+
+struct FunctionEmitter<'a, 'm> {
+    ir: &'a mut String,
+    body: &'m Body,
+    module: Verified<'m>,
+    symbols: &'a [String],
+}
+
+impl FunctionEmitter<'_, '_> {
+    fn ty(&self, value: ValueId) -> Type {
+        self.body.value_types[value.1]
+    }
+
+    fn emit(&mut self) {
+        let mut incoming = vec![Vec::new(); self.body.blocks.len()];
+        for (block, body) in self.body.blocks.iter().enumerate() {
+            for (index, edge) in body.exit.as_ref().unwrap().term.edges().enumerate() {
+                incoming[edge.target.1].push((edge_name(block, index), edge));
+            }
+        }
+
+        for (index, block) in self.body.blocks.iter().enumerate() {
+            writeln!(self.ir, "bb{index}:").unwrap();
+            if index == 0 {
+                self.call_slots();
+                self.unpack("%args", &block.params);
+            } else {
+                for (position, &param) in block.params.iter().enumerate() {
+                    write!(
+                        self.ir,
+                        "  {} = phi {} ",
+                        Name(param),
+                        llvm_type(self.ty(param))
+                    )
+                    .unwrap();
+                    for (i, (label, edge)) in incoming[index].iter().enumerate() {
+                        if i != 0 {
+                            self.ir.push_str(", ");
+                        }
+                        write!(self.ir, "[ {}, %{label} ]", Name(edge.args[position])).unwrap();
+                    }
+                    self.ir.push('\n');
+                }
+            }
+            for (instruction, op) in block.instructions.iter().enumerate() {
+                self.instruction(op, &format!("b{index}i{instruction}"));
+            }
+            self.terminator(index, &block.exit.as_ref().unwrap().term);
+        }
+    }
+
+    fn call_slots(&mut self) {
+        // Allocate once per call site in the entry, including calls on backedges.
+        for (block, body) in self.body.blocks.iter().enumerate() {
+            for (index, instruction) in body.instructions.iter().enumerate() {
+                let Op::Call(callee, _) = &instruction.op else {
+                    continue;
+                };
+                let signature = &self.module.functions[callee.0].signature;
+                let key = format!("b{block}i{index}");
+                for (kind, count) in [
+                    ("args", word_count(&signature.params)),
+                    ("results", word_count(&signature.results)),
+                    ("failure", 3),
+                ] {
+                    if count != 0 {
+                        writeln!(
+                            self.ir,
+                            "  %{key}.{kind} = alloca i64, i64 {count}, align 8"
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
+    }
+
+    fn read_word(&mut self, base: &str, index: usize, name: &str) {
+        writeln!(
+            self.ir,
+            "  {name}.ptr = getelementptr i64, ptr {base}, i64 {index}"
+        )
+        .unwrap();
+        writeln!(self.ir, "  {name} = load i64, ptr {name}.ptr, align 8").unwrap();
+    }
+
+    fn write_word(&mut self, base: &str, index: usize, name: &str, word: &str) {
+        writeln!(
+            self.ir,
+            "  {name} = getelementptr i64, ptr {base}, i64 {index}"
+        )
+        .unwrap();
+        writeln!(self.ir, "  store i64 {word}, ptr {name}, align 8").unwrap();
+    }
+
+    fn unpack(&mut self, base: &str, values: &[ValueId]) {
+        let mut word = 0;
+        for &id in values {
+            let value = Name(id);
+            match self.ty(id) {
+                Type::I64 => self.read_word(base, word, &value.to_string()),
+                ty => {
+                    self.read_word(base, word, &format!("{value}.word"));
+                    match ty {
+                        Type::Buffer(_) => {
+                            self.read_word(base, word + 1, &format!("{value}.len"));
+                            writeln!(self.ir, "  {value}.addr = insertvalue {BUFFER} zeroinitializer, i64 {value}.word, 0").unwrap();
+                            writeln!(
+                                self.ir,
+                                "  {value} = insertvalue {BUFFER} {value}.addr, i64 {value}.len, 1"
+                            )
+                            .unwrap();
+                            word += 1;
+                        }
+                        Type::F32 => {
+                            writeln!(self.ir, "  {value}.bits = trunc i64 {value}.word to i32")
+                                .unwrap();
+                            writeln!(self.ir, "  {value} = bitcast i32 {value}.bits to float")
+                                .unwrap();
+                        }
+                        Type::F64 => {
+                            writeln!(self.ir, "  {value} = bitcast i64 {value}.word to double")
+                                .unwrap()
+                        }
+                        Type::BOOL => {
+                            writeln!(self.ir, "  {value} = trunc i64 {value}.word to i1").unwrap()
+                        }
+                        Type::I64 => unreachable!(),
+                    }
+                }
+            }
+            word += 1;
+        }
+    }
+
+    fn pack(&mut self, base: &str, key: &str, values: &[ValueId]) {
+        let mut word = 0;
+        for &id in values {
+            let value = Name(id);
+            let name = format!("%{key}.word{word}");
+            let ty = self.ty(id);
+            match ty {
+                Type::I64 => {
+                    self.write_word(base, word, &format!("{name}.ptr"), &value.to_string());
+                    word += 1;
+                    continue;
+                }
+                Type::Buffer(_) => {
+                    writeln!(self.ir, "  {name} = extractvalue {BUFFER} {value}, 0").unwrap();
+                    let len = format!("%{key}.word{}", word + 1);
+                    writeln!(self.ir, "  {len} = extractvalue {BUFFER} {value}, 1").unwrap();
+                    self.write_word(base, word + 1, &format!("{len}.ptr"), &len);
+                }
+                Type::F32 => {
+                    writeln!(self.ir, "  {name}.bits = bitcast float {value} to i32").unwrap();
+                    writeln!(self.ir, "  {name} = zext i32 {name}.bits to i64").unwrap();
+                }
+                Type::F64 => writeln!(self.ir, "  {name} = bitcast double {value} to i64").unwrap(),
+                Type::BOOL => writeln!(self.ir, "  {name} = zext i1 {value} to i64").unwrap(),
+            }
+            self.write_word(base, word, &format!("{name}.ptr"), &name);
+            word += match ty {
+                Type::Buffer(_) => 2,
+                Type::Scalar(_) => 1,
+            };
+        }
+    }
+
+    fn instruction(&mut self, instruction: &Instruction, key: &str) {
+        let results = &instruction.results;
+        match &instruction.op {
+            Op::Const(constant) => {
+                let rhs = match constant {
+                    Constant::I64(value) => format!("or i64 0, {value}"),
+                    Constant::Bool(value) => format!("or i1 false, {value}"),
+                    Constant::F32(bits) => format!("bitcast i32 {bits} to float"),
+                    Constant::F64(bits) => format!("bitcast i64 {bits} to double"),
+                };
+                writeln!(self.ir, "  {} = {rhs}", Name(results[0])).unwrap();
+            }
+            Op::Checked(op, lhs, rhs) => self.checked(*op, *lhs, *rhs, results),
+            Op::WrapAdd(lhs, rhs) => writeln!(
+                self.ir,
+                "  {} = add i64 {}, {}",
+                Name(results[0]),
+                Name(*lhs),
+                Name(*rhs)
+            )
+            .unwrap(),
+            Op::Compare(cmp, lhs, rhs) => {
+                let ty = self.ty(*lhs);
+                let pred = cmp.name();
+                let predicate = match (ty, cmp) {
+                    (Type::F32 | Type::F64, _) => format!("fcmp o{pred}"),
+                    (_, Compare::Eq | Compare::Ne) => format!("icmp {pred}"),
+                    _ => format!("icmp s{pred}"),
+                };
+                writeln!(
+                    self.ir,
+                    "  {} = {predicate} {} {}, {}",
+                    Name(results[0]),
+                    llvm_type(ty),
+                    Name(*lhs),
+                    Name(*rhs)
+                )
+                .unwrap();
+            }
+            Op::Select(cond, yes, no) => {
+                let ty = llvm_type(self.ty(*yes));
+                writeln!(
+                    self.ir,
+                    "  {} = select i1 {}, {ty} {}, {ty} {}",
+                    Name(results[0]),
+                    Name(*cond),
+                    Name(*yes),
+                    Name(*no)
+                )
+                .unwrap();
+            }
+            Op::Len(buffer) => writeln!(
+                self.ir,
+                "  {} = extractvalue {BUFFER} {}, 1",
+                Name(results[0]),
+                Name(*buffer)
+            )
+            .unwrap(),
+            Op::Load(buffer, index) => self.memory(*buffer, *index, None, results, key),
+            Op::Store(buffer, index, value) => {
+                self.memory(*buffer, *index, Some(*value), results, key)
+            }
+            Op::Call(callee, args) => self.call(*callee, args, results, key),
+        }
+    }
+
+    fn checked(&mut self, op: Math, lhs: ValueId, rhs: ValueId, results: &[ValueId]) {
+        let [value, failed] = results else {
+            unreachable!("verified checked arithmetic")
+        };
+        let ty = self.ty(lhs);
+        let (value, failed, lhs, rhs) = (Name(*value), Name(*failed), Name(lhs), Name(rhs));
+        let llvm = llvm_type(ty);
+        let math = op.name();
+        match (ty, op) {
+            (Type::I64, Math::Div) => {
+                // Both invalid divisors must be replaced before evaluating sdiv.
+                writeln!(self.ir, "  {value}.zero = icmp eq i64 {rhs}, 0").unwrap();
+                writeln!(self.ir, "  {value}.min = icmp eq i64 {lhs}, {}", i64::MIN).unwrap();
+                writeln!(self.ir, "  {value}.negone = icmp eq i64 {rhs}, -1").unwrap();
+                writeln!(
+                    self.ir,
+                    "  {value}.overflow = and i1 {value}.min, {value}.negone"
+                )
+                .unwrap();
+                writeln!(self.ir, "  {failed} = or i1 {value}.zero, {value}.overflow").unwrap();
+                writeln!(
+                    self.ir,
+                    "  {value}.divisor = select i1 {failed}, i64 1, i64 {rhs}"
+                )
+                .unwrap();
+                writeln!(self.ir, "  {value}.raw = sdiv i64 {lhs}, {value}.divisor").unwrap();
+            }
+            (Type::I64, _) => {
+                let pair = "{ i64, i1 }";
+                writeln!(self.ir, "  {value}.pair = call {pair} @llvm.s{math}.with.overflow.i64(i64 {lhs}, i64 {rhs})").unwrap();
+                writeln!(
+                    self.ir,
+                    "  {value}.raw = extractvalue {pair} {value}.pair, 0"
+                )
+                .unwrap();
+                writeln!(self.ir, "  {failed} = extractvalue {pair} {value}.pair, 1").unwrap();
+            }
+            _ => {
+                // No fast-math flags or contraction. All-ones exponent detects
+                // infinities and NaNs without treating either as impossible.
+                let (bits, mask) = match ty {
+                    Type::F32 => ("i32", 0x7f80_0000_u64),
+                    Type::F64 => ("i64", 0x7ff0_0000_0000_0000),
+                    _ => unreachable!("verified checked arithmetic"),
+                };
+                writeln!(self.ir, "  {value}.raw = f{math} {llvm} {lhs}, {rhs}").unwrap();
+                writeln!(
+                    self.ir,
+                    "  {value}.bits = bitcast {llvm} {value}.raw to {bits}"
+                )
+                .unwrap();
+                writeln!(self.ir, "  {value}.exp = and {bits} {value}.bits, {mask}").unwrap();
+                writeln!(self.ir, "  {failed} = icmp eq {bits} {value}.exp, {mask}").unwrap();
+            }
+        }
+        writeln!(
+            self.ir,
+            "  {value} = select i1 {failed}, {llvm} zeroinitializer, {llvm} {value}.raw"
+        )
+        .unwrap();
+    }
+
+    fn memory(
+        &mut self,
+        buffer: ValueId,
+        index: ValueId,
+        store: Option<ValueId>,
+        results: &[ValueId],
+        key: &str,
+    ) {
+        let Type::Buffer(element) = self.ty(buffer) else {
+            unreachable!("verified buffer")
+        };
+        let failed = Name(*results.last().unwrap());
+        let (buffer, index) = (Name(buffer), Name(index));
+        // An admitted count fits signed i64. Unsigned comparison therefore
+        // rejects both negative indices and indices at or above the count.
+        writeln!(
+            self.ir,
+            "  %{key}.count = extractvalue {BUFFER} {buffer}, 1"
+        )
+        .unwrap();
+        writeln!(self.ir, "  {failed} = icmp uge i64 {index}, %{key}.count").unwrap();
+        writeln!(
+            self.ir,
+            "  br i1 {failed}, label %{key}.invalid, label %{key}.access"
+        )
+        .unwrap();
+        writeln!(self.ir, "{key}.access:").unwrap();
+        let (storage, align) = match element {
+            Scalar::Bool => ("i8", 1),
+            Scalar::F32 => ("float", 4),
+            Scalar::I64 | Scalar::F64 => (scalar_type(element), 8),
+        };
+        writeln!(
+            self.ir,
+            "  %{key}.address = extractvalue {BUFFER} {buffer}, 0"
+        )
+        .unwrap();
+        writeln!(
+            self.ir,
+            "  %{key}.base = inttoptr i64 %{key}.address to ptr"
+        )
+        .unwrap();
+        writeln!(
+            self.ir,
+            "  %{key}.ptr = getelementptr {storage}, ptr %{key}.base, i64 {index}"
+        )
+        .unwrap();
+        if let Some(value) = store {
+            let value = Name(value);
+            let stored = if element == Scalar::Bool {
+                writeln!(self.ir, "  %{key}.byte = zext i1 {value} to i8").unwrap();
+                format!("%{key}.byte")
+            } else {
+                value.to_string()
+            };
+            writeln!(
+                self.ir,
+                "  store {storage} {stored}, ptr %{key}.ptr, align {align}"
+            )
+            .unwrap();
+        } else if element == Scalar::Bool {
+            writeln!(self.ir, "  %{key}.byte = load i8, ptr %{key}.ptr, align 1").unwrap();
+            writeln!(self.ir, "  %{key}.loaded = trunc i8 %{key}.byte to i1").unwrap();
+        } else {
+            writeln!(
+                self.ir,
+                "  %{key}.loaded = load {storage}, ptr %{key}.ptr, align {align}"
+            )
+            .unwrap();
+        }
+        writeln!(self.ir, "  br label %{key}.continue\n{key}.invalid:\n  br label %{key}.continue\n{key}.continue:").unwrap();
+        if store.is_none() {
+            let ty = scalar_type(element);
+            writeln!(self.ir, "  {} = phi {ty} [ %{key}.loaded, %{key}.access ], [ zeroinitializer, %{key}.invalid ]", Name(results[0])).unwrap();
+        }
+    }
+
+    fn call(&mut self, callee: FunctionId, args: &[ValueId], results: &[ValueId], key: &str) {
+        let args_ptr = slot(key, "args", args);
+        let results_ptr = slot(key, "results", results);
+        self.pack(&args_ptr, key, args);
+        let symbol = &self.symbols[callee.0];
+        writeln!(self.ir, "  %{key}.status = call i32 @{symbol}(ptr {args_ptr}, ptr {results_ptr}, ptr %{key}.failure)").unwrap();
+        // Verified calls are infallible. An admitted external violating that
+        // contract must not cause a read from uninitialized result storage.
+        writeln!(self.ir, "  %{key}.ok = icmp eq i32 %{key}.status, 0").unwrap();
+        writeln!(
+            self.ir,
+            "  br i1 %{key}.ok, label %{key}.success, label %{key}.badstatus"
+        )
+        .unwrap();
+        writeln!(
+            self.ir,
+            "{key}.badstatus:\n  call void @llvm.trap()\n  unreachable\n{key}.success:"
+        )
+        .unwrap();
+        self.unpack(&results_ptr, results);
+    }
+
+    fn terminator(&mut self, block: usize, term: &Terminator) {
+        match term {
+            Terminator::Jump(_) => {
+                writeln!(self.ir, "  br label %{}", edge_name(block, 0)).unwrap()
+            }
+            Terminator::Branch(cond, _, _) => writeln!(
+                self.ir,
+                "  br i1 {}, label %{}, label %{}",
+                Name(*cond),
+                edge_name(block, 0),
+                edge_name(block, 1)
+            )
+            .unwrap(),
+            Terminator::Return(values) => {
+                self.pack("%results", &format!("return{block}"), values);
+                self.ir.push_str("  ret i32 0\n");
+            }
+            Terminator::Fail { site, lane } => {
+                self.write_word(
+                    "%failure",
+                    0,
+                    &format!("%fail{block}.site"),
+                    &site.0.to_string(),
+                );
+                self.write_word(
+                    "%failure",
+                    1,
+                    &format!("%fail{block}.has_lane"),
+                    if lane.is_some() { "1" } else { "0" },
+                );
+                let lane = lane.map_or_else(|| "0".to_string(), |lane| Name(lane).to_string());
+                self.write_word("%failure", 2, &format!("%fail{block}.lane"), &lane);
+                self.ir.push_str("  ret i32 1\n");
+            }
+        }
+        // Each edge has its own LLVM predecessor even when both arms target
+        // the same SSA block or the source terminator follows a split block.
+        for (index, edge) in term.edges().enumerate() {
+            writeln!(
+                self.ir,
+                "{}:\n  br label %{}",
+                edge_name(block, index),
+                edge.target
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn slot(key: &str, name: &str, values: &[ValueId]) -> String {
+    if values.is_empty() {
+        "null".into()
+    } else {
+        format!("%{key}.{name}")
+    }
+}

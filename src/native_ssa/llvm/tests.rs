@@ -1,0 +1,530 @@
+use super::{
+    toolchain::{Clang, Error as ToolError, Optimization},
+    *,
+};
+use crate::native_ssa::{
+    eval::{Limits, Value, execute},
+    tests::{end, nested_loops, one, plain},
+};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+
+fn clang() -> Option<Clang> {
+    match Clang::discover() {
+        Ok(clang) => Some(clang),
+        Err(ToolError::Launch { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping LLVM executable tests: clang-23 is unavailable");
+            None
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn with_clang(dir: &Path, module: &Module, source: &str) {
+    let Some(clang) = clang() else { return };
+    let ir = dir.join("kernels.ll");
+    let object = dir.join("kernels.o");
+    let fixture = dir.join("fixture.c");
+    let executable = dir.join("fixture");
+    let verified = module.verify().unwrap();
+    assert_eq!(emit(verified).unwrap(), emit(verified).unwrap());
+    fs::write(&ir, emit(verified).unwrap()).unwrap();
+    fs::write(&fixture, source).unwrap();
+    for level in [Optimization::O0, Optimization::O3] {
+        clang.compile_object(&ir, &object, level).unwrap();
+        let link = Command::new("clang-23")
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+            .arg(&fixture)
+            .arg(&object)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            link.status.success(),
+            "{level:?}: {}",
+            String::from_utf8_lossy(&link.stderr)
+        );
+        let output = Command::new(&executable).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{level:?}: {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+fn bits(value: Value) -> u64 {
+    match value {
+        Value::Scalar(Constant::I64(n)) => n as u64,
+        Value::Scalar(Constant::F32(n)) => u64::from(n),
+        Value::Scalar(Constant::F64(n)) => n,
+        Value::Scalar(Constant::Bool(n)) => u64::from(n),
+        Value::Buffer(_) => unreachable!(),
+    }
+}
+
+fn arithmetic(module: &mut Module, ty: Type) -> FunctionId {
+    let id = module
+        .declare(
+            format!("arithmetic_{ty}"),
+            Signature {
+                params: vec![ty; 2],
+                results: [ty, Type::BOOL]
+                    .repeat(4)
+                    .into_iter()
+                    .chain([Type::BOOL; 6])
+                    .collect(),
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let [lhs, rhs] = *b.params(entry)? else {
+                unreachable!()
+            };
+            let mut output = Vec::new();
+            for op in [Math::Add, Math::Sub, Math::Mul, Math::Div] {
+                output.extend(b.emit(entry, Op::Checked(op, lhs, rhs), plain())?);
+            }
+            for op in [
+                Compare::Eq,
+                Compare::Ne,
+                Compare::Lt,
+                Compare::Le,
+                Compare::Gt,
+                Compare::Ge,
+            ] {
+                output.push(one(b, entry, Op::Compare(op, lhs, rhs))?);
+            }
+            end(b, entry, Terminator::Return(output))
+        })
+        .unwrap();
+    id
+}
+
+fn explicit_division(module: &mut Module) -> FunctionId {
+    let site = module
+        .add_failure_site(FailureSite {
+            class: crate::FailureClass::Arithmetic,
+            operation: "divide".into(),
+            origin: None,
+        })
+        .unwrap();
+    let id = module
+        .declare(
+            "explicit_division",
+            Signature {
+                params: vec![Type::I64; 2],
+                results: vec![Type::I64],
+                can_fail: true,
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let [lhs, rhs] = *b.params(entry)? else {
+                unreachable!()
+            };
+            let pair = b.emit(entry, Op::Checked(Math::Div, lhs, rhs), plain())?;
+            let fail = b.block(&[], plain())?;
+            let pass = b.block(&[Type::I64], plain())?;
+            end(
+                b,
+                entry,
+                Terminator::Branch(pair[1], Edge::new(fail, []), Edge::new(pass, [pair[0]])),
+            )?;
+            end(b, fail, Terminator::Fail { site, lane: None })?;
+            end(b, pass, Terminator::Return(b.params(pass)?.to_vec()))
+        })
+        .unwrap();
+    id
+}
+
+fn memory_and_edges(module: &mut Module) -> FunctionId {
+    let site = module
+        .add_failure_site(FailureSite {
+            class: crate::FailureClass::Bounds,
+            operation: "index".into(),
+            origin: None,
+        })
+        .unwrap();
+    let buffer = Type::Buffer(Scalar::Bool);
+    let id = module
+        .declare(
+            "memory",
+            Signature {
+                params: vec![buffer, buffer, Type::I64, Type::BOOL],
+                results: vec![buffer, Type::I64, Type::BOOL, Type::BOOL, Type::BOOL],
+                effects: [Effect::ReadMemory, Effect::WriteMemory].into(),
+                can_fail: true,
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let [first, second, index, cond] = *b.params(entry)? else {
+                unreachable!()
+            };
+            let joined = b.block(&[buffer, Type::BOOL], plain())?;
+            let fail = b.block(&[], plain())?;
+            let pass = b.block(&[], plain())?;
+            let yes = one(b, entry, Op::Const(Constant::Bool(true)))?;
+            let no = one(b, entry, Op::Const(Constant::Bool(false)))?;
+            let first_selected = one(b, entry, Op::Select(cond, first, second))?;
+            end(
+                b,
+                entry,
+                Terminator::Branch(
+                    cond,
+                    Edge::new(joined, [first_selected, yes]),
+                    Edge::new(joined, [second, no]),
+                ),
+            )?;
+            let [selected, to_store] = *b.params(joined)? else {
+                unreachable!()
+            };
+            let before = b.emit(joined, Op::Load(selected, index), plain())?;
+            let failed = one(b, joined, Op::Store(selected, index, to_store))?;
+            end(
+                b,
+                joined,
+                Terminator::Branch(failed, Edge::new(fail, []), Edge::new(pass, [])),
+            )?;
+            let after = b.emit(pass, Op::Load(selected, index), plain())?;
+            let len = one(b, pass, Op::Len(selected))?;
+            end(
+                b,
+                fail,
+                Terminator::Fail {
+                    site,
+                    lane: Some(index),
+                },
+            )?;
+            end(
+                b,
+                pass,
+                Terminator::Return(vec![selected, len, before[0], before[1], after[0]]),
+            )
+        })
+        .unwrap();
+    id
+}
+
+fn call_wrapper(module: &mut Module) -> FunctionId {
+    let signature = Signature {
+        params: vec![Type::F32, Type::Buffer(Scalar::F64), Type::BOOL],
+        results: vec![Type::Buffer(Scalar::F64), Type::F32, Type::BOOL],
+        effects: [Effect::Host].into(),
+        ..Signature::default()
+    };
+    let helper = module
+        .declare("fixture_helper_v1", signature.clone())
+        .unwrap();
+    let inner = module.declare("call_external", signature.clone()).unwrap();
+    let outer = module.declare("call_internal", signature).unwrap();
+    for (id, callee) in [(inner, helper), (outer, inner)] {
+        module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let args = b.params(entry)?.to_vec();
+                let result = b.emit(entry, Op::Call(callee, args), plain())?;
+                end(b, entry, Terminator::Return(result))
+            })
+            .unwrap();
+    }
+    outer
+}
+
+fn floating_memory(module: &mut Module) -> FunctionId {
+    let id = module
+        .declare(
+            "floating_memory",
+            Signature {
+                params: vec![
+                    Type::Buffer(Scalar::F32),
+                    Type::I64,
+                    Type::F32,
+                    Type::F32,
+                    Type::F32,
+                ],
+                results: vec![Type::F32, Type::BOOL, Type::BOOL, Type::F32],
+                effects: [Effect::ReadMemory, Effect::WriteMemory].into(),
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let [buffer, index, a, b_input, c] = *b.params(entry)? else {
+                unreachable!()
+            };
+            let mut output = b.emit(entry, Op::Load(buffer, index), plain())?;
+            let product = b.emit(entry, Op::Checked(Math::Mul, a, b_input), plain())?;
+            let sum = b.emit(entry, Op::Checked(Math::Add, product[0], c), plain())?;
+            output.push(one(b, entry, Op::Store(buffer, index, sum[0]))?);
+            output.push(sum[0]);
+            end(b, entry, Terminator::Return(output))
+        })
+        .unwrap();
+    id
+}
+
+fn arithmetic_cases(source: &mut String, module: Verified<'_>, id: FunctionId, cases: &[Constant]) {
+    for &lhs in cases {
+        for &rhs in cases {
+            let args = [lhs.into(), rhs.into()];
+            let expected = execute(module, id, &args, &mut [], Limits::default())
+                .outcome
+                .unwrap();
+            writeln!(
+                source,
+                "{{ uint64_t arg[] = {{ {}ULL, {}ULL }}, expected[] = {{",
+                bits(args[0]),
+                bits(args[1])
+            )
+            .unwrap();
+            for value in expected {
+                write!(source, "{}ULL,", bits(value)).unwrap();
+            }
+            writeln!(
+                source,
+                "}}; check(tessera_fn_{}, arg, expected, 14, UINT32_C({})); }}",
+                id.0,
+                source.lines().count()
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn executes_verified_ssa_at_o0_and_o3() {
+    let mut module = nested_loops();
+    let int = arithmetic(&mut module, Type::I64);
+    let f32 = arithmetic(&mut module, Type::F32);
+    let f64 = arithmetic(&mut module, Type::F64);
+    let division = explicit_division(&mut module);
+    let memory = memory_and_edges(&mut module);
+    let floating = floating_memory(&mut module);
+    let call = call_wrapper(&mut module);
+    let empty = module.declare("empty", Signature::default()).unwrap();
+    module
+        .define(empty, plain(), |b| {
+            end(b, b.entry(), Terminator::Return(vec![]))
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+
+    let mut source = String::from(
+        r#"
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint32_t (*kernel)(const uint64_t *, uint64_t *, uint64_t *);
+
+static void check(kernel fn, const uint64_t *args, const uint64_t *expected, size_t count,
+                  unsigned case_id) {
+    uint64_t result[15] = {0}, failure[] = {90, 91, 92};
+    result[count] = UINT64_MAX;
+    assert(fn(args, result, failure) == 0);
+    if (memcmp(result, expected, count * sizeof(uint64_t)) != 0) {
+        fprintf(stderr, "arithmetic case %u\n", case_id);
+        assert(0);
+    }
+    assert(result[count] == UINT64_MAX);
+    assert(failure[0] == 90 && failure[1] == 91 && failure[2] == 92);
+}
+
+uint32_t fixture_helper_v1(const uint64_t *args, uint64_t *result, uint64_t *failure) {
+    assert(args != result && args != failure && result != failure);
+    assert(args[0] == UINT64_C(0x80000000) && args[2] == 1 && args[3] == 1);
+    assert(*(const double *)(uintptr_t)args[1] == 2.0);
+    result[0] = args[1];
+    result[1] = args[2];
+    result[2] = args[0];
+    result[3] = args[3];
+    return 0;
+}
+"#,
+    );
+    for (id, function) in module.functions.iter().enumerate() {
+        if function.body.is_some() {
+            writeln!(
+                source,
+                "extern uint32_t tessera_fn_{id}(const uint64_t *, uint64_t *, uint64_t *);"
+            )
+            .unwrap();
+        }
+    }
+    source.push_str("int main(void) {\n");
+    arithmetic_cases(
+        &mut source,
+        verified,
+        int,
+        &[i64::MIN, i64::MIN + 1, -9, -1, 0, 1, 2, i64::MAX].map(Constant::I64),
+    );
+    arithmetic_cases(
+        &mut source,
+        verified,
+        f32,
+        &[
+            -0.0,
+            0.0,
+            f32::from_bits(1),
+            -1.0,
+            1.0,
+            2.0,
+            16_777_216.0,
+            f32::MAX,
+        ]
+        .map(|n| Constant::F32(n.to_bits())),
+    );
+    arithmetic_cases(
+        &mut source,
+        verified,
+        f64,
+        &[
+            -0.0,
+            0.0,
+            f64::from_bits(1),
+            -1.0,
+            1.0,
+            2.0,
+            9_007_199_254_740_992.0,
+            f64::MAX,
+        ]
+        .map(|n| Constant::F64(n.to_bits())),
+    );
+    writeln!(source, "#define DIV tessera_fn_{}\n#define MEM tessera_fn_{}\n#define FLOAT_MEM tessera_fn_{}\n#define CALL tessera_fn_{}\n#define EMPTY tessera_fn_{}", division.0, memory.0, floating.0, call.0, empty.0).unwrap();
+    source.push_str(
+        r#"
+    uint64_t failure[] = {90, 91, 92, 93}, result[] = {80, 81, 82, 83, 84, 85};
+    assert(EMPTY(0, 0, failure) == 0 && failure[0] == 90);
+    check(tessera_fn_0, (uint64_t[]){3, 7}, (uint64_t[]){21}, 1, 0);
+    assert(DIV((uint64_t[]){UINT64_C(1) << 63, UINT64_MAX}, result, failure) == 1);
+    assert(failure[0] == 0 && failure[1] == 0 && failure[2] == 0 && failure[3] == 93);
+    assert(result[0] == 80);
+    assert(DIV((uint64_t[]){9, 0}, result, failure) == 1 && result[0] == 80);
+    assert(DIV((uint64_t[]){-9ULL, 2}, result, failure) == 0 && result[0] == -4ULL);
+    assert(failure[0] == 0 && failure[1] == 0 && failure[2] == 0);
+
+    uint8_t first[] = {0, 1, 0};
+    uint64_t addr = (uintptr_t)first;
+    assert(MEM((uint64_t[]){addr, 2, 0, 0, 0, 1}, result, failure) == 0);
+    assert(result[0] == addr && result[1] == 2 && result[2] == 2);
+    assert(result[3] == 0 && result[4] == 0 && result[5] == 1 && first[0] == 1);
+    unsigned char second = 1;
+    // The other branch reaches the same phi block with distinct arguments.
+    assert(MEM((uint64_t[]){addr, 2, (uintptr_t)&second, 1, 0, 0}, result, failure) == 0);
+    assert(result[0] == (uintptr_t)&second && result[1] == 1 && result[2] == 1);
+    assert(result[3] == 1 && result[4] == 0 && result[5] == 0 && second == 0);
+
+    uint64_t empty_lanes[] = {0, UINT64_MAX, INT64_MAX, UINT64_C(1) << 63};
+    for (unsigned i = 0; i < 4; ++i) {
+        uint64_t lane = empty_lanes[i];
+        assert(MEM((uint64_t[]){0, 0, addr, 2, lane, 1}, result, failure) == 1);
+        assert(failure[0] == 1 && failure[1] == 1 && failure[2] == lane && failure[3] == 93);
+        assert(result[0] == (uintptr_t)&second && result[5] == 0);
+    }
+    assert(MEM((uint64_t[]){addr, 2, 0, 0, 2, 1}, result, failure) == 1 && first[2] == 0);
+    assert(failure[0] == 1 && failure[1] == 1 && failure[2] == 2);
+    // (1 + 2^-23)^2 - (1 + 2^-22) is zero only with separate f32 rounding.
+    float cells[] = {-0.0f, 17.0f};
+    uint64_t a = UINT64_C(0x3f800001), c = UINT64_C(0xbf800002);
+    check(FLOAT_MEM, (uint64_t[]){(uintptr_t)cells, 2, 0, a, a, c},
+          (uint64_t[]){UINT64_C(0x80000000), 0, 0, 0}, 4, 0);
+    uint32_t first_bits;
+    memcpy(&first_bits, cells, sizeof(first_bits));
+    assert(first_bits == 0 && cells[1] == 17.0f);
+    check(FLOAT_MEM, (uint64_t[]){0, 0, INT64_MAX, a, a, c},
+          (uint64_t[]){0, 1, 1, 0}, 4, 0);
+    const double payload = 2.0;
+    uint64_t ptr = (uintptr_t)&payload;
+    check(CALL, (uint64_t[]){UINT64_C(0x80000000), ptr, 1, 1},
+          (uint64_t[]){ptr, 1, UINT64_C(0x80000000), 1}, 4, 0);
+    return 0;
+}
+"#,
+    );
+    with_clang(tempfile::tempdir().unwrap().path(), &module, &source);
+}
+
+fn fake_clang(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
+#[test]
+fn diagnoses_absent_wrong_version_wrong_target_and_invalid_ir() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let error = Clang::probe(dir.join("missing")).unwrap_err();
+    assert!(matches!(error, ToolError::Launch { .. }));
+    assert!(error.to_string().contains("missing"));
+    let old = fake_clang(dir, "old", "echo 'clang version 22.1.0'");
+    let error = Clang::probe(old).unwrap_err();
+    assert!(matches!(error, ToolError::Version { .. }));
+    assert!(error.to_string().contains("expected clang 23"));
+    let wrong = fake_clang(
+        dir,
+        "wrong",
+        "case $1 in --version) echo 'clang version 23.1.7';; *) echo aarch64-unknown-linux-gnu;; esac",
+    );
+    let error = Clang::probe(wrong).unwrap_err();
+    assert!(matches!(error, ToolError::Target { .. }));
+    assert!(error.to_string().contains("aarch64-unknown-linux-gnu"));
+    let broken = fake_clang(dir, "broken", "echo 'driver error' >&2; exit 7");
+    let error = Clang::probe(broken).unwrap_err();
+    assert!(matches!(error, ToolError::Command { .. }));
+    assert!(error.to_string().contains("driver error"));
+
+    let Some(clang) = clang() else { return };
+    let ir = dir.join("bad.ll");
+    let object = dir.join("bad.o");
+    for (input, expected) in [
+        (
+            "not an LLVM module".to_string(),
+            "expected top-level entity",
+        ),
+        (
+            "target triple = \"aarch64-unknown-linux-gnu\"\ndefine void @f() { ret void }".into(),
+            "overriding the module target triple",
+        ),
+        (
+            format!(
+                "target triple = \"{TARGET}\"\ndefine i64 @f(i1 %flag) {{
+            entry: br i1 %flag, label %yes, label %join
+            yes: %v = add i64 1, 2\n br label %join
+            join: ret i64 %v
+        }}"
+            ),
+            "does not dominate",
+        ),
+    ] {
+        fs::write(&ir, input).unwrap();
+        let error = clang
+            .compile_object(&ir, &object, Optimization::O0)
+            .unwrap_err();
+        assert!(matches!(error, ToolError::Command { .. }));
+        assert!(error.to_string().contains(expected), "{error}");
+        assert!(!object.exists());
+    }
+
+    let mut module = Module::default();
+    module
+        .declare("tessera_fn_0", Signature::default())
+        .unwrap();
+    let error = emit(module.verify().unwrap()).unwrap_err();
+    assert_eq!(error, InvalidExternalSymbol("tessera_fn_0".into()));
+}
