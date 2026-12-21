@@ -1,0 +1,605 @@
+//! x86-64 GNU/Linux SysV ELF emitter for the native CPU private object ABI.
+
+use super::{
+    Body, Compare, Constant, Edge, FunctionId, Math, Op, Scalar, Signature, Terminator, Type,
+    ValueId, Verified,
+};
+use cranelift_codegen::{
+    ir::{
+        AbiParam, Block, BlockArg, InstBuilder, MemFlags, StackSlotData, StackSlotKind, TrapCode,
+        Value,
+        condcodes::{FloatCC, IntCC},
+        immediates::{Ieee32, Ieee64},
+        types::{F32, F64, I8, I32, I64},
+    },
+    isa::{self, CallConv},
+    settings::{self, Configurable},
+};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
+use cranelift_object::{ObjectBuilder, ObjectModule};
+use std::fmt;
+
+#[derive(Debug)]
+pub(crate) enum Error {
+    RuntimeSymbol {
+        function: FunctionId,
+        symbol: String,
+    },
+    SignatureTooLarge(FunctionId),
+    Codegen(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RuntimeSymbol { function, symbol } => {
+                write!(
+                    f,
+                    "{function}: no admitted versioned runtime symbol with matching signature for {symbol:?}"
+                )
+            }
+            Self::SignatureTooLarge(function) => {
+                write!(f, "{function}: private ABI word array is too large")
+            }
+            Self::Codegen(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Produce one relocatable object. The launcher is responsible for admission,
+/// private staging, runtime symbol resolution, and expanding failure sites.
+/// Each admitted symbol must implement the specified logical signature using
+/// the private object convention. An infallible helper must return status 0.
+pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Result<Vec<u8>, Error> {
+    // Check the entire module before creating or defining any object symbols.
+    let mut declarations = Vec::with_capacity(source.functions.len());
+    for (index, function) in source.functions.iter().enumerate() {
+        let id = FunctionId(index);
+        let symbol = if function.body.is_some() {
+            format!("tessera_fn_{index}")
+        } else if versioned_symbol(&function.name)
+            && !function.name.starts_with("tessera_fn_")
+            && runtime
+                .iter()
+                .any(|&(name, signature)| name == function.name && signature == &function.signature)
+        {
+            function.name.clone()
+        } else {
+            return Err(Error::RuntimeSymbol {
+                function: id,
+                symbol: function.name.clone(),
+            });
+        };
+        let size = |types| word_bytes(types).ok_or(Error::SignatureTooLarge(id));
+        declarations.push((
+            symbol,
+            size(&function.signature.params)?,
+            size(&function.signature.results)?,
+        ));
+    }
+
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").map_err(codegen)?;
+    flags.set("is_pic", "true").map_err(codegen)?;
+    flags.set("enable_verifier", "true").map_err(codegen)?;
+    let target = "x86_64-unknown-linux-gnu"
+        .parse()
+        .expect("fixed target triple");
+    let isa = isa::lookup(target)
+        .map_err(codegen)?
+        .finish(settings::Flags::new(flags))
+        .map_err(codegen)?;
+    let mut object = ObjectModule::new(
+        ObjectBuilder::new(isa, "tessera_native", default_libcall_names()).map_err(codegen)?,
+    );
+    let mut signature = object.make_signature();
+    signature.call_conv = CallConv::SystemV;
+    signature.params.extend([AbiParam::new(I64); 3]);
+    signature.returns.push(AbiParam::new(I32));
+
+    let symbols = source
+        .functions
+        .iter()
+        .zip(&declarations)
+        .map(|(function, (symbol, ..))| {
+            let linkage = if function.body.is_some() {
+                Linkage::Hidden
+            } else {
+                Linkage::Import
+            };
+            object
+                .declare_function(symbol, linkage, &signature)
+                .map_err(codegen)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut context = object.make_context();
+    let mut builder_context = FunctionBuilderContext::new();
+    for (index, function) in source.functions.iter().enumerate() {
+        let Some(body) = &function.body else { continue };
+        context.func.signature = signature.clone();
+        let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let mut lowering = Lowering::new(body, builder);
+        let (mut args_bytes, mut results_bytes) = (0, 0);
+        for block in &body.blocks {
+            for instruction in &block.instructions {
+                if let Op::Call(callee, _) = &instruction.op {
+                    let (_, args, results) = declarations[callee.0];
+                    args_bytes = args_bytes.max(args);
+                    results_bytes = results_bytes.max(results);
+                }
+            }
+        }
+        let call_args = lowering.scratch(args_bytes);
+        let call_results = lowering.scratch(results_bytes);
+        // DFS discovers each strict dominator before reaching any of its uses,
+        // even when the source block IDs are not in dominance order.
+        let mut pending = vec![0];
+        let mut visited = vec![false; body.blocks.len()];
+        while let Some(block) = pending.pop() {
+            if std::mem::replace(&mut visited[block], true) {
+                continue;
+            }
+            if block != 0 {
+                lowering.builder.switch_to_block(lowering.blocks[block]);
+            }
+            let block = &body.blocks[block];
+            for instruction in &block.instructions {
+                if let Op::Call(callee, args) = &instruction.op {
+                    lowering.call(
+                        &mut object,
+                        symbols[callee.0],
+                        args,
+                        &instruction.results,
+                        call_args,
+                        call_results,
+                    );
+                } else {
+                    lowering.instruction(&instruction.op, &instruction.results);
+                }
+            }
+            let term = &block.exit.as_ref().expect("verified terminator").term;
+            pending.extend(term.edges().rev().map(|edge| edge.target.1));
+            lowering.terminate(term);
+        }
+        lowering.builder.seal_all_blocks();
+        lowering.builder.finalize();
+        object
+            .define_function(symbols[index], &mut context)
+            .map_err(|error| codegen(format_args!("{}: {error}", FunctionId(index))))?;
+        object.clear_context(&mut context);
+    }
+    object.finish().emit().map_err(codegen)
+}
+
+fn codegen(error: impl fmt::Display) -> Error {
+    Error::Codegen(error.to_string())
+}
+
+fn versioned_symbol(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix("_v1") else {
+        return false;
+    };
+    let mut bytes = stem.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn word_bytes(types: &[Type]) -> Option<u32> {
+    let bytes = types.iter().try_fold(0i32, |bytes, ty| {
+        bytes.checked_add(if matches!(ty, Type::Buffer(_)) { 16 } else { 8 })
+    })?;
+    Some(bytes as u32)
+}
+
+fn scalar_type(scalar: Scalar) -> cranelift_codegen::ir::Type {
+    match scalar {
+        Scalar::I64 => I64,
+        Scalar::F32 => F32,
+        Scalar::F64 => F64,
+        Scalar::Bool => I8,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Repr {
+    Scalar(Value),
+    Buffer(Value, Value),
+}
+
+impl Repr {
+    fn scalar(self) -> Value {
+        let Self::Scalar(value) = self else {
+            unreachable!("verified scalar")
+        };
+        value
+    }
+
+    fn buffer(self) -> (Value, Value) {
+        let Self::Buffer(address, length) = self else {
+            unreachable!("verified buffer")
+        };
+        (address, length)
+    }
+
+    fn parts(self) -> impl Iterator<Item = Value> {
+        match self {
+            Self::Scalar(value) => [Some(value), None],
+            Self::Buffer(address, length) => [Some(address), Some(length)],
+        }
+        .into_iter()
+        .flatten()
+    }
+}
+
+struct Lowering<'a, 'b> {
+    body: &'a Body,
+    builder: FunctionBuilder<'b>,
+    blocks: Vec<Block>,
+    values: Vec<Option<Repr>>,
+    results: Value,
+    failure: Value,
+}
+
+impl<'a, 'b> Lowering<'a, 'b> {
+    fn new(body: &'a Body, mut builder: FunctionBuilder<'b>) -> Self {
+        let blocks: Vec<_> = body.blocks.iter().map(|_| builder.create_block()).collect();
+        let entry = blocks[0];
+        builder.append_block_params_for_function_params(entry);
+        let [args, results, failure] = *builder.block_params(entry) else {
+            unreachable!("private ABI signature")
+        };
+        builder.switch_to_block(entry);
+        let mut lowering = Self {
+            body,
+            builder,
+            blocks,
+            values: vec![None; body.value_types.len()],
+            results,
+            failure,
+        };
+        lowering.read_words(args, &body.blocks[0].params);
+        for (block, &native) in body.blocks.iter().zip(&lowering.blocks).skip(1) {
+            for &param in &block.params {
+                let representation = match body.value_types[param.1] {
+                    Type::Scalar(ty) => {
+                        Repr::Scalar(lowering.builder.append_block_param(native, scalar_type(ty)))
+                    }
+                    Type::Buffer(_) => {
+                        let address = lowering.builder.append_block_param(native, I64);
+                        let length = lowering.builder.append_block_param(native, I64);
+                        Repr::Buffer(address, length)
+                    }
+                };
+                lowering.values[param.1] = Some(representation);
+            }
+        }
+        lowering
+    }
+
+    fn value(&self, value: ValueId) -> Repr {
+        self.values[value.1].expect("verified dominating value")
+    }
+
+    fn read_words(&mut self, address: Value, ids: &[ValueId]) {
+        let mut offset = 0;
+        for &id in ids {
+            let mut next_word = || {
+                let word = self
+                    .builder
+                    .ins()
+                    .load(I64, MemFlags::new(), address, offset);
+                offset += 8;
+                word
+            };
+            let word = next_word();
+            let repr = match self.body.value_types[id.1] {
+                Type::Scalar(ty) => {
+                    let value = match ty {
+                        Scalar::I64 => word,
+                        Scalar::Bool => self.builder.ins().ireduce(I8, word),
+                        Scalar::F32 => {
+                            let low = self.builder.ins().ireduce(I32, word);
+                            self.builder.ins().bitcast(F32, MemFlags::new(), low)
+                        }
+                        Scalar::F64 => self.builder.ins().bitcast(F64, MemFlags::new(), word),
+                    };
+                    Repr::Scalar(value)
+                }
+                Type::Buffer(_) => Repr::Buffer(word, next_word()),
+            };
+            self.values[id.1] = Some(repr);
+        }
+    }
+
+    fn write_words(&mut self, address: Value, ids: &[ValueId]) {
+        let mut offset = 0;
+        for &id in ids {
+            for value in self.value(id).parts() {
+                let word = match self.builder.func.dfg.value_type(value) {
+                    I64 => value,
+                    I8 => self.builder.ins().uextend(I64, value),
+                    F32 => {
+                        let low = self.builder.ins().bitcast(I32, MemFlags::new(), value);
+                        self.builder.ins().uextend(I64, low)
+                    }
+                    F64 => self.builder.ins().bitcast(I64, MemFlags::new(), value),
+                    _ => unreachable!("private ABI scalar"),
+                };
+                self.builder
+                    .ins()
+                    .store(MemFlags::new(), word, address, offset);
+                offset += 8;
+            }
+        }
+    }
+
+    fn scratch(&mut self, bytes: u32) -> Value {
+        if bytes == 0 {
+            return self.builder.ins().iconst(I64, 0);
+        }
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            bytes,
+            3,
+        ));
+        self.builder.ins().stack_addr(I64, slot, 0)
+    }
+
+    fn call(
+        &mut self,
+        object: &mut ObjectModule,
+        callee: FuncId,
+        args: &[ValueId],
+        results: &[ValueId],
+        arg_slot: Value,
+        result_slot: Value,
+    ) {
+        self.write_words(arg_slot, args);
+        let callee = object.declare_func_in_func(callee, self.builder.func);
+        let call = self
+            .builder
+            .ins()
+            .call(callee, &[arg_slot, result_slot, self.failure]);
+        let status = self.builder.inst_results(call)[0];
+        // The verifier prohibits fallible calls. A nonzero reply violates the
+        // admitted signature; do not read possibly uninitialized result words.
+        self.builder
+            .ins()
+            .trapnz(status, TrapCode::user(1).unwrap());
+        self.read_words(result_slot, results);
+    }
+
+    fn instruction(&mut self, op: &Op, results: &[ValueId]) {
+        let get = |id: usize| self.values[id].expect("verified dominating value");
+        let scalar = |id: ValueId| get(id.1).scalar();
+        let mut flag = None;
+        let value = match *op {
+            Op::Const(constant) => match constant {
+                Constant::I64(value) => self.builder.ins().iconst(I64, value),
+                Constant::F32(bits) => self.builder.ins().f32const(Ieee32::with_bits(bits)),
+                Constant::F64(bits) => self.builder.ins().f64const(Ieee64::with_bits(bits)),
+                Constant::Bool(value) => self.builder.ins().iconst(I8, i64::from(value)),
+            },
+            Op::Checked(op, lhs, rhs) => {
+                let (value, failed) = checked(&mut self.builder, op, scalar(lhs), scalar(rhs));
+                flag = Some(failed);
+                value
+            }
+            Op::I64ToF64(value) => self.builder.ins().fcvt_from_sint(F64, scalar(value)),
+            Op::WrapAdd(lhs, rhs) => self.builder.ins().iadd(scalar(lhs), scalar(rhs)),
+            Op::Compare(cmp, lhs, rhs) => compare(&mut self.builder, cmp, scalar(lhs), scalar(rhs)),
+            Op::Select(cond, yes, no) => {
+                let (cond, yes, no) = (scalar(cond), get(yes.1), get(no.1));
+                self.values[results[0].1] = Some(match (yes, no) {
+                    (Repr::Buffer(yes_addr, yes_len), Repr::Buffer(no_addr, no_len)) => {
+                        Repr::Buffer(
+                            self.builder.ins().select(cond, yes_addr, no_addr),
+                            self.builder.ins().select(cond, yes_len, no_len),
+                        )
+                    }
+                    (yes, no) => {
+                        Repr::Scalar(self.builder.ins().select(cond, yes.scalar(), no.scalar()))
+                    }
+                });
+                return;
+            }
+            Op::Len(buffer) => get(buffer.1).buffer().1,
+            Op::Load(buffer, index) => {
+                let (address, length) = get(buffer.1).buffer();
+                let Type::Buffer(element) = self.body.value_types[buffer.1] else {
+                    unreachable!("verified buffer")
+                };
+                let ty = scalar_type(element);
+                let (address, failed, done) =
+                    self.memory_branch(address, length, scalar(index), ty.bytes(), Some(ty));
+                let value = self.builder.ins().load(ty, MemFlags::new(), address, 0);
+                self.builder.ins().jump(done, &[value.into()]);
+                self.builder.switch_to_block(done);
+                flag = Some(failed);
+                self.builder.block_params(done)[0]
+            }
+            Op::Store(buffer, index, value) => {
+                let (address, length) = get(buffer.1).buffer();
+                let (index, value) = (scalar(index), scalar(value));
+                let width = self.builder.func.dfg.value_type(value).bytes();
+                let (address, failed, done) =
+                    self.memory_branch(address, length, index, width, None);
+                self.builder.ins().store(MemFlags::new(), value, address, 0);
+                self.builder.ins().jump(done, &[]);
+                self.builder.switch_to_block(done);
+                failed
+            }
+            Op::Call(..) => unreachable!("calls need object declarations"),
+        };
+        self.values[results[0].1] = Some(Repr::Scalar(value));
+        if let Some(flag) = flag {
+            self.values[results[1].1] = Some(Repr::Scalar(flag));
+        }
+    }
+
+    fn memory_branch(
+        &mut self,
+        address: Value,
+        length: Value,
+        index: Value,
+        width: u32,
+        loaded: Option<cranelift_codegen::ir::Type>,
+    ) -> (Value, Value, Block) {
+        let access = self.builder.create_block();
+        let done = self.builder.create_block();
+        let mut failed_args = Vec::new();
+        if let Some(ty) = loaded {
+            self.builder.append_block_param(done, ty);
+            failed_args.push(zero(&mut self.builder, ty).into());
+        }
+        // With an admitted count <= i64::MAX, unsigned comparison rejects
+        // negative indices as well. No address is computed on the bad edge.
+        let failed = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, index, length);
+        self.builder
+            .ins()
+            .brif(failed, done, &failed_args, access, &[]);
+        self.builder.switch_to_block(access);
+        let offset = self.builder.ins().imul_imm(index, i64::from(width));
+        let address = self.builder.ins().iadd(address, offset);
+        (address, failed, done)
+    }
+
+    fn edge_args(&self, edge: &Edge) -> Vec<BlockArg> {
+        edge.args
+            .iter()
+            .flat_map(|&id| self.value(id).parts())
+            .map(Into::into)
+            .collect()
+    }
+
+    fn terminate(&mut self, term: &Terminator) {
+        match term {
+            Terminator::Jump(edge) => {
+                let args = self.edge_args(edge);
+                self.builder.ins().jump(self.blocks[edge.target.1], &args);
+            }
+            Terminator::Branch(cond, yes, no) => {
+                let (cond, yes_args, no_args) = (
+                    self.value(*cond).scalar(),
+                    self.edge_args(yes),
+                    self.edge_args(no),
+                );
+                self.builder.ins().brif(
+                    cond,
+                    self.blocks[yes.target.1],
+                    &yes_args,
+                    self.blocks[no.target.1],
+                    &no_args,
+                );
+            }
+            Terminator::Return(values) => {
+                self.write_words(self.results, values);
+                let status = self.builder.ins().iconst(I32, 0);
+                self.builder.ins().return_(&[status]);
+            }
+            Terminator::Fail { site, lane } => {
+                let site = self.builder.ins().iconst(I64, site.0 as i64);
+                let has_lane = self.builder.ins().iconst(I64, i64::from(lane.is_some()));
+                let lane = match lane {
+                    Some(id) => self.value(*id).scalar(),
+                    None => self.builder.ins().iconst(I64, 0),
+                };
+                for (offset, value) in [(0, site), (8, has_lane), (16, lane)] {
+                    self.builder
+                        .ins()
+                        .store(MemFlags::new(), value, self.failure, offset);
+                }
+                let status = self.builder.ins().iconst(I32, 1);
+                self.builder.ins().return_(&[status]);
+            }
+        }
+    }
+}
+
+fn zero(builder: &mut FunctionBuilder<'_>, ty: cranelift_codegen::ir::Type) -> Value {
+    match ty {
+        F32 => builder.ins().f32const(Ieee32::with_bits(0)),
+        F64 => builder.ins().f64const(Ieee64::with_bits(0)),
+        _ => builder.ins().iconst(ty, 0),
+    }
+}
+
+fn checked(builder: &mut FunctionBuilder<'_>, op: Math, lhs: Value, rhs: Value) -> (Value, Value) {
+    let ty = builder.func.dfg.value_type(lhs);
+    let (value, failed) = if ty == I64 {
+        match op {
+            Math::Add => builder.ins().sadd_overflow(lhs, rhs),
+            Math::Sub => builder.ins().ssub_overflow(lhs, rhs),
+            Math::Mul => builder.ins().smul_overflow(lhs, rhs),
+            Math::Div => {
+                let zero = builder.ins().icmp_imm(IntCC::Equal, rhs, 0);
+                let min = builder.ins().icmp_imm(IntCC::Equal, lhs, i64::MIN);
+                let minus_one = builder.ins().icmp_imm(IntCC::Equal, rhs, -1);
+                let overflow = builder.ins().band(min, minus_one);
+                let failed = builder.ins().bor(zero, overflow);
+                let one = builder.ins().iconst(I64, 1);
+                let safe_rhs = builder.ins().select(failed, one, rhs);
+                (builder.ins().sdiv(lhs, safe_rhs), failed)
+            }
+        }
+    } else {
+        let value = match op {
+            Math::Add => builder.ins().fadd(lhs, rhs),
+            Math::Sub => builder.ins().fsub(lhs, rhs),
+            Math::Mul => builder.ins().fmul(lhs, rhs),
+            Math::Div => builder.ins().fdiv(lhs, rhs),
+        };
+        let (bits_ty, exp_mask) = if ty == F32 {
+            (I32, 0x7f80_0000)
+        } else {
+            (I64, 0x7ff0_0000_0000_0000)
+        };
+        let bits = builder.ins().bitcast(bits_ty, MemFlags::new(), value);
+        let exponent = builder.ins().band_imm(bits, exp_mask);
+        let failed = builder.ins().icmp_imm(IntCC::Equal, exponent, exp_mask);
+        (value, failed)
+    };
+    let placeholder = zero(builder, ty);
+    (builder.ins().select(failed, placeholder, value), failed)
+}
+
+fn compare(builder: &mut FunctionBuilder<'_>, cmp: Compare, lhs: Value, rhs: Value) -> Value {
+    if builder.func.dfg.value_type(lhs).is_float() {
+        let condition = match cmp {
+            Compare::Eq => FloatCC::Equal,
+            Compare::Ne => FloatCC::NotEqual,
+            Compare::Lt => FloatCC::LessThan,
+            Compare::Le => FloatCC::LessThanOrEqual,
+            Compare::Gt => FloatCC::GreaterThan,
+            Compare::Ge => FloatCC::GreaterThanOrEqual,
+        };
+        builder.ins().fcmp(condition, lhs, rhs)
+    } else {
+        let condition = match cmp {
+            Compare::Eq => IntCC::Equal,
+            Compare::Ne => IntCC::NotEqual,
+            Compare::Lt => IntCC::SignedLessThan,
+            Compare::Le => IntCC::SignedLessThanOrEqual,
+            Compare::Gt => IntCC::SignedGreaterThan,
+            Compare::Ge => IntCC::SignedGreaterThanOrEqual,
+        };
+        builder.ins().icmp(condition, lhs, rhs)
+    }
+}
+
+#[cfg(all(
+    test,
+    target_arch = "x86_64",
+    target_os = "linux",
+    target_env = "gnu",
+    target_pointer_width = "64"
+))]
+mod tests;

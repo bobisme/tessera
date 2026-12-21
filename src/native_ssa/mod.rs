@@ -4,6 +4,8 @@
 
 pub(crate) mod builder;
 mod check;
+#[cfg(feature = "native-cranelift")]
+pub(crate) mod clif;
 mod dump;
 pub(crate) mod llvm;
 pub(crate) mod storage;

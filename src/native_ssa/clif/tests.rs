@@ -1,0 +1,526 @@
+use super::*;
+use crate::native_ssa::{
+    Effect, FailureSite, Module, SiteId,
+    eval::{self, EvalError, Limits, Value as EvalValue},
+    tests::{end, nested_loops, one, plain},
+};
+use std::{fmt::Write, fs, process::Command};
+
+fn run_object(object: &[u8], functions: &[FunctionId], c_main: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = String::from("#include <assert.h>\n#include <stdint.h>\n#include <stddef.h>\n");
+    for &FunctionId(id) in functions {
+        writeln!(
+            c,
+            "extern uint32_t tessera_fn_{id}(const uint64_t *, uint64_t *, uint64_t *);"
+        )
+        .unwrap();
+    }
+    c.push_str(c_main);
+    fs::write(dir.path().join("test.c"), c).unwrap();
+    fs::write(dir.path().join("kernels.o"), object).unwrap();
+    let link = Command::new("cc")
+        .current_dir(dir.path())
+        .args(["-std=c11", "-Werror", "test.c", "kernels.o", "-o", "test"])
+        .output()
+        .unwrap();
+    assert!(
+        link.status.success(),
+        "{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+    let execution = Command::new(dir.path().join("test"))
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        execution.status.success(),
+        "{}: {}",
+        execution.status,
+        String::from_utf8_lossy(&execution.stderr)
+    );
+}
+
+fn bits(value: EvalValue) -> u64 {
+    match value {
+        EvalValue::Scalar(Constant::I64(value)) => value as u64,
+        EvalValue::Scalar(Constant::F32(value)) => u64::from(value),
+        EvalValue::Scalar(Constant::F64(value)) => value,
+        EvalValue::Scalar(Constant::Bool(value)) => u64::from(value),
+        EvalValue::Buffer(_) => panic!("fixture requires scalar bits"),
+    }
+}
+
+#[test]
+fn converts_signed_integers() {
+    let (module, id, main) = crate::native_ssa::tests::conversion_fixture();
+    run_object(&emit(module.verify().unwrap(), &[]).unwrap(), &[id], &main);
+}
+
+#[test]
+fn checked_math_matches_reference_at_each_width() {
+    use Constant::{F32, F64, I64};
+    let mut module = Module::default();
+    let mut ids = Vec::new();
+    let mut cases = Vec::new();
+    for (ty, inputs) in [
+        (
+            Type::I64,
+            [
+                I64(i64::MIN),
+                I64(i64::MAX),
+                I64(-1),
+                I64(0),
+                I64(1),
+                I64(2),
+            ],
+        ),
+        (
+            Type::F32,
+            [
+                F32(f32::MAX.to_bits()),
+                F32(16_777_216f32.to_bits()),
+                F32((-0.0f32).to_bits()),
+                F32(0),
+                F32(1f32.to_bits()),
+                F32(2f32.to_bits()),
+            ],
+        ),
+        (
+            Type::F64,
+            [
+                F64(f64::MAX.to_bits()),
+                F64(16_777_216f64.to_bits()),
+                F64((-0.0f64).to_bits()),
+                F64(0),
+                F64(1f64.to_bits()),
+                F64(2f64.to_bits()),
+            ],
+        ),
+    ] {
+        for op in [Math::Add, Math::Sub, Math::Mul, Math::Div] {
+            let id = module
+                .declare(
+                    format!("{ty}_{}", op.name()),
+                    Signature {
+                        params: vec![ty, ty],
+                        results: vec![ty, Type::BOOL, Type::BOOL],
+                        ..Signature::default()
+                    },
+                )
+                .unwrap();
+            module
+                .define(id, plain(), |b| {
+                    let block = b.entry();
+                    let [lhs, rhs] = b.params(block)?[..] else {
+                        unreachable!()
+                    };
+                    let mut values = b.emit(block, Op::Checked(op, lhs, rhs), plain())?;
+                    values.push(one(b, block, Op::Compare(Compare::Lt, lhs, rhs))?);
+                    end(b, block, Terminator::Return(values))
+                })
+                .unwrap();
+            ids.push(id);
+            cases.extend(inputs.into_iter().flat_map(|lhs| {
+                inputs
+                    .into_iter()
+                    .map(move |rhs| (id, [lhs.into(), rhs.into()]))
+            }));
+        }
+    }
+    let verified = module.verify().unwrap();
+    let mut c = String::from("int main(void) { uint64_t out[3], fail[3] = {8,9,10};\n");
+    for (FunctionId(id), args) in cases {
+        let run = eval::execute(verified, FunctionId(id), &args, &mut [], Limits::default());
+        let expected = run.outcome.unwrap();
+        let [lhs, rhs] = args.map(bits);
+        writeln!(
+            c,
+            "assert(tessera_fn_{id}((uint64_t[]){{{lhs:#x}ULL,{rhs:#x}ULL}},out,fail)==0);"
+        )
+        .unwrap();
+        for (index, value) in expected.into_iter().enumerate() {
+            writeln!(c, "assert(out[{index}]=={:#x}ULL);", bits(value)).unwrap();
+        }
+    }
+    c.push_str("assert(fail[0]==8 && fail[1]==9 && fail[2]==10); }");
+    run_object(&emit(verified, &[]).unwrap(), &ids, &c);
+}
+
+#[test]
+fn branches_and_memory_match_reference_failure_and_effect_prefix() {
+    let mut module = nested_loops();
+    let buffer = Type::Buffer(Scalar::I64);
+    for operation in ["first", "second"] {
+        module
+            .add_failure_site(FailureSite {
+                class: crate::FailureClass::Bounds,
+                operation: operation.into(),
+                message: None,
+                origin: None,
+            })
+            .unwrap();
+    }
+    let id = module
+        .declare(
+            "stage",
+            Signature {
+                params: vec![buffer, Type::I64],
+                results: vec![Type::I64, Type::I64, Type::BOOL],
+                effects: [Effect::ReadMemory, Effect::WriteMemory].into(),
+                can_fail: true,
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let [stage, index] = b.params(entry)?[..] else {
+                unreachable!()
+            };
+            // The load uses an SSA definition from a higher-numbered dominator.
+            let load = b.block(&[], plain())?;
+            let store = b.block(&[], plain())?;
+            let empty = b.block(&[], plain())?;
+            let invalid = b.block(&[], plain())?;
+            let len = one(b, entry, Op::Len(stage))?;
+            let zero = one(b, entry, Op::Const(Constant::I64(0)))?;
+            let is_empty = one(b, entry, Op::Compare(Compare::Eq, len, zero))?;
+            end(
+                b,
+                entry,
+                Terminator::Branch(is_empty, Edge::new(empty, []), Edge::new(store, [])),
+            )?;
+            let marker = one(b, store, Op::Const(Constant::I64(99)))?;
+            one(b, store, Op::Store(stage, zero, marker))?;
+            let failed = one(b, store, Op::Store(stage, index, len))?;
+            end(
+                b,
+                store,
+                Terminator::Branch(failed, Edge::new(invalid, []), Edge::new(load, [])),
+            )?;
+            let mut values = b.emit(load, Op::Load(stage, index), plain())?;
+            values.insert(0, marker);
+            end(b, load, Terminator::Return(values))?;
+            end(
+                b,
+                empty,
+                Terminator::Fail {
+                    site: SiteId(0),
+                    lane: None,
+                },
+            )?;
+            end(
+                b,
+                invalid,
+                Terminator::Fail {
+                    site: SiteId(1),
+                    lane: Some(index),
+                },
+            )
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    let mut c = String::from("int main(void) {\n");
+    for (outer, inner) in [(2, 3), (0, 3), (3, -1)] {
+        let result = eval::execute(
+            verified,
+            FunctionId(0),
+            &[Constant::I64(outer).into(), Constant::I64(inner).into()],
+            &mut [],
+            Limits::default(),
+        )
+        .outcome
+        .unwrap();
+        writeln!(c, "{{ uint64_t out=42, fail[3]={{42,42,42}}; assert(tessera_fn_0((uint64_t[]){{{outer},{inner}}},&out,fail)==0 && out=={}); }}", bits(result[0])).unwrap();
+    }
+    for (index, count) in [(0, 0), (-1, 2), (2, 2), (i64::MAX, 2), (0, 2), (1, 2)] {
+        use Constant::I64;
+        let mut memory = [eval::Buffer {
+            element: Scalar::I64,
+            cells: vec![I64(7); count],
+        }];
+        let result = eval::execute(
+            verified,
+            id,
+            &[EvalValue::Buffer(0), I64(index).into()],
+            &mut memory,
+            Limits::default(),
+        );
+        let (expected_status, out, fail, trace): (u32, _, _, &[_]) = match result.outcome {
+            Ok(out) => (
+                0,
+                out.into_iter().map(bits).collect::<Vec<_>>(),
+                [42; 3],
+                &[0, 2, 1],
+            ),
+            Err(EvalError::Failed { site, lane }) => (
+                1,
+                vec![42; 3],
+                [
+                    site.0 as u64,
+                    u64::from(lane.is_some()),
+                    lane.unwrap_or(0) as u64,
+                ],
+                if lane.is_some() { &[0, 2, 4] } else { &[0, 3] },
+            ),
+            other => panic!("unexpected reference outcome: {other:?}"),
+        };
+        assert_eq!(
+            result
+                .blocks
+                .iter()
+                .map(|block| block.1)
+                .collect::<Vec<_>>(),
+            trace
+        );
+        let address = if count == 0 {
+            "0"
+        } else {
+            "(uintptr_t)&stage[1]"
+        };
+        writeln!(
+            c,
+            "{{ uint64_t stage[]={{313,7,7,313}}, out[]={{42,42,42}}, fail[]={{42,42,42}};"
+        )
+        .unwrap();
+        writeln!(c, "assert(tessera_fn_1((uint64_t[]){{{address},{count},{:#x}ULL}},out,fail)=={expected_status});", index as u64).unwrap();
+        for (i, (out, fail)) in out.into_iter().zip(fail).enumerate() {
+            writeln!(
+                c,
+                "assert(out[{i}]=={out:#x}ULL && fail[{i}]=={fail:#x}ULL);"
+            )
+            .unwrap();
+        }
+        for (i, &cell) in memory[0].cells.iter().enumerate() {
+            writeln!(c, "assert(stage[{}]=={});", i + 1, bits(cell.into())).unwrap();
+        }
+        c.push_str("assert(stage[0]==313 && stage[3]==313); }\n");
+    }
+    c.push('}');
+    run_object(&emit(verified, &[]).unwrap(), &[FunctionId(0), id], &c);
+}
+
+#[test]
+fn calls_link_internal_and_admitted_runtime_symbols_with_typed_words() {
+    let mut module = Module::default();
+    let buffer = Type::Buffer(Scalar::Bool);
+    let signature = Signature {
+        params: vec![Type::F32, buffer, Type::F64],
+        results: vec![buffer, Type::F32, Type::F64, Type::BOOL],
+        effects: [Effect::Host].into(),
+        can_fail: false,
+    };
+    let external = module.declare("nc_probe_v1", signature.clone()).unwrap();
+    let wrapper = module.declare("wrapper", signature.clone()).unwrap();
+    let internal = module.declare("internal", signature.clone()).unwrap();
+    for (id, callee) in [(wrapper, internal), (internal, external)] {
+        module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let args = b.params(entry)?.to_vec();
+                let results = b.emit(entry, Op::Call(callee, args), plain())?;
+                end(b, entry, Terminator::Return(results))
+            })
+            .unwrap();
+    }
+    let verified = module.verify().unwrap();
+    assert!(
+        matches!(emit(verified, &[]), Err(Error::RuntimeSymbol { function, .. }) if function == external)
+    );
+    assert!(matches!(
+        emit(verified, &[("nc_probe_v1", &Signature::default())]),
+        Err(Error::RuntimeSymbol { function, .. }) if function == external
+    ));
+    run_object(
+        &emit(verified, &[("nc_probe_v1", &signature)]).unwrap(),
+        &[wrapper],
+        r#"
+uint32_t nc_probe_v1(const uint64_t *args, uint64_t *out, uint64_t *fail) {
+    assert(args[0]==0x80000000 && args[2]==2 && args[3]==0x8000000000000000ULL);
+    assert(((const uint8_t *)(uintptr_t)args[1])[1]==1);
+    assert((uintptr_t)args % 8 == 0 && (uintptr_t)out % 8 == 0 && (uintptr_t)fail % 8 == 0);
+    assert(args[1]!=0 && args!=out && args!=fail && out!=fail);
+    out[0]=args[1]; out[1]=args[2]; out[2]=args[0]; out[3]=args[3]; out[4]=1;
+    return 0;
+}
+int main(void) {
+    uint8_t data[] = {0,1};
+    const uint64_t args[] = {0x80000000,(uintptr_t)data,2,0x8000000000000000ULL};
+    uint64_t out[] = {99,99,99,99,99,99}, fail[] = {42,42,42};
+    assert(tessera_fn_1(args,out,fail)==0);
+    assert(out[0]==args[1] && out[1]==2 && out[2]==args[0] && out[3]==args[3]);
+    assert(out[4]==1 && out[5]==99 && fail[0]==42 && fail[1]==42 && fail[2]==42);
+}
+"#,
+    );
+}
+
+#[test]
+fn empty_word_arrays_and_unversioned_symbols() {
+    let mut module = Module::default();
+    let id = module.declare("empty", Signature::default()).unwrap();
+    module
+        .define(id, plain(), |b| {
+            end(b, b.entry(), Terminator::Return(vec![]))
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    run_object(
+        &emit(verified, &[]).unwrap(),
+        &[id],
+        "int main(void) { uint64_t fail[3]={4,5,6}; assert(tessera_fn_0(NULL,NULL,fail)==0); assert(fail[0]==4 && fail[1]==5 && fail[2]==6); }",
+    );
+    let unsupported = module.declare("unversioned", Signature::default()).unwrap();
+    assert!(matches!(
+        emit(module.verify().unwrap(), &[("unversioned", &Signature::default())]),
+        Err(Error::RuntimeSymbol { function, .. }) if function == unsupported
+    ));
+}
+
+#[test]
+fn selected_buffers_use_element_width_and_zero_invalid_loads() {
+    let mut module = Module::default();
+    let mut ids = Vec::new();
+    for scalar in [Scalar::Bool, Scalar::F32, Scalar::F64] {
+        let element = Type::Scalar(scalar);
+        let buffer = Type::Buffer(scalar);
+        let id = module
+            .declare(
+                scalar.name(),
+                Signature {
+                    params: vec![buffer, buffer, Type::BOOL, Type::I64, element],
+                    results: vec![element, Type::BOOL, Type::BOOL],
+                    effects: [Effect::ReadMemory, Effect::WriteMemory].into(),
+                    can_fail: false,
+                },
+            )
+            .unwrap();
+        module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let [dst, other, select, index, value] = b.params(entry)?[..] else {
+                    unreachable!()
+                };
+                let selected = one(b, entry, Op::Select(select, dst, other))?;
+                let access = b.block(&[buffer], plain())?;
+                end(b, entry, Terminator::Jump(Edge::new(access, [selected])))?;
+                let target = b.params(access)?[0];
+                let store_failed = one(b, access, Op::Store(target, index, value))?;
+                let mut results = b.emit(access, Op::Load(target, index), plain())?;
+                results.push(store_failed);
+                end(b, access, Terminator::Return(results))
+            })
+            .unwrap();
+        ids.push(id);
+    }
+    run_object(
+        &emit(module.verify().unwrap(), &[]).unwrap(),
+        &ids,
+        r#"
+typedef uint32_t (*kernel)(const uint64_t *, uint64_t *, uint64_t *);
+void check(kernel fn, void *stage, uint64_t bits) {
+    uint64_t args[] = {(uintptr_t)stage,2,0,0,1,1,bits};
+    uint64_t out[3], fail[] = {42,42,42};
+    assert(fn(args,out,fail)==0 && out[0]==bits && out[1]==0 && out[2]==0);
+    args[4]=0; /* Select the null empty buffer, not the writable stage. */
+    args[5]=0;
+    assert(fn(args,out,fail)==0 && out[0]==0 && out[1]==1 && out[2]==1);
+    args[4]=1;
+    args[5]=UINT64_MAX; /* Negative index against a nonempty buffer. */
+    assert(fn(args,out,fail)==0 && out[0]==0 && out[1]==1 && out[2]==1);
+    assert(fail[0]==42 && fail[1]==42 && fail[2]==42);
+}
+int main(void) {
+    uint8_t a[] = {0,0,0};
+    float b[] = {1.0f,1.0f,1.0f};
+    double c[] = {1.0,1.0,1.0};
+    check(tessera_fn_0,a,1);
+    check(tessera_fn_1,b,0x80000000);
+    check(tessera_fn_2,c,0x8000000000000000ULL);
+    assert(a[0]==0 && a[1]==1 && a[2]==0);
+    assert(b[0]==1.0f && b[1]==0.0f && b[2]==1.0f);
+    assert(c[0]==1.0 && c[1]==0.0 && c[2]==1.0);
+}
+"#,
+    );
+}
+
+#[test]
+fn loop_records_the_reference_block_trace() {
+    use Constant::I64;
+    let mut module = Module::default();
+    let id = module
+        .declare(
+            "trace",
+            Signature {
+                params: vec![Type::Buffer(Scalar::I64), Type::I64],
+                effects: [Effect::WriteMemory].into(),
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let [trace, limit] = b.params(entry)?[..] else {
+                unreachable!()
+            };
+            let header = b.block(&[Type::I64], plain())?;
+            let step = b.block(&[], plain())?;
+            let done = b.block(&[], plain())?;
+            let zero = one(b, entry, Op::Const(I64(0)))?;
+            let unit = one(b, entry, Op::Const(I64(1)))?;
+            one(b, entry, Op::Store(trace, zero, zero))?;
+            end(b, entry, Terminator::Jump(Edge::new(header, [unit])))?;
+
+            let cursor = b.params(header)?[0];
+            one(b, header, Op::Store(trace, cursor, unit))?;
+            let next = one(b, header, Op::WrapAdd(cursor, unit))?;
+            let again = one(b, header, Op::Compare(Compare::Lt, cursor, limit))?;
+            end(
+                b,
+                header,
+                Terminator::Branch(again, Edge::new(step, []), Edge::new(done, [])),
+            )?;
+
+            let two = one(b, step, Op::Const(I64(2)))?;
+            one(b, step, Op::Store(trace, next, two))?;
+            let cursor = one(b, step, Op::WrapAdd(next, unit))?;
+            end(b, step, Terminator::Jump(Edge::new(header, [cursor])))?;
+
+            let three = one(b, done, Op::Const(I64(3)))?;
+            one(b, done, Op::Store(trace, next, three))?;
+            end(b, done, Terminator::Return(vec![]))
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    let mut c = String::from("int main(void) {\n");
+    for limit in [0, 1, 3, 6] {
+        let mut memory = [eval::Buffer {
+            element: Scalar::I64,
+            cells: vec![I64(-1); 10],
+        }];
+        let reference = eval::execute(
+            verified,
+            id,
+            &[EvalValue::Buffer(0), I64(limit).into()],
+            &mut memory,
+            Limits::default(),
+        );
+        assert_eq!(reference.outcome, Ok(vec![]));
+        writeln!(c, "{{ int64_t trace[10]; uint64_t fail[3];").unwrap();
+        writeln!(c, "for(size_t i=0;i<10;i++) trace[i]=-1;").unwrap();
+        writeln!(
+            c,
+            "assert(tessera_fn_0((uint64_t[]){{(uintptr_t)trace,10,{limit}}},NULL,fail)==0);"
+        )
+        .unwrap();
+        for (index, block) in reference.blocks.iter().enumerate() {
+            writeln!(c, "assert(trace[{index}]=={});", block.1).unwrap();
+        }
+        writeln!(c, "assert(trace[{}]==-1); }}", reference.blocks.len()).unwrap();
+    }
+    c.push('}');
+    run_object(&emit(verified, &[]).unwrap(), &[id], &c);
+}
