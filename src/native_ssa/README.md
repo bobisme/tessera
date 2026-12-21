@@ -31,6 +31,10 @@ does not trap or select a Tessera error on its own. The lowering must inspect
 the flag and use explicit control flow or carry a pending failure according
 to the source plan. A `fail` terminator names the source site and optionally
 supplies a logical lane; it does not encode a native status word.
+Sites with a completely static diagnostic also carry the interpreter message.
+`i64.to_f64` rounds a signed integer to binary64 (nearest, ties to even).
+It has no warning side effect; use it for an explicit conversion or when
+an implicit operation cannot require a warning.
 
 `load` returns `(value, failed)` and `store` returns `failed`. A negative or
 out-of-bounds index sets the flag; an invalid load has a zero/false payload, and
@@ -48,6 +52,13 @@ Origins can identify a Tessera graph slot, an authored operation span, and
 innermost-to-outermost inlining call sites. Guard failure sites reference
 origins independently of the branch or instruction that uses them.
 Optimization reasons are annotations, never proof that a rewrite is legal.
+
+The linked-plan boundary currently accepts pure entries over already-admitted,
+unrefined `Int`, `Bool`, `F32`, and `Real` parameters with one scalar result.
+It lowers checked arithmetic, scalar comparisons, and lazy regions in source
+order. Unsupported typed steps refuse before the consumer runs, even if they
+appear inside a dead region. Launcher admission and metering are outside this
+kernel boundary.
 
 ## Examples
 

@@ -136,6 +136,10 @@ impl<F: Fn(ValueId) -> Result<(), Error>> Check<'_, F> {
                 self.expect(*rhs, ty)?;
                 vec![ty, Type::BOOL]
             }
+            Op::I64ToF64(value) => {
+                self.expect(*value, Type::I64)?;
+                vec![Type::F64]
+            }
             Op::WrapAdd(lhs, rhs) => {
                 self.expect(*lhs, Type::I64)?;
                 self.expect(*rhs, Type::I64)?;

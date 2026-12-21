@@ -279,6 +279,7 @@ fn verifier_checks_checked_results_edges_returns_and_failure_sites() {
         .add_failure_site(FailureSite {
             class: crate::FailureClass::Arithmetic,
             operation: "add".into(),
+            message: None,
             origin: None,
         })
         .unwrap();
@@ -549,6 +550,7 @@ fn dump_traces_an_output_and_failed_guard_to_linked_source() {
             .add_failure_site(FailureSite {
                 class: crate::FailureClass::Arithmetic,
                 operation: "add".into(),
+                message: None,
                 origin: Some(origin),
             })
             .unwrap();

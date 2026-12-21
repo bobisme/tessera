@@ -1,5 +1,5 @@
 //! Shared native CPU SSA. See `README.md` for the semantic contract.
-// The production lowerer and emitters do not consume the core yet.
+// No production backend consumes the verified entry boundary yet.
 #![allow(dead_code)]
 
 pub(crate) mod builder;

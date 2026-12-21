@@ -232,6 +232,9 @@ fn evaluate(
     Ok(match op {
         Op::Const(value) => Results::One((*value).into()),
         Op::Checked(op, lhs, rhs) => checked(*op, get(*lhs), get(*rhs)),
+        Op::I64ToF64(value) => {
+            Results::One(Constant::F64((integer(get(*value)) as f64).to_bits()).into())
+        }
         Op::WrapAdd(lhs, rhs) => {
             Results::One(Constant::I64(integer(get(*lhs)).wrapping_add(integer(get(*rhs)))).into())
         }
@@ -574,6 +577,7 @@ mod tests {
             .add_failure_site(FailureSite {
                 class: crate::FailureClass::Bounds,
                 operation: "index".into(),
+                message: None,
                 origin: None,
             })
             .unwrap();

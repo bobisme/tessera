@@ -67,6 +67,10 @@ impl fmt::Display for Dump<'_> {
             if let Some(origin) = site.origin {
                 write!(f, " @{origin}")?;
             }
+            if let Some(message) = &site.message {
+                f.write_str(" message=")?;
+                quoted(f, message)?;
+            }
             writeln!(f)?;
         }
         for (index, function) in self.module.functions.iter().enumerate() {
@@ -185,6 +189,7 @@ fn op(f: &mut fmt::Formatter<'_>, op: &Op) -> fmt::Result {
         Op::Const(Constant::F64(bits)) => write!(f, "const f64:0x{bits:016x}"),
         Op::Const(Constant::Bool(value)) => write!(f, "const {value}"),
         Op::Checked(math, lhs, rhs) => write!(f, "checked.{} {lhs}, {rhs}", math.name()),
+        Op::I64ToF64(value) => write!(f, "i64.to_f64 {value}"),
         Op::WrapAdd(lhs, rhs) => write!(f, "wrap.add {lhs}, {rhs}"),
         Op::Compare(cmp, lhs, rhs) => write!(f, "cmp.{} {lhs}, {rhs}", cmp.name()),
         Op::Select(cond, yes, no) => write!(f, "select {cond}, {yes}, {no}"),

@@ -14,6 +14,21 @@ impl Deref for Verified<'_> {
     }
 }
 
+impl Verified<'_> {
+    /// Materialize a failure site whose entire message is known statically.
+    /// Dynamic data is left to the caller for sites without a static message.
+    pub(crate) fn static_failure(&self, id: SiteId) -> Option<crate::ExecutionFailure> {
+        let site = self.failure_sites.get(id.0)?;
+        let mut failure =
+            crate::ExecutionFailure::new(site.class, &site.operation, site.message.as_ref()?);
+        if let Some(origin) = site.origin.and_then(|origin| self.origins.get(origin.0)) {
+            failure.declaration = origin.operation.clone().map(Box::new);
+            failure.call = origin.inlined_at.first().cloned().map(Box::new);
+        }
+        Some(failure)
+    }
+}
+
 impl Module {
     pub(crate) fn verify(&self) -> Result<Verified<'_>, Error> {
         for site in &self.failure_sites {

@@ -174,6 +174,8 @@ pub(crate) struct Origin {
 pub(crate) struct FailureSite {
     pub(crate) class: FailureClass,
     pub(crate) operation: String,
+    /// The oracle message for sites without dynamic diagnostic data.
+    pub(crate) message: Option<String>,
     pub(crate) origin: Option<OriginId>,
 }
 
@@ -187,6 +189,7 @@ pub(crate) struct Metadata {
 pub(crate) enum Op {
     Const(Constant),
     Checked(Math, ValueId, ValueId),
+    I64ToF64(ValueId),
     WrapAdd(ValueId, ValueId),
     Compare(Compare, ValueId, ValueId),
     Select(ValueId, ValueId, ValueId),

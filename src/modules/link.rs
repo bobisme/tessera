@@ -445,7 +445,7 @@ impl Linked {
         self.entry_name.as_deref() == Some("main")
     }
 
-    pub(super) fn has_host_calls(&self) -> bool {
+    pub(crate) fn has_host_calls(&self) -> bool {
         !self.hosts.is_empty()
     }
 
