@@ -247,7 +247,14 @@ Unicode scalar decoding follow the stock interpreter. `--dims` applies to ranked
 arrays only. Scalars check arity before values; arrays parse the entire
 input before shape binding and apply finite-value checks at input admission.
 Results use stock scalar and dense formatting, including `[]` for any empty
-array, and publish stdout only after success. Failure exits 1, with a plain
+array, and publish stdout only after success. A flat named record is listed
+in an optional trailing `FLDS` section of `TSLAUN02` (after any `FUSE`
+section) as source-ordered `(name, slot)` pairs; the first pair must repeat
+the header's result slot and label. Names must be distinct and non-empty,
+slots must be materialized (not internal to a fused region), and every field
+is kept from scratch reuse. The launcher formats all fields only after the
+last stage succeeds; a checked failure in any stage, including a later
+helper call, publishes none of them. Failure exits 1, with a plain
 diagnostic or one structured failure on stderr. The old 1 MiB byte cap has
 been removed; ranked arrays still observe stock shape/resource limits,
 including limits on nonzero extents of empty shapes.
@@ -263,7 +270,9 @@ return the same structured admission refusal as stock.
 Limits of the pure launcher:
 
 - Scalar and array operation support is bounded by their checked native
-  lowering. Arrays require one flat result, unrefined homogeneous numeric
+  lowering. Arrays and vectors return one result or a flat named record of
+  at most 64 array or scalar fields; nested products and tuples are refused
+  before code generation. Arrays require unrefined homogeneous numeric
   inputs and rank at most eight. Real `exp` (dense or after a reduction)
   is admitted and calls the C library `exp` that the interpreter's
   `f64::exp` binds, so its executable links `libm`; F32 `exp`, `sqrt`,

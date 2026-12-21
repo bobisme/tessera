@@ -55,7 +55,9 @@ impl NativeArray<'_> {
                 last_use[*source] = Some(index);
             }
         }
-        last_use[self.result] = Some(self.steps.len());
+        for &(_, slot) in &self.fields {
+            last_use[slot] = Some(self.steps.len());
+        }
         if let Some(plan) = ranked {
             for (&index, guards) in &plan.guards {
                 for guard in guards {

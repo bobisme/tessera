@@ -250,6 +250,54 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         "main(x) : Vec Int n → Vec Int n ← ((x + x) + x) + x\n",
     )
     .unwrap();
+    // Flat named records: two helper calls, reordered vector fields, and a
+    // published field that is also the boundary of a fused region.
+    fs::write(
+        root.join("helpers.tes"),
+        include_str!("fixtures/backends/repeated-helper.tes"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("products.tes"),
+        include_str!("fixtures/backends/record.tes"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("fields.tes"),
+        "main(a) : Vec Int n → ⟨x: Vec Int n ∥ s: Int⟩ ←\n  b ← (a + a) * a\n  ⟨x: b ∥ s: sum (b + a)⟩\n",
+    )
+    .unwrap();
+    // Nested products and tuples still refuse before publication.
+    let refused_products = [
+        (
+            "nested-vector",
+            "main(xs) ←\n  ⟨outer: ⟨total: sum xs ∥ size: length xs⟩ ∥ n: length xs⟩\n",
+            "native vectors require one flat result or a flat named record",
+        ),
+        (
+            "tuple-vector",
+            "main(xs) ← (sum xs, length xs)\n",
+            "native vectors require one flat result or a flat named record",
+        ),
+        (
+            "nested-array",
+            "main(a,b) : Vec Int n × Vec Int m → ⟨p: ⟨q: Vec Int n⟩ ∥ r: Vec Int m⟩\n  ← ⟨p: ⟨q: a⟩ ∥ r: b⟩\n",
+            "native arrays require one flat result or a flat named record",
+        ),
+        (
+            "tuple-array",
+            "main(a,b) : Vec Int n × Vec Int m → (Vec Int n, Vec Int m) ← (a, b)\n",
+            "native arrays require one flat result or a flat named record",
+        ),
+        (
+            "owned-field",
+            "main(s) : String → ⟨a: String ∥ n: Int⟩ ← ⟨a: s ∥ n: length s⟩\n",
+            "native SSA requires one scalar result",
+        ),
+    ];
+    for (name, source, _) in refused_products {
+        fs::write(root.join(format!("{name}.tes")), source).unwrap();
+    }
     fs::write(
         root.join("effect.tes"),
         "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n",
@@ -438,6 +486,36 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             ),
             ("reuse", &[("1 2 3", &[][..])][..]),
             (
+                "helpers",
+                &[
+                    ("1 2 3", &["--dims", "n=1,m=2"][..]),
+                    ("", &["--dims", "n=0,m=0"]),
+                    ("3e38 1 2", &["--dims", "n=1,m=2"]),
+                    ("1 2 3e38", &["--dims", "n=1,m=2"]),
+                    ("1 2", &["--dims", "n=1,m=2"]),
+                    ("1 2 3", &["--max-work=0"]),
+                ][..],
+            ),
+            (
+                "products",
+                &[
+                    ("1 2", &[][..]),
+                    ("", &[]),
+                    ("9223372036854775807 1", &[]),
+                    ("bad", &[]),
+                ][..],
+            ),
+            (
+                "fields",
+                &[
+                    ("1 2 3", &[][..]),
+                    ("", &[]),
+                    ("4611686018427387904 1", &[]),
+                    ("3037000500 1", &[]),
+                    ("1 4611686018427387904", &[]),
+                ][..],
+            ),
+            (
                 "take",
                 &[
                     ("1 2 3 400", &[][..]),
@@ -452,10 +530,13 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             let executable = root.join(format!("{backend}-{name}"));
             let mut command = build(backend, &input_source, &executable, path);
             let dump = root.join(format!("{backend}-{name}.ssa"));
-            if matches!(name, "fusion" | "vector" | "array" | "take") {
+            if matches!(name, "fusion" | "vector" | "array" | "take" | "fields") {
                 command.arg("--native-fusion");
             }
-            let explain = matches!(name, "fusion" | "vector" | "reuse" | "array" | "take");
+            let explain = matches!(
+                name,
+                "fusion" | "vector" | "reuse" | "array" | "take" | "products" | "fields"
+            );
             if explain {
                 command.arg("--dump-ssa").arg(&dump);
             }
@@ -493,6 +574,15 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
                         "ordered: stage=0 result-slot=1 take-view source-slot=0 prefix=3 checked-length",
                         "ordered: stage=1 result-slot=2 sum kernel=fn0 operand-slots=[1]",
                         "runtime-reuse=refused reason=Unsupported",
+                    ],
+                    "products" => &[
+                        "ordered: publish fields after success in source order: size=slot2, total=slot1",
+                    ],
+                    "fields" => &[
+                        "fusion=selected regions=2",
+                        "fusion-region stages=0..2 kernel=fn4 operand-slots=[0] result=dense result-slot=2",
+                        "fusion-region stages=2..4 kernel=fn5 operand-slots=[2, 0] result=sum result-slot=4",
+                        "ordered: publish fields after success in source order: x=slot2, s=slot4",
                     ],
                     "reuse" => &[
                         "fusion=disabled regions=0",
@@ -688,6 +778,20 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             .unwrap();
         assert!(!effect.status.success() && !rejected.exists());
         assert!(String::from_utf8_lossy(&effect.stderr).contains("ordered host effects"));
+        for (name, _, message) in refused_products {
+            let refusal = build(backend, &root.join(format!("{name}.tes")), &rejected, path)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert_eq!(refusal.status.code(), Some(1), "{backend}: {name}");
+            assert!(refusal.stdout.is_empty() && !rejected.exists(), "{name}");
+            let failure: serde_json::Value = serde_json::from_slice(&refusal.stderr).unwrap();
+            assert_eq!(failure["class"], "unsupported_target", "{name}");
+            assert!(
+                failure["message"].as_str().unwrap().contains(message),
+                "{name}: {failure}"
+            );
+        }
     }
     for (backend, message) in [
         ("llvm", "clang-23"),

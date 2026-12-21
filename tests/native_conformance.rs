@@ -441,6 +441,112 @@ fn checked_exp_matches_interpreter_bits_and_first_failure() {
     }
 }
 
+#[test]
+fn named_records_publish_exp_and_take_fields_only_after_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let runtime = root.join("runtime");
+    fs::create_dir(&runtime).unwrap();
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
+    let requirement = root.join("requirement.json");
+    fs::write(
+        &requirement,
+        distribution::build(&runtime, &core, "cc").unwrap(),
+    )
+    .unwrap();
+    // Each case gives stdout, or the operation and message suffix of the
+    // failure. Earlier fields have already been computed in every failure.
+    type Expected<'a> = Result<&'a str, (&'a str, &'a str)>;
+    let programs: &[(&str, &str, &[(&str, Expected<'_>)])] = &[
+        (
+            "exp-fields",
+            "main(xs) : Vec Real n → ⟨total: Real ∥ grown: Vec Real n ∥ peak: Real⟩ ←
+  total ← sum xs
+  grown ← exp xs
+  ⟨total: total ∥ grown: grown ∥ peak: exp total⟩
+",
+            &[
+                (
+                    "0 1 -1",
+                    Ok("⟨total: 0, grown: [1, 2.718281828459045, 0.36787944117144233], peak: 1⟩\n"),
+                ),
+                ("", Ok("⟨total: 0, grown: [], peak: 1⟩\n")),
+                (
+                    "1 1000 2",
+                    Err((
+                        "exp",
+                        "line 3: exp overflow or invalid argument at logical index 1",
+                    )),
+                ),
+                (
+                    "400 400",
+                    Err((
+                        "exp",
+                        "line 4: exp overflow or invalid argument at logical index 0",
+                    )),
+                ),
+            ],
+        ),
+        (
+            // `take` belongs to the integer vector profile, which has no exp.
+            "take-fields",
+            "main(xs) ←
+  head ← xs → take 2
+  ⟨size: length xs ∥ head: head ∥ total: sum xs⟩
+",
+            &[
+                ("1 2 3", Ok("⟨size: 3, head: [1, 2], total: 6⟩\n")),
+                (
+                    "1",
+                    Err(("take", "take 2 requires length ≥ 2, got 1 (from %0)")),
+                ),
+                (
+                    "9223372036854775807 1 0",
+                    Err(("sum", "sum overflow (i64) (from %0)")),
+                ),
+            ],
+        ),
+    ];
+    for (name, text, cases) in programs {
+        let source = root.join(format!("{name}.tes"));
+        fs::write(&source, text).unwrap();
+        for backend in ["rust", "cranelift", "llvm"] {
+            let executable = root.join(format!("{name}-{backend}"));
+            build(&source, &executable, backend, &runtime, &requirement);
+            for (input, expected) in *cases {
+                let case = json!({"args": [], "input": input});
+                let reference = invoke(
+                    Path::new(TESSERA),
+                    &["run", source.to_str().unwrap()],
+                    &case,
+                    true,
+                );
+                let actual = invoke(&executable, &[], &case, true);
+                let label = format!("{backend} {name} {input:?}");
+                if let Some(difference) = compare(&reference, &actual, &label) {
+                    panic!("{difference}");
+                }
+                match expected {
+                    Ok(stdout) => {
+                        success(&actual, &label);
+                        assert_eq!(String::from_utf8_lossy(&actual.stdout), *stdout, "{label}");
+                    }
+                    Err((operation, message)) => {
+                        assert_eq!(actual.status.code(), Some(1), "{label}");
+                        assert!(actual.stdout.is_empty(), "{label} published a field");
+                        let failure: Value = serde_json::from_slice(&actual.stderr).unwrap();
+                        assert_eq!(failure["operation"], *operation, "{label}");
+                        assert!(
+                            failure["message"].as_str().unwrap().ends_with(message),
+                            "{label}: {failure}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn seeded_cases(name: &str) -> Vec<Value> {
     let mut state = SEED;
     let mut numbers = |width| {

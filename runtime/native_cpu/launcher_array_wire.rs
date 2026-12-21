@@ -5,6 +5,11 @@ use super::wire::{Cursor, Kind};
 pub const MAGIC: &[u8; 8] = b"TSLAUN02";
 pub const DETAIL: &str = "\u{1f}native-launch-detail\u{1f}";
 pub const FUSION: &[u8; 4] = b"FUSE";
+/// Optional trailing section: a flat named record of published slots in
+/// source field order. Its first field repeats the header's result/label.
+pub const FIELDS: &[u8; 4] = b"FLDS";
+/// Bound the published record so formatting cannot be amplified by metadata.
+pub const MAX_FIELDS: usize = 64;
 
 /// Encode the count as the same nonnegative value returned by SSA `len`.
 pub fn buffer_count(len: usize) -> Option<u64> {
@@ -148,6 +153,9 @@ pub struct Array<'a> {
     pub vector_len: Option<usize>,
     pub result: usize,
     pub label: &'a str,
+    /// Published `(name, slot)` pairs in source order. A single field is the
+    /// header's `(label, result)`; more require the `FIELDS` section.
+    pub fields: Vec<(&'a str, usize)>,
     pub limit_message: &'a str,
     pub limit_json: &'a str,
     pub shape_error: Diagnostic<'a>,
@@ -321,8 +329,8 @@ impl<'a> Array<'a> {
             });
         }
         let mut fusions = Vec::new();
-        if !cursor.0.is_empty() {
-            cursor.0 = cursor.0.strip_prefix(FUSION)?;
+        if let Some(rest) = cursor.0.strip_prefix(FUSION) {
+            cursor.0 = rest;
             let regions = cursor.number()?;
             if regions == 0 || regions > count / 2 {
                 return None;
@@ -368,6 +376,34 @@ impl<'a> Array<'a> {
                 previous_end = end;
             }
         }
+        let mut fields = vec![(label, result)];
+        if let Some(rest) = cursor.0.strip_prefix(FIELDS) {
+            cursor.0 = rest;
+            let total = cursor.number()?;
+            if !(2..=MAX_FIELDS).contains(&total) {
+                return None;
+            }
+            fields.clear();
+            for _ in 0..total {
+                let name = cursor.text()?;
+                let slot = cursor.number()?;
+                if name.is_empty() || slot >= count || fields.iter().any(|(n, _)| *n == name) {
+                    return None;
+                }
+                fields.push((name, slot));
+            }
+            if fields[0] != (label, result) {
+                return None;
+            }
+        }
+        // Slots strictly inside a fused region have no materialized value.
+        if fields.iter().any(|&(_, slot)| {
+            fusions
+                .iter()
+                .any(|region| region.start < slot && slot < region.end)
+        }) {
+            return None;
+        }
         if !cursor.0.is_empty() {
             return None;
         }
@@ -377,6 +413,7 @@ impl<'a> Array<'a> {
             vector_len,
             result,
             label,
+            fields,
             limit_message,
             limit_json,
             shape_error,

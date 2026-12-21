@@ -57,6 +57,13 @@ fn verified_reuse_on_real_array_launcher() {
                 Err(reuse::Refusal::InvalidReuse)
             );
             program.result = old_result;
+            // Any later published field escapes too, so it cannot be scratch.
+            program.fields.push(("extra", candidate));
+            assert_eq!(
+                reuse::verify(&program, &plan),
+                Err(reuse::Refusal::InvalidReuse)
+            );
+            program.fields.pop();
             program.boundaries[boundary].guards.push(array_wire::Guard {
                 left: array_wire::Extent::Axis(candidate, 0),
                 right: array_wire::Extent::Fixed(3),
@@ -243,6 +250,7 @@ fn reuse_falls_back_for_incompatible_or_unsupported_array_plans() {
 }
 
 mod axis;
+mod fields;
 mod fusion;
 mod views;
 

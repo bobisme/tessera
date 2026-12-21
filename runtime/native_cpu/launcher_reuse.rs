@@ -72,8 +72,12 @@ fn uses(program: &Array<'_>) -> Result<Vec<usize>, Refusal> {
             _ => return Err(Refusal::InvalidSchedule),
         }
     }
-    // A result escapes after the last boundary, even if it has no users.
+    // Every published field escapes after the last boundary, even if it has
+    // no users.
     last[program.result] = n;
+    for &(_, slot) in &program.fields {
+        *last.get_mut(slot).ok_or(Refusal::InvalidSchedule)? = n;
+    }
     Ok(last)
 }
 

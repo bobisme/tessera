@@ -5,7 +5,7 @@ use super::*;
 use crate::composite::native_entry::{invalid_ssa, unsupported};
 use crate::modules::Linked;
 use crate::native_ssa as ssa;
-use crate::native_ssa::launcher::array_wire::{ViewAxis, ViewFactor};
+use crate::native_ssa::launcher::array_wire::{MAX_FIELDS, ViewAxis, ViewFactor};
 
 mod bind;
 mod fusion;
@@ -87,7 +87,33 @@ pub(crate) struct NativeArray<'a> {
     module: ssa::Module,
     element: ssa::Scalar,
     steps: Vec<StepAction>,
+    /// The first published slot; `fields[0].1`.
     result: usize,
+    /// Published `(name, slot)` pairs in stock rendering order.
+    fields: Vec<(String, usize)>,
+}
+
+/// Stock output fields when every printed field is a whole slot. Nested
+/// products and tuples refuse before any kernel is compiled.
+fn published_fields(
+    outputs: &[(String, usize)],
+    layout: Option<&crate::products::Layout<usize>>,
+    kind: &str,
+) -> Result<Vec<(String, usize)>, ExecutionFailure> {
+    crate::products::flat_outputs(outputs, layout)
+        .filter(|fields| {
+            (1..=MAX_FIELDS).contains(&fields.len())
+                && fields.iter().all(|(name, _)| !name.is_empty())
+        })
+        .ok_or_else(|| {
+            unsupported(
+                "entry",
+                format!(
+                    "native {kind} require one flat result or a flat named record \
+                     of at most {MAX_FIELDS} array or scalar fields"
+                ),
+            )
+        })
 }
 
 pub(crate) struct BoundArray<'entry, 'plan> {
@@ -122,17 +148,15 @@ impl<'a> NativeArray<'a> {
         plan: &'a Plan,
         linked: Option<&'a Linked>,
     ) -> Result<Self, ExecutionFailure> {
-        let crate::products::Layout::Leaf(result) = plan.result_layout else {
-            return Err(unsupported(
-                "entry",
-                "native arrays require one flat result",
-            ));
-        };
-        if plan.structured
-            || plan
-                .inputs
-                .iter()
-                .any(|input| input.range.is_some() || input.shape.len() > 8)
+        let fields = published_fields(
+            &plan.outputs,
+            plan.structured.then_some(&plan.result_layout),
+            "arrays",
+        )?;
+        if plan
+            .inputs
+            .iter()
+            .any(|input| input.range.is_some() || input.shape.len() > 8)
             || plan.slots.iter().any(|shape| shape.len() > 8)
         {
             return Err(unsupported(
@@ -145,7 +169,7 @@ impl<'a> NativeArray<'a> {
             ArrayPrecision::Float32 => ssa::Scalar::F32,
             ArrayPrecision::Float64 => ssa::Scalar::F64,
         };
-        let mut entry = Self::new(Source::Ranked(plan), linked, element, result);
+        let mut entry = Self::new(Source::Ranked(plan), linked, element, fields);
         for (index, step) in plan.steps.iter().enumerate() {
             if let Argument(input) = step.op {
                 entry.steps.push(StepAction::Input(input));
@@ -205,12 +229,7 @@ impl<'a> NativeArray<'a> {
         input: types::Input,
         linked: Option<&'a Linked>,
     ) -> Result<Self, ExecutionFailure> {
-        let crate::products::Layout::Leaf(result) = graph.result_layout() else {
-            return Err(unsupported(
-                "entry",
-                "native vectors require one flat result",
-            ));
-        };
+        let fields = published_fields(&graph.outputs, graph.output_layout.as_ref(), "vectors")?;
         if input.range.is_some()
             || !graph.contracts.is_empty()
             || !graph.helper_contracts.is_empty()
@@ -224,7 +243,7 @@ impl<'a> NativeArray<'a> {
             Source::Vector(graph, input),
             linked,
             ssa::Scalar::I64,
-            result,
+            fields,
         );
         for (index, node) in graph.nodes.iter().enumerate() {
             let src = node.source;
@@ -260,7 +279,7 @@ impl<'a> NativeArray<'a> {
         source: Source<'a>,
         linked: Option<&'a Linked>,
         element: ssa::Scalar,
-        result: usize,
+        fields: Vec<(String, usize)>,
     ) -> Self {
         Self {
             source,
@@ -268,7 +287,8 @@ impl<'a> NativeArray<'a> {
             module: ssa::Module::default(),
             element,
             steps: Vec::new(),
-            result,
+            result: fields[0].1,
+            fields,
         }
     }
 

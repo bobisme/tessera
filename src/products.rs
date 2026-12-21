@@ -102,6 +102,23 @@ pub(crate) fn render_outputs(
     format!("⟨{}⟩", parts.join(", "))
 }
 
+/// The `(name, leaf)` pairs that `render_outputs` prints when every printed
+/// field is a leaf, in the same order. `None` for nested or tuple results.
+pub(crate) fn flat_outputs<T: Clone>(
+    fields: &[(String, T)],
+    layout: Option<&Layout<T>>,
+) -> Option<Vec<(String, T)>> {
+    match layout {
+        Some(Layout::Record(fields)) => fields
+            .iter()
+            .map(|(name, field)| Some((name.clone(), field.leaf()?.clone())))
+            .collect(),
+        Some(Layout::Leaf(value)) => Some(vec![("result".into(), value.clone())]),
+        Some(Layout::Tuple(_)) => None,
+        None => Some(fields.to_vec()),
+    }
+}
+
 pub(crate) fn tuple(values: impl Iterator<Item = String>) -> String {
     let values = values.collect::<Vec<_>>();
     let trailing = if values.len() == 1 { "," } else { "" };

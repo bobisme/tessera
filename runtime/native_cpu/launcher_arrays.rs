@@ -410,23 +410,31 @@ fn evaluate<T: Cell>(
         ranges.push(0..value.cells.len());
         roots.push(Some(value));
     }
-    let result = roots
-        .get(*slots.get(program.result).ok_or_else(protocol)?)
-        .and_then(Option::as_ref)
-        .ok_or_else(protocol)?;
-    let mut rendered = format!("⟨{}: ", program.label);
-    let result_cells = result
-        .cells
-        .get(ranges.get(program.result).ok_or_else(protocol)?.clone())
-        .ok_or_else(protocol)?;
-    if result_cells.is_empty() {
-        rendered.push_str("[]");
-    } else {
-        render(
-            &mut rendered,
-            shapes.get(program.result).ok_or_else(protocol)?,
-            &mut result_cells.iter().copied(),
-        );
+    // Every stage has succeeded. Format all fields, in source order, before
+    // returning anything for publication; a protocol error publishes none.
+    let mut rendered = String::from("⟨");
+    for (position, &(name, slot)) in program.fields.iter().enumerate() {
+        let result = roots
+            .get(*slots.get(slot).ok_or_else(protocol)?)
+            .and_then(Option::as_ref)
+            .ok_or_else(protocol)?;
+        let cells = result
+            .cells
+            .get(ranges.get(slot).ok_or_else(protocol)?.clone())
+            .ok_or_else(protocol)?;
+        let shape = shapes.get(slot).ok_or_else(protocol)?;
+        if volume_checked(shape).ok() != Some(cells.len()) {
+            return Err(protocol());
+        }
+        if position != 0 {
+            rendered.push_str(", ");
+        }
+        write!(rendered, "{name}: ").unwrap();
+        if cells.is_empty() {
+            rendered.push_str("[]");
+        } else {
+            render(&mut rendered, shape, &mut cells.iter().copied());
+        }
     }
     rendered.push_str("⟩\n");
     if std::env::var_os("TESSERA_NATIVE_REUSE_STATS").as_deref() == Some("1".as_ref()) {

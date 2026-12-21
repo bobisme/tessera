@@ -43,7 +43,7 @@ impl NativeArray<'_> {
                         .iter()
                         .map(|input| refs(&input.shape))
                         .collect::<Vec<_>>(),
-                    plan.outputs[0].0.as_str(),
+                    self.fields[0].0.as_str(),
                     plan.input_failure(
                         "input_shape",
                         TensorFailure::precondition(array_wire::DETAIL),
@@ -67,7 +67,7 @@ impl NativeArray<'_> {
                 }
                 (
                     vec![vec!["n"]],
-                    graph.outputs[0].0.as_str(),
+                    self.fields[0].0.as_str(),
                     failure.clone(),
                     failure,
                 )
@@ -277,6 +277,15 @@ impl NativeArray<'_> {
                 append_count(&mut bytes, region.start)?;
                 append_count(&mut bytes, region.end)?;
                 append_count(&mut bytes, region.function.0)?;
+            }
+        }
+        if self.fields.len() > 1 {
+            // The launcher formats every field after the last stage succeeds.
+            bytes.extend_from_slice(array_wire::FIELDS);
+            append_count(&mut bytes, self.fields.len())?;
+            for (name, slot) in &self.fields {
+                append_text(&mut bytes, name)?;
+                append_count(&mut bytes, *slot)?;
             }
         }
         Launcher::array(self.module.functions.len(), bytes)

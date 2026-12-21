@@ -143,7 +143,21 @@ fn explain_array(
             }
         }
     }
-    writeln!(out, "; ordered: publish slot={}", array.result).unwrap();
+    if let [_] = array.fields.as_slice() {
+        writeln!(out, "; ordered: publish slot={}", array.result).unwrap();
+    } else {
+        let fields = array
+            .fields
+            .iter()
+            .map(|(name, slot)| format!("{name}=slot{slot}"))
+            .collect::<Vec<_>>();
+        writeln!(
+            out,
+            "; ordered: publish fields after success in source order: {}",
+            fields.join(", ")
+        )
+        .unwrap();
+    }
 
     out.push_str("; runtime-reuse-opt-in=TESSERA_NATIVE_REUSE=1 (default=fresh-staging)\n");
     match reuse::plan(array) {

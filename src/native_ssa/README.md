@@ -281,7 +281,10 @@ stage; a failed invocation never publishes it. `positive` returns the valid
 prefix count, and its consumers see only that prefix. Public ABI negotiation,
 pointer byte/address checks, storage and final publication stay in the
 launcher. A public boundary without dynamic result support must refuse
-variable-sized outputs there. A result that aliases an input still needs
+variable-sized outputs there. An entry may publish a flat named record of
+whole slots in stock rendering order; the fusion planner treats each field
+as observed after the last stage, so a published value is never internal to
+a fused region. A result that aliases an input still needs
 an independent copy before owned publication.
 
 Matrix products use two input buffers, one private output buffer, then
