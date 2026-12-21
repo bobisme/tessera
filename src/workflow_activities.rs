@@ -575,6 +575,9 @@ impl Activities {
         let mut state = vec![0; 32];
         serde_json::to_writer(&mut state, operation)?;
         let (checksum, payload) = state.split_at_mut(32);
+        // Serialization can exceed the recovery decoder's recursion limit.
+        // Check the whole head because request and receipt wrappers differ.
+        serde_json::from_slice::<Operation>(payload)?;
         checksum.copy_from_slice(blake3::hash(payload).as_bytes());
         let event = serde_json::to_vec(event)?;
         match self.journal.commit(Transition {
