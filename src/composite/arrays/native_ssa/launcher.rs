@@ -31,6 +31,7 @@ impl NativeArray<'_> {
     pub(in crate::composite) fn launcher(
         &self,
         linked: &Linked,
+        fusions: &[fusion::Region],
     ) -> Result<Launcher, ExecutionFailure> {
         let mut bytes = array_wire::MAGIC.to_vec();
         bytes.push(tag(ssa::Type::Scalar(self.element))? as u8);
@@ -188,6 +189,15 @@ impl NativeArray<'_> {
                 template(&mut bytes, &failure, array_wire::DETAIL)?;
             } else {
                 bytes.push(0);
+            }
+        }
+        if !fusions.is_empty() {
+            bytes.extend_from_slice(array_wire::FUSION);
+            append_count(&mut bytes, fusions.len())?;
+            for region in fusions {
+                append_count(&mut bytes, region.start)?;
+                append_count(&mut bytes, region.end)?;
+                append_count(&mut bytes, region.function.0)?;
             }
         }
         Launcher::array(self.module.functions.len(), bytes)

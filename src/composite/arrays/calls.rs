@@ -275,6 +275,10 @@ impl Facts<'_> {
 }
 
 impl Guard {
+    pub(super) fn extents(&self) -> [Extent; 2] {
+        [self.left, self.right]
+    }
+
     pub(super) fn launcher_parts(
         &self,
         placeholder: &str,

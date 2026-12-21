@@ -4,6 +4,7 @@ use super::wire::{Cursor, Kind};
 
 pub const MAGIC: &[u8; 8] = b"TSLAUN02";
 pub const DETAIL: &str = "\u{1f}native-launch-detail\u{1f}";
+pub const FUSION: &[u8; 4] = b"FUSE";
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -95,6 +96,14 @@ pub struct Boundary<'a> {
     pub stage: Option<Stage<'a>>,
 }
 
+pub struct Fusion {
+    pub start: usize,
+    pub end: usize,
+    pub function: usize,
+    pub operands: Vec<usize>,
+    pub reduce: bool,
+}
+
 pub struct Array<'a> {
     pub element: Kind,
     pub vector: bool,
@@ -107,6 +116,7 @@ pub struct Array<'a> {
     pub input_error: Diagnostic<'a>,
     pub inputs: Vec<Vec<&'a str>>,
     pub boundaries: Vec<Boundary<'a>>,
+    pub fusions: Vec<Fusion>,
 }
 
 impl<'a> Array<'a> {
@@ -202,6 +212,54 @@ impl<'a> Array<'a> {
                 stage,
             });
         }
+        let mut fusions = Vec::new();
+        if !cursor.0.is_empty() {
+            cursor.0 = cursor.0.strip_prefix(FUSION)?;
+            let regions = cursor.number()?;
+            if regions == 0 || regions > count / 2 {
+                return None;
+            }
+            let mut previous_end = 0;
+            for _ in 0..regions {
+                let start = cursor.number()?;
+                let end = cursor.number()?;
+                let function = cursor.number()?;
+                if start < previous_end || end > count - 1 || end.checked_sub(start)? < 2 {
+                    return None;
+                }
+                let reduce = matches!(boundaries[end - 1].stage.as_ref()?.action, Action::Sum);
+                // The kernel takes external slots in first-use order, with
+                // local slots held in SSA rather than passed over the ABI.
+                let mut operands = Vec::new();
+                for (index, boundary) in boundaries.iter().enumerate().take(end).skip(start) {
+                    let stage = boundary.stage.as_ref()?;
+                    let valid = if reduce && index == end - 1 {
+                        matches!(stage.action, Action::Sum)
+                    } else {
+                        matches!(stage.action, Action::Pointwise)
+                    };
+                    if !valid || !boundary.guards.is_empty() {
+                        return None;
+                    }
+                    for &slot in &stage.operands {
+                        if slot > index {
+                            return None;
+                        }
+                        if slot <= start && !operands.contains(&slot) {
+                            operands.push(slot);
+                        }
+                    }
+                }
+                fusions.push(Fusion {
+                    start,
+                    end,
+                    function,
+                    operands,
+                    reduce,
+                });
+                previous_end = end;
+            }
+        }
         if !cursor.0.is_empty() {
             return None;
         }
@@ -217,6 +275,7 @@ impl<'a> Array<'a> {
             input_error,
             inputs,
             boundaries,
+            fusions,
         })
     }
 }

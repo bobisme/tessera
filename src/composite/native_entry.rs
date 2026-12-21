@@ -131,29 +131,36 @@ impl Linked {
         consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
         let program = self.native_ssa_program()?;
-        self.with_array_launcher(&program, consume)
+        self.with_array_launcher(&program, false, consume)
     }
 
     fn with_array_launcher<T>(
         &self,
         program: &Program,
+        fuse: bool,
         consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
         let mut array = program.native_array(Some(self))?;
-        let launcher = array.launcher(self)?;
+        let fusions = if fuse {
+            array.compile_fusions()?
+        } else {
+            Vec::new()
+        };
+        let launcher = array.launcher(self, &fusions)?;
         array.ensure_emitter_entry()?;
         Ok(consume(array.verified()?, launcher))
     }
 
     pub(crate) fn with_native_launcher<T>(
         &self,
+        fuse: bool,
         consume: impl FnOnce(Verified<'_>, native_ssa::launcher::Launcher) -> T,
     ) -> Result<T, ExecutionFailure> {
         let program = self.native_ssa_program()?;
         if program.scalars.is_some() {
             self.with_scalar_launcher(&program, |module, _, launcher| consume(module, launcher))
         } else {
-            self.with_array_launcher(&program, consume)
+            self.with_array_launcher(&program, fuse, consume)
         }
     }
 

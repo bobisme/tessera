@@ -2,7 +2,7 @@
 //! broadcast order, and validation are the same source as stock CPU.
 #![allow(dead_code)] // Only the launcher-relevant subset of the shared runtime runs here.
 
-use super::array_wire::{Action, Array, Diagnostic, Extent, Stage};
+use super::array_wire::{Action, Array, Boundary, Diagnostic, Extent, Fusion, Stage};
 use super::wire::Kind;
 use super::{Failure, Options, Rejection, read_input, tessera_launcher_entry_v1};
 use std::{borrow::Cow, fmt::Write as _, str::FromStr};
@@ -185,7 +185,12 @@ fn evaluate<T: Cell>(
     };
     let mut roots = vec![admit(0)?];
     let mut slots = vec![0usize];
-    for boundary in &program.boundaries {
+    let mut fusions = program.fusions.iter().peekable();
+    let mut skip_until = 0;
+    for (index, boundary) in program.boundaries.iter().enumerate() {
+        if index < skip_until {
+            continue;
+        }
         for guard in &boundary.guards {
             let axis = |extent: &Extent| match *extent {
                 Extent::Fixed(value) => Some(value),
@@ -199,6 +204,24 @@ fn evaluate<T: Cell>(
             }
         }
         let Some(stage) = &boundary.stage else { break };
+        if fusions.peek().is_some_and(|region| region.start == index) {
+            let region = fusions.next().unwrap();
+            let operands = region
+                .operands
+                .iter()
+                .map(|&slot| roots.get(*slots.get(slot)?))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(protocol)?;
+            if let Some(value) = fuse(program.vector, region, &program.boundaries, &operands)? {
+                // Preserve original slot numbering; no observer of these
+                // intermediate slots exists outside the fused region.
+                slots.resize(region.end, usize::MAX);
+                slots.push(roots.len());
+                roots.push(value);
+                skip_until = region.end;
+                continue;
+            }
+        }
         if matches!(stage.action, Action::Alias) {
             slots.push(*slots.get(stage.index).ok_or_else(protocol)?);
             continue;
@@ -217,7 +240,9 @@ fn evaluate<T: Cell>(
         slots.push(roots.len());
         roots.push(value);
     }
-    let result = &roots[*slots.get(program.result).ok_or_else(protocol)?];
+    let result = roots
+        .get(*slots.get(program.result).ok_or_else(protocol)?)
+        .ok_or_else(protocol)?;
     let mut rendered = format!("⟨{}: ", program.label);
     if result.cells.is_empty() {
         rendered.push_str("[]");
@@ -256,6 +281,107 @@ fn push_buffer<T>(words: &mut Vec<u64>, data: *const T, len: usize) {
         },
         len as u64,
     ]);
+}
+
+fn staging<T: Cell>(len: usize) -> Result<Vec<T>, Failure<'static>> {
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(len)
+        .map_err(|_| Failure::internal("host allocator refused private array staging"))?;
+    output.resize(len, T::default());
+    #[cfg(tessera_launcher_test_allocations)]
+    if len != 0 && std::env::var_os("TESSERA_TEST_ARRAY_ALLOCATIONS").is_some() {
+        eprintln!("array staging: {len}");
+    }
+    Ok(output)
+}
+
+fn fuse<T: Cell>(
+    vector: bool,
+    region: &Fusion,
+    boundaries: &[Boundary<'static>],
+    operands: &[&Value<'_, T>],
+) -> Result<Option<Value<'static, T>>, Failure<'static>> {
+    let dense = operands
+        .iter()
+        .copied()
+        .find(|input| !input.shape.is_empty())
+        .ok_or_else(protocol)?;
+    let mut args = vec![region.function as u64];
+    for input in operands {
+        if input.shape.is_empty() {
+            args.push(input.cells.first().ok_or_else(protocol)?.encode());
+        } else {
+            // Different shapes can broadcast, or fail after an earlier
+            // arithmetic error. Let the original schedule decide.
+            if input.shape != dense.shape {
+                return Ok(None);
+            }
+            push_buffer(&mut args, input.cells.as_ptr(), input.cells.len());
+        }
+    }
+    let count = dense.cells.len();
+    let mut output = Vec::new();
+    let mut shape = Vec::new();
+    if !region.reduce {
+        output = staging(count)?;
+        push_buffer(&mut args, output.as_mut_ptr(), output.len());
+        shape.clone_from(&dense.shape);
+    }
+    let mut scalar = 0;
+    let mut failure = [0; 3];
+    // SAFETY: the verified signature follows the ordered region's operands.
+    // Dense inputs match the same shape; the destination, when present, is
+    // private and disjoint, and all backing allocations remain live.
+    match unsafe { tessera_launcher_entry_v1(args.as_ptr(), &mut scalar, failure.as_mut_ptr()) } {
+        0 => {
+            if region.reduce {
+                output.push(T::decode(scalar).ok_or_else(protocol)?);
+            }
+            Ok(Some(Value {
+                cells: Cow::Owned(output),
+                shape,
+            }))
+        }
+        1 => {
+            let stage = boundaries[region.start..region.end]
+                .iter()
+                .filter_map(|boundary| boundary.stage.as_ref())
+                .find(|stage| {
+                    stage
+                        .arithmetic
+                        .iter()
+                        .any(|(site, _)| *site as u64 == failure[0])
+                })
+                .ok_or_else(protocol)?;
+            Err(arithmetic_failure(vector, stage, failure, count)?)
+        }
+        _ => Err(protocol()),
+    }
+}
+
+fn arithmetic_failure(
+    vector: bool,
+    stage: &Stage<'static>,
+    failure: [u64; 3],
+    logical_limit: usize,
+) -> Result<Failure<'static>, Failure<'static>> {
+    let (_, diagnostic) = stage
+        .arithmetic
+        .iter()
+        .find(|(site, _)| *site as u64 == failure[0])
+        .ok_or_else(protocol)?;
+    if failure[1] != 1 || failure[2] >= logical_limit as u64 {
+        return Err(protocol());
+    }
+    let lane = if matches!(stage.action, Action::Matmul)
+        || vector && matches!(stage.action, Action::Sum)
+    {
+        String::new()
+    } else {
+        failure[2].to_string()
+    };
+    Ok(describe(diagnostic, "arithmetic", &lane))
 }
 
 fn invoke<T: Cell>(
@@ -368,10 +494,7 @@ fn invoke<T: Cell>(
         stage.action,
         Action::Pointwise | Action::Filter | Action::Matmul | Action::SwapAxes
     ) {
-        output
-            .try_reserve_exact(logical_limit)
-            .map_err(|_| Failure::internal("host allocator refused private array staging"))?;
-        output.resize(logical_limit, T::default());
+        output = staging(logical_limit)?;
         push_buffer(&mut args, output.as_mut_ptr(), output.len());
         args.extend(coordinates);
     }
@@ -398,24 +521,7 @@ fn invoke<T: Cell>(
             Action::Pointwise | Action::Matmul | Action::SwapAxes => {}
             _ => output.push(T::decode(scalar).ok_or_else(protocol)?),
         },
-        1 => {
-            let (_, diagnostic) = stage
-                .arithmetic
-                .iter()
-                .find(|(site, _)| *site as u64 == failure[0])
-                .ok_or_else(protocol)?;
-            if failure[1] != 1 || failure[2] >= logical_limit as u64 {
-                return Err(protocol());
-            }
-            let lane = if matches!(stage.action, Action::Matmul)
-                || vector && matches!(stage.action, Action::Sum)
-            {
-                String::new()
-            } else {
-                failure[2].to_string()
-            };
-            return Err(describe(diagnostic, "arithmetic", &lane));
-        }
+        1 => return Err(arithmetic_failure(vector, stage, failure, logical_limit)?),
         _ => return Err(protocol()),
     }
     Ok(Value {

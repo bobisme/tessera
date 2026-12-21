@@ -11,6 +11,8 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+mod fusion;
+
 fn checked(command: &mut Command) {
     let output = command
         .output()
@@ -40,6 +42,8 @@ fn distribution_launcher(root: &Path) -> PathBuf {
                 "lto=fat",
                 "-O",
                 "-Dwarnings",
+                "--cfg",
+                "tessera_launcher_test_allocations",
             ])
             .arg(runtime)
             .arg("-o")
@@ -59,57 +63,52 @@ fn application(
     launcher_object: &Path,
     linked: &Linked,
     clang: Option<&Clang>,
-    array: bool,
+    fuse: bool,
 ) -> Vec<PathBuf> {
     let mut destinations = Vec::new();
-    let mut emit = |module: Verified<'_>, launcher: Launcher| {
-        let metadata = root.join("metadata.s");
-        let metadata_object = root.join("metadata.o");
-        fs::write(&metadata, launcher.assembly()).unwrap();
-        checked(
-            Command::new("cc")
-                .arg("-c")
-                .arg(metadata)
-                .arg("-o")
-                .arg(&metadata_object),
-        );
-
-        let mut kernels = Vec::new();
-        if let Some(clang) = clang {
-            let source = root.join("kernel.ll");
-            let object = root.join("llvm.o");
-            fs::write(&source, llvm::emit(module, &[]).unwrap()).unwrap();
-            clang
-                .compile_object(&source, &object, Optimization::O3)
-                .unwrap();
-            kernels.push(object);
-        }
-        #[cfg(feature = "native-cranelift")]
-        {
-            let object = root.join("clif.o");
-            fs::write(&object, super::super::clif::emit(module, &[]).unwrap()).unwrap();
-            kernels.push(object);
-        }
-        for kernel in kernels {
-            let executable = kernel.with_extension("exe");
+    linked
+        .with_native_launcher(fuse, |module: Verified<'_>, launcher: Launcher| {
+            let metadata = root.join("metadata.s");
+            let metadata_object = root.join("metadata.o");
+            fs::write(&metadata, launcher.assembly()).unwrap();
             checked(
                 Command::new("cc")
-                    .arg(launcher_object)
-                    .arg(&metadata_object)
-                    .arg(kernel)
+                    .arg("-c")
+                    .arg(metadata)
                     .arg("-o")
-                    .arg(&executable),
+                    .arg(&metadata_object),
             );
-            destinations.push(executable);
-        }
-    };
-    if array {
-        linked.with_native_array_launcher(emit).unwrap();
-    } else {
-        linked
-            .with_native_ssa_launcher(|module, _, launcher| emit(module, launcher))
-            .unwrap();
-    }
+
+            let mut kernels = Vec::new();
+            if let Some(clang) = clang {
+                let source = root.join("kernel.ll");
+                let object = root.join("llvm.o");
+                fs::write(&source, llvm::emit(module, &[]).unwrap()).unwrap();
+                clang
+                    .compile_object(&source, &object, Optimization::O3)
+                    .unwrap();
+                kernels.push(object);
+            }
+            #[cfg(feature = "native-cranelift")]
+            {
+                let object = root.join("clif.o");
+                fs::write(&object, super::super::clif::emit(module, &[]).unwrap()).unwrap();
+                kernels.push(object);
+            }
+            for kernel in kernels {
+                let executable = kernel.with_extension("exe");
+                checked(
+                    Command::new("cc")
+                        .arg(launcher_object)
+                        .arg(&metadata_object)
+                        .arg(kernel)
+                        .arg("-o")
+                        .arg(&executable),
+                );
+                destinations.push(executable);
+            }
+        })
+        .unwrap();
     destinations
 }
 
@@ -343,6 +342,7 @@ fn precompiled_launcher_matches_stock_for_linked_programs() {
         }
     }
     array_applications_match_stock(dir.path(), &launcher, clang.as_ref());
+    fusion::applications_match_ordered(dir.path(), &launcher, clang.as_ref());
 }
 
 fn unsupported_scalar_flags(executable: &Path) {
@@ -519,7 +519,7 @@ fn array_applications_match_stock(root: &Path, launcher: &Path, clang: Option<&C
             .unwrap()
             .link()
             .unwrap_or_else(|error| panic!("{source}: {error}"));
-        for executable in application(&root, launcher, &linked, clang, true) {
+        for executable in application(&root, launcher, &linked, clang, false) {
             for (input, args) in *rows {
                 for json in [false, true] {
                     let mut native = Command::new(&executable);

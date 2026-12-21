@@ -53,6 +53,38 @@ The inventory reports `native-launcher-v1` for scalar and array/vector
 builds. Stage a fresh package with the matching CLI: the older
 `scalar-launcher-v1` package cannot run the new array metadata.
 
+### Compare ordered and fused builds
+
+After staging a matching runtime as above, build both variants of the same
+typed chain. Set `CLI`, `stage`, or the program/input paths to reuse this
+hook on other workloads. Omit `--native-fusion` for the ordered baseline;
+Rust remains available through `tessera run`.
+
+```sh
+CLI="$PWD/target/debug/tessera"
+printf 'main(x,k) : Vec Int n × Int → Int ← sum ((x + k) * k)\n' \
+  > "$stage/fusion.tes"
+printf '1 2 3 2\n' > "$stage/fusion.txt"
+for backend in cranelift llvm; do
+  for mode in ordered fused; do
+    set --
+    if [ "$mode" = fused ]; then set -- --native-fusion; fi
+    app="$stage/$backend-$mode"
+    "$CLI" build "$stage/fusion.tes" --backend "$backend" \
+      --runtime-dir "$stage/runtime" --runtime-requirement "$stage/requirement.json" \
+      --dump-ssa "$app.ssa" -o "$app" "$@"
+    "$app" "$stage/fusion.txt"
+  done
+done
+"$CLI" run "$stage/fusion.tes" "$stage/fusion.txt"
+```
+
+The fused SSA dump includes a `fused_slot` function when the plan contains an
+eligible region. For the fixture above, the ordered build stages two dense
+buffers; fusion stages none. See the
+[fusion contract](../../src/native_ssa/README.md#opt-in-pointwise-fusion) for
+admission and replay behavior.
+
 The distribution builder uses these equivalent launcher build steps
 (from `runtime/native_cpu`):
 

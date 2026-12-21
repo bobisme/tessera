@@ -79,20 +79,35 @@ pub fn scalar(
     linked: &Linked,
     options: &Options<'_>,
 ) -> Result<(LinkReport, Timings), ExecutionFailure> {
-    build_entry(linked, options, true)
+    build_entry(linked, options, Mode::Scalar)
 }
 
 pub fn build(
     linked: &Linked,
     options: &Options<'_>,
 ) -> Result<(LinkReport, Timings), ExecutionFailure> {
-    build_entry(linked, options, false)
+    build_entry(linked, options, Mode::Ordered)
+}
+
+/// Try loop fusion on eligible array regions, retaining ordered replay.
+pub fn build_fused(
+    linked: &Linked,
+    options: &Options<'_>,
+) -> Result<(LinkReport, Timings), ExecutionFailure> {
+    build_entry(linked, options, Mode::Fused)
+}
+
+#[derive(PartialEq, Eq)]
+enum Mode {
+    Scalar,
+    Ordered,
+    Fused,
 }
 
 fn build_entry(
     linked: &Linked,
     options: &Options<'_>,
-    scalar_only: bool,
+    mode: Mode,
 ) -> Result<(LinkReport, Timings), ExecutionFailure> {
     let backend = options.backend;
     backend.check()?;
@@ -205,10 +220,10 @@ fn build_entry(
         timings.link_publish = start.elapsed();
         Ok((report, timings))
     };
-    if scalar_only {
+    if mode == Mode::Scalar {
         linked.with_native_ssa_launcher(|module, _, launcher| emit(module, launcher))?
     } else {
-        linked.with_native_launcher(emit)?
+        linked.with_native_launcher(mode == Mode::Fused, emit)?
     }
 }
 

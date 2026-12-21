@@ -7,6 +7,7 @@ use crate::modules::Linked;
 use crate::native_ssa as ssa;
 
 mod bind;
+mod fusion;
 mod kernel;
 mod launcher;
 pub(crate) mod retained;

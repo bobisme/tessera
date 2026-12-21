@@ -91,6 +91,16 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
     .unwrap();
     let unsupported = root.join("unsupported.tes");
     fs::write(&unsupported, "f(s) : String → Int ← length s\n").unwrap();
+    fs::write(
+        root.join("fusion.tes"),
+        "main(x,k) : Vec Int n × Int → Int ← sum ((x + k) * k)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("effect.tes"),
+        "use std.io (printOrFail as print)\nmain(x) : String → Unit ← print(x)\n",
+    )
+    .unwrap();
     let runtime = root.join("runtime");
     fs::create_dir(&runtime).unwrap();
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
@@ -142,7 +152,11 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         let result = build(backend, &source, &destination, path)
             .arg("--dump-ssa")
             .arg(&dump)
-            .args(["--dependency-inventory", "--build-timings"])
+            .args([
+                "--dependency-inventory",
+                "--build-timings",
+                "--native-fusion",
+            ])
             .output()
             .unwrap();
         success(&result);
@@ -229,14 +243,26 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
                 "vector",
                 &[("-1 2 3", &[][..]), ("9223372036854775807 1", &[])][..],
             ),
+            (
+                "fusion",
+                &[
+                    ("1 2 3 2", &[][..]),
+                    ("4611686018427387904 9223372036854775807 2", &[]),
+                ][..],
+            ),
         ] {
             let input_source = root.join(format!("{name}.tes"));
             let executable = root.join(format!("{backend}-{name}"));
-            let result = build(backend, &input_source, &executable, path)
-                .arg("--dependency-inventory")
-                .output()
-                .unwrap();
+            let mut command = build(backend, &input_source, &executable, path);
+            let dump = root.join(format!("{backend}-{name}.ssa"));
+            if name == "fusion" {
+                command.arg("--native-fusion").arg("--dump-ssa").arg(&dump);
+            }
+            let result = command.arg("--dependency-inventory").output().unwrap();
             success(&result);
+            if name == "fusion" {
+                assert!(fs::read_to_string(dump).unwrap().contains("fused_slot"));
+            }
             let inventory: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
             assert_eq!(inventory["launcher"], "native-launcher-v1");
             assert_eq!(inventory["backend"], backend);
@@ -285,6 +311,13 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
         assert!(
             String::from_utf8_lossy(&error.stderr).contains("does not support input type String")
         );
+        let effect = build(backend, &root.join("effect.tes"), &rejected, path)
+            .arg("--native-fusion")
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(!effect.status.success() && !rejected.exists());
+        assert!(String::from_utf8_lossy(&effect.stderr).contains("ordered host effects"));
     }
     for (backend, message) in [
         ("llvm", "clang-23"),

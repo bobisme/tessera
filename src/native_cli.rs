@@ -8,6 +8,7 @@ use tessera::{
 pub(super) struct Options {
     pub(super) backend: Option<Backend>,
     pub(super) timings: bool,
+    fuse: bool,
     runtime_dir: Option<String>,
     runtime_requirement: Option<String>,
     dump_ssa: Option<String>,
@@ -30,6 +31,13 @@ impl Options {
         let runtime_requirement = super::build_option(args, "--runtime-requirement")?;
         let dump_ssa = super::build_option(args, "--dump-ssa")?;
         let timings = args.extract_if(.., |arg| arg == "--build-timings").count();
+        let fuse = args.extract_if(.., |arg| arg == "--native-fusion").count();
+        if fuse > 1 {
+            return Err("duplicate --native-fusion".into());
+        }
+        if fuse != 0 && backend.is_none() {
+            return Err("--native-fusion requires --backend cranelift or llvm".into());
+        }
         if timings > 1 {
             return Err("duplicate --build-timings".into());
         }
@@ -44,6 +52,7 @@ impl Options {
             runtime_requirement,
             dump_ssa,
             timings: timings == 1,
+            fuse: fuse == 1,
         })
     }
 
@@ -77,7 +86,12 @@ impl Options {
             };
             path.canonicalize().ok()
         });
-        let (report, duration) = native_build::build(
+        let build = if self.fuse {
+            native_build::build_fused
+        } else {
+            native_build::build
+        };
+        let (report, duration) = build(
             linked,
             &native_build::Options {
                 backend,

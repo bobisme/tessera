@@ -2,6 +2,8 @@ use super::{Kernel, ssa::*};
 use crate::FailureClass;
 use crate::native_ssa::builder::Builder;
 
+pub(super) mod fusion;
+
 #[derive(Clone, Copy)]
 pub(super) struct Sites {
     pub(super) arithmetic: Option<SiteId>,

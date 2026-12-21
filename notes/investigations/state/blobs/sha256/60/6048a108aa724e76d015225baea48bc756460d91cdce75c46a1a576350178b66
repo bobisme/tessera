@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-i5b","case_id":"case-16b","command_id":"batch-7f021d3827b2c0b62fada439016b48fd.source-2","extract_text":true,"paths":["fusion.jsonl","fusion.py"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"Attached files","verification_limits":[]}}

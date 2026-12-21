@@ -17,7 +17,7 @@ fn array_launcher_rejects_utf8_storage() {
     // The typed array frontend only makes numeric kernels. Even if an
     // unsupported element reaches metadata encoding, it must not get a tag.
     native.element = ssa::Scalar::Utf8;
-    let Err(error) = native.launcher(&linked) else {
+    let Err(error) = native.launcher(&linked, &[]) else {
         panic!("UTF-8 cannot enter the array launcher");
     };
     assert_eq!(error.class, FailureClass::UnsupportedTarget);

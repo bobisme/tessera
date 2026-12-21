@@ -112,6 +112,29 @@ additive identity without reading either operand. The complete matrix
 stage precedes any following reduction. Authored axis swaps materialize a
 canonical buffer; raw noncanonical views still refuse at ABI admission.
 
+## Opt-in pointwise fusion
+
+`tessera build --backend cranelift|llvm --native-fusion` adds a fused
+implementation of eligible straight-line pointwise stages, optionally ending
+in `sum`. The default build still emits only the ordered path. A fused region
+uses equal-shaped dense operands and scalar broadcasts. If the runtime shapes
+differ, the ordered schedule handles their broadcasts and failures. A guard,
+input admission, retained call, alias, filter or layout change ends a region. An
+intermediate read outside the region stays materialized.
+
+The fused implementation evaluates one logical lane at a time with typed
+SSA values, preserving each operation's width and the left-to-right sum
+starting at positive zero. The success path traverses the arrays once. Upon
+an arithmetic failure it replays pointwise prefixes in source-stage order,
+scanning logical lanes from zero for each prefix. This recovers the original
+site and first lane. If all pointwise prefixes succeed, the saved reduction
+lane is the first failing accumulator update. Replay uses no intermediate
+array buffers. A dense result has just its private output buffer; an eligible
+reduction needs no dense staging. Failure publishes no result.
+
+For the build/run comparison hook see the
+[launcher guide](../../runtime/native_cpu/launcher-v1.md#compare-ordered-and-fused-builds).
+
 ## Examples
 
 Loop and exit join, with block arguments on both the entry edge and backedge
