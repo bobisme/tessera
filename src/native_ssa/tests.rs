@@ -37,6 +37,102 @@ pub(super) fn conversion_fixture() -> (Module, FunctionId, String) {
     (module, id, main)
 }
 
+/// `checked.exp` returning `(value, failed)`, with a C `main` that checks
+/// each emitted result against the reference evaluator (`f64::exp`) bits.
+/// The object imports `exp`; link it with `-lm`.
+pub(super) fn exp_fixture() -> (Module, FunctionId, String) {
+    use std::fmt::Write;
+    let mut module = Module::default();
+    let id = module
+        .declare(
+            "exp",
+            Signature {
+                params: vec![Type::F64],
+                results: vec![Type::F64, Type::BOOL],
+                ..Signature::default()
+            },
+        )
+        .unwrap();
+    module
+        .define(id, plain(), |b| {
+            let entry = b.entry();
+            let input = b.params(entry)?[0];
+            let results = b.emit(entry, Op::CheckedExp(input), plain())?;
+            end(b, entry, Terminator::Return(results))
+        })
+        .unwrap();
+    let verified = module.verify().unwrap();
+    let mut main = String::from("int main(void) { uint64_t in, out[2], failure[3];\n");
+    for value in [
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        0.5,
+        1e-300,
+        5e-324,
+        700.0,
+        709.782712893384,
+        709.7827128933841,
+        710.0,
+        1e300,
+        f64::MAX,
+        -708.3964185322641,
+        -745.1332191019411,
+        -746.0,
+        f64::MIN,
+    ] {
+        let args = [Constant::F64(f64::to_bits(value)).into()];
+        let run = eval::execute(verified, id, &args, &mut [], eval::Limits::default());
+        let [
+            eval::Value::Scalar(Constant::F64(bits)),
+            eval::Value::Scalar(Constant::Bool(failed)),
+        ] = run.outcome.unwrap()[..]
+        else {
+            unreachable!("exp fixture results")
+        };
+        let reference = value.exp();
+        assert_eq!(failed, !reference.is_finite(), "{value:?}");
+        assert_eq!(bits, if failed { 0 } else { reference.to_bits() });
+        writeln!(main, "in = UINT64_C({}); assert(tessera_fn_{}(&in, out, failure) == 0); assert(out[0] == UINT64_C({bits}) && out[1] == {});",
+            value.to_bits(), id.0, u8::from(failed)).unwrap();
+    }
+    main.push_str("return 0; }\n");
+    (module, id, main)
+}
+
+#[test]
+fn checked_exp_is_binary64_only() {
+    for ty in [Type::F32, Type::I64] {
+        let mut module = Module::default();
+        let id = module
+            .declare(
+                "exp",
+                Signature {
+                    params: vec![ty],
+                    results: vec![ty, Type::BOOL],
+                    ..Signature::default()
+                },
+            )
+            .unwrap();
+        let error = module
+            .define(id, plain(), |b| {
+                let entry = b.entry();
+                let input = b.params(entry)?[0];
+                let results = b.emit(entry, Op::CheckedExp(input), plain())?;
+                end(b, entry, Terminator::Return(results))
+            })
+            .unwrap_err();
+        assert!(
+            matches!(error.kind, Problem::Type { .. }),
+            "{ty}: {error}"
+        );
+    }
+    let (module, ..) = exp_fixture();
+    let text = module.verify().unwrap().dump(None);
+    assert!(text.contains("= checked.exp %"), "{text}");
+}
+
 pub(super) fn plain() -> Metadata {
     Metadata::default()
 }

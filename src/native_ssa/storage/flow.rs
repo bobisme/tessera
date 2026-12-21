@@ -397,6 +397,7 @@ impl Flow<'_> {
             Op::Call(..) => unreachable!(),
             Op::Const(_)
             | Op::Checked(..)
+            | Op::CheckedExp(_)
             | Op::I64ToF64(_)
             | Op::WrapAdd(..)
             | Op::WrapSub(..)

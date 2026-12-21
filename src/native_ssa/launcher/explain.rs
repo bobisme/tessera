@@ -125,6 +125,7 @@ fn explain_array(
                     Action::Matmul => "matmul",
                     Action::SwapAxes => "swap-axes",
                     Action::GradientSquare => "gradient-square",
+                    Action::Exp => "exp",
                     Action::Input
                     | Action::Alias
                     | Action::Flatten

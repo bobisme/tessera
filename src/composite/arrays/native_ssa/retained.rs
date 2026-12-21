@@ -174,7 +174,7 @@ impl<'a> RankedAdapter<'a> {
                                 }
                             })
                         }
-                        Kernel::Sum | Kernel::Binary { rank: 0, .. } => {
+                        Kernel::Sum | Kernel::Binary { rank: 0, .. } | Kernel::Exp { rank: 0 } => {
                             let (id, sites) = kernel::compile(
                                 module,
                                 operation,

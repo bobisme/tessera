@@ -58,7 +58,8 @@ fn uses(program: &Array<'_>) -> Result<Vec<usize>, Refusal> {
                     | Action::Scalar
                     | Action::Sum
                     | Action::LengthF32
-                    | Action::Pointwise => {}
+                    | Action::Pointwise
+                    | Action::Exp => {}
                     _ => return Err(Refusal::Unsupported),
                 }
                 for &slot in &stage.operands {

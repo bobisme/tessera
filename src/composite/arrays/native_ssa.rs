@@ -46,6 +46,10 @@ enum Kernel {
         dense: [bool; 2],
         rank: usize,
     },
+    /// Checked binary64 `exp` of each element in logical order.
+    Exp {
+        rank: usize,
+    },
 }
 
 struct Stage {
@@ -567,6 +571,13 @@ impl<'a> NativeArray<'a> {
                 }
                 (shape, Some(count))
             }
+            Kernel::Exp { rank } if rank != 0 => {
+                let shape = shapes[stage.operands[0]].clone();
+                let count =
+                    volume_checked(&shape).map_err(|error| self.array_failure(index, error))?;
+                scalars.push(ssa::Constant::I64(count as i64));
+                (shape, Some(count))
+            }
             Kernel::Length if self.element == ssa::Scalar::F32 => {
                 // All admitted vector lengths fit the exact-integer range
                 // of F32. Pass the already-bound bits instead of adding a
@@ -778,6 +789,7 @@ impl Kernel {
             Self::SumAxis { .. } => "axis sum overflow",
             Self::Binary { .. } => "elementwise overflow or division by zero",
             Self::GradientSquare => "non-finite gradient",
+            Self::Exp { .. } => "exp overflow or invalid argument",
             _ => unreachable!("kernel has no indexed arithmetic failure"),
         }
     }
@@ -828,6 +840,17 @@ fn ranked_kernel(
             let rank = plan.slots[index + 1].len();
             (Kernel::Binary { math, dense, rank }, vec![step.src, rhs])
         }
+        // The reference evaluates F32 `exp` in binary64, checks finiteness
+        // there and then narrows; the SSA core has no narrowing conversion.
+        Unary("exp") if element != ssa::Scalar::F64 => {
+            return Err("only Real exp is supported; F32 exp needs binary64 evaluation and narrowing");
+        }
+        Unary("exp") => (
+            Kernel::Exp {
+                rank: plan.slots[index + 1].len(),
+            },
+            vec![step.src],
+        ),
         _ => return Err("outside the native array subset"),
     })
 }

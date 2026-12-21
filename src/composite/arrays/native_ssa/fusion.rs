@@ -214,5 +214,6 @@ fn kernel_barrier(kernel: Kernel) -> &'static str {
         Kernel::Matmul => "matmul",
         Kernel::SwapAxes { .. } => "layout-change",
         Kernel::GradientSquare { .. } => "reverse-pass",
+        Kernel::Exp { .. } => "unary-exp",
     }
 }

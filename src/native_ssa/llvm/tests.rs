@@ -40,6 +40,16 @@ pub(in crate::native_ssa) fn with_clang_runtime(
     admitted: &[(&str, &Signature)],
     source: &str,
 ) {
+    with_clang_libraries(dir, verified, admitted, source, &[]);
+}
+
+fn with_clang_libraries(
+    dir: &Path,
+    verified: Verified<'_>,
+    admitted: &[(&str, &Signature)],
+    source: &str,
+    libraries: &[&str],
+) {
     let Some(clang) = clang() else { return };
     let ir = dir.join("kernels.ll");
     let object = dir.join("kernels.o");
@@ -57,6 +67,7 @@ pub(in crate::native_ssa) fn with_clang_runtime(
             .arg(&object)
             .arg("-o")
             .arg(&executable)
+            .args(libraries)
             .output()
             .unwrap();
         assert!(
@@ -472,6 +483,30 @@ fn converts_signed_integers() {
         "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_0(const uint64_t *, uint64_t *, uint64_t *);\n{main}"
     );
     with_clang(tempfile::tempdir().unwrap().path(), &module, &source);
+}
+
+#[test]
+fn checked_exp_calls_the_c_library_at_o0_and_o3() {
+    let (module, id, main) = crate::native_ssa::tests::exp_fixture();
+    let verified = module.verify().unwrap();
+    let ir = emit(verified, &[]).unwrap();
+    // A nobuiltin call keeps LLVM from folding or replacing the libcall.
+    assert!(ir.contains("declare double @exp(double)"), "{ir}");
+    assert!(ir.contains("call double @exp(double %v0) #0"), "{ir}");
+    assert!(ir.contains("attributes #0 = { nobuiltin }"), "{ir}");
+    // Modules without exp keep their previous declarations.
+    assert!(!emit(nested_loops().verify().unwrap(), &[]).unwrap().contains("@exp"));
+    let source = format!(
+        "#include <assert.h>\n#include <stdint.h>\nextern uint32_t tessera_fn_{}(const uint64_t *, uint64_t *, uint64_t *);\n{main}",
+        id.0
+    );
+    with_clang_libraries(
+        tempfile::tempdir().unwrap().path(),
+        verified,
+        &[],
+        &source,
+        &["-lm"],
+    );
 }
 
 #[test]

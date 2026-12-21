@@ -14,6 +14,7 @@ const DATA_LAYOUT: &str =
     "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
 const FUNCTION_PREFIX: &str = "tessera_fn_";
 const BUFFER: &str = "{ i64, i64 }";
+const EXP_SYMBOL: &str = "exp";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InvalidExternalSymbol(String);
@@ -41,6 +42,22 @@ pub(crate) fn emit(
         .unwrap();
     }
     ir.push_str("declare void @llvm.trap()\n");
+    // Bind the C library's `exp`, as the reference `f64::exp` does. The
+    // call site is `nobuiltin` so LLVM cannot fold, vectorize or replace it
+    // with its own approximation of the libcall.
+    let uses_exp = module.functions.iter().any(|function| {
+        function.body.as_ref().is_some_and(|body| {
+            body.blocks.iter().any(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|instruction| matches!(instruction.op, Op::CheckedExp(_)))
+            })
+        })
+    });
+    if uses_exp {
+        writeln!(ir, "declare double @{EXP_SYMBOL}(double)").unwrap();
+    }
 
     let symbols = module
         .functions
@@ -83,6 +100,9 @@ pub(crate) fn emit(
         } else {
             writeln!(ir, "declare i32 @{symbol}(ptr, ptr, ptr)").unwrap();
         }
+    }
+    if uses_exp {
+        ir.push_str("\nattributes #0 = { nobuiltin }\n");
     }
     Ok(ir)
 }
@@ -327,6 +347,24 @@ impl FunctionEmitter<'_, '_> {
             )
             .unwrap(),
             Op::Checked(op, lhs, rhs) => self.checked(*op, *lhs, *rhs, results),
+            Op::CheckedExp(argument) => {
+                let [value, failed] = results.as_slice() else {
+                    unreachable!("verified checked exponential")
+                };
+                let (value, failed) = (Name(*value), Name(*failed));
+                writeln!(
+                    self.ir,
+                    "  {value}.raw = call double @{EXP_SYMBOL}(double {}) #0",
+                    Name(*argument)
+                )
+                .unwrap();
+                self.nonfinite(&value, &failed, Type::F64);
+                writeln!(
+                    self.ir,
+                    "  {value} = select i1 {failed}, double zeroinitializer, double {value}.raw"
+                )
+                .unwrap();
+            }
             Op::I64ToF64(value) => writeln!(
                 self.ir,
                 "  {} = sitofp i64 {} to double",
@@ -433,21 +471,9 @@ impl FunctionEmitter<'_, '_> {
                 writeln!(self.ir, "  {failed} = extractvalue {pair} {value}.pair, 1").unwrap();
             }
             _ => {
-                // No fast-math flags or contraction. All-ones exponent detects
-                // infinities and NaNs without treating either as impossible.
-                let (bits, mask) = match ty {
-                    Type::F32 => ("i32", 0x7f80_0000_u64),
-                    Type::F64 => ("i64", 0x7ff0_0000_0000_0000),
-                    _ => unreachable!("verified checked arithmetic"),
-                };
+                // No fast-math flags or contraction.
                 writeln!(self.ir, "  {value}.raw = f{math} {llvm} {lhs}, {rhs}").unwrap();
-                writeln!(
-                    self.ir,
-                    "  {value}.bits = bitcast {llvm} {value}.raw to {bits}"
-                )
-                .unwrap();
-                writeln!(self.ir, "  {value}.exp = and {bits} {value}.bits, {mask}").unwrap();
-                writeln!(self.ir, "  {failed} = icmp eq {bits} {value}.exp, {mask}").unwrap();
+                self.nonfinite(&value, &failed, ty);
             }
         }
         writeln!(
@@ -455,6 +481,23 @@ impl FunctionEmitter<'_, '_> {
             "  {value} = select i1 {failed}, {llvm} zeroinitializer, {llvm} {value}.raw"
         )
         .unwrap();
+    }
+
+    /// All-ones exponent detects infinities and NaNs in `{value}.raw`
+    /// without treating either as impossible.
+    fn nonfinite(&mut self, value: &Name, failed: &Name, ty: Type) {
+        let (llvm, bits, mask) = match ty {
+            Type::F32 => ("float", "i32", 0x7f80_0000_u64),
+            Type::F64 => ("double", "i64", 0x7ff0_0000_0000_0000),
+            _ => unreachable!("verified floating result"),
+        };
+        writeln!(
+            self.ir,
+            "  {value}.bits = bitcast {llvm} {value}.raw to {bits}"
+        )
+        .unwrap();
+        writeln!(self.ir, "  {value}.exp = and {bits} {value}.bits, {mask}").unwrap();
+        writeln!(self.ir, "  {failed} = icmp eq {bits} {value}.exp, {mask}").unwrap();
     }
 
     fn memory(

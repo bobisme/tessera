@@ -30,6 +30,8 @@ pub enum Action {
     SumAxis = 14,
     /// Checked leading prefix of a rank-one vector; no kernel.
     Take = 15,
+    /// Checked Real `exp` over a canonical dense operand.
+    Exp = 16,
 }
 
 impl Action {
@@ -50,6 +52,7 @@ impl Action {
             13 => Self::Slice,
             14 => Self::SumAxis,
             15 => Self::Take,
+            16 => Self::Exp,
             _ => return None,
         })
     }
@@ -223,6 +226,7 @@ impl<'a> Array<'a> {
                     return None;
                 }
                 if matches!(action, Action::Slice) && operands != 3
+                    || matches!(action, Action::Exp) && operands != 1
                     || matches!(action, Action::Reshape | Action::Flatten | Action::Take)
                         && operands != 0
                 {

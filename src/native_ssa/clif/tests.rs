@@ -7,6 +7,10 @@ use crate::native_ssa::{
 use std::{fmt::Write, fs, process::Command};
 
 pub(in crate::native_ssa) fn run_object(object: &[u8], functions: &[FunctionId], c_main: &str) {
+    run_object_with(object, functions, c_main, &[]);
+}
+
+fn run_object_with(object: &[u8], functions: &[FunctionId], c_main: &str, libraries: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let mut c = String::from("#include <assert.h>\n#include <stdint.h>\n#include <stddef.h>\n");
     for &FunctionId(id) in functions {
@@ -22,6 +26,7 @@ pub(in crate::native_ssa) fn run_object(object: &[u8], functions: &[FunctionId],
     let link = Command::new("cc")
         .current_dir(dir.path())
         .args(["-std=c11", "-Werror", "test.c", "kernels.o", "-o", "test"])
+        .args(libraries)
         .output()
         .unwrap();
     assert!(
@@ -55,6 +60,29 @@ fn bits(value: EvalValue) -> u64 {
 fn converts_signed_integers() {
     let (module, id, main) = crate::native_ssa::tests::conversion_fixture();
     run_object(&emit(module.verify().unwrap(), &[]).unwrap(), &[id], &main);
+}
+
+#[test]
+fn checked_exp_calls_the_c_library_and_flags_nonfinite_results() {
+    let (module, id, main) = crate::native_ssa::tests::exp_fixture();
+    let object = emit(module.verify().unwrap(), &[]).unwrap();
+    // Without libm the import stays unresolved: the object does not embed
+    // its own approximation.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("kernels.o"), &object).unwrap();
+    let symbols = Command::new("nm")
+        .arg("-u")
+        .arg(dir.path().join("kernels.o"))
+        .output()
+        .unwrap();
+    assert!(symbols.status.success());
+    let undefined = String::from_utf8(symbols.stdout).unwrap();
+    assert_eq!(
+        undefined.split_whitespace().collect::<Vec<_>>(),
+        ["U", EXP_SYMBOL],
+        "{undefined}"
+    );
+    run_object_with(&object, &[id], &main, &["-lm"]);
 }
 
 #[test]

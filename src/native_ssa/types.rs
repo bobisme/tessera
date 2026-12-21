@@ -194,6 +194,11 @@ pub(crate) enum Op {
     Const(Constant),
     EmptyText,
     Checked(Math, ValueId, ValueId),
+    /// Binary64 natural exponential through the C library's `exp`, the
+    /// function bound by the reference `f64::exp`. Results are
+    /// `(value, failed)`; a non-finite result sets `failed` with a zero
+    /// payload, as for `Checked`.
+    CheckedExp(ValueId),
     I64ToF64(ValueId),
     WrapAdd(ValueId, ValueId),
     WrapSub(ValueId, ValueId),

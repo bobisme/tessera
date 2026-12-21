@@ -80,6 +80,9 @@ struct Symbols {
     kernel_entry: bool,
     main: Option<bool>,
     has_generated: bool,
+    /// The object references the C library's `exp` (the function bound by
+    /// the reference `f64::exp`), which glibc provides in libm.
+    imports_exp: bool,
 }
 
 fn symbols(path: &Path) -> Result<Symbols, String> {
@@ -126,7 +129,12 @@ fn symbols(path: &Path) -> Result<Symbols, String> {
         // Match externally defined names, including hidden, weak, absolute
         // and common symbols. In particular, weak/common reserved names must
         // not slip past the prohibition just because they cannot be entries.
-        if symbol.is_local() || symbol.is_undefined(endian) {
+        if symbol.is_undefined(endian) && !symbol.is_local() {
+            let raw_name = table.symbol_name(endian, symbol).map_err(|e| invalid(&e))?;
+            symbols.imports_exp |= raw_name == b"exp";
+            continue;
+        }
+        if symbol.is_local() {
             continue;
         }
         let raw_name = table.symbol_name(endian, symbol).map_err(|e| invalid(&e))?;
@@ -366,6 +374,13 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         .iter()
         .map(|path| absolute(path))
         .collect::<Result<Vec<_>, _>>()?;
+    // Link libm only for an emitter that imports `exp`, so other artifacts
+    // keep their existing direct dependencies.
+    let math: &[&str] = if emitter_symbols.imports_exp {
+        &["-lm"]
+    } else {
+        &[]
+    };
     let output = Command::new(request.cc)
         .args([
             "-Wl,--no-undefined",
@@ -377,6 +392,7 @@ pub fn link(request: &LinkRequest<'_>) -> Result<LinkReport, String> {
         .arg(emitter)
         .args(launchers)
         .args(&runtime)
+        .args(math)
         .env("LC_ALL", "C")
         .env_remove("LD_PRELOAD")
         .env_remove("LD_LIBRARY_PATH")

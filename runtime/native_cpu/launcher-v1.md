@@ -213,6 +213,7 @@ cc -c metadata.s -o metadata.o
 cc kernel.o metadata.o launcher-v1.o -o application
 ```
 
+Append `-lm` when `kernel.o` imports `exp`.
 Use one generated module and exactly one metadata object per executable.
 The unchanged scalar `TSLAUN01` table and tail-jump shim still work with
 this launcher. `TSLAUNT1` adds a UTF-8 tag and an optional diagnostic for
@@ -263,7 +264,10 @@ Limits of the pure launcher:
 
 - Scalar and array operation support is bounded by their checked native
   lowering. Arrays require one flat result, unrefined homogeneous numeric
-  inputs and rank at most eight; vector support is the unrefined integer
+  inputs and rank at most eight. Real `exp` (dense or after a reduction)
+  is admitted and calls the C library `exp` that the interpreter's
+  `f64::exp` binds, so its executable links `libm`; F32 `exp`, `sqrt`,
+  `abs` and `sign` refuse. Vector support is the unrefined integer
   `positive`/`sum`/`length`/checked pointwise subset. Text supports Unicode
   scalar length, root-locale Unicode lowercase using the interpreter's pinned
   ICU data, scalar slicing with static offsets, byte slicing with an explicit

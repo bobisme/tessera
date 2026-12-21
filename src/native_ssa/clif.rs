@@ -115,6 +115,32 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                 .map_err(codegen)
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // The reference evaluates Real `exp` with Rust's `f64::exp`, which binds
+    // the C library's `exp`. Import that symbol only when it is used so that
+    // other objects keep their existing link dependencies.
+    let uses_exp = source.functions.iter().any(|function| {
+        function.body.as_ref().is_some_and(|body| {
+            body.blocks.iter().any(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|instruction| matches!(instruction.op, Op::CheckedExp(_)))
+            })
+        })
+    });
+    let exp = if uses_exp {
+        let mut unary = object.make_signature();
+        unary.call_conv = CallConv::SystemV;
+        unary.params.push(AbiParam::new(F64));
+        unary.returns.push(AbiParam::new(F64));
+        Some(
+            object
+                .declare_function(EXP_SYMBOL, Linkage::Import, &unary)
+                .map_err(codegen)?,
+        )
+    } else {
+        None
+    };
     let mut context = object.make_context();
     let mut builder_context = FunctionBuilderContext::new();
     for (index, function) in source.functions.iter().enumerate() {
@@ -162,6 +188,9 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
                         call_args,
                         call_results,
                     );
+                } else if let Op::CheckedExp(value) = instruction.op {
+                    let exp = exp.expect("declared C exp import");
+                    lowering.exp(&mut object, exp, value, &instruction.results);
                 } else {
                     lowering.instruction(&instruction.op, &instruction.results);
                 }
@@ -195,6 +224,9 @@ pub(crate) fn emit(source: Verified<'_>, runtime: &[(&str, &Signature)]) -> Resu
     }
     object.finish().emit().map_err(codegen)
 }
+
+/// The C library function bound by the reference `f64::exp`.
+pub(crate) const EXP_SYMBOL: &str = "exp";
 
 fn codegen(error: impl fmt::Display) -> Error {
     Error::Codegen(error.to_string())
@@ -408,6 +440,16 @@ impl<'a, 'b> Lowering<'a, 'b> {
         self.builder.inst_results(call)[0]
     }
 
+    fn exp(&mut self, object: &mut ObjectModule, callee: FuncId, value: ValueId, results: &[ValueId]) {
+        let callee = object.declare_func_in_func(callee, self.builder.func);
+        let argument = self.value(value).scalar();
+        let call = self.builder.ins().call(callee, &[argument]);
+        let raw = self.builder.inst_results(call)[0];
+        let (value, failed) = nonfinite(&mut self.builder, raw);
+        self.values[results[0].1] = Some(Repr::Scalar(value));
+        self.values[results[1].1] = Some(Repr::Scalar(failed));
+    }
+
     fn try_call(&mut self, status: Value, result_slot: Value, success: super::BlockId) {
         let unpack = self.builder.create_block();
         let failure = self.builder.create_block();
@@ -495,7 +537,7 @@ impl<'a, 'b> Lowering<'a, 'b> {
                 self.builder.switch_to_block(done);
                 failed
             }
-            Op::Call(..) => unreachable!("calls need object declarations"),
+            Op::Call(..) | Op::CheckedExp(_) => unreachable!("calls need object declarations"),
         };
         self.values[results[0].1] = Some(Repr::Scalar(value));
         if let Some(flag) = flag {
@@ -619,16 +661,23 @@ fn checked(builder: &mut FunctionBuilder<'_>, op: Math, lhs: Value, rhs: Value) 
             Math::Mul => builder.ins().fmul(lhs, rhs),
             Math::Div => builder.ins().fdiv(lhs, rhs),
         };
-        let (bits_ty, exp_mask) = if ty == F32 {
-            (I32, 0x7f80_0000)
-        } else {
-            (I64, 0x7ff0_0000_0000_0000)
-        };
-        let bits = builder.ins().bitcast(bits_ty, MemFlags::new(), value);
-        let exponent = builder.ins().band_imm(bits, exp_mask);
-        let failed = builder.ins().icmp_imm(IntCC::Equal, exponent, exp_mask);
-        (value, failed)
+        return nonfinite(builder, value);
     };
+    let placeholder = zero(builder, ty);
+    (builder.ins().select(failed, placeholder, value), failed)
+}
+
+/// Flag infinities and NaNs (all-ones exponent) and replace them with zero.
+fn nonfinite(builder: &mut FunctionBuilder<'_>, value: Value) -> (Value, Value) {
+    let ty = builder.func.dfg.value_type(value);
+    let (bits_ty, exp_mask) = if ty == F32 {
+        (I32, 0x7f80_0000)
+    } else {
+        (I64, 0x7ff0_0000_0000_0000)
+    };
+    let bits = builder.ins().bitcast(bits_ty, MemFlags::new(), value);
+    let exponent = builder.ins().band_imm(bits, exp_mask);
+    let failed = builder.ins().icmp_imm(IntCC::Equal, exponent, exp_mask);
     let placeholder = zero(builder, ty);
     (builder.ins().select(failed, placeholder, value), failed)
 }

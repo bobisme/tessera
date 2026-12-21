@@ -35,6 +35,13 @@ the flag and use explicit control flow or carry a pending failure according
 to the source plan. A `fail` terminator names the source site and optionally
 supplies a logical lane; it does not encode a native status word.
 Sites with a completely static diagnostic also carry the interpreter message.
+`checked.exp` takes one `f64` and produces `(value, failed)` like the
+binary checked operations. Both emitters call the C library `exp`, the
+function bound by the reference `f64::exp`; the LLVM call site is
+`nobuiltin` so the optimizer cannot fold or replace it. A non-finite result
+sets `failed` with a zero payload. Only an emitted object that uses it
+imports `exp`, and only then does the packaged link add `-lm`. The
+dependency inventory reports the resulting `libm.so.6`.
 `i64.to_f64` rounds a signed integer to binary64 (nearest, ties to even).
 It has no warning side effect; use it for an explicit conversion or when
 an implicit operation cannot require a warning.
@@ -288,6 +295,11 @@ interpreter's non-finite matrix product diagnostic. Zero depth writes the
 additive identity without reading either operand. The complete matrix
 stage precedes any following reduction. Authored axis swaps materialize a
 canonical buffer; raw noncanonical views still refuse at ABI admission.
+
+Real `exp` over a dense operand writes a private output in row-major
+logical order and reports the first non-finite lane; the rank-zero form
+uses lane 0. As with arithmetic stages, a failure publishes nothing and
+stops any later stage. Fusion treats `exp` as a region barrier.
 
 For dense ranks two through eight, [axis reductions](../../notes/language/native-cpu-axis-reduction.md)
 iterate output cells in row-major order and report the failing input's

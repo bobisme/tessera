@@ -515,6 +515,51 @@ fn ranked_binary_diagnostics_keep_step_then_lane_order() {
 }
 
 #[test]
+fn checked_exp_matches_reference_bits_and_first_failing_lane() {
+    let encode = |x: f64| Constant::F64(x.to_bits());
+    let dense = "f : Matrix Real m n → Matrix Real m n\nf(x) ← exp x\n";
+    let inputs = [0.0, -0.0, 1e-300, 709.782712893384, -745.1332191019411, -746.0];
+    let (got, lanes) = ranked(dense, &inputs, "m=2,n=3", encode);
+    let Ok((Value::Dense(cells), shape)) = got else {
+        panic!("{got:?}")
+    };
+    assert_eq!(shape, [2, 3]);
+    assert_eq!(cells, inputs.map(|x| encode(x.exp())));
+    assert!(lanes.is_empty());
+    // Row-major logical lanes: the first nonfinite cell wins, and a failed
+    // exp prevents the following reduction.
+    let (got, lanes) = ranked(dense, &[1.0, 2.0, 3.0, 4.0, 710.0, 1000.0], "m=2,n=3", encode);
+    assert_eq!(got.unwrap_err().operation.as_deref(), Some("exp"));
+    assert_eq!(lanes, [Some(4)]);
+    let then_sum = "f : Vec Real n → Real\nf(x) ← sum (exp x)\n";
+    let (got, lanes) = ranked(then_sum, &[709.7, 1000.0, 709.7], "", encode);
+    assert_eq!(got.unwrap_err().operation.as_deref(), Some("exp"));
+    assert_eq!(lanes, [Some(1)]);
+    let (got, lanes) = ranked(then_sum, &[709.7, 709.7, 0.0], "", encode);
+    assert_eq!(got.unwrap_err().operation.as_deref(), Some("sum"));
+    assert_eq!(lanes, [Some(1)]);
+    // Scalar exp after a reduction runs the rank-zero kernel at lane 0.
+    let scalar = "f : Vec Real n → Real\nf(x) ← exp (sum x)\n";
+    assert_eq!(
+        ranked(scalar, &[0.25, 0.5], "", encode).0,
+        Ok((Value::Scalar(encode(0.75f64.exp())), vec![]))
+    );
+    let (got, lanes) = ranked(scalar, &[400.0, 400.0], "", encode);
+    assert_eq!(got.unwrap_err().operation.as_deref(), Some("exp"));
+    assert_eq!(lanes, [Some(0)]);
+    // Sibling checked unary operations stay outside the native subset.
+    for op in ["sqrt", "abs"] {
+        let source = format!("f : Vec Real n → Vec Real n\nf(x) ← {op} x\n");
+        let program = Program::parse(&source).unwrap();
+        let Err(refusal) = program.native_array(None) else {
+            panic!("{op} lowered")
+        };
+        assert_eq!(refusal.class, FailureClass::UnsupportedTarget, "{refusal}");
+        assert!(refusal.message.contains("outside the native array subset"));
+    }
+}
+
+#[test]
 fn float_reductions_preserve_order_precision_and_checked_failure() {
     let source = "f : Vec F64 n → F64\nf(x) ← sum x\n";
     let encode = |x: f64| Constant::F64(x.to_bits());

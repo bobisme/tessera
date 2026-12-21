@@ -207,6 +207,240 @@ fn ordered_axis_fixture_matches_stock_and_packaged_backends() {
     }
 }
 
+/// Imported `exp` symbols with their glibc version, as listed by `nm -D`.
+fn exp_imports(binary: &Path) -> Vec<String> {
+    let output = Command::new("nm").arg("-D").arg(binary).output().unwrap();
+    success(&output, "nm -D");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.split_whitespace().last())
+        .filter(|symbol| symbol.split('@').next() == Some("exp"))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn inventory_libraries(output: &Output) -> Vec<String> {
+    let inventory: Value = serde_json::from_slice(&output.stdout).unwrap();
+    inventory["system_libraries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|library| library.as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn checked_exp_matches_interpreter_bits_and_first_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let runtime = root.join("runtime");
+    fs::create_dir(&runtime).unwrap();
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core = manifest.join("runtime/native_cpu/package_core_v1.c");
+    let requirement = root.join("requirement.json");
+    fs::write(
+        &requirement,
+        distribution::build(&runtime, &core, "cc").unwrap(),
+    )
+    .unwrap();
+    let program = |name: &str, text: &str| {
+        let path = root.join(format!("{name}.tes"));
+        fs::write(&path, text).unwrap();
+        path
+    };
+    let packaged = |source: &Path, name: &str| {
+        ["rust", "cranelift", "llvm"].map(|backend| {
+            let exe = root.join(format!("{name}-{backend}"));
+            build(source, &exe, backend, &runtime, &requirement);
+            exe
+        })
+    };
+    let agree = |source: &Path, executables: &[PathBuf], case: &Value| {
+        let reference = invoke(
+            Path::new(TESSERA),
+            &["run", source.to_str().unwrap()],
+            case,
+            true,
+        );
+        for exe in executables {
+            let actual = invoke(exe, &[], case, true);
+            if let Some(difference) = compare(&reference, &actual, &exe.display().to_string()) {
+                panic!("{difference}");
+            }
+        }
+        reference
+    };
+
+    // Strict Real precision: every packaged result must have the bits of the
+    // reference `f64::exp`, including the overflow and subnormal edges.
+    let sweep = program("sweep", "main(xs) : Vec Real n → Vec Real n ← exp xs\n");
+    let sweep_exes = packaged(&sweep, "sweep");
+    let mut state = SEED;
+    let mut inputs = vec![
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        1e-300,
+        -1e-300,
+        5e-324,
+        0.5,
+        std::f64::consts::LN_2,
+        std::f64::consts::LN_10,
+        709.782712893384,
+        -708.3964185322641,
+        -745.1332191019411,
+        -745.1332191019412,
+        -746.0,
+        -1e300,
+    ];
+    for _ in 0..4000 {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let unit = (state >> 11) as f64 / (1u64 << 53) as f64;
+        inputs.push(match state % 4 {
+            0 => unit * 1456.0 - 746.0,
+            1 => unit * 40.0 - 20.0,
+            2 => (unit - 0.5) * 1e-6,
+            _ => 709.0 + unit * 0.782712893384,
+        });
+    }
+    let text = inputs
+        .iter()
+        .map(|x| format!("{x:?}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let case = json!({"args": ["--dims", format!("n={}", inputs.len())], "input": text});
+    let reference = agree(&sweep, &sweep_exes, &case);
+    success(&reference, "interpreter sweep");
+    let rendered = String::from_utf8(reference.stdout).unwrap();
+    let values = rendered
+        .trim()
+        .strip_prefix("⟨result: [")
+        .and_then(|rest| rest.strip_suffix("]⟩"))
+        .unwrap();
+    let values: Vec<f64> = values.split(", ").map(|x| x.parse().unwrap()).collect();
+    assert_eq!(values.len(), inputs.len());
+    for (x, y) in inputs.iter().zip(&values) {
+        assert_eq!(y.to_bits(), x.exp().to_bits(), "exp({x:?})");
+    }
+    // The native artifacts bind the same versioned C library function as the
+    // interpreter; programs without `exp` keep their existing dependencies.
+    let reference_imports = exp_imports(Path::new(TESSERA));
+    assert_eq!(reference_imports.len(), 1, "{reference_imports:?}");
+    for exe in &sweep_exes {
+        assert_eq!(exp_imports(exe), reference_imports, "{}", exe.display());
+    }
+
+    // First failure, by logical index, for the coverage fixture.
+    let fixture = manifest.join("tests/fixtures/backends/exp-failure-index.tes");
+    let fixture_exes = packaged(&fixture, "fixture");
+    for (input, index) in [
+        ("0 1000 1001", Some(1)),
+        ("1001 0 0", Some(0)),
+        ("0 -1 709.79", Some(2)),
+        ("709.782712893384 -745.1332191019411 -746", None),
+    ] {
+        let reference = agree(&fixture, &fixture_exes, &json!({"args": [], "input": input}));
+        match index {
+            Some(index) => {
+                let diagnostic: Value = serde_json::from_slice(&reference.stderr).unwrap();
+                assert_eq!(diagnostic["class"], "arithmetic");
+                assert_eq!(diagnostic["operation"], "exp");
+                assert!(
+                    diagnostic["message"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with(&format!("at logical index {index}")),
+                    "{diagnostic}"
+                );
+            }
+            None => success(&reference, input),
+        }
+    }
+
+    // Logical rather than physical order after an authored transpose, a
+    // scalar exp after a reduction, and an earlier exp failure before a later
+    // sum failure.
+    for (name, text, inputs) in [
+        (
+            "transposed",
+            "main(x) : Matrix Real 2 2 → Matrix Real 2 2 ← x → transpose → exp\n",
+            &["0 1000 0 0", "1000 0 0 1000", "1 2 3 4"][..],
+        ),
+        (
+            "reduced",
+            "main(xs) : Vec Real 3 → Real ← xs → sum → exp\n",
+            &["300 300 109.78", "300 300 300", "1 2 3"][..],
+        ),
+        (
+            "then-sum",
+            "main(xs) : Vec Real 3 → Real ← xs → exp → sum\n",
+            &["1 1000 709.7", "709.7 709.7 1000", "0 1 2"][..],
+        ),
+    ] {
+        let source = program(name, text);
+        let executables = packaged(&source, name);
+        for input in inputs {
+            agree(&source, &executables, &json!({"args": [], "input": input}));
+        }
+    }
+
+    // Dependency inventory names libm for exp only.
+    let inventory = |source: &Path, name: &str, backend: &str| {
+        let mut command = Command::new(TESSERA);
+        command
+            .arg("build")
+            .arg(source)
+            .args(["--backend", backend, "--runtime-dir"])
+            .arg(&runtime)
+            .arg("--runtime-requirement")
+            .arg(&requirement)
+            .arg("--dependency-inventory")
+            .arg("-o")
+            .arg(root.join(format!("inventory-{name}-{backend}")));
+        let result = output(command, b"");
+        success(&result, backend);
+        inventory_libraries(&result)
+    };
+    let plain = manifest.join("tests/fixtures/backends/sum-int.tes");
+    for backend in ["cranelift", "llvm"] {
+        assert!(inventory(&fixture, "exp", backend).contains(&"libm.so.6".to_owned()));
+        assert!(!inventory(&plain, "sum", backend).contains(&"libm.so.6".to_owned()));
+    }
+
+    // Negative controls: sibling checked unary operations remain outside the
+    // packaged subset and refuse before publishing an executable or dump.
+    for op in ["sqrt", "abs"] {
+        let source = program(op, &format!("main(xs) : Vec Real 3 → Vec Real 3 ← {op} xs\n"));
+        for backend in ["cranelift", "llvm"] {
+            let exe = root.join(format!("{op}-{backend}"));
+            let dump = root.join(format!("{op}-{backend}.ssa"));
+            let mut command = Command::new(TESSERA);
+            command
+                .arg("build")
+                .arg(&source)
+                .args(["--backend", backend, "--runtime-dir"])
+                .arg(&runtime)
+                .arg("--runtime-requirement")
+                .arg(&requirement)
+                .arg("--dump-ssa")
+                .arg(&dump)
+                .arg("--json")
+                .arg("-o")
+                .arg(&exe);
+            let result = output(command, b"");
+            assert!(!result.status.success(), "{op} {backend}");
+            let diagnostic: Value = serde_json::from_slice(&result.stderr).unwrap();
+            assert_eq!(diagnostic["class"], "unsupported_target", "{diagnostic}");
+            assert_eq!(diagnostic["operation"], op, "{diagnostic}");
+            assert!(!exe.exists() && !dump.exists(), "{op} {backend} published");
+        }
+    }
+}
+
 fn seeded_cases(name: &str) -> Vec<Value> {
     let mut state = SEED;
     let mut numbers = |width| {

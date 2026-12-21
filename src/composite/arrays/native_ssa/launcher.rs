@@ -211,7 +211,11 @@ impl NativeArray<'_> {
                 Kernel::GradientSquare => Action::GradientSquare,
                 Kernel::SwapAxes { .. } => Action::SwapAxes,
                 Kernel::Binary { rank, .. } if rank != 0 => Action::Pointwise,
-                Kernel::Binary { .. } | Kernel::Literal(_) | Kernel::Length => Action::Scalar,
+                Kernel::Exp { rank } if rank != 0 => Action::Exp,
+                Kernel::Binary { .. }
+                | Kernel::Exp { .. }
+                | Kernel::Literal(_)
+                | Kernel::Length => Action::Scalar,
             };
             operation(&mut bytes, action, stage.function.0, &stage.operands)?;
             if let Kernel::SwapAxes { axes, .. } = stage.kernel {

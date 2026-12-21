@@ -65,6 +65,8 @@ pub(super) fn compile(
             (params, vec![], true, true, false)
         }
         Kernel::Binary { rank: 0, .. } => (vec![ty, ty], vec![ty], false, false, true),
+        Kernel::Exp { rank: 0 } => (vec![ty], vec![ty], false, false, true),
+        Kernel::Exp { .. } => (vec![buffer, buffer, Type::I64], vec![], true, true, true),
         Kernel::Binary { dense, rank, .. } => {
             let mut params: Vec<_> = dense
                 .map(|is_dense| if is_dense { buffer } else { ty })
@@ -175,6 +177,14 @@ pub(super) fn compile(
                 builder.binary(&args, math, dense)?;
                 vec![]
             }
+            Kernel::Exp { rank: 0 } => {
+                let lane = builder.int(0)?;
+                vec![builder.exp(args[0], sites.arithmetic.unwrap(), lane)?]
+            }
+            Kernel::Exp { .. } => {
+                builder.exp_all(&args)?;
+                vec![]
+            }
         };
         builder.end(Terminator::Return(results))
     })?;
@@ -243,6 +253,32 @@ impl LoopBuilder<'_, '_> {
         )?;
         self.guard(results[1], site, Some(lane))?;
         Ok(results[0])
+    }
+
+    fn exp(&mut self, value: ValueId, site: SiteId, lane: ValueId) -> Result<ValueId, Error> {
+        let results = self
+            .b
+            .emit(self.current, Op::CheckedExp(value), self.metadata.clone())?;
+        self.guard(results[1], site, Some(lane))?;
+        Ok(results[0])
+    }
+
+    /// Canonical dense input and private output share the logical lane, so
+    /// the first failing lane is the reference's first failing element.
+    fn exp_all(&mut self, args: &[ValueId]) -> Result<(), Error> {
+        let [source, dest, count] = *args else {
+            unreachable!("exp kernel signature")
+        };
+        self.exact_len(source, count)?;
+        self.exact_len(dest, count)?;
+        let arithmetic = self.sites.arithmetic.unwrap();
+        self.fold(count, None, |b, lane, _| {
+            let value = b.load(source, lane, lane)?;
+            let result = b.exp(value, arithmetic, lane)?;
+            b.store(dest, lane, result, lane)?;
+            Ok(None)
+        })?;
+        Ok(())
     }
 
     fn load(&mut self, buffer: ValueId, index: ValueId, lane: ValueId) -> Result<ValueId, Error> {

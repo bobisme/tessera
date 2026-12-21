@@ -710,6 +710,18 @@ fn invoke<T: Cell>(
             };
             source.cells.len()
         }
+        Action::Exp => {
+            let [source] = operands else {
+                return Err(protocol());
+            };
+            if source.shape.is_empty() {
+                return Err(protocol());
+            }
+            result_shape.clone_from(&source.shape);
+            let count = source.cells.len();
+            coordinates.push(count as u64);
+            count
+        }
         Action::GradientSquare => {
             let [source, loss] = operands else {
                 return Err(protocol());
@@ -730,6 +742,7 @@ fn invoke<T: Cell>(
             | Action::SwapAxes
             | Action::GradientSquare
             | Action::SumAxis
+            | Action::Exp
     ) {
         if let Some(cells) = scratch.filter(|cells| cells.len() == logical_limit) {
             output = cells;
@@ -766,7 +779,8 @@ fn invoke<T: Cell>(
             | Action::Matmul
             | Action::SwapAxes
             | Action::GradientSquare
-            | Action::SumAxis => {}
+            | Action::SumAxis
+            | Action::Exp => {}
             _ => output.push(T::decode(scalar).ok_or_else(protocol)?),
         },
         1 => {
