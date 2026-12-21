@@ -3785,7 +3785,10 @@ impl Plan {
                 .is_none();
         let mut meter = limits::Meter::new(mode.limits);
         meter.admit(self.slots.len(), &inputs, self.signature.as_ref())?;
-        let mut values = vec![Scalar::Unit; self.slots.len()];
+        // Fused maps still reserve every source slot. Construct empty
+        // slots directly instead of cloning a general Scalar per slot.
+        let mut values = Vec::with_capacity(self.slots.len());
+        values.resize_with(self.slots.len(), || Scalar::Unit);
         values[0] = inputs.first().cloned().unwrap_or(Scalar::Unit);
         let mut run = Evaluation {
             inputs: &inputs,

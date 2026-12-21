@@ -2,6 +2,116 @@ use tessera::modules::{Capability, EffectBindings, EffectGrants, EffectProvider,
 struct Pure;
 
 #[test]
+fn two_runtime_queries_follow_their_own_scope_and_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.tes");
+    let grants = EffectGrants::default();
+    let mut pure = Pure;
+    let mut bindings = EffectBindings::new(&mut pure, &grants, &grants, &grants);
+    let rows = [
+        "",
+        "ERROR /health",
+        "ERROR /api",
+        "λ文",
+        "λ",
+        "λ文",
+        "a\0b",
+        "e\u{301}",
+        "é",
+        "",
+    ];
+    let log = rows.join("💡");
+    let long = "x".repeat(8192);
+    let a = "text.find(line, query) ≠ None()";
+    let b = "text.find(line, omit) = None()";
+    for (expr, order) in [
+        (format!("{a} ∧ {b}"), "require then exclude"),
+        (format!("{b} ∧ {a}"), "exclude then require"),
+    ] {
+        let mut source =
+            include_str!("../examples/log-queries.tes").replace(&format!("{a} ∧ {b}"), &expr);
+        source.push_str(&format!("\nflags(lines,queries,omissions) : Seq String × Seq String × Seq String → Seq (Seq (Seq Bool)) ← map(query ↦ map(omit ↦ map(line ↦ {expr}, lines), omissions), queries)\n"));
+        std::fs::write(&file, &source).unwrap();
+        let project = Project::load(&file).unwrap();
+        for entry in ["main", "count", "flags"] {
+            let linked = project.link_entry(Some(entry), false).unwrap();
+            let plan = linked.scalar_plan().unwrap();
+            let explain = plan.explain();
+            assert!(
+                explain.contains(&format!("two runtime queries; {order}")),
+                "{entry} {expr}"
+            );
+            assert_eq!(explain.contains("borrowed records"), entry != "flags");
+            assert_eq!(explain.contains("direct marker count"), entry == "count");
+            let mut strict = linked.scalar_plan().unwrap();
+            strict.require_verified_optimizations();
+            assert!(!strict.explain().contains("two runtime queries"));
+            if entry == "flags" {
+                let raw =
+                    serde_json::to_string(&(rows, ["λ", "", "ERROR"], ["文", "/health", "", "λ"]))
+                        .unwrap();
+                assert_eq!(
+                    plan.run(&raw, false, &mut bindings).unwrap(),
+                    plan.reference(&raw, false, &mut bindings).unwrap()
+                );
+                continue;
+            }
+            for (query, omit) in [
+                ("ERROR", "/health"),
+                ("λ", "文"),
+                ("λ", "λ"),
+                ("", "é"),
+                ("a\0", "x"),
+                ("λ", ""),
+                (&long, ""),
+                ("missing", &long),
+                ("ERROR", "api"),
+            ] {
+                let raw = serde_json::to_string(&(&log, "💡", query, omit)).unwrap();
+                let kept: Vec<_> = rows
+                    .iter()
+                    .filter(|s| s.contains(query) && !s.contains(omit))
+                    .collect();
+                let expected = plan.reference(&raw, false, &mut bindings).unwrap();
+                assert_eq!(
+                    expected.0,
+                    if entry == "main" {
+                        format!("⟨result: Ok({kept:?})⟩")
+                    } else {
+                        format!("⟨result: Ok({})⟩", kept.len())
+                    }
+                );
+                assert_eq!(plan.run(&raw, false, &mut bindings).unwrap(), expected);
+                assert_eq!(strict.run(&raw, false, &mut bindings).unwrap(), expected);
+                assert_eq!(
+                    plan.run(&raw, true, &mut bindings),
+                    plan.reference(&raw, true, &mut bindings)
+                );
+            }
+        }
+        for altered in [
+            expr.replace("line, omit", "line, line"),
+            expr.replace("line, query", "line, line"),
+            expr.replace(" ∧ ", " ∨ "),
+            format!("{expr} ∧ line[99] = 'x'"),
+        ] {
+            std::fs::write(&file, source.replace(&expr, &altered)).unwrap();
+            let linked = Project::load(&file).unwrap().link().unwrap();
+            let plan = linked.scalar_plan().unwrap();
+            assert!(!plan.explain().contains("two runtime queries"));
+            for raw in [r#"["ab","\n","a","b"]"#, r#"["ac","\n","a","b"]"#] {
+                let expected = plan.reference(raw, false, &mut bindings);
+                assert_eq!(
+                    expected.is_err(),
+                    altered.contains("99") && raw.contains("ac")
+                );
+                assert_eq!(plan.run(raw, false, &mut bindings), expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn runtime_inclusion_with_fixed_exclusion() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.tes");

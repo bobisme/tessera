@@ -1,0 +1,1 @@
+{"actor":"agent:tessera-dni","case_id":"case-38d","command_id":"ingest-dual","extract_text":true,"content":{"kind":"stdin","name":"comparisons.tsv"},"schema_version":"inv.ingest.v1","source":{"title":"Dual query trials and literal controls"}}

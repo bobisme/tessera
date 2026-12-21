@@ -18,6 +18,7 @@ pub(in crate::composite::scalars) struct Search {
 enum Source {
     Literals(Markers),
     OrderedPair(Box<[Finder<'static>; 2]>),
+    QueryPair([usize; 2]),
     Captured {
         slot: usize,
         forbidden: Option<Box<Finder<'static>>>,
@@ -27,6 +28,8 @@ enum Source {
 impl Search {
     pub(in crate::composite::scalars) fn explanation(&self) -> &'static str {
         match &self.source {
+            Source::QueryPair(_) if self.exclude => " [two runtime queries; exclude then require]",
+            Source::QueryPair(_) => " [two runtime queries; require then exclude]",
             Source::OrderedPair(_) if self.exclude => {
                 " [ordered literal pair; exclude then require]"
             }
@@ -55,29 +58,19 @@ impl Search {
         run: &Evaluation<'_, '_, '_>,
     ) -> Result<(Option<usize>, Scalar), Exit> {
         match &self.source {
-            Source::OrderedPair(pair) => scan(plan, map, run, |line| {
-                let first = pair[0].find(line).is_some() != self.exclude;
-                first && (pair[1].find(line).is_some() == self.exclude)
-            }),
+            Source::QueryPair(slots) => scan_queries(plan, map, run, *slots, self.exclude),
+            Source::OrderedPair(pair) => {
+                let min = pair[0].needle().len();
+                scan(plan, map, run, |line| {
+                    let found = line.len() >= min && pair[0].find(line).is_some();
+                    (found != self.exclude) && (pair[1].find(line).is_some() == self.exclude)
+                })
+            }
             Source::Literals(markers) => scan(plan, map, run, |line| {
                 markers.contains(line) != self.exclude
             }),
             Source::Captured { slot, forbidden } => {
-                let Scalar::String(query) = &run.values[*slot] else {
-                    unreachable!("checked search query")
-                };
-                // Borrow from this invocation only. A surrounding map can
-                // supply a different query each time this body executes.
-                // Wait for a row long enough to match before paying the
-                // preprocessing cost of a potentially very long query.
-                let mut finder = None;
-                let mut found = |line: &[u8]| {
-                    line.len() >= query.len()
-                        && finder
-                            .get_or_insert_with(|| Finder::new(query.as_bytes()))
-                            .find(line)
-                            .is_some()
-                };
+                let mut found = lazy_query(&run.values[*slot]);
                 match forbidden {
                     None => scan(plan, map, run, |line| found(line) != self.exclude),
                     Some(no) if self.exclude => scan(plan, map, run, |line| {
@@ -92,11 +85,97 @@ impl Search {
     }
 }
 
+// Keep the two on-stack finders out of the common literal dispatch frame.
+#[inline(never)]
+fn scan_queries(
+    plan: &Plan,
+    map: usize,
+    run: &Evaluation<'_, '_, '_>,
+    [left, right]: [usize; 2],
+    exclude: bool,
+) -> Result<(Option<usize>, Scalar), Exit> {
+    let mut first = lazy_query(&run.values[left]);
+    let mut second = lazy_query(&run.values[right]);
+    scan(plan, map, run, |line| {
+        (first(line) != exclude) && (second(line) == exclude)
+    })
+}
+
+// Borrow only for this map invocation. Short-circuiting or short rows can
+// avoid preprocessing a query altogether, even inside a nested map.
+fn lazy_query(value: &Scalar) -> impl FnMut(&[u8]) -> bool + '_ {
+    let Scalar::String(query) = value else {
+        unreachable!("checked search query")
+    };
+    let mut finder = None;
+    move |line| {
+        line.len() >= query.len()
+            && finder
+                .get_or_insert_with(|| Finder::new(query.as_bytes()))
+                .find(line)
+                .is_some()
+    }
+}
+
+enum Operand<'a> {
+    Literal(&'a str),
+    Query(usize),
+}
+
+// The same checked expansion consumes 33 steps for a captured string and
+// 34 for a literal. Neither the map item nor the join belongs to the range.
+fn operand(plan: &Plan, item: usize, steps: std::ops::Range<usize>) -> Option<(Operand<'_>, bool)> {
+    match steps.len() {
+        33 => {
+            let (slot, exclude) = captured(plan, steps.start.checked_sub(1)?, item)?;
+            Some((Operand::Query(slot), exclude))
+        }
+        34 => {
+            let (literal, exclude) = predicate(&plan.steps, steps.start, item)?;
+            Some((Operand::Literal(literal), exclude))
+        }
+        _ => None,
+    }
+}
+
+fn pair(plan: &Plan, item: usize, end: usize) -> Option<Search> {
+    let join = &plan.steps[end - 1];
+    let ScalarOp::Logical { rhs, and } = &join.op else {
+        return None;
+    };
+    if join.src != rhs.steps.start || rhs.steps.end != end - 1 || rhs.result != end - 1 {
+        return None;
+    }
+    let (left, exclude) = operand(plan, item, item..join.src)?;
+    let (right, other) = operand(plan, item, rhs.steps.clone())?;
+    use Operand::{Literal, Query};
+    let source = match (left, right) {
+        (Literal(a), Literal(b)) if exclude == other && *and == exclude => {
+            Source::Literals(Markers::new(&[a, b]))
+        }
+        _ if !*and || exclude == other => return None,
+        (Literal(a), Literal(b)) => {
+            Source::OrderedPair(Box::new([a, b].map(|s| Finder::new(s).into_owned())))
+        }
+        (Query(a), Query(b)) => Source::QueryPair([a, b]),
+        (Literal(s), Query(slot)) if exclude => Source::Captured {
+            slot,
+            forbidden: Some(Box::new(Finder::new(s).into_owned())),
+        },
+        (Query(slot), Literal(s)) if other => Source::Captured {
+            slot,
+            forbidden: Some(Box::new(Finder::new(s).into_owned())),
+        },
+        _ => return None,
+    };
+    Some(Search { source, exclude })
+}
+
 pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search> {
     let mut base = body.steps.start;
     // Each literal predicate has 34 steps plus a MapItem or lazy connective.
     // A captured query omits the literal step.
-    if !matches!(body.steps.len(), 34 | 35 | 69 | 70 | 105)
+    if !matches!(body.steps.len(), 34 | 35 | 68..=70 | 105)
         || item != base + 1
         || body.result != body.steps.end
         || !matches!(plan.steps[base].op, ScalarOp::MapItem)
@@ -114,34 +193,8 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search
             exclude,
         });
     }
-    if body.steps.len() == 69 {
-        // The captured comparison has 33 steps, the literal has 34.
-        // Check the lazy block boundary before interpreting either side.
-        let join = &plan.steps[base + 68];
-        let ScalarOp::Logical { rhs, and: true } = &join.op else {
-            return None;
-        };
-        if join.src != rhs.steps.start || rhs.steps.end != base + 68 || rhs.result != base + 68 {
-            return None;
-        }
-        let (literal_base, query_base, exclude) = match join.src.checked_sub(base)? {
-            34 => (base + 34, base, false),
-            35 => (base + 1, base + 34, true),
-            _ => return None,
-        };
-        let (slot, false) = captured(plan, query_base, item)? else {
-            return None;
-        };
-        let (literal, true) = predicate(&plan.steps, literal_base, item)? else {
-            return None;
-        };
-        return Some(Search {
-            source: Source::Captured {
-                slot,
-                forbidden: Some(Box::new(Finder::new(literal).into_owned())),
-            },
-            exclude,
-        });
+    if matches!(body.steps.len(), 68..=70) {
+        return pair(plan, item, body.steps.end);
     }
     base += 1;
     let mut literals = [""; 3];
@@ -158,15 +211,6 @@ pub(super) fn recognize(plan: &Plan, item: usize, body: &Block) -> Option<Search
             return None;
         }
         let (literal, next_exclude) = predicate(&plan.steps, base, item)?;
-        // A mixed conjunction must consume the entire body. Never skip a
-        // later branch, even when the first two comparisons are eligible.
-        if body.steps.len() == 70 && *and && next_exclude != exclude {
-            let pair = [first, literal].map(|s| Finder::new(s).into_owned());
-            return Some(Search {
-                source: Source::OrderedPair(Box::new(pair)),
-                exclude,
-            });
-        }
         // Only OR of presence tests and AND of absence tests reduce to
         // one existential search, with the latter negating its result.
         if *and != exclude || next_exclude != exclude {
@@ -334,7 +378,7 @@ fn scan(
         let (Scalar::String(log), Scalar::String(separator)) = (&values[text], &values[sep]) else {
             unreachable!("checked literal split")
         };
-        for line in log.split(separator.as_ref()) {
+        let mut visit = |line: &str| -> Result<(), Exit> {
             run.tasks.check_cancelled()?;
             let hit = keep(line.as_bytes());
             if count_only {
@@ -342,6 +386,19 @@ fn scan(
             } else if hit {
                 output.push(Scalar::String(line.into()));
             }
+            Ok(())
+        };
+        // A one-byte UTF-8 separator is ASCII. Its positions and their
+        // successors are scalar boundaries. Keep the final empty record.
+        if let [byte] = separator.as_bytes() {
+            let mut start = 0;
+            for end in memchr::memchr_iter(*byte, log.as_bytes()) {
+                visit(&log[start..end])?;
+                start = end + 1;
+            }
+            visit(&log[start..])?;
+        } else {
+            log.split(separator.as_ref()).try_for_each(visit)?;
         }
     } else {
         let rows = sums::linear_items(&values[step.src]);
