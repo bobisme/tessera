@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ from native_first_failure_oracle import INDEX, ROOT
 BACKENDS = ("rust", "cranelift", "llvm")
 PACKAGED = BACKENDS[1:]
 TEST_RESULT = re.compile(r"test result: ok\. 1 passed; 0 failed; 0 ignored")
+SUCCESS = ("success", "deployment-test")
 
 
 def load(name):
@@ -37,9 +39,17 @@ def inventory():
             raise ValueError(f"invalid or duplicate case {name}")
         if "control" in row and set(row["control"]) != set(BACKENDS):
             raise ValueError(f"incomplete backend refusal control in {name}")
-        if ("probe" not in row and "control" not in row and row.get("parity") != "excluded"
-                and ("input" not in row or "expected" not in row)):
-            raise ValueError(f"no executable expectation in {name}")
+        if "probe" not in row and "control" not in row and row.get("parity") != "excluded":
+            if "input" not in row or "expected" not in row:
+                raise ValueError(f"no executable expectation in {name}")
+            if row["expected"] in SUCCESS and not isinstance(row.get("stdout"), str):
+                raise ValueError(f"no expected stdout in {name}")
+            if row["expected"] not in SUCCESS and not row.get("operation"):
+                raise ValueError(f"no expected failure operation in {name}")
+            if "logical_index" in row and (
+                type(row["logical_index"]) is not int or row["logical_index"] < 0
+            ):
+                raise ValueError(f"invalid expected logical index in {name}")
         cases[name] = row
     for name, entry in mapping["suite_rows"].items():
         for case in entry.get("cases", []):
@@ -109,17 +119,47 @@ def differences(reference, actual, *, effects=False):
     return kinds
 
 
-def expected_result(row, result):
-    expected = row["expected"]
+def expectation_differences(row, result):
+    """Check fixture facts independently of agreement between implementations."""
     if "error" in result:
-        return False
-    if "stdout" in row and result["stdout"] != row["stdout"]:
-        return False
-    if expected in ("success", "deployment-test"):
-        return result["status"] == 0
-    failure = diagnostic(result)
-    return (result["status"] == 1 and failure.get("class") == expected
-            and ("operation" not in row or failure.get("operation") == row["operation"]))
+        return ["run-unavailable"]
+    kinds = []
+    success = row["expected"] in SUCCESS
+    if result["status"] != (0 if success else 1):
+        kinds.append("exit-status")
+    if result["stdout"] != row.get("stdout", ""):
+        kinds.append("effect-output" if "--stdout" in row.get("run_args", []) else "stdout")
+    if not success:
+        failure = diagnostic(result)
+        if failure.get("class") != row["expected"]:
+            kinds.append("failure-class")
+        if failure.get("operation") != row["operation"]:
+            kinds.append("failure-operation")
+        if "logical_index" in row:
+            indices = INDEX.findall(failure.get("message", ""))
+            if indices != [str(row["logical_index"])]:
+                kinds.append("logical-index")
+    return kinds
+
+
+def executable_identity(path):
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as contents:
+            for chunk in iter(lambda: contents.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return {"path": str(path), "sha256": digest.hexdigest()}
+    except OSError as error:
+        return {"path": str(path), "error": str(error)}
+
+
+def source_identity():
+    head = run(["git", "rev-parse", "--verify", "HEAD"])
+    status = run(["git", "status", "--porcelain=v1", "--untracked-files=normal"])
+    return (
+        head["stdout"].strip() if head.get("status") == 0 else None,
+        status["stdout"] if status.get("status") == 0 else None,
+    )
 
 
 def stage_runtime(distribution, stage):
@@ -205,9 +245,11 @@ def case_evidence(row, tessera, stage, package, suite_env):
     if "control" not in row:
         entry = ["--only", row["only"]] if "only" in row else []
         oracle = run([tessera, "run", source, "-", *entry, *options], row["input"])
+        expected_delta = expectation_differences(row, oracle)
         cells["interpreter"] = {
-            "kind": "oracle" if expected_result(row, oracle) else "oracle-mismatch",
+            "kind": "oracle-mismatch" if expected_delta else "oracle",
             "run": oracle,
+            "differences_from_expectation": expected_delta,
         }
     destinations = {backend: stage / f"{name}-{backend}" for backend in BACKENDS}
     for backend, destination in destinations.items():
@@ -220,13 +262,15 @@ def case_evidence(row, tessera, stage, package, suite_env):
             continue
         result = run([destination, *options], row["input"])
         cell["run"] = result
+        expected_delta = expectation_differences(row, result)
+        cell["differences_from_expectation"] = expected_delta
         if "error" in result:
             cell["kind"] = "run-unavailable"
         elif cells["interpreter"]["kind"] != "oracle":
             cell["kind"] = "oracle-mismatch"
         else:
             delta = differences(oracle, result, effects="--stdout" in options)
-            cell.update(kind="mismatch" if delta else "match", differences=delta)
+            cell.update(kind="mismatch" if delta or expected_delta else "match", differences=delta)
     rust = cells["rust"]
     if "run" in rust and "status" in rust["run"]:
         for backend in PACKAGED:
@@ -289,9 +333,9 @@ def normalized(value, stage):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", type=lambda path: Path(path).resolve())
-    parser.add_argument("--distribution", type=lambda path: Path(path).resolve())
-    parser.add_argument("--row", action="append", help="run only a named case (repeatable)")
+    parser.add_argument("--cli", type=Path, help="use an existing CLI executable")
+    parser.add_argument("--distribution", type=Path, help="use an existing runtime stager executable")
+    parser.add_argument("--row", action="append", help="run only a named case (exit 0 may be partial)")
     parser.add_argument("--validate", action="store_true", help="check mapping without compiling")
     args = parser.parse_args()
     cases, suites, mapping = inventory()
@@ -302,8 +346,8 @@ def main():
     if unknown:
         parser.error(f"unknown rows: {', '.join(sorted(unknown))}")
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "debug"
-    tessera = args.cli or target / "tessera"
-    distribution = args.distribution or target / "examples/native-runtime-distribution"
+    tessera = (args.cli or target / "tessera").resolve()
+    distribution = (args.distribution or target / "examples/native-runtime-distribution").resolve()
 
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
     os.environ["LC_ALL"] = "C"
@@ -315,6 +359,8 @@ def main():
     # Cargo's top-level tessera executable is shared across feature sets.
     # Keep stock test builds from replacing the supplied packaged compiler.
     suite_env = {**os.environ, "CARGO_TARGET_DIR": str(target.parent / "native-coverage-suites")}
+    executables = {"cli": executable_identity(tessera), "distribution": executable_identity(distribution)}
+    revision, source_status = source_identity()
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as temp:
         stage = Path(temp)
         package, staged = stage_runtime(distribution, stage)
@@ -329,10 +375,21 @@ def main():
             if cell["kind"] not in ("match", "excluded", "refuse-control", "private-probe")
             or cell["kind"] == "private-probe" and not cell["passed"]
         ] + [f"suite:{name}" for name, cell in suite_rows.items() if cell["kind"] == "blocked"]
+        for name, path in (("cli", tessera), ("distribution", distribution)):
+            if "sha256" not in executables[name]:
+                blockers.append(f"provenance:{name}-unreadable")
+            elif executable_identity(path) != executables[name]:
+                blockers.append(f"provenance:{name}-changed")
+        if revision is None or source_status is None:
+            blockers.append("provenance:source-unavailable")
+        elif source_identity() != (revision, source_status):
+            blockers.append("provenance:source-state-changed")
         report = {
             "version": 1,
             "scope": "selected-cases" if args.row else "full-inventory",
-            "revision": run(["git", "rev-parse", "HEAD"]).get("stdout", "").strip(),
+            "revision": revision,
+            "dirty": bool(source_status) if source_status is not None else None,
+            "executables": executables,
             "toolchains": {tool: run([tool, "--version"]) for tool in ("rustc", "cc", "clang-23")},
             "policy": "Required mismatches and missing evidence block parity. This report does not authorize rollout.",
             "gate": "blocked" if blockers else "partial" if args.row else "pass",

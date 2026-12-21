@@ -47,16 +47,27 @@ system C toolchain:
 export CUDA_VISIBLE_DEVICES= CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 cargo build --locked --no-default-features --features native-cranelift -j4 \
   --bin tessera --example native-runtime-distribution
-python3 tests/native_cpu_coverage.py > native-cpu-coverage.json
+report=$(mktemp)
+python3 tests/native_cpu_coverage.py > "$report"
 ```
 
 The runner stages a fresh matching runtime, requests dependency inventory for
 every artifact, and emits JSON even when the gate is blocked (exit 1).
-`--cli` and `--distribution` override the locations under `CARGO_TARGET_DIR`
-or `target/debug`. `--validate` checks the mapping without running it.
-Repeat `--row ID` for a smaller replay; a successful subset is reported as
-`partial`. The full run also executes each required exact Rust test from the
-suite-level manifest, with its documented CPU-only features. These tests
+`--cli` and `--distribution` select existing executables instead of the defaults
+under `CARGO_TARGET_DIR` or `target/debug`. They do not build or validate the
+executables' source provenance, and they do not select the fixture checkout or
+the Cargo build used by the Rust suites. Use matching binaries built from the
+checkout under test; do not replace them or edit the checkout during a replay.
+The report records their resolved paths and SHA-256 digests along with the
+fixture checkout's `revision` and `dirty` flag (including untracked, non-ignored
+files). The checkout fields do not certify where either executable was built.
+Keep the report outside the checkout to avoid counting it as untracked.
+
+`--validate` checks the mapping without running it. Repeat `--row ID` for a
+smaller replay. Exit 0 with `gate: "partial"` means only the selected cases
+had no blockers. A full parity pass requires `scope: "full-inventory"` and
+`gate: "pass"`. The full run also executes each required exact Rust test from
+the suite-level manifest, with its documented CPU-only features. These tests
 build under `native-coverage-suites` inside the Cargo target directory, so
 they cannot replace the CLI built with the Cranelift feature.
 
@@ -64,9 +75,12 @@ Each case records the commands, exit status, and captured streams (with
 checkout and scratch paths replaced by `<repo>` and `<stage>`).
 Comparisons distinguish exit status, published output and committed effects,
 diagnostic protocol, class, operation, provenance, logical index, message and
-other structured fields. A packaged diagnostic can agree with the interpreter
-and still disagree with Rust; both comparisons are retained. Message-only
-drift still blocks full parity.
+other structured fields. The interpreter and each executable are also checked
+against the fixture's pinned success output or failure class and operation,
+including the first logical index where known. Failures expect empty stdout
+unless the fixture specifies committed output. A packaged diagnostic can
+agree with the interpreter and still disagree with Rust; both comparisons
+are retained. Message-only drift still blocks full parity.
 
 Expected refusal controls must reject with the expected class and message
 without publishing an executable or inventory. Unsupported required
@@ -74,6 +88,8 @@ features remain blockers even when the interpreter or Rust handles them.
 Private ABI/ownership probes and interpreter-only cases do not fill packaged
 cells. The suite mapping names missing packaged evidence explicitly; even a
 passing representative cannot replace an unmapped part of a larger suite.
+In particular, the generic ordered-host-effects refusal does not demonstrate
+an `openFile`-specific refusal from the packaged emitters.
 The source-removal smoke case does not replace the isolated distribution
 release test. This gate reports coverage and parity only.
 

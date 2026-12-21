@@ -1,9 +1,9 @@
 {
   "version": 1,
   "rows": [
-    {"id":"reduction-overflow", "source":"tests/fixtures/backends/sum-int.tes", "input":"9223372036854775807 1 -1", "dims":"n=3", "expected":"arithmetic", "owner":"bn-2nf4"},
-    {"id":"malformed-array-input", "source":"tests/fixtures/backends/sum-int.tes", "input":"1 2", "dims":"n=3", "expected":"precondition", "owner":"bn-1xnl"},
-    {"id":"utf8", "source":"performance/native-ir/fixtures/text.tes", "input":"[\"é♥ 🐈\"]", "expected":"success", "owner":"bn-1w26"},
+    {"id":"reduction-overflow", "source":"tests/fixtures/backends/sum-int.tes", "input":"9223372036854775807 1 -1", "dims":"n=3", "expected":"arithmetic", "operation":"sum", "logical_index":1, "owner":"bn-2nf4"},
+    {"id":"malformed-array-input", "source":"tests/fixtures/backends/sum-int.tes", "input":"1 2", "dims":"n=3", "expected":"precondition", "operation":"input_shape", "owner":"bn-1xnl"},
+    {"id":"utf8", "source":"performance/native-ir/fixtures/text.tes", "input":"[\"é♥ 🐈\"]", "expected":"success", "stdout":"⟨result: 10⟩\n", "owner":"bn-1w26"},
     {"id":"pure-failure-order", "source":"tests/fixtures/native-coverage/first-failure.tes", "input":"9223372036854775807", "expected":"arithmetic", "operation":"add", "owner":"bn-2nf4"},
     {"id":"pure-later-failure", "source":"tests/fixtures/native-coverage/first-failure.tes", "input":"1", "expected":"arithmetic", "operation":"quotient", "owner":"bn-2nf4"},
     {"id":"effect-failure-order", "source":"tests/fixtures/first-failure-order.tes", "only":"bindings", "run_args":["--stdout"], "input":"9223372036854775807", "expected":"arithmetic", "operation":"add", "stdout":"committed\n", "owner":"bn-ify7"},
@@ -28,7 +28,7 @@
     "durability": {"missing":"No packaged SQLite recovery and replay probe."},
     "applications": {"missing":"No packaged application workload mapping for the Rust deployment suite."},
     "unsupported-cpu-profiles": {"missing":"Additional profile-specific negative controls are not mapped."},
-    "unsupported-channel": {"cases":["refuse-file-streams"]},
+    "unsupported-channel": {"missing":"The packaged builds refuse ordered host effects generically; no packaged control verifies an openFile-specific refusal."},
     "unsupported-task-profile": {"missing":"The scoped file/task combination has no packaged refusal control."},
     "gpu": {"excluded":true}
   }
