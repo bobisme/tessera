@@ -1,15 +1,15 @@
 //! Select and call the value primitives used by a generated scalar entry.
 use super::super::native::CpuArtifact;
 use super::{FailureClass, Kind, TextOp, tables::TableOp};
+use std::fmt::Write;
 
 pub(super) fn supports_text(op: TextOp) -> bool {
     use TextOp::*;
     match op {
         Encode | Decode | DecodeLossy | ToRunes | FromRunes | RuneIds | Words | Length | Index
         | Slice | Stack | Filter | EqualEach | Sort | SortBy | Distinct | IsOk | GetOr
-        | ErrorOffset | Json(_) | Trim | ScalarOffsets | SliceBytes | SplitLiteral | ConcatSeq => {
-            true
-        }
+        | ErrorOffset | Json(_) | Schema(_) | Lower | Trim | ScalarOffsets | SliceBytes
+        | SplitLiteral | ConcatSeq | BadSegmentOffset => true,
         Table(op) => op != TableOp::SerializeSorted,
         _ => false,
     }
@@ -20,14 +20,20 @@ pub(super) fn include_json(
     primitives: bool,
     input: bool,
     extents: bool,
+    schema: bool,
 ) {
     artifact
         .rust
         .push_str("\nuse scalar as runtime;\nmod json {\n");
-    if primitives || input {
+    if primitives || input || schema {
         artifact.rust.push_str(include_str!("json/lexical.rs"));
         artifact.rust.push_str("\nmod decode {\n");
         artifact.rust.push_str(include_str!("json/decode.rs"));
+        artifact.rust.push_str("\n}\n");
+    }
+    if primitives || schema {
+        artifact.rust.push_str("\npub(super) mod quote {\n");
+        artifact.rust.push_str(include_str!("json/quote.rs"));
         artifact.rust.push_str("\n}\n");
     }
     if primitives {
@@ -36,8 +42,6 @@ pub(super) fn include_json(
             &[
                 "\nmod buffer {\n",
                 include_str!("json/buffer.rs"),
-                "\n}\nmod quote {\n",
-                include_str!("json/quote.rs"),
                 "\n}\n",
                 include_str!("json/runtime.rs"),
             ],
@@ -47,14 +51,24 @@ pub(super) fn include_json(
             .rust
             .push_str("pub type Buffer = std::convert::Infallible;\n");
     }
-    if input {
+    if input || schema {
         artifact.include(
-            "scalar_text_input",
+            if input {
+                "scalar_text_input"
+            } else {
+                "scalar_json_document"
+            },
             &[
-                "\nmod native_input {\n",
+                "\npub(super) mod native_input {\n",
                 include_str!("json/native_input.rs"),
-                "\ntyped_arguments!();\n}\npub(crate) use native_input::{arguments, decode_arguments, parse_arguments};\n",
+                if input { "\ntyped_arguments!();\n" } else { "" },
+                "\n}\n",
             ],
+        );
+    }
+    if input {
+        artifact.rust.push_str(
+            "pub(crate) use native_input::{arguments, decode_arguments, parse_arguments};\n",
         );
     }
     if extents {
@@ -72,6 +86,49 @@ pub(super) fn include_tables(artifact: &mut CpuArtifact) {
         include_str!("table_runtime.rs"),
         "\n}\n",
     ]);
+}
+
+pub(super) fn include_lowercase(artifact: &mut CpuArtifact) {
+    use icu_casemap::CaseMapper;
+    use icu_locale_core::LanguageIdentifier;
+    use icu_properties::{
+        CodePointSetData,
+        props::{CaseIgnorable, Cased},
+    };
+
+    artifact.include(
+        "unicode_lowercase",
+        &[include_str!("native_lower_runtime.rs")],
+    );
+    let code = &mut artifact.rust;
+    // Bake the interpreter's pinned ICU properties and mappings into the
+    // standalone binary; deployment needs neither ICU nor Rust's Unicode data.
+    for (name, property) in [
+        ("cased", CodePointSetData::new::<Cased>()),
+        ("case_ignorable", CodePointSetData::new::<CaseIgnorable>()),
+    ] {
+        let ranges = property
+            .iter_ranges()
+            .map(|range| format!("{}..={}", range.start(), range.end()))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        writeln!(
+            code,
+            "fn {name}(ch: char) -> bool {{ matches!(ch as u32, {ranges}) }}"
+        )
+        .unwrap();
+    }
+    code.push_str("fn lowercase_scalar(ch: char) -> Option<&'static str> {\nSome(match ch {\n");
+    let mapper = CaseMapper::new();
+    for ch in (0..=0x10ffff).filter_map(char::from_u32) {
+        let mut buf = [0; 4];
+        let original: &str = ch.encode_utf8(&mut buf);
+        let lower = mapper.lowercase_to_string(original, &LanguageIdentifier::UNKNOWN);
+        if lower != original {
+            writeln!(code, "{ch:?} => {lower:?},").unwrap();
+        }
+    }
+    code.push_str("_ => return None,\n})\n}\n");
 }
 
 pub(super) fn emit_text(
@@ -114,6 +171,9 @@ pub(super) fn emit_text(
         ScalarOffsets => format!(
             "{{ let Scalar::String(text) = &v{src} else {{ unreachable!() }}; value_ops::byte_offsets(text.char_indices().map(|(at, _)| at), text.len()) }}"
         ),
+        Lower => format!(
+            "{{ let Scalar::String(text) = &v{src} else {{ unreachable!() }}; Scalar::String(lowercase(text).into()) }}"
+        ),
         Trim => format!(
             "{{ let Scalar::String(text) = &v{src} else {{ unreachable!() }}; Scalar::String(text.trim_matches(word_whitespace).into()) }}"
         ),
@@ -122,6 +182,10 @@ pub(super) fn emit_text(
         )),
         ConcatSeq => format!(
             "{{ let Scalar::Seq(parts) = &v{src} else {{ unreachable!() }}; value_ops::concat_seq(parts) }}"
+        ),
+        BadSegmentOffset => format!(
+            "Scalar::Option(value_ops::invalid_segment_offset(value_ops::linear_items(&v{}), value_ops::linear_items(&v{src}).len()).map(|index| Scalar::Int(index as i64).into()))",
+            arg()
         ),
         Filter => checked(format!("value_ops::filter(&v{}, &v{src})", arg())),
         EqualEach => checked(format!(
@@ -138,6 +202,10 @@ pub(super) fn emit_text(
         )),
         Json(op) => format!(
             "json::JsonOp::{op:?}.apply(&v{src}, [{}].into_iter())",
+            extras()
+        ),
+        Schema(op) => format!(
+            "super::schema::SchemaOp::{op:?}.apply(&v{src}, [{}].into_iter())",
             extras()
         ),
         Encode => format!(

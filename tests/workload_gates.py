@@ -155,7 +155,7 @@ def main():
     required_cpu = {"statistics"}
     if (sys.platform == "linux" and platform.machine() == "x86_64"
             and platform.libc_ver()[0] == "glibc"):
-        required_cpu.update(("streaming", "store"))
+        required_cpu.update(("word_count", "streaming", "store"))
     for name, fixture in report["fixtures"].items():
         for tool, cell in fixture["tools"].items():
             if "expected_rejection" in cell:

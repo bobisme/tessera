@@ -19,6 +19,7 @@ pub use self.parse
 pub use self.path
 pub use self.random
 pub use self.refine
+pub use self.schema
 pub use self.segmented
 pub use self.seq
 pub use self.sim

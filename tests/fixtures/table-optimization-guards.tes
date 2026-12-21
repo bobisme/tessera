@@ -25,3 +25,11 @@ projectBeforeSelection(rows) ←
   projected ← table.project(value ↦ quotient(100, value), rows)
   flags ← table.mask(value ↦ value > 0, rows)
   table.select(flags, projected, selected ↦ table.values(selected))
+
+grouped(items) : Seq (Int, Int) → Seq (Int, Int) ←
+  table.withRows(items, rows ↦ table.groupAggregate(bucket, totalReading, 0, rows, table.values))
+
+bucket(row) : (Int, Int) → Int ← quotient(1, row.0)
+
+totalReading(total, row) : Int × (Int, Int) → Int ←
+  if row.1 < 0 then quotient(total, 0) else total + row.1

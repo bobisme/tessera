@@ -1,0 +1,119 @@
+use std.task as task
+use std.time as clock
+use std.fs as fs
+use std.io (printOrFail as print)
+
+pub type Delivery ← ⟨signal: String ∥ at: Int⟩
+pub type Order ← ⟨id: Int ∥ deliveries: Seq Delivery⟩
+type Phase ← Waiting() | Paid() | Closed() | Refunded() | Shipped()
+type Progress ← ⟨phase: Phase ∥ left: Int⟩
+
+pub main(orders) : Seq Order → Seq String ← serve(orders, false)
+
+pub serve(orders, duplicate) : Seq Order × Bool → Seq String ←
+  task.mapConcurrent(2, serveOrder(duplicate), orders, ["fs.readFile","fs.read","fs.write","io.stdout","time.monotonic","time.timer"])
+
+serveOrder(duplicate, order) ←
+  _ ← print(f"{order.id} intake")
+  _ ← clock.sleep(clock.nanoseconds(1))
+  task.scope(runOrder(duplicate, order))
+
+runOrder(duplicate, order, unit) ←
+  ready ← task.channel(1, false)
+  lease ← task.spawn(holdReservation(order.id, ready.sender), ["fs.readFile","time.timer"])
+  status ← task.receive(ready.receiver)
+  match status
+    Some(true) → fulfill(duplicate, order, lease)
+    _ → "reservation-failed"
+
+holdReservation(id, ready, unit) ←
+  match task.openFile(f"reservation/{id}")
+    Ok(_) →
+      _ ← discard(task.send(ready, true))
+      clock.sleep(clock.nanoseconds(100))
+    Err(_) → discard(task.send(ready, false))
+
+fulfill(duplicate, order, lease) ←
+  count ← length(order.deliveries)
+  inbox ← task.channel(count + 1, "")
+  start ← clock.monotonicNow()
+  deadline ← clock.after(start, clock.nanoseconds(3))
+  _ ← print(f"{order.id} start")
+  _ ← map(launch(inbox.sender, start), order.deliveries)
+  done ← loopFuel(consume(duplicate, order.id, inbox.receiver, deadline), count + 2, ⟨phase: Waiting() ∥ left: count⟩)
+  _ ← task.cancel(lease)
+  released ← task.join(lease)
+  _ ← match released
+    None → print(f"{order.id} released")
+    Some(_) → print(f"{order.id} reservation-ended-early")
+  match done
+    Ok(progress) →
+      state ← label(progress.phase)
+      _ ← print(f"{order.id} finish {state}")
+      state
+    Err(_) → "fuel-exhausted"
+
+launch(sender, start, delivery) ←
+  _ ← task.spawn(deliver(sender, start, delivery), ["time.timer"])
+  ()
+
+deliver(sender, start, delivery, unit) ←
+  _ ← clock.sleepUntil(clock.after(start, clock.nanoseconds(delivery.at)))
+  discard(task.send(sender, delivery.signal))
+
+consume(duplicate, id, receiver, deadline, progress) ←
+  next ← nextNotice(receiver, deadline, progress)
+  match next
+    None → Stop(progress)
+    Some(notice) →
+      left ← if notice.delivery then progress.left - 1 else progress.left
+      accept(duplicate, id, progress, notice.signal, left)
+
+nextNotice(receiver, deadline, progress) ←
+  match progress.phase
+    Waiting →
+      next ← task.receiveUntil(receiver, deadline)
+      if next.timedOut then Some(⟨signal: "timeout" ∥ delivery: false⟩) else wrap(next.value)
+    _ →
+      if progress.left = 0 then None() else wrap(task.receive(receiver))
+
+wrap(signal) : Option String → Option ⟨signal: String ∥ delivery: Bool⟩ ←
+  match signal
+    Some(value) → Some(⟨signal: value ∥ delivery: true⟩)
+    None → None()
+
+accept(duplicate, id, progress, signal, left) ←
+  _ ← print(f"{id} event {signal}")
+  phase ← respond(duplicate, id, progress.phase, signal)
+  state ← label(phase)
+  _ ← print(f"{id} state {state}")
+  Continue(⟨phase: phase ∥ left: left⟩)
+
+respond(duplicate, id, phase, signal) ←
+  match phase
+    Waiting if signal = "payment" → Paid()
+    Waiting if signal = "cancel" ∨ signal = "timeout" → Closed()
+    Paid if signal = "cancel" → refund(id)
+    Closed if signal = "payment" → refund(id)
+    Paid if signal = "ship" →
+      packed ← task.both(unit ↦ fs.readText(f"item/{id}"), unit ↦ fs.readText(f"label/{id}"), ["fs.read"])
+      item ← packed.0
+      address ← packed.1
+      _ ← fs.writeText(f"shipment/{id}", f"{item}:{address}")
+      Shipped()
+    Shipped if signal = "ship" ∧ duplicate →
+      _ ← fs.writeText(f"shipment/{id}", "widget:destination")
+      Shipped()
+    _ → phase
+
+refund(id) ←
+  _ ← fs.writeText(f"refund/{id}", "refunded")
+  Refunded()
+
+label(phase) : Phase → String ←
+  match phase
+    Waiting → "waiting"
+    Paid → "paid"
+    Closed → "closed"
+    Refunded → "refunded"
+    Shipped → "shipped"

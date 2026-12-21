@@ -32,6 +32,7 @@ struct Reader<'a> {
     raw: &'a [u8],
     at: usize,
     unique_fields: bool,
+    remaining_nodes: usize,
 }
 
 impl Reader<'_> {
@@ -85,6 +86,7 @@ impl Reader<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Option<Value> {
+        self.remaining_nodes = self.remaining_nodes.checked_sub(1)?;
         let first = self.peek()?;
         match first {
             b'[' | b'{' if depth >= 127 => None,
@@ -136,10 +138,15 @@ impl Reader<'_> {
 }
 
 pub(crate) fn parse(raw: &str, unique_fields: bool) -> Option<Value> {
+    parse_bounded(raw, unique_fields, usize::MAX)
+}
+
+pub(crate) fn parse_bounded(raw: &str, unique_fields: bool, nodes: usize) -> Option<Value> {
     let mut reader = Reader {
         raw: raw.as_bytes(),
         at: 0,
         unique_fields,
+        remaining_nodes: nodes,
     };
     let value = reader.value(0)?;
     reader.peek().is_none().then_some(value)

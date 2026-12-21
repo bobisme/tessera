@@ -1,3 +1,4 @@
+use super::value_ops::{segment_offset as offset, valid_segment_offsets};
 use super::{Block, Evaluation, Exit, Kind, Plan, Scalar, collections};
 use crate::{ExecutionFailure, FailureClass, observe::coverage::ScalarEvent};
 
@@ -139,27 +140,6 @@ pub(super) fn integer_offsets(kind: &Kind) -> bool {
     matches!(kind, Kind::Seq(element) if element.integer())
 }
 
-fn offset(value: &Scalar) -> Option<usize> {
-    let Scalar::Int(value) = value else {
-        unreachable!("checked Int offset");
-    };
-    usize::try_from(*value).ok()
-}
-
-/// An empty offset buffer and a wrong final offset are checked separately.
-pub(super) fn invalid_offset(offsets: &[Scalar], len: usize) -> Option<usize> {
-    let mut previous = 0;
-    for (index, value) in offsets.iter().enumerate() {
-        match offset(value) {
-            Some(at) if at >= previous && at <= len && (index != 0 || at == 0) => {
-                previous = at;
-            }
-            _ => return Some(index),
-        }
-    }
-    None
-}
-
 /// Progress at the boundary between ordered callback invocations. The
 /// callback's current arguments live in scalar slots, not in this cursor.
 pub(super) struct Cursor {
@@ -200,9 +180,7 @@ impl Cursor {
         };
         if let Some(id) = repeat.offsets {
             let offsets = offsets(&values[id]);
-            if invalid_offset(offsets, count as usize).is_some()
-                || offsets.last().and_then(offset) != Some(count as usize)
-            {
+            if !valid_segment_offsets(offsets, count as usize) {
                 return Err(failure(step, "expected valid segment offsets".into()).into());
             }
         }

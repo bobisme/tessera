@@ -15,6 +15,7 @@ use tessera::modules::{DirectoryProvider, EffectBindings, EffectGrants, Project}
 mod clean_cpu;
 
 const COUNTER: &str = include_str!("../examples/std-word-count-stream.tes");
+const WHOLE_FILE_COUNTER: &str = include_str!("../examples/std-word-count-cli.tes");
 const STORE: &str = include_str!("../examples/persistent-store.tes");
 
 fn run(command: &mut Command, input: &str) -> Output {
@@ -69,6 +70,52 @@ fn ordered_native_build_rejects_task_groups_without_an_artifact() {
     assert_eq!(diagnostic["operation"], "mapConcurrent");
     assert_eq!(diagnostic["call"]["line"], 6);
     assert!(!binary.exists());
+}
+
+#[test]
+fn scoped_rows_with_effects_use_ordered_grants_and_failure_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("report.tes");
+    let binary = directory.path().join("report");
+    fs::write(
+        &source,
+        r#"use std.table as table
+use std.io (printOrFail)
+
+main(rows) : Seq Int → Seq Int ←
+  table.withRows(rows, scoped ↦ table.values(table.project(emit, scoped)))
+
+emit(row) : Int → Int ←
+  _ ← printOrFail(f"{row}")
+  quotient(4, row)
+"#,
+    )
+    .unwrap();
+
+    let inventory = build(&source, &binary, None);
+    let components = inventory["runtime_components"].as_array().unwrap();
+    for component in ["ordered_bindings", "process_stdout", "scalar_row_origins"] {
+        assert!(components.contains(&json!(component)), "{inventory}");
+    }
+    let denied = run(Command::new(&binary).arg("--json"), "invalid input");
+    let diagnostic = failure(&denied);
+    assert_eq!(diagnostic["class"], "missing_provider");
+    assert_eq!(diagnostic["operation"], "io.stdout");
+
+    let input = "[[2,0,4]]";
+    let interpreted = run(
+        cli().arg("run").arg(&source).args(["--json", "--stdout"]),
+        input,
+    );
+    let native = run(Command::new(&binary).args(["--json", "--stdout"]), input);
+    assert_eq!(native.status.code(), Some(1), "{native:?}");
+    assert_eq!(native.status.code(), interpreted.status.code());
+    assert_eq!(native.stdout, b"2\n0\n");
+    assert_eq!(native.stdout, interpreted.stdout);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&native.stderr).unwrap(),
+        serde_json::from_slice::<Value>(&interpreted.stderr).unwrap(),
+    );
 }
 
 fn build(source: &Path, binary: &Path, entry: Option<&str>) -> Value {
@@ -166,7 +213,150 @@ fn deployed_counter_and_store_match_reference_without_build_tree() {
 #[test]
 #[ignore = "release gate: requires bubblewrap, unprivileged namespaces and a supported local filesystem"]
 fn ordered_apps_in_clean_cpu_namespace() {
+    whole_file_word_count(true);
     ordered_apps(true);
+}
+
+#[test]
+fn deployed_whole_file_word_count_matches_interpreter_without_build_tree() {
+    whole_file_word_count(false);
+}
+
+fn whole_file_word_count(isolated: bool) {
+    let source = tempfile::tempdir().unwrap();
+    let deploy = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    if !require_directory(data.path(), false) {
+        assert!(!isolated, "release gate requires a supported directory");
+        return;
+    }
+    let app = source.path().join("word.tes");
+    fs::write(&app, WHOLE_FILE_COUNTER).unwrap();
+    fs::write(
+        source.path().join("textFormats.tes"),
+        include_str!("../examples/textFormats.tes"),
+    )
+    .unwrap();
+    let binary = deploy.path().join("word");
+    let inventory = build(&app, &binary, None);
+    assert_eq!(inventory["storage"][0]["access"], json!(["read"]));
+    let components = inventory["runtime_components"].as_array().unwrap();
+    for component in [
+        "unicode_lowercase",
+        "word_count_report",
+        "directory_bounded_read",
+    ] {
+        assert!(components.contains(&json!(component)));
+    }
+    assert!(!components.contains(&json!("utf8_word_stream")));
+
+    let key = OsStr::from_bytes(b"text-\xff");
+    let grant = OsStr::from_bytes(b"--read=text-\xff");
+    let file = data.path().join(key);
+    let cases = [
+        (
+            "“B”\u{2003}A a ΟΣ ΟΣ\u{301}Α ΟΣ’ ΟΣ’Α İ \" \\\0 😀"
+                .as_bytes()
+                .to_vec(),
+            grant,
+            true,
+            Ok(
+                r#"[["\"",1],["\\\u0000",1],["a",2],["i̇",1],["ος",1],["ος’",1],["οσ́α",1],["οσ’α",1],["“b”",1],["😀",1]]"#,
+            ),
+        ),
+        (vec![], grant, true, Ok("[]")),
+        (
+            "İ".repeat(33).into_bytes(),
+            grant,
+            true,
+            Err("WordTooLong()"),
+        ),
+        (
+            (0..129)
+                .map(|i| format!("k{i} "))
+                .collect::<String>()
+                .into_bytes(),
+            grant,
+            true,
+            Err("TooManyKeys()"),
+        ),
+        (
+            [vec![b'a'; 65], b" \xf0\x90".to_vec()].concat(),
+            grant,
+            true,
+            Err("Read(InvalidUtf8(byteOffset: 66))"),
+        ),
+        (
+            vec![b'a'; 8_388_609],
+            grant,
+            true,
+            Err("Read(LimitExceeded)"),
+        ),
+        (
+            b"valid".to_vec(),
+            OsStr::new("--read=text-�"),
+            true,
+            Err("Read(Denied)"),
+        ),
+        (
+            b"valid".to_vec(),
+            grant,
+            false,
+            Err("no provider bound for io.stdout"),
+        ),
+    ];
+    let arguments = |command: &mut Command, read: &OsStr, stdout: bool| {
+        command.arg("--args");
+        if stdout {
+            command.arg("--stdout");
+        }
+        command.arg(read).arg("--").arg(key);
+    };
+    let references = cases
+        .iter()
+        .map(|(bytes, read, stdout, expected)| {
+            fs::write(&file, bytes).unwrap();
+            let mut command = cli();
+            command
+                .arg("run")
+                .arg(&app)
+                .arg("--json")
+                .arg(root_flag(data.path()));
+            arguments(&mut command, read, *stdout);
+            let output = run(&mut command, "");
+            match expected {
+                Ok(table) => {
+                    let output = success(output);
+                    assert_eq!(output, format!("{table}\n⟨result: Ok(())⟩\n"));
+                    Ok(output)
+                }
+                Err(error) => {
+                    let diagnostic = failure(&output);
+                    assert_eq!(
+                        diagnostic["message"],
+                        if *stdout {
+                            format!("entry returned Err({error})")
+                        } else {
+                            error.to_string()
+                        }
+                    );
+                    Err(diagnostic)
+                }
+            }
+        })
+        .collect::<Vec<_>>();
+    source.close().unwrap();
+    assert_eq!(fs::read_dir(deploy.path()).unwrap().count(), 1);
+    for ((bytes, read, stdout, _), reference) in cases.iter().zip(references) {
+        fs::write(&file, bytes).unwrap();
+        let mut command = deployed(&binary, &inventory, data.path(), isolated);
+        arguments(&mut command, read, *stdout);
+        let output = command.output().unwrap();
+        match reference {
+            Ok(expected) => assert_eq!(success(output), expected),
+            Err(expected) => assert_eq!(failure(&output), expected),
+        }
+    }
 }
 
 fn ordered_apps(isolated: bool) {

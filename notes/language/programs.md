@@ -71,7 +71,10 @@ examples. Their [regressions](../../tests/file_cli.rs) compare virtual
 effects with CLI launches under exact read grants. The streaming CLI uses
 [closed error sets](../../GUIDE.md#compose-and-handle-recoverable-errors)
 to return both levels of its nested result without remapping the word
-limit constructors.
+limit constructors. Both word-count CLIs build as standalone executables
+on x86-64 GNU/Linux. The [native deployment tests](../../tests/native_ordered.rs)
+compare the sorted JSON, result and failure diagnostics with the interpreter
+under the same grants.
 
 ## 3. A JSON parser
 
@@ -275,7 +278,7 @@ The JSON report identifies the binary, source dependencies, input, tool
 and policy. The unbound interpreter probes for effectful entries must fail
 on the stated line for the expected missing provider. Their provider-backed
 regressions run separately. The statistics CPU build is required. On x86-64
-Linux with glibc, the streaming word counter and store must also build.
+Linux with glibc, both word counters and the store must also build.
 Other native builds may explicitly report `unsupported`. A changed rejection,
 internal error, missing proof, failed editor check or failed suite exits
 nonzero. Inspect `failed_gates` and `checks` for the corresponding command

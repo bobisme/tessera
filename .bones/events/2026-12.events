@@ -3293,3 +3293,18 @@
 1797817428823472	tessera-i5b	itc:AQ		item.move	bn-2f73	{"state":"doing"}	blake3:Im7QJNoktoAdSyAaCTdhZroxAqmYv0fwqIksHjHS9LY
 1797817428836423	tessera-i5b	itc:AQ		item.assign	bn-2f73	{"action":"assign","agent":"tessera-i5b"}	blake3:rS0vOt6MnYLhGeXGFORHiE9W3gUExgjSwNx6gULcIbg
 1797817458739498	tessera-i5b	itc:AQ		item.move	bn-2f73	{"reason":"Warm receipt reuse suppressed fresh evidence. Disabled disk cache only for proof invocation and reran the exact failed selection gate twice: both checked StableTop.selection_contract with Lean 4.36.0.","state":"done"}	blake3:tbvFc3oO6DPX4b7AbKjRI5ywO42Vrj5YtDeraRCiX9Q
+1797817080694992	tessera-i5b	itc:AQ		item.move	bn-3dy6	{"reason":"Reviewed independent transition oracle, both payment/cancel schedules, cleanup and reduced duplicate shipment replay. Six integrated suites passed. Overlap covers intake and sibling tasks; nested handlers serialize.","state":"done"}	blake3:-RbtsP98OYTXK7IVwDBcL_rtyggvxZn61aPt4MXQSJM
+1797817080718685	tessera-i5b	itc:AQ		item.move	bn-3yld	{"reason":"auto-completed: all children of bn-3yld are done","state":"done"}	blake3:5QDZyx44omNiCa6iSW9kKpo2HK62lDSfu_YqojXKu9w
+1797817080780473	tessera-i5b	itc:AQ		item.move	bn-run1	{"reason":"Reviewed typed revision witnesses, ordered JSON, checked migrations, layout rejections, explicit validation and executable round trips. Frozen v3 and standalone parity checked by focused submission tests.","state":"done"}	blake3:v-eZX_o_kZBH8rWRmidjnVPiY_iAoxQTn7IMo1Ipm6k
+1797817080861926	tessera-i5b	itc:AQ		item.move	bn-14of	{"state":"doing"}	blake3:Tpgi_81gnAiQTDaHONTxpTCCF3BXyzfCKzcQ4LGHnzE
+1797817080880603	tessera-i5b	itc:AQ		item.assign	bn-14of	{"action":"assign","agent":"tessera-i5b"}	blake3:JMzZFtxpNMv2nn02_35zlKLsxogIF3VdOhQif1qL7zs
+1797817080925654	tessera-i5b	itc:AQ		item.move	bn-1gvi	{"state":"doing"}	blake3:kHW36bbzSAIh31D_H9uE8D7Mbl5GnYn2_DvZt6cksqY
+1797817080942060	tessera-i5b	itc:AQ		item.assign	bn-1gvi	{"action":"assign","agent":"tessera-i5b"}	blake3:5qKSbXlo7JX0UVWU0lSDnD9aAlxYL2HNKRsEAa3_t2Q
+1797817232577386	tessera-i5b	itc:AQ		item.move	bn-36f	{"reason":"Verified scoped witness and alignment checks, stable joins, first checked failures, ordered-grant routing and pure launcher. Port passed all three isolated deployment gates, 78 focused tests, 13 probes and strict Clippy.","state":"done"}	blake3:L5Oxfm5OyegBHBmWnIIi_HEx5a160B0FP37mEehreBs
+1797817372865464	tessera-i5b	itc:AQ		item.move	bn-4brd	{"reason":"Reviewed shared Unicode scalar mappings and contextual sigma handling. Whole-file CLI matched interpreter under Bubblewrap; submission passed full CPU test run and both build probes.","state":"done"}	blake3:ICtKPfoj4CiNPiNcF9v2ii_c5HAPCWRC71gPl6kqclI
+1797817517774761	tessera-i5b	itc:AQ		item.create	bn-163g	{"kind":"task","title":"Compile checked scalar preconditions and postconditions for native replicated register"}	blake3:Jgc-8aQKq8oAOWZbTc2FGc1xWD8lQcnNCSkYslMtZWU
+1797817527208337	tessera-i5b	itc:AQ		item.move	bn-163g	{"state":"doing"}	blake3:eHXEYH1p733VW474kuy8NnDkmLXxdcqxGXjzxX53o1o
+1797817527213439	tessera-i5b	itc:AQ		item.assign	bn-163g	{"action":"assign","agent":"tessera-i5b"}	blake3:eft8RUGaZ4GmZISzIGlhAh1w8J5z5BljyfYg1WoUEng
+1797817527347311	tessera-i5b	itc:AQ		item.create	bn-7pot	{"kind":"task","title":"Deploy verified corpus preparation and reproducible window selection as a native CPU binary"}	blake3:h7zs6SMXNNirq8fSUp_3zbNyjKUL3qxHvOGiR1K4E1Y
+1797817536360203	tessera-i5b	itc:AQ		item.move	bn-7pot	{"state":"doing"}	blake3:3WBosKdFxpiQKw6euwY2KeRNDu34m4Q3JnyAmnnS5is
+1797817536370246	tessera-i5b	itc:AQ		item.assign	bn-7pot	{"action":"assign","agent":"tessera-i5b"}	blake3:jMgfyLpi-8LTQUK-GJ_hRV-YKj1OoTHoEriVq_NKxxQ

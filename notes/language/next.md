@@ -252,9 +252,11 @@ abstract reachability does not establish a feasible event history.
 Extend checking to stranded resources. A reachability query should return a
 short event witness with source locations. Generate and shrink histories
 in `std.test`. Check decreasing loop measures, productive waits and explicit
-fuel separately. Test cancellation against late payment, duplicate dispatch,
-timeouts and compensation. Never infer successful external shipment merely
-from emitting a command.
+fuel separately. The [concurrent order fixture](../../GUIDE.md#validate-an-order-service-against-a-machine)
+checks cancellation against payment, duplicate dispatch, timeouts,
+compensation and cleanup in the CPU interpreter. It compares each observed
+transition with a pure machine and replays a minimized negative control.
+Never infer successful external shipment merely from emitting a command.
 
 ## Assurance
 

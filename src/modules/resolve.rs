@@ -931,7 +931,7 @@ impl Project {
                     } else {
                         self.definition(target)
                     })
-                    .is_some_and(|d| d.type_alias.is_some())
+                    .is_some_and(|d| d.type_alias.is_some() && d.codec.is_none())
                         && self.constructor(&resolved, target).is_none()
                     {
                         return Err(format!(

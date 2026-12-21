@@ -1360,12 +1360,15 @@ Removing libc must prevent startup. The test requires a compatible host CPU.
 
 ### Deploy the ordered CPU examples
 
-Build the streaming word counter and single-writer store on x86-64 GNU/Linux.
+Build the whole-file and streaming word counters and the single-writer
+store on x86-64 GNU/Linux.
 Copy each executable and its relevant application data to a compatible host
 with the loader and libraries in its inventory. The deployment does not need
 the `.tes` files, Rust toolchain, Tessera, CUDA, or any daemon.
 
 ```sh
+tessera build examples/std-word-count-cli.tes -o word-count-file \
+  --dependency-inventory > word-count-file-deps.json
 tessera build examples/std-word-count-stream.tes -o word-count \
   --dependency-inventory > word-count-deps.json
 tessera build examples/persistent-store.tes -o store \
@@ -1374,8 +1377,9 @@ tessera build examples/persistent-store.tes -o store \
 mkdir demo-data
 printf 'A a Β\n' > demo-data/words.txt
 printf '{"x":"1"}\n' > demo-data/store.json
+./word-count-file --fs-root=demo-data --read=words.txt --args --stdout -- words.txt
 ./word-count --fs-root=demo-data --read=words.txt --args --stdout -- words.txt
-# [["a",2],["β",1]]
+# Each prints [["a",2],["β",1]]
 # ⟨result: Ok(())⟩
 
 printf '%s\n' '["put","store.json","x","2"]' |
@@ -1402,12 +1406,15 @@ acknowledging. Keep writers serialized and reserve `.7317-` names for the
 provider. See [Run the single-writer store](#run-the-single-writer-store)
 for the durability outcome and how to initialize a store.
 
-The ordered backend supports `print`, `tryPrint`, `printOrFail`, directory reads, file-backed byte stream
-pulls and cancellation, Unicode word frequencies, atomic replacement,
-arguments and stdout. General stream callbacks, scoped file loans, task
-scheduling, simulation builds, and CUDA lowering of these effects are
+The ordered backend supports `print`, `tryPrint`, `printOrFail`, directory
+reads, file-backed byte stream pulls and cancellation, Unicode word
+frequencies, atomic replacement, arguments and stdout. Whole-file and
+streaming word count share the pinned Unicode lowercase mapping in native
+builds. Pure CPU builds also support `std.text.lower`.
+General stream callbacks, scoped file loans, task scheduling, simulation
+builds, and CUDA lowering of these effects are
 unsupported. `cargo test --locked --offline --test native_ordered` runs
-both applications after removing their source tree and checks denial,
+the applications after removing their source trees and checks denial,
 malformed input, short I/O, failure order, and cleanup. With bubblewrap
 and unprivileged namespaces, run the `ordered_apps_in_clean_cpu_namespace`
 test with `-- --ignored` to allow only the declared loader, libraries,
@@ -2085,8 +2092,8 @@ Keys must be hashable and have the same type.
 `state(init, parameters)` initializes one state value per parameter, and
 `pairState(state, parameters)` checks the origin before pairing. Scoped values
 may be passed to helper calls but cannot be returned from their owning
-callback, including inside a record, collection or variant. Origin scopes use
-ordered CPU interpreter calls; their callbacks cannot schedule tasks.
+callback, including inside a record, collection or variant. Origin callbacks
+cannot schedule tasks. Row scopes can also use standalone CPU lowering.
 
 ```sh
 origins=tests/fixtures/scoped_origins
@@ -2129,7 +2136,7 @@ at most one row per input row, and both return empty rows on empty input.
 These are cardinality bounds; both joins materialize their outputs and
 have no caller-supplied row budget.
 
-`tessera plan --explain` shows where selection is pushed into the ordered
+`tessera plan --explain` shows where the interpreter pushes selection into the ordered
 predicate scan: when the mask is used once, immediately selects the same
 rows, and the predicate has no effects, Tessera emits the selected rows
 without allocating a Boolean mask. The predicate still runs once per
@@ -2159,9 +2166,26 @@ tessera type tests/fixtures/backends/table-null-key.tes
 tessera type tests/fixtures/backends/table-stale-mask.tes
 ```
 
-These operations run on the ordered CPU interpreter. See the
-[target matrix](notes/language/capability-matrix.md#typed-tables) for the
-available tools.
+Pure table pipelines with supported scalar callbacks can also be built as
+standalone CPU binaries. They keep runtime origin checks and materialize
+the predicate mask before selection. The [event ingestion example](examples/ingest-events.tes)
+filters rejected readings, joins readings to sites, groups them in first-seen
+order, and computes per-site running and final totals:
+
+```sh
+tessera build examples/ingest-events.tes -o ingest-events --dependency-inventory
+printf '%s\n' '[[{"device":"a","amount":2,"accepted":true},{"device":"a","amount":4,"accepted":true}],[["a","west"]]]' |
+  ./ingest-events
+# ⟨result: ⟨sites: ["west"] ∥ offsets: [0, 2] ∥ running: [2, 6] ∥ totals: [6]⟩⟩
+```
+
+The executable reads the JSON argument array on standard input. It needs
+no interpreter, CUDA, or external service. Applications that also use
+supported host operations use the ordered CPU launcher and its normal grant
+checks. Parameter/state scopes and provider-backed tenant restore remain
+interpreter-only. Native builds do not add execution-contract metering to
+table operations. See the
+[target matrix](notes/language/capability-matrix.md#typed-tables).
 
 ### Restore a persisted tenant ID
 
@@ -2216,6 +2240,72 @@ type paths, opaque and unsupported nominal types, and `Secret`, including
 inside nested fields. A failure identifies the source type and the codec
 request. Derivation and reference rendering only read declarations. The
 CLI codec transforms explicit input; it never runs the program.
+
+### Ingest and migrate records with `std.schema`
+
+In a typed CPU entry, a declaration with `codec VERSION` also supplies a
+revision descriptor. Call the type name with no arguments, such as `Reading()`,
+to pass its version and derived record layout to `std.schema`. The descriptor
+keeps its defining version and layout through imports and re-exports.
+
+```tessera
+use std.schema
+
+pub type ReadingV1 ← ⟨id: Int ∥ active: Bool⟩
+  codec 1
+
+pub type ReadingV2 ← ⟨id: Int ∥ active: Bool ∥ source: String⟩
+  codec 2
+
+upgrade(old) : ReadingV1 → Result ReadingV2 String ←
+  valid ← schema.validate(row ↦ row.id > 0, old)?
+  Ok(⟨id: valid.id ∥ active: valid.active ∥ source: "legacy"⟩)
+
+main(wire) : String → Result ReadingV2 String ←
+  updated ← schema.migrate(ReadingV1(), ReadingV2(), upgrade, wire)?
+  schema.parse(ReadingV2(), updated)
+```
+
+| Operation | Behavior |
+|---|---|
+| `version(revision)` | Get the declared version. |
+| `wireVersion(wire)` | Read the version in a complete `ordered-json/1` envelope. Matching the version alone does not validate the payload. |
+| `ingest(revision, json)` | Decode a logical JSON object to the record type. Reject duplicate, missing, and unknown fields. |
+| `parse(revision, wire)` | Decode a wire document with exactly the declared version, labels, order, and types. |
+| `print(revision, value)` | Print the versioned wire form. A value with an incompatible record type is a type error. |
+| `validate(predicate, value)` | Run a Boolean predicate on a decoded or constructed value; return the value or `Err("schema predicate failed")`. |
+| `compare(old, next)` | Report both versions, exact structural `sameLayout`, and `directlyReadable` (same version and layout). This does not compare application predicates. |
+| `migrate(old, next, convert, wire)` | Require an increasing version, decode with the old revision, apply a conversion returning `Result NewRecord String`, and print with the new revision. |
+| `roundTrip(revision, value)` | Execute `parse(revision, print(revision, value)) = Ok(value)` for a sample. This is a check, not a proof. |
+
+Retain old declarations alongside new revisions. Supply defaults in the
+conversion, as with `"legacy"` above. Neither parser fills missing fields,
+overwrites duplicate fields, or drops unknown fields. A failed migration
+returns an error and no replacement wire. Callers choose which revisions and
+migrations to admit, and when to replace stored data. Use `wireVersion` for
+dispatch if needed, then validate the selected layout.
+
+The [versioned ingestion fixture](tests/fixtures/versioned-schema.tes) uses
+the [frozen revision 3 wire](tests/fixtures/codec_record_v3.json) and tests an
+added field, a reordered layout, and a rejected migration:
+
+```sh
+printf '%s\n' '["[3,[[\"last\",-7],[\"first\",[[\"active\",true],[\"note\",\"hello\"]]],[\"point\",[2.5,null]]]]","{\"last\":-7,\"first\":{\"active\":true,\"note\":\"hello\"},\"point\":[2.5,null]}"]' > schema-input.json
+tessera run tests/fixtures/versioned-schema.tes schema-input.json
+tessera build tests/fixtures/versioned-schema.tes --target cpu -o schema-ingest
+./schema-ingest < schema-input.json
+tessera type tests/fixtures/schema-layout-error.tes
+```
+
+The interpreter and standalone CPU use the same application codec and accept
+the CLI's `ordered-json/1` format. Equivalent finite reals may use different
+decimal spellings across the library and CLI. Schema reads take one complete
+Unicode document (up to 8 MiB and 65,536 JSON values); printing is limited to
+8 MiB. The supported types are the public record codec types listed above.
+The wire identifies the revision and layout, so an application that stores
+multiple schema families must track the family separately. The library does
+not perform storage updates or register durable workflow revisions. See the
+[target matrix](notes/language/capability-matrix.md#versioned-schema-probes).
 
 ### Check and publish reference examples
 
@@ -2538,8 +2628,11 @@ separate: a checked mapper must finish before the next stage can fail.
 Pass `--no-data-opt` to typed scalar `run` or `plan --explain` to compare
 with the unfused interpreter and its ordinary table indexes. `inspect`,
 source recording and providers that meter source steps or schedule
-virtual task turns retain the source schedule. These rewrites do not
-extend native or CUDA lowering.
+virtual task turns retain the source schedule. Standalone CPU builds
+compile supported callbacks directly into ordered loops over the flat
+buffer. They preserve offset validation and stage order, including
+mapper failures before later scans or reductions. CUDA lowering does
+not support these operations.
 
 ```sh
 echo '[[[2,3],[],[7],[]],[["é",""],[],["🎉"]]]' | tessera run tests/fixtures/segmented.tes
@@ -2548,8 +2641,8 @@ echo '[[0,2,1,4],[4,5,6]]' | tessera run tests/fixtures/segmented-offsets.tes
 echo '[[[-2,9223372036854775807]]]' | tessera run tests/fixtures/segmented-failures.tes --json
 ```
 
-These operations use the CPU interpreter. See the
-[target matrix](notes/language/capability-matrix.md#segmented-sequences).
+See the [target matrix](notes/language/capability-matrix.md#segmented-sequences)
+for build and deployment probes.
 
 ### Model state machines with `std.machine`
 
@@ -3517,11 +3610,13 @@ tessera run tests/fixtures/bytes-utf8.tes - <<<'[4,[240,159],[153,130]]'
 ### Search, edit and build Unicode text with `std.text`
 
 Import `use std.text as text`. These pure operations run on the CPU
-interpreter. They use Unicode 18.0.0 whitespace, extended grapheme and
+interpreter, and `lower` is also available in standalone CPU builds.
+They use Unicode 18.0.0 casing, whitespace, extended grapheme and
 normalization data.
 
 | Operation | Semantics |
 |---|---|
+| `lower(text)` | Apply full default Unicode lowercase mapping in context, without locale tailoring or normalization. |
 | `trim(text)` | Remove leading and trailing Unicode `White_Space`. Interior whitespace, the BOM and zero-width space are preserved. |
 | `find(text, needle)` | Return the first exact match as `Some` with a source-relative, half-open `ByteSpan`, or `None`. The empty needle matches at `0..0`. |
 | `split(text, separator)` | Split at left-to-right, nonoverlapping exact matches. Keep leading, adjacent and trailing empty pieces. No match yields a single piece, even for empty input. An empty separator returns `Err(EmptyNeedle)`. |
@@ -4027,6 +4122,51 @@ provider call. Task groups are rejected before launch under `--max-work`,
 `--max-memory`, or `--require-termination`. In simulation, use a `World` to
 control timers and replay scheduler choices. See the [task fixtures](tests/fixtures/tasks) and run
 `cargo test --locked --offline --test tasks --test resumable_frames`.
+
+### Validate an order service against a machine
+
+The [order service](examples/order_service.tes) uses `task.mapConcurrent`
+to admit at most two orders at a time and `task.both` to fetch the item and
+delivery label before shipment. Each order receives payment, cancel and
+ship signals in a FIFO. In `World`, delayed tasks deliver these signals on
+virtual time. The scheduler can choose either equal-time producer first.
+A three-tick deadline closes an order still waiting for payment; a later
+payment is refunded. A second shipment request after dispatch changes
+neither the order nor the provider.
+
+Run the seeded campaign and replay:
+
+```sh
+mkdir -p target/tmp
+TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
+  cargo test --offline --locked -j2 --test order_service
+```
+
+The [harness](tests/order_service.rs) checks each handled signal against
+an independent pure machine. It compares intermediate decisions with
+provider operations and checks delivery counts and times, return order,
+and reservation release. The campaign observes both winners of the
+cancel/payment race and exercises timeout followed by late payment.
+A separate fault rejects the refund write and verifies that the scope
+releases its reservation and cancels pending work on failure.
+
+The [negative entry](examples/order_service_duplicate.tes) writes a
+second shipment for an already shipped order. The oracle catches the
+second write even though the final text file and order state agree with
+the correct service. The test deletes unrelated orders and signals,
+checks that removing any one of the three remaining signals makes the
+failure disappear, then replays the
+[saved input and scheduler choices](tests/fixtures/simulation/order-service-duplicate-replay.json)
+under a different seed against both entries.
+
+This is bounded evidence from the CPU interpreter and its virtual file
+and clock providers. Intake overlaps across orders, and sibling tasks
+race within an order. The current interpreter drives each nested
+`task.scope` directly, so the separate order handlers do not interleave
+while those scopes are running. The fixture assumes unique order IDs and
+one payment identity per order. A successful virtual shipment write is
+the modeled outcome; this does not establish external delivery,
+durable deduplication or eventual refund.
 
 ### Run native simulation scenarios
 

@@ -87,8 +87,15 @@ impl OrderedPlan<'_> {
 
     pub fn cpu_artifact(&self) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
         self.check_disclosure(false)?;
-        self.scalar
-            .ordered_rust(self.linked, &self.linked.package_grants)
+        let hosts = &self.linked.hosts;
+        let row_only = !hosts.is_empty()
+            && hosts
+                .values()
+                .all(|op| matches!(op, HostOp::Origin(intrinsic) if intrinsic.native_supported()));
+        self.scalar.linked_scalar_rust(
+            self.linked,
+            (!row_only).then_some(self.linked.package_grants.as_slice()),
+        )
     }
 
     /// Refuse optional scalar interpreter transforms without evidence that
@@ -1349,6 +1356,16 @@ impl Project {
             let file = &target.module;
             let def = &signatures[target];
             if def.is_type_declaration() {
+                // A codec alias also denotes a nullary revision descriptor
+                // in scalar expressions. Re-exports resolve to this same alias.
+                if scalar_signature && let Some(codec) = self.files[file].codecs.get(&def.name.text)
+                {
+                    out.push(
+                        file,
+                        &def.name,
+                        &format!("{}() ← {}", ids[target], codec.revision_value()),
+                    );
+                }
                 continue;
             }
             if completions && def.is_hole() {

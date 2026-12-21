@@ -61,6 +61,9 @@ fn inventory_for(root: &Path, source: &str, name: &str, selection: &[&str]) -> V
 
 fn generated_rust(source: &Path) -> String {
     let linked = Project::load(source).unwrap().link().unwrap();
+    if let Some(plan) = linked.ordered_plan().unwrap() {
+        return plan.cpu_artifact().unwrap().rust;
+    }
     linked
         .composite_program()
         .unwrap()
@@ -280,22 +283,47 @@ fn unsupported_entries_and_targets_publish_neither_binary_nor_inventory() {
     }
     let project = Path::new(env!("CARGO_MANIFEST_DIR"));
     let binary = root.join("unsupported-app");
-    for source in [
-        "examples/loop-progress.tes",
-        "tests/fixtures/segmented.tes",
-        "tests/fixtures/scoped_origins/aligned.tes",
+    for (source, operation, message) in [
+        (
+            "examples/loop-progress.tes",
+            "build",
+            "require the CPU interpreter",
+        ),
+        (
+            "tests/fixtures/scoped_origins/aligned.tes",
+            "withParameters",
+            "unavailable in ordered CPU builds",
+        ),
+        (
+            "tests/fixtures/scoped_origins/restore_id.tes",
+            "restoreTenant",
+            "unavailable in ordered CPU builds",
+        ),
     ] {
         let output = cli(
             project,
-            &["build", source, "-o", binary.to_str().unwrap(), "--json"],
+            &[
+                "build",
+                source,
+                "-o",
+                binary.to_str().unwrap(),
+                "--dependency-inventory",
+                "--json",
+            ],
         )
         .output()
         .unwrap();
         assert_eq!(output.status.code(), Some(1), "{source}: {output:?}");
+        assert!(output.stdout.is_empty(), "{source}");
         assert!(!binary.exists());
         let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(
             failure["class"], "unsupported_target",
+            "{source}: {failure}"
+        );
+        assert_eq!(failure["operation"], operation, "{source}: {failure}");
+        assert!(
+            failure["message"].as_str().unwrap().contains(message),
             "{source}: {failure}"
         );
     }
@@ -467,6 +495,176 @@ fn application_cpu_matches_interpreted_results_and_first_failures() {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn native_ingestion_matches_the_interpreter() {
+    ingestion_cases(false);
+}
+
+#[test]
+fn strict_ingestion_retains_source_work_and_refuses_dense_join_selection() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let table = "tests/fixtures/relational-table.tes";
+    let linked = Project::load(root.join(table)).unwrap().link().unwrap();
+    let mut plan = linked.ordered_plan().unwrap().unwrap();
+    assert!(
+        plan.cpu_artifact()
+            .unwrap()
+            .rust
+            .contains(", true, Some((1, 7))")
+    );
+    plan.require_verified_optimizations();
+    assert!(plan.cpu_artifact().unwrap().rust.contains(", false, None)"));
+    let input = r#"[[{"key":2,"label":"first","active":true}],[{"key":2,"text":null}]]"#;
+    let ordinary = success(run(&mut cli(root, &["run", table]), input));
+    assert_eq!(
+        success(run(&mut cli(root, &["run", table, "--strict-opt"]), input)),
+        ordinary
+    );
+    // The interpreter's execution contract must still reject unmetered row
+    // operations even though their native lowering is available.
+    let metered = run(
+        &mut cli(root, &["run", table, "--max-work=10000", "--json"]),
+        input,
+    );
+    assert_eq!(metered.status.code(), Some(1), "{metered:?}");
+    assert!(metered.stdout.is_empty());
+    let failure: Value = serde_json::from_slice(&metered.stderr).unwrap();
+    assert_eq!(failure["class"], "unsupported_target");
+    assert_eq!(failure["target"], "scalar execution contracts");
+    assert_eq!(failure["operation"], "origin.mint");
+}
+
+#[test]
+#[ignore = "release gate: requires bubblewrap and unprivileged Linux namespaces"]
+fn native_ingestion_clean_cpu_namespace() {
+    ingestion_cases(true);
+}
+
+fn ingestion_cases(isolated: bool) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let deployment = tempfile::tempdir().unwrap();
+    let code = generated_rust(&root.join("examples/ingest-events.tes"));
+    assert!(code.contains("origin_runtime::join"));
+    assert!(code.contains("for item in &items[start..end]"));
+    assert!(!code.contains("fn evaluate_steps"));
+    for (index, (source, selection, cases)) in [
+        (
+            "examples/ingest-events.tes",
+            &[][..],
+            &[
+                (r#"[[{"device":"a","amount":2,"accepted":true},{"device":"b","amount":3,"accepted":true},{"device":"a","amount":99,"accepted":false},{"device":"missing","amount":100,"accepted":true},{"device":"a","amount":4,"accepted":true}],[["a","west"],["b","east"],["a","east"]]]"#, None),
+                ("[[],[]]", None),
+                (r#"[[{"device":"a","amount":9223372036854775807,"accepted":true},{"device":"a","amount":1,"accepted":true}],[["a","west"]]]"#, Some("add")),
+            ][..],
+        ),
+        (
+            "tests/fixtures/relational-table.tes",
+            &[],
+            &[
+                (r#"[[{"key":2,"label":"first","active":true},{"key":8,"label":"skip","active":false},{"key":-1,"label":"missing","active":true},{"key":2,"label":"last","active":true}],[{"key":2,"text":null},{"key":1,"text":null},{"key":2,"text":{"some":"note"}},{"key":2,"text":{"some":"note"}}]]"#, None),
+                (r#"[[{"key":2,"label":"alone","active":true}],[]]"#, None),
+                ("[[],[]]", None),
+            ],
+        ),
+        (
+            "tests/fixtures/table-optimization-guards.tes",
+            &[],
+            &[
+                ("[[-1,2,4]]", None),
+                ("[[1,0,9223372036854775807]]", Some("quotient")),
+                ("[[1,9223372036854775807,0]]", Some("add")),
+            ],
+        ),
+        (
+            "tests/fixtures/table-optimization-guards.tes",
+            &["--only", "shared"],
+            &[("[[-1,2,4]]", None)],
+        ),
+        (
+            "tests/fixtures/table-optimization-guards.tes",
+            &["--only", "projected"],
+            &[("[[-1,2,4]]", None), ("[[1,9223372036854775807,0]]", Some("quotient"))],
+        ),
+        (
+            "tests/fixtures/table-optimization-guards.tes",
+            &["--only", "grouped"],
+            &[
+                ("[[[1,2],[-1,4],[1,3]]]", None),
+                // Extract all keys before the first group can overflow.
+                ("[[[1,9223372036854775807],[1,1],[0,0]]]", Some("quotient")),
+                // Fold the first group before the later group's failing row.
+                ("[[[1,9223372036854775807],[-1,-1],[1,1]]]", Some("add")),
+            ],
+        ),
+        (
+            "tests/fixtures/segmented.tes",
+            &[],
+            &[(r#"[[[2,3],[],[7],[]],[["é",""],[],["🎉"]]]"#, None), ("[[],[]]", None)],
+        ),
+        (
+            "tests/fixtures/segmented-offsets.tes",
+            &[],
+            &[
+                ("[[0,2,2,3],[4,5,6]]", None),
+                ("[[0],[]]", None),
+                ("[[],[]]", None),
+                ("[[0,2,1,4],[4,5,6]]", None),
+                ("[[0,1],[4,5]]", None),
+            ],
+        ),
+        (
+            "tests/fixtures/segmented-failures.tes",
+            &[],
+            &[("[[[1,2],[],[3]]]", None), ("[[[-2,9223372036854775807]]]", Some("add"))],
+        ),
+        (
+            "tests/fixtures/segmented-failures.tes",
+            &["--only", "scanFlat"],
+            &[("[[[],[2],[],[3],[]]]", None), ("[[[],[9223372036854775807,1],[-1]]]", Some("add"))],
+        ),
+        (
+            "tests/fixtures/segmented-failures.tes",
+            &["--only", "reduceFlat"],
+            &[("[[[],[2],[],[3],[]]]", None), ("[[[],[-1],[9223372036854775807,1]]]", Some("quotient"))],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let binary = deployment.path().join(format!("ingest-{index}"));
+        let report = inventory_for(root, source, binary.to_str().unwrap(), selection);
+        assert_eq!(report["external_services"], json!([]));
+        assert_eq!(report["storage"], json!([]));
+        let components = report["runtime_components"].as_array().unwrap();
+        assert!(components.contains(&json!("scalar_driver")), "{report}");
+        assert!(!components.contains(&json!("ordered_bindings")), "{report}");
+        for (input, failure) in cases {
+            let reference = run(cli(root, &["run", source, "--json"]).args(selection), input);
+            let mut command = if isolated {
+                clean_cpu::command(&binary, &report)
+            } else {
+                let mut cmd = Command::new(&binary);
+                cmd.current_dir(deployment.path()).env_clear().env("PATH", "");
+                cmd
+            };
+            let native = run(command.arg("--json"), input);
+            assert_eq!(native.status.code(), reference.status.code(), "{source}: {input}\n{native:?}\n{reference:?}");
+            assert_eq!(native.stdout, reference.stdout, "{source}: {input}");
+            match failure {
+                Some(operation) => {
+                    assert!(!native.status.success(), "{source}: {input}");
+                    let actual: Value = serde_json::from_slice(&native.stderr).unwrap();
+                    let expected: Value = serde_json::from_slice(&reference.stderr).unwrap();
+                    assert_eq!(actual["class"], "arithmetic", "{source}: {input}");
+                    assert_eq!(actual["operation"], *operation, "{source}: {input}");
+                    assert_eq!(actual, expected, "{source}: {input}");
+                }
+                None => assert!(native.status.success(), "{source}: {input}\n{native:?}"),
             }
         }
     }

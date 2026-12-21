@@ -65,9 +65,32 @@ impl Schema {
     pub fn layout(&self) -> String {
         self.ty.layout()
     }
+
+    pub(super) fn revision_value(&self) -> String {
+        format!("({}, {})", self.version, self.ty.witness())
+    }
 }
 
 impl Type {
+    fn witness(&self) -> String {
+        match self {
+            Self::Record { fields } => format!(
+                "⟨{}⟩",
+                fields
+                    .iter()
+                    .map(|field| format!("{}: {}", field.name, field.ty.witness()))
+                    .collect::<Vec<_>>()
+                    .join(" ∥ ")
+            ),
+            Self::Tuple { elements } => products::tuple(elements.iter().map(Self::witness)),
+            Self::Unit => "()".into(),
+            Self::Int => "0".into(),
+            Self::Bool => "false".into(),
+            Self::Real => "0.0".into(),
+            Self::String => "\"\"".into(),
+        }
+    }
+
     fn layout(&self) -> String {
         match self {
             Self::Record { fields } => format!(

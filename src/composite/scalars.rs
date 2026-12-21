@@ -39,6 +39,7 @@ mod native_effects;
 mod native_values;
 mod network;
 mod order;
+mod origin_runtime;
 pub(crate) mod origins;
 pub(crate) use runtime::{Brand, BrandRole};
 pub(crate) mod patterns;
@@ -50,6 +51,8 @@ mod refinements;
 mod repetition;
 mod resources;
 mod runtime;
+mod schema;
+pub(crate) use schema::SchemaOp;
 mod sums;
 pub(crate) use sums::Sum;
 mod streams;
@@ -108,6 +111,18 @@ impl Kind {
             Self::ErrorSet(ids) => {
                 let ids = ids.iter().map(Nominal::rust).collect::<Vec<_>>().join(", ");
                 format!("Kind::ErrorSet(vec![{ids}].into())")
+            }
+            Self::Branded(role, brand, payload) => {
+                let file = brand.file.as_deref().map_or_else(
+                    || "None".into(),
+                    |file| format!("Some({})", rust_path(file)),
+                );
+                format!(
+                    "Kind::Branded(BrandRole::{role:?}, Brand {{ scope: {}, file: {file}, line: {} }}, ({}).into())",
+                    brand.scope,
+                    brand.line,
+                    payload.rust(),
+                )
             }
             _ => format!("Kind::{self:?}"),
         }
@@ -358,20 +373,24 @@ impl Kind {
     }
 }
 
+fn rust_path(path: &std::path::Path) -> String {
+    match path.to_str() {
+        Some(path) => format!("{path:?}.into()"),
+        None if cfg!(unix) => format!(
+            "std::path::PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec!{:?}))",
+            path.as_os_str().as_encoded_bytes()
+        ),
+        None => format!(
+            "{:?}.into()",
+            format!("\0{:?}", path.as_os_str().as_encoded_bytes())
+        ),
+    }
+}
+
 impl Nominal {
     fn rust(&self) -> String {
         // Preserve both module identity and the path shown in type errors.
-        let module = match self.module.to_str() {
-            Some(path) => format!("{path:?}.into()"),
-            None if cfg!(unix) => format!(
-                "std::path::PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec!{:?}))",
-                self.module.as_os_str().as_encoded_bytes()
-            ),
-            None => format!(
-                "{:?}.into()",
-                format!("\0{:?}", self.module.as_os_str().as_encoded_bytes())
-            ),
-        };
+        let module = rust_path(&self.module);
         format!(
             "Nominal {{ module: {module}, name: {:?}.into(), snapshot: {:?}.into(), opaque: {}, secret: {}, arity: {} }}",
             self.name, self.snapshot, self.opaque, self.secret, self.arity,
@@ -3937,7 +3956,7 @@ impl Plan {
                 }
                 ScalarOp::Sum(_) | ScalarOp::Boundary(_) | ScalarOp::MapErr { .. }
                 | ScalarOp::Map { .. } | ScalarOp::TryFold { .. } | ScalarOp::Repeat(_)
-                | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_) =>
+                | ScalarOp::Transition { .. } | ScalarOp::Interpolate(_) | ScalarOp::Origin(_) =>
                     self.rust_control(i, code, functions, sites, boundary),
                 ScalarOp::Host(..) | ScalarOp::Stream(_) =>
                     native_effects::emit_step(code, step, &site),
@@ -3945,7 +3964,7 @@ impl Plan {
                 | ScalarOp::Contract { .. }
                 | ScalarOp::MapErrInput
                 | ScalarOp::MapItem | ScalarOp::FoldItem | ScalarOp::FoldState | ScalarOp::ParSum
-                | ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. } | ScalarOp::Origin(_)
+                | ScalarOp::WithFile { .. } | ScalarOp::ReadUpTo { .. }
                 | ScalarOp::LoopInput { .. } => unreachable!("interpreter-only operation"),
                 ScalarOp::Select { arms: [yes, no], lazy } => {
                     writeln!(code, "if v{src}.boolean() {{").unwrap();
@@ -4008,8 +4027,24 @@ impl Plan {
                     .into(),
             );
         }
+        if let Some(step) = self
+            .steps
+            .iter()
+            .rev()
+            .find(|step| matches!(&step.op, ScalarOp::Origin(op) if !op.native_supported()))
+        {
+            return Err(format!(
+                "{} requires the CPU interpreter; native kernels are unavailable",
+                step.op.name()
+            ));
+        }
         let json_inputs = self.inputs.iter().any(Kind::needs_interpreter);
         if self.inputs.iter().any(|kind| !kind.native_value(false))
+            || self
+                .inputs
+                .iter()
+                .chain(&self.output_kinds)
+                .any(|kind| kind.contains_brand(None))
             || self
                 .slots
                 .iter()
@@ -4023,14 +4058,14 @@ impl Plan {
                         | ScalarOp::TaskGroup(_)
                         | ScalarOp::Channel(..)
                         | ScalarOp::WithFile { .. }
-                        | ScalarOp::Origin(_)
                         | ScalarOp::ReadUpTo { .. }
                         | ScalarOp::Stream(_)
                         | ScalarOp::Contract { .. }
                 ) && !(ordered && native_effects::supports(&step.op)))
                     || matches!(&step.op, ScalarOp::Repeat(repeat)
                     if !matches!(repeat.kind, Repetition::Fold | Repetition::FoldWhile
-                        | Repetition::For | Repetition::Scan | Repetition::Iterate))
+                        | Repetition::For | Repetition::Scan | Repetition::Iterate
+                        | Repetition::SegmentScan | Repetition::SegmentReduce))
                     || matches!(&step.op, ScalarOp::Construct(ctor, _)
                     if ctor.checked_payload.iter().any(|kind| !kind.native_value(ordered)))
             })
@@ -4088,12 +4123,27 @@ impl Plan {
             .steps
             .iter()
             .any(|step| matches!(step.op, ScalarOp::Text(TextOp::Json(_), _)));
+        let schema = self
+            .steps
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Text(TextOp::Schema(_), _)));
         native_values::include_json(
             &mut artifact,
             json_primitives,
             json_inputs,
             self.extent_signature.is_some(),
+            schema,
         );
+        if schema {
+            artifact.include(
+                "scalar_ordered_json_schema",
+                &[
+                    "\nmod schema {\n",
+                    include_str!("scalars/schema/runtime.rs"),
+                    "\n}\n",
+                ],
+            );
+        }
         let code = &mut artifact.rust;
         let site = sites.site("input", self.signature.clone(), None);
         writeln!(
@@ -4132,8 +4182,30 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
         {
             native_values::include_tables(&mut artifact);
         }
+        if self.steps.iter().any(|step| {
+            matches!(
+                step.op,
+                ScalarOp::Text(TextOp::Lower, _) | ScalarOp::Stream(StreamOp::WordFrequencies(_))
+            )
+        }) {
+            native_values::include_lowercase(&mut artifact);
+        }
         if ordered {
             native_effects::include_scalars(&mut artifact, self);
+        }
+        if self
+            .steps
+            .iter()
+            .any(|step| matches!(step.op, ScalarOp::Origin(_)))
+        {
+            artifact.include(
+                "scalar_row_origins",
+                &[
+                    "\nmod origin_runtime {\n",
+                    include_str!("scalars/origin_runtime.rs"),
+                    "\n}\n",
+                ],
+            );
         }
         let code = &mut artifact.rust;
         let whitespace =

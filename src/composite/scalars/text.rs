@@ -3,6 +3,7 @@ use super::collections;
 use super::json::JsonOp;
 use super::random::RandomOp;
 use super::runtime::{Kind, Scalar};
+use super::schema::SchemaOp;
 use super::tables::{self, TableOp};
 use super::value_ops;
 use icu_casemap::CaseMapper;
@@ -49,6 +50,7 @@ pub(crate) enum TextOp {
     ByteStorage(ByteOp),
     Table(TableOp),
     Json(JsonOp),
+    Schema(SchemaOp),
     Random(RandomOp),
 }
 
@@ -91,7 +93,10 @@ impl TextOp {
                     Some(op) => Self::Json(op),
                     None => match ByteOp::named(name) {
                         Some(op) => Self::ByteStorage(op),
-                        None => Self::Random(RandomOp::named(name)?),
+                        None => match SchemaOp::named(name) {
+                            Some(op) => Self::Schema(op),
+                            None => Self::Random(RandomOp::named(name)?),
+                        },
                     },
                 },
             },
@@ -134,6 +139,7 @@ impl TextOp {
             Self::ByteStorage(op) => op.name(),
             Self::Table(op) => op.name(),
             Self::Json(op) => op.name(),
+            Self::Schema(op) => op.name(),
             Self::Random(op) => op.name(),
         }
     }
@@ -143,6 +149,7 @@ impl TextOp {
             Self::Slice | Self::SliceBytes => 3,
             Self::ByteStorage(op) => op.arity(),
             Self::Json(op) => op.arity(),
+            Self::Schema(op) => op.arity(),
             Self::Table(op) => op.arity(),
             Self::Random(op) => op.arity(),
             Self::Index
@@ -173,6 +180,7 @@ impl TextOp {
             Self::Table(op) => return op.kind(value, extras),
             Self::ByteStorage(op) => return op.kind(value, extras),
             Self::Json(op) => return op.kind(value, extras),
+            Self::Schema(op) => return op.kind(value, extras),
             Self::Random(op) => return op.kind(value, extras),
             Self::EqualEach => {
                 return collections::mask_kind(extras.next().expect("checked arity"), value, false);
@@ -274,6 +282,7 @@ impl TextOp {
             (Self::Random(op), value) => return op.apply(value, extra),
             (Self::ByteStorage(op), value) => op.apply(value, extra),
             (Self::Json(op), value) => op.apply(value, extra),
+            (Self::Schema(op), value) => op.apply(value, extra),
             (Self::Encode, String(s)) => Bytes(s.as_bytes().into()),
             (Self::Decode, Bytes(b)) => value_ops::decode_utf8(b),
             (Self::DecodeLossy, Bytes(b)) => {
@@ -358,7 +367,7 @@ impl TextOp {
                     unreachable!("checked offset type");
                 };
                 Scalar::Option(
-                    super::repetition::invalid_offset(&offsets, items.len())
+                    value_ops::invalid_segment_offset(&offsets, items.len())
                         .map(|index| Int(index as i64).into()),
                 )
             }

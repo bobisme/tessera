@@ -255,6 +255,20 @@
     "dependencies": ["stdlib/1/parse.tes", "stdlib/1/bytes.tes", "stdlib/1/seq.tes"],
     "input": "[[60,91,0,255,93,33],[255],6]"
   },
+  "versioned_schema": {
+    "source": "tests/fixtures/versioned-schema.tes",
+    "dependencies": ["stdlib/1/schema.tes", "tests/fixtures/codec_record.tes", "tests/fixtures/codec_record_v3.json"],
+    "input": "[\"[3,[[\\\"last\\\",-7],[\\\"first\\\",[[\\\"active\\\",true],[\\\"note\\\",\\\"hello\\\"]]],[\\\"point\\\",[2.5,null]]]]\",\"{\\\"last\\\":-7,\\\"first\\\":{\\\"active\\\":true,\\\"note\\\":\\\"hello\\\"},\\\"point\\\":[2.5,null]}\"]"
+  },
+  "schema_layout_error": {
+    "source": "tests/fixtures/schema-layout-error.tes",
+    "dependencies": ["stdlib/1/schema.tes", "tests/fixtures/codec_record.tes"],
+    "input": "",
+    "reject": {
+      "all": {"line": 14, "reason": "schema.print expects value of type"},
+      "editor": {"line": 1, "reason": "schema.print expects value of type"}
+    }
+  },
   "seq_transforms": {
     "source": "tests/fixtures/seq-transforms.tes",
     "dependencies": ["stdlib/1/seq.tes"],
@@ -299,6 +313,11 @@
     "source": "tests/fixtures/relational-table.tes",
     "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
     "input": "[[{\"key\":2,\"label\":\"first\",\"active\":true},{\"key\":7,\"label\":\"other\",\"active\":true},{\"key\":2,\"label\":\"last\",\"active\":true}],[{\"key\":2,\"text\":null},{\"key\":2,\"text\":{\"some\":\"note\"}}]]"
+  },
+  "ingest_events": {
+    "source": "examples/ingest-events.tes",
+    "dependencies": ["stdlib/1/table.tes", "stdlib/1/origin.tes", "stdlib/1/collections.tes", "stdlib/1/segmented.tes", "stdlib/1/seq.tes", "stdlib/1/valueOps.tes"],
+    "input": "[[{\"device\":\"a\",\"amount\":2,\"accepted\":true},{\"device\":\"a\",\"amount\":4,\"accepted\":true}],[[\"a\",\"west\"]]]"
   },
   "table_optimization_guards": {
     "source": "tests/fixtures/table-optimization-guards.tes",

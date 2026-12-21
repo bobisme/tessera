@@ -1,7 +1,8 @@
 //! Select and emit the supported subset of ordered host primitives.
 use super::super::native::{CpuArtifact, Sites};
 use super::{
-    ExecutionFailure, HostOp, Kind, Plan, ScalarOp, Step, StreamOp, TextOp, tables::TableOp,
+    ExecutionFailure, HostOp, Kind, Plan, ScalarOp, Step, StreamOp, TextOp, origins,
+    tables::TableOp,
 };
 use crate::modules::{Capability, EffectGrants, Linked, ProcessOp};
 use std::{collections::BTreeSet, fmt::Write};
@@ -37,13 +38,19 @@ pub(super) fn word_report(step: &Step, input: &Kind) -> bool {
 }
 
 impl Plan {
-    pub(crate) fn ordered_rust(
+    pub(crate) fn linked_scalar_rust(
         &self,
         linked: &Linked,
-        packages: &[EffectGrants],
+        packages: Option<&[EffectGrants]>,
     ) -> Result<CpuArtifact, ExecutionFailure> {
         let unsupported = |operation: &str, message| {
             ExecutionFailure::unsupported_target(operation, "cpu", message)
+        };
+        let sites = Sites(Some(linked));
+        let Some(packages) = packages else {
+            return self
+                .rust(&sites)
+                .map_err(|message| unsupported("build", message));
         };
         if !cfg!(all(
             target_os = "linux",
@@ -57,18 +64,22 @@ impl Plan {
             ));
         }
         for step in &self.steps {
-            if matches!(
-                step.op,
-                ScalarOp::Host(..)
-                    | ScalarOp::Stream(_)
-                    | ScalarOp::WithFile { .. }
-                    | ScalarOp::ReadUpTo { .. }
-                    | ScalarOp::Task(..)
-                    | ScalarOp::TaskGroup(_)
-                    | ScalarOp::Channel(..)
-                    | ScalarOp::Origin(_)
-                    | ScalarOp::Contract { .. }
-            ) && !supports(&step.op)
+            let unsupported_scope = matches!(
+                &step.op,
+                ScalarOp::Origin(op @ origins::Op::Scope { .. }) if !op.native_supported()
+            );
+            if unsupported_scope
+                || (matches!(
+                    step.op,
+                    ScalarOp::Host(..)
+                        | ScalarOp::Stream(_)
+                        | ScalarOp::WithFile { .. }
+                        | ScalarOp::ReadUpTo { .. }
+                        | ScalarOp::Task(..)
+                        | ScalarOp::TaskGroup(_)
+                        | ScalarOp::Channel(..)
+                        | ScalarOp::Contract { .. }
+                ) && !supports(&step.op))
             {
                 let operation = step.op.name();
                 let mut failure = unsupported(
@@ -80,7 +91,7 @@ impl Plan {
                 return Err(linked.execution_failure(failure));
             }
         }
-        self.rust_with_bindings(&Sites(Some(linked)), Some(packages))
+        self.rust_with_bindings(&sites, Some(packages))
             .map_err(|message| unsupported(self.first_intrinsic(), message))
     }
 }
@@ -226,13 +237,12 @@ pub(super) fn include_scalars(artifact: &mut CpuArtifact, plan: &Plan) {
         artifact.include(
             "utf8_word_stream",
             &[
-                "\nmod words {\n",
+                "\nuse super::lowercase as lowercase_word;\nmod words {\n",
                 include_str!("streams/words.rs"),
                 "\n}\n",
                 include_str!("native_word_runtime.rs"),
             ],
         );
-        emit_unicode(&mut artifact.rust);
     }
     if plan
         .steps
@@ -268,41 +278,6 @@ pub(super) fn serialize_word_counts(value: &Scalar) -> Scalar {
         );
     }
     artifact.rust.push_str("\n}\n");
-}
-
-fn emit_unicode(code: &mut String) {
-    use icu_casemap::CaseMapper;
-    use icu_locale_core::LanguageIdentifier;
-    use icu_properties::{
-        CodePointSetData,
-        props::{CaseIgnorable, Cased},
-    };
-    for (name, property) in [
-        ("cased", CodePointSetData::new::<Cased>()),
-        ("case_ignorable", CodePointSetData::new::<CaseIgnorable>()),
-    ] {
-        let ranges = property
-            .iter_ranges()
-            .map(|range| format!("{}..={}", range.start(), range.end()))
-            .collect::<Vec<_>>()
-            .join(" | ");
-        writeln!(
-            code,
-            "fn {name}(ch: char) -> bool {{ matches!(ch as u32, {ranges}) }}"
-        )
-        .unwrap();
-    }
-    code.push_str("fn lowercase_scalar(ch: char) -> Option<&'static str> {\nSome(match ch {\n");
-    let mapper = CaseMapper::new();
-    for ch in (0..=0x10ffff).filter_map(char::from_u32) {
-        let mut buf = [0; 4];
-        let original: &str = ch.encode_utf8(&mut buf);
-        let lower = mapper.lowercase_to_string(original, &LanguageIdentifier::UNKNOWN);
-        if lower != original {
-            writeln!(code, "{ch:?} => {lower:?},").unwrap();
-        }
-    }
-    code.push_str("_ => return None,\n})\n}\n");
 }
 
 pub(super) fn driver(

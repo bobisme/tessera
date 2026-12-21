@@ -1,0 +1,38 @@
+## Read the revision number from a derived codec descriptor.
+pub version(revision) ← revision.0
+
+## Read the revision number from a complete ordered-json/1 envelope.
+pub wireVersion(wire) ← schemaWireVersion(wire)
+
+## Decode one exact wire revision. No defaults or migration are applied.
+pub parse(revision, wire) ← schemaParse(wire, revision)
+
+## Validate and read a logical JSON object, rejecting unknown and missing fields.
+pub ingest(revision, json) ← schemaIngest(json, revision)
+
+## Print a typed record in declaration order using an ordered-json/1 envelope.
+pub print(revision, value) ← schemaPrint(value, revision)
+
+## Check an application predicate, returning the original value on success.
+pub validate(predicate, value) ←
+  if predicate(value) then Ok(value) else Err("schema predicate failed")
+
+## Compare exact layouts and report whether the same wire can be read directly.
+pub compare(old, next) ←
+  sameLayout ← schemaSameLayout(next, old)
+  ⟨oldVersion: version(old) ∥ newVersion: version(next) ∥ sameLayout: sameLayout ∥ directlyReadable: sameLayout ∧ version(old) = version(next)⟩
+
+## Decode the old revision, apply an explicit checked conversion, then print the new revision.
+pub migrate(old, next, convert, wire) ←
+  if version(old) < version(next) then migrateValue(old, next, convert, wire) else Err("schema migration requires a newer revision")
+
+migrateValue(old, next, convert, wire) ←
+  before ← parse(old, wire)?
+  after ← convert(before)?
+  print(next, after)
+
+## Check the executable obligation parse(revision, print(revision, value)) = Ok(value).
+pub roundTrip(revision, value) ←
+  wire ← print(revision, value)?
+  decoded ← parse(revision, wire)?
+  Ok(decoded = value)

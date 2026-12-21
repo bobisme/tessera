@@ -9,8 +9,7 @@ use tessera::modules::Project;
 
 const SOURCE: &str = include_str!("fixtures/codec_record.tes");
 const INPUT: &str = r#"{"point":[2.5,null],"first":{"note":"hello","active":true},"last":-7}"#;
-const WIRE: &str =
-    r#"[3,[["last",-7],["first",[["active",true],["note","hello"]]],["point",[2.5,null]]]]"#;
+const WIRE: &str = include_str!("fixtures/codec_record_v3.json");
 
 fn cli(args: &[&str], input: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -60,7 +59,7 @@ fn executes_ordered_codecs_under_type_and_local_renaming() {
         let path = path.to_str().unwrap();
         assert_eq!(
             success(cli(&["codec", "encode", path, "Entry"], INPUT)).trim(),
-            WIRE
+            WIRE.trim_end()
         );
         let output = success(cli(&["codec", "decode", path, "Entry"], WIRE));
         assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), expected);
@@ -75,7 +74,7 @@ fn executes_ordered_codecs_under_type_and_local_renaming() {
             INPUT
         ))
         .trim(),
-        WIRE
+        WIRE.trim_end()
     );
 }
 

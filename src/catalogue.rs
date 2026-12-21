@@ -54,6 +54,7 @@ impl Primitive {
 }
 
 const CPU: &[&str] = &["cpu"];
+const CPU_AND_INTERPRETER: &[&str] = &["cpu", "interpreter"];
 const MAP: &[&str] = &["cpu", "cuda", "cuda-tree"];
 const MATRIX: &[&str] = &["cpu", "cuda", "cuda-tree", "cublas"];
 const TREE: &[&str] = &["cpu", "cuda-tree"];
@@ -90,14 +91,14 @@ pub static PRIMITIVES: &[Primitive] = &[
     scoped_entry!("withFile", ["path", "mode", "callback"], "(String or Path, ReadOnly, scoped File ↦ Result T IOError) → Result T IOError", &[], "Acquire one cursor and lend it only during the callback.", &["fs.read"], "requires a scoped filesystem provider"),
     scoped_entry!("readUpTo", ["count", "file"], "(Int, scoped File) → Result Bytes IOError", &["precondition"], "Read at most count bytes, advancing the cursor by the bytes returned.", &["fs.read"], "requires a scoped filesystem provider"),
     scoped_entry!("streamFile", ["count", "path"], "(Int, String or Path) → Stream Bytes IOError", &["precondition"], "Require a positive chunk size. Open on the first pull and close at end, on failure, or at the collection bound.", &[], "pulls require a scoped filesystem provider"),
-    scoped_entry!("origin.withRows", ["rows", "callback"], "(Seq A, scoped Rows A ↦ T) → T", &[], "Introduce a fresh origin that cannot leave the callback.", &[], "ordered interpreter"),
-    scoped_entry!("origin.project", ["callback", "rows"], "(A ↦ B, Rows A) → Rows B", &[], "Keep the source origin and row order.", &[], "ordered interpreter"),
-    scoped_entry!("origin.mask", ["callback", "rows"], "(A ↦ Bool, Rows A) → Mask", &[], "Produce one Boolean per row with the same origin.", &[], "ordered interpreter"),
-    scoped_entry!("origin.select", ["mask", "rows", "callback"], "(Mask, Rows A, scoped Rows A ↦ T) → T", &["precondition"], "Require one origin for mask and rows. The selection has a fresh origin.", &[], "ordered interpreter"),
-    scoped_entry!("origin.join", ["left", "right", "callback"], "(Rows (K, A), Rows (K, B), scoped Rows (K, A, B) ↦ T) → T", &["resource_limit"], "Inner join with all duplicates in left-then-right order; introduce a fresh origin.", &[], "ordered interpreter"),
-    scoped_entry!("origin.leftJoin", ["left", "right", "callback"], "(Rows (K, A), Rows (K, B), scoped Rows (K, A, Option B) ↦ T) → T", &["resource_limit"], "Left join with all duplicates in left-then-right order; introduce a fresh origin.", &[], "ordered interpreter"),
-    scoped_entry!("origin.zipAligned", ["left", "right"], "(Rows A, Rows B) → Seq (A, B)", &["precondition"], "Require one origin and pair rows in order.", &[], "ordered interpreter"),
-    scoped_entry!("origin.values", ["rows"], "Rows A → Seq A", &[], "Forget the row origin.", &[], "ordered interpreter"),
+    entry!("origin.withRows", ["rows", "callback"], &[], "(Seq A, scoped Rows A ↦ T) → T", "scalar", NA, "not applicable", &[], "Introduce a fresh origin that cannot leave the callback.", CPU_AND_INTERPRETER, None),
+    entry!("origin.project", ["callback", "rows"], &[], "(A ↦ B, Rows A) → Rows B", "scalar", NA, "not applicable", &[], "Keep the source origin and row order.", CPU_AND_INTERPRETER, None),
+    entry!("origin.mask", ["callback", "rows"], &[], "(A ↦ Bool, Rows A) → Mask", "scalar", NA, "not applicable", &[], "Produce one Boolean per row with the same origin.", CPU_AND_INTERPRETER, None),
+    entry!("origin.select", ["mask", "rows", "callback"], &[], "(Mask, Rows A, scoped Rows A ↦ T) → T", "scalar", NA, "not applicable", &["precondition"], "Require one origin for mask and rows. The selection has a fresh origin.", CPU_AND_INTERPRETER, None),
+    entry!("origin.join", ["left", "right", "callback"], &[], "(Rows (K, A), Rows (K, B), scoped Rows (K, A, B) ↦ T) → T", "scalar", NA, "not applicable", &["resource_limit"], "Inner join with all duplicates in left-then-right order; introduce a fresh origin.", CPU_AND_INTERPRETER, None),
+    entry!("origin.leftJoin", ["left", "right", "callback"], &[], "(Rows (K, A), Rows (K, B), scoped Rows (K, A, Option B) ↦ T) → T", "scalar", NA, "not applicable", &["resource_limit"], "Left join with all duplicates in left-then-right order; introduce a fresh origin.", CPU_AND_INTERPRETER, None),
+    entry!("origin.zipAligned", ["left", "right"], &[], "(Rows A, Rows B) → Seq (A, B)", "scalar", NA, "not applicable", &["precondition"], "Require one origin and pair rows in order.", CPU_AND_INTERPRETER, None),
+    entry!("origin.values", ["rows"], &[], "Rows A → Seq A", "scalar", NA, "not applicable", &[], "Forget the row origin.", CPU_AND_INTERPRETER, None),
     scoped_entry!("origin.withParameters", ["parameters", "callback"], "(Seq P, scoped Parameters P ↦ T) → T", &[], "Introduce a fresh parameter origin for the callback.", &[], "ordered interpreter"),
     scoped_entry!("origin.state", ["callback", "parameters"], "(P ↦ S, Parameters P) → State S", &[], "Initialize one state value per parameter under the same origin.", &[], "ordered interpreter"),
     scoped_entry!("origin.pairState", ["state", "parameters"], "(State S, Parameters P) → Seq (P, S)", &["precondition"], "Require one origin for state and parameters.", &[], "ordered interpreter"),

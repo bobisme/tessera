@@ -27,27 +27,3 @@ pub(super) fn words(
         counter.finish().map_err(invalid)
     }))
 }
-
-fn lowercase_word(word: &str) -> String {
-    let mut output = String::new();
-    let mut cased_before = false;
-    for (index, ch) in word.char_indices() {
-        if ch == 'Σ'
-            && cased_before
-            && !word[index + ch.len_utf8()..]
-                .chars()
-                .find(|&c| !case_ignorable(c))
-                .is_some_and(cased)
-        {
-            output.push('ς');
-        } else if let Some(lower) = lowercase_scalar(ch) {
-            output.push_str(lower);
-        } else {
-            output.push(ch);
-        }
-        if !case_ignorable(ch) {
-            cased_before = cased(ch);
-        }
-    }
-    output
-}

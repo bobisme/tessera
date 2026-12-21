@@ -234,6 +234,7 @@ impl Kind {
                 ordered && matches!((&**item, &**error), (Self::Bytes, Self::IoError))
             }
             Self::Applied(_, args) => args.iter().all(supported),
+            Self::Branded(BrandRole::Rows | BrandRole::Mask, _, payload) => supported(payload),
             Self::IoError | Self::Path | Self::NativeString => ordered,
             Self::Nominal(_)
             | Self::ErrorSet(_)
@@ -419,7 +420,7 @@ pub(crate) enum Scalar {
     },
 }
 
-// Interpreter bookkeeping uses pointer identity. Tessera has no equality
+// Runtime bookkeeping uses pointer identity. Tessera has no equality
 // operation for either opaque type, and the Rust handles expose none.
 #[derive(Debug)]
 pub(crate) struct Opaque<T>(Arc<T>);

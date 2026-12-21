@@ -1,5 +1,5 @@
 /// Encode one string token, stopping before an over-budget fragment.
-pub(super) fn string(text: &str, cap: usize) -> Option<String> {
+pub(crate) fn string(text: &str, cap: usize) -> Option<String> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::new();
     let mut emit = |fragment: &str| {

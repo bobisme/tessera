@@ -131,6 +131,61 @@ fn std_word_count_example_and_cuda_diagnostic_use_lowered_primitives() {
 }
 
 #[test]
+fn native_unicode_lower_matches_interpreter_in_context() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("lower.tes");
+    let binary = directory.path().join("lower");
+    std::fs::write(
+        &source,
+        "use std.text (lower)\nmain(text) : String → String ← lower(text)\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    for (text, lower) in [
+        ("", ""),
+        (
+            "Σ ΟΣ\u{345} ΟΣ\u{345}Α \u{345}Σ",
+            "σ ος\u{345} οσ\u{345}α \u{345}σ",
+        ),
+        ("AΣ’B AΣ’ B 1Σ AΣ1ß ΣΣΣ", "aσ’b aς’ b 1σ aς1ß σσς"),
+        (
+            "İ I É E\u{301} 👩‍💻\u{200b}\u{feff}",
+            "i\u{307} i é e\u{301} 👩‍💻\u{200b}\u{feff}",
+        ),
+    ] {
+        let input = serde_json::json!([text]).to_string();
+        let mut native = Command::new(&binary)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        native
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let native = native.wait_with_output().unwrap();
+        assert!(
+            native.status.success() && native.stderr.is_empty(),
+            "{native:?}"
+        );
+        let interpreted = cli("run", &source, &input);
+        assert_eq!(interpreted.trim(), format!("⟨result: {lower:?}⟩"));
+        assert_eq!(native.stdout, interpreted.as_bytes());
+    }
+}
+
+#[test]
 fn typed_json_uses_exact_product_keys_and_checks_lookups() {
     let program = r#"
 f : Map (String, Int) String × Set ⟨flag: Bool ∥ key: Bytes⟩ → (String, Bool, Int, Int)

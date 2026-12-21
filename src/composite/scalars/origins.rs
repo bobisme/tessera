@@ -1,12 +1,10 @@
 //! Static scope identities and fresh, unforgeable interpreter witnesses.
 use super::{
-    Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarEvent, Step,
-    keys::Key,
-    resources,
-    runtime::{Brand, BrandRole, Opaque},
-    table_storage::Table,
+    Block, Evaluation, Exit, Kind, Plan, Scalar, ScalarEvent, Step, origin_runtime, resources,
+    runtime::{Brand, BrandRole},
 };
 use crate::{ExecutionFailure, FailureClass, modules::Capability};
+pub(super) use origin_runtime::DENSE_INDEX_BYTES;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum JoinKind {
@@ -92,6 +90,19 @@ impl Intrinsic {
     pub(crate) fn capability(self) -> Option<Capability> {
         matches!(self, Self::RestoreTenant).then_some(Capability::TenantRestore)
     }
+
+    pub(crate) fn native_supported(self) -> bool {
+        matches!(
+            self,
+            Self::WithRows
+                | Self::Project
+                | Self::Mask
+                | Self::Select
+                | Self::Join(_)
+                | Self::ZipAligned
+                | Self::Values
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +122,19 @@ pub(crate) enum Op {
 }
 
 impl Op {
+    pub(super) fn native_supported(&self) -> bool {
+        match self {
+            Self::Scope { intrinsic, .. } => intrinsic.native_supported(),
+            Self::Mint(BrandRole::Rows, _)
+            | Self::Payload(BrandRole::Rows)
+            | Self::Derive(BrandRole::Rows | BrandRole::Mask, _)
+            | Self::Select(_)
+            | Self::Join(..)
+            | Self::ZipAligned(_) => true,
+            _ => false,
+        }
+    }
+
     pub(super) fn primitive(&self) -> Option<&'static crate::catalogue::Primitive> {
         let intrinsic = match self {
             Self::Scope { intrinsic, .. } => *intrinsic,
@@ -252,70 +276,12 @@ fn keyed_row(kind: &Kind) -> Result<(Kind, Kind), String> {
     Err(format!("join expects rows of (key, value), got {rows}"))
 }
 
-pub(super) const DENSE_INDEX_BYTES: usize = 1024 * 1024;
-
 pub(super) fn dense_domain(right: &Kind) -> Option<(i64, usize)> {
     let (Kind::Int(Some((min, max))), _) = keyed_row(right).ok()? else {
         return None;
     };
     let width = usize::try_from(i128::from(max) - i128::from(min) + 1).ok()?;
     (width < DENSE_INDEX_BYTES / size_of::<usize>()).then_some((min, width))
-}
-
-struct DenseIndex {
-    min: i64,
-    offsets: Vec<usize>,
-    rows: Vec<usize>,
-}
-
-impl DenseIndex {
-    fn bucket(key: &Scalar, min: i64) -> Option<usize> {
-        let Scalar::Int(key) = key else {
-            unreachable!("checked integer join key");
-        };
-        usize::try_from(i128::from(*key) - i128::from(min)).ok()
-    }
-
-    fn build(min: i64, width: usize, right: &[Scalar]) -> Option<Self> {
-        let entries = (width + 1).checked_add(right.len())?;
-        if entries > DENSE_INDEX_BYTES / size_of::<usize>()
-            || width > right.len().saturating_mul(4).max(64)
-        {
-            return None;
-        }
-        let mut offsets = Vec::new();
-        offsets.try_reserve_exact(width + 1).ok()?;
-        offsets.resize(width + 1, 0);
-        let mut rows = Vec::new();
-        rows.try_reserve_exact(right.len()).ok()?;
-        rows.resize(right.len(), 0);
-        for row in right {
-            let bucket = Self::bucket(row.field(0), min)?;
-            *offsets.get_mut(bucket).filter(|_| bucket < width)? += 1;
-        }
-        let mut end = 0;
-        for count in &mut offsets {
-            end += *count;
-            *count = end;
-        }
-        // Scatter backwards from the bucket ends to keep right-row order.
-        for (position, row) in right.iter().enumerate().rev() {
-            let bucket = Self::bucket(row.field(0), min).expect("counted domain");
-            offsets[bucket] -= 1;
-            rows[offsets[bucket]] = position;
-        }
-        Some(Self { min, offsets, rows })
-    }
-
-    fn get(&self, key: &Scalar) -> &[usize] {
-        if let Some(bucket) = Self::bucket(key, self.min)
-            && bucket < self.offsets.len() - 1
-        {
-            &self.rows[self.offsets[bucket]..self.offsets[bucket + 1]]
-        } else {
-            &[]
-        }
-    }
 }
 
 fn branded(kind: &Kind, expected: BrandRole) -> Result<(&Brand, &Kind), String> {
@@ -357,31 +323,6 @@ impl Kind {
     }
 }
 
-fn payload(value: &Scalar) -> (&Opaque<()>, &Scalar) {
-    let Scalar::Branded(witness, payload) = value else {
-        unreachable!("checked branded operand");
-    };
-    (witness, payload)
-}
-
-fn aligned<'a>(
-    left: &'a Scalar,
-    right: &'a Scalar,
-) -> Result<(&'a [Scalar], &'a [Scalar]), String> {
-    let (a, left) = payload(left);
-    let (b, right) = payload(right);
-    if a != b {
-        return Err("origin mismatch between runtime witnesses".into());
-    }
-    let (Scalar::Seq(left), Scalar::Seq(right)) = (left, right) else {
-        unreachable!("checked aligned sequences");
-    };
-    if left.len() != right.len() {
-        return Err("aligned sequences disagree on length".into());
-    }
-    Ok((left, right))
-}
-
 impl Plan {
     pub(super) fn validate_origin(
         step: &Step,
@@ -421,137 +362,33 @@ impl Plan {
                 let result = run.values[body.result].clone();
                 if restore { Scalar::ok(result) } else { result }
             }
-            Op::Mint(..) => {
-                let value = match source {
-                    Scalar::Dense { cells, .. } => Scalar::Seq(cells.clone()),
-                    value => value.clone(),
-                };
-                Scalar::Branded(Opaque::new(()), value.into())
-            }
-            Op::Payload(_) => payload(source).1.clone(),
-            Op::Derive(_, parent) => Scalar::Branded(
-                payload(&run.values[*parent]).0.clone(),
-                source.clone().into(),
-            ),
-            Op::Select(mask) => {
-                let (rows, mask) = aligned(source, &run.values[*mask]).map_err(fail)?;
-                Scalar::Seq(
-                    rows.iter()
-                        .zip(mask)
-                        .filter(|(_, keep)| keep.boolean())
-                        .map(|(row, _)| row.clone())
-                        .collect(),
-                )
-            }
+            Op::Mint(..) => origin_runtime::mint(source),
+            Op::Payload(_) => origin_runtime::payload(source).clone(),
+            Op::Derive(_, parent) => origin_runtime::derive(source, &run.values[*parent]),
+            Op::Select(mask) => origin_runtime::select(source, &run.values[*mask]).map_err(fail)?,
             Op::Join(kind, right) => {
                 let optimize = self.data_optimizations(run);
                 let domain = optimize
                     .then(|| dense_domain(&self.slots[*right]))
                     .flatten();
-                let (Scalar::Seq(left), Scalar::Seq(right)) =
-                    (payload(source).1, payload(&run.values[*right]).1)
-                else {
-                    unreachable!("checked join inputs");
-                };
-                let left_join = matches!(kind, JoinKind::Left);
-                if optimize && (left.is_empty() || (!left_join && right.is_empty())) {
-                    return Ok(Scalar::Seq([].into()));
-                }
-                let dense = domain
-                    .filter(|_| !right.is_empty())
-                    .and_then(|(min, width)| DenseIndex::build(min, width, right));
-                let mut index = Table::<Vec<&Scalar>>::default();
-                if dense.is_none() {
-                    for row in right.iter() {
-                        let key = Key::try_from(row.field(0)).expect("checked hashable key");
-                        index.get_or_insert(key, Vec::new()).push(row.field(1));
-                    }
-                }
-                let mut joined = Vec::new();
-                for row in left.iter() {
-                    let (positions, matches) = if let Some(dense) = &dense {
-                        (dense.get(row.field(0)), &[][..])
-                    } else {
-                        let key = Key::try_from(row.field(0)).expect("checked hashable key");
-                        (
-                            &[][..],
-                            index.get(&key).map(Vec::as_slice).unwrap_or_default(),
-                        )
-                    };
-                    let count = positions.len() + matches.len();
-                    let missing = left_join && count == 0;
-                    joined
-                        .try_reserve(count + usize::from(missing))
-                        .map_err(|_| {
-                            resources::at(
-                                step,
-                                op.name(),
-                                ExecutionFailure::new(
-                                    FailureClass::ResourceLimit,
-                                    op.name(),
-                                    "cannot allocate joined rows",
-                                ),
-                            )
-                        })?;
-                    let tuple = |value| {
-                        Scalar::Tuple([row.field(0).clone(), row.field(1).clone(), value].into())
-                    };
-                    for value in matches
-                        .iter()
-                        .copied()
-                        .chain(positions.iter().map(|&p| right[p].field(1)))
-                    {
-                        let value = if left_join {
-                            Scalar::Option(Some(value.clone().into()))
-                        } else {
-                            value.clone()
-                        };
-                        joined.push(tuple(value));
-                    }
-                    if missing {
-                        joined.push(tuple(Scalar::Option(None)));
-                    }
-                }
-                Scalar::Seq(joined.into())
+                origin_runtime::join(
+                    source,
+                    &run.values[*right],
+                    matches!(kind, JoinKind::Left),
+                    optimize,
+                    domain,
+                )
+                .map_err(|message| {
+                    resources::at(
+                        step,
+                        op.name(),
+                        ExecutionFailure::new(FailureClass::ResourceLimit, op.name(), message),
+                    )
+                })?
             }
             Op::Pair(state) | Op::ZipAligned(state) => {
-                let (params, state) = aligned(source, &run.values[*state]).map_err(fail)?;
-                Scalar::Seq(
-                    params
-                        .iter()
-                        .zip(state)
-                        .map(|(param, item)| Scalar::Tuple([param.clone(), item.clone()].into()))
-                        .collect(),
-                )
+                origin_runtime::zip(source, &run.values[*state]).map_err(fail)?
             }
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn alignment_requires_the_same_live_witness_even_for_equal_lengths() {
-        let rows = Scalar::Seq(vec![Scalar::Int(1)].into());
-        let mask = Scalar::Seq(vec![Scalar::Bool(true)].into());
-        let witness = Opaque::new(());
-        let rows = Scalar::Branded(witness.clone(), rows.into());
-        let foreign = Scalar::Branded(Opaque::new(()), mask.clone().into());
-        let local = Scalar::Branded(witness, mask.into());
-
-        assert_eq!(
-            aligned(&rows, &foreign).unwrap_err(),
-            "origin mismatch between runtime witnesses"
-        );
-        assert!(aligned(&rows, &local).is_ok());
-    }
-
-    #[test]
-    fn dense_index_checks_density_and_combined_buffer_budget_before_building() {
-        assert!(DenseIndex::build(0, 65, &[Scalar::Unit]).is_none());
-        let too_many_rows = vec![Scalar::Unit; DENSE_INDEX_BYTES / size_of::<usize>()];
-        assert!(DenseIndex::build(0, 1, &too_many_rows).is_none());
     }
 }

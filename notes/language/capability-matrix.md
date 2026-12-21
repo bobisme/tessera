@@ -96,8 +96,9 @@ retained aliases directly. No CUDA dependency is required.
 | CPU numerical vector/report | Checked stdin/stdout protocol; vector helpers selected by the lowered operations and checked fallbacks | Linux ELF: selected components, loader path and direct system libraries; no external service or persistent storage |
 | CPU scalar and ranked array | Scalar or array runtime as needed, with conditional text input, scalar-to-array bridge and reverse-mode support | Same Linux ELF inventory |
 | CPU grouped training | Native forward and reverse code, grouped shape admission, AdamW, and JSON launcher | Same Linux ELF inventory, plus `cpu-grouped-v1` and `json_stdio`; checkpoints are stored by the caller |
-| CPU pure scalar application | Native branches, guarded matches, ordered loops and lexical callbacks; conditional JSON input, ordered maps/sets and `std.json` primitives | Same Linux ELF inventory |
-| CPU streaming word count | File-backed byte stream, bounded Unicode word counter, ordered arguments and stdout | x86-64 GNU/Linux ELF with an explicitly read-granted directory |
+| CPU pure scalar application | Native branches, guarded matches, ordered loops and lexical callbacks; conditional JSON input, ordered maps/sets, Unicode lowercase, `std.json` primitives and scoped row operations | Same Linux ELF inventory |
+| CPU whole-file word count | Bounded directory text read, pinned Unicode lowercase, word splitting, sorted JSON report, ordered arguments and stdout | x86-64 GNU/Linux ELF with an explicitly read-granted directory |
+| CPU streaming word count | File-backed byte stream, bounded word counter with the same Unicode lowercase mapping and JSON report, ordered arguments and stdout | x86-64 GNU/Linux ELF with an explicitly read-granted directory |
 | CPU single-writer store | Bounded directory read, JSON validation/encoding, atomic file replacement | x86-64 GNU/Linux ELF with explicit read/write grants and a supported local filesystem |
 | CPU other provider-backed entries | Host operations outside the ordered subset are rejected at build time | Unsupported operations publish no native artifact or inventory |
 | `cuda`, `cuda-tree`, `cublas` | Existing GPU build paths | `--dependency-inventory` is unsupported |
@@ -114,10 +115,12 @@ entry, refinements and an error-set fixture. It checks first failures and
 declaration/call spans in an imported arithmetic helper. The ignored
 `clean_cpu_namespace` gate also isolates the numerical executable with
 bubblewrap on a host that enables unprivileged namespaces.
-This uses the test host's loader and libraries.
+The `native_ingestion_clean_cpu_namespace` gate compares ingestion
+results and checked failures in the same isolation. Both gates use the
+test host's loader and libraries.
 `cargo test --locked --offline --test native_ordered` checks the executable
-streaming counter and store after removing their build source. It compares
-reference results and failure spans, checks exact-key and package grants,
+whole-file and streaming counters and the store after removing their build
+sources. It compares reference results and failure spans, checks exact-key and package grants,
 and tests short reads, failure priority, staging cleanup after a partial
 write, and release when stopping a pull early. The optional
 `ordered_apps_in_clean_cpu_namespace` gate mounts only the executables,
@@ -208,22 +211,24 @@ python3 tests/capability_matrix.py --fixture segmented \
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `segmented` | A | A | A | A | U | U | A |
-| `segmented_invalid_offsets` | A | A | A | A | U | U | A |
-| `segmented_unfused_pipeline` | A | A | A | A | U | U | A |
+| `segmented` | A | A | A | A | A | U | A |
+| `segmented_invalid_offsets` | A | A | A | A | A | U | A |
+| `segmented_unfused_pipeline` | A | A | A | A | A | U | A |
 | `segmented_private` | R | R | R | R | R | R | R |
 
 Invalid input offsets produce a typed `Err` inside the successful CLI
 run. Attempting to import the opaque constructor is rejected at the import.
-The CPU interpreter does not require CUDA. Standalone build and
-`cuda-tree` lowering do not support these fixtures. `tessera plan` shows
+The interpreter and standalone CPU binaries do not require CUDA.
+`cuda-tree` does not support these fixtures. `tessera plan` shows
 segment offsets, output cardinality and any checked `Int` callback
 fused into the segment traversal. Runtime `inspect` retains its
 existing restriction on programs that construct opaque values.
 
 `cargo test --test data_libraries` checks validation, empty segments,
 nested strings, ragged histories and first checked failures against nested
-loops and `--no-data-opt`. The unfused probe also checks that a mapper's
+loops and `--no-data-opt`. `cargo test --test native_deployment` compares
+the standalone executables with the interpreter, including typed offset
+errors and checked failures. The unfused probe also checks that a mapper's
 failure wins over a reducer that would fail on an earlier item. See the
 [original segmented layout comparison](../investigations/bn-cma3-case/report.md).
 
@@ -234,7 +239,7 @@ with typed records, optional payloads, inner and left joins, and grouped
 folds. Rerun with:
 
 ```sh
-python3 tests/capability_matrix.py --fixture relational_table \
+python3 tests/capability_matrix.py --fixture ingest_events --fixture relational_table \
   --fixture table_optimization_guards \
   --fixture table_key_mismatch --fixture table_null_key \
   --fixture table_stale_mask --fixture table_stale_join_mask
@@ -242,14 +247,15 @@ python3 tests/capability_matrix.py --fixture relational_table \
 
 | Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
 |---|---|---|---|---|---|---|---|
-| `relational_table` | A | A | A | A | U | U | A |
-| `table_optimization_guards` | A | A | A | A | U | U | A |
+| `ingest_events` | A | A | A | A | A | U | A |
+| `relational_table` | A | A | A | A | A | U | A |
+| `table_optimization_guards` | A | A | A | A | A | U | A |
 | `table_key_mismatch` | R | R | R | R | R | R | R |
 | `table_null_key` | R | R | R | R | R | R | R |
 | `table_stale_mask` | R | R | R | R | R | R | R |
 | `table_stale_join_mask` | R | R | R | R | R | R | R |
 
-Joins require the ordered CPU interpreter. `cargo test --test relational_tables`
+`cargo test --test relational_tables`
 compares projection, filtering, both joins and aggregation against a nested-loop
 Rust reference, including empty inputs, duplicate matches, optional payloads and
 noncommutative folds. The negative probes reject incompatible or nullable keys and
@@ -257,7 +263,14 @@ reject applying an input mask to regrouped or joined rows, even at equal lengths
 Interpreter plans report single-use predicate pushdown, cardinality bounds and
 the bounded dense right index with hash fallback. The suite also compares
 against data rewrites disabled and checks that separate aligned projections
-and shared masks retain their original order.
+and shared masks retain their original order. Native CPU builds share the
+stable join implementation and its index choices, and retain runtime
+witness and length checks for aligned rows. In native builds predicate
+masks are materialized. `cargo test --test native_deployment`
+compares the binaries with interpreted runs, including the combined
+[ingestion example](../../examples/ingest-events.tes), duplicate matches,
+missing rows, typed offset errors and the first checked failure with
+source spans.
 
 ## Restricted record rows
 
@@ -424,6 +437,24 @@ an unrepresentable payload. `std_parse.rs` compares complete errors from
 both readers across truncation, first mismatches, trailing bytes and
 budget boundaries, including widths near the integer limit.
 
+## Versioned schema probes
+
+[`std.schema`](../../GUIDE.md#ingest-and-migrate-records-with-stdschema)
+exposes versioned public record codecs to typed applications.
+
+| Fixture | Type | Run | Plan | Check | CPU build | GPU lowering | Editor |
+|---|---|---|---|---|---|---|---|
+| `versioned_schema` | A | A | A | A | A | U | A |
+| `schema_layout_error` | R | R | R | R | R | R | R |
+
+The ingestion fixture checks a frozen `ordered-json/1` document, adds a
+field via an explicit migration, and rejects a reordering at the same
+version, a missing required field, and a failed application predicate.
+[`std_schema.rs`](../../tests/std_schema.rs) compares interpreter and
+standalone CPU results on valid and malformed documents, and checks
+sample round trips. No CUDA, durable journal, or migration registry is
+needed to use the CPU library.
+
 ## State machine coverage
 
 The CPU-hosted [`machine inspect`](../../GUIDE.md#inspect-transition-coverage)
@@ -455,6 +486,7 @@ run in `cargo test --locked --test machine`.
 | Inductive state invariant | `machine check`; checks the initial value and all preserving pairs in supported finite domains | Not used | Not used |
 | Temporal specification adequacy | `machine check --trigger NAME --goal NAME`; checks for a reachable trigger and a possible response from one witnessed trigger, flags omitted fairness, preserves bounded unknowns | Not used | Not used |
 | History evidence and assumptions | `assurance manifest` / `assurance assumptions` with `--machine check` or `--machine monitor`; resolved snapshot, query limits, declarations and source-linked evidence | Not used | Not used |
+| [Concurrent order service versus a pure machine](../../GUIDE.md#validate-an-order-service-against-a-machine) | Rust-hosted `World` runs the Tessera service over seeded schedules, checks modeled provider effects and cleanup, and replays a minimized duplicate-shipment failure (`cargo test --offline --locked --test order_service`) | Unsupported: task scopes and virtual providers | Unsupported |
 
 [`duplicate-shipment.tes`](../../tests/fixtures/machine/duplicate-shipment.tes)
 demonstrates a runtime failure on a second dispatch intent, a passing fixed
@@ -737,7 +769,9 @@ cargo test --locked --offline --test scoped_origins
 | `scoped_origin_escape` | R | R | R | R | R | R | R |
 | `scoped_forged_tenant` | R | R | R | R | R | R | R |
 
-`check` type-checks the reachable specialized callbacks. It does not generate
+The `scoped_origins` fixture includes parameter/state pairing, which
+remains interpreter-only; the native row-only case is covered under
+[typed tables](#typed-tables). `check` type-checks the reachable specialized callbacks. It does not generate
 a proof. The Rust test embeds a registry and checks successful rebind,
 revocation, unknown IDs and each denied grant layer. The default CLI,
 simulation and replay do not provide a tenant registry. Neither scoped

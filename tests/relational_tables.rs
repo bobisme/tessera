@@ -176,6 +176,8 @@ fn predicate_pushdown_preserves_first_failure_and_leaves_shared_or_aligned_masks
 
 #[test]
 fn invalid_keys_and_stale_masks_are_rejected_even_without_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let binary = directory.path().join("app");
     for (fixture, expected) in [
         ("table-key-mismatch.tes", "join expects the same key type"),
         ("table-null-key.tes", "Option Int is not a hashable key"),
@@ -186,14 +188,18 @@ fn invalid_keys_and_stale_masks_are_rejected_even_without_rows() {
             ("type", &[][..]),
             ("check", &["--no-lean"][..]),
             ("run", &[][..]),
+            ("build", &[][..]),
         ] {
-            let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
-                .arg(command)
+            let mut cli = Command::new(env!("CARGO_BIN_EXE_tessera"));
+            cli.arg(command)
                 .arg(Path::new(FIXTURES).join("backends").join(fixture))
-                .args(options)
-                .output()
-                .unwrap();
+                .args(options);
+            if command == "build" {
+                cli.arg("-o").arg(&binary);
+            }
+            let output = cli.output().unwrap();
             assert!(!output.status.success(), "{command}: {fixture}");
+            assert!(!binary.exists());
             let error = String::from_utf8_lossy(&output.stderr);
             assert!(error.contains(expected), "{command}: {fixture}: {error}");
         }

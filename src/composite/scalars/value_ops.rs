@@ -54,6 +54,32 @@ pub(super) fn linear_items(value: &Scalar) -> &[Scalar] {
     }
 }
 
+pub(super) fn segment_offset(value: &Scalar) -> Option<usize> {
+    let Scalar::Int(value) = value else {
+        unreachable!("checked Int offset");
+    };
+    usize::try_from(*value).ok()
+}
+
+/// An empty offset buffer and a wrong final offset are checked separately.
+pub(super) fn invalid_segment_offset(offsets: &[Scalar], len: usize) -> Option<usize> {
+    let mut previous = 0;
+    for (index, value) in offsets.iter().enumerate() {
+        match segment_offset(value) {
+            Some(at) if at >= previous && at <= len && (index != 0 || at == 0) => {
+                previous = at;
+            }
+            _ => return Some(index),
+        }
+    }
+    None
+}
+
+pub(super) fn valid_segment_offsets(offsets: &[Scalar], len: usize) -> bool {
+    invalid_segment_offset(offsets, len).is_none()
+        && offsets.last().and_then(segment_offset) == Some(len)
+}
+
 pub(super) fn concat_seq(parts: &[Scalar]) -> Scalar {
     Scalar::Seq(
         parts

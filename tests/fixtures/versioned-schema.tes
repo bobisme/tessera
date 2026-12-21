@@ -1,0 +1,35 @@
+use std.schema
+pub use codec_record (Entry, Details)
+
+pub type EntryV4 ← ⟨last: Int ∥ first: Details ∥ point: (Real, Unit) ∥ source: String⟩
+  codec 4
+
+pub type Reordered ← ⟨first: Details ∥ last: Int ∥ point: (Real, Unit)⟩
+  codec 3
+
+pub type UnchangedV4 ← Entry
+  codec 4
+
+type Comparison ← ⟨oldVersion: Int ∥ newVersion: Int ∥ sameLayout: Bool ∥ directlyReadable: Bool⟩
+type Report ← ⟨version: Result Int String ∥ logical: Result String String ∥ roundTrip: Result Bool String ∥ oldRead: Result Entry String ∥ direct: Result EntryV4 String ∥ reordered: Result Reordered String ∥ migrated: Result EntryV4 String ∥ same: Comparison ∥ bumped: Comparison ∥ changed: Comparison ∥ colliding: Comparison⟩
+
+upgrade(old) : Entry → Result EntryV4 String ←
+  valid ← schema.validate(row ↦ row.last ≠ 0, old)?
+  Ok(⟨last: valid.last ∥ first: valid.first ∥ point: valid.point ∥ source: "legacy"⟩)
+
+ingest(logical) : String → Result String String ←
+  value ← schema.ingest(Entry(), logical)?
+  schema.print(Entry(), value)
+
+law(logical) : String → Result Bool String ←
+  value ← schema.ingest(Entry(), logical)?
+  schema.roundTrip(Entry(), value)
+
+restore(wire) : String → Result EntryV4 String ←
+  migrated ← schema.migrate(Entry(), EntryV4(), upgrade, wire)?
+  schema.parse(EntryV4(), migrated)
+
+main(wire, logical) : String × String → Report ←
+  old ← Entry()
+  next ← EntryV4()
+  ⟨version: schema.wireVersion(wire) ∥ logical: ingest(logical) ∥ roundTrip: law(logical) ∥ oldRead: schema.parse(old, wire) ∥ direct: schema.parse(next, wire) ∥ reordered: schema.parse(Reordered(), wire) ∥ migrated: restore(wire) ∥ same: schema.compare(old, old) ∥ bumped: schema.compare(old, UnchangedV4()) ∥ changed: schema.compare(old, next) ∥ colliding: schema.compare(old, Reordered())⟩

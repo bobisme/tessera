@@ -1,0 +1,3 @@
+use self.order_service (Order, serve)
+
+main(orders) : Seq Order → Seq String ← serve(orders, true)

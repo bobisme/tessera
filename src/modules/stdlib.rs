@@ -49,6 +49,7 @@ pub fn source(path: &Path) -> Option<&'static str> {
         "origin.tes" => Some(include_str!("../../stdlib/1/origin.tes")),
         "random.tes" => Some(include_str!("../../stdlib/1/random.tes")),
         "refine.tes" => Some(include_str!("../../stdlib/1/refine.tes")),
+        "schema.tes" => Some(include_str!("../../stdlib/1/schema.tes")),
         "seq.tes" => Some(include_str!("../../stdlib/1/seq.tes")),
         "segmented.tes" => Some(include_str!("../../stdlib/1/segmented.tes")),
         "sim.tes" => Some(include_str!("../../stdlib/1/sim.tes")),
@@ -79,6 +80,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
         ),
         Some("bytes.tes") => crate::composite::scalars::ByteOp::named(name).is_some(),
         Some("json.tes") => crate::composite::scalars::JsonOp::named(name).is_some(),
+        Some("schema.tes") => crate::composite::scalars::SchemaOp::named(name).is_some(),
         Some("random.tes") => crate::composite::scalars::RandomOp::named(name).is_some(),
         Some("seq.tes") => name == "concatSeq",
         Some("segmented.tes") => {

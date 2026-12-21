@@ -1,7 +1,8 @@
 //! Emit lexical Rust blocks for ordered callbacks and Result propagation.
 use super::super::native::Sites;
 use super::{
-    Block, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, Sum, native_effects, streams,
+    Block, Interpolation, Kind, Plan, Repeat, Repetition, ScalarOp, Sum, native_effects, origins,
+    streams,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -70,6 +71,30 @@ impl Plan {
                 }}").unwrap();
             }
             ScalarOp::Repeat(repeat) => self.rust_repeat(i, repeat, code, functions, sites, boundary),
+            ScalarOp::Origin(op) => match op {
+                origins::Op::Scope { body, .. } => {
+                    code.push_str("{\n");
+                    self.rust_steps(body.steps.clone(), code, functions, sites, boundary);
+                    write!(code, "v{}.clone()\n}}", body.result).unwrap();
+                }
+                origins::Op::Mint(..) => write!(code, "origin_runtime::mint(&v{src})").unwrap(),
+                origins::Op::Payload(_) => write!(code, "origin_runtime::payload(&v{src}).clone()").unwrap(),
+                origins::Op::Derive(_, parent) => write!(code, "origin_runtime::derive(&v{src}, &v{parent})").unwrap(),
+                origins::Op::Select(other) | origins::Op::ZipAligned(other) => {
+                    let helper = if matches!(op, origins::Op::Select(_)) { "select" } else { "zip" };
+                    let site = sites.site(op.name(), step.origin.clone(), step.call.clone());
+                    write!(code, "origin_runtime::{helper}(&v{src}, &v{other}).map_err(|e| {site}.fail(FailureClass::Precondition, e))?").unwrap();
+                }
+                origins::Op::Join(kind, right) => {
+                    let left_join = matches!(kind, origins::JoinKind::Left);
+                    let optimize = self.data.enabled
+                        && self.optimization_refusal(None, Default::default(), false).is_none();
+                    let domain = optimize.then(|| origins::dense_domain(&self.slots[*right])).flatten();
+                    let site = sites.site(op.name(), step.origin.clone(), step.call.clone());
+                    write!(code, "origin_runtime::join(&v{src}, &v{right}, {left_join}, {optimize}, {domain:?}).map_err(|e| {site}.fail(FailureClass::ResourceLimit, e))?").unwrap();
+                }
+                origins::Op::Pair(_) => unreachable!("interpreter-only origin operation"),
+            },
             ScalarOp::Transition { stop } => {
                 write!(code, "Scalar::Transition {{ stop: {stop}, state: v{src}.clone().into() }}").unwrap();
             }
@@ -99,10 +124,19 @@ impl Plan {
         let step = &self.steps[i];
         let src = step.src;
         let site = sites.site(step.op.name(), step.origin.clone(), step.call.clone());
-        let scan = repeat.kind == Repetition::Scan;
+        let scan = matches!(repeat.kind, Repetition::Scan | Repetition::SegmentScan);
+        let segmented = repeat.kind.segmented();
         let while_loop = repeat.kind == Repetition::FoldWhile;
         code.push_str("{\n");
-        if repeat.kind == Repetition::Iterate {
+        if let Some(offsets) = repeat.offsets {
+            writeln!(code, "let items = value_ops::linear_items(&v{src});\nlet offsets = value_ops::linear_items(&v{offsets});\nif !value_ops::valid_segment_offsets(offsets, items.len()) {{ return Err({site}.fail(FailureClass::Precondition, \"expected valid segment offsets\")); }}").unwrap();
+            let capacity = if scan {
+                "items.len()"
+            } else {
+                "offsets.len() - 1"
+            };
+            writeln!(code, "let mut prefixes = Vec::with_capacity({capacity});\nlet mut start = 0;\nfor end in offsets[1..].iter().map(|value| value_ops::segment_offset(value).unwrap()) {{").unwrap();
+        } else if repeat.kind == Repetition::Iterate {
             writeln!(code, "let Scalar::Int(count) = v{src} else {{ unreachable!() }};\nlet count = u64::try_from(count).map_err(|_| {site}.fail(FailureClass::Precondition, \"iterate count must be nonnegative\"))?;").unwrap();
         } else {
             writeln!(code, "let Scalar::Int(count) = v{src}.length() else {{ unreachable!() }}; let count = count as u64;").unwrap();
@@ -110,15 +144,23 @@ impl Plan {
         if let Some(seed) = repeat.seed {
             writeln!(code, "let mut state = v{seed}.clone();").unwrap();
         }
-        if scan {
+        if scan && !segmented {
             code.push_str("let mut prefixes = Vec::new();\n");
         }
-        code.push_str("for index in 0..count {\n");
+        if segmented {
+            code.push_str("for item in &items[start..end] {\n");
+        } else {
+            code.push_str("for index in 0..count {\n");
+        }
         if let Some(state) = repeat.state {
             writeln!(code, "let v{state} = state;").unwrap();
         }
         if let Some(item) = repeat.item {
-            writeln!(code, "let v{item} = value_ops::major_item(&v{src}, index as usize).expect(\"in-bounds loop item\");").unwrap();
+            if segmented {
+                writeln!(code, "let v{item} = item.clone();").unwrap();
+            } else {
+                writeln!(code, "let v{item} = value_ops::major_item(&v{src}, index as usize).expect(\"in-bounds loop item\");").unwrap();
+            }
         }
         self.rust_steps(repeat.body.steps.clone(), code, functions, sites, boundary);
         let result = repeat.body.result;
@@ -144,12 +186,21 @@ impl Plan {
         if while_loop {
             code.push_str("if *stop { break; }\n");
         }
+        code.push_str("}\n");
+        if segmented {
+            if !scan {
+                code.push_str("prefixes.push(state);\n");
+            }
+            code.push_str("start = end;\n}\n");
+        }
         let output = match repeat.kind {
-            Repetition::Scan => "Scalar::Seq(prefixes.into())",
+            Repetition::Scan | Repetition::SegmentScan | Repetition::SegmentReduce => {
+                "Scalar::Seq(prefixes.into())"
+            }
             Repetition::For => "Scalar::Unit",
             _ => "state",
         };
-        write!(code, "}}\n{output}\n}}").unwrap();
+        write!(code, "{output}\n}}").unwrap();
     }
 
     pub(super) fn rust_match(

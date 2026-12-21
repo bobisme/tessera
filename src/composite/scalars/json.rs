@@ -3,7 +3,9 @@ use super::Kind;
 
 mod buffer;
 mod decode;
-mod quote;
+#[allow(dead_code, unused_macros)]
+pub(super) mod native_input;
+pub(super) mod quote;
 include!("json/lexical.rs");
 include!("json/runtime.rs");
 

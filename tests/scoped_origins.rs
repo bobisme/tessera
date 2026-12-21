@@ -85,6 +85,8 @@ fn joined_rows_get_a_new_origin_and_preserve_duplicate_match_order() {
 
 #[test]
 fn static_rejections_identify_foreign_origins_and_forgeries() {
+    let directory = tempfile::tempdir().unwrap();
+    let binary = directory.path().join("app");
     for (file, expected) in [
         (
             "foreign_mask.tes",
@@ -113,13 +115,15 @@ fn static_rejections_identify_foreign_origins_and_forgeries() {
         ),
         ("forged_tenant.tes", &["expected scoped Tenant, got String"]),
     ] {
-        for subcommand in ["type", "run"] {
-            let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
-                .current_dir(FIXTURES)
-                .args([subcommand, file])
-                .output()
-                .unwrap();
+        for subcommand in ["type", "run", "build"] {
+            let mut cli = Command::new(env!("CARGO_BIN_EXE_tessera"));
+            cli.current_dir(FIXTURES).args([subcommand, file]);
+            if subcommand == "build" {
+                cli.arg("-o").arg(&binary);
+            }
+            let output = cli.output().unwrap();
             assert!(!output.status.success(), "{file}: {subcommand}");
+            assert!(!binary.exists());
             let error = String::from_utf8(output.stderr).unwrap();
             assert!(
                 expected.iter().all(|reason| error.contains(reason)),
