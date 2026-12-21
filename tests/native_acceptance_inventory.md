@@ -79,6 +79,11 @@ overflow and a later division failure. Only the committed line may appear.
 Refusing an unsupported result layout blocks that case even if the other
 three contexts agree.
 
+The task rows use `--native-tasks` for packaged builds. They pin the
+ordered result, cancellation outcome and the first failing child's task
+path. The CI workflow runs these alongside other supported rows and archives
+`packaged-subset.json`. A release decision still requires the full inventory.
+
 Each case records the commands, exit status, and captured streams (with
 checkout and scratch paths replaced by `<repo>` and `<stage>`).
 Comparisons distinguish exit status, published output and committed effects,

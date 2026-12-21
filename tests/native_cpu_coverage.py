@@ -42,6 +42,9 @@ def inventory():
         if "native_effects" in row and (row["native_effects"] is not True
                                         or row.get("run_args") != ["--stdout"]):
             raise ValueError(f"expected an explicit stdout-only provider row in {name}")
+        if "native_tasks" in row and (row["native_tasks"] is not True
+                                      or row.get("native_effects") or row.get("run_args")):
+            raise ValueError(f"expected an effect-free task row in {name}")
         if "probe" not in row and "control" not in row and row.get("parity") != "excluded":
             if "input" not in row or "expected" not in row:
                 raise ValueError(f"no executable expectation in {name}")
@@ -138,6 +141,8 @@ def expectation_differences(row, result):
             kinds.append("failure-class")
         if failure.get("operation") != row["operation"]:
             kinds.append("failure-operation")
+        if "message" in row and failure.get("message") != row["message"]:
+            kinds.append("diagnostic-message")
         if "logical_index" in row:
             indices = INDEX.findall(failure.get("message", ""))
             if indices != [str(row["logical_index"])]:
@@ -181,9 +186,11 @@ def build_backend(tessera, row, source, backend, destination, package):
         return {"kind": "unavailable", "reason": "runtime staging failed"}
     entry = ["--only", row["only"]] if "only" in row else []
     provider = backend in PACKAGED and row.get("native_effects", False)
+    tasks = backend in PACKAGED and row.get("native_tasks", False)
     result = run([tessera, "build", source, "--backend", backend,
                   *entry, *(package if backend in PACKAGED else []),
                   *(["--native-effects"] if provider else []),
+                  *(["--native-tasks"] if tasks else []),
                   "--dependency-inventory", "--json", "-o", destination], timeout=600)
     published = os.path.lexists(destination)
     cell = {"build": result, "published": published}
@@ -217,9 +224,13 @@ def build_backend(tessera, row, source, backend, destination, package):
                   and artifact_inventory.get("artifact") == str(destination))
     if identified and backend in PACKAGED:
         launcher = "native-provider-v1" if provider else "native-launcher-v1"
+        if tasks:
+            launcher = "native-task-launcher-v1"
         identified = (artifact_inventory.get("backend") == backend
                       and artifact_inventory.get("launcher") == launcher
-                      and artifact_inventory.get("runtime_components") == ["cpu-core-v1"])
+                      and artifact_inventory.get("runtime_components")
+                      == (["cpu-core-v1", "native-task-launcher-v1"] if tasks
+                          else ["cpu-core-v1"]))
         if provider:
             identified = (identified and artifact_inventory.get("host_effects") == ["io.stdout"]
                           and artifact_inventory.get("external_services") == []
