@@ -1,8 +1,10 @@
 use super::*;
+use crate::journal::Command;
 use rusqlite::ErrorCode;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Command as Process, Stdio};
 
+#[path = "tests/upgrades.rs"]
 mod upgrades;
 
 const IDENTITY: Identity<'_> = Identity {
@@ -83,11 +85,14 @@ fn startup_refuses_history_gaps_even_when_foreign_keys_hold() {
 
 #[test]
 fn classified_transition_is_rejected_before_state_or_intents_are_written() {
-    use crate::observe::Classification;
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("orders.db");
-    let mut journal = Journal::create(&path, IDENTITY).unwrap();
+    classified_transition(Journal::create(&path, IDENTITY).unwrap());
+}
+
+fn classified_transition(mut journal: impl WorkflowJournal) {
+    use crate::observe::Classification;
+
     for classification in [
         Classification::Secret,
         Classification::Sensitive,
@@ -113,7 +118,12 @@ fn classified_transition_is_rejected_before_state_or_intents_are_written() {
 fn persists_state_events_and_ordered_intents() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("orders.db");
-    let mut journal = Journal::create(&path, IDENTITY).unwrap();
+    workflow_history(Journal::create(&path, IDENTITY).unwrap(), || {
+        Journal::open(&path, IDENTITY).unwrap()
+    });
+}
+
+fn workflow_history<J: WorkflowJournal>(mut journal: J, reopen: impl FnOnce() -> J) {
     assert_eq!(journal.state("order-1").unwrap(), None);
     assert_eq!(
         journal.commit(INITIAL).unwrap(),
@@ -135,7 +145,7 @@ fn persists_state_events_and_ordered_intents() {
     );
     drop(journal);
 
-    let mut journal = Journal::open(&path, IDENTITY).unwrap();
+    let mut journal = reopen();
     assert_eq!(
         journal
             .consumed_revision(INITIAL.workflow_id, INITIAL.event_id, INITIAL.event)
@@ -217,7 +227,12 @@ fn persists_state_events_and_ordered_intents() {
 fn rolls_back_state_event_and_earlier_intent_on_late_conflict() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("orders.db");
-    let mut journal = Journal::create(&path, IDENTITY).unwrap();
+    late_conflict(Journal::create(&path, IDENTITY).unwrap(), || {
+        Journal::open(&path, IDENTITY).unwrap()
+    });
+}
+
+fn late_conflict<J: WorkflowJournal>(mut journal: J, reopen: impl FnOnce() -> J) {
     journal.commit(INITIAL).unwrap();
     let before = journal.recover().unwrap();
     let commands = [NEXT.commands[0], INITIAL.commands[0]];
@@ -230,12 +245,37 @@ fn rolls_back_state_event_and_earlier_intent_on_late_conflict() {
     ));
     assert_eq!(journal.recover().unwrap(), before);
     drop(journal);
-    let mut journal = Journal::open(&path, IDENTITY).unwrap();
+    let mut journal = reopen();
     assert_eq!(journal.recover().unwrap(), before);
     assert_eq!(
         journal.commit(NEXT).unwrap(),
         Commit::Applied { revision: 2 }
     );
+}
+
+#[cfg(all(unix, feature = "durable-postgres"))]
+#[path = "../../tests/support/postgres.rs"]
+mod postgres;
+
+#[cfg(all(unix, feature = "durable-postgres"))]
+#[test]
+#[ignore = "requires private PostgreSQL server binaries; see the guide"]
+fn postgres_workflow_parity() {
+    use crate::journal::PostgresJournal;
+    let cluster = postgres::Cluster::start();
+    let conninfo = cluster.conninfo();
+    workflow_history(
+        PostgresJournal::create(&conninfo, "history", IDENTITY).unwrap(),
+        || {
+            cluster.restart_immediate();
+            PostgresJournal::open(&conninfo, "history", IDENTITY).unwrap()
+        },
+    );
+    late_conflict(
+        PostgresJournal::create(&conninfo, "conflicts", IDENTITY).unwrap(),
+        || PostgresJournal::open(&conninfo, "conflicts", IDENTITY).unwrap(),
+    );
+    classified_transition(PostgresJournal::create(&conninfo, "classified", IDENTITY).unwrap());
 }
 
 #[test]
@@ -483,7 +523,11 @@ fn process_kill_recovers_hot_journal_or_committed_intent() {
         let original_size = std::fs::metadata(&path).unwrap().len();
 
         let mut child = Process::new(std::env::current_exe().unwrap())
-            .args(["--exact", "journal::tests::crash_child", "--nocapture"])
+            .args([
+                "--exact",
+                concat!(module_path!(), "::crash_child").trim_start_matches("tessera::"),
+                "--nocapture",
+            ])
             .env("TESSERA_TEST_JOURNAL_PATH", &path)
             .env(
                 "TESSERA_TEST_JOURNAL_COMMIT",

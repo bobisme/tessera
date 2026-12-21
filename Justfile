@@ -1,6 +1,29 @@
 install:
   cargo install --locked --path .
 
+distributed-release:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  [[ $(uname -s) == Linux ]] || { echo 'requires Linux' >&2; exit 1; }
+  export TESSERA_PG_BIN="${TESSERA_PG_BIN:-/usr/bin}"
+  export TESSERA_TEST_POSTGRES_BIN="$TESSERA_PG_BIN"
+  export TESSERA_PSQL="${TESSERA_PSQL:-/usr/bin/psql}"
+  for tool in postgres initdb pg_ctl pg_basebackup; do
+    [[ -x "$TESSERA_PG_BIN/$tool" ]] || { echo "missing $TESSERA_PG_BIN/$tool" >&2; exit 1; }
+  done
+  [[ -x "$TESSERA_PSQL" ]] || { echo "missing $TESSERA_PSQL" >&2; exit 1; }
+  unset PGHOSTADDR PGSERVICE PGOPTIONS PGDATABASE PGHOST PGPORT PGUSER
+  mkdir -p target/tmp
+  export TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+  test_pg() {
+    cargo test --locked --offline --features durable-sqlite,durable-postgres -j2 "$@" \
+      -- --include-ignored --test-threads=1
+  }
+  test_pg --lib postgres_workflow_parity
+  test_pg --bin tessera generated_worker_uses_both_journals
+  test_pg --test postgres_journal --test downstream_fencing --test pg_replica \
+    --test postgres_replication
+
 clean-cpu-release:
   #!/usr/bin/env bash
   set -euo pipefail

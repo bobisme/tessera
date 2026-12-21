@@ -27,6 +27,7 @@ pub(crate) fn compile(
         ("durable_native_frame", "durable_frames"),
         ("sqlite_journal", "sqlite_journal"),
         ("workflow_events", "workflow_events"),
+        ("postgres_journal", "durable-postgres"),
     ]
     .into_iter()
     .filter_map(|(component, feature)| components.contains(component).then_some(feature))
@@ -66,6 +67,15 @@ pub(crate) fn compile(
         .join(format!("report{}", std::env::consts::EXE_SUFFIX));
     Ok(Some((bin, result)))
 }
+
+#[cfg(all(
+    test,
+    target_os = "linux",
+    feature = "durable-postgres",
+    feature = "durable-sqlite"
+))]
+#[path = "native_cargo/shared_worker.rs"]
+mod shared_worker;
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
 #[test]

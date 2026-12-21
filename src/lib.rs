@@ -22,7 +22,7 @@ mod execution_limits;
 pub use execution_limits::ExecutionLimits;
 pub mod indexed;
 mod inference;
-#[cfg(feature = "durable-sqlite")]
+#[cfg(any(feature = "durable-sqlite", feature = "durable-postgres"))]
 pub mod journal;
 pub mod memory;
 pub use inference::spec::{

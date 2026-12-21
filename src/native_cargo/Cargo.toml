@@ -16,8 +16,10 @@ network = ["dep:serde", "dep:ureq-proto", "dep:url"]
 sha256 = ["dep:sha2"]
 seeded_random = ["dep:blake3", "dep:serde", "dep:serde_json"]
 durable_frames = ["dep:blake3", "dep:serde", "dep:serde_json"]
-sqlite_journal = ["dep:rusqlite", "dep:blake3"]
+sqlite_journal = ["durable-sqlite"]
+durable-sqlite = ["dep:rusqlite", "dep:blake3"]
 workflow_events = ["sqlite_journal", "dep:serde", "dep:serde_json"]
+durable-postgres = []
 
 [dependencies]
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"], optional = true }

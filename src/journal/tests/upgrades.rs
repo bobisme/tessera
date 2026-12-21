@@ -150,7 +150,7 @@ fn compaction_preserves_pending_commands_and_exact_deduplication() {
     ));
     assert_eq!(journal.recover().unwrap(), before);
     assert_eq!(
-        crate::journal::upgrade::format(&journal.connection).unwrap(),
+        upgrade::format(&journal.connection).unwrap(),
         FORMAT_VERSION
     );
     journal.compact(&[CHECKPOINT], check_settled).unwrap();
@@ -258,7 +258,7 @@ fn process_kill_recovers_migration_and_checkpoint_boundaries() {
             let mut child = Process::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "journal::tests::upgrades::upgrade_child",
+                    concat!(module_path!(), "::upgrade_child").trim_start_matches("tessera::"),
                     "--nocapture",
                 ])
                 .env("TESSERA_UPGRADE_PATH", &path)
@@ -309,7 +309,7 @@ fn process_kill_recovers_migration_and_checkpoint_boundaries() {
                 } else {
                     assert_eq!(after, before);
                     assert_eq!(
-                        crate::journal::upgrade::format(&journal.connection).unwrap(),
+                        upgrade::format(&journal.connection).unwrap(),
                         FORMAT_VERSION
                     );
                     assert!(matches!(

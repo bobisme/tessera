@@ -958,13 +958,14 @@ loss, isolated transition replay, and refusal of denied or incomplete reads.
 | CPU ordered scalar interpreter, embedded `FlowPolicy` | Tracks untrusted arguments, provider results, aggregate and control dependencies. Refuses untrusted authority and disclosure of protected file/stdin read outcomes. Tasks, streams and scoped file operations are refused in this mode. |
 | Protected provider release | Embedding host requests a release; operator, package and delegation grants and an accepting audit sink are required before dispatch. The release does not endorse integrity or enable run observation. |
 | SQLite journal (`durable-sqlite`) | `commit_classified` admits only host-labeled public transitions. Generated timer frames separately reject `Secret` values during compilation. |
+| PostgreSQL journal (`durable-postgres`) | `commit_classified` and transaction staging apply the same public-only rule; extension SQL is trusted host code. |
 | Standalone native CPU, CUDA | No binding policy support; existing typed `Secret` plans are refused by native scalar lowering. |
 
 Run `cargo test --locked --offline -j2 --test information_flow --test secret_data`
 for the CPU fixtures. See the [guide](../../GUIDE.md#restrict-information-flow-in-an-embedded-application)
 for policy setup and enforcement limits.
 
-## Embedded SQLite journal
+## Transactional workflow journal
 
 Upgrade tests interrupt migrations and checkpoint commits and verify
 rollback on validation errors. Run `cargo test --locked --offline --features
@@ -974,14 +975,17 @@ pending deadlines and corrupt state rejection.
 | Entry point | Support |
 |---|---|
 | Rust CPU host, `--features durable-sqlite` | Single writer, local bundled SQLite; atomic state, event and ordered intent commit. `workflow_events::Store` adds application checkpoints, absolute timers, named signals, cancellation, and deduplicated receipts. Tested on Linux. |
-| Default CPU build | SQLite feature disabled; no SQLite build or linkage. |
+| Rust CPU host, `--features durable-postgres` | Shared journal on a synced PostgreSQL 17+ primary via system libpq; serialized writes per schema, snapshot reads, and atomic workflow and host extension writes. Tested on Linux with PostgreSQL 18.7. Higher-level workflow APIs, compaction, and migration use SQLite. |
+| PostgreSQL lease API | Server-time acquisition, renewal and fenced completion per workflow. Replacement increments the epoch. External effects require provider fencing or reconciliation. |
+| Default CPU build | Neither storage feature is enabled; no SQLite or libpq linkage. |
 | Standalone CPU `--profile durable` | Links bundled SQLite on demand, independently of the compiler's `durable-sqlite` feature. The native worker uses an exclusive journal and validates the compiled identities before resuming. |
 | Generated standalone CPU fulfillment driver | Can link the bundled SQLite event store with `CpuArtifact::include_workflow_events`. Application frame codecs and provider recovery belong to the driver. The native named-relative-timer driver is separate. |
 | [Isolated fulfillment gate](../../GUIDE.md#verify-fulfillment-across-crashes-and-upgrades) | Two generated worker versions, real SQLite journals and an independent test provider. Exercises process termination, payment reconciliation, duplicate carrier messages, operator evidence and explicit payment-stage upgrade. Production timer builds omit the test controls. |
 | Tessera interpreter and ordinary CPU application | `std.workflow` supplies pure wait descriptors and deadline comparison. Application code does not access SQLite through these helpers. |
-| CUDA | SQLite workflow execution unsupported. |
+| CUDA | No durable workflow journal integration. |
+| Rust CPU host, `PostgresJournal::{create_replicated, open_replicated}` | Opt-in `remote_apply` with one named synchronous streaming physical standby. Successful workflow acknowledgments survive loss of the primary when the operator stops/fences it and promotes that standby. Protected operations refuse reduced protection, including promotion without a replacement standby. Tested on Linux with PostgreSQL 18.7. |
 
-Run `cargo test --locked --offline --lib --features durable-sqlite -j2 journal::tests`
+Run `cargo test --locked --offline --lib --features durable-sqlite -j2 journal::sqlite::tests`
 with the [guide's build environment](../../GUIDE.md#store-workflow-transitions-in-sqlite).
 The Rust fixtures cover restart after a process kill, duplicate inputs,
 writer exclusion, corruption, incompatible versions, and SQLite disk-full
@@ -992,6 +996,7 @@ races, corrupted checkpoints, and acknowledged input recovery after process kill
 `cargo test --locked --offline --features durable-sqlite -j2 --bin tessera
 standalone_workflow_events` compiles and reopens the same event store from a
 standalone binary. See [the workflow API guide](../../GUIDE.md#save-fulfillment-waits-signals-and-cancellation).
+
 
 ## Workflow activities
 
@@ -1007,6 +1012,24 @@ the SQLite and Tessera policy fixtures. The provider ledger fixture uses
 a separate database and covers lost replies, same-key deduplication, blocked
 blind retry, exhausted backoff, and a failed compensation resolved by an
 operator.
+
+## Distributed recovery
+
+Run `just distributed-release` with the [private PostgreSQL fixtures](../../GUIDE.md#share-a-workflow-journal-in-postgresql)
+for paired workflow transitions, rejection and rollback, concurrent stale and
+duplicate submissions, schema and snapshot isolation, immediate server restart,
+and write/transaction bounds. Lease fixtures exercise contested acquisition,
+worker process replacement, expiry during completion, database write guards,
+and a committed renewal whose reply is lost to a partition. The provider
+fixture installs the replacement epoch before dispatch and recovers a prior
+receipt across epochs. Host integrations must require downstream fencing or
+reconcile external effects. The replicated fixture also covers acknowledged
+workflow signals and deduplication on a promoted standby, rejection of weaker
+settings or a disconnected standby, and ambiguous commits after cancellation of
+the synchronous wait. Replicated handles require durable storage on both
+servers; the API checks primary settings and standby progress, while standby
+configuration, promotion and fencing are operator responsibilities. Worker
+leases, external dispatch and loss of both servers remain outside the guarantee.
 
 ## Checked repair candidates
 

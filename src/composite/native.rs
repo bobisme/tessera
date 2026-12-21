@@ -89,12 +89,14 @@ impl CpuArtifact {
                 &[
                     "\nmod observe {\n",
                     include_str!("../observe/policy.rs"),
-                    "\n}\nmod journal {\n",
-                    &include_str!("../journal.rs").replace(
-                        "include!(\"journal/upgrade.rs\");",
+                    "\n}\n#[allow(unexpected_cfgs)]\nmod journal {\n",
+                    include_str!("../journal/common.rs"),
+                    "\nmod sqlite {\n",
+                    &include_str!("../journal/sqlite.rs").replace(
+                        "include!(\"upgrade.rs\");",
                         include_str!("../journal/upgrade.rs"),
                     ),
-                    "\n}\n",
+                    "\n}\npub use sqlite::{Checkpoint, ConsumedEvent, Journal, RecoveryView, RetiredIntent};\n}\n",
                 ],
             );
         }

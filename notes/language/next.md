@@ -297,7 +297,8 @@ uses that journal to resume named relative timers. External activities
 require a separate recovery policy for each provider.
 The [provider activity protocol](../../GUIDE.md#recover-provider-activities)
 adds durable attempts, outcomes and recovery to CPU provider hosts;
-deployment of a complete fulfillment service is tracked separately.
+the [fulfillment gate](../../GUIDE.md#verify-fulfillment-across-crashes-and-upgrades)
+exercises a generated worker against an independent test provider.
 
 ```tessera
 fulfill(order) ←
@@ -366,7 +367,9 @@ and provider boundary, and restart the binary without developer tools.
 Verify against independent provider records, including unknown outcomes,
 duplicate signals, failed refunds, disk exhaustion and interrupted upgrades.
 
-Later, test shared PostgreSQL storage, distributed leases and fencing, then
-replication and failover. Each deployment must state its isolation,
+The optional [PostgreSQL journal](../../GUIDE.md#share-a-workflow-journal-in-postgresql)
+supports shared storage on a synced primary. `just distributed-release`
+exercises renewable leases, fenced writes and opt-in synchronous replay on
+a named standby. Each deployment must state its isolation,
 consistency and loss bounds. Require compatible providers before moving
 unchanged application code to a stronger deployment.

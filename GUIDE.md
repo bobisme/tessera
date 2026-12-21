@@ -4822,7 +4822,7 @@ Run the [Rust fixtures](src/journal/tests.rs) from the checkout:
 ```sh
 mkdir -p target/tmp
 export TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
-cargo test --locked --offline --lib --features durable-sqlite -j2 journal::tests
+cargo test --locked --offline --lib --features durable-sqlite -j2 journal::sqlite::tests
 cargo test --locked --offline --bin tessera --features durable-sqlite -j2 native_cargo::upgrade_tests
 ```
 
@@ -4833,6 +4833,172 @@ SQLite `SQLITE_FULL` through a database page limit.
 The upgrade fixtures exercise process kills on both sides of the migration
 and checkpoint commits, rollback on failed validation, refusal of incompatible
 changes, and resumption of an actual generated timer after migration.
+
+### Share a workflow journal in PostgreSQL
+
+Enable `durable-postgres` for a Rust CPU host. It links the system `libpq`
+(including its link-time library) without adding a Cargo dependency.
+`durable-sqlite` is independent. Both providers implement
+[`WorkflowJournal`](src/journal/common.rs) for head reads, input deduplication,
+recovery, and classified or public transition commits.
+
+1. Provision a dedicated schema with `PostgresJournal::create(conninfo, schema,
+   identity)`, then use `PostgresJournal::open(conninfo, schema, identity)` from
+   each worker. Use libpq connection info and a writable PostgreSQL 17+ primary
+   with UTF-8 encoding, `fsync=on`, and `full_page_writes=on`. Schema names
+   begin with a lowercase ASCII letter and contain only lowercase ASCII
+   letters, digits and underscores (up to 63 bytes; system names are reserved).
+   Creation needs permission to create a schema. Restrict independent writes
+   to the journal's tables.
+2. Import `WorkflowJournal` for `state`, `consumed_revision`, `recover`,
+   `commit`, and `commit_classified`. Writers in a schema serialize on the
+   identity row and use `READ COMMITTED`. Each transition consumes the event,
+   checks the head, and writes its state and ordered intents atomically.
+   Same-event retries return the original revision; another event against a
+   changed head returns the current revision as stale. Reads, including both
+   parts of recovery, use read-only `REPEATABLE READ` snapshots.
+3. Acknowledge only after a successful commit or a confirmed prior
+   consumption. After a storage error, reopen. If the commit response was
+   lost, look up the original event and bytes before deciding whether to
+   retry. Startup checks for logged journal tables, format and identities,
+   and contiguous event revisions and command ordinals.
+
+Use `PostgresJournal::write_transaction` to stage workflow transitions
+alongside trusted host writes to logged extension tables. The callback
+receives a `PostgresTransaction`, which exposes `stage(transition,
+classification)` and `query(sql, &[SqlParam::…])`. A staged result is
+provisional until commit. A callback error, failed stage, or failed statement
+rolls the entire transaction back. `read_transaction` provides a consistent
+read-only snapshot for host queries. Bind values as parameters; keep
+transaction control, session changes, direct writes to journal tables, and
+external effects out of these callbacks.
+
+PostgreSQL limits one transition to 128 commands, 512 UTF-8 bytes per
+identity/ID, and 4 MiB total event, state and command payload bytes. The
+connection sets a 2-second lock timeout, a 5-second statement timeout, a
+5-second idle-in-transaction timeout and a 15-second server transaction timeout.
+These are server-side limits; they do not bound client code or network stalls.
+Recovery reads the retained history into memory; there is no size cap,
+compaction, or paging. `create` and `open` set `synchronous_commit=on` and
+guarantee restart on the same synced primary and storage. The generated
+durable CPU profile continues to use SQLite.
+
+#### Lease a workflow and fence completions
+
+Workers that can replace each other should use the PostgreSQL-specific lease
+API:
+
+1. Call `acquire_lease(workflow_id, worker_id, ttl)` before dispatch,
+   using a worker ID for this process incarnation. It returns a committed
+   `PostgresLease`, or `None` if there is already a live holder, even for the
+   same worker ID. It also works before the first workflow event. The first
+   grant has epoch 1; replacing an expired grant increments it. New journals
+   already have the lease table and guards. First acquisition on a pre-lease
+   journal installs them atomically and requires table-owner permissions.
+   Move any legacy host extension named `workflow_lease` before opting in.
+2. Call `renew_lease(&lease, ttl)` ahead of expiration. This keeps the epoch and
+   extends the deadline to at least the primary's current time plus the TTL.
+   The allowed TTL is 1 millisecond to 24 hours, rounded down to milliseconds.
+   The primary's wall clock decides expiry after taking the journal writer
+   lock. There is no early release. An expired or replaced grant yields
+   `Error::LeaseLost`. Stop treating a lease as authority if renewal fails or
+   its outcome is unknown. Reopen after a storage error; a successful renewal
+   of the same grant reestablishes current authority. If acquisition's commit
+   was ambiguous and returned no grant, wait for expiry before acquiring.
+3. To record completion, call `write_fenced_transaction(&lease, |tx| …)`. Use
+   `tx.stage(transition, classification)` for that workflow and `tx.query` for
+   any host-owned receipt or status writes. The transaction verifies the grant
+   on entry and immediately before attempting commit, while holding the same
+   lock that serializes takeover. A stale grant cannot enter the callback; a
+   grant that expires during the callback rolls back the receipt, workflow
+   state, event and intents together. A successful check orders the commit
+   before takeover; it is not a promise that the caller receives the response
+   before the deadline. Once a workflow has acquired a lease, plain
+   `WorkflowJournal::commit` and `tx.stage` outside a fenced transaction
+   return `Error::LeaseRequired`, even after expiry. Database triggers guard
+   row writes to the workflow, consumed-event and intent tables, including
+   from older clients. Host extension tables are protected when their writes
+   go through the fenced callback. Keep independent writes, trigger/DDL
+   changes and privileged roles outside the journal's trust boundary.
+
+For external effects, **require downstream fencing or reconciliation**. The
+database cannot revoke a request already sent by an isolated worker. At a
+fencing-aware provider, separately install and acknowledge the new epoch
+before dispatching, then send the epoch and stable operation ID with each
+request. The provider must check the installed epoch atomically with the
+effect and deduplicate by operation ID across epochs. A request must not
+install its own fence. A stale request that wins the race before the provider
+installs the replacement epoch may already have taken effect. Recover that
+operation's receipt or outcome across workers. If the provider cannot fence,
+reconcile uncertain operations against provider state before retrying; if the
+outcome cannot be established and replay is unsafe, stop for resolution.
+Neither a lease nor a committed intent establishes exactly-once delivery.
+
+Lease epochs belong to one workflow in one journal schema on a single
+authoritative primary. Keep the primary's clock stable; forward and backward
+clock steps change expiry behavior. Replicated handles also persist grants
+on the named standby. After promotion, recheck authority before dispatch;
+the clock and worker connections can change. Do not
+reuse a downstream fence namespace after restoring or recreating a journal
+without reconciling provider authority.
+
+#### Require acknowledgment on a named PostgreSQL standby
+
+Use `PostgresJournal::create_replicated` and `PostgresJournal::open_replicated`
+with a `PostgresReplicationPolicy { standby_application_name: "orders_standby" }`
+for workers whose acknowledgments must survive loss of the primary. Set
+`synchronous_commit=remote_apply` for the journal sessions (for example,
+`options='-c synchronous_commit=remote_apply'` in libpq connection info).
+Configure a single physical standby with that replication `application_name`.
+Set `synchronous_standby_names` to `orders_standby` or to `FIRST 1 (orders_standby)`
+with the spelling and spacing shown. The journal requires a writable primary
+with `fsync` and `full_page_writes` enabled and exactly one matching sender
+reported as `streaming` and `sync`. The journal login must inherit
+`pg_read_all_stats` privileges so it can inspect all senders.
+
+The journal rechecks protection around transactions. Before returning success,
+it confirms that the named standby flushed and replayed a WAL position sampled
+after commit. This also covers successful deduplication reads. If confirmation
+fails after commit, the change may exist on the primary: do not acknowledge it.
+Reopen with the replication policy and resolve the original event ID and bytes.
+The policy is selected by the caller on each handle; keep it on acknowledgment
+paths rather than falling back to `open`.
+
+The operator must ensure that only the intended standby can use the declared
+name and that both servers use durable storage with `fsync` enabled. The API
+checks primary settings and sender progress; it cannot verify the standby's
+storage configuration. After fencing or stopping the old primary, promote
+that same standby to recover acknowledged workflow state, event IDs and intents.
+The ordinary journal API can inspect the promoted data. Protected acknowledgment
+stays unavailable there until a qualifying synchronous standby is configured
+and streaming. This is a single-primary-loss guarantee for logged journal and
+extension data. Promotion, fencing, worker leases, external dispatch, and
+simultaneous loss of both servers are outside it.
+
+Run `TESSERA_PG_BIN=/absolute/path/to/postgres/bin just distributed-release`
+on Linux with libpq, `pg_basebackup`, `psql` (set `TESSERA_PSQL` if outside
+`/usr/bin`) and the offline CPU build dependencies. The gate runs the same
+generated timer executable with both journals, restarts the server, tests
+worker replacement and lost renewal replies, and promotes a standby after
+a fenced checkout. This executable uses a test host to select the journal;
+the CLI durable profile uses SQLite.
+
+The single-primary fixtures provision private clusters under `TMPDIR` with a
+short private socket directory under `$HOME`. They disable TCP listening and
+use no existing PostgreSQL server. Unset `PGHOSTADDR` and `PGSERVICE` if set.
+Supply the directory containing
+`initdb`, `postgres`, and `pg_ctl`:
+
+```sh
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+export TESSERA_TEST_POSTGRES_BIN=/absolute/path/to/postgres/bin
+cargo test --locked --offline --lib --features durable-sqlite,durable-postgres -j2 postgres_workflow_parity -- --ignored
+cargo test --locked --offline --test postgres_journal --features durable-sqlite,durable-postgres -j2 -- --ignored
+cargo test --locked --offline --test downstream_fencing --features durable-sqlite -j2
+export TESSERA_PG_BIN="$TESSERA_TEST_POSTGRES_BIN"
+cargo test --locked --offline --test postgres_replication --features durable-postgres -j2 -- --ignored
+```
 
 ### Recover provider activities
 

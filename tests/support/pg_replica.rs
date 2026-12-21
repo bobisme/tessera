@@ -30,6 +30,13 @@ pub struct PgReplica {
 
 impl PgReplica {
     pub fn start() -> Result<Self, String> {
+        for key in ["PGHOSTADDR", "PGSERVICE"] {
+            if std::env::var_os(key).is_some() {
+                return Err(format!(
+                    "unset {key} before starting the private socket fixtures"
+                ));
+            }
+        }
         let pg_bin = PathBuf::from(std::env::var_os("TESSERA_PG_BIN").unwrap_or(PG_BIN.into()));
         let psql = PathBuf::from(std::env::var_os("TESSERA_PSQL").unwrap_or(PSQL.into()));
         // `sockaddr_un` has a small fixed length; the maw workspace path is too long.
@@ -40,12 +47,29 @@ impl PgReplica {
             .prefix(".tpg-")
             .tempdir_in(base)
             .map_err(|err| format!("create private PostgreSQL test directory: {err}"))?;
+        if !root.path().is_absolute()
+            || !root
+                .path()
+                .as_os_str()
+                .as_encoded_bytes()
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || b"/_-.".contains(b))
+        {
+            return Err(
+                "set TESSERA_PG_TMP to a short absolute path without spaces or quoting".into(),
+            );
+        }
         let primary_data = root.path().join("primary");
         run(
             command(&pg_bin.join("initdb"))
                 .arg("-D")
                 .arg(&primary_data)
-                .args(["--username=postgres", "--auth=trust", "--no-locale"]),
+                .args([
+                    "--username=postgres",
+                    "--auth=trust",
+                    "--no-locale",
+                    "--encoding=UTF8",
+                ]),
             root.path(),
             Duration::from_secs(45),
         )?;
@@ -107,6 +131,7 @@ impl PgReplica {
                     SELECT FROM pg_stat_replication
                     WHERE application_name = '{STANDBY_NAME}'
                       AND state = 'streaming' AND sync_state = 'sync'
+                      AND replay_lsn IS NOT NULL
                 )"
             ))
             .map(|value| value == "t")
