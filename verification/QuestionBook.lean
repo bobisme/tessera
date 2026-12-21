@@ -314,7 +314,24 @@ inductive RelatedPivot {α : Type} (edge : α → α → Prop) : α → α → P
   | swap (s : α → α) (inv : ∀ i, s (s i) = i)
       (preserves : ∀ i j, edge i j → edge (s i) (s j)) (i) :
       RelatedPivot edge i (s i)
+  | permute (s r : α → α) (left : ∀ i, r (s i) = i) (right : ∀ i, s (r i) = i)
+      (preserves : ∀ i j, edge i j ↔ edge (s i) (s j)) (i) :
+      RelatedPivot edge i (s i)
   | trans {i j k} : RelatedPivot edge i j → RelatedPivot edge j k → RelatedPivot edge i k
+
+-- Unioning the endpoints of a permutation step permits travel in
+-- either direction, including for rotations of order greater than two.
+theorem related_reverse {α : Type} {edge : α → α → Prop} {i j : α}
+    (rel : RelatedPivot edge i j) : RelatedPivot edge j i := by
+  induction rel with
+  | refl i => exact .refl i
+  | swap s inv preserves i =>
+    simpa only [inv] using RelatedPivot.swap s inv preserves (s i)
+  | permute s r left right preserves i =>
+    have back (a b : α) : edge a b ↔ edge (r a) (r b) := by
+      simpa only [right] using (preserves (r a) (r b)).symm
+    simpa only [left] using RelatedPivot.permute r s right left back (s i)
+  | trans _ _ l r => exact .trans r l
 
 theorem related_branch {α : Type} {edge : α → α → Prop} {i j : α}
     (rel : RelatedPivot edge i j) (v : Bool) (d : Nat)
@@ -330,6 +347,14 @@ theorem related_branch {α : Type} {edge : α → α → Prop} {i j : α}
     · intro x hx
       exact ⟨fun i j e => hx.1 _ _ (preserves i j e), hx.2⟩
     · exact fun i => ⟨s i,id,fun _ _ => rfl⟩
+  | permute s r _ right preserves a =>
+    apply simulate_bit tree (fun x i => x (s i))
+    · intro x y _ _ h
+      funext j
+      simpa only [right] using congrFun h (r j)
+    · intro x hx
+      exact ⟨fun i j e => hx.1 _ _ ((preserves i j).mp e), hx.2⟩
+    · exact fun i => ⟨s i,id,fun _ _ => rfl⟩
   | trans _ _ l r => exact r (l tree)
 
 theorem orbit_first {α : Type} [DecidableEq α] (edge : α → α → Prop)
@@ -342,6 +367,7 @@ theorem orbit_first {α : Type} [DecidableEq α] (edge : α → α → Prop)
   obtain ⟨j,hj,rel⟩ := covers i hi
   exact ⟨j,k,hj,hk,fun b => related_branch rel b k (branches b)⟩
 
+#print axioms related_reverse
 #print axioms orbit_first
 #print axioms representative_first
 #print axioms twin_branch

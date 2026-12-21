@@ -115,5 +115,40 @@ fn main() -> Result<(), String> {
             plan.depth()
         );
     }
+    println!("Symmetries around a ring:");
+    for k in [3, 64, 2048] {
+        let n = 2 * k + 2;
+        let rule = |from, to| Difference {
+            from,
+            to,
+            min: 0,
+            max: 1,
+        };
+        let mut rules: Vec<_> = (0..n).map(|i| rule(Input(0), Output(i))).collect();
+        for i in 0..k {
+            for (a, b) in [
+                (0, i + 1),
+                (i + 1, k + i + 1),
+                (i + 1, k + 1 + (i + 1) % k),
+                (k + i + 1, n - 1),
+            ] {
+                rules.push(rule(Output(a), Output(b)));
+            }
+        }
+        let p = BoundsPlan::compile(1, n, &rules)?;
+        let set = p
+            .weighted_repair(&[0], &[])?
+            .optima(&p, &[0], &[])?
+            .ok_or("no schedule")?;
+        let plan = book.internal(&set, 0, 5)?.ok_or("ring symmetry missed")?;
+        plan.verify(&set, 0)?;
+        assert_eq!(plan.depth(), 2 * k);
+        println!(
+            "{n} readings, {} groups, {} states, {} questions.",
+            plan.pivot_groups().len(),
+            plan.states(),
+            plan.depth()
+        );
+    }
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! Propose swaps of pendant trees, then check them on the actual graph.
 use super::Graph;
 use std::collections::{BTreeMap, VecDeque};
+mod cyclic;
 
 #[test]
 fn require_a_full_directed_swap() {
@@ -149,6 +150,9 @@ impl Graph {
                 cursor += 1;
             }
             swaps.accept(self, &pairs);
+        }
+        if peeled.contains(&false) {
+            swaps.cyclic(self, &peeled);
         }
         (0..n).map(|i| swaps.root(i)).collect()
     }

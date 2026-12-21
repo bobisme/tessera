@@ -596,6 +596,91 @@ fn five_bit_branching_bounds_match_explicit_decision_trees() {
 }
 
 #[test]
+fn unequal_rings_cannot_share_pivots() {
+    // Both rings have the same endpoints and identical degree profiles.
+    // A permutation fixing the endpoints must preserve each ring size.
+    let mut edges = vec![];
+    for (start, k) in [(1, 3), (7, 4)] {
+        for i in 0..k {
+            let a = start + i;
+            let b = a + k;
+            edges.extend([(0, a), (a, b), (a, start + k + (i + 1) % k), (b, 15)]);
+        }
+    }
+    let p = binary(16, &edges);
+    let set = p
+        .weighted_repair(&[0], &[])
+        .unwrap()
+        .optima(&p, &[0], &[])
+        .unwrap()
+        .unwrap();
+    let book = QuestionBook::default();
+    assert!(book.internal(&set, 0, 8).unwrap().is_none());
+    let plan = book.internal(&set, 0, 9).unwrap().unwrap();
+    plan.verify(&set, 0).unwrap();
+    assert_eq!(
+        plan.pivot_groups(),
+        [
+            vec![1, 2, 3],
+            vec![4, 5, 6],
+            vec![7, 8, 9, 10],
+            vec![11, 12, 13, 14]
+        ]
+    );
+    assert_eq!(plan.depth(), 14);
+}
+
+#[test]
+fn cycle_symmetry_collapses_ring_pivots() {
+    let book = QuestionBook::default();
+    for k in [3, 4, 5, 8, 63, 64] {
+        let n = 2 * k + 2;
+        let edges: Vec<_> = (0..k)
+            .flat_map(|i| {
+                [
+                    (0, i + 1),
+                    (i + 1, k + i + 1),
+                    (i + 1, k + 1 + (i + 1) % k),
+                    (k + i + 1, n - 1),
+                ]
+            })
+            .collect();
+        let p = binary(n, &edges);
+        let set = p
+            .weighted_repair(&[-2], &[])
+            .unwrap()
+            .optima(&p, &[-2], &[])
+            .unwrap()
+            .unwrap();
+        let plan = book
+            .internal(&set, 0, 5)
+            .unwrap()
+            .unwrap_or_else(|| panic!("width {k}"));
+        plan.verify(&set, 0).unwrap();
+        assert_eq!(
+            plan.pivot_groups(),
+            vec![(1..=k).collect::<Vec<_>>(), (k + 1..=2 * k).collect()]
+        );
+        assert_eq!((plan.states(), plan.depth()), (5, 2 * k));
+        assert!(book.internal(&set, 0, 4).unwrap().is_none());
+        if k <= 4 {
+            let rows: Vec<_> = (0..1usize << n)
+                .filter(|x| edges.iter().all(|&(i, j)| x >> i & 1 <= x >> j & 1))
+                .collect();
+            assert_eq!(depth(&rows, n, &mut BTreeMap::new()), plan.depth());
+            let mut paths = std::collections::BTreeSet::new();
+            for row in rows {
+                let mut answers = vec![];
+                while let Some((i, v)) = plan.next(&answers).unwrap() {
+                    answers.push(v[(row >> i) & 1]);
+                }
+                assert!(answers.len() <= plan.depth() && paths.insert(answers));
+            }
+        }
+    }
+}
+
+#[test]
 fn repeated_branches_are_not_twins() {
     let book = QuestionBook::default();
     for k in [2, 3, 8, 64] {

@@ -319,3 +319,46 @@ vertices into groups. This can miss symmetries inside cyclic subgraphs.
 Lean checks that any sequence of such swaps preserves both answer budgets
 and that one representative per covered group suffices (`related_branch`,
 `orbit_first`). Discovery and edge checks are implemented in Rust.
+
+### Symmetries inside a ring
+
+For `k ≥ 3`, take a minimum `s`, two groups `aᵢ` and `bᵢ` of size `k`,
+and a maximum `t`. Use the comparisons
+`s → aᵢ`, `aᵢ → bᵢ`, `aᵢ → bᵢ₊₁` and `bᵢ → t`, with indices modulo `k`.
+The middle comparisons form a ring if directions are ignored. The
+directed order remains acyclic.
+
+Every internal reading has distinct neighbors. Rotating the indices
+together preserves the order, so trying one `a` and one `b` suffices.
+Either answer removes `s` or `t`, leaving height at most three. The
+root and four matching leaves give **five search states**. Trying all
+`2k` internal readings separately would give `4k + 1` labeled states.
+
+The interview itself needs **`2k` questions** in the worst case. Set
+`s` and all `a` low, and all `b` and `t` high. Each middle reading can
+flip individually. For a matching upper bound, ask `a₀`. A high answer
+fixes both its successors and `t`, leaving only `2k − 2` unknowns.
+A low answer fixes `s`, leaving `2k` unknowns. The remaining path
+`a₁ → b₁ → t` guarantees one saving by asking `b₁` first.
+
+The last part of `cargo run --release --example internal_questions`
+checks this family through 4,098 readings. The
+[tests](../../tests/bounds_interview.rs) also join rings of lengths six
+and eight at their common minimum and maximum. Their local degree profiles
+match, but no symmetry can exchange the rings. The planner keeps four
+groups and nine states in that control.
+
+The [search](../../src/bounds/conflict/weighted/optima/interview/book/middle/internal/branches/cyclic.rs)
+compares incoming and outgoing neighbor degrees, then tries extending a
+candidate pair across the graph. It checks for a bijection and tests
+every directed edge before joining any groups. On a finite graph a
+bijection maps distinct edges to distinct edges, so preserving all edges
+also preserves the edge set in reverse. Lean proves that these permutations
+can be traversed in both directions (`related_reverse`) and composed
+when transferring a question budget (`related_branch`, `orbit_first`).
+
+Permutation discovery is heuristic. For `n` vertices and `e` edges the
+planner tries at most `min(256, floor(200000 / (n + e)))` extensions per
+nonempty residual graph per discovery pass. Tie choices and the limit can
+leave equivalent pivots separate, increasing the state budget required.
+The exact planner still returns `None` if that budget runs out.
