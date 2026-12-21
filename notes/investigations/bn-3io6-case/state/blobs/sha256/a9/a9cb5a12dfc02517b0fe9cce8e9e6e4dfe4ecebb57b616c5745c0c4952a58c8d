@@ -1,0 +1,11 @@
+   Compiling tessera v0.1.0 (/home/bob/src/tessera/.maw/workspaces/native-tasks)
+    Finished `test` profile [unoptimized] target(s) in 13.49s
+     Running unittests src/lib.rs (target/debug/build/tessera/be5adbd50ffc71f2/out/tessera-be5adbd50ffc71f2)
+
+running 3 tests
+test native_build::task_probe::task_ownership_probe_refuses_scoped_file_loans ... ok
+test native_build::task_probe::cranelift_task_ownership_probe ... ok
+test native_build::task_probe::llvm_task_ownership_probe ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 2.08s
+

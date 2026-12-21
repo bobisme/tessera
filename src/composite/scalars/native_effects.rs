@@ -1,5 +1,7 @@
 //! Select and emit the supported subset of ordered host primitives.
 use super::super::native::{CpuArtifact, Sites};
+#[cfg(test)]
+use super::TaskKernels;
 use super::{
     ExecutionFailure, HostOp, Kind, Plan, ScalarOp, Step, StreamOp, TextOp, origins,
     tables::TableOp,
@@ -46,6 +48,7 @@ impl Plan {
         linked: &Linked,
         packages: Option<&[EffectGrants]>,
         replay_only: Option<bool>,
+        #[cfg(test)] task_kernels: Option<&TaskKernels>,
     ) -> Result<CpuArtifact, ExecutionFailure> {
         let target = if replay_only.is_some() {
             "cpu-simulation"
@@ -107,8 +110,15 @@ impl Plan {
             failure.call = step.call.clone().map(Box::new);
             return Err(linked.execution_failure(failure));
         }
-        self.rust_with_bindings(&sites, Some(packages), replay_only)
-            .map_err(|message| unsupported(self.first_intrinsic(), message))
+        self.rust_mode(
+            &sites,
+            Some(packages),
+            replay_only,
+            None,
+            #[cfg(test)]
+            task_kernels,
+        )
+        .map_err(|message| unsupported(self.first_intrinsic(), message))
     }
 }
 

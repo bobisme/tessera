@@ -1,0 +1,1 @@
+{"actor":"agent:sol-tasks","case_id":"case-2iy","command_id":"batch-7df50adfbaf5842bfee4a2a8f1b131ca.source-1","extract_text":true,"paths":["tests/support/native_task_roots.rs"],"schema_version":"inv.ingest.v1","source":{"context":null,"format":null,"identity":null,"producer":null,"publisher":null,"title":"native_task_roots.rs","verification_limits":[]}}

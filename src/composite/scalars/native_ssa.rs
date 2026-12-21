@@ -22,6 +22,8 @@ pub(in crate::composite) use sequence::failure as sequence_failure;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 mod retention_tests;
 #[cfg(test)]
+pub(super) mod tasks;
+#[cfg(test)]
 mod tests;
 pub(in crate::composite) mod text;
 

@@ -750,7 +750,7 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
     pub(super) async fn exchange(
         &self,
         endpoint: &Scalar,
-        message: Option<Scalar>,
+        mut message: Option<Scalar>,
         site: Site,
     ) -> Result<Scalar> {
         let channel = Self::channel_id(endpoint);
@@ -774,11 +774,16 @@ impl<'a, 'p: 'a> Context<'a, 'p> {
                     }
                     fifo.receiver = caller;
                 }
-                let result = if let Some(value) = &message {
-                    match fifo.fifo.send(value.clone()) {
+                let result = if let Some(value) = message.take() {
+                    match fifo.fifo.send(value) {
                         Send::Committed => Some(Scalar::ok(Scalar::Unit)),
                         Send::Closed(value) => Some(Scalar::Result(Err(value.into()))),
-                        Send::Full(_) => None,
+                        Send::Full(value) => {
+                            // The parked future owns the uncommitted message.
+                            // Cancellation drops it; the FIFO has no copy.
+                            message = Some(value);
+                            None
+                        }
                     }
                 } else {
                     match fifo.fifo.receive() {

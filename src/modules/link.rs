@@ -129,7 +129,11 @@ impl OrderedPlan<'_> {
     }
 
     pub fn cpu_artifact(&self) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
-        self.native_artifact(None)
+        self.native_artifact(
+            None,
+            #[cfg(test)]
+            None,
+        )
     }
 
     /// Generate the same checked entry with an isolated native launcher.
@@ -138,12 +142,25 @@ impl OrderedPlan<'_> {
         &self,
         replay_only: bool,
     ) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
-        self.native_artifact(Some(replay_only))
+        self.native_artifact(
+            Some(replay_only),
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn task_probe_artifact(
+        &self,
+        kernels: &scalars::TaskKernels,
+    ) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
+        self.native_artifact(None, Some(kernels))
     }
 
     fn native_artifact(
         &self,
         replay_only: Option<bool>,
+        #[cfg(test)] task_kernels: Option<&scalars::TaskKernels>,
     ) -> Result<crate::composite::CpuArtifact, ExecutionFailure> {
         self.check_disclosure(false)?;
         let hosts = &self.linked.hosts;
@@ -155,6 +172,8 @@ impl OrderedPlan<'_> {
             self.linked,
             (!row_only || replay_only.is_some()).then_some(self.linked.package_grants.as_slice()),
             replay_only,
+            #[cfg(test)]
+            task_kernels,
         )
     }
 

@@ -1,0 +1,48 @@
+use std.task as task
+use std.io (printOrFail as print, tryPrint)
+
+producer(sender, text, n, mode, unit) ←
+  _ ← print("fill")
+  _ ← discard(task.send(sender, text))
+  _ ← print("offer")
+  offered ← task.send(sender, text)
+  _ ← print("resumed")
+  _ ← if mode = 2 then n + length(text) else 0
+  offered
+
+reader(receiver, unit) ←
+  _ ← print("reader ran")
+  task.receive(receiver)
+
+exchange(text, n, mode, unit) ←
+  fifo ← task.channel(1, "")
+  child ← task.spawn(producer(fifo.sender, text, n, mode), ["io.stdout"])
+  other ← task.spawn(reader(fifo.receiver), ["io.stdout"])
+  _ ← task.yield()
+  _ ← task.cancel(other)
+  _ ← if mode = 1 then task.cancel(child) else ()
+  done ← task.join(child)
+  _ ← print("joined")
+  done
+
+measure(text, i) ←
+  _ ← task.yield()
+  length(text) + i
+
+handoff(text, unit) ←
+  fifo ← task.channel(1, "")
+  _ ← task.spawn(unit ↦ task.send(fifo.sender, text), [])
+  match task.receive(fifo.receiver)
+    Some(value) → length(value)
+    None → 0
+
+run(text, n, mode, limit, unit) ←
+  done ← task.scope(exchange(text, n, mode))
+  denied ← task.spawn(unit ↦ tryPrint("denied"), [])
+  allowed ← task.join(denied)
+  received ← task.scope(handoff(text))
+  lengths ← task.mapConcurrent(limit, measure(text), [1, 2, 3], [])
+  ⟨done: done ∥ allowed: allowed ∥ received: received ∥ lengths: lengths⟩
+
+main(text, n, mode, limit) : String × Int × Int × Int → ⟨done: Option (Result Unit String) ∥ allowed: Option (Result Unit IOError) ∥ received: Int ∥ lengths: Seq Int⟩ ←
+  task.scope(run(text, n, mode, limit))

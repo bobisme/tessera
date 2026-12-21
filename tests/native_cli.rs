@@ -596,6 +596,22 @@ fn native_cli_builds_and_runs_with_no_rust_toolchain_on_path() {
             String::from_utf8_lossy(&error.stderr)
                 .contains("ordered host effects are not supported")
         );
+        for fixture in ["concurrent-pair.tes", "native-task-owners.tes"] {
+            let source = Path::new("tests/fixtures/tasks").join(fixture);
+            let task = build(backend, &source, &rejected, path)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert_eq!(task.status.code(), Some(1), "{backend}: {fixture}");
+            assert!(task.stdout.is_empty() && !rejected.exists());
+            let failure: serde_json::Value = serde_json::from_slice(&task.stderr).unwrap();
+            assert_eq!(failure["class"], "unsupported_target");
+            assert_eq!(failure["target"], "native-ssa");
+            assert_eq!(
+                failure["message"],
+                "ordered host effects are not supported by native SSA"
+            );
+        }
         let no_text = Command::new(TESSERA)
             .arg("build")
             .arg(root.join("text.tes"))

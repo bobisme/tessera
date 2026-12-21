@@ -22,6 +22,9 @@ const CORE: &str = "cpu-core-v1";
 pub const LAUNCHER_COMPONENT: &str = "native-launcher-v1";
 const SYSV: &str = "x86_64-linux-gnu-sysv";
 
+#[cfg(all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+mod task_probe;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Cranelift,

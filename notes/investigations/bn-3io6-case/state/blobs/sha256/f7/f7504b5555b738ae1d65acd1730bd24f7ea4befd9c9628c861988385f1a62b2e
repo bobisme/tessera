@@ -1,0 +1,29 @@
+   Compiling tessera v0.1.0 (/home/bob/src/tessera/.maw/workspaces/native-tasks)
+    Finished `test` profile [unoptimized] target(s) in 7.76s
+     Running tests/native_cli.rs (target/debug/build/tessera/240c4334a19b56f0/out/native_cli-240c4334a19b56f0)
+
+running 1 test
+test native_cli_builds_and_runs_with_no_rust_toolchain_on_path ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.00s
+
+     Running tests/native_cpu_ownership_contract.rs (target/debug/build/tessera/dafe7e58e667fbe0/out/native_cpu_ownership_contract-dafe7e58e667fbe0)
+
+running 3 tests
+test overlapping_output_views_escape_and_compact_severs_the_owner ... ok
+test checked_failure_releases_private_output_even_with_live_input_aliases ... ok
+test deferred_stream_and_parked_child_keep_the_captured_values ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/native_tasks.rs (target/debug/build/tessera/e068e84c5969f7f1/out/native_tasks-e068e84c5969f7f1)
+
+running 8 tests
+test deployed_http_worker_in_clean_cpu_namespace ... ignored, release gate: requires bubblewrap and unprivileged namespaces
+test scoped_file_and_structured_tasks_fail_before_codegen ... ok
+test native_nested_groups_reuse_slots_and_preserve_input_order ... ok
+test compiled_deadline_ties_and_cancellation_match_reference ... ok
+test machine_kernels_borrow_task_owners_under_production_scheduling ... ok
+test isolated_tasks_preserve_backpressure_effect_order_and_checked_failure ... ok
+test deployed_http_digest_links_network_hash_and_seeded_random ... ok
+test deployed_http_worker_matches_reference has been running for over 60 seconds

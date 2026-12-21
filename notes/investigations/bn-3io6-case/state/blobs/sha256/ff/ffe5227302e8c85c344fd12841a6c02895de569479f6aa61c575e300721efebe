@@ -1,0 +1,46 @@
+// Compiled inside the generated `scalar` module by native_tasks.rs, so this
+// exercises real frame and FIFO destruction while the launcher is still live.
+pub(super) fn verify_task_roots() -> std::process::ExitCode {
+    crate::modules::main(
+        &[],
+        false,
+        |_| Ok(()),
+        |binding| {
+            let ((), _) = native_tasks::run(binding, vec![], |host| async move {
+                let site = Site::new("task owner test");
+                host.scope(site, async {
+                    let fifo = host.channel(&Scalar::Int(1), site)?;
+                    let sender = fifo.field(0).clone();
+                    let receiver = fifo.field(1);
+                    let queued: std::sync::Arc<str> = "queued".into();
+                    let parked: std::sync::Arc<str> = "parked".into();
+                    let queued_root = std::sync::Arc::downgrade(&queued);
+                    let parked_root = std::sync::Arc::downgrade(&parked);
+
+                    let child_host = host.clone();
+                    let child = host.spawn(&Scalar::Seq([].into()), &[], site, async move {
+                        child_host
+                            .exchange(&sender, Some(Scalar::String(queued)), site)
+                            .await?;
+                        child_host
+                            .exchange(&sender, Some(Scalar::String(parked)), site)
+                            .await
+                    })?;
+                    host.yield_now(site).await?;
+                    assert_eq!(queued_root.strong_count(), 1);
+                    assert_eq!(parked_root.strong_count(), 1);
+
+                    host.cancel(&child, site)?;
+                    assert_eq!(parked_root.strong_count(), 0);
+                    assert_eq!(queued_root.strong_count(), 1);
+                    assert!(matches!(host.join(&child, site)?, Scalar::Option(None)));
+                    host.close_channel(receiver, false, site)?;
+                    assert_eq!(queued_root.strong_count(), 0);
+                    Ok(Scalar::Unit)
+                })?;
+                Ok(())
+            })?;
+            Ok("task roots released".into())
+        },
+    )
+}

@@ -44,6 +44,8 @@ mod native_control;
 mod native_durable;
 mod native_effects;
 pub(in crate::composite) mod native_ssa;
+#[cfg(test)]
+pub(crate) use native_ssa::tasks::TaskKernels;
 mod native_tasks;
 mod native_values;
 mod network;
@@ -1370,6 +1372,8 @@ pub(crate) struct Plan {
 struct ScalarRust<'a, 'b> {
     sites: &'a super::native::Sites<'b>,
     structured: bool,
+    #[cfg(test)]
+    task_kernels: Option<&'a TaskKernels>,
 }
 
 impl ScalarRust<'_, '_> {
@@ -4035,6 +4039,12 @@ impl Plan {
                 writeln!(code, "Scalar::{value:?};").unwrap();
                 continue;
             }
+            #[cfg(test)]
+            if let Some(kernels) = sites.task_kernels
+                && kernels.emit_call(i, code, &site, step)
+            {
+                continue;
+            }
             match &step.op {
                 ScalarOp::Argument(index) => write!(code, "arg{index}.clone()").unwrap(),
                 ScalarOp::Constant(Scalar::F32(x), _) => write!(code, "Scalar::F32({x:?}f32)").unwrap(),
@@ -4170,16 +4180,14 @@ impl Plan {
         &self,
         sites: &super::native::Sites<'_>,
     ) -> Result<super::native::CpuArtifact, String> {
-        self.rust_with_bindings(sites, None, None)
-    }
-
-    fn rust_with_bindings(
-        &self,
-        sites: &super::native::Sites<'_>,
-        packages: Option<&[EffectGrants]>,
-        replay_only: Option<bool>,
-    ) -> Result<super::native::CpuArtifact, String> {
-        self.rust_mode(sites, packages, replay_only, None)
+        self.rust_mode(
+            sites,
+            None,
+            None,
+            None,
+            #[cfg(test)]
+            None,
+        )
     }
 
     fn rust_mode(
@@ -4188,6 +4196,7 @@ impl Plan {
         packages: Option<&[EffectGrants]>,
         replay_only: Option<bool>,
         durable: Option<&crate::durable::Plan>,
+        #[cfg(test)] task_kernels: Option<&TaskKernels>,
     ) -> Result<super::native::CpuArtifact, String> {
         let ordered = packages.is_some();
         let host_types = ordered || durable.is_some();
@@ -4443,6 +4452,10 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             self.rust_durable_frames(&mut artifact, sites, durable)?;
             return Ok(artifact);
         }
+        #[cfg(test)]
+        if let Some(kernels) = task_kernels {
+            kernels.declare_calls(code);
+        }
         let host = if ordered {
             ", mut host: &mut crate::modules::Bindings<'_>"
         } else {
@@ -4474,7 +4487,12 @@ pub(super) fn dense_volume(shape: &[usize]) -> Result<usize, String> {
             0..self.steps.len(),
             code,
             &mut functions,
-            &ScalarRust { sites, structured },
+            &ScalarRust {
+                sites,
+                structured,
+                #[cfg(test)]
+                task_kernels,
+            },
             entry_result.map(|_| entry_label),
         );
         if let Some(id) = entry_result {

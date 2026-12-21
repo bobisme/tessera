@@ -10,8 +10,15 @@ impl Plan {
         linked: &Linked,
         durable: &durable::Plan,
     ) -> Result<CpuArtifact, ExecutionFailure> {
-        self.rust_mode(&Sites(Some(linked)), None, None, Some(durable))
-            .map_err(|error| ExecutionFailure::unsupported_target("durable", "cpu", error))
+        self.rust_mode(
+            &Sites(Some(linked)),
+            None,
+            None,
+            Some(durable),
+            #[cfg(test)]
+            None,
+        )
+        .map_err(|error| ExecutionFailure::unsupported_target("durable", "cpu", error))
     }
 
     pub(super) fn rust_durable_frames(
@@ -40,6 +47,8 @@ impl Plan {
         let emit = ScalarRust {
             sites,
             structured: false,
+            #[cfg(test)]
+            task_kernels: None,
         };
         let code = &mut artifact.rust;
         code.push_str(
